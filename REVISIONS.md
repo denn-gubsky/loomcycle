@@ -8,6 +8,45 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.174.0
+
+*Workspace workers report any toolchain their image carries, and an agent can ask for one, list what is on offer, or be pinned to it (RFC HH). A page a workspace serves can be shown in a sandboxed iframe, leased so it and its parked run stay open, and read back with its state (RFC HI). `kb/ask` takes the first call by default (RFC HC P2).*
+
+The v1.174 line: #3058 to #3069.
+- `@loomcycle/client` moves to 1.174.0 with five new calls for workspace pages (#3069); the Python adapter moves to 1.174.0 (`python-v1.174.0`) with no API change.
+- Postgres migrations 0147 (`workspaces.toolchains`) and 0148 (workspace page state: idle timeout, lease, closed time and reason, workspace name and run). No proto change. Code-js ABI unchanged (1.4.0).
+
+### Upgrade notes
+
+- **Workspace pages are kept after they close (#3064).** A closed page stays as a row for 24 hours with `closed_reason` (`unexposed`, `released`, `idle`, `lost`), and is then removed. Only open pages count toward one page per port.
+- **New `workspace.expose` keys (#3064, #3065).** `max_idle_timeout_s` bounds the `idle_timeout_s` an agent may ask for on `expose` (60 s floor). `max_lease_s` bounds a lease: unset is 28800 (8 h), `0` turns leases off, at most 86400.
+- **`kb/ask` first call on by default (#3068).** A question bound for `kb/search` goes to `kb/answer` first. Run metadata `first_call: false`, or `depth: deep`, keeps the previous behaviour.
+
+### Workspaces: toolchains (RFC HH)
+
+- A worker probes the toolchains named in `LOOMCYCLE_WORKSPACE_TOOLCHAINS` from a built-in catalog (python, node, go, c, cpp, cmake, make, rust, java, dotnet, ruby, php) or `name=bin|bin` entries, and reports those it finds; unset, it probes python and node as before (#3058).
+- `Workspace open` takes any valid `toolchain` or a `toolchains` list; `op=toolchains` lists what is on offer; a `no_worker` refusal names the missing toolchains. The agent grant `workspace.toolchains` pins an agent's workspaces to workers carrying them, and a sub-agent gets the union (#3060).
+- A template requires the toolchains its workspace was opened with, not every toolchain of the worker it was saved on (#3059).
+- `docs/WORKSPACES.md` Toolchains section and an example dev session image `deploy/workspace-images/Dockerfile.dev` (Go, gcc, cmake) (#3061).
+
+### Workspaces: pages (RFC HI)
+
+- `GET /v1/workspaces/exposures/{id}` returns a page's state; `GET /v1/workspaces/exposures` lists the caller's pages (#3064).
+- `POST /v1/workspaces/exposure-leases/{id}` with `{ttl_s}` takes a lease and `DELETE` releases it. A leased page stays open past its idle timeout, and so does the parked interactive run that serves it (#3065).
+- `POST /v1/workspaces/exposure-frames/{id}` returns a frame address `/v1/workspaces/exposures/{id}/~f/<cap>/` for a sandboxed iframe. The capability is signed, bound to the page and the minting credential (rechecked within 30 s), valid 10 minutes and then only while a lease is live, never a bearer, and never logged. Frame answers send `Access-Control-Allow-Origin: *` without credentials, so the framed page's own `fetch` works; every page answer sends `Referrer-Policy: no-referrer` (#3066).
+- Creating a page on SQLite no longer fails with "database is locked" when another write lands at the same moment (#3065).
+- The chat bundle's agents carry the `expose` grant again, as RFC GW D22 says (#3062).
+- `@loomcycle/client`: `getExposure`, `listExposures`, `leaseExposure`, `releaseExposureLease` and `exposureFrame`, with their types. `docs/WORKSPACES.md` covers page state, leases, frames and the frame path's CORS; `docs/CONFIGURATION.md` covers `max_idle_timeout_s` and `max_lease_s` (#3069).
+
+### Knowledge base and bench
+
+- `kb/ask` sends a `kb/search` question to `kb/answer` first by default (RFC HC P2, #3068).
+- RFC HC gate study results and post-hoc Amendment 1 (#3067).
+
+### Packages
+
+- `@loomcycle/explorer` 0.20.0 (RFC GZ redesign) (#3063).
+
 ## What's in v1.173.0
 
 *The knowledge-base ontologist keeps the five largest candidates of each section, classes and relations, so a small class is no longer crowded out by relation kinds from other scopes. The RFC HC gate study's pre-registration gets its Amendment 0, and its runner fails a row cut by a server restart.*
