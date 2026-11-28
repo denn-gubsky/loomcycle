@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.173) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.174) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,12 +214,17 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.173.0) gives the knowledge-base ontologist a
-separate cap per section, five classes and five relations, so a small
-class is no longer cut by relation kinds from other scopes
-(`max_candidates_per_section` replaces `max_candidates`).
+The most recent line (v1.174.0) lets a workspace worker report any
+toolchain its image carries (`LOOMCYCLE_WORKSPACE_TOOLCHAINS`), so an
+agent can ask for a C++ or Go workspace and an operator can pin an agent
+to the workers that build it. A page a workspace serves can now be shown
+in a sandboxed iframe through a frame address, kept open with a lease
+that also keeps its parked run alive, and read back with its state.
+`kb/ask` tries a first call (`kb/answer`) by default.
 
-Before it, v1.172.0 removes the `Bash` tool, Bashbox, the
+Before it, v1.173.0 gives the knowledge-base ontologist a separate cap
+per section (`max_candidates_per_section` replaces `max_candidates`), and
+v1.172.0 removes the `Bash` tool, Bashbox, the
 gbash sandbox, `shell_credentials` and the sandbox sidecar: an agent runs
 commands in a workspace. A server whose config still names one refuses to
 start and says what to change; a stored definition that names one runs
