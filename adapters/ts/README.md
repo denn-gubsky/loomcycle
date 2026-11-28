@@ -1003,6 +1003,34 @@ const res = await client.runTeam(target);
 console.log(res.run_id);
 ```
 
+### Workspace pages (RFC HI)
+
+A page an agent showed with `Workspace op=expose`, known by the `exposure_id` of its `surface` event (`SurfaceInfo`). Every call answers the page's own user only: an unknown id, another user's page and a closed page raise the same 404 (`getExposure` reads a closed page too). The lease and frame calls need the bearer in the `Authorization` header, which this client sends.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `getExposure(id)` | `Promise<ExposureState>` | `state` is `live` or `closed`. A live page has `expires_at` (its idle deadline, or its lease's end when later); a closed one has `closed_reason` (`unexposed`, `released`, `idle`, `lost`) and `closed_at`, and is kept 24 hours. Reading it is not a use of the page. `GET /v1/workspaces/exposures/{id}`. |
+| `listExposures()` | `Promise<ExposureState[]>` | The caller's live pages. `GET /v1/workspaces/exposures`. |
+| `leaseExposure(id, ttlS)` | `Promise<ExposureLease>` | `{ lease_expires_at }`, the latest end any client asked for. While it is live the page does not close idle and its parked interactive run does not end. `ttlS` is 1 to the operator's `workspace.expose.max_lease_s` (default 28800): over it is a 400 naming the bound; leases off (`max_lease_s: 0`) is a 403 `leases_off`. `POST /v1/workspaces/exposure-leases/{id}`. |
+| `releaseExposureLease(id)` | `Promise<void>` | Ends the lease for every client; the page closes at its next idle deadline. `DELETE /v1/workspaces/exposure-leases/{id}`. |
+| `exposureFrame(id)` | `Promise<ExposureFrame>` | `{ frame_path, expires_at }`: `frame_path` (`/v1/workspaces/exposures/{id}/~f/<cap>/`) serves the page in an `<iframe>` with no header. The capability is valid ten minutes on its own, then only while a lease is live, never past mint + `max_lease_s`; past that the frame answers 401 and you mint again. Treat `frame_path` as a secret. Needs `LOOMCYCLE_SECRET_KEY` on the server (else 503 `frame_unavailable`). `POST /v1/workspaces/exposure-frames/{id}`. |
+
+The lease lives at `exposure-leases/{id}`, not under the page's own address, so a page's application keeps every path of its own. Answers on a frame path carry `Access-Control-Allow-Origin: *` (never `Allow-Credentials`), so the framed page's relative `fetch` works from its sandboxed, opaque origin.
+
+```ts
+const frame = await client.exposureFrame(surface.exposure_id);
+iframe.sandbox.add("allow-scripts", "allow-forms");
+iframe.src = baseUrl + frame.frame_path;
+
+// Pinned: keep the page (and its run) while the panel is open.
+const timer = setInterval(() => client.leaseExposure(surface.exposure_id, 900), 5 * 60_000);
+await client.leaseExposure(surface.exposure_id, 900);
+
+// After a reload: is it still there, and if not, why?
+const st = await client.getExposure(surface.exposure_id);
+if (st.state === "closed") console.log(st.closed_reason);
+```
+
 ### Channels + run-state stream (v0.9.x n8n Phase 0)
 
 Two substrate-side surfaces added in the n8n integration's Phase 0 wire-API work. Useful for any orchestrator (not just n8n) that needs to see channel state or subscribe to run-state transitions.

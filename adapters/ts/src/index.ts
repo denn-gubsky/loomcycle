@@ -700,6 +700,11 @@ export type {
   FileCapturedInfo,
   TranscriptionInfo,
   SurfaceInfo,
+  // RFC HI: a workspace page's state, lease and frame
+  ExposureState,
+  ExposureList,
+  ExposureLease,
+  ExposureFrame,
   // Run admission: the payload on event: queued / event: admitted
   AdmissionInfo,
   // A failure's structure (event: error, a failed event: tool_result) and the
