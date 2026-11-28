@@ -341,6 +341,10 @@ import type {
   TokenProvider,
   DeviceLoginOptions,
   DeviceLoginResult,
+  ExposureState,
+  ExposureList,
+  ExposureLease,
+  ExposureFrame,
 } from "./types.js";
 
 /** samplingToWire maps the camelCase SamplingOptions to the snake_case wire
@@ -6082,6 +6086,80 @@ export class LoomcycleClient {
     opts?: { signal?: AbortSignal },
   ): Promise<CryptoResultByOp[R["op"]]> {
     return postJSON<CryptoResultByOp[R["op"]]>(this.ctx, "/v1/_crypto", input, opts);
+  }
+
+  // ── Workspace pages (RFC GW §5.3, RFC HI) ────────────────────────────────
+  //
+  // A page an agent showed with `Workspace op=expose` (the `surface` event
+  // carries its `exposure_id`). Each call answers the page's own user only:
+  // an unknown id, another user's page and (except getExposure) a closed
+  // page all raise the same 404. The lease and frame calls need the bearer
+  // in the Authorization header, which this client always sends; a request
+  // a Web UI cookie signs gets 401 `bearer_required`.
+
+  /** A page's state, live or closed (a closed page is kept 24 hours, with
+   *  its `closed_reason`). Reading it is not a use of the page: it moves no
+   *  idle deadline. Mirrors `GET /v1/workspaces/exposures/{id}`. */
+  async getExposure(id: string, opts?: { signal?: AbortSignal }): Promise<ExposureState> {
+    return jsonFetch<ExposureState>(
+      this.ctx,
+      `/v1/workspaces/exposures/${encodeURIComponent(id)}`,
+      opts,
+    );
+  }
+
+  /** The caller's live pages. Mirrors `GET /v1/workspaces/exposures`. */
+  async listExposures(opts?: { signal?: AbortSignal }): Promise<ExposureState[]> {
+    const resp = await jsonFetch<ExposureList>(this.ctx, "/v1/workspaces/exposures", opts);
+    return resp.exposures ?? [];
+  }
+
+  /** Lease a page for `ttlS` seconds, 1 to the operator's
+   *  `workspace.expose.max_lease_s` (default 28800). While the lease is live
+   *  the page does not close idle, and the parked interactive run that owns
+   *  it does not end. The lease is the latest end any client asked for, so
+   *  two clients need no coordination; renew before it ends. A `ttlS` out of
+   *  range raises a 400 naming the bound; leases turned off (`max_lease_s:
+   *  0`) raise a 403 `leases_off`. Mirrors
+   *  `POST /v1/workspaces/exposure-leases/{id}`. */
+  async leaseExposure(
+    id: string,
+    ttlS: number,
+    opts?: { signal?: AbortSignal },
+  ): Promise<ExposureLease> {
+    return postJSON<ExposureLease>(
+      this.ctx,
+      `/v1/workspaces/exposure-leases/${encodeURIComponent(id)}`,
+      { ttl_s: ttlS },
+      opts,
+    );
+  }
+
+  /** End a page's lease, for every client at once. The page then closes at
+   *  its next idle deadline. Mirrors
+   *  `DELETE /v1/workspaces/exposure-leases/{id}` (204). */
+  async releaseExposureLease(id: string, opts?: { signal?: AbortSignal }): Promise<void> {
+    return deleteRequest(
+      this.ctx,
+      `/v1/workspaces/exposure-leases/${encodeURIComponent(id)}`,
+      opts,
+    );
+  }
+
+  /** Mint a frame path for a page: set an `<iframe>`'s `src` to the server's
+   *  base URL + `frame_path` and the page loads with no header. Its
+   *  capability is valid for ten minutes on its own, then only while a lease
+   *  on the page is live ({@link leaseExposure}), never past mint +
+   *  `max_lease_s`; after that the frame answers 401 and a new one must be
+   *  minted. Needs `LOOMCYCLE_SECRET_KEY` on the server, else a 503
+   *  `frame_unavailable`. Mirrors `POST /v1/workspaces/exposure-frames/{id}`. */
+  async exposureFrame(id: string, opts?: { signal?: AbortSignal }): Promise<ExposureFrame> {
+    return postJSON<ExposureFrame>(
+      this.ctx,
+      `/v1/workspaces/exposure-frames/${encodeURIComponent(id)}`,
+      undefined,
+      opts,
+    );
   }
 }
 
