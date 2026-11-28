@@ -50,7 +50,9 @@ relative (`data.json`, not `/data.json`) or start them with `base_path`.
   `max_per_workspace`).
 - A page no one opened for 15 minutes closes (the operator's
   `idle_timeout_s`, or the page's own); so does every page of the
-  workspace when it is released or your run ends.
+  workspace when it is released or your run ends. A page your user pinned
+  (their client holds a lease on it) does not close idle while the lease
+  lasts, and keeps your run waiting for their next message.
 
 ## Errors
 
