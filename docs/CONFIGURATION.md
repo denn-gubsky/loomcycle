@@ -4727,6 +4727,24 @@ The workspace worker reads these variables, beside `LOOMCYCLE_WORKER_DISPATCHER`
 
 `/metrics` adds `loomcycle_workspace_workers`, `loomcycle_workspace_ops_total{op,outcome}` (outcome `ok`, `cancelled` or an error class such as `worker_lost`) and `loomcycle_workspace_worker_deaths_total`.
 
+#### Pages a client keeps and frames (RFC HI)
+
+Two `workspace.expose` keys bound what a page's agent and its user's client may ask for:
+
+```yaml
+workspace:
+  expose:
+    max_idle_timeout_s: 900  # the longest idle timeout an agent may ask for one page; default idle_timeout_s; idle_timeout_s to 86400
+    max_lease_s: 28800       # the longest lease a client may take on a page; 0 turns leases off; 0 to 86400
+```
+
+- **`max_idle_timeout_s`.** An agent may give one page its own idle timeout, `Workspace op=expose {idle_timeout_s}`, from 60 seconds up to this bound; outside it, `expose` is refused `invalid_argument` naming the bound. It defaults to `idle_timeout_s`, so nothing changes until the operator raises it, and a value below `idle_timeout_s` or above 86400 is refused at load.
+- **`max_lease_s`.** The user's client may lease a page, `POST /v1/workspaces/exposure-leases/<id>` `{ttl_s}` (and `DELETE` to end it), for at most this many seconds per renewal. While the lease is live the page does not close idle and the parked interactive run that owns it does not end at `LOOMCYCLE_INTERACTIVE_IDLE_TIMEOUT`, so a lease can hold a run past that timeout by up to `max_lease_s` per renewal. Unset means 28800 (8 hours); an explicit `0` turns leases off (every lease is `403 leases_off`); above 86400 is refused at load.
+- **Frames.** `POST /v1/workspaces/exposure-frames/<id>` mints a path, `/v1/workspaces/exposures/<id>/~f/<cap>/`, that serves the page in an `<iframe>` with no header: the one exception to the route's "no token in the address" rule. It needs `LOOMCYCLE_SECRET_KEY`. The capability is valid for 10 minutes on its own, then only while a lease is live, never past its mint plus `max_lease_s`; with leases off, a frame lasts 10 minutes. Answers on a frame path carry `Access-Control-Allow-Origin: *` (never `Allow-Credentials`) and the route answers CORS preflights there itself; the header form sends no CORS header. Every answer of the route carries `Referrer-Policy: no-referrer`.
+- **State.** `GET /v1/workspaces/exposures/<id>` and `GET /v1/workspaces/exposures` tell the page's own user whether a page is open, and why it closed; a closed page's row is kept 24 hours, then purged.
+
+The workspace guide's "Showing a page to the user" has the full behaviour.
+
 ## 9o. Teams in the configuration (`teams:`)
 
 A team (a `TeamDef`: a graph of states, each handled by an agent, a parallel

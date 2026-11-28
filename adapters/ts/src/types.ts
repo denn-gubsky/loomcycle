@@ -787,6 +787,53 @@ export interface SurfaceInfo {
   reason?: string;
 }
 
+/** A workspace page's state, as `GET /v1/workspaces/exposures/{id}` answers
+ *  it (RFC HI §4). Only the page's own user reads it. A closed page is kept
+ *  for 24 hours, so a client can learn why it went. Never a bearer, a
+ *  ticket, a frame capability or a host path. */
+export interface ExposureState {
+  exposure_id: string;
+  state: "live" | "closed";
+  title: string;
+  /** `page` or `panel`. */
+  kind: string;
+  /** The workspace's name in its run. */
+  workspace: string;
+  run_id: string;
+  /** A live page: when it closes idle (RFC 3339): its last use plus its idle
+   *  timeout, or its lease's end when later. Absent once closed. */
+  expires_at?: string;
+  /** The page's lease end, while a client holds one (RFC 3339). */
+  lease_expires_at?: string;
+  /** A closed page: `unexposed`, `released`, `idle` or `lost`. */
+  closed_reason?: string;
+  /** A closed page: when it closed (RFC 3339). */
+  closed_at?: string;
+}
+
+/** `GET /v1/workspaces/exposures`: the caller's live pages. */
+export interface ExposureList {
+  exposures: ExposureState[];
+}
+
+/** `POST /v1/workspaces/exposure-leases/{id}`: the page's lease end, the
+ *  latest any client asked for (RFC 3339). */
+export interface ExposureLease {
+  lease_expires_at: string;
+}
+
+/** `POST /v1/workspaces/exposure-frames/{id}`: a path that serves the page
+ *  in an `<iframe>` with no header (RFC HI §1). */
+export interface ExposureFrame {
+  /** `/v1/workspaces/exposures/{id}/~f/<cap>/`, relative to the server's
+   *  base URL. It carries a capability: treat it as a secret, never log it. */
+  frame_path: string;
+  /** When the capability stops being valid, as of the mint (RFC 3339): ten
+   *  minutes on, or the page's live lease's end when later. A renewed lease
+   *  carries it further, never past mint + `workspace.expose.max_lease_s`. */
+  expires_at: string;
+}
+
 /** Payload on `event: transcription`: one OCR or speech-to-text pass a File
  *  tool call made over an inbox file. Never the transcribed text. */
 export interface TranscriptionInfo {
