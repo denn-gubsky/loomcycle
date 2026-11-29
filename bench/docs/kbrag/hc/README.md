@@ -37,6 +37,8 @@ The harness reads variable names only; it never prints, logs or writes a value.
 | `hcarms.py` | the arms and the runner |
 | `hccondense.py` | the condense pass |
 | `hcanalyze.py` | T1–T3, the cost checks, the nine checks, the gate |
+| `p3copies.py` | the P3 arms' tenant-side copies (`kbhc/ask-<arm>` → `kbhc/answer-<arm>`, `kbhc/rewrite-p3`) |
+| `p3analyze.py` | the P3 secondary tests: each option against `p3-base`, Holm-corrected, with the walker guard |
 
 ## Order
 
@@ -57,3 +59,13 @@ The ConditionalQA set also needs, under `<work>/cqa/`, the benchmark's ingest ma
 ## Tests (offline)
 
     python3 -I -m unittest discover -s bench/docs/kbrag/hc/tests
+
+## The P3 study (Amendment 2)
+
+A new work directory, and `KBRAG_HC_STUDY=p3` on every command:
+
+1. `spendguard.py --record`; `sweep.py --set p7`; `precheck.py --set cqa --expected <work>/cqa/docmap.json`, `precheck.py --set p7`
+2. `p3copies.py --kb-yaml <bundle with the P3 switches> --apply`, then `tenant_state.py --set cqa|p7 --record`
+3. `hcarms.py --set cqa --arms p3-base,p3-k10,p3-k20,p3-pool26,p3-expand,p3-mq3 --reps 1 --out <work>/p3`
+4. `hcarms.py --set p7 --arms <the same> --qids <hcconfig.P3_GUARD_QIDS> --out <work>/p3`
+5. `hccondense.py --arms <the same> --out <work>/p3`, then `p3analyze.py --out <work>/p3`
