@@ -34,6 +34,7 @@ def load(out, set_name):
             "condensed": {a: {(r["qid"], r["rep"], r["attempt"]): r for r in rd("condensed", a) if r["status"] == "ok"}
                           for a in ARMS},
             "versions": common.read_jsonl(os.path.join(d, "runs", "versions.jsonl")),
+            "superseded": {a: rd(os.path.join("runs", "superseded"), a) for a in ARMS},
             "events": common.read_jsonl(os.path.join(d, "runs", "events.jsonl"))}
 
 
@@ -89,12 +90,21 @@ def release_of(row, versions):
     return rel
 
 
+def replayed_qids(rows, old):
+    """Questions with a live row holding a run some superseded row already held: the server
+    replayed it for a reused idempotency key, so the row's release says nothing."""
+    seen = {rid for rs in old.values() for r in rs for rid in (r.get("run_ids") or [])}
+    return {r["qid"] for rs in rows.values() for r in rs if seen.intersection(r.get("run_ids") or [])}
+
+
 def per_question_release(L, qids):
     """{qid: release} over the latest ok row of every arm; a question whose arms ran on more
-    than one release (or on an unknown one) maps to None."""
+    than one release (or on an unknown one), or that holds a replayed run, maps to None."""
     out = {}
+    live = {a: list(L["runs"][a].values()) for a in ARMS}
+    replayed = replayed_qids(live, L.get("superseded") or {})
     for q in qids:
-        rels = set()
+        rels = {None} if q in replayed else set()
         for a in ARMS:
             for r in L["runs"][a].values():
                 if r["qid"] == q and r["status"] == "ok":
