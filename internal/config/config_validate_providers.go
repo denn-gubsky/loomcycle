@@ -50,6 +50,10 @@ func validateSearchProviders(c *Config) (map[string]bool, error) {
 		if id == "searxng" && strings.TrimSpace(spc.BaseURL) == "" {
 			return nil, fmt.Errorf("search_providers.searxng: base_url is required for the self-hosted SearXNG provider")
 		}
+		// Building the one provider runs the same defaults check boot does.
+		if _, err := search.BuildRegistry([]search.ProviderSpec{{ID: id, BaseURL: spc.BaseURL, Defaults: spc.Defaults}}); err != nil {
+			return nil, err
+		}
 		enabledSearch[id] = true
 	}
 	for i, id := range c.SearchPriority {

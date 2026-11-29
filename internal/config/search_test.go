@@ -3,6 +3,10 @@ package config
 import (
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/denn-gubsky/loomcycle/internal/search"
 )
 
 // TestValidate_SearchProviders covers the RFC BB config surface: the enabled
@@ -67,6 +71,53 @@ func TestSearchHostKey(t *testing.T) {
 	for id, w := range want {
 		if got := c.SearchHostKey(id); got != w {
 			t.Errorf("SearchHostKey(%q) = %q, want %q", id, got, w)
+		}
+	}
+}
+
+// TestValidate_SearchProviderDefaults: search_providers.<id>.defaults decode
+// from yaml, and a default the provider cannot apply, or an option outside its
+// allowlist, fails config load (RFC HK §3.7).
+func TestValidate_SearchProviderDefaults(t *testing.T) {
+	var sp map[string]SearchProviderConfig
+	if err := yaml.Unmarshal([]byte(`
+searxng:
+  base_url: "http://searxng:8080"
+  defaults: { language: uk, provider_options: { engines: ["google news", "bing news"] } }
+brave:
+  defaults: { country: ALL, language: uk, ui_language: de-DE, safesearch: "off" }
+`), &sp); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{
+		Defaults:        Defaults{Provider: "anthropic", Model: "x"},
+		Concurrency:     Concurrency{MaxConcurrentRuns: 1},
+		SearchProviders: sp,
+	}
+	if err := validate(cfg); err != nil {
+		t.Fatalf("valid defaults rejected: %v", err)
+	}
+	if d := sp["searxng"].Defaults; d == nil || d.Language != "uk" || d.ProviderOptions["engines"] == nil {
+		t.Fatalf("searxng defaults = %+v", d)
+	}
+
+	for name, tc := range map[string]struct {
+		spc  SearchProviderConfig
+		id   string
+		want string
+	}{
+		"brave cannot apply UA": {SearchProviderConfig{Defaults: &search.Defaults{Country: "UA"}}, "brave", "brave cannot apply country"},
+		"unknown option":        {SearchProviderConfig{Defaults: &search.Defaults{ProviderOptions: map[string]any{"goggle": "x"}}}, "brave", "goggle"},
+		"bad common value":      {SearchProviderConfig{Defaults: &search.Defaults{Freshness: "hour"}}, "exa", "freshness"},
+	} {
+		c := &Config{
+			Defaults:        Defaults{Provider: "anthropic", Model: "x"},
+			Concurrency:     Concurrency{MaxConcurrentRuns: 1},
+			SearchProviders: map[string]SearchProviderConfig{tc.id: tc.spc},
+		}
+		err := validate(c)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "search_providers."+tc.id+".defaults") {
+			t.Errorf("%s: err = %v, want one naming search_providers.%s.defaults and %q", name, err, tc.id, tc.want)
 		}
 	}
 }

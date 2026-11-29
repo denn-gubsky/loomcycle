@@ -1715,7 +1715,7 @@ func buildSearchProviders(cfg *config.Config) (*search.Registry, *search.Resolve
 		}
 	} else {
 		for id, spc := range cfg.SearchProviders {
-			specs = append(specs, search.ProviderSpec{ID: id, BaseURL: spc.BaseURL})
+			specs = append(specs, search.ProviderSpec{ID: id, BaseURL: spc.BaseURL, Defaults: spc.Defaults})
 			if k := cfg.SearchHostKey(id); k != "" {
 				hostKeys[id] = k
 			}

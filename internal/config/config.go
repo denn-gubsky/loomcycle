@@ -28,6 +28,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/search"
 	"github.com/denn-gubsky/loomcycle/internal/skillmatch"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe/helper"
 )
@@ -1118,6 +1119,10 @@ type TierCandidate struct {
 // from the env var the driver names); SearXNG needs its self-hosted base_url.
 type SearchProviderConfig struct {
 	BaseURL string `json:"base_url,omitempty" yaml:"base_url"` // SearXNG only, e.g. http://searxng:8080
+	// Defaults are this provider's default WebSearch options (RFC HK §3.7): a
+	// call's own value wins per field. Validated at load against the driver,
+	// so a default the provider cannot apply fails boot.
+	Defaults *search.Defaults `json:"defaults,omitempty" yaml:"defaults"`
 }
 
 // ProviderConfig is one entry in the RFC BF `providers:` map — a config-declared

@@ -3,7 +3,6 @@ package builtin
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -15,27 +14,17 @@ import (
 // Everything here runs once, before the fallback circuit, so a malformed call is
 // refused without spending a query on any provider. Drivers only ever see the
 // typed search.Query this builds; no caller text reaches a provider as a raw
-// parameter, header or URL.
+// parameter, header or URL. The common options are parsed by
+// search.CommonOptions, the same code that checks an operator's defaults.
 
 // webSearchArgs is the decoded tool input.
 type webSearchArgs struct {
-	Query           string   `json:"query"`
-	MaxResults      int      `json:"max_results"`
-	Vertical        string   `json:"vertical"`
-	Country         string   `json:"country"`
-	Language        string   `json:"language"`
-	UILanguage      string   `json:"ui_language"`
-	Freshness       string   `json:"freshness"`
-	PublishedAfter  string   `json:"published_after"`
-	PublishedBefore string   `json:"published_before"`
-	Page            int      `json:"page"`
-	SafeSearch      string   `json:"safesearch"`
-	IncludeDomains  []string `json:"include_domains"`
-	ExcludeDomains  []string `json:"exclude_domains"`
-	Exact           bool     `json:"exact"`
-	Providers       []string `json:"providers"`
-	OptionsMode     string   `json:"options_mode"`
-	Format          string   `json:"format"`
+	Query      string `json:"query"`
+	MaxResults int    `json:"max_results"`
+	search.CommonOptions
+	Providers   []string `json:"providers"`
+	OptionsMode string   `json:"options_mode"`
+	Format      string   `json:"format"`
 	// ProviderOptions is keyed by provider id; each entry is checked against
 	// that driver's allowlist (RFC HK P3).
 	ProviderOptions map[string]json.RawMessage `json:"provider_options"`
@@ -46,27 +35,13 @@ const (
 	optionsModeStrict     = "strict"
 	formatText            = "text"
 	formatJSON            = "json"
-
-	maxDomainsPerList = 50
-	maxSearchPage     = 100
-)
-
-var (
-	countryRe = regexp.MustCompile(`^[A-Za-z]{2}$`)
-	// A language tag: a 2–3 letter language, an optional script or region
-	// subtag ("uk", "pt-br", "uk-UA", "zh-hans").
-	languageRe = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$`)
-	// A hostname of at least two labels. No scheme, port, path, wildcard, space
-	// or operator character, so a domain pushed down into a query as site:<d>
-	// cannot add search syntax of its own.
-	domainLabel = `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?`
-	domainRe    = regexp.MustCompile(`^` + domainLabel + `(\.` + domainLabel + `)+$`)
 )
 
 // webSearchRequest is a validated call: the query for the drivers, plus the
 // circuit's own settings.
 type webSearchRequest struct {
 	q         search.Query
+	common    search.CommonOptions // the call's own options, for merging under a provider's defaults
 	providers []string
 	strict    bool
 	json      bool
@@ -78,82 +53,11 @@ type webSearchRequest struct {
 // the already-clamped result count. Errors are phrased for the model: they name
 // the field and say what it takes.
 func buildSearchRequest(a webSearchArgs, max int) (webSearchRequest, error) {
-	q := search.Query{Text: a.Query, MaxResults: max, Exact: a.Exact}
-
-	switch a.Vertical {
-	case "", "web":
-	case "news":
-		q.Vertical = search.VerticalNews
-	default:
-		return webSearchRequest{}, fmt.Errorf("vertical must be web or news, not %q", a.Vertical)
-	}
-
-	if c := strings.TrimSpace(a.Country); c != "" {
-		if !strings.EqualFold(c, "ALL") && !countryRe.MatchString(c) {
-			return webSearchRequest{}, fmt.Errorf("country must be a two-letter ISO 3166-1 code (UA, DE) or ALL, not %q", a.Country)
-		}
-		q.Country = strings.ToUpper(c)
-	}
-	for _, f := range []struct {
-		name string
-		in   string
-		out  *string
-	}{{"language", a.Language, &q.Language}, {"ui_language", a.UILanguage, &q.UILanguage}} {
-		v := strings.TrimSpace(f.in)
-		if v == "" {
-			continue
-		}
-		if !languageRe.MatchString(v) {
-			return webSearchRequest{}, fmt.Errorf("%s must be a language code such as uk, pt-br or uk-UA, not %q", f.name, f.in)
-		}
-		*f.out = v
-	}
-
-	switch search.Freshness(a.Freshness) {
-	case "":
-	case search.FreshnessDay, search.FreshnessWeek, search.FreshnessMonth, search.FreshnessYear:
-		q.Freshness = search.Freshness(a.Freshness)
-	default:
-		return webSearchRequest{}, fmt.Errorf("freshness must be day, week, month or year, not %q", a.Freshness)
-	}
-	if a.PublishedAfter != "" || a.PublishedBefore != "" {
-		if q.Freshness != "" {
-			return webSearchRequest{}, fmt.Errorf("give freshness or published_after/published_before, not both")
-		}
-		var err error
-		if q.PublishedAfter, err = parseSearchTime("published_after", a.PublishedAfter, false); err != nil {
-			return webSearchRequest{}, err
-		}
-		if q.PublishedBefore, err = parseSearchTime("published_before", a.PublishedBefore, true); err != nil {
-			return webSearchRequest{}, err
-		}
-		if !q.PublishedAfter.IsZero() && !q.PublishedBefore.IsZero() && !q.PublishedAfter.Before(q.PublishedBefore) {
-			return webSearchRequest{}, fmt.Errorf("published_after must be before published_before")
-		}
-	}
-
-	if a.Page < 0 || a.Page > maxSearchPage {
-		return webSearchRequest{}, fmt.Errorf("page must be between 1 and %d, not %d", maxSearchPage, a.Page)
-	}
-	q.Page = a.Page
-
-	switch search.SafeSearch(a.SafeSearch) {
-	case "":
-	case search.SafeSearchOff, search.SafeSearchModerate, search.SafeSearchStrict:
-		q.SafeSearch = search.SafeSearch(a.SafeSearch)
-	default:
-		return webSearchRequest{}, fmt.Errorf("safesearch must be off, moderate or strict, not %q", a.SafeSearch)
-	}
-
-	var err error
-	if q.IncludeDomains, err = cleanDomains("include_domains", a.IncludeDomains); err != nil {
+	q, err := a.CommonOptions.Query(a.Query, max)
+	if err != nil {
 		return webSearchRequest{}, err
 	}
-	if q.ExcludeDomains, err = cleanDomains("exclude_domains", a.ExcludeDomains); err != nil {
-		return webSearchRequest{}, err
-	}
-
-	req := webSearchRequest{q: q}
+	req := webSearchRequest{q: q, common: a.CommonOptions}
 	switch a.OptionsMode {
 	case "", optionsModeBestEffort:
 	case optionsModeStrict:
@@ -192,48 +96,6 @@ func buildSearchRequest(a webSearchArgs, max int) (webSearchRequest, error) {
 		req.providers = append(req.providers, id)
 	}
 	return req, nil
-}
-
-// parseSearchTime reads an RFC 3339 date-time or a bare date. A bare date as an
-// upper bound means the end of that day, so published_before=2026-11-28 keeps
-// results published on the 28th.
-func parseSearchTime(field, s string, upper bool) (time.Time, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, nil
-	}
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t.UTC(), nil
-	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("%s must be a date (2026-11-28) or an RFC 3339 date-time, not %q", field, s)
-	}
-	if upper {
-		t = t.Add(24 * time.Hour)
-	}
-	return t, nil
-}
-
-// cleanDomains lower-cases, de-duplicates and validates a domain list.
-func cleanDomains(field string, in []string) ([]string, error) {
-	if len(in) > maxDomainsPerList {
-		return nil, fmt.Errorf("%s takes at most %d domains, not %d", field, maxDomainsPerList, len(in))
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, d := range in {
-		d = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
-		if d == "" || seen[d] {
-			continue
-		}
-		if len(d) > 253 || !domainRe.MatchString(d) {
-			return nil, fmt.Errorf("%s: %q is not a hostname (give example.ua, without scheme, path or wildcard)", field, d)
-		}
-		seen[d] = true
-		out = append(out, d)
-	}
-	return out, nil
 }
 
 // narrowCascade applies the per-call providers list (RFC HK D5): it may only
