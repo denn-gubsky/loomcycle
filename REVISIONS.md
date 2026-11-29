@@ -8,6 +8,50 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.175.0
+
+*A workspace worker no longer needs the Docker socket: a built-in filter, `loomcycle worker --role docker-filter`, holds it and forwards only what the container engine sends (RFC HJ). `WebSearch` can narrow a search by vertical, country, language, date and domain on all five providers, returns dated results, and takes provider options and operator defaults (RFC HK). A framed workspace page now shows in the browser (G39). Ontologies can declare their own measures and keep a large scheme in a document of its own (RFC GM).*
+
+The v1.175 line: #3071 to #3090.
+- `@loomcycle/client` moves to 1.175.0 with the `measure` input accepting a declared measure's name and `explain` (#3086). The Python adapter moves to 1.175.0 (`python-v1.175.0`) with no API change.
+- No migration and no proto change. Code-js ABI unchanged (1.4.0).
+- Packages released on the way: `@loomcycle/def-fields` 0.5.2, `@loomcycle/explorer` 0.20.1 and `@loomcycle/memory-view` 0.7.1, whose stylesheet comment closed early and broke a Next.js (Turbopack) build (#3083, #3089).
+
+### Upgrade notes
+
+- **The container engine needs Docker 25 or later (#3072).** It now pins the Docker API version it speaks (`1.44`) on every CLI call, so one body schema is all a filter has to accept.
+- **Run the workspace worker behind the Docker filter (#3090, RFC HJ).** Every shipped compose (`docs/WORKERS.md`, the TrueNAS app) now gives the socket to a `docker-filter` service only; the worker reaches it as `DOCKER_HOST=tcp://docker-filter:2375` on an `internal: true` network. One filter per worker, started with the worker's `--id` and the same `LOOMCYCLE_WORKSPACE_*` settings. A worker that still holds a raw socket works and logs a warning at start.
+- **The worker and its filter must be on the same release, v1.175.0 or later.** The filter requires every create to carry the worker's name and label, and an older worker's probe containers carry neither.
+- **WebSearch on Brave asks for at most 20 web results (#3081).** It used to send 25, above Brave's documented maximum.
+- **`kb/walker` no longer offers the "what changed" taxonomy move (#3073).** It was never used in measurement; "what changed" questions stay overview questions.
+
+### Workspaces: the Docker filter (RFC HJ)
+
+- `loomcycle worker --role docker-filter --id <worker id>` is a Docker Engine API proxy in the `loomcycle-ws-worker` image. It forwards only the requests the container engine makes, and only in the shape it makes them. Each create, exec and network body is rebuilt from the engine's own fields at API 1.44, and only the rebuilt body is forwarded. It checks the image, user, capabilities, namespaces, mounts and network, and requires each object to be the worker's own: an Id the filter created, or one carrying the worker's label. Anything else is refused and logged with its reason (#3090).
+- Bind sources are resolved through links at create and again at start, against the workspace root mounted read-only at the same path. The worker also checks each one, refusing a link, just before `docker run`. What remains, a link swapped between the last check and the daemon's mount, is documented in `docs/WORKERS.md` and `SECURITY.md` (#3072, #3090).
+- An attach or exec start is joined to the daemon only on its `101`, and a streamed answer's headers are sent at once, so `docker run --rm` doesn't stall. A non-upgraded answer is relayed as JSON or plain text, never as the daemon's own type (#3090).
+- The engine's probe containers are named `loomws-<key>-probe-…` and carry the worker label, so a probe killed before it started is found and removed by the worker's reconcile (#3072).
+- New env: `LOOMCYCLE_DOCKER_FILTER_LISTEN`, `LOOMCYCLE_DOCKER_FILTER_DAEMON_SOCKET`, `LOOMCYCLE_DOCKER_FILTER_SESSION_USER` (`docs/CONFIGURATION.md`). `docs/WORKERS.md` has the section "The worker and the Docker socket".
+
+### Workspaces: pages
+
+- A framed page's answers, refusals included, no longer send `X-Frame-Options: DENY`, which made the browser refuse every frame, same-origin ones included. The sandbox policy, `nosniff` and `no-referrer` stay. The header-bearer form keeps `DENY` (G39, #3084).
+
+### WebSearch: narrowing options and dated results (RFC HK)
+
+- New optional inputs: `vertical` (news), `country`, `language`, `ui_language`, `freshness` or a published window, `page`, `safesearch`, include/exclude domains and `exact`, plus `providers` (narrows the cascade), `options_mode` and `format: json` (#3081).
+- Each driver maps what its provider takes, and the result lists every option it ignored. `options_mode: strict` skips a provider that can't apply an option, and refuses the call when none can. Domain lists and date windows are also applied to the results (#3081, #3085).
+- Results carry the publication time, age, source, language, extra snippets, engines, score, author and thumbnail where the provider gives them. Exa's and Tavily's usage is reported. Snippets are cut on a character boundary, not mid-character (#3081, #3085).
+- `provider_options`, keyed by provider, takes a checked allowlist per provider: Brave goggles and `extra_snippets`, SearXNG engines, Serper location, Exa type and category, Tavily search depth. An operator can set per-provider `defaults:` in the yaml (#3087).
+- `docs/SEARCH.md` "Narrowing a search" and the `search-providers` help topic (#3088).
+
+### Ontology and knowledge base (RFC GM, GQ, HC)
+
+- A large adopted scheme can keep its concepts in a scheme document of its own, named from the ontology with `@document <id>`. The document is guarded like the ontology itself, read as part of it, and counted in the content version. The ontology read now pages, so an ontology larger than the SQL row cap is no longer read as a smaller one (GM P1.5, #3078, #3082).
+- The `measures` section declares a tenant's own series over a taxonomy (members, factors, distinct-by, rollup, decay, scale and an `@acl` group). The `node_stats` pass computes them, and `Document op=measure` reads them by name with `as_of`, `shown_at` and `explain` (GM P8.1–P8.2, #3080, #3086).
+- `kb/ontologist` gains `mode: propose`: it files at most ten proposals per pass, each confirmed by two agreeing writer runs, and never one whose name only users' private scopes use (GQ P6.6, #3071).
+- `kb/answer` gains section expansion and multi-query (`kb/rewrite`) switches, both off. Measurement arms and Amendment 2 for RFC HC P3 (#3074, #3075, #3076).
+
 ## What's in v1.174.0
 
 *Workspace workers report any toolchain their image carries, and an agent can ask for one, list what is on offer, or be pinned to it (RFC HH). A page a workspace serves can be shown in a sandboxed iframe, leased so it and its parked run stay open, and read back with its state (RFC HI). `kb/ask` takes the first call by default (RFC HC P2).*
