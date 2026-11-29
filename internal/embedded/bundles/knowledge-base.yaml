@@ -9732,8 +9732,11 @@ agents:
       // Only step 4 calls a model. No search result or no section with text:
       // step 4 is skipped and the outcome is no_sections.
 
-      // The switches a measurement may move; these are the defaults.
-      var CONFIG = { search_limit: 20, k: 5, section_chars: 6000, context_chars: 30000 };
+      // The switches a measurement may move; these are the defaults. expand
+      // (off): a hit that is a subsection is read as its parent section, the
+      // parent's own text and then each of its children's in order, at most
+      // CONFIG.expand_children of them.
+      var CONFIG = { search_limit: 20, k: 5, section_chars: 6000, context_chars: 30000, expand: false, expand_children: 8 };
       // A row the block's budget would cut below this many characters of text
       // is left out rather than sent as a stub.
       var MIN_TEXT = 200;
@@ -9793,6 +9796,11 @@ agents:
           } catch (e) {
             continue;
           }
+          if (CONFIG.expand) {
+            var up = expand(c, seen);
+            if (up === "seen") { continue; }
+            if (up) { c = up; id = up.id; }
+          }
           var body = typeof c.body === "string" ? c.body : "";
           if (!neutral(body)) { continue; }
           var d = typeof c.document_id === "string" && ID_SHAPE.test(c.document_id) ? c.document_id :
@@ -9802,6 +9810,41 @@ agents:
         }
         readTitles(out);
         return out;
+      }
+
+      // expand reads a subsection's parent section (CONFIG.expand). Returns
+      // the parent as a chunk whose body is the parent's own text followed by
+      // each child's ("<title>: <text>", in position order); "seen" when that
+      // parent is already held, so the hit adds nothing; null to keep the hit
+      // as it is: no parent, the parent is the document's root (one level up
+      // from a top-level section is the whole document, not a section), or a
+      // read failed.
+      function expand(c, seen) {
+        var pid = c && c.parent_id;
+        if (typeof pid !== "string" || !ID_SHAPE.test(pid)) { return null; }
+        if (seen[pid]) { return "seen"; }
+        var p, kids;
+        try {
+          p = doc({ op: "get_chunk", id: pid });
+          if (typeof p.parent_id !== "string" || !p.parent_id) { return null; }
+          kids = doc({ op: "query_chunks", parent_id: pid, limit: CONFIG.expand_children }).chunks || [];
+        } catch (e) {
+          return null;
+        }
+        var parts = [typeof p.body === "string" ? p.body : ""];
+        for (var i = 0; i < kids.length; i++) {
+          var kid = kids[i] || {};
+          if (typeof kid.id !== "string" || !ID_SHAPE.test(kid.id)) { continue; }
+          var kb = kid.id === c.id ? c : null;
+          if (!kb) {
+            try { kb = doc({ op: "get_chunk", id: kid.id }); } catch (e) { continue; }
+          }
+          var t = typeof kb.body === "string" ? kb.body : "";
+          if (t) { parts.push((typeof kb.title === "string" && kb.title ? kb.title + ": " : "") + t); }
+          seen[kid.id] = 1;
+        }
+        seen[pid] = 1;
+        return { id: pid, document_id: p.document_id, title: p.title, body: parts.join("\n\n") };
       }
 
       // readTitles fills each section's document title with one

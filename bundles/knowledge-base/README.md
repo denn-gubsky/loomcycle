@@ -81,6 +81,12 @@ its four fields in order, and adds
 before any `DEPTH` field. These describe the first call even when a later
 step answered; `FIRST: none` means its run gave no readable result.
 
+`kb/answer`'s code also carries switches that a measurement turns on in a
+copy of the agent, each off as shipped. `expand` reads a hit that is a
+subsection as its parent section: the parent's own text, then each of its
+children's (at most 8), as one section; a hit whose parent is held already
+adds nothing, and a top-level section stays as it is.
+
 ## Retrieval depth
 
 An agent that calls `kb/ask` and does not need the full overview can ask for
