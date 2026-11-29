@@ -37,7 +37,7 @@ func runWorker(args []string, stderr io.Writer) int {
 	id := fs.String("id", "", "this worker's name to the dispatcher (default host-pid-random)")
 	parentPID := fs.Int("parent-pid", 0, "exit when this process is no longer the parent (set by the core for its children)")
 	oomAdj := fs.Int("oom-score-adj", 0, "on Linux, raise this process's OOM score to this value (the core sets 1000 for its children)")
-	role := fs.String("role", "conversion", "what this worker does: conversion (convert files) or workspace (hold workspaces and run their ops, RFC GW)")
+	role := fs.String("role", "conversion", "what this worker does: conversion (convert files), workspace (hold workspaces and run their ops, RFC GW) or docker-filter (hold the Docker socket for a workspace worker on the container engine, RFC HJ)")
 	personal := fs.Bool("personal", false, "with --role workspace: a personal worker, on a user's own machine, offering its --root folders (RFC GW P13)")
 	var roots []wsworker.Root
 	fs.Func("root", "with --personal: a folder offered as a workspace, as name=path (repeatable); the path never leaves this machine", func(v string) error {
@@ -65,8 +65,10 @@ func runWorker(args []string, stderr io.Writer) int {
 	case "conversion":
 	case "workspace":
 		return runWorkspaceWorker(*dispatcher, *id, *parentPID, *personal, roots, stderr)
+	case "docker-filter":
+		return runDockerFilter(*id, stderr)
 	default:
-		fmt.Fprintf(stderr, "loomcycle worker: --role %q: want conversion or workspace\n", *role)
+		fmt.Fprintf(stderr, "loomcycle worker: --role %q: want conversion, workspace or docker-filter\n", *role)
 		return 2
 	}
 	slots := 1

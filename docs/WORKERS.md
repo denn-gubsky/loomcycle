@@ -140,40 +140,85 @@ A worker is known by its token's grant and its own name (`--id`, by default the 
 
 A session is started at a workspace's first command and started again when it is gone; files and anything installed into `/workspace` (a virtual environment, `node_modules`) stay, a running server and `/tmp` do not. A command past its timeout, or one the runtime stopped waiting for, is killed inside the session with everything in its process group; when that cannot be done the session is removed. A process that leaves its group lives until the workspace is released, which removes the session. At start, and when it stops, the worker removes the sessions it left.
 
-The worker refuses to start with this engine as root (its sessions would run as root): run it as a user that may use the daemon (the `docker` group, or a rootless daemon). That user can start containers, which on most hosts is as good as root on the host, so give the worker a machine (or a VM) of its own; the sessions hold no such right. At start the worker runs one throwaway session to check the daemon, the runtime and the image, and reports the toolchains `LOOMCYCLE_WORKSPACE_TOOLCHAINS` names (`python,node` by default) that the image has ([WORKSPACES.md](WORKSPACES.md#toolchains)).
+The worker refuses to start with this engine as root (its sessions would run as root). Whatever reaches the daemon can start containers, which on most hosts is as good as root on the host, so the worker should not hold the daemon's socket itself: put the Docker filter in front of the daemon and point the worker at it ([below](#the-worker-and-the-docker-socket)). A worker that holds a raw socket still works, and logs a warning at start. The sessions hold no such right either way. At start the worker runs one throwaway session to check the daemon, the runtime and the image, and reports the toolchains `LOOMCYCLE_WORKSPACE_TOOLCHAINS` names (`python,node` by default) that the image has ([WORKSPACES.md](WORKSPACES.md#toolchains)).
 
-**The `loomcycle-ws-worker` image.** `denngubsky/loomcycle-ws-worker:<version>` (and `ghcr.io/denn-gubsky/loomcycle-ws-worker`), published with each minor release from v1.171.0, is the conversion worker image plus the docker client, for a worker that runs in a container itself and drives the host's daemon through its socket. It runs as uid 65532 and points `TMPDIR` and `DOCKER_CONFIG` at `/scratch`, so it runs with a read-only root. A compose service for it, beside the runtime:
+**The `loomcycle-ws-worker` image.** `denngubsky/loomcycle-ws-worker:<version>` (and `ghcr.io/denn-gubsky/loomcycle-ws-worker`), published with each minor release from v1.171.0, is the conversion worker image plus the docker client, for a worker that runs in a container itself and drives the host's daemon. It runs as uid 65532 and points `TMPDIR` and `DOCKER_CONFIG` at `/scratch`, so it runs with a read-only root. The same image runs the Docker filter. Two compose services for them, beside the runtime:
 
 ```yaml
   workspace-worker:
     image: denngubsky/loomcycle-ws-worker:<version>
     command: [--role, workspace, --id, ws1]      # keep the id across restarts
     env_file: [workspace.worker.env]             # LOOMCYCLE_WORKER_TOKEN: a minted workers:attach token
-    environment:
+    environment: &ws-settings
       LOOMCYCLE_WORKER_DISPATCHER: loomcycle:7788
       LOOMCYCLE_WORKER_INSECURE: "1"             # the workers network is internal
       LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces
       LOOMCYCLE_WORKSPACE_ENGINE: container
       LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace:<version>
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wse
-    group_add: ["<gid of /var/run/docker.sock>"]
+      DOCKER_HOST: tcp://docker-filter:2375      # never the socket itself
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
       - /srv/loomcycle/workspaces:/srv/loomcycle/workspaces   # the same path inside and out
       - /srv/loomcycle/wse:/srv/loomcycle/wse
     tmpfs: ["/scratch:size=1g,mode=0700,uid=65532,gid=65532"]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    networks: [workers]
+    networks: [workers, dockerapi]
     depends_on:
       loomcycle: {condition: service_healthy}
+      docker-filter: {condition: service_started}
+
+  docker-filter:                                 # the only holder of the socket (RFC HJ)
+    image: denngubsky/loomcycle-ws-worker:<version>
+    command: [--role, docker-filter, --id, ws1]  # the workspace worker's own id
+    environment: *ws-settings                    # the same settings: the filter enforces them
+    group_add: ["<gid of /var/run/docker.sock>"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/loomcycle/workspaces:/srv/loomcycle/workspaces:ro   # read-only, the same path
+      - /srv/loomcycle/wse:/srv/loomcycle/wse:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [dockerapi]                        # no other network, no published port
+
+networks:
+  dockerapi:
+    internal: true                               # the worker and the filter, nothing else
 ```
 
 - **The same paths inside and out.** The workspace root and the egress directory are mounted at their host paths, so the daemon finds what the worker names and neither `…_CONTAINER_HOST_ROOT` nor `…_EGRESS_HOST_DIR` is needed.
 - **The two directories.** Make both before the first start, owned by `65532:65532`, mode 0700. A directory the worker cannot write refuses every `open` with `making the workspace: … permission denied`.
 - **The token.** It is minted with the single scope `workers:attach`, with `--worker-shared` for one worker serving every tenant. The conversion workers' `LOOMCYCLE_WORKER_TOKEN` is a different value that never verifies as a workspace worker's token, so keep the two in separate env files.
 - **Patch releases.** A patch release does not publish this image. Run the minor's image with a patch runtime: a worker of another build is logged, not refused.
+
+#### The worker and the Docker socket
+
+`loomcycle worker --role docker-filter --id <id>` (RFC HJ) is a Docker Engine API proxy that holds the daemon's socket in place of the workspace worker. The worker reaches the daemon only through it (`DOCKER_HOST=tcp://docker-filter:2375`), and it forwards only the requests the worker's container engine makes, in the shape the engine makes them:
+
+- container create only of the session (or egress gateway) image, as the session user, with every capability dropped, `no-new-privileges`, a read-only root, memory and process limits, no devices, ports or extra mounts, the worker's label and a `loomws-<key>-` name;
+- binds only below the workspace root and the egress directory, each resolving to itself: a symlink anywhere in its path is refused, at create and again at start;
+- networks only `none` or an internal `loomws-` network the worker made;
+- start, exec, kill, logs, inspect and remove only on the worker's own containers, networks and execs.
+
+Everything else is refused: `--privileged`, `-v /:/host`, another user, exec into or inspect of any other container (the runtime's included), volumes, builds, `docker cp`, events. Each refusal is logged as a warning with its reason (never the request body); a working worker causes none. Requests must use the API version the engine pins (`1.44`), so Docker 25 or later.
+
+It takes the workspace worker's `--id` and the same `LOOMCYCLE_WORKSPACE_ROOT` and `LOOMCYCLE_WORKSPACE_CONTAINER_*` settings (in the compose above, through one YAML anchor), and derives what it allows from them, so the two cannot disagree. It needs the workspace root and the egress directory mounted read-only at the same paths as on the host, and refuses to start without them.
+
+| Variable | Default | |
+|---|---|---|
+| `LOOMCYCLE_DOCKER_FILTER_LISTEN` | `:2375` | Where it listens: `host:port`, or `unix:///path` for a socket made 0600. |
+| `LOOMCYCLE_DOCKER_FILTER_DAEMON_SOCKET` | `/var/run/docker.sock` | The daemon's socket. |
+| `LOOMCYCLE_DOCKER_FILTER_SESSION_USER` | `65532:65532` | The uid:gid the worker runs sessions as (the `loomcycle-ws-worker` image's user). |
+
+- **Plain HTTP, no authentication.** Whoever reaches the port acts as the worker. Put it on an `internal` network that only the worker and the filter join, with no published port.
+- **One filter per worker, each on a network of its own.** A filter serves the one worker whose id it is given; a second worker on the same network could drive the first one's filter and act as that worker.
+- **Both from v1.175.0.** The filter refuses what an older worker sends (its start checks carry no label), so run the worker and the filter on the same release.
+- **What remains.** A worker that swaps a link into its own workspace directory between the filter's check and the daemon's mount can still win that race; the window is small, and the worker itself refuses a linked bind right before `docker run`. Closing it would take a worker that does not own the parent of what it binds.
+- **A shared worker** (`--worker-shared`) carries every tenant's commands, and the filter does not change that a session is the only wall between them: on such a host run sessions under gVisor (`LOOMCYCLE_WORKSPACE_CONTAINER_RUNTIME=runsc`) or Kata.
+- **Docker only.** The filter fronts a Docker daemon. With `LOOMCYCLE_WORKSPACE_CONTAINER_CLI=podman`, run a rootless podman owned by a dedicated user instead.
 
 | Variable | Default | |
 |---|---|---|

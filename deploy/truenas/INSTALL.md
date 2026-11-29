@@ -544,11 +544,15 @@ The deltas from the base install:
    engine allows; drop it to serve `--tenant`'s runs only. The conversion workers'
    `LOOMCYCLE_WORKER_TOKEN` is a different value that never attaches a workspace
    worker, so keep the two files apart.
-4. **Host Docker socket** — the worker bind-mounts `/var/run/docker.sock` (a
-   privileged grant; keep the box trusted) and joins the socket's group: replace
-   `DOCKER_GID` in the compose with `stat -c %g /var/run/docker.sock`. The session
-   image is pulled by the **host** Docker on the first command (public — no login
-   needed).
+4. **Host Docker socket** — only `docker-filter` mounts `/var/run/docker.sock` (a
+   privileged grant) and joins the socket's group: replace `DOCKER_GID` in the
+   compose with `stat -c %g /var/run/docker.sock`. The worker reaches the daemon
+   through the filter (`DOCKER_HOST=tcp://docker-filter:2375`), which forwards only
+   what the worker's engine sends and logs each refusal
+   (`docker filter: refused …`; a working worker causes none). Both need v1.175.0
+   or later, on the same release ([WORKERS.md](../../docs/WORKERS.md#the-worker-and-the-docker-socket)).
+   The session image is pulled by the **host** Docker on the first command (public —
+   no login needed).
 5. **PinchTab allowlist** — PinchTab browses **local-only** until you widen its IDPI
    allowlist; add the sites agents may browse, then restart it:
    ```sh
@@ -591,12 +595,14 @@ a workspace that asks for `go` or `cpp` on it. Guide:
    chown 65532:65532 /mnt/APPS2/loomcycle/workspaces-dev /mnt/APPS2/loomcycle/wsed
    chmod 0700 /mnt/APPS2/loomcycle/workspaces-dev /mnt/APPS2/loomcycle/wsed
    ```
-3. **The service**, beside `workspace-worker` in the compose. It uses the same
-   `workspace.worker.env` token (a worker is known by its token and its `--id`, so
-   one `workers:attach` token serves both), with its own `--id`:
+3. **The services**, beside `workspace-worker` in the compose: the worker and a
+   Docker filter of its own, on a network of its own (add `dockerapi-dev: {internal:
+   true}` under `networks:`), so neither worker can drive the other's filter. The
+   worker uses the same `workspace.worker.env` token (a worker is known by its token
+   and its `--id`, so one `workers:attach` token serves both), with its own `--id`:
    ```yaml
      workspace-worker-dev:
-       image: denngubsky/loomcycle-ws-worker:1.172.0   # the same release as workspace-worker
+       image: denngubsky/loomcycle-ws-worker:1.175.0   # the same release as workspace-worker
        command: [--role, workspace, --id, ws-dev]      # keep the id across restarts
        restart: unless-stopped
        depends_on:
@@ -604,7 +610,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
            condition: service_healthy
        env_file:
          - /mnt/APPS2/loomcycle/config/workspace.worker.env
-       environment:
+       environment: &wsdev-settings
          LOOMCYCLE_WORKER_DISPATCHER: loomcycle:7788
          LOOMCYCLE_WORKER_INSECURE: "1"
          LOOMCYCLE_WORKSPACE_ROOT: /mnt/APPS2/loomcycle/workspaces-dev
@@ -612,9 +618,8 @@ a workspace that asks for `go` or `cpp` on it. Guide:
          LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:1.172.0   # built in step 1
          LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /mnt/APPS2/loomcycle/wsed
          LOOMCYCLE_WORKSPACE_TOOLCHAINS: python,node,go,c,cpp,cmake,make
-       group_add: ["DOCKER_GID"]
+         DOCKER_HOST: tcp://docker-filter-dev:2375
        volumes:
-         - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
          - /mnt/APPS2/loomcycle/workspaces-dev:/mnt/APPS2/loomcycle/workspaces-dev
          - /mnt/APPS2/loomcycle/wsed:/mnt/APPS2/loomcycle/wsed
        read_only: true
@@ -622,7 +627,23 @@ a workspace that asks for `go` or `cpp` on it. Guide:
          - /scratch:size=1g,mode=0700,uid=65532,gid=65532
        cap_drop: [ALL]
        security_opt: ["no-new-privileges:true"]
-       networks: [workers]
+       networks: [workers, dockerapi-dev]
+
+     docker-filter-dev:
+       image: denngubsky/loomcycle-ws-worker:1.175.0
+       command: [--role, docker-filter, --id, ws-dev]   # the dev worker's own id
+       restart: unless-stopped
+       environment: *wsdev-settings
+       group_add: ["DOCKER_GID"]
+       volumes:
+         - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
+         - /mnt/APPS2/loomcycle/workspaces-dev:/mnt/APPS2/loomcycle/workspaces-dev:ro
+         - /mnt/APPS2/loomcycle/wsed:/mnt/APPS2/loomcycle/wsed:ro
+       read_only: true
+       cap_drop: [ALL]
+       security_opt: ["no-new-privileges:true"]
+       mem_limit: 256m
+       networks: [dockerapi-dev]
    ```
    The host's Docker uses the local image and does not try to pull it.
 4. **Check.** The worker's log names the toolchains it found
