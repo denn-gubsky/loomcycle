@@ -99,6 +99,10 @@ type OntologyRead struct {
 	Schemes []memrank.OntologyScheme
 	// Instances are the Instances section's entries in document order (RFC FO P1c-2).
 	Instances []memrank.OntologyInstance
+	// Measures are the Measures section's entries in document order (RFC GM P8.1), each
+	// checked against the classes, relations and schemes the document would put in
+	// force; one with any issue is out of force (InForce false) on its own.
+	Measures []memrank.OntologyMeasure
 	// SectionChunks maps each declared section kind to its chunk, so a proposal can be
 	// filed into the right section.
 	SectionChunks map[string]string
@@ -518,6 +522,7 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 		}
 	}
 	var review *memrank.ReviewPolicy
+	var measures []memrank.OntologyMeasure
 	for _, c := range kids[rootID] {
 		switch sectionOf[c.id] {
 		case memrank.SectionClasses:
@@ -541,6 +546,10 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 				}
 			}
 			review = &p
+		case memrank.SectionMeasures:
+			ms, msIssues := readMeasures(kids, c.id, entityName, bodyOf)
+			measures = append(measures, ms...)
+			issues = append(issues, msIssues...)
 		case sectionOutOfForce:
 			// An unknown section kind: nothing under it is read. Its own arm, so the
 			// catch-all below can never read it as a class.
@@ -554,12 +563,15 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 	// Against the classes the document WOULD put in force, seed included, as the
 	// scheme references are checked: a draft is told before it is confirmed.
 	issues = append(issues, memrank.FormerClassNameIssues(memrank.EffectiveClasses(out, true))...)
+	// Against what the document WOULD put in force, as the scheme references are.
+	memrank.CheckMeasureReferences(measures, memrank.EffectiveClasses(out, true),
+		memrank.EffectiveRelations(relations, sectionChunks[memrank.SectionRelations] != "", true), schemes)
 	read := OntologyRead{
 		Terms: out, Confirmed: confirmed, DepthCapped: depthCapped,
 		Proposals: withEntryMarks(withChangeMarks(proposals, chunkOf), chunkOf), DocumentID: docID, RootChunkID: rootID,
 		Sections: sections, Grammars: grammars, Issues: issues, RootRevision: rootRevision,
 		Relations: relations, SectionChunks: sectionChunks, partial: partial,
-		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review,
+		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review, Measures: measures,
 		classChunks: classChunks,
 	}
 	treeParent := make(map[string]string, len(src.rows))
@@ -581,6 +593,37 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 func checkedSchemes(schemes []memrank.OntologyScheme, terms []memrank.OntologyTerm, instances []memrank.OntologyInstance) []memrank.OntologyScheme {
 	memrank.CheckSchemeReferences(schemes, memrank.EffectiveClasses(terms, true), instances)
 	return schemes
+}
+
+// readMeasures reads the Measures section (RFC GM P8.1): each child of the section is
+// one measure, and measures do not nest — a chunk under a measure is reported and not
+// read, so a definition written there is not mistaken for one in force. A proposed or
+// rejected chunk is skipped: no proposal path files a measure yet (propose_entity
+// takes classes, relations, schemes and instances), and accepting one would need a
+// path that knows the kind. An unnamed chunk is skipped too; nothing names it.
+func readMeasures(kids map[string][]ontologyChunk, sectionID string, entityName func(ontologyChunk) string,
+	bodyOf func(string) string) ([]memrank.OntologyMeasure, []string) {
+	var out []memrank.OntologyMeasure
+	var issues []string
+	for _, c := range kids[sectionID] {
+		if memrank.IsInertEntityStatus(c.status) {
+			continue
+		}
+		name := entityName(c)
+		if name == "" {
+			continue
+		}
+		m := memrank.ParseMeasureBody(name, bodyOf(c.id))
+		m.ChunkID, m.EntryStatus = c.id, memrank.EntryStatusOf(c.status)
+		out = append(out, m)
+		for _, k := range kids[c.id] {
+			if !memrank.IsInertEntityStatus(k.status) {
+				issues = append(issues, "measures do not nest: the chunk "+strconv.Quote(memrank.TrimOntologyName(k.title))+
+					" under the measure "+strconv.Quote(name)+" is not read")
+			}
+		}
+	}
+	return out, issues
 }
 
 // expandTypeFilter turns a type filter into the type plus every type that is a

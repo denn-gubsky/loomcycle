@@ -55,6 +55,7 @@ const (
 	planKindScheme   = "scheme"
 	planKindConcept  = "concept"
 	planKindInstance = "instance"
+	planKindMeasure  = "measure" // RFC GM P8.1
 )
 
 // planEntry is one in-force entry of the ontology as a plan addresses it.
@@ -459,6 +460,12 @@ func planEntries(r OntologyRead) map[string]planEntry {
 			out[in.ChunkID] = *e
 		}
 	}
+	// A measure is an entry like any other, so @locked, retirement and the plan's
+	// fingerprint reach it through this index. Nothing is stored under a measure yet
+	// (P8.2 computes them), so a plan of one counts nothing and its changes stay direct.
+	for _, m := range r.Measures {
+		put(m.ChunkID, m.Name, memrank.SectionMeasures, planKindMeasure, m.Locked)
+	}
 	return out
 }
 
@@ -602,6 +609,8 @@ func planMoveParent(at string, e planEntry, parent string, r OntologyRead, entri
 	switch e.Kind {
 	case planKindScheme:
 		return refuse("is an entry; a scheme sits directly under the Schemes section")
+	case planKindMeasure:
+		return refuse("is an entry; a measure sits directly under the Measures section")
 	case planKindConcept:
 		if pe.Kind != planKindScheme && pe.Kind != planKindConcept {
 			return refuse("is not a scheme or a concept")
@@ -638,6 +647,9 @@ func ontologyIssues(r OntologyRead) []string {
 	}
 	for _, in := range r.Instances {
 		add("instance "+strconv.Quote(in.Name), in.Issues...)
+	}
+	for _, m := range r.Measures {
+		add("measure "+strconv.Quote(m.Name), m.Issues...)
 	}
 	if r.Review != nil {
 		add("review", r.Review.Issues...)
@@ -723,6 +735,14 @@ func entrySignature(r OntologyRead, e planEntry) string {
 		for _, in := range r.Instances {
 			if in.ChunkID == e.ChunkID {
 				v = instanceDeclaration(in)
+			}
+		}
+	case planKindMeasure:
+		for _, m := range r.Measures {
+			if m.ChunkID == e.ChunkID {
+				m = measureDeclaration(m)
+				m.Meaning = ""
+				v = m
 			}
 		}
 	}

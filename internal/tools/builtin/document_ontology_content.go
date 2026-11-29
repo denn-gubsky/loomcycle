@@ -11,8 +11,8 @@ package builtin
 // entrySignature compares, with the meaning added back — so an edit the plan calls a
 // directive change always moves the version. Left out on purpose: proposals and
 // rejections, the Review section (owner ruling, 2026-11-25), section headers, the
-// root, anything under a section this build does not know, advisories, and sibling
-// position (a concept's rank in an @ordered scheme is part of its declaration, so it
+// root, anything under a section this build does not know, advisories (a measure's
+// in_force with them: it follows from its issues), and sibling position (a concept's rank in an @ordered scheme is part of its declaration, so it
 // counts).
 
 import (
@@ -76,6 +76,15 @@ func conceptDeclaration(c memrank.OntologyConcept) memrank.OntologyConcept {
 func instanceDeclaration(in memrank.OntologyInstance) memrank.OntologyInstance {
 	in.Issues = nil
 	return in
+}
+
+// measureDeclaration is a measure as declared (RFC GM P8.1, RFC FO review §6: a
+// definition changes the content version). InForce follows from the issues, so it goes
+// with them: a measure taken out of force by an edit elsewhere moves the version
+// through that edit, not twice.
+func measureDeclaration(m memrank.OntologyMeasure) memrank.OntologyMeasure {
+	m.Issues, m.InForce = nil, false
+	return m
 }
 
 // ontologyContentVersion hashes the in-force entries of a read. treeParent maps each
@@ -190,6 +199,9 @@ func ontologyContentItems(r OntologyRead, treeParent map[string]string) []ontolo
 		// confirm of an ontology nobody edited.
 		d.RegistryKey = ""
 		add(in.ChunkID, planKindInstance, nearest(in.ChunkID, in.Parent, instNames), d)
+	}
+	for _, m := range r.Measures {
+		add(m.ChunkID, planKindMeasure, "", measureDeclaration(m)) // measures do not nest
 	}
 
 	sort.Slice(items, func(i, j int) bool { return items[i].ChunkID < items[j].ChunkID })
