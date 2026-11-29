@@ -286,23 +286,13 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	if err != nil {
 		return false, rep, err
 	}
-	rows, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(title, ''), position,
-		coalesce(status, ''), revision FROM chunks WHERE document_id = ? ORDER BY position`, read.DocumentID)
+	// The rows of the document the proposal is in: the main document, or the scheme
+	// document a concept proposed under a document scheme is filed in (RFC GM P1.5).
+	t, err := d.schemeAcceptTree(ctx, key, read, chunkID)
 	if err != nil {
 		return false, rep, err
 	}
-	kids := map[string][]proposalNode{}
-	byID := map[string]proposalNode{}
-	titles, statuses := map[string]string{}, map[string]string{}
-	for _, r := range rows.Rows {
-		if len(r) < 6 {
-			continue
-		}
-		n := proposalNode{id: asStr(r[0]), parent: asStr(r[1]), revision: asInt(r[5])}
-		titles[n.id], statuses[n.id] = memrank.TrimOntologyName(asStr(r[2])), strings.ToLower(asStr(r[4]))
-		kids[n.parent] = append(kids[n.parent], n)
-		byID[n.id] = n
-	}
+	kids, byID, titles, statuses := t.kids, t.byID, t.titles, t.statuses
 	self, ok := byID[chunkID]
 	if !ok || statuses[chunkID] != memrank.OntologyStatusProposed {
 		return false, rep, nil
@@ -315,6 +305,16 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	var one conceptProposalMark
 	if !isScheme && !proposalMark(self.body.Fields, conceptProposalField, &one) {
 		return false, rep, nil
+	}
+	if isScheme && t.inSchemeDoc {
+		return true, rep, fmt.Errorf("%w: a whole-scheme proposal is filed in the Schemes section, not in a scheme document",
+			ErrSchemeProposalInvalid)
+	}
+	// A scheme document's root stands for its scheme: a concept under it is checked as
+	// one under the scheme entry.
+	parent := self.parent
+	if entry, ok := t.entryOfRoot[parent]; ok {
+		parent = entry
 	}
 
 	// Gather the concepts: the proposed, marked chunks under the scheme. A chunk without
@@ -360,7 +360,7 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	if err != nil {
 		return true, rep, fmt.Errorf("%w: %v", ErrSchemeProposalInvalid, err)
 	}
-	if err := tagInForce(read, isScheme, self.parent, p.Name); err != nil {
+	if err := tagInForce(read, isScheme, parent, p.Name); err != nil {
 		return true, rep, fmt.Errorf("%w: %v", ErrSchemeProposalInvalid, err)
 	}
 	if r := retiredProjectsRefusal(read, p.Header.Projects); isScheme && r != nil {
@@ -388,7 +388,7 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	// hold it (a lock holds every entry above it).
 	adopted := p.Header.Origin == memrank.SchemeOriginAdopted
 	if !isScheme {
-		adopted = adoptedAbove(read, byID, self.parent)
+		adopted = adoptedAbove(read, byID, parent)
 	}
 	for i, n := range nodes {
 		dirs := flat[i].Directives()
