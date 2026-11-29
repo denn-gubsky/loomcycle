@@ -66,7 +66,7 @@ func (c *Container) Start(ctx context.Context, req StartRequest) (Process, error
 	args = append(args, argv...)
 	// Not CommandContext: the program outlives the call that started it.
 	// #nosec G204 -- the CLI is the operator's setting, run without a shell; the program is one the worker carries, started inside the session
-	cmd := exec.Command(c.opt.CLI, args...)
+	cmd := pinAPI(exec.Command(c.opt.CLI, args...))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

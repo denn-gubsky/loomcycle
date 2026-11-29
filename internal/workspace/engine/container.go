@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -34,6 +35,14 @@ const (
 	DefaultContainerPids     = 512
 	DefaultContainerTmpMB    = 256
 )
+
+// DockerAPIVersion is the Docker Engine API version every CLI call of the
+// engine speaks (RFC HJ §4), set as DOCKER_API_VERSION on each. One version
+// means one body schema for the requests the engine makes, which is what the
+// docker filter (`loomcycle worker --role docker-filter`) checks against and
+// nothing wider. 1.44 (Docker 25) is the oldest version every flag the engine
+// passes works at that Docker 29 still accepts by default (its minimum).
+const DockerAPIVersion = "1.44"
 
 // Bounds on the CLI calls the engine makes itself, never on a command.
 const (
@@ -215,6 +224,10 @@ func (c *Container) session(workspace string) string {
 // objects, read-only.
 const MirrorObjectsMount = "/mirror/objects"
 
+// mirrorsDir is where a worker keeps its git mirrors, in its root (the
+// worker's own name for it is the same).
+const mirrorsDir = ".loomcycle-mirrors"
+
 // hardening is the part of a session's run arguments that confines it. The
 // probe runs under it too, so what the worker reports is what a session has.
 //
@@ -290,7 +303,10 @@ func (c *Container) Probe(ctx context.Context, tcs []Toolchain) ([]string, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	args := append([]string{"run", "--rm"}, c.hardening("none")...)
+	args, err := c.probeArgs()
+	if err != nil {
+		return nil, err
+	}
 	args = append(args, c.opt.Image, "/bin/sh", "-c", script)
 	out, err := c.cli(ctx, args...)
 	if err != nil {
@@ -305,13 +321,32 @@ func (c *Container) Probe(ctx context.Context, tcs []Toolchain) ([]string, error
 func (c *Container) ProbeBrowser(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	args := append([]string{"run", "--rm"}, c.hardening("none")...)
+	args, err := c.probeArgs()
+	if err != nil {
+		return false, err
+	}
 	args = append(args, c.opt.Image, "/bin/sh", "-c", `command -v chromium >/dev/null 2>&1 && echo browser; true`)
 	out, err := c.cli(ctx, args...)
 	if err != nil {
 		return false, fmt.Errorf("container engine: starting a session of %s: %w", c.opt.Image, err)
 	}
 	return slices.Contains(strings.Fields(string(out)), "browser"), nil
+}
+
+// probeArgs start a probe: under a session's confinement, named and labelled
+// as this worker's (RFC HJ §4), so a probe killed before it started (a
+// Created container --rm never removes) is one Reconcile finds, and a docker
+// filter can require the worker's label on every create.
+func (c *Container) probeArgs() ([]string, error) {
+	tok, err := randomToken()
+	if err != nil {
+		return nil, err
+	}
+	a := []string{"run", "--rm", "--name", "loomws-" + c.opt.WorkerKey + "-probe-" + tok,
+		"--label", labelWorker + "=" + c.opt.WorkerKey,
+		"--label", labelRole + "=probe",
+	}
+	return append(a, c.hardening("none")...), nil
 }
 
 // Reconcile removes every session of this worker: at start, those a crash
@@ -371,6 +406,10 @@ func (c *Container) ensure(ctx context.Context, workspace, root string) error {
 	if err := c.egressUp(ctx, workspace); err != nil {
 		return err
 	}
+	// The bind sources as the worker sees them, checked right before the run
+	// (RFC HJ D3): root's parent is the worker's root.
+	wsRoot := filepath.Dir(root)
+	binds := []string{root}
 	mirror := ""
 	if c.opt.MirrorKeyFor != nil {
 		if key := c.opt.MirrorKeyFor(workspace); key != "" {
@@ -378,7 +417,18 @@ func (c *Container) ensure(ctx context.Context, workspace, root string) error {
 			if c.opt.HostRoot != "" {
 				base = c.opt.HostRoot
 			}
-			mirror = filepath.Join(base, ".loomcycle-mirrors", key, "objects")
+			mirror = filepath.Join(base, mirrorsDir, key, "objects")
+			binds = append(binds, filepath.Join(wsRoot, mirrorsDir, key, "objects"))
+		}
+	}
+	for _, b := range binds {
+		if err := noLinkBelow(wsRoot, b); err != nil {
+			return err
+		}
+	}
+	if c.egress != nil {
+		if err := noLinkBelow(c.egress.opt.Dir, filepath.Join(c.egress.dir, cargoConfigFile)); err != nil {
+			return err
 		}
 	}
 	if _, err := c.cli(ctx, c.runArgs(workspace, hostDir, mirror)...); err != nil {
@@ -446,7 +496,7 @@ func (c *Container) Exec(ctx context.Context, req ExecRequest) (ExecResult, erro
 	// Not CommandContext: killing the CLI client would leave the command
 	// running in the session. The kill below goes through the engine.
 	// #nosec G204 -- the CLI is the operator's setting, run without a shell; the agent's command is an argument of a shell inside the session, which is what this engine is for
-	cmd := exec.Command(c.opt.CLI, "exec", "-w", cwd, name, "/bin/sh", "-c", execWrapper, "sh", req.Command, token)
+	cmd := pinAPI(exec.Command(c.opt.CLI, "exec", "-w", cwd, name, "/bin/sh", "-c", execWrapper, "sh", req.Command, token))
 	out := &capped{max: c.opt.MaxOutput}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -521,7 +571,7 @@ func (c *Container) kill(name, token string, cmd *exec.Cmd, waited <-chan error)
 // carries its standard error.
 func (c *Container) cli(ctx context.Context, args ...string) ([]byte, error) {
 	// #nosec G204 -- the CLI is the operator's setting and every argument is built here from checked names, never a shell
-	cmd := exec.CommandContext(ctx, c.opt.CLI, args...)
+	cmd := pinAPI(exec.CommandContext(ctx, c.opt.CLI, args...))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &limited{buf: &stdout, max: 1 << 20}, &limited{buf: &stderr, max: 64 << 10}
 	if err := cmd.Run(); err != nil {
@@ -532,6 +582,14 @@ func (c *Container) cli(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("%s %s: %w: %s", c.opt.CLI, args[0], err, msg)
 	}
 	return stdout.Bytes(), nil
+}
+
+// pinAPI makes cmd, a call of the container CLI, speak DockerAPIVersion: its
+// environment is this process's, with that one variable set last, so an
+// operator's own DOCKER_API_VERSION never wins.
+func pinAPI(cmd *exec.Cmd) *exec.Cmd {
+	cmd.Env = append(os.Environ(), "DOCKER_API_VERSION="+DockerAPIVersion)
+	return cmd
 }
 
 // limited keeps the first max bytes written to it.
