@@ -89,15 +89,30 @@ func TestOntologyRead_MeasureFailingItsChecksIsOutOfForceAlone(t *testing.T) {
 	}
 }
 
-// TestOntologyRead_ChunkUnderAMeasureIsNotRead: measures do not nest.
-func TestOntologyRead_ChunkUnderAMeasureIsNotRead(t *testing.T) {
+// TestOntologyRead_NoMeasuresSectionReadsNoMeasures: without the section nothing is a
+// measure — not the root, whose parent is the empty id a missing section names.
+func TestOntologyRead_NoMeasuresSectionReadsNoMeasures(t *testing.T) {
+	read := newRetiredFixture(t).read()
+	if read.Measures != nil {
+		t.Errorf("an ontology without a Measures section reads %d measures: %+v", len(read.Measures), read.Measures)
+	}
+}
+
+// TestOntologyRead_ChunkUnderAMeasureTakesItOutOfForce: measures do not nest; a factor
+// written in a child chunk is not read, so the measure it was meant for is out of force
+// rather than computed without it.
+func TestOntologyRead_ChunkUnderAMeasureTakesItOutOfForce(t *testing.T) {
 	f := newChangeFixture(t, measuresOntologyMD+"\n#### weights\n@factor two = 2\n")
 	read := f.read()
 	if len(read.Measures) != 3 {
 		t.Fatalf("measures = %d, want 3", len(read.Measures))
 	}
-	if !strings.Contains(strings.Join(read.Issues, "\n"), `the chunk "weights" under the measure "tone-index" is not read`) {
-		t.Errorf("issues = %v", read.Issues)
+	m := measureOf(t, read, "tone-index")
+	if m.InForce || !strings.Contains(strings.Join(m.Issues, "; "), `the chunk "weights" under it is not read`) {
+		t.Errorf("tone-index: in force %v, issues %v", m.InForce, m.Issues)
+	}
+	if s := measureOf(t, read, "standing"); !s.InForce {
+		t.Errorf("standing is out of force: %v", s.Issues)
 	}
 }
 

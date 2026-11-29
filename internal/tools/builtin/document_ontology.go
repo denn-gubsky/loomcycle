@@ -522,7 +522,6 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 		}
 	}
 	var review *memrank.ReviewPolicy
-	var measures []memrank.OntologyMeasure
 	for _, c := range kids[rootID] {
 		switch sectionOf[c.id] {
 		case memrank.SectionClasses:
@@ -546,13 +545,9 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 				}
 			}
 			review = &p
-		case memrank.SectionMeasures:
-			ms, msIssues := readMeasures(kids, c.id, entityName, bodyOf)
-			measures = append(measures, ms...)
-			issues = append(issues, msIssues...)
-		case sectionOutOfForce:
-			// An unknown section kind: nothing under it is read. Its own arm, so the
-			// catch-all below can never read it as a class.
+		case memrank.SectionMeasures, sectionOutOfForce:
+			// Measures are read once the classes are (readMeasures); an unknown section
+			// kind not at all. Their own arm, so the catch-all never reads them as classes.
 		default: // no directive: a class as before sections, unless a whole proposed scheme
 			if !sw.rootProposal(c) {
 				walk([]ontologyChunk{c}, rootID, "", 1, false)
@@ -563,16 +558,13 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 	// Against the classes the document WOULD put in force, seed included, as the
 	// scheme references are checked: a draft is told before it is confirmed.
 	issues = append(issues, memrank.FormerClassNameIssues(memrank.EffectiveClasses(out, true))...)
-	// Against what the document WOULD put in force, as the scheme references are.
-	memrank.CheckMeasureReferences(measures, memrank.EffectiveClasses(out, true),
-		memrank.EffectiveRelations(relations, sectionChunks[memrank.SectionRelations] != "", true), schemes)
 	read := OntologyRead{
 		Terms: out, Confirmed: confirmed, DepthCapped: depthCapped,
 		Proposals: withEntryMarks(withChangeMarks(proposals, chunkOf), chunkOf), DocumentID: docID, RootChunkID: rootID,
 		Sections: sections, Grammars: grammars, Issues: issues, RootRevision: rootRevision,
 		Relations: relations, SectionChunks: sectionChunks, partial: partial,
-		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review, Measures: measures,
-		classChunks: classChunks,
+		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review,
+		classChunks: classChunks, Measures: readMeasures(kids, sectionChunks, entityName, bodyOf, out, relations, schemes),
 	}
 	treeParent := make(map[string]string, len(src.rows))
 	for parent, cs := range kids {
@@ -595,17 +587,23 @@ func checkedSchemes(schemes []memrank.OntologyScheme, terms []memrank.OntologyTe
 	return schemes
 }
 
-// readMeasures reads the Measures section (RFC GM P8.1): each child of the section is
-// one measure, and measures do not nest — a chunk under a measure is reported and not
-// read, so a definition written there is not mistaken for one in force. A proposed or
-// rejected chunk is skipped: no proposal path files a measure yet (propose_entity
+// readMeasures reads the Measures section (RFC GM P8.1) and checks each measure against
+// the classes, relations and schemes the document WOULD put in force, as the scheme
+// references are checked. Each child of the section is one measure. Measures do not
+// nest: a chunk under one is not read, and takes the measure out of force, since a
+// factor written there would otherwise be silently left out of the formula. A proposed
+// or rejected chunk is skipped: no proposal path files a measure yet (propose_entity
 // takes classes, relations, schemes and instances), and accepting one would need a
 // path that knows the kind. An unnamed chunk is skipped too; nothing names it.
-func readMeasures(kids map[string][]ontologyChunk, sectionID string, entityName func(ontologyChunk) string,
-	bodyOf func(string) string) ([]memrank.OntologyMeasure, []string) {
+func readMeasures(kids map[string][]ontologyChunk, sectionChunks map[string]string, entityName func(ontologyChunk) string,
+	bodyOf func(string) string, terms []memrank.OntologyTerm, relations []memrank.OntologyRelation,
+	schemes []memrank.OntologyScheme) []memrank.OntologyMeasure {
+	section := sectionChunks[memrank.SectionMeasures]
+	if section == "" {
+		return nil // kids[""] is the root's own row: no section must read as no measures
+	}
 	var out []memrank.OntologyMeasure
-	var issues []string
-	for _, c := range kids[sectionID] {
+	for _, c := range kids[section] {
 		if memrank.IsInertEntityStatus(c.status) {
 			continue
 		}
@@ -615,15 +613,17 @@ func readMeasures(kids map[string][]ontologyChunk, sectionID string, entityName 
 		}
 		m := memrank.ParseMeasureBody(name, bodyOf(c.id))
 		m.ChunkID, m.EntryStatus = c.id, memrank.EntryStatusOf(c.status)
-		out = append(out, m)
 		for _, k := range kids[c.id] {
 			if !memrank.IsInertEntityStatus(k.status) {
-				issues = append(issues, "measures do not nest: the chunk "+strconv.Quote(memrank.TrimOntologyName(k.title))+
-					" under the measure "+strconv.Quote(name)+" is not read")
+				m.Issues = append(m.Issues, "measures do not nest: the chunk "+strconv.Quote(memrank.TrimOntologyName(k.title))+
+					" under it is not read")
 			}
 		}
+		out = append(out, m)
 	}
-	return out, issues
+	memrank.CheckMeasureReferences(out, memrank.EffectiveClasses(terms, true),
+		memrank.EffectiveRelations(relations, sectionChunks[memrank.SectionRelations] != "", true), schemes)
+	return out
 }
 
 // expandTypeFilter turns a type filter into the type plus every type that is a
