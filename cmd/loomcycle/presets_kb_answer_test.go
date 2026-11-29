@@ -24,7 +24,9 @@ import (
 type answerFake struct {
 	mu sync.Mutex
 	// hits is what the search returns, in order; searchErr fails it instead.
+	// hitsFor, when it names the query, answers that query's search instead.
 	hits      []map[string]any
+	hitsFor   map[string][]map[string]any
 	searchErr string
 	// rerank is put beside the hits (reranked, rerank_reason); nil reports a
 	// reranked search.
@@ -39,6 +41,9 @@ type answerFake struct {
 	// reply is kb/read's answer; status its terminal status (default completed).
 	reply  string
 	status string
+	// rewrite is kb/rewrite's reply, spawned only with the rewrites switch on.
+	rewrite  string
+	rewrites []map[string]any
 
 	docCalls []map[string]any
 	spawns   []map[string]any
@@ -71,9 +76,13 @@ func (d *answerFakeDocument) Execute(_ context.Context, raw json.RawMessage) (to
 		if d.f.searchErr != "" {
 			return tools.Result{IsError: true, Text: d.f.searchErr}, nil
 		}
-		out := map[string]any{"chunks": d.f.hits, "reranked": true}
+		hits := d.f.hits
+		if h, ok := d.f.hitsFor[fmt.Sprint(in["query"])]; ok {
+			hits = h
+		}
+		out := map[string]any{"chunks": hits, "reranked": true}
 		if d.f.rerank != nil {
-			out = map[string]any{"chunks": d.f.hits}
+			out = map[string]any{"chunks": hits}
 			for k, v := range d.f.rerank {
 				out[k] = v
 			}
@@ -129,6 +138,12 @@ func (a *answerFakeAgent) InputSchema() json.RawMessage { return json.RawMessage
 func (a *answerFakeAgent) Execute(_ context.Context, raw json.RawMessage) (tools.Result, error) {
 	var in map[string]any
 	_ = json.Unmarshal(raw, &in)
+	if in["name"] == "kb/rewrite" && in["result"] == "object" && in["op"] == nil {
+		a.f.mu.Lock()
+		a.f.rewrites = append(a.f.rewrites, in)
+		a.f.mu.Unlock()
+		return okResult(map[string]any{"agent_id": "x", "run_id": "rewrite1", "status": "completed", "final_text": a.f.rewrite})
+	}
 	if in["name"] != "kb/read" || in["result"] != "object" || in["op"] != nil {
 		return tools.Result{IsError: true, Text: "kb/answer may only spawn kb/read once: " + string(raw)}, nil
 	}
