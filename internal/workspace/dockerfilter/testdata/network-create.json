@@ -1,0 +1,22 @@
+{
+ "Name": "loomws-{{KEY}}-ws1-net",
+ "Driver": "bridge",
+ "Scope": "",
+ "IPAM": {
+  "Driver": "default",
+  "Options": {},
+  "Config": []
+ },
+ "Internal": true,
+ "Attachable": false,
+ "Ingress": false,
+ "ConfigOnly": false,
+ "ConfigFrom": null,
+ "Options": {
+  "com.docker.network.bridge.inhibit_ipv4": "true"
+ },
+ "Labels": {
+  "loomcycle.workspace": "ws1",
+  "loomcycle.workspace.worker": "{{KEY}}"
+ }
+}

@@ -61,8 +61,8 @@ type workerRoleBound struct {
 var workerRole = workerRoleBound{
 	engine:       "internal/workspace/engine",
 	mainPkg:      "cmd/loomcycle",
-	packages:     []string{"internal/workspace/worker", "internal/workspace/kernel", "cmd/loomcycle"},
-	files:        []string{"worker_cmd.go", "worker_workspace_cmd.go"},
+	packages:     []string{"internal/workspace/worker", "internal/workspace/kernel", "internal/workspace/dockerfilter", "cmd/loomcycle"},
+	files:        []string{"worker_cmd.go", "worker_workspace_cmd.go", "worker_dockerfilter_cmd.go"},
 	entry:        "runWorker",
 	entryCallers: []string{"boot_cli.go"},
 }
