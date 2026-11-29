@@ -4725,6 +4725,14 @@ The workspace worker reads these variables, beside `LOOMCYCLE_WORKER_DISPATCHER`
 | `LOOMCYCLE_WORKSPACE_TOOLCHAINS` | `python,node` | Comma-separated toolchains the worker probes for and, when found, reports to the core, so a workspace asking for them is placed on it (RFC HH). Each entry is a catalog name (`python`, `node`, `go`, `c`, `cpp`, `cmake`, `make`, `rust`, `java`, `dotnet`, `ruby`, `php`) or `name=binary[\|binary…]`, e.g. `python,node,go,cpp,cmake`. Names and binaries are `a-z 0-9 . + _ -` starting with a letter, at most 32 entries; a malformed entry stops the worker at start. A declared toolchain the probe does not find is not reported, and the worker logs a warning naming it. A local worker (`workspace.mode: local`) takes it from the runtime's environment. [WORKSPACES.md](WORKSPACES.md#toolchains) is the guide. |
 | `LOOMCYCLE_WORKSPACE_COMMANDS` | — (any) | Comma-separated program names a workspace command may start with, e.g. `python3,node,npm`. Set, a command must be one simple command whose first word is listed: shell control characters (`; & \| < > $ ( )`, backquote, newline) are refused, so `python3 x; rm -rf ~` does not run `rm`. It names programs, not what they do: a listed interpreter runs any code it is given. **Not a sandbox** — the host engine runs every command as the worker's user with no isolation; this only narrows which programs are started. |
 
+The docker filter (`loomcycle worker --role docker-filter --id <the workspace worker's --id>`, RFC HJ) holds the Docker daemon's socket for a workspace worker on the `container` engine, whose `DOCKER_HOST` then points at it. It reads `LOOMCYCLE_WORKSPACE_ROOT` and the `LOOMCYCLE_WORKSPACE_CONTAINER_*` variables above with the worker's own values, and its bind roots (the root or `_HOST_ROOT`, and the egress directory) must be mounted into it read-only at the same path. It speaks plain HTTP with no authentication: give it a network only it and the worker share. Its own variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LOOMCYCLE_DOCKER_FILTER_LISTEN` | `:2375` | Where the filter listens: `host:port`, or `unix:///path` for a socket made 0600. |
+| `LOOMCYCLE_DOCKER_FILTER_DAEMON_SOCKET` | `/var/run/docker.sock` | The daemon's socket, which only the filter holds. |
+| `LOOMCYCLE_DOCKER_FILTER_SESSION_USER` | `65532:65532` | The uid:gid the worker runs its sessions as (its own; the default is the `loomcycle-ws-worker` image's user). A create naming another user is refused. |
+
 `/metrics` adds `loomcycle_workspace_workers`, `loomcycle_workspace_ops_total{op,outcome}` (outcome `ok`, `cancelled` or an error class such as `worker_lost`) and `loomcycle_workspace_worker_deaths_total`.
 
 #### Pages a client keeps and frames (RFC HI)

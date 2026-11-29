@@ -213,11 +213,19 @@ func WorkerKey(workerID, root string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// labelWorker marks a session with the worker it belongs to.
-const labelWorker = "loomcycle.workspace.worker"
+// LabelWorker marks every container and network of a worker with its key.
+// A docker filter (RFC HJ §2.3) takes an object carrying it, with this
+// worker's key, as the worker's own.
+const LabelWorker = "loomcycle.workspace.worker"
+
+const labelWorker = LabelWorker
+
+// NamePrefix starts the name of every container and network of the worker
+// whose key it is: never hex, so a name is never read as an Id prefix.
+func NamePrefix(workerKey string) string { return "loomws-" + workerKey + "-" }
 
 func (c *Container) session(workspace string) string {
-	return "loomws-" + c.opt.WorkerKey + "-" + workspace
+	return NamePrefix(c.opt.WorkerKey) + workspace
 }
 
 // MirrorObjectsMount is where a git workspace's session sees its mirror's
@@ -342,7 +350,7 @@ func (c *Container) probeArgs() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := []string{"run", "--rm", "--name", "loomws-" + c.opt.WorkerKey + "-probe-" + tok,
+	a := []string{"run", "--rm", "--name", NamePrefix(c.opt.WorkerKey) + "probe-" + tok,
 		"--label", labelWorker + "=" + c.opt.WorkerKey,
 		"--label", labelRole + "=probe",
 	}

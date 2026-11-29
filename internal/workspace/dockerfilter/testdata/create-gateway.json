@@ -1,0 +1,134 @@
+{
+ "Hostname": "",
+ "Domainname": "",
+ "User": "{{USER}}",
+ "AttachStdin": false,
+ "AttachStdout": false,
+ "AttachStderr": false,
+ "Tty": false,
+ "OpenStdin": false,
+ "StdinOnce": false,
+ "Env": null,
+ "Cmd": [
+  "python3",
+  "-I",
+  "/opt/loomgw/gateway.py"
+ ],
+ "Image": "{{IMAGE}}",
+ "Volumes": {},
+ "WorkingDir": "",
+ "Entrypoint": null,
+ "Labels": {
+  "loomcycle.workspace": "ws1",
+  "loomcycle.workspace.role": "gateway",
+  "loomcycle.workspace.worker": "{{KEY}}"
+ },
+ "HostConfig": {
+  "Binds": [
+   "{{EGRESS}}/bc937ad7fd7c3261:/run/loomgw:ro",
+   "{{EGRESS}}/gateway.py:/opt/loomgw/gateway.py:ro"
+  ],
+  "ContainerIDFile": "",
+  "LogConfig": {
+   "Type": "",
+   "Config": {}
+  },
+  "NetworkMode": "loomws-{{KEY}}-ws1-net",
+  "PortBindings": {},
+  "RestartPolicy": {
+   "Name": "no",
+   "MaximumRetryCount": 0
+  },
+  "AutoRemove": false,
+  "VolumeDriver": "",
+  "VolumesFrom": null,
+  "ConsoleSize": [
+   0,
+   0
+  ],
+  "CapAdd": null,
+  "CapDrop": [
+   "ALL"
+  ],
+  "CgroupnsMode": "",
+  "Dns": null,
+  "DnsOptions": [],
+  "DnsSearch": [],
+  "ExtraHosts": null,
+  "GroupAdd": null,
+  "IpcMode": "",
+  "Cgroup": "",
+  "Links": null,
+  "OomScoreAdj": 0,
+  "PidMode": "",
+  "Privileged": false,
+  "PublishAllPorts": false,
+  "ReadonlyRootfs": true,
+  "SecurityOpt": [
+   "no-new-privileges"
+  ],
+  "UTSMode": "",
+  "UsernsMode": "",
+  "ShmSize": 0,
+  "Sysctls": {
+   "net.ipv4.ip_unprivileged_port_start": "0"
+  },
+  "Runtime": "{{RUNTIME}}",
+  "Isolation": "",
+  "CpuShares": 0,
+  "Memory": 100663296,
+  "NanoCpus": 500000000,
+  "CgroupParent": "",
+  "BlkioWeight": 0,
+  "BlkioWeightDevice": [],
+  "BlkioDeviceReadBps": [],
+  "BlkioDeviceWriteBps": [],
+  "BlkioDeviceReadIOps": [],
+  "BlkioDeviceWriteIOps": [],
+  "CpuPeriod": 0,
+  "CpuQuota": 0,
+  "CpuRealtimePeriod": 0,
+  "CpuRealtimeRuntime": 0,
+  "CpusetCpus": "",
+  "CpusetMems": "",
+  "Devices": [],
+  "DeviceCgroupRules": null,
+  "DeviceRequests": null,
+  "MemoryReservation": 0,
+  "MemorySwap": 100663296,
+  "MemorySwappiness": -1,
+  "OomKillDisable": false,
+  "PidsLimit": 300,
+  "Ulimits": null,
+  "CpuCount": 0,
+  "CpuPercent": 0,
+  "IOMaximumIOps": 0,
+  "IOMaximumBandwidth": 0,
+  "MaskedPaths": null,
+  "ReadonlyPaths": null,
+  "Init": true
+ },
+ "NetworkingConfig": {
+  "EndpointsConfig": {
+   "loomws-{{KEY}}-ws1-net": {
+    "IPAMConfig": null,
+    "Links": null,
+    "Aliases": [
+     "egress"
+    ],
+    "DriverOpts": null,
+    "GwPriority": 0,
+    "NetworkID": "",
+    "EndpointID": "",
+    "Gateway": "",
+    "IPAddress": "",
+    "MacAddress": "",
+    "IPPrefixLen": 0,
+    "IPv6Gateway": "",
+    "GlobalIPv6Address": "",
+    "GlobalIPv6PrefixLen": 0,
+    "DNSNames": null
+   }
+  }
+ }
+}

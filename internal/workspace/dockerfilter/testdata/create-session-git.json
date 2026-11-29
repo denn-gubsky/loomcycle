@@ -1,0 +1,117 @@
+{
+ "Hostname": "",
+ "Domainname": "",
+ "User": "{{USER}}",
+ "AttachStdin": false,
+ "AttachStdout": false,
+ "AttachStderr": false,
+ "Tty": false,
+ "OpenStdin": false,
+ "StdinOnce": false,
+ "Env": [
+  "HOME=/workspace",
+  "TMPDIR=/tmp",
+  "XDG_CACHE_HOME=/workspace/.cache",
+  "PIP_CACHE_DIR=/workspace/.cache/pip",
+  "npm_config_cache=/workspace/.cache/npm"
+ ],
+ "Cmd": [
+  "sleep",
+  "infinity"
+ ],
+ "Image": "{{IMAGE}}",
+ "Volumes": {},
+ "WorkingDir": "/workspace",
+ "Entrypoint": null,
+ "Labels": {
+  "loomcycle.workspace": "ws1",
+  "loomcycle.workspace.worker": "{{KEY}}"
+ },
+ "HostConfig": {
+  "Binds": [
+   "{{ROOT}}/.loomcycle-mirrors/0123456789abcdef0123456789abcdef/objects:/mirror/objects:ro",
+   "{{ROOT}}/ws1:/workspace:rw"
+  ],
+  "ContainerIDFile": "",
+  "LogConfig": {
+   "Type": "",
+   "Config": {}
+  },
+  "NetworkMode": "none",
+  "PortBindings": {},
+  "RestartPolicy": {
+   "Name": "no",
+   "MaximumRetryCount": 0
+  },
+  "AutoRemove": false,
+  "VolumeDriver": "",
+  "VolumesFrom": null,
+  "ConsoleSize": [
+   0,
+   0
+  ],
+  "CapAdd": null,
+  "CapDrop": [
+   "ALL"
+  ],
+  "CgroupnsMode": "",
+  "Dns": null,
+  "DnsOptions": [],
+  "DnsSearch": [],
+  "ExtraHosts": null,
+  "GroupAdd": null,
+  "IpcMode": "",
+  "Cgroup": "",
+  "Links": null,
+  "OomScoreAdj": 0,
+  "PidMode": "",
+  "Privileged": false,
+  "PublishAllPorts": false,
+  "ReadonlyRootfs": true,
+  "SecurityOpt": [
+   "no-new-privileges"
+  ],
+  "Tmpfs": {
+   "/tmp": "rw,size=16m,mode=1777,nosuid,nodev,exec"
+  },
+  "UTSMode": "",
+  "UsernsMode": "",
+  "ShmSize": 0,
+  "Isolation": "",
+  "CpuShares": 0,
+  "Memory": 268435456,
+  "NanoCpus": 2000000000,
+  "CgroupParent": "",
+  "BlkioWeight": 0,
+  "BlkioWeightDevice": [],
+  "BlkioDeviceReadBps": [],
+  "BlkioDeviceWriteBps": [],
+  "BlkioDeviceReadIOps": [],
+  "BlkioDeviceWriteIOps": [],
+  "CpuPeriod": 0,
+  "CpuQuota": 0,
+  "CpuRealtimePeriod": 0,
+  "CpuRealtimeRuntime": 0,
+  "CpusetCpus": "",
+  "CpusetMems": "",
+  "Devices": [],
+  "DeviceCgroupRules": null,
+  "DeviceRequests": null,
+  "MemoryReservation": 0,
+  "MemorySwap": 268435456,
+  "MemorySwappiness": -1,
+  "OomKillDisable": false,
+  "PidsLimit": 128,
+  "Ulimits": null,
+  "CpuCount": 0,
+  "CpuPercent": 0,
+  "IOMaximumIOps": 0,
+  "IOMaximumBandwidth": 0,
+  "MaskedPaths": null,
+  "ReadonlyPaths": null,
+  "Init": true
+ },
+ "NetworkingConfig": {
+  "EndpointsConfig": {}
+ }
+}
