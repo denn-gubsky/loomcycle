@@ -66,6 +66,9 @@ networks:
   # or workspace worker reaches the runtime's worker endpoint (7788) and nothing else.
   workers:
     internal: true
+  # The Docker API network: workspace-worker and docker-filter, nothing else.
+  dockerapi:
+    internal: true
 
 services:
   # One-shot schema migration: runs `loomcycle migrate up`, then exits; the runtime
@@ -142,13 +145,15 @@ services:
 
   # ── Workspace worker on the container engine (RFC GW, docs/WORKERS.md) ───────
   # Holds the agents' workspaces and runs each one's commands in a session
-  # container of its own on the HOST Docker daemon (via the mounted socket). It is
-  # the one PRIVILEGED component — it can control host Docker — so it has no
-  # published port and sits on the internal workers network only; the sessions
-  # hold no such right. A session reaches the network only through the runtime's
-  # egress routes, through this worker's egress directory.
+  # container of its own on the HOST Docker daemon. It never holds the daemon's
+  # socket: it reaches the daemon only through docker-filter below (RFC HJ),
+  # which lets through only what this worker's engine sends. It has no
+  # published port and sits on internal networks only. A session reaches the
+  # network only through the runtime's egress routes, through this worker's
+  # egress directory. The worker and the filter need v1.175.0 or later, on the
+  # same release.
   workspace-worker:
-    image: denngubsky/loomcycle-ws-worker:1.172.0
+    image: denngubsky/loomcycle-ws-worker:1.175.0
     command: [--role, workspace, --id, ws1]   # keep the id across restarts: it owns the workspaces on disk
     restart: unless-stopped
     depends_on:
@@ -157,7 +162,7 @@ services:
     env_file:
       # ONLY LOOMCYCLE_WORKER_TOKEN: a minted workers:attach token (INSTALL.md).
       - /mnt/tank/loomcycle/config/workspace.worker.env
-    environment:
+    environment: &ws1-settings
       LOOMCYCLE_WORKER_DISPATCHER: loomcycle:7788
       LOOMCYCLE_WORKER_INSECURE: "1"            # plain gRPC on the internal workers network
       LOOMCYCLE_WORKSPACE_ROOT: /mnt/tank/loomcycle/workspaces
@@ -166,9 +171,8 @@ services:
       # Chromium for Workspace op=screenshot. Keep it on the runtime's release.
       LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:1.172.0
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /mnt/tank/loomcycle/wse
-    group_add: ["DOCKER_GID"]                   # stat -c %g /var/run/docker.sock
+      DOCKER_HOST: tcp://docker-filter:2375     # the filter, never the socket itself
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
       # The same paths inside and out, so the host daemon finds what the worker names.
       - /mnt/tank/loomcycle/workspaces:/mnt/tank/loomcycle/workspaces
       - /mnt/tank/loomcycle/wse:/mnt/tank/loomcycle/wse
@@ -177,7 +181,30 @@ services:
       - /scratch:size=1g,mode=0700,uid=65532,gid=65532
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    networks: [workers]
+    networks: [workers, dockerapi]
+
+  # ── Docker filter (RFC HJ, docs/WORKERS.md) ──────────────────────────────────
+  # The ONE holder of the host Docker socket — PRIVILEGED. It forwards only what
+  # workspace-worker's engine sends (its session image and user, binds below its
+  # two directories, its own containers and networks) and refuses the rest,
+  # logging each refusal. Plain HTTP with no auth: it sits on dockerapi, an
+  # internal network only the worker shares, with no published port.
+  docker-filter:
+    image: denngubsky/loomcycle-ws-worker:1.175.0   # the worker's release
+    command: [--role, docker-filter, --id, ws1]     # the worker's own id
+    restart: unless-stopped
+    environment: *ws1-settings                     # the worker's settings: what it enforces
+    group_add: ["DOCKER_GID"]                       # stat -c %g /var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
+      # Read-only, at the same paths: it checks each bind source here.
+      - /mnt/tank/loomcycle/workspaces:/mnt/tank/loomcycle/workspaces:ro
+      - /mnt/tank/loomcycle/wse:/mnt/tank/loomcycle/wse:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [dockerapi]
 
   # ── Headless browser (PinchTab) — internal MCP browser (mcp__browser__*). ──────
   # stdio-only MCP, so loomcycle spawns `pinchtab … mcp` (the client is baked into the
