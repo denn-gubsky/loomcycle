@@ -29,7 +29,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -170,14 +169,8 @@ func (d *Document) measureDeclared(ctx context.Context, in docInput) (tools.Resu
 	if !ok {
 		return errBusiness(measureOp+": the tenant ontology could not be read", "Retry the call; a store fault is usually transient."), nil
 	}
-	m, found := declaredMeasureNamed(read, in.Measure)
-	if !found {
-		return errValidation(fmt.Sprintf("%s: %q is not a built-in series, nor a measure the confirmed ontology declares", measureOp, in.Measure),
-			"Pass count, share, shift or unplaced, or a measure describe_ontology lists under measures."), nil
-	}
-	if r := d.declaredReadAccess(ctx, m); r != nil {
-		return *r, nil
-	}
+	// As the built-in path asks, and before any measure name is looked up: a measure is
+	// a part of the ontology document.
 	acl := d.newDocACL(ctx, key)
 	if read.DocumentID != "" && acl != nil {
 		if r, err := acl.document(ctx, measureOp, "read", read.DocumentID); err != nil {
@@ -185,6 +178,10 @@ func (d *Document) measureDeclared(ctx context.Context, in docInput) (tools.Resu
 		} else if r != nil {
 			return *r, nil
 		}
+	}
+	m, res := d.declaredReadable(ctx, read, in.Measure)
+	if res != nil {
+		return *res, nil
 	}
 	targets, res := d.declaredTargets(ctx, key, read, m, in)
 	if res != nil {
@@ -225,57 +222,54 @@ func (d *Document) measureDeclared(ctx context.Context, in docInput) (tools.Resu
 	return jsonResult(ans)
 }
 
-// declaredReadAccess refuses a caller who may not read m: a measure naming no group, a
-// group the tenant does not have now, a catalogue that cannot be read (fail closed), and
-// a caller outside the group.
-func (d *Document) declaredReadAccess(ctx context.Context, m memrank.OntologyMeasure) *tools.Result {
-	refuse := func(msg, hint string) *tools.Result {
-		r := errPermission(measureOp+": permission: "+msg, hint)
-		return &r
-	}
-	if m.ACL == "" {
-		return refuse(fmt.Sprintf("measure %q names no @acl group, so nobody may read it", m.Name), "Ask an operator to give the measure an @acl group.")
-	}
+// declaredReadable is the measure named, when the caller may read it. ONE refusal for an
+// unknown name, a measure naming no group, a group the tenant does not have now, and a
+// caller outside the group, so a caller who may not read a measure learns neither that
+// it exists nor what its group is called (security review of P8.2). An operator sees the
+// measure's group and its state in describe_ontology and the pass report. The groups
+// are read before the name is looked up, so a store fault refuses every name alike
+// (fail closed).
+func (d *Document) declaredReadable(ctx context.Context, read OntologyRead, name string) (memrank.OntologyMeasure, *tools.Result) {
 	groups := d.loadPolicyGroups(ctx)
-	if groups.fault {
-		r := errBusiness(measureOp+": the tenant's groups could not be read, so access to the measure cannot be checked", "Retry the call; a store fault is usually transient.")
-		return &r
+	mine, err := d.callerGroups(ctx, groups)
+	if groups.fault || err != nil {
+		r := errBusiness(measureOp+": the tenant's groups could not be read, so access cannot be checked", "Retry the call; a store fault is usually transient.")
+		return memrank.OntologyMeasure{}, &r
 	}
-	if why := groups.issue(m.ACL); why != "" {
-		return refuse(fmt.Sprintf("measure %q is read by its @acl group %q, which %s; nobody may read it until the group exists", m.Name, m.ACL, why),
-			"Ask an operator to create the group, or to name an existing one in the measure's @acl.")
+	m, found := declaredMeasureNamed(read, name)
+	if !found || m.ACL == "" || groups.issue(m.ACL) != "" || !mine[m.ACL] {
+		r := errPermission(fmt.Sprintf("%s: permission: %q is not a built-in series, nor a declared measure you may read", measureOp, name),
+			"Pass count, share, shift or unplaced, or a measure describe_ontology lists under measures; a declared measure is read only by members of its @acl group.")
+		return memrank.OntologyMeasure{}, &r
 	}
-	in, err := d.callerInGroup(ctx, groups, m.ACL)
-	if err != nil {
-		r := errBusiness(measureOp+": the caller's groups could not be read: "+err.Error(), "Retry the call; a store fault is usually transient.")
-		return &r
-	}
-	if !in {
-		return refuse(fmt.Sprintf("only members of the group %q may read measure %q", m.ACL, m.Name),
-			"Ask an operator to add you to the group.")
-	}
-	return nil
+	return m, nil
 }
 
-// callerInGroup reports whether the caller's subject is in group, nested groups
-// included: from its compiled access-control set when it has one (what its gates decide
-// by), else from the tenant's stored and configured groups. A caller acting for no
-// subject of this tenant is in no group.
-func (d *Document) callerInGroup(ctx context.Context, groups policyGroups, group string) (bool, error) {
+// callerGroups is the groups the caller's subject is in, nested groups included: from
+// its compiled access-control set when it has one (what its gates decide by), else from
+// the tenant's stored and configured groups. A caller acting for no subject of this
+// tenant is in no group.
+func (d *Document) callerGroups(ctx context.Context, groups policyGroups) (map[string]bool, error) {
+	out := map[string]bool{}
 	subject, subjectTenant, eff := identitySubject(ctx)
-	if subject == "" || subjectTenant != groups.tenant {
-		return false, nil
+	if subject == "" || subjectTenant != groups.tenant || groups.fault {
+		return out, nil
 	}
+	var closed []string
 	if eff != nil && eff.Subject.ID == subject {
-		return slices.Contains(eff.Subject.Groups, group), nil
+		closed = eff.Subject.Groups
+	} else {
+		direct, err := d.Store.GroupsOfSubject(ctx, groups.tenant, subject)
+		if err != nil {
+			return nil, err
+		}
+		staticDirect, _ := groups.static.GroupsOf(groups.tenant, subject)
+		closed, _ = authz.ClosureVia(groups.graph, append(direct, staticDirect...))
 	}
-	direct, err := d.Store.GroupsOfSubject(ctx, groups.tenant, subject)
-	if err != nil {
-		return false, err
+	for _, g := range closed {
+		out[g] = true
 	}
-	staticDirect, _ := groups.static.GroupsOf(groups.tenant, subject)
-	closed, _ := authz.ClosureVia(groups.graph, append(direct, staticDirect...))
-	return slices.Contains(closed, group), nil
+	return out, nil
 }
 
 // declaredTargets is the nodes a read answers for: node's, else every concept of the

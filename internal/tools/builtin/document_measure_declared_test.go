@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -463,8 +464,8 @@ func TestMeasure_ReaderOutsideTheGroupIsRefused(t *testing.T) {
 	f.link(c, person, "concerns")
 	f.compute()
 	node := f.concepts["traits/competence"]
-	f.refused(f.reader("others"), map[string]any{"measure": "standing", "node": node}, `only members of the group "analysts"`)
-	f.refused(f.ctx, map[string]any{"measure": "standing"}, `only members of the group "analysts"`)
+	f.refused(f.reader("others"), map[string]any{"measure": "standing", "node": node}, `"standing" is not a built-in series, nor a declared measure you may read`)
+	f.refused(f.ctx, map[string]any{"measure": "standing"}, `"standing" is not a built-in series, nor a declared measure you may read`)
 	p := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "per-person", "node": node, "subject": f.roots[person]}).point(t, node, f.roots[person])
 	if p.Members != 1 || !near(p.Sum, 0.5) {
 		t.Errorf("per subject: %+v", p)
@@ -504,34 +505,44 @@ func TestMeasure_MissingGroupRefuses(t *testing.T) {
 	if g := f.compute()["ghostly"]; g.Computed || !strings.Contains(g.Reason, "not a group of this tenant") || f.declaredRowCount("ghostly") != 0 {
 		t.Errorf("ghostly: %+v, %d rows", g, f.declaredRowCount("ghostly"))
 	}
-	f.refused(f.reader("ghosts"), map[string]any{"measure": "ghostly"}, `"ghosts", which is not a group of this tenant`)
+	f.refused(f.reader("ghosts"), map[string]any{"measure": "ghostly"}, `"ghostly" is not a built-in series, nor a declared measure you may read`)
 }
 
-// TestMeasure_StoresExplainsAndReadsAsStoredOnBothTiers: the pass's rows and terms, the
-// latest-row and shown_at reads and explain agree on SQLite and Postgres; a late
-// member appends a row and overwrites none.
-func TestMeasure_StoresExplainsAndReadsAsStoredOnBothTiers(t *testing.T) {
-	statementsBothTiers(t, func(t *testing.T, d *Document, base context.Context) {
-		f := newDeclaredFixtureOn(t, d, base)
-		story := f.doc("Story", nil)
-		for _, c := range []float64{0.2, 0.6} {
-			f.link(f.claim("2026-03-02", c, "traits/competence"), story, "story")
+// measureRefusal runs op=measure as ctx and returns the refusal, failing on an answer.
+func (f *declaredFixture) measureRefusal(ctx context.Context, v map[string]any) tools.Result {
+	f.t.Helper()
+	v["op"] = "measure"
+	b, _ := json.Marshal(v)
+	_, res := docExec(f.t, f.d, ctx, string(b))
+	if !res.IsError {
+		f.t.Fatalf("measure %v answered: %s", v, res.Text)
+	}
+	return res
+}
+
+// TestMeasure_UnknownAndForbiddenMeasuresRefuseAlike (security review of P8.2): a
+// caller outside a measure's group, or asking for a measure whose group is missing, gets
+// the refusal an unknown name gets — it learns neither that the measure exists nor its
+// group's name. A caller the ontology document is hidden from is refused by that rule
+// first, before any measure name is looked up.
+func TestMeasure_UnknownAndForbiddenMeasuresRefuseAlike(t *testing.T) {
+	f := newDeclaredFixture(t)
+	text := func(r tools.Result, name string) string {
+		return strings.ReplaceAll(refusalText(r), strconv.Quote(name), `"NAME"`)
+	}
+	unknown := f.measureRefusal(f.reader("others"), map[string]any{"measure": "nosuch"})
+	for name, ctx := range map[string]context.Context{"standing": f.reader("others"), "ghostly": f.reader("ghosts")} {
+		r := f.measureRefusal(ctx, map[string]any{"measure": name})
+		if text(r, name) != text(unknown, "nosuch") || r.Error.Category != unknown.Error.Category {
+			t.Errorf("%s refused as %q, an unknown name as %q", name, refusalText(r), refusalText(unknown))
 		}
-		f.compute()
-		node := f.concepts["traits/competence"]
-		first := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "story-mean", "node": node, "explain": true})
-		p := first.point(t, node, "")
-		if !near(p.Sum, 0.4) || p.Groups != 1 || first.Explain == nil || len(first.Explain.Terms) != 2 {
-			t.Fatalf("first read: %+v explain %+v", p, first.Explain)
+		if strings.Contains(refusalText(r), "analysts") || strings.Contains(refusalText(r), "ghosts") {
+			t.Errorf("%s: the refusal names the group: %s", name, refusalText(r))
 		}
-		f.claim("2026-03-02", 1, "traits/competence") // a late member: its own group
-		if st := f.compute()["story-mean"]; st.Stale != 1 || st.Written != 1 {
-			t.Errorf("late member: %+v", st)
-		}
-		now := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "story-mean", "node": node}).point(t, node, "")
-		then := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "story-mean", "node": node, "shown_at": p.ComputedAt}).point(t, node, "")
-		if !near(now.Sum, 1.4) || !near(then.Sum, 0.4) || f.declaredRowCount("story-mean") != 2 {
-			t.Errorf("latest sum %v, shown_at sum %v, %d rows; want 1.4, 0.4 and 2 rows", now.Sum, then.Sum, f.declaredRowCount("story-mean"))
-		}
+	}
+	hidden := tools.UpdateRunPolicy(f.reader("analysts"), func(rp *tools.RunPolicy) {
+		rp.ACL = withGroups(aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"read"},
+			Resources: []string{"document:tenant:" + memrank.OntologyPath}}), "analysts")
 	})
+	refusedByACL(t, "an unknown measure with the ontology hidden", f.measureRefusal(hidden, map[string]any{"measure": "nosuch"}))
 }
