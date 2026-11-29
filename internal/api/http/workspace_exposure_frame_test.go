@@ -677,3 +677,52 @@ func TestExposureFrame_PlainOptionsReachesTheApplication(t *testing.T) {
 		t.Errorf("the application saw %d OPTIONS requests, want 2", got)
 	}
 }
+
+// G39: the frame route's answers, refusals included, carry no
+// X-Frame-Options, or the browser refuses the frame (DENY refuses a
+// same-origin frame too). Through the server's whole handler (Mux), whose
+// securityHeaders sets DENY on every response before a route runs: the
+// fixture's own mux has no securityHeaders, so it could not see this. The
+// header-bearer form, which no frame can load, keeps DENY.
+func TestExposureFrame_AnswersCarryNoFrameDenyThroughTheWholeServer(t *testing.T) {
+	tf, ts := frameServer(t)
+	m := mustFrame(t, ts, "alice-token", testExposureID)
+	full := httptest.NewServer(tf.s.Mux())
+	t.Cleanup(full.Close)
+
+	wantFramable := func(what string, resp *http.Response) {
+		t.Helper()
+		if v := resp.Header.Values("X-Frame-Options"); len(v) != 0 {
+			t.Errorf("%s: X-Frame-Options = %q, want none", what, v)
+		}
+		if csp := resp.Header.Get("Content-Security-Policy"); csp != exposurePolicy {
+			t.Errorf("%s: Content-Security-Policy = %q, want the sandbox policy", what, csp)
+		}
+		if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: no nosniff", what)
+		}
+		wantNoReferrer(t, what, resp.Header)
+	}
+
+	resp, body := frameGet(t, full, m.FramePath+"index.html", nil)
+	if resp.StatusCode != http.StatusOK || body != "hello from the workspace" {
+		t.Fatalf("frame GET through Mux = %d %q", resp.StatusCode, body)
+	}
+	wantFramable("frame answer", resp)
+
+	frameCap := capOf(t, m.FramePath)
+	tampered := framePathFor(testExposureID, frameCap[:len(frameCap)-2]+"xx")
+	resp, _ = frameGet(t, full, tampered, nil)
+	if resp.StatusCode < 400 {
+		t.Fatalf("tampered capability through Mux = %d, want a refusal", resp.StatusCode)
+	}
+	wantFramable("frame refusal", resp)
+
+	resp, _ = frameGet(t, full, pagePath, map[string]string{"Authorization": "Bearer alice-token"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("header form through Mux = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("header form: X-Frame-Options = %q, want DENY", got)
+	}
+}
