@@ -125,6 +125,9 @@ func (d *Document) measure(ctx context.Context, in docInput) (tools.Result, erro
 	if res := checkMeasureInput(in); res != nil {
 		return *res, nil
 	}
+	if !isBuiltinSeries(in.Measure) {
+		return d.measureDeclared(ctx, in)
+	}
 	key, _, err := d.ontologyTenantKey(ctx)
 	if err != nil {
 		return docFail(measureOp, err), nil
@@ -220,9 +223,13 @@ func checkMeasureInput(in docInput) *tools.Result {
 	switch in.Measure {
 	case measureCount, measureShare, measureShift, measureUnplaced:
 	case "":
-		return fail("measure is required", "Pass measure: count, share, shift or unplaced.")
+		return fail("measure is required", "Pass measure: count, share, shift or unplaced, or a declared measure's name.")
 	default:
-		return fail(fmt.Sprintf("measure %q is not a built-in series", in.Measure), "Pass measure: count, share, shift or unplaced.")
+		// A declared measure's name is checked against the ontology when it is read.
+		return checkDeclaredMeasureInput(in)
+	}
+	if in.Explain {
+		return fail("explain shows a declared measure's contributions; a built-in series has none", "Omit explain, or name a declared measure.")
 	}
 	if in.Measure == measureUnplaced && in.Node != "" {
 		return fail("unplaced is kept per scheme, not per node", "Name the scheme with scheme, or omit it for every scheme.")

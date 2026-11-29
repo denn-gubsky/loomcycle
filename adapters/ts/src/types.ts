@@ -5297,9 +5297,14 @@ export type DocumentToolInput = {
   /** node_stats / measure: only this scheme's concepts (measure unplaced: only
    *  this scheme). */
   scheme?: string;
-  /** measure: which built-in series — count, share, shift (only where the store
-   *  keeps vectors) or unplaced (per scheme). */
-  measure?: "count" | "share" | "shift" | "unplaced";
+  /** measure: which series — a built-in one: count, share, shift (only where the
+   *  store keeps vectors) or unplaced (per scheme); or a measure the confirmed
+   *  ontology declares, by name, readable only by members of its `@acl` group. */
+  measure?: "count" | "share" | "shift" | "unplaced" | (string & {});
+  /** measure, a declared measure: also return the node's latest point term by term,
+   *  its issues, and how far its value moves with each factor held at 1. Needs
+   *  node (and subject, for a measure taken per subject). */
+  explain?: boolean;
   /** measure: one node — a concept by chunk id or tag, or a document class by
    *  name. With compare, the concept and those under it. */
   node?: string;
