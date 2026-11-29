@@ -458,6 +458,22 @@ jobs:
           grep -q -- '--- PASS: TestContainerEgress_' egress.log
           ! grep -q -- '--- SKIP' egress.log
 
+      # The docker filter (RFC HJ P2): the engine (probes, a session and its
+      # bind, exec, a kill, a started program, a gateway on an internal
+      # network, Reconcile) through `--role docker-filter` against the
+      # runner's daemon, and what a compromised worker would ask refused. The
+      # gateway needs python3, hence the session image. A skip fails, and so
+      # does a run in which the test did not pass.
+      - name: The engine through the docker filter
+        env:
+          LOOMCYCLE_REQUIRE_DOCKER: "1"
+          LOOMCYCLE_TEST_EGRESS_IMAGE: ci-loomcycle-workspace
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout 20m -run '^TestFilterE2E_' -v ./internal/workspace/dockerfilter/ | tee dockerfilter.log
+          grep -q -- '--- PASS: TestFilterE2E_' dockerfilter.log
+          ! grep -q -- '--- SKIP' dockerfilter.log
+
       # The tunnel to a session's port (RFC GW P9 PR 3): a relay started in
       # the session reaches its own loopback and nothing else, and the
       # session keeps --network none. The relay needs python3, so the test
