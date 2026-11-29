@@ -400,6 +400,18 @@ func (f frameAdmission) needsLease(now time.Time) bool {
 	return !now.Before(time.UnixMilli(f.claims.Iat).Add(exposureFrameOwnLife))
 }
 
+// setFrameHeaders is what a frame path's answer, a refusal included, adds to
+// the route's own headers: the CORS of setFrameCORS, and no X-Frame-Options.
+// securityHeaders sets DENY on every response, and DENY refuses even a
+// same-origin frame, so a framed page would never show (G39). The sandbox
+// policy is the page's protection; no frame-ancestors either, since which
+// origin frames the page is its user's choice. The header form keeps DENY:
+// no frame can send its bearer.
+func setFrameHeaders(h http.Header) {
+	setFrameCORS(h)
+	h.Del("X-Frame-Options")
+}
+
 // setFrameCORS lets any origin read a frame path's answers (the owner's
 // ruling on RFC HI P3, option a). The route's sandbox gives a framed page an
 // opaque origin, so its fetch to loomcycle's own origin is cross-origin. The
