@@ -195,11 +195,11 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		// best effort uses it and says what was dropped.
 		pq, err := providerQuery(req, s.Registry.Defaults(id), id)
 		if err != nil {
-			// Defaults and call were each validated; a merge that fails is a
-			// bug, so search with the call's own options rather than fail.
-			// The error is not logged: it quotes operator config values, and
-			// the config struct also carries the providers' API keys.
-			slog.WarnContext(ctx, "websearch: provider defaults not applied", "provider", id)
+			// Defaults and call were each validated on their own, and each
+			// field merges independently, so this is unreachable in practice;
+			// if it ever happens, search with the call's own options rather
+			// than fail. Not logged: CodeQL traces both the error and the
+			// provider id to the config struct that holds the API keys.
 			pq = q
 			pq.ProviderOptions = req.providerOptions[id]
 		}
