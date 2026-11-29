@@ -222,6 +222,15 @@ func (f *declaredFixture) declaredRowCount(measure string) int {
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
+// decayedOf is a point's decayed sum; NaN when the read applied no decay, so a
+// comparison fails instead of panicking.
+func decayedOf(p declaredPoint) float64 {
+	if p.DecayedSum == nil {
+		return math.NaN()
+	}
+	return *p.DecayedSum
+}
+
 // TestMeasure_UnknownFactorPathIsAnIssueNotAZero (RFC GM plan P8.2, the confirmed
 // syntax's choice 2): a member whose path factor reaches nothing contributes nothing
 // and is listed under the point's issues with the factor's name; it is never counted
@@ -321,13 +330,13 @@ func TestMeasure_DecayIsAppliedAtReadAndNeverStored(t *testing.T) {
 		t.Fatalf("stored sums = %+v, want 1 and 1", pts)
 	}
 	// Day 1 ends ten days before day 11 ends: one half-life.
-	if !near(*pts[1].DecayedSum, 1.5) || !near(pts[1].Value, 15) || !near(pts[0].Value, 10) {
-		t.Errorf("decayed %v value %v (day 1 value %v), want 1.5 → 15 and 10", *pts[1].DecayedSum, pts[1].Value, pts[0].Value)
+	if !near(decayedOf(pts[1]), 1.5) || !near(pts[1].Value, 15) || !near(pts[0].Value, 10) {
+		t.Errorf("decayed %v value %v (day 1 value %v), want 1.5 → 15 and 10", decayedOf(pts[1]), pts[1].Value, pts[0].Value)
 	}
 	asOf := time.Date(2026, 3, 22, 0, 0, 0, 0, time.UTC).UnixNano() // ten days after day 11 ends
 	at := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "scaled", "node": node, "as_of": asOf}).Nodes[0].Points
-	if !near(*at[1].DecayedSum, 0.75) {
-		t.Errorf("as_of a half-life later: decayed %v, want 0.75", *at[1].DecayedSum)
+	if !near(decayedOf(at[1]), 0.75) {
+		t.Errorf("as_of a half-life later: decayed %v, want 0.75", decayedOf(at[1]))
 	}
 	rows := f.declaredRowCount("scaled")
 	id := f.chunk("scaled")
@@ -338,8 +347,8 @@ func TestMeasure_DecayIsAppliedAtReadAndNeverStored(t *testing.T) {
 		t.Errorf("changing @decay wrote %d rows (%d stored, %d before)", st.Written, f.declaredRowCount("scaled"), rows)
 	}
 	re := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "scaled", "node": node}).Nodes[0].Points
-	if !near(*re[1].DecayedSum, 1.25) {
-		t.Errorf("after @decay 5d: decayed %v, want 1.25", *re[1].DecayedSum)
+	if !near(decayedOf(re[1]), 1.25) {
+		t.Errorf("after @decay 5d: decayed %v, want 1.25", decayedOf(re[1]))
 	}
 }
 
