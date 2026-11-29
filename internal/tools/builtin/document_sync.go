@@ -63,6 +63,9 @@ func newRemoteDocumentClient(cfg *config.Config, creds *PeerCredentials, ds conf
 // ---- set_remote: bind a local document to a peer source ----
 
 func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	if r := d.schemeDocumentPeerRefusal(ctx, key, "set_remote", in); r != nil {
+		return *r, nil
+	}
 	if in.Source == "" {
 		return errValidation("set_remote: missing required field: source (a document_sources name)", ""), nil
 	}
@@ -120,6 +123,9 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	}
 	if direction != "pull" && direction != "push" {
 		return errValidation(fmt.Sprintf("sync: direction must be \"pull\" (default) or \"push\", got %q", direction), ""), nil
+	}
+	if r := d.schemeDocumentPeerRefusal(ctx, key, "sync", in); r != nil {
+		return *r, nil
 	}
 	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "sync")
 	if errRes != nil {

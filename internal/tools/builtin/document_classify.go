@@ -187,6 +187,18 @@ func (d *Document) classify(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	if tenantScope && docID == read.DocumentID {
 		return errValidation("classify: the ontology document is not classified", "Classify a document the ontology describes."), nil
 	}
+	if tenantScope {
+		// A scheme document is the ontology too (RFC GM P1.5). Not knowing which
+		// documents those are classifies nothing.
+		docs, derr := d.ontologyDocSet(ctx, key)
+		if derr != nil {
+			return errFrom("classify: could not tell which documents are the tenant ontology's, so nothing was classified: "+derr.Error(), derr), nil
+		}
+		if docs.isScheme(docID) {
+			return errValidation("classify: a scheme document the ontology references is part of the ontology, and is not classified",
+				"Classify a document the ontology describes."), nil
+		}
+	}
 	// classify offers only what a new placement may use: no retired concept, instance
 	// or class (RFC GQ P2.1). Classes are dropped after the seed layering, so a retired
 	// class keeps a seed class of its name out.

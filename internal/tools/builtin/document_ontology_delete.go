@@ -81,7 +81,25 @@ func (d *Document) ontologyDeleteGuard(ctx context.Context, key sqlmem.ScopeKey,
 	if err != nil {
 		return fail(err)
 	}
-	if ontID == "" || ontID != docID {
+	if ontID == "" {
+		return nil, nil
+	}
+	if ontID != docID {
+		// Not the main document; one of its scheme documents? The main document's
+		// own path below does not ask the set, so its refusals stay as they were.
+		docs, err := d.ontologyDocSet(rctx, key)
+		if err != nil {
+			return fail(err)
+		}
+		if docs.isScheme(docID) && top == "" {
+			// A referenced scheme document goes for no caller while an entry names
+			// it (RFC FO 3.4a condition 8): the reference would name nothing, and
+			// the placements to its concepts' chunk ids would go with it. Its
+			// chunks are not entries of the read yet (RFC GM P1.5 PR2), so a
+			// delete_chunk inside it is the agent guard's business, not this one's.
+			r := schemeDocumentReferencedRefusal(op, docID, "deleted")
+			return &r, nil
+		}
 		return nil, nil
 	}
 	read, err := d.ontologyForKey(rctx, key, mscope, memrank.OntologyPath, nil)
@@ -160,12 +178,12 @@ func (d *Document) ontologyDemotionRefusal(ctx context.Context, key sqlmem.Scope
 	if key.Scope != "tenant" || row.ParentID == "" {
 		return nil
 	}
-	ontID, err := d.resolveOntologyID(ctx, key)
+	docs, err := d.ontologyDocSet(ctx, key)
 	if err != nil {
 		r := errFrom("update_chunk: could not tell whether the chunk is in the tenant ontology, so its status was not changed: "+err.Error(), err)
 		return &r
 	}
-	if ontID == "" || ontID != row.DocumentID {
+	if !docs.has(row.DocumentID) {
 		return nil
 	}
 	r := errValidation("update_chunk: an entry or section of the tenant ontology cannot be made a proposal: that status "+
@@ -251,18 +269,18 @@ func (d *Document) ontologyCloseRefusal(ctx context.Context, key sqlmem.ScopeKey
 	if key.Scope != "tenant" {
 		return nil
 	}
-	ontID, err := d.resolveOntologyID(ctx, key)
+	docs, err := d.ontologyDocSet(ctx, key)
 	if err != nil {
 		return fmt.Errorf("could not tell whether the chunk is in the tenant ontology, so it was not closed: %w", err)
 	}
-	if ontID == "" {
+	if docs.main == "" {
 		return nil
 	}
 	docID, err := d.chunkDocumentIDOrErr(ctx, key, chunkID)
 	if err != nil {
 		return fmt.Errorf("could not tell whether the chunk is in the tenant ontology, so it was not closed: %w", err)
 	}
-	if docID == ontID {
+	if docs.has(docID) {
 		return errOntologyChunkClosed
 	}
 	return nil
@@ -462,11 +480,11 @@ func (d *Document) ontologyReimportRefusal(ctx context.Context, key sqlmem.Scope
 		r := errFrom("import_md: could not tell whether the reimport targets the tenant ontology, so nothing was imported: "+err.Error(), err)
 		return &r
 	}
-	ontID, err := d.resolveOntologyID(ctx, key)
+	docs, err := d.ontologyDocSet(ctx, key)
 	if err != nil {
 		return fail(err)
 	}
-	if ontID == "" {
+	if docs.main == "" {
 		return nil
 	}
 	target := strings.TrimSpace(in.DocumentID)
@@ -475,7 +493,7 @@ func (d *Document) ontologyReimportRefusal(ctx context.Context, key sqlmem.Scope
 			return fail(err)
 		}
 	}
-	if target != ontID {
+	if !docs.has(target) {
 		return nil
 	}
 	r := errBusiness("import_md: a reimport onto the tenant ontology is refused: an edition gives each changed entry a new "+

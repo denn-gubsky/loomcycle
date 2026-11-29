@@ -55,15 +55,17 @@ func (d *Document) PruneRetiredChunks(ctx context.Context, key sqlmem.ScopeKey, 
 		    AND (class IS NULL OR class <> ?)`
 	args := []any{cutoff, EvidentialClass}
 	// RFC GQ D3: no chunk of the tenant ontology, whatever closed it — this cascade is
-	// unguarded. Not knowing which document that is prunes nothing in the scope.
+	// unguarded. Its scheme documents are the ontology too (RFC GM P1.5). Not knowing
+	// which documents those are prunes nothing in the scope.
 	if key.Scope == "tenant" {
-		ontID, oerr := d.resolveOntologyID(noWrites(ctx), key)
+		docs, oerr := d.ontologyDocSet(noWrites(ctx), key)
 		if oerr != nil {
-			return 0, fmt.Errorf("document prune: could not tell which document is the tenant ontology: %w", oerr)
+			return 0, fmt.Errorf("document prune: could not tell which documents are the tenant ontology's: %w", oerr)
 		}
-		if ontID != "" {
-			stmt += ` AND chunk_id NOT IN (SELECT id FROM chunks WHERE document_id = ?)`
-			args = append(args, ontID)
+		if ids := docs.ids(); len(ids) > 0 {
+			ph, idArgs := inPlaceholders(ids)
+			stmt += ` AND chunk_id NOT IN (SELECT id FROM chunks WHERE document_id IN (` + ph + `))`
+			args = append(args, idArgs...)
 		}
 	}
 	res, err := d.query(ctx, key, stmt, args...)

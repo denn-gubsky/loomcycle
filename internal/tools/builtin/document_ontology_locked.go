@@ -270,18 +270,18 @@ func (d *Document) ontologyUpsertRefusal(ctx context.Context, key sqlmem.ScopeKe
 		r := errFrom("upsert_chunk: could not tell whether the key names a chunk of the tenant ontology, so nothing was written: "+err.Error(), err)
 		return &r
 	}
-	ontID, err := d.resolveOntologyID(ctx, key)
+	docs, err := d.ontologyDocSet(ctx, key)
 	if err != nil {
 		return fail(err)
 	}
-	if ontID == "" {
+	if docs.main == "" {
 		return nil
 	}
 	row, found, err := d.getChunkRow(ctx, key, existing)
 	if err != nil {
 		return fail(err)
 	}
-	if !found || row.DocumentID != ontID || memrank.IsInertEntityStatus(row.Status) {
+	if !found || !docs.has(row.DocumentID) || memrank.IsInertEntityStatus(row.Status) {
 		return nil
 	}
 	r := errBusiness("upsert_chunk: the natural_key names chunk "+row.ID+" of the tenant ontology, which is not a proposal; "+
