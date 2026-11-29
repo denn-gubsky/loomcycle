@@ -197,24 +197,26 @@ func TestKnowledgeBaseBundle_WalkerPromptForbidsStoppingBeforeCoverage(t *testin
 	}
 }
 
-// TestKnowledgeBaseBundle_WalkerKeepsOnlyTheChangedTaxonomyMove pins the owner
-// ruling of 2026-11-21: a measurement of the RFC GM P7 walker (Haiku, 24
-// questions, 3 runs) found the topic moves made overview answers worse (fewer
-// documents cited, most documents unplaced) while "what changed" got better.
-// The walker keeps the CHANGED move and no topic move: no concept chain, no
-// place op, no facet baseline, no topic entry. The runtime keeps all of them.
-func TestKnowledgeBaseBundle_WalkerKeepsOnlyTheChangedTaxonomyMove(t *testing.T) {
+// TestKnowledgeBaseBundle_WalkerOffersNoTaxonomyMove pins two owner rulings. On
+// 2026-11-21 a measurement of the RFC GM P7 walker (Haiku, 24 questions, 3 runs)
+// found the topic moves made overview answers worse, so only the CHANGED move
+// stayed. On 2026-11-29 the CHANGED move went too: in the 2026-11-26
+// re-measurement neither walker arm called measure on any "what changed"
+// question (both listed by date with query_documents), so the move was prompt
+// text that never ran. The runtime keeps measure, place, lineage
+// with_memberships and the search concept facet.
+func TestKnowledgeBaseBundle_WalkerOffersNoTaxonomyMove(t *testing.T) {
 	p := knowledgeBaseConfig(t).Agents["kb/walker"].SystemPrompt
-	for _, want := range []string{
-		"CHANGED, for \"what changed",
-		"{{help:Document/measure}}",
-		"MOVES: the moves you used, from: search, read, up, down, sideways, place, changed.",
-	} {
-		if !strings.Contains(p, want) {
-			t.Errorf("kb/walker prompt lacks %q", want)
-		}
+	want := "MOVES: the moves you used, from: search, read, up, down, sideways, place."
+	if !strings.Contains(p, want) {
+		t.Errorf("kb/walker prompt lacks %q", want)
 	}
 	for _, gone := range []string{
+		"CHANGED",
+		"place, changed",
+		"{{help:Document/measure}}",
+		"measure \"share\"",
+		"\"compare\"",
 		"TOPIC,",
 		"topic, changed",
 		"with_memberships",
@@ -224,7 +226,7 @@ func TestKnowledgeBaseBundle_WalkerKeepsOnlyTheChangedTaxonomyMove(t *testing.T)
 		"report by topic",
 	} {
 		if strings.Contains(p, gone) {
-			t.Errorf("kb/walker prompt still carries %q, a topic move the owner removed", gone)
+			t.Errorf("kb/walker prompt still carries %q, a taxonomy move the owner removed", gone)
 		}
 	}
 }
@@ -263,9 +265,6 @@ func TestKnowledgeBaseBundle_AnsweringPromptsRenderTheCallFormsTheyName(t *testi
 		form{`"op":"search"`, `"facets":`, `"facet_window":`},
 		form{`"op":"query_documents"`, `"type":`},
 		form{`"op":"query_documents"`, `"under_path":`},
-		// The one taxonomy move the walker keeps (RFC GM P7, trimmed
-		// 2026-11-21): what changed between two periods.
-		form{`"op":"measure"`, `"compare":`},
 	)
 	for name, forms := range map[string][]form{"kb/search": searchForms, "kb/walker": walkerForms} {
 		prompt := cfg.Agents[name].SystemPrompt

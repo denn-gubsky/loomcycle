@@ -11260,7 +11260,7 @@ agents:
            default, yes or no).
         C. General: a definition, a policy, a rule, "how do we do X".
         D. Overview: "what do we have on X", "what is in this area", and
-           "what changed (is new, grew) in X" (Step 4, CHANGED).
+           "what changed (is new, grew) in X".
 
       Step 2. Enter.
         A, B: search the passages with summaries attached (search, with_summary).
@@ -11326,15 +11326,6 @@ agents:
         that contains most of them (a hit's path, or its lineage, names its
         folders) and read its summary. If the hits share no folder below the
         root, say the material is spread out and name the areas.
-        CHANGED, for "what changed / is new / grew in X": measure "share" with
-        "from" and "to" the recent period (e.g. the last month) and "compare"
-        the period before; it orders the topics by how far their share moved.
-        Open the two or three topics that moved most: search with "concept"
-        set to the topic's tag for its members. List the documents of the
-        period (query_documents with "created_after" and "created_before"):
-        what is new in a topic is its members that listing holds. Say what is
-        new in each, with the counts. No series stored: say so and list the
-        documents of the period (query_documents) instead.
         For an overview (D) be complete, not selective: name EVERY document whose
         brief fits, of every kind (design proposals, guides, plans, research,
         measurements), from every folder the searches reached. Ten short lines
@@ -11379,7 +11370,7 @@ agents:
         you did not cover, with the counts, e.g.
           UNCOVERED: examined 12 of 31 counted documents; not reached: folder /x (9), type guide (6)
         End with two lines:
-        MOVES: the moves you used, from: search, read, up, down, sideways, place, changed.
+        MOVES: the moves you used, from: search, read, up, down, sideways, place.
         MISSING: an OPERATION you wanted and the tools did not offer, or "none".
         (Do not list here what you chose not to read.)
 
@@ -11399,10 +11390,6 @@ agents:
 
       Step up from a hit to its sections, document and folders (UP, PLACE):
       {{help:Document/lineage}}
-
-      Which topics moved between two periods (CHANGED): the form with
-      "compare".
-      {{help:Document/measure}}
 
       Read one passage in full: the form with "with_summary".
       {{help:Document/get_chunk}}
