@@ -9,6 +9,11 @@ questions with document gold, three runs each, mean cited-document F1 per questi
 p3-base, point estimate against P3_GUARD_BOUND). An option is adopted only when its test holds
 (Holm-adjusted p < alpha, mean > 0), its guard holds, the arm passes check 3, and both sets are
 complete for it. Cost is reported beside each, never a gate.
+
+Check 9 (Amendment 3): every scored question ran all its arms on one release. A row's release
+is its "release" field, or for a row written before the field existed, the release the server
+reported at the start of the launch that wrote it (versions.jsonl). The CQA difference is also
+shown per release, descriptively; the test pools the questions.
 """
 import argparse, json, os, random, sys
 
@@ -73,9 +78,41 @@ def check_coverage(work, set_name):
     return {"status": c2.get("status", "not-run"), "coverage": c2.get("coverage"), "stale_share": c2.get("stale_share")}
 
 
-def one_release(L):
-    vs = {(v.get("version"), v.get("commit")) for v in L["versions"]}
-    return {"status": "pass" if len(vs) == 1 else ("not-run" if not vs else "fail"), "versions": sorted(map(list, vs))}
+def release_of(row, versions):
+    """The release a row ran on: its own field, else the last launch start at or before it."""
+    if row.get("release"):
+        return row["release"]
+    rel = None
+    for v in versions:
+        if v.get("when") == "start" and v.get("version") and v["ts"] <= row["ts"]:
+            rel = "%s@%s" % (v["version"], v.get("commit"))
+    return rel
+
+
+def per_question_release(L, qids):
+    """{qid: release} over the latest ok row of every arm; a question whose arms ran on more
+    than one release (or on an unknown one) maps to None."""
+    out = {}
+    for q in qids:
+        rels = set()
+        for a in ARMS:
+            for r in L["runs"][a].values():
+                if r["qid"] == q and r["status"] == "ok":
+                    rels.add(release_of(r, L["versions"]))
+        if rels:
+            out[q] = rels.pop() if len(rels) == 1 and None not in rels else None
+    return out
+
+
+def one_release(L, qids):
+    per = per_question_release(L, qids)
+    mixed = sorted(q for q, r in per.items() if r is None)
+    counts = {}
+    for r in per.values():
+        if r:
+            counts[r] = counts.get(r, 0) + 1
+    status = "not-run" if not per else ("fail" if mixed else "pass")
+    return {"status": status, "questions_by_release": counts, "mixed": mixed[:20], "mixed_n": len(mixed)}, per
 
 
 def analyze(work, out, cqa_data, test_qids, p7_qs):
@@ -84,7 +121,9 @@ def analyze(work, out, cqa_data, test_qids, p7_qs):
     res = {"arms": {}, "options": {}, "checks": {}, "guard_questions": guard_q}
     ch = res["checks"]
     ch["2_coverage_cqa"], ch["2_coverage_p7"] = check_coverage(work, "cqa"), check_coverage(work, "p7")
-    ch["9_one_release_cqa"], ch["9_one_release_p7"] = one_release(C), one_release(P)
+    guard_all = sorted(q for q in hcconfig.P3_GUARD_QIDS if q in p7_qs)
+    ch["9_one_release_cqa"], rel_q = one_release(C, test_qids)
+    ch["9_one_release_p7"], _ = one_release(P, guard_all)
     ch["problems"] = hcanalyze.problems_of(C) + hcanalyze.problems_of(P)
     sc, f1, nruns = {}, {}, {}
     for a in ARMS:
@@ -110,6 +149,10 @@ def analyze(work, out, cqa_data, test_qids, p7_qs):
             d = [sc[o][q] - sc[BASE][q] for q in test_qids]
             x["cqa"] = boot_test(d, hcconfig.P3_ALPHA)
             x["cqa"].update(n=len(d), wins=sum(1 for v in d if v > 0), losses=sum(1 for v in d if v < 0))
+            by = {}
+            for q, v in zip(test_qids, d):
+                by.setdefault(rel_q.get(q) or "mixed", []).append(v)
+            x["cqa"]["by_release"] = {r: {"n": len(v), "diff": round(sum(v) / len(v), 4)} for r, v in sorted(by.items())}
             ps[o] = x["cqa"]["p"]
         g_complete = all(nruns[a].get(q) == hcconfig.P7_REPS for a in (o, BASE) for q in guard_q)
         x["p7_guard_complete"] = g_complete

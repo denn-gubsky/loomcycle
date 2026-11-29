@@ -39,6 +39,7 @@ The harness reads variable names only; it never prints, logs or writes a value.
 | `hcanalyze.py` | T1–T3, the cost checks, the nine checks, the gate |
 | `p3copies.py` | the P3 arms' tenant-side copies (`kbhc/ask-<arm>` → `kbhc/answer-<arm>`, `kbhc/rewrite-p3`) |
 | `p3analyze.py` | the P3 secondary tests: each option against `p3-base`, Holm-corrected, with the walker guard |
+| `p3supersede.py` | after the server moves release mid-study: set aside every question not finished on one release, so it runs again whole (Amendment 3) |
 
 ## Order
 
@@ -69,3 +70,6 @@ A new work directory, and `KBRAG_HC_STUDY=p3` on every command:
 3. `hcarms.py --set cqa --arms p3-base,p3-k10,p3-k20,p3-pool26,p3-expand,p3-mq3 --reps 1 --out <work>/p3`
 4. `hcarms.py --set p7 --arms <the same> --qids <hcconfig.P3_GUARD_QIDS> --out <work>/p3`
 5. `hccondense.py --arms <the same> --out <work>/p3`, then `p3analyze.py --out <work>/p3`
+
+If the server moves to another release between launches, run `p3supersede.py --out <work>/p3 --set cqa|p7 --reps <1|3> --apply`
+before the next launch. A launch stops by itself if the release changes while it runs.

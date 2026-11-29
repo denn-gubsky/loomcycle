@@ -8,7 +8,7 @@ from unittest import mock
 
 import hcfixture
 from hcfixture import FakeClient, FakeSpend, QS, write_json
-import common, coverage, hcarms, hccondense, hcconfig, p3analyze, p3copies, passes
+import common, coverage, hcarms, hccondense, hcconfig, p3analyze, p3copies, p3supersede, passes
 
 QIDS = [q["qid"] for q in QS]
 CODE = ('function x() {\n  var a = { name: "kb/rewrite", result: "object" };\n}\n'
@@ -111,6 +111,7 @@ class P3Study:
                     doc = "D-other" if arm in guard_wrong else "D-" + q
                     common.append_jsonl(os.path.join(d, arm + ".jsonl"), {
                         "arm": arm, "qid": q, "rep": rep, "attempt": 1, "status": "ok", "state": "s",
+                        "release": "1.170.0@c0ffee",
                         "citations": {"docs": [doc], "chunks": []}, "chunk_docs": {}, "usd": 0.01})
 
     def analyze(self):
@@ -148,6 +149,105 @@ class TestAnalyze(unittest.TestCase):
         s = st.analyze()
         self.assertFalse(s["options"]["p3-expand"]["cqa_complete"])
         self.assertIn("ConditionalQA set incomplete", s["options"]["p3-expand"]["why_not"])
+
+
+class TestRelease(unittest.TestCase):
+    """Amendment 3: a row carries its release; check 9 holds per question."""
+
+    def test_every_row_carries_the_release_it_ran_on(self):
+        st = P3Study()
+        rows = common.read_jsonl(os.path.join(st.out, "cqa", "runs", "p3-base.jsonl"))
+        self.assertTrue(rows)
+        self.assertEqual({r["release"] for r in rows}, {"1.170.0@c0ffee"})
+        self.assertEqual(st.analyze()["checks"]["9_one_release_cqa"]["status"], "pass")
+
+    def test_a_release_change_mid_launch_stops_the_runner(self):
+        work, cqa = hcfixture.make_work()
+        out = tempfile.mkdtemp(prefix="kbrag-p3-rel-")
+        lc = FirstCallClient()
+        calls = {"n": 0}
+        real = lc.version
+
+        def version():
+            calls["n"] += 1
+            v = real()
+            return dict(v, version="1.171.0") if calls["n"] > 1 else v
+        lc.version = version
+        data = hcarms.SetData("cqa", cqa.qs, cqa)
+        r = hcarms.Runner(lc, data, arms=hcconfig.P3_ARMS, out=out, split="test", spend=FakeSpend(), log=lambda s: None)
+        with self.assertRaises(hcarms.Stop) as e:
+            r.run(hcarms.plan(QIDS, 1))
+        self.assertIn("RELEASE CHANGED", str(e.exception))
+
+    def test_a_question_split_across_releases_fails_check_9_and_blocks_adoption(self):
+        st = P3Study()
+        path = os.path.join(st.out, "cqa", "runs", "p3-mq3.jsonl")
+        rows = common.read_jsonl(path)
+        rows[0]["release"] = "1.171.0@beef"
+        os.remove(path)
+        for r in rows:
+            common.append_jsonl(path, r)
+        s = st.analyze()
+        c9 = s["checks"]["9_one_release_cqa"]
+        self.assertEqual((c9["status"], c9["mixed"]), ("fail", [rows[0]["qid"]]))
+        self.assertFalse(s["options"]["p3-mq3"]["adopted"])
+        self.assertIn("mixed", s["options"]["p3-mq3"]["cqa"]["by_release"])
+
+    def test_two_releases_pass_when_each_question_is_on_one(self):
+        st = P3Study()
+        moved = QIDS[0]
+        for arm in hcconfig.P3_ARMS:
+            path = os.path.join(st.out, "cqa", "runs", arm + ".jsonl")
+            rows = common.read_jsonl(path)
+            for r in rows:
+                if r["qid"] == moved:
+                    r["release"] = "1.171.0@beef"
+            os.remove(path)
+            for r in rows:
+                common.append_jsonl(path, r)
+        s = st.analyze()
+        c9 = s["checks"]["9_one_release_cqa"]
+        self.assertEqual(c9["status"], "pass")
+        self.assertEqual(c9["questions_by_release"]["1.171.0@beef"], 1)
+        self.assertEqual(s["options"]["p3-mq3"]["cqa"]["by_release"]["1.171.0@beef"]["n"], 1)
+        self.assertTrue(s["options"]["p3-mq3"]["adopted"])
+
+    def test_a_row_without_the_field_takes_its_launch_release(self):
+        vs = [{"version": "1.174.0", "commit": "a", "when": "start", "ts": "2026-11-29T10:00:00Z"},
+              {"error": "502", "when": "end", "ts": "2026-11-29T11:00:00Z"},
+              {"version": "1.175.0", "commit": "b", "when": "start", "ts": "2026-11-29T20:00:00Z"}]
+        self.assertEqual(p3analyze.release_of({"ts": "2026-11-29T10:30:00Z"}, vs), "1.174.0@a")
+        self.assertEqual(p3analyze.release_of({"ts": "2026-11-29T21:00:00Z"}, vs), "1.175.0@b")
+        self.assertIsNone(p3analyze.release_of({"ts": "2026-11-29T09:00:00Z"}, vs))
+        self.assertEqual(p3analyze.release_of({"ts": "x", "release": "r"}, vs), "r")
+
+
+class TestSupersede(unittest.TestCase):
+    def write(self, d, rows):
+        for r in rows:
+            common.append_jsonl(os.path.join(d, r["arm"] + ".jsonl"), r)
+
+    def row(self, arm, q, status="ok", rel="R1", attempt=1):
+        return {"arm": arm, "qid": q, "rep": 0, "attempt": attempt, "status": status, "release": rel, "ts": "t"}
+
+    def test_moves_only_the_unfinished_questions_and_keeps_their_rows(self):
+        d = tempfile.mkdtemp(prefix="kbrag-p3-sup-")
+        arms = hcconfig.P3_ARMS
+        rows = [self.row(a, "done") for a in arms]                       # finished on R1
+        rows += [self.row(a, "half") for a in arms[:3]]                  # three arms only
+        rows += [self.row(a, "fail") for a in arms[1:]] + [self.row(arms[0], "fail", "failed")]
+        rows += [self.row(a, "split", rel="R2" if a == arms[0] else "R1") for a in arms]
+        rows += [self.row(arms[0], "retried", "failed")] + [self.row(a, "retried", attempt=2 if a == arms[0] else 1) for a in arms]
+        self.write(d, rows)
+        drop, n = p3supersede.supersede(d, 1, apply=False)
+        self.assertEqual(drop, ["fail", "half", "split"])
+        self.assertEqual(len(common.read_jsonl(os.path.join(d, arms[0] + ".jsonl"))), 6)  # dry run moved nothing
+        p3supersede.supersede(d, 1, apply=True)
+        left = common.read_jsonl(os.path.join(d, arms[0] + ".jsonl"))
+        self.assertEqual(sorted({r["qid"] for r in left}), ["done", "retried"])
+        gone = common.read_jsonl(os.path.join(d, "superseded", arms[0] + ".jsonl"))
+        self.assertEqual(sorted(r["qid"] for r in gone), ["fail", "half", "split"])
+        self.assertEqual(p3supersede.supersede(d, 1, apply=False)[0], [])
 
 
 if __name__ == "__main__":
