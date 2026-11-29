@@ -256,3 +256,69 @@ func TestWebSearch_SnippetCutKeepsRunesWhole(t *testing.T) {
 		t.Errorf("want the 127 whole runes that fit, then the cut mark, got %q", text)
 	}
 }
+
+// TestWebSearch_StrictNewsCountryReachesSerper: a strict news search for UA
+// skips Brave (UA is not in its country list) and Tavily (its country works
+// on general search only) without calling them, and Serper answers.
+func TestWebSearch_StrictNewsCountryReachesSerper(t *testing.T) {
+	brave, braveHits := hkServer(t, `{"results":[]}`)
+	tavily, tavilyHits := hkServer(t, `{"results":[]}`)
+	serper, serperHits := hkServer(t, `{"news":[{"title":"UA news","link":"https://news.example.ua/a","snippet":"s","date":"1 hour ago","source":"Example News"}]}`)
+	reg, err := search.BuildRegistry([]search.ProviderSpec{
+		{ID: "brave", Options: []search.Option{search.WithEndpoint(brave.URL)}},
+		{ID: "tavily", Options: []search.Option{search.WithEndpoint(tavily.URL)}},
+		{ID: "serper", Options: []search.Option{search.WithEndpoint(serper.URL + "/search")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &WebSearch{
+		Registry: reg,
+		Resolver: search.NewResolver([]string{"brave", "tavily", "serper"}),
+		HostKeys: map[string]string{"brave": "k", "tavily": "k", "serper": "k"},
+		Now:      time.Now,
+	}
+	out, isErr := hkRun(t, s, map[string]any{
+		"query": "x", "vertical": "news", "country": "UA", "freshness": "day",
+		"options_mode": "strict", "format": "json",
+	})
+	if isErr {
+		t.Fatalf("strict call failed: %s", out)
+	}
+	if braveHits.Load() != 0 || tavilyHits.Load() != 0 || serperHits.Load() != 1 {
+		t.Errorf("hits brave=%d tavily=%d serper=%d, want 0/0/1", braveHits.Load(), tavilyHits.Load(), serperHits.Load())
+	}
+	var got struct {
+		Provider string `json:"provider"`
+		Results  []struct {
+			Title       string  `json:"title"`
+			PublishedAt *string `json:"published_at"`
+			SourceName  string  `json:"source_name"`
+		} `json:"results"`
+		IgnoredOptions []string `json:"ignored_options"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("json: %v\n%s", err, out)
+	}
+	if got.Provider != "serper" || len(got.Results) != 1 || got.Results[0].PublishedAt == nil ||
+		got.Results[0].SourceName != "Example News" || len(got.IgnoredOptions) != 0 {
+		t.Errorf("outcome = %+v", got)
+	}
+}
+
+// TestWebSearch_JSONCarriesProviderUsage: a provider's own cost report
+// reaches the JSON output.
+func TestWebSearch_JSONCarriesProviderUsage(t *testing.T) {
+	tavily, _ := hkServer(t, `{"results":[{"title":"T","url":"https://a.example/x","content":"c"}],"usage":{"credits":2}}`)
+	reg, err := search.BuildRegistry([]search.ProviderSpec{
+		{ID: "tavily", Options: []search.Option{search.WithEndpoint(tavily.URL)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &WebSearch{Registry: reg, Resolver: search.NewResolver([]string{"tavily"}), HostKeys: map[string]string{"tavily": "k"}}
+	out, isErr := hkRun(t, s, map[string]any{"query": "x", "format": "json"})
+	if isErr || !strings.Contains(out, `"usage":{"credits":2}`) {
+		t.Errorf("isErr=%v out=%s, want usage credits 2", isErr, out)
+	}
+}

@@ -236,7 +236,7 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		out := searchOutcome{
 			provider: id, results: results, max: max, ignored: ignored,
 			partial: res.Partial, unresponsive: res.UnresponsiveEngines,
-			moreAvailable: res.MoreAvailable, dropped: dropped, passedOver: passedOver,
+			moreAvailable: res.MoreAvailable, usage: res.Usage, dropped: dropped, passedOver: passedOver,
 			window: hasWindow(q),
 		}
 		if req.json {
