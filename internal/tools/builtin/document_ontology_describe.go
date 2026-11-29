@@ -112,7 +112,11 @@ type ontologyDescription struct {
 	Relations []memrank.OntologyRelation `json:"relations"`
 	Grammars  []describedGrammar         `json:"grammars"`
 	Schemes   []describedScheme          `json:"schemes"`
-	Instances []describedInstance        `json:"instances"`
+	// SchemesOutOfForce are scheme entries whose scheme document (@document, RFC GM
+	// P1.5) could not be followed, each with the reason in its issues and no concepts.
+	// Absent when there are none, so an answer without scheme documents is unchanged.
+	SchemesOutOfForce []memrank.OntologyScheme `json:"schemes_out_of_force,omitempty"`
+	Instances         []describedInstance      `json:"instances"`
 	// NormClasses names every class in force that is a norm, declared or inherited,
 	// sorted. Always present ([] when none) so a consumer can tell "no norms" from a
 	// runtime that predates the field.
@@ -337,6 +341,7 @@ func describeOntologyRead(read OntologyRead) ontologyDescription {
 		}
 		out.Schemes = append(out.Schemes, ds)
 	}
+	out.SchemesOutOfForce = append([]memrank.OntologyScheme(nil), read.SchemesOutOfForce...)
 	describeReview(read, &out)
 	for _, m := range read.Measures {
 		// A copy of its issues: the read is shared through the cache, and the group
