@@ -10,8 +10,9 @@ usable provider in a configured cascade, falling over to the next on an error,
 rate-limit, or empty result. The model sees the same shape regardless of which
 provider answered.
 
-You don't pick a provider per call. The operator configures the catalog + a
-default order; an agent may narrow/re-order it with a per-agent list.
+The operator configures the catalog + a default order; an agent may narrow or
+re-order it with a per-agent list, and one call may narrow it further with
+`providers` (see *Narrowing a search*).
 
 ## The catalog
 
@@ -86,10 +87,73 @@ a specific call (a fallover is otherwise invisible in the uniform output). Set
 result: `(via searxng)`, or `(via brave — searxng fell over)` when earlier
 providers were tried and passed over. Off by default (byte-identical output).
 
+## Narrowing a search
+
+Optional inputs narrow a call. Each provider maps them to its own parameters,
+or says it cannot:
+
+```
+vertical          web | news
+country           ISO code (UA, DE) or ALL
+language          uk, ru, pt-br, uk-UA
+ui_language       label language where a provider has one (de-DE)
+freshness         day | week | month | year
+published_after / published_before    a date or RFC 3339 time; not with freshness
+page              1–100
+safesearch        off | moderate | strict
+include_domains / exclude_domains     up to 50 hostnames each
+exact             the query as one phrase
+providers         narrow the cascade to these, in this order (pin one to page)
+options_mode      best_effort (default) | strict
+format            text (default) | json
+provider_options  options one provider has, keyed by provider id
+```
+
+A bad value is refused before any provider is queried.
+
+**best_effort** (default): a provider that cannot apply an option still answers,
+and the result lists it under `ignored options`. Check that line: a news search
+that became a web search, or a country that was dropped, shows up only there.
+**strict**: such a provider is passed by without a query; if none can apply
+every option, the call is refused and says what each lacks.
+
+Not every provider has every option. Brave has no `UA` country (use
+`language: uk` with domains instead); Tavily's country works on web search only;
+Exa has no language, page or phrase search; Serper has no safesearch. An option
+marked approximated (Brave's freshness, SearXNG's `week`) is sent wider and
+finished by loomcycle's own date filter; it counts as applied.
+
+**Dates.** Results carry the publication date and site when the provider gives
+them. With a date window, results published outside it are dropped and counted;
+undated results are kept and marked `date unknown`.
+
+**JSON** (`format: json`) returns the results as data — `published_at` (null when
+undated), `source_name`, `source_host`, `extra_snippets`, `engines`, `score`,
+`ignored_options`, `partial`, `more_results_available`, `usage` — for code.
+
+**provider_options**, by provider:
+
+```
+brave    extra_snippets, spellcheck, goggles (≤3), result_filter, units, text_decorations
+searxng  engines (≤20), categories
+serper   location, autocorrect
+exa      type, category, contents {highlights, text {maxCharacters}}, maxAgeHours
+tavily   search_depth, chunks_per_source, include_raw_content, max_age_hours
+```
+
+An unknown key is refused. Example:
+
+```json
+{"query": "новини економіки", "vertical": "news", "language": "uk", "freshness": "day",
+ "provider_options": {"searxng": {"engines": ["google news", "bing news"]}}}
+```
+
+The operator may set per-provider defaults (`search_providers.<id>.defaults` in
+yaml); a call's own value wins field by field.
+
 ## Provider-specific power features
 
-The fallback circuit is deliberately the lowest-common-denominator "web
-discovery" shape (title/URL/snippet). A provider's richer capabilities (Exa's
+Beyond `provider_options`, a provider's richer capabilities (Exa's
 `findSimilar`, Firecrawl's scrape) are **out** of the circuit — reach them by
 mounting that provider's own MCP server and calling its specific tool.
 

@@ -287,6 +287,12 @@ search_providers:
     # settings.yml (`search: { formats: [html, json] }`) or /search?format=json
     # 403s. See `loomcycle help search-providers`.
     base_url: "http://searxng:8080"
+    # Optional per-provider DEFAULTS (RFC HK) — standing WebSearch options; a
+    # call's own value wins field by field. Takes vertical, country, language,
+    # ui_language, freshness, safesearch, include/exclude_domains and this
+    # provider's provider_options. Checked at boot: a default the provider
+    # cannot apply (e.g. brave country UA) fails config load.
+    # defaults: { language: uk, provider_options: { engines: ["google news", "bing news"] } }
 
 # Global default fallback order — the cascade WebSearch walks when an agent
 # declares no per-agent `search_providers:`. Every entry must be an ENABLED
