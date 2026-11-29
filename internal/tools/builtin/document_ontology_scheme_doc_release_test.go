@@ -74,6 +74,11 @@ func TestOntologyRelease_SchemeDocumentConceptsAreCopiedWithTheirDocument(t *tes
 	if !strings.Contains(md.ExportMD, "Regulatory reporting") || !strings.Contains(md.ExportMD, "Returns filed.") {
 		t.Errorf("the release's Markdown does not hold the scheme document's concepts:\n%s", md.ExportMD)
 	}
+	// The scheme document's root is no entry: its concepts are rendered under the
+	// scheme entry, as the reader reads them, with no heading of the root between.
+	if strings.Contains(md.ExportMD, "File plan concepts") || !strings.Contains(md.ExportMD, "#### Compliance") {
+		t.Errorf("the release's Markdown renders the scheme document's root, or not its concepts under the entry:\n%s", md.ExportMD)
+	}
 }
 
 // TestOntologyRelease_ReadShowsSchemeDocumentConceptsAsTheyWere: a release read grafts
