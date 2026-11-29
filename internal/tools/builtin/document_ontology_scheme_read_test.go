@@ -348,6 +348,33 @@ func TestOntologyRead_SchemeDocumentIsPagedPastRowCap(t *testing.T) {
 	}
 }
 
+// TestDescribeOntology_ListsSchemesOutOfForce: describe_ontology names a scheme whose
+// scheme document could not be followed, with the reason, beside the schemes in force.
+func TestDescribeOntology_ListsSchemesOutOfForce(t *testing.T) {
+	read := OntologyRead{DocumentID: "doc1", Confirmed: true, SchemesOutOfForce: []memrank.OntologyScheme{
+		{Name: "lost", ChunkID: "ent", Document: "doc2", Issues: []string{"@document doc2 names a document that does not exist"}},
+	}}
+	b, err := json.Marshal(describeOntologyRead(read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Schemes           []json.RawMessage `json:"schemes"`
+		SchemesOutOfForce []struct {
+			Name     string   `json:"name"`
+			Document string   `json:"document"`
+			Issues   []string `json:"issues"`
+		} `json:"schemes_out_of_force"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Schemes) != 0 || len(out.SchemesOutOfForce) != 1 || out.SchemesOutOfForce[0].Name != "lost" ||
+		out.SchemesOutOfForce[0].Document != "doc2" || len(out.SchemesOutOfForce[0].Issues) != 1 {
+		t.Errorf("describe_ontology answered %s; want the scheme listed under schemes_out_of_force only", b)
+	}
+}
+
 // TestPagedChunkRows_ReadsEveryRowAndStopsPastTheCeiling: pages smaller than the
 // document read it whole, each row once; past the ceiling nothing is returned, so a
 // scheme document is never read in part.
