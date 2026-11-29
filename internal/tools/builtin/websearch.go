@@ -56,6 +56,8 @@ type WebSearch struct {
 	// output for parsers that don't want it); enabled by
 	// LOOMCYCLE_WEBSEARCH_PROVENANCE=1. RFC BB.
 	ShowProvenance bool
+	// Now is the clock the date-window post-filter reads; nil = time.Now (tests).
+	Now func() time.Time
 }
 
 // FilterMode constants for WebSearch.FilterMode.
@@ -72,7 +74,14 @@ func (s *WebSearch) Description() string {
 		"Then follow up with WebFetch on a result URL to read the page: snippets are capped at 256 characters and are not enough to answer from. " +
 		"Do NOT use it to read a page you already have the URL for — that is WebFetch. " +
 		"It searches the public web only; it cannot see this deployment's documents, memory or files. " +
-		"With no search provider configured the call is refused rather than returning an empty list."
+		"With no search provider configured the call is refused rather than returning an empty list. " +
+		"Optional narrowing: `vertical` (web|news), `country` (ISO code or ALL), `language`, `ui_language`, " +
+		"`freshness` (day|week|month|year) or `published_after`/`published_before`, `page`, `safesearch`, " +
+		"`include_domains`/`exclude_domains`, `exact`. A provider that cannot apply an option still answers and the result " +
+		"lists it under \"ignored options\"; `options_mode: strict` skips such a provider instead. " +
+		"Results carry the publication date and site when the provider gives them; with a date window, results published " +
+		"outside it are dropped and undated ones are marked. `providers` narrows which configured providers may answer, in order " +
+		"(pin one to page through results). `format: json` returns the results as JSON for code."
 }
 
 func (s *WebSearch) InputSchema() json.RawMessage {
@@ -83,11 +92,30 @@ func (s *WebSearch) InputSchema() json.RawMessage {
 	// overshoot like max_results=30 made the agent believe the tool itself was
 	// broken and cascade into elaborate-query retry loops (see job-searcher
 	// prod failure 2026-05-05).
+	//
+	// RFC HK: the narrowing fields are validated in Execute (buildSearchRequest)
+	// with a message naming the field, rather than by schema enums alone, so a
+	// bad value is a readable refusal, not a schema round-trip.
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"query":       {"type": "string"},
-			"max_results": {"type": "integer", "minimum": 1, "maximum": 100}
+			"query":            {"type": "string"},
+			"max_results":      {"type": "integer", "minimum": 1, "maximum": 100},
+			"vertical":         {"type": "string", "enum": ["web", "news"]},
+			"country":          {"type": "string", "description": "ISO 3166-1 alpha-2 code (UA, DE) or ALL"},
+			"language":         {"type": "string", "description": "content language: uk, ru, pt-br"},
+			"ui_language":      {"type": "string", "description": "label language where the provider has one: uk-UA"},
+			"freshness":        {"type": "string", "enum": ["day", "week", "month", "year"]},
+			"published_after":  {"type": "string", "description": "date (2026-11-28) or RFC 3339 date-time; not with freshness"},
+			"published_before": {"type": "string", "description": "date or RFC 3339 date-time; a date includes that whole day"},
+			"page":             {"type": "integer", "minimum": 1, "maximum": 100},
+			"safesearch":       {"type": "string", "enum": ["off", "moderate", "strict"]},
+			"include_domains":  {"type": "array", "items": {"type": "string"}, "maxItems": 50},
+			"exclude_domains":  {"type": "array", "items": {"type": "string"}, "maxItems": 50},
+			"exact":            {"type": "boolean", "description": "search the query as one phrase"},
+			"providers":        {"type": "array", "items": {"type": "string"}, "description": "narrow to these configured providers, in this order"},
+			"options_mode":     {"type": "string", "enum": ["best_effort", "strict"]},
+			"format":           {"type": "string", "enum": ["text", "json"]}
 		},
 		"required": ["query"]
 	}`)
@@ -100,10 +128,7 @@ const (
 )
 
 func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.Result, error) {
-	var args struct {
-		Query      string `json:"query"`
-		MaxResults int    `json:"max_results"`
-	}
+	var args webSearchArgs
 	if err := json.Unmarshal(input, &args); err != nil {
 		return tools.Result{Text: "invalid input: " + err.Error(), IsError: true}, nil
 	}
@@ -124,29 +149,52 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 	if max > maxResultsHard {
 		max = maxResultsHard
 	}
+	req, err := buildSearchRequest(args, max)
+	if err != nil {
+		return tools.Result{Text: "WebSearch: " + err.Error(), IsError: true}, nil
+	}
+	q := req.q
+	// The per-agent search_providers list (RFC BB Phase 3, stamped on ctx at
+	// run-start) overrides the global order; nil/empty = the global
+	// search_priority. A per-call providers list may only narrow that (RFC HK D5).
+	cascade, err := narrowCascade(s.Resolver.Cascade(tools.SearchProviders(ctx)), req.providers)
+	if err != nil {
+		return tools.Result{Text: "WebSearch: " + err.Error(), IsError: true}, nil
+	}
 	timeout := s.Timeout
 	if timeout == 0 {
 		timeout = 15 * time.Second
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	q := search.Query{Text: args.Query, MaxResults: max}
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
 
 	// The fallback circuit: walk the cascade, skip un-keyable / cooled-down
-	// providers, and fall over on a failed or empty result. The per-agent
-	// search_providers list (RFC BB Phase 3, stamped on ctx at run-start)
-	// overrides the global order; nil/empty = the global search_priority.
+	// providers, and fall over on a failed or empty result.
 	var lastErr error
 	sawSuccess := false
 	attempted := 0
-	var passedOver []string // providers tried that didn't serve (errored or empty), for the provenance footer
-	for _, id := range s.Resolver.Cascade(tools.SearchProviders(ctx)) {
+	dropped := 0
+	var passedOver []string  // providers tried that didn't serve (errored or empty), for the provenance footer
+	var strictSkips []string // "<id> lacks a, b" for each provider strict mode passed by
+	for _, id := range cascade {
 		p, ok := s.Registry.Get(id)
 		if !ok {
 			continue // in the priority list but not built (shouldn't happen post-validate)
 		}
 		if !s.Resolver.Available(id) {
 			continue // in a failure cooldown from an earlier call this process
+		}
+		// RFC HK: what this provider cannot apply, decided before any query is
+		// spent. Strict passes it by — not a failure, so no cooldown — and
+		// best effort uses it and says what was dropped.
+		ignored := unsupportedOptions(p, q)
+		if req.strict && len(ignored) > 0 {
+			strictSkips = append(strictSkips, id+" lacks "+strings.Join(ignored, ", "))
+			continue
 		}
 		apiKey := ""
 		if env := p.KeyEnvName(); env != "" {
@@ -178,11 +226,23 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		s.Resolver.MarkOutcome(id, nil)
 		sawSuccess = true
 		results := filterSearchHosts(res.Results, s.AllowedHosts, s.FilterMode)
+		results = filterSearchDomains(results, q.IncludeDomains, q.ExcludeDomains)
+		results, n := filterSearchWindow(results, q, now())
+		dropped += n
 		if len(results) == 0 {
 			passedOver = append(passedOver, id) // succeeded-but-empty → fell over
 			continue                            // empty (or filtered to empty) → try the next provider
 		}
-		text := renderSearchResults(results, max)
+		out := searchOutcome{
+			provider: id, results: results, max: max, ignored: ignored,
+			partial: res.Partial, unresponsive: res.UnresponsiveEngines,
+			moreAvailable: res.MoreAvailable, dropped: dropped, passedOver: passedOver,
+			window: hasWindow(q),
+		}
+		if req.json {
+			return tools.Result{Text: out.renderJSON()}, nil
+		}
+		text := out.renderText()
 		if s.ShowProvenance {
 			text += "\n" + searchProvenance(id, passedOver)
 		}
@@ -190,13 +250,56 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 	}
 
 	switch {
+	case attempted == 0 && len(strictSkips) > 0:
+		return tools.Result{Text: "WebSearch: no search provider can apply every requested option (options_mode strict): " +
+			strings.Join(strictSkips, "; ") + ". Drop those options or use options_mode best_effort.", IsError: true}, nil
 	case attempted == 0:
 		return tools.Result{Text: "WebSearch: no keyable search provider is available; configure a search provider (search_providers/search_priority) and its API key", IsError: true}, nil
 	case sawSuccess:
+		if req.json {
+			return tools.Result{Text: searchOutcome{dropped: dropped, passedOver: passedOver}.renderJSON()}, nil
+		}
+		if dropped > 0 {
+			return tools.Result{Text: fmt.Sprintf("no results (%d outside the date window dropped)", dropped)}, nil
+		}
 		return tools.Result{Text: "no results"}, nil
 	default:
-		return tools.Result{Text: "WebSearch: all providers failed; last error: " + lastErr.Error(), IsError: true}, nil
+		msg := "WebSearch: all providers failed; last error: " + lastErr.Error()
+		if len(strictSkips) > 0 {
+			msg += " (options_mode strict passed by: " + strings.Join(strictSkips, "; ") + ")"
+		}
+		return tools.Result{Text: msg, IsError: true}, nil
 	}
+}
+
+// unsupportedOptions lists, by input field name, the requested options p
+// cannot apply to q.
+func unsupportedOptions(p search.Provider, q search.Query) []string {
+	req := q.Requested()
+	if len(req) == 0 {
+		return nil
+	}
+	h := p.Honours(q)
+	var out []string
+	for _, o := range req {
+		if h[o] == search.Unsupported {
+			out = append(out, string(o))
+		}
+	}
+	return out
+}
+
+func hasWindow(q search.Query) bool {
+	return q.Freshness != "" || !q.PublishedAfter.IsZero() || !q.PublishedBefore.IsZero()
+}
+
+// hostOfURL is the host of a result URL, "" when it does not parse.
+func hostOfURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // filterSearchHosts applies the per-run host narrowing to the normalized
@@ -212,27 +315,6 @@ func filterSearchHosts(in []search.Result, allowed []string, mode string) []sear
 		}
 	}
 	return out
-}
-
-// renderSearchResults renders normalized results as the numbered text list the
-// model has always seen. stripHTML handles Brave's <strong> highlight tags (a
-// no-op on the other providers' plain text).
-func renderSearchResults(results []search.Result, max int) string {
-	var b strings.Builder
-	rendered := 0
-	for _, r := range results {
-		if rendered >= max {
-			break
-		}
-		title := stripHTML(r.Title)
-		desc := stripHTML(r.Snippet)
-		if len(desc) > maxSnippetChars {
-			desc = desc[:maxSnippetChars] + "…"
-		}
-		rendered++
-		fmt.Fprintf(&b, "[%d] %s — %s\n   %s\n", rendered, title, r.URL, desc)
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 // searchProvenance is the compact footer appended to a successful result when

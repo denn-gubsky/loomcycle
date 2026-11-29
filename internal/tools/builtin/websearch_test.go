@@ -109,20 +109,27 @@ func TestWebSearchSuccessfulQuery(t *testing.T) {
 	}
 }
 
-// Hard ceiling: caller asks for 999 results, we cap at 25.
+// Hard ceiling: caller asks for 999 results, we cap at 25. Brave's news index
+// takes up to 50, so it sees the tool's own ceiling; its web index takes at most
+// 20 (RFC HK), so the driver sends 20 there rather than a count Brave refuses.
 func TestWebSearchHardMaxResultsCeiling(t *testing.T) {
 	var seenCount string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenCount = r.URL.Query().Get("count")
-		fmt.Fprint(w, `{"web":{"results":[]}}`)
+		fmt.Fprint(w, `{"web":{"results":[]},"results":[]}`)
 	}))
 	defer srv.Close()
 
 	s := braveWS(t, srv.URL, "k")
-	body, _ := json.Marshal(map[string]any{"query": "x", "max_results": 999})
+	body, _ := json.Marshal(map[string]any{"query": "x", "max_results": 999, "vertical": "news"})
 	_, _ = s.Execute(context.Background(), body)
 	if seenCount != "25" {
-		t.Errorf("count = %q, want 25 (hard ceiling)", seenCount)
+		t.Errorf("news count = %q, want 25 (hard ceiling)", seenCount)
+	}
+	body, _ = json.Marshal(map[string]any{"query": "x", "max_results": 999})
+	_, _ = s.Execute(context.Background(), body)
+	if seenCount != "20" {
+		t.Errorf("web count = %q, want 20 (Brave's web maximum)", seenCount)
 	}
 }
 

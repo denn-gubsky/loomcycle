@@ -29,9 +29,10 @@ func NewExa(opts ...Option) Provider {
 	return d
 }
 
-func (d *exaDriver) ID() string                  { return "exa" }
-func (d *exaDriver) KeyEnvName() string          { return "EXA_API_KEY" }
-func (d *exaDriver) Probe(context.Context) error { return nil }
+func (d *exaDriver) ID() string                              { return "exa" }
+func (d *exaDriver) KeyEnvName() string                      { return "EXA_API_KEY" }
+func (d *exaDriver) Probe(context.Context) error             { return nil }
+func (d *exaDriver) Honours(q Query) map[QueryOption]Support { return postFilterOnly(q) }
 
 func (d *exaDriver) Search(ctx context.Context, q Query, apiKey string) (Results, error) {
 	reqBody, _ := json.Marshal(map[string]any{
