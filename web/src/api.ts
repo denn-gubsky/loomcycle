@@ -3726,6 +3726,80 @@ export interface OntologyProposal {
   scheme?: ProposedSchemeView;
   /** Set on a proposal to change or retire an entry in force (RFC GQ P4.1). */
   change?: ProposedChange;
+  /** Set on a class or relation add filed with structured data (RFC GQ P6.3). */
+  entry?: ProposedEntry;
+}
+
+/** A class or relation add proposal's structured data (RFC GQ P6.3): nothing in it is
+ *  in force until an operator accepts it. */
+export interface ProposedEntry {
+  /** "class" or "relation". */
+  kind: string;
+  /** The building signal it answers: undeclared_type, undeclared_kind or invalid_ends. */
+  signal?: string;
+  meaning?: string;
+  directives?: { name: string; value?: string }[];
+  /** Up to five quotes, each checked to occur in its chunk of the tenant scope. */
+  evidence?: { chunk_id: string; part?: string; quote: string }[];
+  /** The plan as filed: risk, and the tenant-scope rows that would become declared. */
+  plan?: { fingerprint: string; risk: string; would_declare?: Record<string, number> };
+  /** The run that filed it; absent for an off-run caller. */
+  filed_by?: { agent?: string; run_id: string };
+}
+
+/** One row a signal's type was found on, in the tenant scope. */
+export interface SignalSample {
+  chunk_id?: string;
+  document_id: string;
+}
+
+export interface UndeclaredTypeSignal {
+  type: string;
+  /** document, chunk or fact. */
+  population: string;
+  n: number;
+  tenant_scope: number;
+  other_scopes: number;
+  documents: number;
+  sample: SignalSample[];
+  /** "", "proposed" or "rejected": a proposal of this name in the ontology document. */
+  proposal: string;
+}
+
+export interface UndeclaredKindSignal {
+  kind: string;
+  n: number;
+  by_status: Record<string, number>;
+  tenant_scope: number;
+  other_scopes: number;
+  ends: { from: string; to: string; n: number }[];
+  sample: string[];
+  proposal: string;
+}
+
+/** GET /v1/_ontology `signals` (RFC GQ P6.8): Document op=ontology_signals for the
+ *  tenant. Names only user and agent scopes use are counted under `private`, not
+ *  listed. Absent for a member. */
+export interface OntologySignals {
+  ontology: { document_id: string; confirmed: boolean; fingerprint: string };
+  /** False when a user or agent scope was not counted: the counts are then a floor. */
+  complete: boolean;
+  scopes_counted: number;
+  scopes_skipped: number;
+  undeclared_types: UndeclaredTypeSignal[];
+  undeclared_kinds: UndeclaredKindSignal[];
+  invalid_ends: {
+    kind: string;
+    from: string;
+    to: string;
+    n: number;
+    domain: string[];
+    range: string[];
+    sample: string[];
+  }[];
+  /** The lists not whole: cut at the limit or at the store's row cap. */
+  truncated: string[];
+  private: { types: number; type_rows: number; kinds: number; kind_statements: number; ends: number };
 }
 
 /** What a change or retire proposal would do to the entry it names (RFC GQ P4.1). */
@@ -3979,6 +4053,9 @@ export interface OntologyResponse {
   // relations, schemes and concepts carry their own chunk_id.
   class_chunks?: Record<string, string>;
   instance_chunks?: Record<string, string>;
+  /** RFC GQ P6.8: what the tenant's corpus uses and the ontology does not declare.
+   *  On GET only; absent for a member. */
+  signals?: OntologySignals;
 }
 
 /**
