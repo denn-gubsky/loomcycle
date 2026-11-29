@@ -30,6 +30,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -105,10 +107,63 @@ type declaredExplain struct {
 	Sensitivity []declaredSensitivityView `json:"sensitivity"`
 }
 
-// declaredExplainTerm is one member's term; Title only for a reader who may read it.
+// declaredExplainTerm is one member's term. For a member the reader may not read only
+// Contribution is set, under an opaque Member (memberWithholder); everything else is
+// left out, so nothing of the member's content or relations reaches the reader.
 type declaredExplainTerm struct {
-	declaredTerm
-	Title string `json:"title,omitempty"`
+	Member       string                `json:"member_id"`
+	Group        string                `json:"group_id,omitempty"`
+	Factors      []declaredFactorValue `json:"factors,omitempty"`
+	Value        *float64              `json:"value,omitempty"`
+	Contribution float64               `json:"contribution"`
+	Title        string                `json:"title,omitempty"`
+}
+
+// memberWithholder replaces the id of each member the reader may not read with an
+// opaque index, the same index for the same member throughout one answer (RFC GM 6A.9:
+// such a reader sees a member's contribution, not its content).
+type memberWithholder struct {
+	list *docReadList
+	ids  map[string]string
+}
+
+func newMemberWithholder(list *docReadList) *memberWithholder {
+	return &memberWithholder{list: list, ids: map[string]string{}}
+}
+
+func (w *memberWithholder) readable(member string) bool { return w.list.readable(member) }
+
+// id is member's id as this reader is shown it.
+func (w *memberWithholder) id(member string) string {
+	if w.readable(member) {
+		return member
+	}
+	if id, ok := w.ids[member]; ok {
+		return id
+	}
+	id := "withheld-" + strconv.Itoa(len(w.ids)+1)
+	w.ids[member] = id
+	return id
+}
+
+// issues rewrites the member id each stored issue opens with ("member <id>: …",
+// buildDeclaredRow) as id shows it.
+func (w *memberWithholder) issues(in []string) []string {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = s
+		rest, ok := strings.CutPrefix(s, "member ")
+		if !ok {
+			continue
+		}
+		if member, tail, ok := strings.Cut(rest, ":"); ok {
+			out[i] = "member " + w.id(member) + ":" + tail
+		}
+	}
+	return out
 }
 
 // declaredSensitivityView is how far the point's value moves when one factor is held
@@ -205,12 +260,17 @@ func (d *Document) measureDeclared(ctx context.Context, in docInput) (tools.Resu
 	if m.Period != nil {
 		ans.Period = m.Period.Unit
 	}
+	list, err := d.readableDocList(ctx, acl)
+	if err != nil {
+		return errFrom(measureOp+": "+err.Error(), err), nil
+	}
+	w := newMemberWithholder(list)
 	rng := measureRange{From: in.From, To: in.To}
 	for _, t := range targets {
-		ans.Nodes = append(ans.Nodes, declaredSeriesOf(t, m, stored, rng, in.AsOf)...)
+		ans.Nodes = append(ans.Nodes, declaredSeriesOf(t, m, stored, rng, in.AsOf, w)...)
 	}
 	if in.Explain {
-		ex, res, err := d.declaredExplainPoint(ctx, key, acl, m, ans.Nodes, stored, in.Subject)
+		ex, res, err := d.declaredExplainPoint(ctx, key, w, m, ans.Nodes, stored, in.Subject)
 		if err != nil {
 			return errFrom(measureOp+": "+err.Error(), err), nil
 		}
@@ -306,7 +366,7 @@ func (d *Document) declaredTargets(ctx context.Context, key sqlmem.ScopeKey, rea
 
 // declaredSeriesOf is t's series per subject from stored, within rng, with the shown
 // values. A row that says the point holds nothing now is left out.
-func declaredSeriesOf(t measureTarget, m memrank.OntologyMeasure, stored map[declaredKey]storedDeclared, rng measureRange, asOf *int64) []declaredNodeSeries {
+func declaredSeriesOf(t measureTarget, m memrank.OntologyMeasure, stored map[declaredKey]storedDeclared, rng measureRange, asOf *int64, w *memberWithholder) []declaredNodeSeries {
 	bySubject := map[string][]declaredKey{}
 	for k, s := range stored {
 		if k.node != t.id || s.empty() {
@@ -332,7 +392,7 @@ func declaredSeriesOf(t measureTarget, m memrank.OntologyMeasure, stored map[dec
 			s := stored[k]
 			all = append(all, declaredPoint{PeriodStart: k.start, Label: periodLabel(k.start, k.period), Sum: s.sum,
 				Members: s.members, Groups: s.groups, ComputedAt: s.computedAt, ContentVersion: s.content,
-				Issues: s.issues, IssuesTotal: s.issuesTotal})
+				Issues: w.issues(s.issues), IssuesTotal: s.issuesTotal})
 		}
 		period := ""
 		if len(keys) > 0 {
@@ -400,7 +460,7 @@ func scaleValue(s *memrank.MeasureScale, x float64) float64 {
 // declaredExplainPoint explains the latest point of the one node read (and of the
 // subject named, which a measure taken per subject needs): its stored terms, issues and
 // sensitivity, as stored with the row read.
-func (d *Document) declaredExplainPoint(ctx context.Context, key sqlmem.ScopeKey, acl *docACL, m memrank.OntologyMeasure,
+func (d *Document) declaredExplainPoint(ctx context.Context, key sqlmem.ScopeKey, w *memberWithholder, m memrank.OntologyMeasure,
 	nodes []declaredNodeSeries, stored map[declaredKey]storedDeclared, subject string) (*declaredExplain, *tools.Result, error) {
 	if m.Subject != nil && subject == "" {
 		r := errValidation(measureOp+": explain shows one point, and this measure is taken per subject: it needs subject",
@@ -442,14 +502,21 @@ func (d *Document) declaredExplainPoint(ctx context.Context, key sqlmem.ScopeKey
 	_ = json.Unmarshal([]byte(asStr(r[2])), &ex.Issues)
 	_ = json.Unmarshal([]byte(asStr(r[4])), &sens)
 	ex.TermsTotal, ex.IssuesTotal = asInt(r[1]), asInt(r[3])
-	titles, err := d.readableTitles(ctx, key, acl, terms)
+	ex.Issues = w.issues(ex.Issues)
+	titles, err := d.readableTitles(ctx, key, w, terms)
 	if err != nil {
 		return nil, nil, err
 	}
 	listed := 0.0
 	for _, t := range terms {
-		ex.Terms = append(ex.Terms, declaredExplainTerm{declaredTerm: t, Title: titles[t.Member]})
 		listed += t.Contribution
+		if !w.readable(t.Member) {
+			ex.Terms = append(ex.Terms, declaredExplainTerm{Member: w.id(t.Member), Contribution: t.Contribution})
+			continue
+		}
+		v := t.Value
+		ex.Terms = append(ex.Terms, declaredExplainTerm{Member: t.Member, Group: t.Group, Factors: t.Factors, Value: &v,
+			Contribution: t.Contribution, Title: titles[t.Member]})
 	}
 	ex.Rest = pt.Sum - listed
 	decayed := pt.Sum
@@ -466,14 +533,10 @@ func (d *Document) declaredExplainPoint(ctx context.Context, key sqlmem.ScopeKey
 
 // readableTitles is the title of each term's member the caller may read; a member it
 // may not read has none (RFC GM 6A.9: its contribution, not its text).
-func (d *Document) readableTitles(ctx context.Context, key sqlmem.ScopeKey, acl *docACL, terms []declaredTerm) (map[string]string, error) {
-	list, err := d.readableDocList(ctx, acl)
-	if err != nil {
-		return nil, err
-	}
+func (d *Document) readableTitles(ctx context.Context, key sqlmem.ScopeKey, w *memberWithholder, terms []declaredTerm) (map[string]string, error) {
 	var ids []string
 	for _, t := range terms {
-		if list.readable(t.Member) {
+		if w.readable(t.Member) {
 			ids = append(ids, t.Member)
 		}
 	}

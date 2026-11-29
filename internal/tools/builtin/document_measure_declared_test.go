@@ -436,7 +436,7 @@ func TestMeasure_ExplainSumsToTheValue(t *testing.T) {
 	total := ex.Rest
 	for _, term := range ex.Terms {
 		total += term.Contribution
-		if (term.Title == "") != (term.Member == hidden) {
+		if (term.Title == "") != (term.Member == hidden || strings.HasPrefix(term.Member, "withheld-")) {
 			t.Errorf("term %s title %q: only the unreadable member's title is withheld", term.Member, term.Title)
 		}
 	}
@@ -545,4 +545,101 @@ func TestMeasure_UnknownAndForbiddenMeasuresRefuseAlike(t *testing.T) {
 			Resources: []string{"document:tenant:" + memrank.OntologyPath}}), "analysts")
 	})
 	refusedByACL(t, "an unknown measure with the ontology hidden", f.measureRefusal(hidden, map[string]any{"measure": "nosuch"}))
+}
+
+// TestMeasure_ExplainWithholdsUnreadableMembers (security review of P8.2, RFC GM 6A.9):
+// a term whose member the reader may not read carries its contribution only, under an
+// opaque index — no member id, group, factors, value or title — and the member's id is
+// withheld from the explain and point issues too.
+func TestMeasure_ExplainWithholdsUnreadableMembers(t *testing.T) {
+	f := newDeclaredFixture(t)
+	outlet := f.doc("Outlet", map[string]any{"reliability": 0.5})  // /kb/d1
+	shown := f.claim("2026-03-02", 0.2, "traits/competence")       // /kb/d2
+	hiddenTerm := f.claim("2026-03-02", 0.4, "traits/competence")  // /kb/d3
+	hiddenIssue := f.claim("2026-03-02", 0.6, "traits/competence") // /kb/d4: no outlet
+	f.link(shown, outlet, "published_by")
+	f.link(hiddenTerm, outlet, "published_by")
+	f.compute()
+	ctx := tools.UpdateRunPolicy(f.reader("analysts"), func(rp *tools.RunPolicy) {
+		rp.ACL = withGroups(aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"read"},
+			Resources: []string{"document:tenant:/kb/d3", "document:tenant:/kb/d4"}}), "analysts")
+	})
+	node := f.concepts["traits/competence"]
+	body, _ := json.Marshal(map[string]any{"op": "measure", "measure": "standing", "node": node, "explain": true})
+	_, res := docExec(t, f.d, ctx, string(body))
+	if res.IsError {
+		t.Fatalf("explain: %s", refusalText(res))
+	}
+	raw := []byte(res.Text)
+	var ans declaredAnswer
+	if err := json.Unmarshal(raw, &ans); err != nil || ans.Explain == nil {
+		t.Fatalf("decode: %v %s", err, raw)
+	}
+	for _, id := range []string{hiddenTerm, hiddenIssue} {
+		if strings.Contains(string(raw), id) {
+			t.Errorf("the answer names unreadable member %s: %s", id, raw)
+		}
+	}
+	if !strings.Contains(string(raw), shown) {
+		t.Errorf("the readable member is missing: %s", raw)
+	}
+	// Read the terms as JSON: what matters is which keys reach the caller.
+	var wire struct {
+		Explain struct {
+			Terms []map[string]any `json:"terms"`
+		} `json:"explain"`
+	}
+	_ = json.Unmarshal(raw, &wire)
+	var withheld, issues int
+	for _, term := range wire.Explain.Terms {
+		if term["member_id"] == shown {
+			if term["title"] == nil || term["factors"] == nil || term["value"] == nil {
+				t.Errorf("readable term lost its content: %v", term)
+			}
+			continue
+		}
+		withheld++
+		id, _ := term["member_id"].(string)
+		_, hasContribution := term["contribution"]
+		if !strings.HasPrefix(id, "withheld-") || len(term) != 2 || !hasContribution {
+			t.Errorf("withheld term carries more than an opaque id and its contribution: %v", term)
+		}
+	}
+	for _, iss := range ans.Explain.Issues {
+		if strings.Contains(iss, "withheld-") {
+			issues++
+		}
+	}
+	if withheld != 1 || issues != 1 {
+		t.Errorf("withheld terms %d, withheld issues %d; want 1 and 1: %s", withheld, issues, raw)
+	}
+}
+
+// TestMeasure_StoresExplainsAndReadsAsStoredOnBothTiers: the pass's rows and terms, the
+// latest-row and shown_at reads and explain agree on SQLite and Postgres; a late
+// member appends a row and overwrites none.
+func TestMeasure_StoresExplainsAndReadsAsStoredOnBothTiers(t *testing.T) {
+	statementsBothTiers(t, func(t *testing.T, d *Document, base context.Context) {
+		f := newDeclaredFixtureOn(t, d, base)
+		story := f.doc("Story", nil)
+		for _, c := range []float64{0.2, 0.6} {
+			f.link(f.claim("2026-03-02", c, "traits/competence"), story, "story")
+		}
+		f.compute()
+		node := f.concepts["traits/competence"]
+		first := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "story-mean", "node": node, "explain": true})
+		p := first.point(t, node, "")
+		if !near(p.Sum, 0.4) || p.Groups != 1 || first.Explain == nil || len(first.Explain.Terms) != 2 {
+			t.Fatalf("first read: %+v explain %+v", p, first.Explain)
+		}
+		f.claim("2026-03-02", 1, "traits/competence") // a late member: its own group
+		if st := f.compute()["story-mean"]; st.Stale != 1 || st.Written != 1 {
+			t.Errorf("late member: %+v", st)
+		}
+		now := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "story-mean", "node": node}).point(t, node, "")
+		then := f.readMeasure(f.reader("analysts"), map[string]any{"measure": "story-mean", "node": node, "shown_at": p.ComputedAt}).point(t, node, "")
+		if !near(now.Sum, 1.4) || !near(then.Sum, 0.4) || f.declaredRowCount("story-mean") != 2 {
+			t.Errorf("latest sum %v, shown_at sum %v, %d rows; want 1.4, 0.4 and 2 rows", now.Sum, then.Sum, f.declaredRowCount("story-mean"))
+		}
+	})
 }
