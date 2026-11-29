@@ -722,6 +722,13 @@ func TestOntologyTree_RejectingAParentDoesNotSwitchOffLiveChildren(t *testing.T)
 func ontologyAgentFixture(t *testing.T) (*Document, context.Context, context.Context) {
 	t.Helper()
 	d, base, _ := documentFixture(t)
+	return ontologyAgentFixtureOn(t, d, base)
+}
+
+// ontologyAgentFixtureOn is ontologyAgentFixture on a Document already built (the
+// postgres tier's, from pgDocumentOrSkip).
+func ontologyAgentFixtureOn(t *testing.T, d *Document, base context.Context) (*Document, context.Context, context.Context) {
+	t.Helper()
 	base = tools.UpdateRunPolicy(base, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"tenant"}} })
 	base = tools.UpdateRunPolicy(base, func(rp *tools.RunPolicy) { rp.SqlMem = tools.SqlMemPolicyValue{AllowedScopes: []string{"tenant"}} })
 	opCtx := tools.WithCallerTier(base, tools.TierOperatorPlane)
