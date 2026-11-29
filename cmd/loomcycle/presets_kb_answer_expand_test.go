@@ -32,7 +32,7 @@ func expandFake(reply string) *answerFake {
 	f.docTitles[answerDocOf(sec)] = "Guide 0"
 	f.parents = map[string]string{
 		answerChunk(1): sec, answerChunk(2): sec,
-		sec:            root, answerChunk(3): root,
+		sec: root, answerChunk(3): root,
 	}
 	return f
 }
