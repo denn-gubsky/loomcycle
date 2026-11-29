@@ -15,6 +15,7 @@ package builtin
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -123,7 +124,11 @@ type ontologyDescription struct {
 	// Review is the review policy in force: the Review section's, or — without
 	// one — the policy @auto_assert implies. Absent when neither is.
 	Review *describedReview `json:"review,omitempty"`
-	Issues []string         `json:"issues,omitempty"`
+	// Measures are the declared measures of a confirmed Measures section (RFC GM
+	// P8.1), each with its parts, whether it is in force and why not. Absent without
+	// such a section, so an answer from a document without one is unchanged.
+	Measures []memrank.OntologyMeasure `json:"measures,omitempty"`
+	Issues   []string                  `json:"issues,omitempty"`
 
 	// ContentVersion names what the document's entries declare (RFC GQ P3): it changes
 	// when an entry is added, changed, retired, moved or removed, and not on a
@@ -165,6 +170,7 @@ func (d *Document) describeOntology(ctx context.Context, withCounts, withStats b
 	out := describeOntologyRead(read)
 	d.describeInstanceSubjects(ctx, key, mscope, acl, read, &out)
 	d.describePolicy(ctx, read, &out)
+	d.describeMeasureGroups(ctx, &out)
 	// with_stats implies the counts: the counts are the caller's own (the documents it
 	// may read), the statistics and series every reader's (unrestricted documents
 	// only, RFC GM C8).
@@ -332,6 +338,12 @@ func describeOntologyRead(read OntologyRead) ontologyDescription {
 		out.Schemes = append(out.Schemes, ds)
 	}
 	describeReview(read, &out)
+	for _, m := range read.Measures {
+		// A copy of its issues: the read is shared through the cache, and the group
+		// check appends to the described measure.
+		m.Issues = append([]string(nil), m.Issues...)
+		out.Measures = append(out.Measures, m)
+	}
 	if hasSection(read.Sections, memrank.SectionInstances) {
 		// Matched as adoption matches them: case-insensitively, against the classes in
 		// force, reported under the declared spelling.
@@ -463,5 +475,37 @@ func describeReview(read OntologyRead, out *ontologyDescription) {
 		// would be a second, hidden rule list.
 		out.Issues = append(out.Issues, "Review: @auto_assert on "+strings.Join(autoAssert, ", ")+
 			" is not applied — the Review section is the policy; write accept kind:<kind> method:rule:* when quotes:resolved there")
+	}
+}
+
+// describeMeasureGroups checks each described measure's @acl group against the tenant's
+// groups, and takes a measure naming no group of the tenant out of force.
+//
+// HERE, NOT IN THE READ. Groups are tenant data kept outside the ontology document: one
+// created or removed moves neither the document's fingerprint nor its content version,
+// so the cached read cannot hold the answer. Checked at each description instead, as
+// the file plan's @acl groups are (describePolicy), so creating the missing group puts
+// the measure in force without an edit. P8.2 checks the group again when it computes
+// or serves a measure. When the groups cannot be read the measures are left as the
+// read has them, and an issue says the group was not checked.
+func (d *Document) describeMeasureGroups(ctx context.Context, out *ontologyDescription) {
+	if len(out.Measures) == 0 {
+		return
+	}
+	groups := d.loadPolicyGroups(ctx)
+	if groups.fault {
+		const why = "the tenant's groups could not be read, so the measures' @acl groups were not checked; read again"
+		out.Issues = append(out.Issues, why)
+		return
+	}
+	for i := range out.Measures {
+		m := &out.Measures[i]
+		if m.ACL == "" {
+			continue
+		}
+		if why := groups.issue(m.ACL); why != "" {
+			m.Issues = append(m.Issues, "@acl "+strconv.Quote(m.ACL)+" "+why)
+			m.InForce = false
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // RFC GM P8.1 — the Measures section as the ontology reader reads it.
@@ -161,4 +162,76 @@ func TestProposeEntity_ChangeOfAMeasureIsRefused(t *testing.T) {
 	f := newMeasuresFixture(t)
 	f.refused(map[string]any{"change": "retire", "entry": f.chunk("standing")}, "is a measure")
 	f.refused(map[string]any{"change": "edit", "entry": f.chunk("standing"), "meaning": "Plain."}, "is a measure")
+}
+
+func describedMeasure(t *testing.T, out ontologyDescription, name string) memrank.OntologyMeasure {
+	t.Helper()
+	for _, m := range out.Measures {
+		if m.Name == name {
+			return m
+		}
+	}
+	t.Fatalf("describe_ontology lists no measure %q (%d measures)", name, len(out.Measures))
+	return memrank.OntologyMeasure{}
+}
+
+func addGroup(t *testing.T, f changeFixture, name string) {
+	t.Helper()
+	if _, err := f.d.Store.GroupPut(f.ctx, store.GroupRow{TenantID: "tnt", Name: name}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDescribeOntology_ListsMeasuresWithPartsAndForce: each measure is listed with its
+// description, its parts, whether it is in force and its issues.
+func TestDescribeOntology_ListsMeasuresWithPartsAndForce(t *testing.T) {
+	f := newMeasuresFixture(t)
+	addGroup(t, f, "analysts")
+	out := describeOntologyVia(t, f.d, f.ctx)
+	if len(out.Measures) != 3 {
+		t.Fatalf("measures = %d, want 3", len(out.Measures))
+	}
+	s := describedMeasure(t, out, "standing")
+	if !s.InForce || s.Meaning != "How the press presents a person on each trait, per day." || s.Taxonomy != "traits" ||
+		s.Members != "Claim" || len(s.Factors) != 5 || s.DecayDays != 30 || s.Scale == nil || s.ACL != "analysts" {
+		t.Errorf("standing = %+v", s)
+	}
+	if r := describedMeasure(t, out, "rumours"); r.InForce || len(r.Issues) == 0 {
+		t.Errorf("rumours: in force %v, issues %v", r.InForce, r.Issues)
+	}
+	if ti := describedMeasure(t, out, "tone-index"); !ti.Locked || !ti.InForce {
+		t.Errorf("tone-index: locked %v, in force %v (%v)", ti.Locked, ti.InForce, ti.Issues)
+	}
+	_, res := docExec(t, f.d, f.ctx, `{"op":"describe_ontology"}`)
+	for _, key := range []string{`"measures"`, `"in_force"`, `"factors"`, `"decay_days"`} {
+		if !strings.Contains(res.Text, key) {
+			t.Errorf("the answer has no %s", key)
+		}
+	}
+}
+
+// TestDescribeOntology_MeasureNamingNoGroupOfTheTenantIsOutOfForce: @acl names a group
+// the tenant lacks; creating the group puts the measure in force with no edit.
+func TestDescribeOntology_MeasureNamingNoGroupOfTheTenantIsOutOfForce(t *testing.T) {
+	f := newMeasuresFixture(t)
+	s := describedMeasure(t, describeOntologyVia(t, f.d, f.ctx), "standing")
+	if s.InForce || !strings.Contains(strings.Join(s.Issues, "; "), `@acl "analysts" is not a group of this tenant`) {
+		t.Fatalf("standing without the group: in force %v, issues %v", s.InForce, s.Issues)
+	}
+	if !measureOf(t, f.read(), "standing").InForce {
+		t.Fatal("the group check leaked into the shared read")
+	}
+	addGroup(t, f, "analysts")
+	if s := describedMeasure(t, describeOntologyVia(t, f.d, f.ctx), "standing"); !s.InForce {
+		t.Errorf("standing with the group: issues %v", s.Issues)
+	}
+}
+
+// TestDescribeOntology_ADraftDescribesNoMeasures: a draft governs nothing.
+func TestDescribeOntology_ADraftDescribesNoMeasures(t *testing.T) {
+	d, base, _ := documentFixture(t)
+	ctx := operatorCtx(installTenantOntology(t, d, base, measuresOntologyMD, memrank.OntologyDraftStatus))
+	if out := describeOntologyVia(t, d, ctx); len(out.Measures) != 0 {
+		t.Errorf("a draft describes %d measures", len(out.Measures))
+	}
 }
