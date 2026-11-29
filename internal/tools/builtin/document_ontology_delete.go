@@ -91,13 +91,28 @@ func (d *Document) ontologyDeleteGuard(ctx context.Context, key sqlmem.ScopeKey,
 		if err != nil {
 			return fail(err)
 		}
-		if docs.isScheme(docID) && top == "" {
-			// A referenced scheme document goes for no caller while an entry names
-			// it (RFC FO 3.4a condition 8): the reference would name nothing, and
-			// the placements to its concepts' chunk ids would go with it. Its
-			// chunks are not entries of the read yet (RFC GM P1.5 PR2), so a
-			// delete_chunk inside it is the agent guard's business, not this one's.
+		if !docs.isScheme(docID) {
+			return nil, nil
+		}
+		// A referenced scheme document goes for no caller while an entry names it
+		// (RFC FO 3.4a condition 8): the reference would name nothing, and the
+		// placements to its concepts' chunk ids would go with it. Nor may it be
+		// emptied by deleting its root or a concept with narrower concepts under
+		// it. Its concepts are not entries of the read yet, so there is no plan
+		// to ask whether anything rests on them; until RFC GM P1.5 PR3 counts
+		// their dependents, a delete that takes more than one leaf is refused
+		// outright. A leaf stays the operator's to delete (an agent's delete is
+		// refused by guardOntologyWrite before this).
+		if top == "" {
 			r := schemeDocumentReferencedRefusal(op, docID, "deleted")
+			return &r, nil
+		}
+		wide, err := d.schemeDeleteTakesASubtree(rctx, key, docID, top)
+		if err != nil {
+			return fail(err)
+		}
+		if wide {
+			r := schemeDocumentReferencedRefusal(op, docID, "emptied (its root, or a concept with concepts under it, deleted)")
 			return &r, nil
 		}
 		return nil, nil

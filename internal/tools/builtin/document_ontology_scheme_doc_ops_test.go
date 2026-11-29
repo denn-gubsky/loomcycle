@@ -124,3 +124,40 @@ func TestOntologyGates_SchemeDocumentMeetsTheOntologysRefusals(t *testing.T) {
 		t.Errorf("the scheme document was classified: %s", r.Text)
 	}
 }
+
+// TestDeleteChunk_SchemeDocumentRootIsRefusedWhileReferenced: deleting the root chunk
+// empties the scheme document as surely as delete_document, so it is refused for every
+// caller while an entry names the document. Op delete_chunk refuses any root on its
+// own; DeleteOntologyChunk, the exported door, does not, so the guard must.
+func TestDeleteChunk_SchemeDocumentRootIsRefusedWhileReferenced(t *testing.T) {
+	e := newSchemeDocEnv(t, "")
+	if _, r := e.do(t, e.opCtx, `{"op":"delete_chunk","scope":"tenant","id":"`+e.schemeRoot+`"}`); !r.IsError {
+		t.Fatalf("delete_chunk took the root of a referenced scheme document: %s", r.Text)
+	}
+	err := e.d.DeleteOntologyChunk(e.opCtx, "tenant", e.schemeRoot)
+	if err == nil || !strings.Contains(err.Error(), schemeDocumentReferencedCode) {
+		t.Fatalf("DeleteOntologyChunk deleted the root of a referenced scheme document: %v", err)
+	}
+	if _, r := e.do(t, e.opCtx, `{"op":"get_chunk","scope":"tenant","id":"`+e.concept+`"}`); r.IsError {
+		t.Errorf("a concept went with the refused delete: %s", r.Text)
+	}
+}
+
+// TestDeleteChunk_SchemeDocumentConceptSubtreeIsRefusedWhileReferenced: a concept with
+// narrower concepts under it is not deleted while the document is referenced (until
+// RFC GM P1.5 PR3 asks the plan whether anything rests on them); a leaf still is.
+func TestDeleteChunk_SchemeDocumentConceptSubtreeIsRefusedWhileReferenced(t *testing.T) {
+	e := newSchemeDocEnv(t, "")
+	child := e.mustDo(t, e.opCtx, `{"op":"create_chunk","scope":"tenant","document_id":"`+e.schemeDoc+`","parent_id":"`+e.concept+
+		`","title":"Regulatory reporting","body":"Returns filed."}`)["id"].(string)
+	_, r := e.do(t, e.opCtx, `{"op":"delete_chunk","scope":"tenant","id":"`+e.concept+`"}`)
+	if !r.IsError || !strings.Contains(r.Text, schemeDocumentReferencedCode) {
+		t.Fatalf("the operator deleted a concept subtree of a referenced scheme document: %s", r.Text)
+	}
+	if _, r := e.do(t, e.opCtx, `{"op":"get_chunk","scope":"tenant","id":"`+child+`"}`); r.IsError {
+		t.Errorf("the narrower concept went with the refused delete: %s", r.Text)
+	}
+	if _, r := e.do(t, e.opCtx, `{"op":"delete_chunk","scope":"tenant","id":"`+child+`"}`); r.IsError {
+		t.Errorf("a leaf concept could not be deleted by the operator: %s", r.Text)
+	}
+}

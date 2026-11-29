@@ -257,6 +257,24 @@ func schemeDocumentReferencedRefusal(op, docID, verb string) tools.Result {
 		"Remove @document from the scheme's entry in the ontology first, or edit the scheme document in place.")
 }
 
+// schemeDeleteTakesASubtree reports whether deleting chunkID of scheme document docID
+// takes more than one leaf: chunkID is the document's root, or has a child. Raw reads,
+// so a missing table or a failed read is an error, never "a leaf".
+func (d *Document) schemeDeleteTakesASubtree(ctx context.Context, key sqlmem.ScopeKey, docID, chunkID string) (bool, error) {
+	res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE id = ? AND root_chunk_id = ? LIMIT 1`, []any{docID, chunkID})
+	if err != nil {
+		return false, err
+	}
+	if len(res.Rows) > 0 {
+		return true, nil
+	}
+	res, err = d.sqlRead(ctx, key, `SELECT 1 FROM chunks WHERE parent_id = ? LIMIT 1`, []any{chunkID})
+	if err != nil {
+		return false, err
+	}
+	return len(res.Rows) > 0, nil
+}
+
 // schemeDocumentPeerRefusal refuses set_remote and sync on a referenced scheme
 // document for EVERY caller, the operator included (RFC GM P1.5, owner ruling Q4): a
 // peer pulled over it would rewrite the scheme's concepts past every ontology check,
