@@ -191,8 +191,12 @@ type loadedRelease struct {
 	orphans int
 	// erased names the entries a subject erasure redacted (release_erasure.go).
 	erased map[string]bool
-	// structural names the chunks that are no entry: the root and section headers.
+	// structural names the chunks that are no entry: the root, section headers and
+	// scheme documents' roots.
 	structural map[string]bool
+	// docOf is each chunk's document; schemeDocs maps each scheme document the release
+	// copied (RFC GM P1.5) to the scheme entry its root is grafted under.
+	docOf, schemeDocs map[string]string
 	// body reads one chunk's body and fields from the release.
 	body func(id string) (chunkBody, error)
 }
@@ -216,40 +220,76 @@ func (d *Document) loadRelease(ctx context.Context, key sqlmem.ScopeKey, seq int
 	}
 	rel := &loadedRelease{contentVersion: asStr(hdr.Rows[0][0]), redacted: asInt(hdr.Rows[0][1]) == 1, erased: map[string]bool{}}
 
-	res, err := d.query(ctx, key, `SELECT chunk_id, coalesce(parent_id, ''), title, position, coalesce(status, ''), body_sha,
-		coalesce(type, '')
-		FROM ontology_release_entries WHERE release_seq = ? ORDER BY position, chunk_id`, seq)
+	all, err := d.releaseEntryRows(ctx, key, seq)
 	if err != nil {
-		return nil, fmt.Errorf("read ontology release %d's entries: %w", seq, err)
-	}
-	if res.Truncated {
-		return nil, fmt.Errorf("ontology release %d has more entries than one read returns", seq)
+		return nil, err
 	}
 	src := ontologySource{}
-	shaOf := make(map[string]string, len(res.Rows))
-	rel.rows = make(map[string]releaseRow, len(res.Rows))
-	for _, r := range res.Rows {
-		if len(r) < 7 {
-			continue
-		}
-		c := ontologyChunk{id: asStr(r[0]), parentID: asStr(r[1]), title: asStr(r[2]), position: asInt(r[3]), status: asStr(r[4])}
+	shaOf := make(map[string]string, len(all))
+	rel.rows = make(map[string]releaseRow, len(all))
+	rel.docOf = make(map[string]string, len(all))
+	for _, r := range all {
+		rel.docOf[r.c.id] = r.doc // erased ones too: a scheme document's root is told by its parent's document
+	}
+	// The main document's chunks are the source. Each scheme document's (RFC GM P1.5) are
+	// what the reader grafts when a scheme entry names that document. A scheme document's
+	// root is stored under its scheme entry (copyOntologyForRelease), so the release's one
+	// parentless chunk is the main root; the reader is handed a scheme document's root
+	// parentless, as it reads the stored document.
+	schemeDocs := map[string]*schemeDocRead{}
+	rel.schemeDocs = map[string]string{}
+	for _, r := range all {
 		// An entry a subject erasure redacted holds no text to read or compare; it is
 		// listed as erased, and what sits under it is placed as under a proposal.
-		if asStr(r[5]) == releaseErasedSHA {
-			rel.erased[c.id] = true
+		if r.sha == releaseErasedSHA {
+			rel.erased[r.c.id] = true
 			continue
 		}
-		shaOf[c.id] = asStr(r[5])
-		rel.rows[c.id] = releaseRow{parentID: c.parentID, title: c.title, status: c.status, typ: asStr(r[6]), position: c.position}
-		if c.parentID == "" && src.rootID == "" {
-			src.rootID = c.id
+		shaOf[r.c.id] = r.sha
+		rel.rows[r.c.id] = releaseRow{parentID: r.c.parentID, title: r.c.title, status: r.c.status, typ: r.typ, position: r.c.position}
+		if r.c.parentID == "" {
+			if src.rootID != "" {
+				return nil, fmt.Errorf("ontology release %d has more than one root chunk", seq)
+			}
+			src.rootID, src.docID = r.c.id, r.doc
 		}
-		src.rows = append(src.rows, c)
+	}
+	for _, r := range all {
+		switch {
+		case rel.erased[r.c.id]:
+		case r.doc == src.docID:
+			src.rows = append(src.rows, r.c)
+		default:
+			sd := schemeDocs[r.doc]
+			if sd == nil {
+				sd = &schemeDocRead{}
+				schemeDocs[r.doc] = sd
+			}
+			c := r.c
+			// The root is the one chunk stored under the main document (its scheme
+			// entry); a chunk under a proposal the release did not copy is not it.
+			if rel.docOf[c.parentID] == src.docID {
+				if sd.rootID != "" {
+					return nil, fmt.Errorf("ontology release %d: scheme document %s has more than one root chunk", seq, r.doc)
+				}
+				sd.rootID, rel.schemeDocs[r.doc] = c.id, c.parentID
+				c.parentID = ""
+			}
+			sd.rows = append(sd.rows, c)
+		}
+	}
+	src.schemeDoc = func(id string) (schemeDocRead, error) {
+		if sd := schemeDocs[id]; sd != nil && sd.rootID != "" {
+			return *sd, nil
+		}
+		// A release from before releases copied scheme documents, or one taken while
+		// the reference was out of force.
+		return schemeDocRead{problem: "names a document this release did not copy"}, nil
 	}
 	// A chunk under a proposal is copied with its stored parent, the proposal, which a
 	// release does not copy (P3.3); the reader cannot place it, so it is not compared.
-	for _, c := range src.rows {
-		if _, ok := shaOf[c.parentID]; c.parentID != "" && !ok {
+	for _, r := range rel.rows {
+		if _, ok := shaOf[r.parentID]; r.parentID != "" && !ok {
 			rel.orphans++
 		}
 	}
@@ -272,12 +312,60 @@ func (d *Document) loadRelease(ctx context.Context, key sqlmem.ScopeKey, seq int
 	rel.body = src.body
 	read, treeParent := parseOntology(src, nil)
 	rel.items, rel.partial = diffItems(read, treeParent), read.partial
-	// What the release shows is not an entry at all: its root and section headers.
+	// What the release shows is not an entry at all: its root, its section headers and
+	// each scheme document's root.
 	rel.structural = map[string]bool{src.rootID: true}
 	for _, id := range read.SectionChunks {
 		rel.structural[id] = true
 	}
+	for _, sd := range schemeDocs {
+		if sd.rootID != "" {
+			rel.structural[sd.rootID] = true
+		}
+	}
 	return rel, nil
+}
+
+// releaseEntryRow is one stored release entry.
+type releaseEntryRow struct {
+	c        ontologyChunk
+	doc, typ string
+	sha      string
+}
+
+// releaseEntryRows reads release seq's entries in pages under the SQL row cap (a scheme
+// document may hold up to schemeDocMaxConcepts concepts), in (position, chunk id) order.
+func (d *Document) releaseEntryRows(ctx context.Context, key sqlmem.ScopeKey, seq int64) ([]releaseEntryRow, error) {
+	var out []releaseEntryRow
+	for after := ""; ; {
+		res, err := d.query(ctx, key, `SELECT chunk_id, coalesce(parent_id, ''), title, position, coalesce(status, ''), body_sha,
+			coalesce(type, ''), document_id
+			FROM ontology_release_entries WHERE release_seq = ? AND chunk_id > ? ORDER BY chunk_id LIMIT ?`, seq, after, schemeDocPageRows)
+		if err != nil {
+			return nil, fmt.Errorf("read ontology release %d's entries: %w", seq, err)
+		}
+		if len(res.Rows) == 0 && res.Truncated {
+			return nil, fmt.Errorf("an entry of ontology release %d is larger than one read returns", seq)
+		}
+		for _, r := range res.Rows {
+			if len(r) < 8 {
+				continue
+			}
+			out = append(out, releaseEntryRow{c: ontologyChunk{id: asStr(r[0]), parentID: asStr(r[1]), title: asStr(r[2]),
+				position: asInt(r[3]), status: asStr(r[4])}, sha: asStr(r[5]), typ: asStr(r[6]), doc: asStr(r[7])})
+		}
+		if len(res.Rows) == 0 || (!res.Truncated && len(res.Rows) < schemeDocPageRows) {
+			break
+		}
+		after = asStr(res.Rows[len(res.Rows)-1][0])
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].c.position != out[j].c.position {
+			return out[i].c.position < out[j].c.position
+		}
+		return out[i].c.id < out[j].c.id
+	})
+	return out, nil
 }
 
 // notAnInstance reports whether the release shows chunk id to be something other than
@@ -304,8 +392,23 @@ type diffItem struct {
 var derivedKeys = []string{"name", "entry_status", "meaning", "parent", "parent_kind", "chunk_id", "scheme", "path", "tag"}
 
 // diffItems lists a read's in-force entries by chunk id, each with its declared state.
+//
+// A concept kept in a scheme document (RFC GM P1.5) carries that document in its
+// directives (document), as its scheme entry does: a concept that comes into the read
+// or leaves it with an @document added or dropped says which document it is in, and a
+// concept moved between documents keeping its chunk is a directive change. Only the
+// diff shows it; the content version hashes the declaration, which has no such key.
 func diffItems(r OntologyRead, treeParent map[string]string) map[string]diffItem {
 	items := ontologyContentItems(r, treeParent)
+	conceptDoc := map[string]string{}
+	for _, s := range r.Schemes {
+		if s.Document == "" {
+			continue
+		}
+		for _, c := range s.Concepts {
+			conceptDoc[c.ChunkID] = s.Document
+		}
+	}
 	out := make(map[string]diffItem, len(items))
 	names := make(map[string]string, len(items))
 	decl := make(map[string]map[string]json.RawMessage, len(items))
@@ -326,6 +429,9 @@ func diffItems(r OntologyRead, treeParent map[string]string) map[string]diffItem
 		}
 		if it.Kind == planKindGrammar {
 			delete(m, "class") // the class it sits under: its parent
+		}
+		if doc := conceptDoc[it.ChunkID]; doc != "" && it.Kind == planKindConcept {
+			m["document"], _ = json.Marshal(doc)
 		}
 		st.Directives, _ = json.Marshal(m) // a map's keys are written sorted
 		out[it.ChunkID] = diffItem{kind: it.Kind, state: st}
