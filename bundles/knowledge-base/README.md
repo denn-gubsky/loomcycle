@@ -20,8 +20,8 @@ it (`kb/ask` and the agents it runs).
 | `kb/annotate` | your `middle` tier | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one part in, `{brief, abstract, language}` out |
 | `kb/taxonomist` | `code-js` | `Document`, `Agent`; tenant scope; no `statement_methods` | proposes taxonomies (concept schemes) from the document briefs, filed as one inert proposal (see [Taxonomies](#taxonomies)) |
 | `kb/taxonomy-writer` | your `middle` tier, `effort: low`, `max_tokens: 32768`, `max_context_tokens: 131072` | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one domains, generate, update, align or review request in, one JSON object out |
-| `kb/ontologist` | `code-js` | `Document` (read mode); tenant scope; `statement_methods: [ontology]` | reports which entity types and relation kinds the corpus uses and the ontology does not declare, ranked as a propose pass would file them; report mode only in this release, no model call and no write (see [Building the ontology](#building-the-ontology)) |
-| `kb/ontology-writer` | your `middle` tier, `effort: low`, `max_tokens: 4096` | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one class or relation candidate in, `{verdict, parent, meaning}` out; shipped for the propose mode to come, not called yet |
+| `kb/ontologist` | `code-js` | `Document`, `Agent` (only `kb/ontology-writer`); tenant scope; `statement_methods: [ontology]` | reports which entity types and relation kinds the corpus uses and the ontology does not declare (report mode: no model call, no write), and in propose mode files the ones two writer runs agree on as inert proposals (see [Building the ontology](#building-the-ontology)) |
+| `kb/ontology-writer` | your `middle` tier, `effort: low`, `max_tokens: 4096` | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one class or relation candidate in, `{verdict, parent, meaning}` out; called by `kb/ontologist`'s propose mode, at most twice per candidate |
 | `kb/ask` | `code-js` | `Decision`, `Agent`, `Document` (read; `describe_ontology` only, no scopes) | the entry point for a question about the tenant knowledge base. A question bounded by a date or a version ("since v1.0", "since 9 November", "opened after 2026-11-09", "in the last 10 days") goes straight to `kb/walker` with no classifier asked and a fixed note to list the documents by creation date (`query_documents` `created_after`), which the survey's searches cannot filter by; it reports `CLASSIFIER: dated`. "since" with no date or version after it ("since when", "since the tool is read-only") does not count, and a date bound counts only after a question word or a list verb at the start of a clause, in the same sentence, so a date in a situation told before the question ("I moved to the UK in 2019. Can I claim X?") does not count. So does a question naming a period by both ends ("in November 2026", "during March", "in 2026", "between 1 May and 1 June 2026"), with a note to bound both ends (`created_after` the start, `created_before` the first instant after the period), a month with no year read as the latest such month that has begun (the walker says which year it took), and a `TODAY: <date> (UTC).` line, the run's own date, after it; a month or a year alone needs "in" or "during" before it and the end of the clause after it, so "what may change", "the march of versions" and "in May release notes" do not count. A question asking to list the documents of a kind by stored status ("which of our RFCs are still drafts", "which RFCs are confirmed but not done", "the draft plans", or with the status as a verb after a subject: "which RFCs has the owner confirmed", "which plans have we finished", "which design notes are not yet marked done") or every document of a kind ("which implementation plans do we have", "list all design notes", or by what we wrote: "which plans have we written", "which RFCs did we draft", "which guides have been published", never with another subject: "which plans has the owner written" does not count) also goes to `kb/walker`, reported as `CLASSIFIER: listing`, with a fixed note to list with `query_documents` by status (one call per status asked, named on a `STATUS: <statuses>.` line: "not done" is every other status, and "confirmed but not done" is `confirmed` alone) or by type, `limit` 1000, to list every class of the kind the ontology declares (the type filter includes subtypes, never a sibling class), and to name every row. The kinds are the tenant ontology's document classes, read with one `describe_ontology` call and only for a question that starts a clause with a question word or a list verb: each class's name said as words (`DesignNote` is "design note", plural "design notes"; `Rfc` is "rfc") and each of its `@alt` names ("playbook" for a `Runbook`). A kind resolves to its class and to every class whose name ends with it ("research" is `Research` and `TechnicalResearch`), less a class whose ancestor is also named, and the note ends with a `CLASSES: <names>.` line naming them, to pass to `type` exactly as written. The root `Document` class and the operational types (`SourceStub`, `SyncReport`, `Annotation`) never make a listing. With no confirmed ontology, a failed read, or no document class but the root, kb/ask uses a fixed list instead (RFCs, design notes, designs, implementation plans, research, guides, how-tos, runbooks, specs, proposals, measurements, reports, papers, publications, notes) and the note names no class. A kind narrowed by a topic ("which design notes cover the scheduler", "which plans do we have for speech"), the status of one document, and "what do we hold on X" do not count. A question that is both dated and a listing is one walk with both notes, reported as `CLASSIFIER: dated+listing`. Depth `quick` on a listing shortens each line, never the list. Otherwise it asks whether the question wants an overview. A question asking for *the* overview, guide, walkthrough or full picture of one thing ("give me the full picture of how X is put together") is a known item and goes to `kb/search` with no classifier asked, unless it also asks for the list ("everything", "all", "documents", "what do we hold"); its partial search answer stays with search. Otherwise a Decision call first (0.5 or more: yes; 0.1 or less: no), then `kb/classify` for a score in between or a failed call (run metadata `classifier: agent` asks `kb/classify` only). An overview runs `kb/survey`, anything else `kb/search`; a `COVERAGE: partial` search goes on to `kb/walker` with the ids found, unless the Decision score was 0.1 or less or `kb/classify` said no with no Decision score beside it, and so does a search that did not complete. A question given as untrusted input is passed to each child by reference, still untrusted. A walker's answer (the dated or listing route, or the walk after a search) is returned without its `MOVES:`, `MISSING:` and `COMPOSE:` lines or any sentence about them, the same strip `kb/survey` applies. Optional run metadata `depth` (`quick`, `standard`, `deep`; see [Retrieval depth](#retrieval-depth)) says how much to retrieve. A question bound for `kb/search` goes to `kb/answer` first, unless run metadata `first_call` is `false` (the boolean or the string `"false"`) or the depth is `deep` (see [The first call](#the-first-call)). Ends with `ROUTE: … \| SCORE: … \| CLASSIFIER: … \| RUNS: …`, then `\| FIRST: … \| SECTIONS: … \| RERANKED: …` when the first call ran, then `\| DEPTH: <depth> (caller\|wording)` when the depth is not standard |
 | `kb/classify` | your `low` tier | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one question in, `YES` or `NO` out; an unreadable answer counts as an overview |
 | `kb/answer` | `code-js` | `Document` (read), `Agent` (spawns `kb/read` only); tenant scope; `memory_rerank: {enabled: true}` | the first call of `kb/ask`, on by default, and usable on its own: one passage search of the tenant scope (20 hits, no annotations, reranked), `get_chunk` on the hits in order until 5 sections with text (a repeat and a hit with `has_body: false` skipped), one block of them (`S1`…`S5`, the chunk id, the document and section title, the text; each field folded onto one line as `kb/survey`'s `BRIEFS`, each text cut at 6,000 characters, the block held to 30,000) handed to `kb/read` as an untrusted block, then code checks the reply: citations are kept only as an index in `1`…`K`, anything else (`S0`, an index past `K`, a copied id) is dropped and counted. Returns the answer, a `Sources:` list of the cited sections as links, and `FIRST: found\|not_found\|no_sections\|read_failed \| SECTIONS: <k> \| RERANKED: true\|false (<reason>) \| DROPPED: <n>`; a `not_found` or `read_failed` answer lists the sections read instead |
@@ -945,12 +945,12 @@ method. `kb/taxonomy-writer` holds no grant at all.
 `kb/ontologist` reads what the tenant's corpus already uses and the ontology
 does not declare (`Document` op `ontology_signals`): the types on documents,
 chunks and facts that no class declares, and the relation kinds no relation
-declares, counted over every scope of the tenant. Its report says which of
-them a propose pass would suggest as new classes and relation kinds. This
-release runs **report mode only**: it calls no model and writes nothing.
-Propose mode (each candidate judged twice by `kb/ontology-writer`, filed with
-`propose_entity` only when both answers agree) follows a measurement of the
-report on a real tenant.
+declares, counted over every scope of the tenant. **Report mode** (the
+default) says which of them a propose pass would suggest as new classes and
+relation kinds; it calls no model and writes nothing. **Propose mode** asks
+`kb/ontology-writer` about each of those candidates and files the ones it
+keeps with `propose_entity`, as inert proposals an operator accepts or rejects
+on the Ontology page.
 
 **What it drops**, each counted under `dropped`:
 
@@ -985,22 +985,57 @@ was counted, the lists cut at their limit, and the statements of declared
 kinds whose ends the kind does not admit, which this agent does not propose),
 and no title, body or quote.
 
+**Propose mode**, per pass:
+
+1. It takes the `ontologist` lease, so two passes never file at once, and
+   releases it on every path. A pass that finds the lease held reports
+   `status: busy` and does nothing else.
+2. It ranks the candidates as report mode does. With 30 of its own proposals
+   still open it stops there (`next_pass: backlog`), before any model call.
+3. For each candidate it reads up to five rows of the tenant scope that use
+   it: chunks for a type, statements for a kind. The writer sees each as one
+   quote of at most 300 characters, labelled with the document's class and
+   title, in an untrusted block; a row with an empty body is skipped. The
+   same rows, cut from the stored text, become the proposal's evidence.
+4. It asks the writer whether the candidate is a class (or a relation kind)
+   and which declared class (or kind) is its parent. A first "no" ends there.
+   A "yes" is kept only when a second run gives the same verdict and parent.
+   A parent the writer names that was not offered is dropped; a reply with no
+   JSON object, or with another verdict word, counts as `bad_reply`.
+5. It files what it keeps with `propose_entity`: the writer's parent and
+   one-line meaning, the code's `domain` and `range`, the evidence, the
+   signal and a body of counts. The runtime refuses an eleventh proposal from
+   one run, and a name already in force, proposed or rejected.
+
+Each candidate in a propose report carries an `outcome`: `filed` (with the
+proposal's `chunk_id`, `parent`, the `risk` the runtime planned and how many
+pieces of `evidence`), `not_a_class` or `not_a_relation`, `disagreed`,
+`no_reply` (the writer run failed or was cut), `bad_reply`, `exists`,
+`rejected`, `cap`, `refused`, or `not_asked` when three failed writer runs in
+a row stopped the pass (`stopped: provider_unavailable`). `writer` gives the
+runs' token usage, models and run ids, and `lease` whether it was held and
+released. The report never carries a quote or a meaning; read those on the
+proposal.
+
 **Grants.** The signals count every user's scope of the tenant, so the runtime
 answers them only to a code agent granted `statement_methods: [ontology]`
 that holds both tenant scopes and whose access-control rules hide no tenant
 document; otherwise the report is `status: unreadable` with the refusal. The
-bundle ships these grants. `Document` is held in read mode: its code calls
-`describe_ontology`, `ontology_signals`, `query_chunks` and `get_chunk` (to
-count the backlog), and the runtime refuses any write op.
+same grant holds the `ontologist` lease and no other. The bundle ships these
+grants. Its code calls `describe_ontology`, `ontology_signals`, `query_chunks`,
+`get_chunk`, `get_document` and `get_edge` (reads), `lease` and `release`, and
+`propose_entity`; report mode calls only the first four.
 `kb/ontology-writer` holds no grant at all.
 
 ```json
 {"mode": "report"}
+{"mode": "propose"}
 ```
 
-Nothing is scheduled. Run it by hand, read the report, and propose what you
-agree with yourself (`propose_entity`, or the Ontology page) until propose
-mode ships.
+Nothing is scheduled. Run report mode first, then propose mode, and accept or
+reject each proposal on the Ontology page. The writer runs on your `middle`
+tier: a small local model does not do this job well, so route
+`kb/ontology-writer` to a stronger model in your tier policy.
 
 ## Scope
 
@@ -1032,5 +1067,7 @@ it. `kb/taxonomist` spends one `kb/taxonomy-writer`
 call (tier `middle`) per request: one in `domains`, `runs_used` x batches + 1
 (review) + 1 (align, when `runs_used` is 2 or more) in `generate` (6 for 379
 briefs at the defaults: two batches, so two runs), capped by `max_calls`; `report`
-prints the plan first. `kb/ontologist` makes no model call in this release.
+prints the plan first. `kb/ontologist` makes no model call in report mode;
+a propose pass makes at most 20 `kb/ontology-writer` calls (tier `middle`, two
+per candidate for at most ten candidates), each a few thousand input tokens.
 Nothing is scheduled unless you add a schedule.

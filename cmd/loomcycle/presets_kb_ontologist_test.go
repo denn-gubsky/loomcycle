@@ -201,8 +201,16 @@ func runOntologist(t *testing.T, f *ontFixture, p tools.RunPolicy, input string)
 
 func runOntologistCode(t *testing.T, f *ontFixture, code string, p tools.RunPolicy, input string) ontRun {
 	t.Helper()
-	doc := &ontCounting{Tool: f.d}
 	model := &ontNoModel{}
+	r := runOntologistWith(t, f, code, p, input, model)
+	r.modelCall = model.calls.Load()
+	return r
+}
+
+// runOntologistWith runs code with model as its Agent tool (a fake writer).
+func runOntologistWith(t *testing.T, f *ontFixture, code string, p tools.RunPolicy, input string, model tools.Tool) ontRun {
+	t.Helper()
+	doc := &ontCounting{Tool: f.d}
 	set := []tools.Tool{doc, model}
 	disp := tools.NewDispatcher(set)
 	disp.SetToolModes(p.ToolModes)
@@ -223,7 +231,7 @@ func runOntologistCode(t *testing.T, f *ontFixture, code string, p tools.RunPoli
 		t.Fatalf("report: %v\n%s", err, res.FinalText)
 	}
 	t.Logf("report: %s", res.FinalText)
-	return ontRun{report: rep, text: res.FinalText, docCalls: doc.n.Load(), modelCall: model.calls.Load()}
+	return ontRun{report: rep, text: res.FinalText, docCalls: doc.n.Load()}
 }
 
 func ontShippedPolicy(t *testing.T) tools.RunPolicy {
@@ -402,20 +410,19 @@ func TestKBOntologist_UngrantedRunReportsUnreadable(t *testing.T) {
 	}
 }
 
-// TestKBOntologist_RefusesBadInput: a bad input is refused before any call, and the
-// modes that follow the live measurement say they are not in this build rather than
-// being read as a bad value.
+// TestKBOntologist_RefusesBadInput: a bad input is refused before any call, and
+// bootstrap mode says it is not in this build rather than being read as a bad value.
 func TestKBOntologist_RefusesBadInput(t *testing.T) {
 	f := newOntFixture(t)
 	for in, reason := range map[string]string{
-		``:                     "empty input",
-		`not json`:             "not JSON",
-		`[]`:                   "JSON object",
-		`{"mode":"propose"}`:   "mode propose is not in this build",
-		`{"mode":"bootstrap"}`: "mode bootstrap is not in this build",
-		`{"mode":"build"}`:     "mode must be report",
-		`{"scope":"user"}`:     "scope must be tenant",
-		`{"colour":"red"}`:     "unknown field",
+		``:                         "empty input",
+		`not json`:                 "not JSON",
+		`[]`:                       "JSON object",
+		`{"mode":"bootstrap"}`:     "mode bootstrap is not in this build",
+		`{"mode":"build"}`:         "mode must be report or propose",
+		`{"mode":"propose","x":1}`: "unknown field",
+		`{"scope":"user"}`:         "scope must be tenant",
+		`{"colour":"red"}`:         "unknown field",
 	} {
 		r := runOntologist(t, f, ontShippedPolicy(t), in)
 		if r.report["status"] != "refused" || r.docCalls != 0 || r.modelCall != 0 || !strings.Contains(fmt.Sprint(r.report["reason"]), reason) {
@@ -424,10 +431,11 @@ func TestKBOntologist_RefusesBadInput(t *testing.T) {
 	}
 }
 
-// TestKnowledgeBaseBundle_OntologistAuthority pins what kb/ontologist may do in this
-// build: read the ontology, its signals and its proposals through Document held read
-// only, under the ontology grant and the tenant scope, with no model and no write op
-// named in its body. kb/ontology-writer can do nothing at all.
+// TestKnowledgeBaseBundle_OntologistAuthority pins what kb/ontologist may do: read the
+// ontology, its signals, its proposals and the evidence rows, hold its own lease, file
+// with propose_entity and spawn kb/ontology-writer, under the ontology grant and the
+// tenant scope, with no other op named in its body. kb/ontology-writer can do nothing
+// at all.
 func TestKnowledgeBaseBundle_OntologistAuthority(t *testing.T) {
 	cfg := knowledgeBaseConfig(t)
 	a, ok := cfg.Agents["kb/ontologist"]
@@ -437,11 +445,16 @@ func TestKnowledgeBaseBundle_OntologistAuthority(t *testing.T) {
 	if a.Provider != "code-js" || a.Model != "" || a.Tier != "" {
 		t.Errorf("kb/ontologist provider/model/tier = %q/%q/%q, want code-js with no model", a.Provider, a.Model, a.Tier)
 	}
-	if got := strings.Join(heldTools(a), ","); got != "Document" {
-		t.Errorf("kb/ontologist tools = %v, want exactly [Document]", a.Tools)
+	if got := strings.Join(heldTools(a), ","); got != "Document,Agent" {
+		t.Errorf("kb/ontologist tools = %v, want exactly [Document, Agent]", a.Tools)
 	}
-	if len(a.ToolModes) != 1 || a.ToolModes["Document"] != "read" {
-		t.Errorf("kb/ontologist tool_modes = %v, want Document read only", a.ToolModes)
+	if len(a.ToolModes) != 0 {
+		t.Errorf("kb/ontologist tool_modes = %v, want none (propose mode files)", a.ToolModes)
+	}
+	spawns := regexp.MustCompile(`Agent\.spawn\(`).FindAllStringIndex(a.Code, -1)
+	if len(spawns) != 1 || !strings.Contains(a.Code, `writer_agent: "kb/ontology-writer"`) ||
+		!strings.Contains(a.Code, "Agent.spawn({ name: CONFIG.writer_agent,") {
+		t.Errorf("kb/ontologist spawns %d times; want one spawn, of kb/ontology-writer only", len(spawns))
 	}
 	if strings.Join(a.StatementMethods, ",") != "ontology" {
 		t.Errorf("kb/ontologist statement_methods = %v, want exactly [ontology]", a.StatementMethods)
@@ -455,17 +468,18 @@ func TestKnowledgeBaseBundle_OntologistAuthority(t *testing.T) {
 	if _, err := codejs.Validate(a.Code); err != nil {
 		t.Fatalf("the shipped kb/ontologist body does not parse: %v", err)
 	}
-	allowed := map[string]bool{"describe_ontology": true, "ontology_signals": true, "query_chunks": true, "get_chunk": true}
+	allowed := map[string]bool{"describe_ontology": true, "ontology_signals": true, "query_chunks": true, "get_chunk": true,
+		"get_document": true, "get_edge": true, "lease": true, "release": true, "propose_entity": true}
 	ops := regexp.MustCompile(`\bop: "([a-z_]+)"`).FindAllStringSubmatch(a.Code, -1)
 	if len(ops) == 0 {
 		t.Fatal("found no Document op in the kb/ontologist body")
 	}
 	for _, m := range ops {
 		if !allowed[m[1]] {
-			t.Errorf("kb/ontologist calls Document op %s, outside its four reads", m[1])
+			t.Errorf("kb/ontologist calls Document op %s, outside its reads, its lease and propose_entity", m[1])
 		}
 	}
-	for _, reach := range []string{"Agent(", "Channel", "Memory(", "Path("} {
+	for _, reach := range []string{"Channel", "Memory(", "Path("} {
 		if strings.Contains(a.Code, reach) {
 			t.Errorf("kb/ontologist's body reaches %s, which it does not hold", reach)
 		}
