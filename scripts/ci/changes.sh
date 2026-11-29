@@ -18,7 +18,7 @@ set -euo pipefail
 base="${CI_DIFF_BASE:-HEAD^1}"
 head="${CI_DIFF_HEAD:-HEAD}"
 
-keys=(go runtime web ts python bridges landing proto)
+keys=(go runtime web hosts ts python bridges landing proto)
 
 all() {
   for k in "${keys[@]}"; do echo "$k=true"; done
@@ -60,6 +60,8 @@ if [ "$(has '^test/runtime/')" = true ]; then runtime=true; fi
 echo "go=$go"
 echo "runtime=$runtime"
 echo "web=$(has '^(web|packages/(library|explorer|memory-view|def-fields|universe|code-editor))/')"
+# The published React packages, as a Next.js host app builds them.
+echo "hosts=$(has '^packages/(library|explorer|memory-view|def-fields|universe|code-editor|loomboard)/')"
 echo "ts=$(has '^adapters/ts/')"
 echo "python=$(has '^adapters/python/')"
 echo "bridges=$(has '^(packages/bridge-[^/]+|deploy/bridges)/')"

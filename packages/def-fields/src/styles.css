@@ -10,7 +10,7 @@
    <FoldedFieldList> MUST `import "@loomcycle/def-fields/styles.css"`.
 
    Token names mirror the loomcycle Web UI aliases (--bg/--fg/--accent/… plus
-   --lc-text-*/--lc-font-mono) and are defined here for both themes, so the
+   --lc-text-* and --lc-font-mono) and are defined here for both themes, so the
    package is self-contained — no external tokens.css. */
 
 .loomcycle-def-fields {

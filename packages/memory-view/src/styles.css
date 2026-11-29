@@ -11,7 +11,7 @@
    `import "@loomcycle/memory-view/styles.css"` for it to render.
 
    The rules below use the loomcycle Web UI's alias token names
-   (--bg/--fg/--accent/… + the --lc-text-*/--lc-font-mono design tokens); those
+   (--bg/--fg/--accent/… + the --lc-text-* and --lc-font-mono design tokens); those
    are defined on the root here (dark default + light override) so the package is
    self-contained — no external tokens.css. */
 
