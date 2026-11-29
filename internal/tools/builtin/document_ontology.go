@@ -222,6 +222,14 @@ func (d *Document) ontologyTreeForKey(ctx context.Context, key sqlmem.ScopeKey, 
 		src.rows = append(src.rows, c)
 	}
 	read, treeParent := parseOntology(src, ov)
+	if res.Truncated {
+		// The rows stop at the SQL row cap. Parsed as they are they would read as a
+		// smaller ontology, cached and versioned as if complete; marked partial they
+		// are what could be read, kept out of the cache and given no version.
+		read.partial, read.ContentVersion = true, ""
+		read.Issues = append(read.Issues, "the ontology document holds more chunks than one read returns; "+
+			"only part of it was read, and entries past the cut are missing from this read")
+	}
 	return read, treeParent, nil
 }
 
