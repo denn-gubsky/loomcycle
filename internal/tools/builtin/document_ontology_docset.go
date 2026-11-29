@@ -97,14 +97,24 @@ func (d *Document) ontologyDocSet(ctx context.Context, key sqlmem.ScopeKey) (ont
 	if err != nil {
 		return ontologyDocs{}, err
 	}
+	cands, err := d.memoSchemeDocCandidates(ctx, key, main, fp)
+	if err != nil {
+		return ontologyDocs{}, err
+	}
+	return d.validSchemeDocs(ctx, key, main, cands)
+}
+
+// memoSchemeDocCandidates is schemeDocCandidates memoized on the main document's
+// fingerprint fp; a failed build is not kept.
+func (d *Document) memoSchemeDocCandidates(ctx context.Context, key sqlmem.ScopeKey, main, fp string) ([]schemeDocCandidate, error) {
 	v, err := d.docSQL().Memo(key, "ontology_docset", fp, func() (any, error) {
 		return d.schemeDocCandidates(ctx, key, main)
 	})
 	if err != nil {
-		return ontologyDocs{}, err
+		return nil, err
 	}
 	cands, _ := v.([]schemeDocCandidate)
-	return d.validSchemeDocs(ctx, key, main, cands)
+	return cands, nil
 }
 
 // errOntologyTooWide: a level of the ontology the set reads holds more chunks than

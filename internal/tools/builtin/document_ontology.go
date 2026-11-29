@@ -97,6 +97,11 @@ type OntologyRead struct {
 	// Schemes are the Schemes section's concept schemes (RFC FO P1c), each with its
 	// concepts in document order.
 	Schemes []memrank.OntologyScheme
+	// SchemesOutOfForce are the scheme entries whose concepts are in a scheme document
+	// (@document, RFC GM P1.5) the read could not follow: the document does not exist,
+	// may not be followed, is too large, or could not be read. Each carries the reason
+	// in its Issues and has no concepts. Not in Schemes, so nothing is placed under it.
+	SchemesOutOfForce []memrank.OntologyScheme
 	// Instances are the Instances section's entries in document order (RFC FO P1c-2).
 	Instances []memrank.OntologyInstance
 	// Measures are the Measures section's entries in document order (RFC GM P8.1), each
@@ -208,6 +213,12 @@ func (d *Document) ontologyTreeForKey(ctx context.Context, key sqlmem.ScopeKey, 
 	}
 	src := ontologySource{docID: docID, rootID: rootID, confirmed: confirmed,
 		body: func(id string) (chunkBody, error) { return d.readBody(ctx, mscope, key, id) }}
+	if key.Scope == "tenant" && path == memrank.OntologyPath {
+		// Only the tenant ontology follows a scheme document: only its documents are
+		// guarded as the ontology (ontologyDocSet), and a read must not show concepts
+		// from a document anyone may rewrite.
+		src.schemeDoc = func(id string) (schemeDocRead, error) { return d.readSchemeDoc(ctx, key, docID, id) }
+	}
 	for _, row := range res.Rows {
 		if len(row) < 6 {
 			continue
@@ -244,6 +255,11 @@ type ontologySource struct {
 	rows          []ontologyChunk
 	// body reads one chunk's body and fields; an error marks the read partial.
 	body func(id string) (chunkBody, error)
+	// schemeDoc reads a scheme document a scheme entry names with @document (RFC GM
+	// P1.5). nil when this source cannot follow one (a release, until releases copy
+	// scheme documents: RFC GM P1.5 PR5 fills it from the release's entries): such a
+	// scheme is out of force.
+	schemeDoc func(docID string) (schemeDocRead, error)
 }
 
 // parseOntology is the reader proper over a source's chunks, with ov applied in memory.
@@ -444,7 +460,8 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 	// proposal and its children attach to the nearest in-force kind, an unnamed chunk
 	// is skipped with its children kept, and the depth cap flattens rather than drops.
 	var schemes []memrank.OntologyScheme // the Schemes section, read by schemeWalker
-	sw := schemeWalker{kids: kids, bodyOf: bodyOf, fieldsOf: func(id string) json.RawMessage { return chunkOf(id).Fields }, entityName: entityName, proposals: &proposals}
+	sw := schemeWalker{kids: kids, bodyOf: bodyOf, fieldsOf: func(id string) json.RawMessage { return chunkOf(id).Fields }, entityName: entityName, proposals: &proposals,
+		schemeDoc: src.schemeDoc, ov: ov, partial: &partial, issues: &issues}
 	walkSchemes := func(chunks []ontologyChunk) { schemes = append(schemes, sw.schemes(chunks)...) }
 
 	// walkInstances reads the Instances section: each entry a real thing, a child entry
@@ -571,15 +588,10 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 		Proposals: withEntryMarks(withChangeMarks(proposals, chunkOf), chunkOf), DocumentID: docID, RootChunkID: rootID,
 		Sections: sections, Grammars: grammars, Issues: issues, RootRevision: rootRevision,
 		Relations: relations, SectionChunks: sectionChunks, partial: partial,
-		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review,
+		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review, SchemesOutOfForce: sw.outOfForce,
 		classChunks: classChunks, Measures: readMeasures(kids, sectionChunks, entityName, bodyOf, out, relations, schemes),
 	}
-	treeParent := make(map[string]string, len(src.rows))
-	for parent, cs := range kids {
-		for _, c := range cs {
-			treeParent[c.id] = parent
-		}
-	}
+	treeParent := treeParentOf(kids, sw.grafted)
 	if !read.partial {
 		read.ContentVersion = ontologyContentVersion(read, treeParent)
 	}
@@ -763,9 +775,9 @@ func (d *Document) tenantOntologyState(ctx context.Context) (terms []memrank.Ont
 // ontology and reads each body, and since P1b it runs on every edge write through the
 // relation gate — an import of a thousand edges would otherwise re-read the ontology a
 // thousand times. The parse is kept on the shared sqlmem.Manager and reused only while
-// ontologyFingerprint, one query on every call, is unchanged: any edit to any ontology
-// chunk, on any replica, changes it. The returned read is shared — callers must not
-// mutate its slices.
+// ontologyReadFingerprint is unchanged: any edit to any ontology chunk, on any replica,
+// changes it, a chunk of a referenced scheme document included (RFC GM P1.5). The
+// returned read is shared — callers must not mutate its slices.
 func (d *Document) tenantOntologyRead(ctx context.Context) (OntologyRead, bool) {
 	key := sqlmem.ScopeKey{
 		Tenant:  sqlScopeTenant(ctx),
@@ -779,9 +791,15 @@ func (d *Document) tenantOntologyRead(ctx context.Context) (OntologyRead, bool) 
 	if docID == "" {
 		return OntologyRead{}, true // no such document — no tenant layer, as ontologyForKey reports it
 	}
-	fp, err := d.ontologyFingerprint(ctx, key, docID)
+	fp, cacheable, err := d.ontologyReadFingerprint(ctx, key, docID)
 	if err != nil {
 		return OntologyRead{}, false
+	}
+	if !cacheable {
+		// What the cache key rests on could not all be read: read past the cache, and
+		// keep nothing, rather than serve or store a read the key cannot vouch for.
+		read, rerr := d.ontologyForKey(ctx, key, store.MemoryScopeTenant, memrank.OntologyPath, nil)
+		return read, rerr == nil
 	}
 	var uncached OntologyRead
 	v, err := d.docSQL().Memo(key, "ontology", fp, func() (any, error) {
@@ -872,6 +890,15 @@ type schemeWalker struct {
 	entityName func(c ontologyChunk) string
 	proposals  *[]memrank.OntologyProposal
 	capped     bool // set by concepts, read and reset per scheme
+
+	// The scheme-document graft (RFC GM P1.5, document_ontology_scheme_read.go).
+	schemeDoc  func(docID string) (schemeDocRead, error) // nil: no scheme document is followed
+	ov         *ontologyOverlay                          // applied to a scheme document's rows too
+	partial    *bool                                     // set when a scheme document cannot be read
+	issues     *[]string                                 // the read's document-level issues
+	followed   map[string]bool                           // scheme documents already named
+	outOfForce []memrank.OntologyScheme
+	grafted    []ontologyChunk // the scheme documents' rows as read
 }
 
 func (w *schemeWalker) schemes(chunks []ontologyChunk) []memrank.OntologyScheme {
@@ -893,7 +920,11 @@ func (w *schemeWalker) schemes(chunks []ontologyChunk) []memrank.OntologyScheme 
 		s := memrank.ParseSchemeBody(name, w.bodyOf(c.id))
 		s.ChunkID, s.EntryStatus = c.id, memrank.EntryStatusOf(c.status)
 		w.capped = false
-		w.concepts(w.kids[c.id], &s, nil, 1)
+		if s.Document == "" {
+			w.concepts(w.kids[c.id], &s, nil, 1)
+		} else if !w.graft(&s, c) {
+			continue // out of force: recorded by graft
+		}
 		if w.capped {
 			s.Issues = append(s.Issues, memrank.SchemeDepthIssue())
 		}
