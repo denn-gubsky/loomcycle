@@ -992,6 +992,10 @@ and no title, body or quote.
    `status: busy` and does nothing else.
 2. It ranks the candidates as report mode does. With 30 of its own proposals
    still open it stops there (`next_pass: backlog`), before any model call.
+   A candidate no row of the tenant scope uses (`tenant_scope: 0`) is used
+   only in users' own scopes: filing it would show that name to the whole
+   tenant, so it is reported as `private_only` and never asked about or
+   filed. Propose it yourself if it belongs in the tenant ontology.
 3. For each candidate it reads up to five rows of the tenant scope that use
    it: chunks for a type, statements for a kind. The writer sees each as one
    quote of at most 300 characters, labelled with the document's class and
@@ -1004,14 +1008,14 @@ and no title, body or quote.
    JSON object, or with another verdict word, counts as `bad_reply`.
 5. It files what it keeps with `propose_entity`: the writer's parent and
    one-line meaning, the code's `domain` and `range`, the evidence, the
-   signal and a body of counts. The runtime refuses an eleventh proposal from
+   signal and a body giving the tenant scope's count. The runtime refuses an eleventh proposal from
    one run, and a name already in force, proposed or rejected.
 
 Each candidate in a propose report carries an `outcome`: `filed` (with the
 proposal's `chunk_id`, `parent`, the `risk` the runtime planned and how many
 pieces of `evidence`), `not_a_class` or `not_a_relation`, `disagreed`,
 `no_reply` (the writer run failed or was cut), `bad_reply`, `exists`,
-`rejected`, `cap`, `refused`, or `not_asked` when three failed writer runs in
+`rejected`, `cap`, `refused`, `private_only`, or `not_asked` when three failed writer runs in
 a row stopped the pass (`stopped: provider_unavailable`). `writer` gives the
 runs' token usage, models and run ids, and `lease` whether it was held and
 released. The report never carries a quote or a meaning; read those on the

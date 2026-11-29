@@ -7881,7 +7881,9 @@ agents:
       //            use it and asks kb/ontology-writer whether it is a class
       //            (or a relation kind). What two runs agree on, verdict and
       //            parent, is filed with propose_entity; a first "no" files
-      //            nothing and spends no second run. The lease is released
+      //            nothing and spends no second run. A name no row of the
+      //            tenant scope uses is never asked about or filed: it would
+      //            show a user's own type to the tenant. The lease is released
       //            on every path. A backlog of 30 of its own open proposals
       //            stops the pass before any model call.
       //   bootstrap is refused: it is not in this build.
@@ -8323,6 +8325,10 @@ agents:
       function proposeAll(st) {
         for (var i = 0; i < st.picked.length; i++) {
           var c = st.picked[i];
+          // A name no row of the tenant scope uses comes only from users'
+          // own scopes: filing it would show it to the whole tenant. It is
+          // reported to the operator running the pass and never filed.
+          if (c.out.tenant_scope <= 0) { c.out.outcome = "private_only"; continue; }
           if (st.stopped !== "") { c.out.outcome = "not_asked"; continue; }
           var ev = evidenceFor(st, c);
           var j;
@@ -8520,8 +8526,8 @@ agents:
         if (typeof u.model === "string" && u.model !== "" && st.models.indexOf(u.model) < 0) { st.models.push(u.model); }
       }
 
-      // fileOne files one kept candidate. The body is a narrative of counts,
-      // never document text; the evidence is shown to the reviewer and never
+      // fileOne files one kept candidate. The body is a narrative of the
+      // tenant scope's counts, never document text nor another scope's count; the evidence is shown to the reviewer and never
       // becomes the entry. Evidence the runtime cannot find in its chunk (an
       // edit since the read) costs the evidence, not the proposal.
       function fileOne(st, c, j, ev) {
@@ -8561,13 +8567,11 @@ agents:
       function bodyFor(c) {
         var o = c.out;
         if (c.section === "classes") {
-          return "Proposed by kb/ontologist: the type is on " + o.rows + " rows in " + o.documents +
-            " documents (tenant scope " + o.tenant_scope + ", other scopes " + o.other_scopes +
-            ") and no class declares it. Two writer runs agreed it is a class.";
+          return "Proposed by kb/ontologist: the type is on " + o.tenant_scope +
+            " rows of the tenant scope and no class declares it. Two writer runs agreed it is a class.";
         }
-        return "Proposed by kb/ontologist: the kind is on " + o.statements + " statements, " + o.live +
-          " neither rejected nor expired (tenant scope " + o.tenant_scope + ", other scopes " + o.other_scopes +
-          "), and no relation declares it. Two writer runs agreed it is a relation kind.";
+        return "Proposed by kb/ontologist: the kind is on " + o.tenant_scope +
+          " statements of the tenant scope and no relation declares it. Two writer runs agreed it is a relation kind.";
       }
 
       // refusalWord: propose_entity's refusal as a fixed word. The runtime

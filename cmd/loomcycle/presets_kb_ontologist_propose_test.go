@@ -192,6 +192,36 @@ func TestKBOntologist_ProposesTheKnownUndeclaredTypeAndKind(t *testing.T) {
 	}
 }
 
+// TestKBOntologist_ANameOnlyAUserUsesIsNeverFiled: a type on 6 rows in 2 documents of
+// a user's own scope passes the floor and is reported, but filing it would show the
+// user's name to the whole tenant: it is private_only, never asked about or filed.
+// publication, on rows of the tenant scope, is filed beside it.
+func TestKBOntologist_ANameOnlyAUserUsesIsNeverFiled(t *testing.T) {
+	f := newOntFixture(t)
+	for i := 0; i < 2; i++ {
+		id := realDoc(t, f.d, f.op, `{"op":"create_document","scope":"user","title":"Diary","type":"Guide"}`)["document_id"].(string)
+		for j := 0; j < 3; j++ {
+			realDoc(t, f.d, f.op, fmt.Sprintf(`{"op":"create_chunk","scope":"user","document_id":%q,"title":"day","type":"diaryentry","body":"private"}`, id))
+		}
+	}
+	w := &ontWriter{reply: ontYes}
+	r := runPropose(t, f, w)
+	c := ontCandidate(r.report, "diaryentry")
+	if c == nil || c["tenant_scope"] != float64(0) || c["other_scopes"] != float64(6) {
+		t.Fatalf("diaryentry = %v, want a candidate on 6 rows of other scopes only", c)
+	}
+	if c["outcome"] != "private_only" || w.asked()["diaryentry"] != 0 {
+		t.Errorf("diaryentry = %v (asked %d), want private_only and never asked", c, w.asked()["diaryentry"])
+	}
+	marks := ontMarks(t, f)
+	if _, ok := marks["diaryentry"]; ok {
+		t.Error("diaryentry was filed")
+	}
+	if ontOutcome(r.report, "publication") != "filed" {
+		t.Errorf("publication outcome = %v, want filed", ontOutcome(r.report, "publication"))
+	}
+}
+
 // TestKBOntologist_NothingAlreadyRejectedIsProposed: draftnote (rejected earlier) and
 // pending (proposed already) never reach the writer, beside publication which does.
 func TestKBOntologist_NothingAlreadyRejectedIsProposed(t *testing.T) {
