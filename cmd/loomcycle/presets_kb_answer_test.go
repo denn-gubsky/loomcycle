@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,9 @@ type answerFake struct {
 	bodies map[string]string
 	// docTitles is each document's title, answered to documents_summary.
 	docTitles map[string]string
+	// parents is each chunk's parent chunk, by chunk id; a chunk not in it is
+	// a document's root. query_chunks lists a parent's children from it.
+	parents map[string]string
 	// reply is kb/read's answer; status its terminal status (default completed).
 	reply  string
 	status string
@@ -81,7 +85,28 @@ func (d *answerFakeDocument) Execute(_ context.Context, raw json.RawMessage) (to
 		if !ok {
 			return tools.Result{IsError: true, Text: "get_chunk: no such chunk: " + id}, nil
 		}
-		return okResult(map[string]any{"id": id, "document_id": answerDocOf(id), "title": "Section " + id[len(id)-2:], "body": body})
+		out := map[string]any{"id": id, "document_id": answerDocOf(id), "title": "Section " + id[len(id)-2:], "body": body}
+		if p := d.f.parents[id]; p != "" {
+			out["parent_id"] = p
+		}
+		return okResult(out)
+	case "query_chunks":
+		pid, _ := in["parent_id"].(string)
+		var kids []string
+		for c, p := range d.f.parents {
+			if p == pid {
+				kids = append(kids, c)
+			}
+		}
+		sort.Strings(kids)
+		if lim, ok := in["limit"].(float64); ok && int(lim) < len(kids) {
+			kids = kids[:int(lim)]
+		}
+		rows := make([]map[string]any, 0, len(kids))
+		for i, c := range kids {
+			rows = append(rows, map[string]any{"id": c, "parent_id": pid, "title": "Section " + c[len(c)-2:], "position": i})
+		}
+		return okResult(map[string]any{"chunks": rows})
 	case "documents_summary":
 		var rows []map[string]any
 		ids, _ := in["document_ids"].([]any)
@@ -147,9 +172,19 @@ func answerFakeOf(n int, reply string) *answerFake {
 
 func runAnswer(t *testing.T, f *answerFake, content []loop.PromptContentBlock) string {
 	t.Helper()
+	return runAnswerCode(t, f, content, nil)
+}
+
+// runAnswerCode runs kb/answer with its code passed through edit first, as a
+// measurement arm's copy changes CONFIG; edit nil runs the shipped code.
+func runAnswerCode(t *testing.T, f *answerFake, content []loop.PromptContentBlock, edit func(string) string) string {
+	t.Helper()
 	agent, ok := knowledgeBaseConfig(t).Agents["kb/answer"]
 	if !ok {
 		t.Fatal("kb/answer not registered")
+	}
+	if edit != nil {
+		agent.Code = edit(agent.Code)
 	}
 	set := []tools.Tool{&answerFakeAgent{f: f}, &answerFakeDocument{f: f}}
 	disp := tools.NewDispatcher(set)
