@@ -7833,20 +7833,20 @@ agents:
 
   # BUILDING THE ONTOLOGY (RFC GQ P6). kb/ontologist reads what the tenant's
   # corpus uses and the ontology does not declare, and says which entity
-  # types and relation kinds a propose pass would suggest. This build runs in
-  # report mode only: it calls no model and writes nothing. Propose mode
-  # (kb/ontology-writer asked twice per candidate, filed with propose_entity)
-  # follows a live measurement of the report on a real tenant.
+  # types and relation kinds a propose pass would suggest. Report mode (the
+  # default) calls no model and writes nothing. Propose mode asks
+  # kb/ontology-writer twice per candidate and files what both runs agree is
+  # a class or a relation kind with propose_entity, as inert proposals an
+  # operator accepts or rejects.
   kb/ontologist:
     provider: code-js
-    # The tool ceiling, and the whole of it: Document, in read mode, for
-    # describe_ontology, ontology_signals and the proposal listing
-    # (query_chunks, get_chunk). Read mode makes the runtime refuse any write
-    # op before it runs. No Agent yet: report mode makes no model call. Propose
-    # mode adds Agent (for kb/ontology-writer) and lifts read mode for
-    # propose_entity and the ontologist lease.
-    tools: [Document, -Calc]
-    tool_modes: {Document: read}
+    # The tool ceiling, and the whole of it: Document for describe_ontology,
+    # ontology_signals, the proposal listing (query_chunks, get_chunk), the
+    # evidence reads (get_chunk, get_document, get_edge), the ontologist
+    # lease and propose_entity; Agent for kb/ontology-writer. Not held read
+    # only, because propose mode files; report mode calls no write op, and
+    # TestKnowledgeBaseBundle_OntologistAuthority pins the ops the body names.
+    tools: [Document, Agent, -Calc]
     # The signals sample the tenant scope, so the pass holds both tenant
     # scopes; the runtime also refuses the signals to a run whose
     # access-control rules hide any tenant document.
@@ -7862,21 +7862,31 @@ agents:
     # MAINTENANCE PLUMBING. The session holds the tenant's type and kind
     # names, counted over every user's scope.
     internal: true
-    # Two reads and at most a few hundred proposal reads; the signals read
-    # has its own 20-second budget for the scopes it walks.
-    run_timeout_seconds: 600
+    # Two reads, at most a few hundred proposal reads and, in propose mode,
+    # at most twenty writer runs (two for each of ten candidates), which on a
+    # busy host take minutes each. The lease is held as long.
+    run_timeout_seconds: 1800
     code: |
       // kb/ontologist — says which entity types and relation kinds the tenant
       // ontology should declare, from what the corpus already uses.
       //
       // MODES (the run input's "mode"):
-      //   report   (the default, and the only mode of this build) reads the
-      //            ontology in force and its signals, drops what a propose
-      //            pass would not file, ranks the rest and reports the top
-      //            ten with the directives the code would attach. It calls no
-      //            model and writes nothing.
-      //   propose and bootstrap are refused: they follow a live measurement
-      //   of the report.
+      //   report   (the default) reads the ontology in force and its signals,
+      //            drops what a propose pass would not file, ranks the rest
+      //            and reports the top five of each section with the
+      //            directives the code would attach. It calls no model and
+      //            writes nothing.
+      //   propose  takes the ontologist lease, ranks as report does and, for
+      //            each candidate, reads up to five quotes from the rows that
+      //            use it and asks kb/ontology-writer whether it is a class
+      //            (or a relation kind). What two runs agree on, verdict and
+      //            parent, is filed with propose_entity; a first "no" files
+      //            nothing and spends no second run. A name no row of the
+      //            tenant scope uses is never asked about or filed: it would
+      //            show a user's own type to the tenant. The lease is released
+      //            on every path. A backlog of 30 of its own open proposals
+      //            stops the pass before any model call.
+      //   bootstrap is refused: it is not in this build.
       //
       // ENFORCED STRUCTURALLY (not asked for):
       //   * the run input is parsed strictly; an unknown field or a bad value
@@ -7886,8 +7896,13 @@ agents:
       //   * directives are computed here, never asked of a model: a relation
       //     gets a domain and a range only when one pair of end classes holds
       //     at least 80% of its statements and both are classes in force.
-      //   * the report carries names, ids, counts and fixed reason words,
-      //     never a title, a body or a quote.
+      //   * the writer's reply is data: a verdict word, a parent only from the
+      //     names offered (any other is discarded), a one-line meaning.
+      //     Anything else counts as no reply.
+      //   * evidence is cut from the stored text itself, so the runtime's
+      //     quote check passes; the writer sees the same rows, labelled.
+      //   * the report carries names, ids, counts, model usage and fixed
+      //     reason words, never a title, a body, a quote or a meaning.
       //
       // REPLAY. This body re-executes from the top on every loop turn,
       // fast-forwarding the tool results already recorded. It must be a pure
@@ -7923,13 +7938,35 @@ agents:
         // value, not a measured one.
         ends_share_num: 4,
         ends_share_den: 5,
-        max_name_chars: 80
+        max_name_chars: 80,
+        // Propose mode. The writer, and how many of its runs must agree.
+        writer_agent: "kb/ontology-writer",
+        writer_runs: 2,
+        // Three failed writer runs in a row stop the pass: the provider is
+        // down, and every further candidate would fail the same way.
+        max_failures_in_a_row: 3,
+        // The lease that keeps two passes from filing at once, held for the
+        // run's whole timeout.
+        lease_name: "ontologist",
+        lease_ttl_ms: 1800000,
+        // Up to five quotes per candidate (the runtime takes at most five
+        // pieces of evidence), each at most 300 characters; the writer's
+        // meaning at most 400.
+        max_quotes: 5,
+        quote_chars: 300,
+        meaning_chars: 400
       };
 
       var ALLOWED_FIELDS = { mode: true, scope: true };
 
-      var USAGE = "Pass a JSON object: {\"mode\": \"report\" (the default and only mode of this build), " +
-        "\"scope\": \"tenant\"}.";
+      var USAGE = "Pass a JSON object: {\"mode\": \"report\" (the default; no model call, no write) or \"propose\" " +
+        "(asks kb/ontology-writer and files proposals), \"scope\": \"tenant\"}.";
+
+      // A writer reply holding no JSON object, told apart from a failed run.
+      var BAD_REPLY = { bad_reply: true };
+
+      // Stop ends the model calls of a pass; what is already filed stays filed.
+      function Stop(reason) { this.reason = reason; }
 
       function run(input) {
         var parsed = parseInput(input ? input.prompt : "");
@@ -7938,7 +7975,9 @@ agents:
         }
         var st = newState(parsed.value);
         try {
-          if (readOntology(st) && readSignals(st)) {
+          if (st.opts.mode === "propose") {
+            proposePass(st);
+          } else if (readOntology(st) && readSignals(st)) {
             readBacklog(st);
             rank(st);
           }
@@ -7971,10 +8010,11 @@ agents:
         }
         var o = { mode: "report" };
         if (v.mode !== undefined) {
-          if (v.mode === "propose" || v.mode === "bootstrap") {
-            return { error: "mode " + v.mode + " is not in this build: run report mode" };
+          if (v.mode === "bootstrap") {
+            return { error: "mode bootstrap is not in this build: run report or propose mode" };
           }
-          if (v.mode !== "report") { return { error: "mode must be report" }; }
+          if (v.mode !== "report" && v.mode !== "propose") { return { error: "mode must be report or propose" }; }
+          o.mode = v.mode;
         }
         if (v.scope !== undefined && v.scope !== "tenant") {
           return { error: "scope must be tenant: the ontology is the tenant's" };
@@ -7987,12 +8027,20 @@ agents:
       function newState(opts) {
         return {
           opts: opts, status: "complete", failure: "", tool_calls: 0,
-          ontology: { exists: false, confirmed: false, document_id: "", classes: {}, folded: {}, class_count: 0, relations: 0 },
+          ontology: { exists: false, confirmed: false, document_id: "", classes: {}, folded: {}, class_count: 0, relations: 0,
+                      class_list: [], relation_list: [] },
           signals: null,
           backlog: { open: 0, read: 0, check: "complete" },
           considered: 0,
           dropped: { proposed: 0, rejected: 0, below_floor: 0, bad_name: 0, cap: 0 },
-          candidates: []
+          candidates: [],
+          // Propose mode: the ranked candidates with their samples, the lease,
+          // the writer runs and what was filed.
+          picked: [],
+          lease: { held: false, released: false, held_by: "" },
+          calls: { made: 0, failures: 0, in_a_row: 0, bad_replies: 0, cut: 0 },
+          usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          models: [], run_ids: [], stopped: "", filed: 0, docs: {}
         };
       }
 
@@ -8033,8 +8081,17 @@ agents:
           var low = cs[i].name.toLowerCase();
           on.folded[low] = hasOwn(on.folded, low) ? "" : cs[i].name;
           on.class_count++;
+          if (on.class_list.indexOf(cs[i].name) < 0) { on.class_list.push(cs[i].name); }
         }
-        on.relations = isArray(o.relations) ? o.relations.length : 0;
+        var rs = isArray(o.relations) ? o.relations : [];
+        on.relations = rs.length;
+        for (var r = 0; r < rs.length; r++) {
+          if (!isPlainObject(rs[r]) || typeof rs[r].name !== "string" || rs[r].entry_status) { continue; }
+          if (on.relation_list.indexOf(rs[r].name) < 0) { on.relation_list.push(rs[r].name); }
+        }
+        // The names offered to the writer as parents, in a fixed order.
+        on.class_list.sort();
+        on.relation_list.sort();
         return true;
       }
 
@@ -8112,6 +8169,7 @@ agents:
           var s = kept[k].section;
           if (taken[s] >= CONFIG.max_candidates_per_section[s]) { st.dropped.cap++; continue; }
           taken[s]++;
+          st.picked.push(kept[k]);
           st.candidates.push(kept[k].out);
         }
       }
@@ -8130,7 +8188,7 @@ agents:
           var key = t.type.trim().toLowerCase();
           var g = byKey[key];
           if (!g) {
-            g = { name: t.type, best: -1, rows: 0, documents: 0, tenant: 0, other: 0, populations: [], proposal: "" };
+            g = { name: t.type, best: -1, rows: 0, documents: 0, tenant: 0, other: 0, populations: [], proposal: "", sample: [] };
             byKey[key] = g;
             order.push(key);
           }
@@ -8142,13 +8200,18 @@ agents:
           g.other += num(t.other_scopes);
           if (typeof t.population === "string") { g.populations.push(t.population); }
           if (t.proposal === "rejected" || (t.proposal === "proposed" && g.proposal !== "rejected")) { g.proposal = t.proposal; }
+          // The tenant scope's sample rows, the only ones a quote is read from.
+          var sm = isArray(t.sample) ? t.sample : [];
+          for (var s = 0; s < sm.length; s++) {
+            if (isPlainObject(sm[s]) && isID(sm[s].chunk_id)) { g.sample.push(sm[s].chunk_id); }
+          }
         }
         var out = [];
         for (var j = 0; j < order.length; j++) {
           var c = byKey[order[j]];
           c.populations.sort();
           out.push({
-            section: "classes", name: c.name, proposal: c.proposal, count: c.rows,
+            section: "classes", name: c.name, proposal: c.proposal, count: c.rows, sample: c.sample, ends: [],
             floor: c.rows >= CONFIG.min_rows && (c.documents >= CONFIG.min_documents || c.rows >= CONFIG.single_document_rows),
             out: { section: "classes", name: c.name, signal: "undeclared_type", rows: c.rows, documents: c.documents,
                    tenant_scope: c.tenant, other_scopes: c.other, populations: c.populations, directives: {} }
@@ -8174,7 +8237,8 @@ agents:
                     tenant_scope: num(k.tenant_scope), other_scopes: num(k.other_scopes), directives: d.directives };
           if (d.note !== "") { o.directives_note = d.note; }
           out.push({ section: "relations", name: k.kind, proposal: typeof k.proposal === "string" ? k.proposal : "",
-                     count: live, floor: live >= CONFIG.min_statements, out: o });
+                     count: live, floor: live >= CONFIG.min_statements, out: o,
+                     sample: idsOf(k.sample), ends: isArray(k.ends) ? k.ends : [] });
         }
         return out;
       }
@@ -8210,6 +8274,316 @@ agents:
           !/[\u0000-\u001f\u007f]/.test(name);
       }
 
+      // ------------------------------------------------------------------ propose
+
+      // proposePass holds the ontologist lease across the reads and the
+      // filing, so two passes never file at once, and releases it on every
+      // path: a throw below still reaches the release.
+      function proposePass(st) {
+        if (!takeLease(st)) { return; }
+        try {
+          if (readOntology(st) && readSignals(st)) {
+            readBacklog(st);
+            rank(st);
+            if (st.backlog.open < CONFIG.backlog_stop) { proposeAll(st); }
+          }
+        } finally {
+          releaseLease(st);
+        }
+      }
+
+      function takeLease(st) {
+        var r;
+        try {
+          r = call(st, { op: "lease", name: CONFIG.lease_name, ttl_ms: CONFIG.lease_ttl_ms });
+        } catch (e) {
+          st.status = "unreadable";
+          st.failure = clip(errText(e), 300);
+          return false;
+        }
+        if (!isPlainObject(r) || r.acquired !== true) {
+          st.status = "busy";
+          st.lease.held_by = isPlainObject(r) && isID(r.held_by) ? r.held_by : "";
+          return false;
+        }
+        st.lease.held = true;
+        return true;
+      }
+
+      function releaseLease(st) {
+        try {
+          var r = call(st, { op: "release", name: CONFIG.lease_name });
+          st.lease.released = isPlainObject(r) && r.released === true;
+        } catch (e) {
+          st.lease.released = false;
+        }
+      }
+
+      // proposeAll asks the writer about each ranked candidate in order and
+      // files what it keeps. A Stop (the provider down) leaves the rest
+      // unasked.
+      function proposeAll(st) {
+        for (var i = 0; i < st.picked.length; i++) {
+          var c = st.picked[i];
+          // A name no row of the tenant scope uses comes only from users'
+          // own scopes: filing it would show it to the whole tenant. It is
+          // reported to the operator running the pass and never filed.
+          if (c.out.tenant_scope <= 0) { c.out.outcome = "private_only"; continue; }
+          if (st.stopped !== "") { c.out.outcome = "not_asked"; continue; }
+          var ev = evidenceFor(st, c);
+          var j;
+          try {
+            j = judge(st, c, ev);
+          } catch (e) {
+            if (!(e instanceof Stop)) { throw e; }
+            st.stopped = e.reason;
+            c.out.outcome = "not_asked";
+            continue;
+          }
+          if (j.keep !== true) { c.out.outcome = j.outcome; continue; }
+          fileOne(st, c, j, ev);
+        }
+      }
+
+      // judge asks the writer up to writer_runs times. A first "no", or a
+      // reply that is not data, ends it there; a "yes" is kept only when
+      // every run gives the same verdict and parent. The first run's meaning
+      // is used, else the next one that has one.
+      function judge(st, c, ev) {
+        var req = requestFor(st, c, ev);
+        var first = null;
+        for (var r = 0; r < CONFIG.writer_runs; r++) {
+          var v = ask(st, req.prompt, req.untrusted);
+          if (v === null) { return { outcome: "no_reply" }; }
+          if (v === BAD_REPLY) { return { outcome: "bad_reply" }; }
+          var a = readReply(st, c, v);
+          if (a === null) { st.calls.bad_replies++; return { outcome: "bad_reply" }; }
+          if (!a.yes) {
+            if (first === null) { return { outcome: c.section === "classes" ? "not_a_class" : "not_a_relation" }; }
+            return { outcome: "disagreed" };
+          }
+          if (first === null) { first = a; continue; }
+          if (a.parent !== first.parent) { return { outcome: "disagreed" }; }
+          if (first.meaning === "") { first.meaning = a.meaning; }
+        }
+        return { keep: true, parent: first.parent, meaning: first.meaning };
+      }
+
+      // readReply reads the writer's reply as data: a verdict word of the
+      // request's kind, a parent only from the names offered (any other is
+      // discarded, as the writer's prompt says), a one-line meaning.
+      function readReply(st, c, v) {
+        var yes = c.section === "classes" ? "class" : "relation";
+        var no = c.section === "classes" ? "not_a_class" : "not_a_relation";
+        if (v.verdict !== yes && v.verdict !== no) { return null; }
+        var offered = c.section === "classes" ? st.ontology.class_list : st.ontology.relation_list;
+        var parent = typeof v.parent === "string" && offered.indexOf(v.parent) >= 0 ? v.parent : "";
+        var meaning = typeof v.meaning === "string" ? oneLine(v.meaning, CONFIG.meaning_chars) : "";
+        return { yes: v.verdict === yes, parent: parent, meaning: meaning };
+      }
+
+      // requestFor: the request kind and the names offered as parents in the
+      // trusted prompt; the candidate's name, counts, ends and quotes, all
+      // read from the corpus, in one untrusted block.
+      function requestFor(st, c, ev) {
+        var o = c.out;
+        var prompt, lines;
+        if (c.section === "classes") {
+          prompt = "REQUEST: class\nDECLARED CLASSES: " + (st.ontology.class_list.join(", ") || "(none)");
+          lines = ["CANDIDATE: " + c.name,
+                   "COUNTS: rows " + o.rows + ", documents " + o.documents + ", tenant scope " + o.tenant_scope +
+                   ", other scopes " + o.other_scopes];
+        } else {
+          prompt = "REQUEST: relation\nDECLARED RELATIONS: " + (st.ontology.relation_list.join(", ") || "(none)");
+          lines = ["CANDIDATE: " + c.name,
+                   "COUNTS: statements " + o.statements + ", live " + o.live + ", tenant scope " + o.tenant_scope +
+                   ", other scopes " + o.other_scopes];
+          var ends = [];
+          for (var e = 0; e < c.ends.length && ends.length < 3; e++) {
+            var p = c.ends[e];
+            if (isPlainObject(p) && typeof p.from === "string" && typeof p.to === "string") {
+              ends.push(oneLine(p.from, 80) + " -> " + oneLine(p.to, 80) + " (" + num(p.n) + ")");
+            }
+          }
+          if (ends.length > 0) { lines.push("ENDS: " + ends.join("; ")); }
+        }
+        if (ev.quotes.length === 0) {
+          lines.push("QUOTES: none");
+        } else {
+          lines.push("QUOTES:");
+          for (var q = 0; q < ev.quotes.length; q++) { lines.push((q + 1) + ". " + ev.quotes[q]); }
+        }
+        return { prompt: prompt, untrusted: [{ kind: "untrusted", text: lines.join("\n") }] };
+      }
+
+      // evidenceFor reads up to max_quotes of a candidate's tenant sample:
+      // each a labelled quote for the writer ([class: document title] title
+      // — body, one line) and the evidence filed with the proposal, cut from
+      // the stored text itself so the runtime's quote check finds it. A row
+      // with an empty body is skipped; a row that cannot be read is skipped.
+      function evidenceFor(st, c) {
+        var out = { quotes: [], evidence: [] };
+        for (var i = 0; i < c.sample.length && out.quotes.length < CONFIG.max_quotes; i++) {
+          try {
+            if (c.section === "classes") { chunkEvidence(st, c.sample[i], out); }
+            else { statementEvidence(st, c.name, c.sample[i], out); }
+          } catch (e) {
+            // A row deleted since the signals read: no quote from it.
+          }
+        }
+        return out;
+      }
+
+      function chunkEvidence(st, id, out) {
+        var ch = call(st, { op: "get_chunk", id: id });
+        if (!isPlainObject(ch) || typeof ch.body !== "string" || ch.body.trim() === "") { return; }
+        var d = docLabel(st, ch.document_id);
+        out.quotes.push(clip(oneLine("[" + d.type + ": " + d.title + "] " + (typeof ch.title === "string" ? ch.title : "") +
+          " — " + ch.body, 100000), CONFIG.quote_chars));
+        var q = exactPrefix(ch.body, CONFIG.quote_chars);
+        if (q !== "") { out.evidence.push({ chunk_id: id, quote: q }); }
+      }
+
+      function statementEvidence(st, kind, id, out) {
+        var r = call(st, { op: "get_edge", id: id });
+        var s = isPlainObject(r) && isPlainObject(r.statement) ? r.statement : null;
+        if (s === null) { return; }
+        var evs = isArray(s.evidence) ? s.evidence : [];
+        var ev = null;
+        for (var i = 0; i < evs.length; i++) {
+          if (isPlainObject(evs[i]) && isID(evs[i].chunk_id) && typeof evs[i].quote === "string" && evs[i].quote.trim() !== "") {
+            ev = evs[i];
+            break;
+          }
+        }
+        var from = typeof s.from_title === "string" ? s.from_title : "";
+        var to = typeof s.to_title === "string" ? s.to_title : "";
+        out.quotes.push(clip(oneLine(from + " —" + kind + "→ " + to + (ev !== null ? ": " + ev.quote : ""), 100000),
+          CONFIG.quote_chars));
+        if (ev === null) { return; }
+        var q = exactPrefix(ev.quote, CONFIG.quote_chars);
+        if (q === "") { return; }
+        var e = { chunk_id: ev.chunk_id, quote: q };
+        if (ev.part === "title") { e.part = "title"; }
+        out.evidence.push(e);
+      }
+
+      // docLabel: a document's class and title, read once per document.
+      function docLabel(st, id) {
+        if (!isID(id)) { return { type: "document", title: "" }; }
+        if (hasOwn(st.docs, id)) { return st.docs[id]; }
+        var l = { type: "document", title: "" };
+        try {
+          var d = call(st, { op: "get_document", id: id });
+          if (isPlainObject(d)) {
+            if (typeof d.type === "string" && d.type !== "") { l.type = oneLine(d.type, 80); }
+            if (typeof d.title === "string") { l.title = oneLine(d.title, 200); }
+          }
+        } catch (e) {
+          // Unreadable: the quote goes without its label.
+        }
+        st.docs[id] = l;
+        return l;
+      }
+
+      // ask runs one writer request and returns the reply's parsed JSON
+      // object; null for a run that failed or was cut, BAD_REPLY for one whose
+      // reply holds no JSON object. Failures are counted;
+      // max_failures_in_a_row of them stop the pass.
+      function ask(st, prompt, untrusted) {
+        st.calls.made++;
+        var r;
+        try {
+          r = Agent.spawn({ name: CONFIG.writer_agent, prompt: prompt, untrusted: untrusted, result: "object" });
+          if (typeof r === "string") { r = JSON.parse(r); }
+        } catch (e) {
+          r = null;
+        }
+        if (isPlainObject(r)) {
+          if (isID(r.run_id)) { st.run_ids.push(r.run_id); }
+          addUsage(st, r.usage);
+        }
+        if (!isPlainObject(r) || r.status !== "completed") {
+          st.calls.failures++;
+          st.calls.in_a_row++;
+          if (st.calls.in_a_row >= CONFIG.max_failures_in_a_row) { throw new Stop("provider_unavailable"); }
+          return null;
+        }
+        st.calls.in_a_row = 0;
+        if (r.stop_reason === "max_tokens" || r.truncated === true) { st.calls.cut++; return null; }
+        var t = stripFences(String(r.final_text || ""));
+        var v = parseJSONOrNull(t);
+        if (v === null) { v = parseJSONOrNull(outermostObject(t)); }
+        if (!isPlainObject(v)) { st.calls.bad_replies++; return BAD_REPLY; }
+        return v;
+      }
+
+      function addUsage(st, u) {
+        if (!isPlainObject(u)) { return; }
+        for (var k in st.usage) {
+          if (hasOwn(st.usage, k) && typeof u[k] === "number") { st.usage[k] += u[k]; }
+        }
+        if (typeof u.model === "string" && u.model !== "" && st.models.indexOf(u.model) < 0) { st.models.push(u.model); }
+      }
+
+      // fileOne files one kept candidate. The body is a narrative of the
+      // tenant scope's counts, never document text nor another scope's count; the evidence is shown to the reviewer and never
+      // becomes the entry. Evidence the runtime cannot find in its chunk (an
+      // edit since the read) costs the evidence, not the proposal.
+      function fileOne(st, c, j, ev) {
+        var o = c.out;
+        var args = { op: "propose_entity", section: c.section, name: c.name, signal: o.signal, body: bodyFor(c) };
+        if (j.parent !== "") { args.parent = j.parent; }
+        if (j.meaning !== "") { args.meaning = j.meaning; }
+        if (c.section === "relations" && typeof o.directives.domain === "string") {
+          args.directives = { domain: o.directives.domain, range: o.directives.range };
+        }
+        if (ev.evidence.length > 0) { args.evidence = ev.evidence; }
+        o.parent = j.parent;
+        var r;
+        try {
+          r = call(st, args);
+        } catch (e) {
+          var msg = errText(e);
+          if (args.evidence === undefined || msg.indexOf("evidence[") < 0) { o.outcome = refusalWord(msg); return; }
+          delete args.evidence;
+          o.evidence_dropped = true;
+          try {
+            r = call(st, args);
+          } catch (e2) {
+            o.outcome = refusalWord(errText(e2));
+            return;
+          }
+        }
+        o.outcome = "filed";
+        o.evidence = args.evidence === undefined ? 0 : args.evidence.length;
+        if (isPlainObject(r)) {
+          if (isID(r.chunk_id)) { o.chunk_id = r.chunk_id; }
+          if (typeof r.risk === "string") { o.risk = clip(r.risk, 32); }
+        }
+        st.filed++;
+      }
+
+      function bodyFor(c) {
+        var o = c.out;
+        if (c.section === "classes") {
+          return "Proposed by kb/ontologist: the type is on " + o.tenant_scope +
+            " rows of the tenant scope and no class declares it. Two writer runs agreed it is a class.";
+        }
+        return "Proposed by kb/ontologist: the kind is on " + o.tenant_scope +
+          " statements of the tenant scope and no relation declares it. Two writer runs agreed it is a relation kind.";
+      }
+
+      // refusalWord: propose_entity's refusal as a fixed word. The runtime
+      // refuses a name already in force or proposed, a rejected one, and an
+      // eleventh proposal of one run.
+      function refusalWord(msg) {
+        if (msg.indexOf("proposal_cap") >= 0) { return "cap"; }
+        if (/ is already rejected/.test(msg)) { return "rejected"; }
+        if (/ is already (in force|proposed)|already valid/.test(msg)) { return "exists"; }
+        return "refused";
+      }
+
       // ------------------------------------------------------------------ report
 
       // nextPass says what a propose pass would do now: stop at the backlog,
@@ -8224,9 +8598,17 @@ agents:
           status: st.status, mode: st.opts.mode,
           ontology: { exists: st.ontology.exists, confirmed: st.ontology.confirmed, classes: st.ontology.class_count,
                       relations: st.ontology.relations },
-          tool_calls: st.tool_calls, model_calls: 0
+          tool_calls: st.tool_calls, model_calls: st.calls.made
         };
         if (st.failure !== "") { out.failure = st.failure; }
+        if (st.opts.mode === "propose") {
+          out.lease = { held: st.lease.held, released: st.lease.released };
+          if (st.lease.held_by !== "") { out.lease.held_by = st.lease.held_by; }
+          out.writer = { failures: st.calls.failures, bad_replies: st.calls.bad_replies, cut: st.calls.cut,
+                         usage: st.usage, models: st.models, run_ids: st.run_ids };
+          if (st.stopped !== "") { out.stopped = st.stopped; }
+          out.filed = st.filed;
+        }
         if (st.signals === null) { return out; }
         var invalid = 0;
         for (var i = 0; i < st.signals.invalid.length; i++) {
@@ -8245,7 +8627,7 @@ agents:
         out.considered = st.considered;
         out.dropped = st.dropped;
         out.candidates = st.candidates;
-        out.next_pass = nextPass(st);
+        if (st.opts.mode === "report" || st.backlog.open >= CONFIG.backlog_stop) { out.next_pass = nextPass(st); }
         return out;
       }
 
@@ -8283,9 +8665,51 @@ agents:
         return JSON.parse(String(raw));
       }
 
+      function idsOf(v) {
+        var out = [];
+        if (!isArray(v)) { return out; }
+        for (var i = 0; i < v.length; i++) {
+          if (isID(v[i])) { out.push(v[i]); }
+        }
+        return out;
+      }
+
+      // oneLine folds every run of whitespace (newlines included) to one
+      // space and keeps at most n characters.
+      function oneLine(s, n) {
+        var t = String(s === undefined || s === null ? "" : s).replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
+        return t.length > n ? t.slice(0, n) : t;
+      }
+
+      // exactPrefix: the first n characters of s from its first non-space, as
+      // stored (not folded), never ending inside a surrogate pair, so the
+      // result occurs in s exactly.
+      function exactPrefix(s, n) {
+        var i = 0;
+        while (i < s.length && /\s/.test(s.charAt(i))) { i++; }
+        var t = s.slice(i, i + n);
+        var last = t.length > 0 ? t.charCodeAt(t.length - 1) : 0;
+        if (last >= 0xD800 && last <= 0xDBFF) { t = t.slice(0, t.length - 1); }
+        return t.replace(/\s+$/, "");
+      }
+
+      function stripFences(t) {
+        var m = /^\s*```[a-zA-Z]*\s*([\s\S]*?)\s*```\s*$/.exec(t);
+        return m ? m[1] : t.trim();
+      }
+
+      function parseJSONOrNull(t) {
+        try { return JSON.parse(t); } catch (e) { return null; }
+      }
+
+      function outermostObject(t) {
+        var a = t.indexOf("{"), b = t.lastIndexOf("}");
+        return a >= 0 && b > a ? t.slice(a, b + 1) : "";
+      }
+
   kb/ontology-writer:
     # One candidate in, one JSON object out, for kb/ontologist's propose mode
-    # (not in this build: report mode makes no model call). It is given no
+    # (report mode makes no model call). It is given no
     # tool, no skill and no context, so a quote that tells it to do something
     # has nothing to do it with; kb/ontologist reads the reply as data, keeps
     # a candidate only when two runs agree, computes the directives itself
