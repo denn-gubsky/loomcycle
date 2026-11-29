@@ -236,6 +236,9 @@ func (c *Container) egressUp(ctx context.Context, workspace string) error {
 			return fmt.Errorf("egress: removing the stopped gateway: %w", err)
 		}
 	}
+	if err := c.checkGatewayBinds(workspace); err != nil {
+		return fmt.Errorf("egress: %w", err)
+	}
 	if _, err := c.cli(ctx, c.gatewayArgs(workspace)...); err != nil {
 		return fmt.Errorf("egress: starting the gateway: %w", err)
 	}
@@ -266,6 +269,19 @@ func (c *Container) gatewayArgs(workspace string) []string {
 		"-v", filepath.Join(e.hostDir, gatewayFile)+":"+gatewayScript+":ro",
 		e.image, "python3", "-I", gatewayScript)
 	return a
+}
+
+// checkGatewayBinds checks the gateway's bind sources, as the worker sees
+// them, right before its run (RFC HJ D3): its workspace's socket directory
+// and the forwarder.
+func (c *Container) checkGatewayBinds(workspace string) error {
+	e := c.egress
+	for _, b := range []string{filepath.Join(e.dir, wsDir(workspace)), filepath.Join(e.dir, gatewayFile)} {
+		if err := noLinkBelow(e.opt.Dir, b); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeStatic writes the files every session and gateway of this worker

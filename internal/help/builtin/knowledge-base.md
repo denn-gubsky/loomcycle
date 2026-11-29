@@ -86,8 +86,10 @@ operator reads `ontology_signals`, or runs the knowledge-base bundle's
 relation kinds a propose pass would suggest (at most five of each, each on at
 least 3 rows in 2 documents or 20 rows of one, or 3 live statements), drops
 names already proposed or rejected, and computes a relation's `domain` and
-`range` from its ends. It calls no model and writes nothing; the operator
-proposes what they agree with.
+`range` from its ends. It calls no model and writes nothing. With
+`{"mode": "propose"}` it asks `kb/ontology-writer` about each candidate and
+files the ones two runs agree on as proposals, with quoted evidence, for the
+operator to accept or reject.
 
 ## Facts and subjects
 

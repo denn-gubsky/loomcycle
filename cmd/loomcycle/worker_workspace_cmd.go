@@ -16,6 +16,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	convworker "github.com/denn-gubsky/loomcycle/internal/conversion/worker"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
 	wsworker "github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 )
@@ -66,6 +67,7 @@ func runWorkspaceWorker(dispatcher, id string, parentPID int, personal bool, roo
 		fmt.Fprintf(stderr, "loomcycle worker: %v\n", err)
 		return 2
 	}
+	warnRawDockerSocket(strings.TrimSpace(os.Getenv("LOOMCYCLE_WORKSPACE_ENGINE")), container.CLI, os.Getenv("DOCKER_HOST"))
 	// The toolchains this worker probes for (RFC HH §1); unset probes for
 	// python and node, as before.
 	toolchains, err := wsworker.ParseToolchains(os.Getenv("LOOMCYCLE_WORKSPACE_TOOLCHAINS"))
@@ -182,6 +184,19 @@ func workspaceContainerOptions() (engine.ContainerOptions, error) {
 		Runtime: env("LOOMCYCLE_WORKSPACE_CONTAINER_RUNTIME"), HostRoot: hostRoot,
 		MemoryMB: int64(mem), CPUs: cpus, Pids: int64(pids), TmpMB: int64(tmp), Egress: eg,
 	}, nil
+}
+
+// warnRawDockerSocket says, once at start, that a worker on the container
+// engine talking to the daemon's own socket can do anything root can on that
+// host (RFC HJ D4). It still runs: the docker filter is the recommended
+// posture, not a requirement. Only the docker CLI: podman's socket is
+// commonly a rootless user's.
+func warnRawDockerSocket(eng, cli, dockerHost string) {
+	if eng != workspace.EngineContainer || (cli != "" && filepath.Base(cli) != "docker") || !engine.RawDockerSocket(dockerHost) {
+		return
+	}
+	slog.Warn("workspace worker: the container engine talks to the Docker daemon's own socket; whoever runs code in this worker (a bug in it, its conversion child or the docker CLI) can start a privileged container and owns the host. Put the docker filter in front of the daemon (loomcycle worker --role docker-filter, see docs/WORKERS.md) and set DOCKER_HOST=tcp://<filter>:2375",
+		"docker_host", dockerHost)
 }
 
 // envCount reads a whole number from lo to hi from env; 0 when unset (the

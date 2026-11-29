@@ -438,3 +438,106 @@ situation, which a prompt change would only overfit. Tuning cost $0.68.
   check 1 (the listing equals the expected set, for ConditionalQA) is unchanged.
 
 Every other check, bound, test, seed and the gate rule are unchanged.
+
+## Amendment 2 — 2026-11-29 (RFC HC P3: the search options; committed before any scored P3 run)
+
+The owner opened P3 on 2026-11-29 and made three rulings that day. They narrow RFC HC §6.3's
+secondary tests:
+
+- **Target set.** Every option of P3 changes only `kb/answer`, the first call. On the walker
+  set the first call ran in only 17 of the gate study's 72 `kb-first` runs, so an option's
+  effect there would be noise. ConditionalQA is therefore the **target set for every option**
+  (RFC §6.3 had named the walker set for the wider context and section expansion). The walker
+  set is only a **guard**: its questions on which the gate study's `kb-first` arm took the
+  first call in at least one of three runs (`study/p7/runs/kb-first.jsonl`, route starting with
+  `answer`): p7-q01, q02, q04, q06, q12, q17, q20 and q21. This selection reads routes only,
+  never scores.
+- **The rerank pool (P3b)** is measured with the decision reranker alone, at 26 candidates
+  (its maximum; the default is 20). A listwise arm would change the operator-wide reranker
+  kind for every agent on the deployment, so it is not run.
+- **Spend:** a new $20 cap, stopping at a $19 increase summed over both tenants' ledgers over
+  the P3 baseline (`baseline.json`, 2026-11-29T06:51:32Z: cqa $20.3124, p7 $51.3432).
+
+### Arms
+
+Each arm runs its own tenant-side copy of `kb/ask` (`kbhc/ask-<arm>`, the server's `kb/ask`
+with its `kb/answer` spawn renamed), which spawns its own copy of `kb/answer`
+(`kbhc/answer-<arm>`). So the six arms run interleaved by question on one tenant and differ
+only in what the table says. Every copy of `kb/answer` takes its code from the P3d branch
+(`feature-kb-hc-p3d-multiquery` at `f8eff26d9`, PRs #3074 and #3075). That code holds every
+switch and ships with all of them off. `p3-base` is that code at its defaults, which behave as
+the released `kb/answer` does. `p3copies.py` builds the copies and checks each one after
+writing it.
+
+| arm | change in the copy | content_sha256 of `kbhc/answer-<arm>` (both tenants) |
+|---|---|---|
+| `p3-base` | none | `4b819433…5d73` |
+| `p3-k10` (P3a) | `k: 10, context_chars: 60000` | `d9996aec…12c5` |
+| `p3-k20` (P3a) | `k: 20, context_chars: 120000` | `afb06aa7…251b` |
+| `p3-pool26` (P3b) | `memory_rerank.candidates: 26` | `98917a23…5de` |
+| `p3-expand` (P3c) | `expand: true` | `4076acbc…5f9b` |
+| `p3-mq3` (P3d) | `rewrites: 3` (spawns `kbhc/rewrite-p3`) | `c43576df…8a59` |
+
+`kbhc/rewrite-p3` is the bundle's `kb/rewrite` prompt on `kb/read`'s definition, pinned to
+Haiku (`387084c4…1947`). P3a's context budget is K × 6,000 characters, so the arm widens K and
+not the cut per section.
+
+**Not run:**
+
+- D4's `low`-tier reader arm. Under the study's model policy every model agent is Haiku, so
+  a `low` reader and a `middle` reader would be the same model.
+- P3e (`queries` on `Document op=search`). It is built only if `p3-mq3` is adopted (D3).
+
+### Runs
+
+- **ConditionalQA:** the 800 test questions, one run each (rep 0), every arm, interleaved as
+  in the gate study (seeded order, arm order rotated per question). Output root `<work>/p3`,
+  a new work directory, so no key is shared with the gate study.
+- **Walker set:** the eight guard questions, three runs each, every arm.
+- Same tenants and the same model profile as the gate study (Haiku; the decision model and
+  reranker are the deployment's local models). The server is v1.174.0. The Haiku pins of
+  `kb/classify`, `kb/search`, `kb/screen`, `kb/walker`, `kb/read` and `kb/annotate` were
+  checked against the v1.174.0 static definitions and are unchanged. The tenant state is
+  recorded with `KBRAG_HC_STUDY=p3`, which watches the P3 copies.
+
+### Tests (`p3analyze.py`)
+
+For each option, against `p3-base`:
+
+- **ConditionalQA:** condensed F1, option − base, paired over the 800 questions. Bootstrap:
+  10,000 resamples, seed 1. The two-sided p is twice the smaller tail share of the bootstrap
+  means at or beyond 0, and never below 1/10,000. Holm runs across the five options at a
+  family α of 0.05. A test holds when its Holm-adjusted p is below 0.05 and the mean is above 0.
+- **Walker guard:** mean cited-document F1 per guard question that has document gold (three
+  runs each), option − base. The guard holds when its point estimate is at least −0.02 (the
+  RFC's "does not lose more than 0.02 F1 on the other set").
+- **Adoption:** an option is adopted only when its test holds, its guard holds, its arm passes
+  check 3, both sets are complete for it, and the shared checks pass. "Adopted" means a
+  default change goes to the owner as its own PR. Nothing changes the default by itself.
+- **Cost:** USD per question beside each option. It is reported, never a gate.
+
+### Instrument checks
+
+- **1. Same corpus (ConditionalQA):** the listing equals the expected set (`precheck.py
+  --expected`), taken before the first scored run.
+- **2. Annotated before the run:** on both tenants after this amendment's annotator sweep.
+  Document coverage must be at least 99% and stale at most 1%. Before the sweep, p7 read
+  coverage 0.9885 and stale 0.0093, which fails.
+- **3. The first call reranked:** at least 95% of each arm's first-call rows report
+  `RERANKED: true`. An arm that fails cannot be adopted.
+- **7. Condense extractive:** carried over from the gate study (Amendment 1: share 0.995 on
+  800 oracle rows). The condenser, its prompt and its model are unchanged, and P3 runs no
+  oracle.
+- **8. Retries:** a failed row is retried once (`--retry-failed`). An option missing a row on
+  either set is not tested.
+- **9. One release:** every row runs on one server version and commit.
+
+A spend stop, a provider violation, or a tenant-state change during the runs fails every
+option.
+
+### Smoke test (not scored)
+
+Two development questions (dev-0, dev-1) × six arms ran on 2026-11-29: 12 of 12 ok, every
+route `answer`, `FIRST: found`, reranked. SECTIONS was 5, or 10 / 20 for the K arms.
+`p3-expand` read 15–17 chunks against `p3-base`'s 5. `p3-mq3`'s tree held
+`kbhc/rewrite-p3` on Haiku. Each row cost $0.0002–0.0005.

@@ -10,7 +10,7 @@ import (
 )
 
 // walkerProseOps are the Document ops kb/walker's prose sends the model to call.
-var walkerProseOps = []string{"search", "lineage", "place", "measure", "query_documents",
+var walkerProseOps = []string{"search", "lineage", "place", "query_documents",
 	"get_chunk", "get_document", "documents_summary", "related", "get_annotation"}
 
 var quotedArg = regexp.MustCompile(`"([a-z_]+)"`)
@@ -73,7 +73,9 @@ func TestKnowledgeBaseBundle_WalkerProseNamesOnlyArgumentsItsOpsTake(t *testing.
 	for _, b := range bad {
 		t.Errorf("kb/walker prose sends %s", b)
 	}
-	if checked < 5 {
+	// Three pairs remain once the CHANGED move left the prompt (2026-11-29):
+	// search with "type", "concept" and "facet_window".
+	if checked < 3 {
 		t.Fatalf("only %d op/argument pairs found in the prose; the pattern no longer reads it", checked)
 	}
 }
