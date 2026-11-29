@@ -1,8 +1,10 @@
 package builtin
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -34,6 +36,9 @@ type webSearchArgs struct {
 	Providers       []string `json:"providers"`
 	OptionsMode     string   `json:"options_mode"`
 	Format          string   `json:"format"`
+	// ProviderOptions is keyed by provider id; each entry is checked against
+	// that driver's allowlist (RFC HK P3).
+	ProviderOptions map[string]json.RawMessage `json:"provider_options"`
 }
 
 const (
@@ -65,6 +70,8 @@ type webSearchRequest struct {
 	providers []string
 	strict    bool
 	json      bool
+	// providerOptions is the validated provider_options, by provider id.
+	providerOptions map[string]json.RawMessage
 }
 
 // buildSearchRequest validates the input and builds the search.Query. max is
@@ -161,6 +168,20 @@ func buildSearchRequest(a webSearchArgs, max int) (webSearchRequest, error) {
 	default:
 		return webSearchRequest{}, fmt.Errorf("format must be text or json, not %q", a.Format)
 	}
+	// Every entry is checked, also for a provider outside this call's cascade,
+	// so a typo surfaces now and not on some later fallover. Sorted so the
+	// first error is the same on every call.
+	ids := make([]string, 0, len(a.ProviderOptions))
+	for id := range a.ProviderOptions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if err := search.ValidateProviderOptions(id, a.ProviderOptions[id]); err != nil {
+			return webSearchRequest{}, fmt.Errorf("provider_options.%s: %v", id, err)
+		}
+	}
+	req.providerOptions = a.ProviderOptions
 	seen := map[string]bool{}
 	for _, id := range a.Providers {
 		id = strings.TrimSpace(id)

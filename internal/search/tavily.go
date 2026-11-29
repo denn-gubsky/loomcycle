@@ -50,6 +50,10 @@ func (d *tavilyDriver) Honours(q Query) map[QueryOption]Support {
 	if _, ok := tavilyCountry(q); ok {
 		m[OptCountry] = Native
 	}
+	// Tavily has no safe search on its fast depths.
+	if o, _ := decodeTavilyOptions(q.ProviderOptions); o.SearchDepth == "fast" || o.SearchDepth == "ultra-fast" {
+		m[OptSafeSearch] = Unsupported
+	}
 	return m
 }
 
@@ -75,7 +79,24 @@ func (d *tavilyDriver) Search(ctx context.Context, q Query, apiKey string) (Resu
 	if max > tavilyMaxResults {
 		max = tavilyMaxResults
 	}
+	o, err := decodeTavilyOptions(q.ProviderOptions)
+	if err != nil {
+		return Results{}, fmt.Errorf("tavily: provider_options: %w", err)
+	}
+	h := d.Honours(q)
 	req := map[string]any{"query": text, "max_results": max}
+	if o.SearchDepth != "" {
+		req["search_depth"] = o.SearchDepth
+	}
+	if o.ChunksPerSource != nil {
+		req["chunks_per_source"] = *o.ChunksPerSource
+	}
+	if o.rawContent != nil {
+		req["include_raw_content"] = o.rawContent
+	}
+	if o.MaxAgeHours != nil {
+		req["max_age_hours"] = *o.MaxAgeHours
+	}
 	if q.Exact {
 		req["exact_match"] = true
 	}
@@ -110,7 +131,7 @@ func (d *tavilyDriver) Search(ctx context.Context, q Query, apiKey string) (Resu
 	if window && !q.IsNews() {
 		req["include_published_date"] = true
 	}
-	if q.SafeSearch == SafeSearchModerate || q.SafeSearch == SafeSearchStrict {
+	if (q.SafeSearch == SafeSearchModerate || q.SafeSearch == SafeSearchStrict) && h[OptSafeSearch] == Native {
 		req["safe_search"] = true
 	}
 	if len(q.IncludeDomains) > 0 {
@@ -135,6 +156,7 @@ func (d *tavilyDriver) Search(ctx context.Context, q Query, apiKey string) (Resu
 			Title         string   `json:"title"`
 			URL           string   `json:"url"`
 			Content       string   `json:"content"`
+			RawContent    *string  `json:"raw_content"`
 			Score         *float64 `json:"score"`
 			PublishedDate *string  `json:"published_date"`
 		} `json:"results"`
@@ -147,8 +169,14 @@ func (d *tavilyDriver) Search(ctx context.Context, q Query, apiKey string) (Resu
 	}
 	out := make([]Result, 0, len(parsed.Results))
 	for _, r := range parsed.Results {
+		snippet := r.Content
+		if r.RawContent != nil && strings.TrimSpace(*r.RawContent) != "" {
+			// Asked for raw content: it replaces the snippet and is cut by the
+			// tool's snippet cap like any other.
+			snippet = *r.RawContent
+		}
 		res := Result{
-			Title: r.Title, URL: r.URL, Snippet: r.Content,
+			Title: r.Title, URL: r.URL, Snippet: snippet,
 			SourceHost: hostOf(r.URL), Score: r.Score,
 		}
 		if r.PublishedDate != nil {
@@ -161,6 +189,47 @@ func (d *tavilyDriver) Search(ctx context.Context, q Query, apiKey string) (Resu
 		res.Usage = &Usage{Credits: parsed.Usage.Credits}
 	}
 	return res, nil
+}
+
+// tavilyOptions is provider_options.tavily (RFC HK §3.4).
+//
+// include_domains_mode is left out on purpose: its "prefer" mode widens
+// include_domains into a ranking hint, but the circuit's domain post-filter
+// still keeps only the listed hosts, so prefer could never return more.
+type tavilyOptions struct {
+	SearchDepth       string          `json:"search_depth"`
+	ChunksPerSource   *int            `json:"chunks_per_source"`
+	IncludeRawContent json.RawMessage `json:"include_raw_content"`
+	MaxAgeHours       *int            `json:"max_age_hours"`
+
+	rawContent any // include_raw_content, checked: false, true, "text" or "markdown"
+}
+
+func decodeTavilyOptions(raw json.RawMessage) (tavilyOptions, error) {
+	var o tavilyOptions
+	if err := decodeOptions(raw, &o); err != nil {
+		return o, err
+	}
+	if err := oneOf("search_depth", o.SearchDepth, "basic", "advanced", "fast", "ultra-fast"); err != nil {
+		return o, err
+	}
+	if err := intRange("chunks_per_source", o.ChunksPerSource, 1, 3); err != nil {
+		return o, err
+	}
+	if err := intRange("max_age_hours", o.MaxAgeHours, -1, 720); err != nil {
+		return o, err
+	}
+	if len(o.IncludeRawContent) > 0 {
+		var v any
+		_ = json.Unmarshal(o.IncludeRawContent, &v)
+		switch v {
+		case false, true, "text", "markdown":
+			o.rawContent = v
+		default:
+			return o, fmt.Errorf("include_raw_content must be false, true, \"text\" or \"markdown\", not %s", o.IncludeRawContent)
+		}
+	}
+	return o, nil
 }
 
 // tavilyLanguage is the language as Tavily takes it: an ISO 639-1 code, with

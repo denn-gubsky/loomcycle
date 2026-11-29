@@ -51,6 +51,11 @@ func (d *searxngDriver) Honours(q Query) map[QueryOption]Support {
 		OptVertical: Native, OptLanguage: Native, OptPage: Native,
 		OptSafeSearch: Native, OptExact: Native,
 	}
+	// provider_options.searxng.categories replaces the news category; a news
+	// search whose categories leave news out is not a news search.
+	if o, _ := decodeSearXNGOptions(q.ProviderOptions); q.IsNews() && len(o.Categories) > 0 && !contains(o.Categories, "news") {
+		m[OptVertical] = Unsupported
+	}
 	if _, region, ok := strings.Cut(q.Language, "-"); ok && strings.EqualFold(region, q.Country) {
 		m[OptCountry] = Native
 	}
@@ -74,8 +79,18 @@ func (d *searxngDriver) Search(ctx context.Context, q Query, _ string) (Results,
 	v := url.Values{}
 	v.Set("q", text)
 	v.Set("format", "json")
-	if q.IsNews() {
+	o, err := decodeSearXNGOptions(q.ProviderOptions)
+	if err != nil {
+		return Results{}, fmt.Errorf("searxng: provider_options: %w", err)
+	}
+	switch {
+	case len(o.Categories) > 0:
+		v.Set("categories", strings.Join(o.Categories, ","))
+	case q.IsNews():
 		v.Set("categories", "news")
+	}
+	if len(o.Engines) > 0 {
+		v.Set("engines", strings.Join(o.Engines, ","))
 	}
 	if q.Language != "" {
 		v.Set("language", searxngLanguage(q.Language))
@@ -174,3 +189,46 @@ func searxngRange(q Query, now time.Time) string {
 
 // searxngLanguage writes a language as SearXNG's locale form ("uk", "uk-UA").
 func searxngLanguage(s string) string { return canonicalLocale(s) }
+
+// searxngOptions is provider_options.searxng (RFC HK §3.4).
+type searxngOptions struct {
+	Engines    []string `json:"engines"`
+	Categories []string `json:"categories"`
+}
+
+const searxngMaxEngines = 20
+
+var searxngCategories = setOf("general", "images", "videos", "news", "map", "music", "it", "science", "files", "social media")
+
+// decodeSearXNGOptions checks engine names by shape only ([a-z0-9 _.-], no
+// comma, so a name cannot add another): which engines an instance runs is the
+// instance's own setting, and an unknown name is ignored by SearXNG.
+func decodeSearXNGOptions(raw json.RawMessage) (searxngOptions, error) {
+	var o searxngOptions
+	if err := decodeOptions(raw, &o); err != nil {
+		return o, err
+	}
+	if len(o.Engines) > searxngMaxEngines {
+		return o, fmt.Errorf("engines takes at most %d names", searxngMaxEngines)
+	}
+	for _, e := range o.Engines {
+		if !optionName.MatchString(e) {
+			return o, fmt.Errorf("engines: %q is not an engine name (lower-case letters, digits, space, _ . -)", e)
+		}
+	}
+	for _, c := range o.Categories {
+		if !searxngCategories[c] {
+			return o, fmt.Errorf("categories: %q is not one of general, images, videos, news, map, music, it, science, files, social media", c)
+		}
+	}
+	return o, nil
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}

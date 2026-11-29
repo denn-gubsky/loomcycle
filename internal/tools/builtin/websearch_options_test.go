@@ -322,3 +322,61 @@ func TestWebSearch_JSONCarriesProviderUsage(t *testing.T) {
 		t.Errorf("isErr=%v out=%s, want usage credits 2", isErr, out)
 	}
 }
+
+// TestWebSearch_RefusesBadProviderOptionsBeforeAnyQuery: a bad entry is
+// refused before any provider is called, including one for a provider this
+// call would never reach.
+func TestWebSearch_RefusesBadProviderOptionsBeforeAnyQuery(t *testing.T) {
+	brave, braveHits := hkServer(t, `{"web":{"results":[]}}`)
+	searx, searxHits := hkServer(t, `{"results":[]}`)
+	s := hkWS(t, brave.URL, searx.URL)
+	for in, want := range map[string]string{
+		`{"brave":{"goggle":"x"}}`:      "provider_options.brave",
+		`{"tavily":{"search_depth":1}}`: "provider_options.tavily",
+		`{"bing":{}}`:                   "not a search provider",
+	} {
+		var po map[string]any
+		if err := json.Unmarshal([]byte(in), &po); err != nil {
+			t.Fatal(err)
+		}
+		out, isErr := hkRun(t, s, map[string]any{"query": "x", "provider_options": po})
+		if !isErr || !strings.Contains(out, want) {
+			t.Errorf("%s: isErr=%v out=%q, want a refusal naming %q", in, isErr, out, want)
+		}
+	}
+	if braveHits.Load()+searxHits.Load() != 0 {
+		t.Errorf("providers called %d times, want 0", braveHits.Load()+searxHits.Load())
+	}
+}
+
+// TestWebSearch_ProviderOptionsReachOnlyTheirProvider: on a brave → searxng
+// fallover each provider gets its own entry and only that.
+func TestWebSearch_ProviderOptionsReachOnlyTheirProvider(t *testing.T) {
+	var braveURL, searxURL atomic.Value
+	brave := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		braveURL.Store(r.URL.String())
+		w.WriteHeader(500)
+	}))
+	t.Cleanup(brave.Close)
+	searx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		searxURL.Store(r.URL.String())
+		fmt.Fprint(w, `{"results":[{"title":"T","url":"https://a.example/x","content":"c"}]}`)
+	}))
+	t.Cleanup(searx.Close)
+	s := hkWS(t, brave.URL, searx.URL)
+	out, isErr := hkRun(t, s, map[string]any{"query": "x", "provider_options": map[string]any{
+		"brave":   map[string]any{"goggles": []string{"https://g.example/a"}},
+		"searxng": map[string]any{"engines": []string{"google news"}},
+	}})
+	if isErr || !strings.Contains(out, "a.example") {
+		t.Fatalf("isErr=%v out=%s", isErr, out)
+	}
+	bu, _ := braveURL.Load().(string)
+	su, _ := searxURL.Load().(string)
+	if !strings.Contains(bu, "goggles=") || strings.Contains(bu, "engines=") {
+		t.Errorf("brave request = %s, want goggles and no engines", bu)
+	}
+	if !strings.Contains(su, "engines=google+news") || strings.Contains(su, "goggles=") {
+		t.Errorf("searxng request = %s, want engines and no goggles", su)
+	}
+}

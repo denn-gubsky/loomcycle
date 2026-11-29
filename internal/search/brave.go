@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 const braveDefaultEndpoint = "https://api.search.brave.com/res/v1/web/search"
@@ -116,6 +117,11 @@ func (d *braveDriver) Search(ctx context.Context, q Query, apiKey string) (Resul
 	if q.Page > 1 && h[OptPage] == Native {
 		v.Set("offset", fmt.Sprint(q.Page-1))
 	}
+	o, err := decodeBraveOptions(q.ProviderOptions)
+	if err != nil {
+		return Results{}, fmt.Errorf("brave: provider_options: %w", err)
+	}
+	o.apply(v, q.IsNews())
 	endpoint := d.webURL()
 	if q.IsNews() {
 		endpoint = d.newsURL()
@@ -230,4 +236,85 @@ func setOf(xs ...string) map[string]bool {
 		m[x] = true
 	}
 	return m
+}
+
+// braveOptions is provider_options.brave (RFC HK §3.4).
+type braveOptions struct {
+	ExtraSnippets   *bool    `json:"extra_snippets"`
+	Spellcheck      *bool    `json:"spellcheck"`
+	Goggles         []string `json:"goggles"`
+	ResultFilter    []string `json:"result_filter"`
+	Units           string   `json:"units"`
+	TextDecorations *bool    `json:"text_decorations"`
+}
+
+const (
+	braveMaxGoggles      = 3
+	braveMaxGoggleURL    = 2048
+	braveMaxGoggleInline = 4096
+)
+
+var braveResultFilters = setOf("discussions", "faq", "infobox", "news", "query", "summarizer", "videos", "web", "locations")
+
+func decodeBraveOptions(raw json.RawMessage) (braveOptions, error) {
+	var o braveOptions
+	if err := decodeOptions(raw, &o); err != nil {
+		return o, err
+	}
+	if len(o.Goggles) > braveMaxGoggles {
+		return o, fmt.Errorf("goggles takes at most %d entries", braveMaxGoggles)
+	}
+	for _, g := range o.Goggles {
+		if err := checkGoggle(g); err != nil {
+			return o, err
+		}
+	}
+	for _, f := range o.ResultFilter {
+		if !braveResultFilters[f] {
+			return o, fmt.Errorf("result_filter: %q is not one of discussions, faq, infobox, news, query, summarizer, videos, web, locations", f)
+		}
+	}
+	return o, oneOf("units", o.Units, "metric", "imperial")
+}
+
+// checkGoggle accepts an https:// goggle URL or an inline goggle definition.
+// Brave fetches a goggle URL, not loomcycle, so the URL is bounded and must be
+// https, nothing more.
+func checkGoggle(g string) error {
+	lower := strings.ToLower(g)
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
+		u, err := url.Parse(g)
+		if err != nil || u.Scheme != "https" || u.Host == "" || len(g) > braveMaxGoggleURL {
+			return fmt.Errorf("goggles: a goggle URL must be https:// with a host, at most %d bytes", braveMaxGoggleURL)
+		}
+		return nil
+	}
+	if strings.TrimSpace(g) == "" || len(g) > braveMaxGoggleInline || !utf8.ValidString(g) || strings.ContainsRune(g, 0) {
+		return fmt.Errorf("goggles: an inline goggle must be non-empty UTF-8 text of at most %d bytes", braveMaxGoggleInline)
+	}
+	return nil
+}
+
+// apply sets the options on the request. result_filter and units are web-only
+// parameters, so a news search leaves them out.
+func (o braveOptions) apply(v url.Values, news bool) {
+	setBool := func(k string, b *bool) {
+		if b != nil {
+			v.Set(k, fmt.Sprint(*b))
+		}
+	}
+	setBool("extra_snippets", o.ExtraSnippets)
+	setBool("spellcheck", o.Spellcheck)
+	setBool("text_decorations", o.TextDecorations)
+	for _, g := range o.Goggles {
+		v.Add("goggles", g)
+	}
+	if !news {
+		if len(o.ResultFilter) > 0 {
+			v.Set("result_filter", strings.Join(o.ResultFilter, ","))
+		}
+		if o.Units != "" {
+			v.Set("units", o.Units)
+		}
+	}
 }

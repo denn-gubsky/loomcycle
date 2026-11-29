@@ -81,7 +81,8 @@ func (s *WebSearch) Description() string {
 		"lists it under \"ignored options\"; `options_mode: strict` skips such a provider instead. " +
 		"Results carry the publication date and site when the provider gives them; with a date window, results published " +
 		"outside it are dropped and undated ones are marked. `providers` narrows which configured providers may answer, in order " +
-		"(pin one to page through results). `format: json` returns the results as JSON for code."
+		"(pin one to page through results). `format: json` returns the results as JSON for code. " +
+		"`provider_options` passes options one provider has and the others do not (see the schema), keyed by provider id."
 }
 
 func (s *WebSearch) InputSchema() json.RawMessage {
@@ -115,7 +116,8 @@ func (s *WebSearch) InputSchema() json.RawMessage {
 			"exact":            {"type": "boolean", "description": "search the query as one phrase"},
 			"providers":        {"type": "array", "items": {"type": "string"}, "description": "narrow to these configured providers, in this order"},
 			"options_mode":     {"type": "string", "enum": ["best_effort", "strict"]},
-			"format":           {"type": "string", "enum": ["text", "json"]}
+			"format":           {"type": "string", "enum": ["text", "json"]},
+			"provider_options": {"type": "object", "description": "per-provider options keyed by provider id; unknown keys are refused. brave: extra_snippets, spellcheck, goggles, result_filter, units, text_decorations. searxng: engines, categories. serper: location, autocorrect. exa: type, category, contents {highlights, text {maxCharacters}}, maxAgeHours. tavily: search_depth, chunks_per_source, include_raw_content, max_age_hours"}
 		},
 		"required": ["query"]
 	}`)
@@ -191,7 +193,9 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		// RFC HK: what this provider cannot apply, decided before any query is
 		// spent. Strict passes it by — not a failure, so no cooldown — and
 		// best effort uses it and says what was dropped.
-		ignored := unsupportedOptions(p, q)
+		pq := q
+		pq.ProviderOptions = req.providerOptions[id]
+		ignored := unsupportedOptions(p, pq)
 		if req.strict && len(ignored) > 0 {
 			strictSkips = append(strictSkips, id+" lacks "+strings.Join(ignored, ", "))
 			continue
@@ -215,7 +219,7 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 			apiKey = k
 		}
 		attempted++
-		res, err := p.Search(reqCtx, q, apiKey)
+		res, err := p.Search(reqCtx, pq, apiKey)
 		if err != nil {
 			s.Resolver.MarkOutcome(id, err)
 			lastErr = err

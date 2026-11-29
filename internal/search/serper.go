@@ -77,6 +77,16 @@ func (d *serperDriver) Search(ctx context.Context, q Query, apiKey string) (Resu
 	if q.Page > 1 {
 		req["page"] = q.Page
 	}
+	o, err := decodeSerperOptions(q.ProviderOptions)
+	if err != nil {
+		return Results{}, fmt.Errorf("serper: provider_options: %w", err)
+	}
+	if o.Location != "" {
+		req["location"] = o.Location
+	}
+	if o.Autocorrect != nil {
+		req["autocorrect"] = *o.Autocorrect
+	}
 	endpoint := d.webURL()
 	if q.IsNews() {
 		endpoint = d.newsURL()
@@ -150,4 +160,18 @@ func serperTBS(q Query) string {
 		tbs += ",cd_max:" + lastDay(q.PublishedBefore).Format("01/02/2006")
 	}
 	return tbs
+}
+
+// serperOptions is provider_options.serper (RFC HK §3.4).
+type serperOptions struct {
+	Location    string `json:"location"`
+	Autocorrect *bool  `json:"autocorrect"`
+}
+
+func decodeSerperOptions(raw json.RawMessage) (serperOptions, error) {
+	var o serperOptions
+	if err := decodeOptions(raw, &o); err != nil {
+		return o, err
+	}
+	return o, plainText("location", o.Location, 200)
 }
