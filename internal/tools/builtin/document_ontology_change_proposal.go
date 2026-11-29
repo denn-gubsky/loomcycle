@@ -179,6 +179,15 @@ func (d *Document) checkChange(ctx context.Context, key sqlmem.ScopeKey, mscope 
 		return refuse(r)
 	}
 	e := tg.entry
+	if e.Kind == planKindMeasure {
+		// A measure's directives are a formula and its reading group (RFC GM 6A.9): the
+		// change proposals and their accept path know none of them, and nothing would
+		// check an edit's directives before an operator accepted it. An operator edits a
+		// measure directly.
+		res := errBusiness("propose_entity: "+strconv.Quote(e.Name)+" is a measure; a measure is changed by an operator's own edit, not by a proposal",
+			"Ask an operator to edit or retire the measure in the ontology document.")
+		return refuse(&res)
+	}
 	if why := tg.retired[e.ChunkID]; why != "" {
 		if op == memrank.ChangeOpRetire {
 			res := errBusiness("propose_entity: already_retired: "+why+" is already retired",

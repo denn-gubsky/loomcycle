@@ -398,7 +398,7 @@ func diffEntries(before, after map[string]diffItem, erased map[string]bool) []co
 			out = append(out, connector.OntologyEntryDiff{ChunkID: id, Kind: a.kind, Change: connector.OntologyDiffAdded, After: &as})
 		}
 	}
-	rank := map[string]int{planKindClass: 0, planKindGrammar: 1, planKindRelation: 2, planKindScheme: 3, planKindConcept: 4, planKindInstance: 5}
+	rank := map[string]int{planKindClass: 0, planKindGrammar: 1, planKindRelation: 2, planKindScheme: 3, planKindConcept: 4, planKindInstance: 5, planKindMeasure: 6}
 	name := func(e connector.OntologyEntryDiff) string {
 		if e.After != nil {
 			return e.After.Name

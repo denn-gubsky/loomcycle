@@ -160,6 +160,12 @@ type ontologyResponse struct {
 	// InstanceAdoption reports what adoption did, on the confirm that ran it.
 	InstanceAdoption *builtin.InstanceReport `json:"instance_adoption,omitempty"`
 
+	// --- RFC GM P8.1. Filled only when the document declares a Measures section.
+
+	// Measures are the declared measures as written, each with its parts, in_force and
+	// issues. The @acl group's existence is not checked here (describe_ontology does).
+	Measures []meminject.OntologyMeasure `json:"measures,omitempty"`
+
 	// --- RFC GQ P2.2. The chunk of each tenant class and instance, by name as
 	// declared: the Ontology page retires an entry through update_chunk on its chunk.
 	// Relations, schemes and concepts carry their own chunk_id.
@@ -405,6 +411,7 @@ func (s *Server) ontologyState(ctx context.Context, tenant string) (ontologyResp
 				resp.SchemeFocusStale = dry.Stale
 			}
 		}
+		resp.Measures = read.Measures
 		// Document-level advisories (a duplicate or unknown section) join the reader
 		// notes the panel already renders.
 		notes = append(notes, read.Issues...)

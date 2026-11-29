@@ -3814,6 +3814,46 @@ export interface OntologyScheme {
   locked?: boolean;
 }
 
+/** One factor of a declared measure (RFC GM P8.1). */
+export interface OntologyMeasureFactor {
+  name: string;
+  /** The source as written. */
+  source: string;
+  kind: "placement" | "member" | "path" | "edge" | "constant";
+  path?: string[];
+  field?: string;
+  qualifier?: string;
+  value?: number;
+}
+
+/** One declared measure (RFC GM P8.1): a series the tenant defines over a taxonomy. */
+export interface OntologyMeasure {
+  name: string;
+  /** What it reads, in plain words. */
+  meaning?: string;
+  taxonomy?: string;
+  members?: string;
+  subject?: { relation: string; class: string };
+  period?: { unit: "day" | "week" | "month"; field: string };
+  factors?: OntologyMeasureFactor[];
+  distinct_by?: { relation: string; combine: "max" | "mean" | "first" };
+  rollup: boolean;
+  /** Half-life in days. */
+  decay_days?: number;
+  /** clamp(sum / per, -1, 1) mapped linearly onto [lo, hi]. */
+  scale?: { lo: number; hi: number; per: number };
+  /** The only group that may read it. */
+  acl?: string;
+  /** False when the entry has any issue. */
+  in_force: boolean;
+  chunk_id?: string;
+  issues?: string[];
+  /** "retired" (RFC GQ): kept for reads, computed no more; absent when live. */
+  entry_status?: "retired";
+  /** The entry carries @locked (RFC GQ P2.3). */
+  locked?: boolean;
+}
+
 /** One instance's adoption state (RFC FO P1c-2). */
 export interface OntologyInstanceState {
   name: string;
@@ -3932,6 +3972,9 @@ export interface OntologyResponse {
   instances?: OntologyInstanceReport;
   /** What adoption did, on the confirm that ran it. */
   instance_adoption?: OntologyInstanceReport;
+  // RFC GM P8.1 — filled only when the document declares a Measures section.
+  /** The declared measures as written, each with in_force and its issues. */
+  measures?: OntologyMeasure[];
   // RFC GQ P2.2 — the chunk of each tenant class and instance, by name as declared;
   // relations, schemes and concepts carry their own chunk_id.
   class_chunks?: Record<string, string>;

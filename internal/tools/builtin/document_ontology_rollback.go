@@ -153,6 +153,8 @@ func kindSection(kind string) string {
 		return memrank.SectionSchemes
 	case planKindInstance:
 		return memrank.SectionInstances
+	case planKindMeasure:
+		return memrank.SectionMeasures
 	}
 	return memrank.SectionClasses
 }
