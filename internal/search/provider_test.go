@@ -51,7 +51,7 @@ func TestDrivers_Normalize(t *testing.T) {
 			newP:    func(u string) Provider { return NewBrave(WithEndpoint(u)) },
 			resp:    `{"web":{"results":[{"title":"T1","url":"https://a","description":"D1"},{"title":"T2","url":"https://b","description":"D2"}]}}`,
 			wantID:  "brave",
-			wantRes: []Result{{"T1", "https://a", "D1"}, {"T2", "https://b", "D2"}},
+			wantRes: []Result{{Title: "T1", URL: "https://a", Snippet: "D1"}, {Title: "T2", URL: "https://b", Snippet: "D2"}},
 			checkReq: func(t *testing.T, c *captured) {
 				if c.method != "GET" {
 					t.Errorf("brave method = %s, want GET", c.method)
@@ -69,7 +69,7 @@ func TestDrivers_Normalize(t *testing.T) {
 			newP:    func(u string) Provider { return NewSerper(WithEndpoint(u)) },
 			resp:    `{"organic":[{"title":"T1","link":"https://a","snippet":"S1"}]}`,
 			wantID:  "serper",
-			wantRes: []Result{{"T1", "https://a", "S1"}},
+			wantRes: []Result{{Title: "T1", URL: "https://a", Snippet: "S1"}},
 			checkReq: func(t *testing.T, c *captured) {
 				if c.method != "POST" {
 					t.Errorf("serper method = %s, want POST", c.method)
@@ -87,7 +87,7 @@ func TestDrivers_Normalize(t *testing.T) {
 			newP:    func(u string) Provider { return NewExa(WithEndpoint(u)) },
 			resp:    `{"results":[{"title":"T1","url":"https://a","text":"X1"},{"title":"T2","url":"https://b","highlights":["H2"]}]}`,
 			wantID:  "exa",
-			wantRes: []Result{{"T1", "https://a", "X1"}, {"T2", "https://b", "H2"}}, // text preferred; highlights fallback
+			wantRes: []Result{{Title: "T1", URL: "https://a", Snippet: "X1"}, {Title: "T2", URL: "https://b", Snippet: "H2"}}, // text preferred; highlights fallback
 			checkReq: func(t *testing.T, c *captured) {
 				if c.header.Get("x-api-key") != "KEY" {
 					t.Errorf("exa missing x-api-key; got %q", c.header.Get("x-api-key"))
@@ -99,7 +99,7 @@ func TestDrivers_Normalize(t *testing.T) {
 			newP:    func(u string) Provider { return NewTavily(WithEndpoint(u)) },
 			resp:    `{"results":[{"title":"T1","url":"https://a","content":"C1"}]}`,
 			wantID:  "tavily",
-			wantRes: []Result{{"T1", "https://a", "C1"}},
+			wantRes: []Result{{Title: "T1", URL: "https://a", Snippet: "C1"}},
 			checkReq: func(t *testing.T, c *captured) {
 				if c.header.Get("Authorization") != "Bearer KEY" {
 					t.Errorf("tavily Authorization = %q, want Bearer KEY", c.header.Get("Authorization"))
@@ -111,7 +111,7 @@ func TestDrivers_Normalize(t *testing.T) {
 			newP:    func(u string) Provider { return NewSearXNG(u) },
 			resp:    `{"results":[{"title":"T1","url":"https://a","content":"C1"}]}`,
 			wantID:  "searxng",
-			wantRes: []Result{{"T1", "https://a", "C1"}},
+			wantRes: []Result{{Title: "T1", URL: "https://a", Snippet: "C1"}},
 			checkReq: func(t *testing.T, c *captured) {
 				if !strings.Contains(c.rawURL, "format=json") {
 					t.Errorf("searxng query = %q, want format=json", c.rawURL)
@@ -142,7 +142,8 @@ func TestDrivers_Normalize(t *testing.T) {
 				t.Fatalf("got %d results, want %d (%+v)", len(res.Results), len(tc.wantRes), res.Results)
 			}
 			for i, want := range tc.wantRes {
-				if res.Results[i] != want {
+				got := res.Results[i]
+				if got.Title != want.Title || got.URL != want.URL || got.Snippet != want.Snippet {
 					t.Errorf("result[%d] = %+v, want %+v", i, res.Results[i], want)
 				}
 			}

@@ -23,9 +23,10 @@ func NewTavily(opts ...Option) Provider {
 	return d
 }
 
-func (d *tavilyDriver) ID() string                  { return "tavily" }
-func (d *tavilyDriver) KeyEnvName() string          { return "TAVILY_API_KEY" }
-func (d *tavilyDriver) Probe(context.Context) error { return nil }
+func (d *tavilyDriver) ID() string                              { return "tavily" }
+func (d *tavilyDriver) KeyEnvName() string                      { return "TAVILY_API_KEY" }
+func (d *tavilyDriver) Probe(context.Context) error             { return nil }
+func (d *tavilyDriver) Honours(q Query) map[QueryOption]Support { return postFilterOnly(q) }
 
 func (d *tavilyDriver) Search(ctx context.Context, q Query, apiKey string) (Results, error) {
 	reqBody, _ := json.Marshal(map[string]any{"query": q.Text, "max_results": q.MaxResults})

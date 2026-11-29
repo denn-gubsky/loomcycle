@@ -23,9 +23,10 @@ func NewSerper(opts ...Option) Provider {
 	return d
 }
 
-func (d *serperDriver) ID() string                  { return "serper" }
-func (d *serperDriver) KeyEnvName() string          { return "SERPER_API_KEY" }
-func (d *serperDriver) Probe(context.Context) error { return nil }
+func (d *serperDriver) ID() string                              { return "serper" }
+func (d *serperDriver) KeyEnvName() string                      { return "SERPER_API_KEY" }
+func (d *serperDriver) Probe(context.Context) error             { return nil }
+func (d *serperDriver) Honours(q Query) map[QueryOption]Support { return postFilterOnly(q) }
 
 func (d *serperDriver) Search(ctx context.Context, q Query, apiKey string) (Results, error) {
 	reqBody, _ := json.Marshal(map[string]any{"q": q.Text, "num": q.MaxResults})
