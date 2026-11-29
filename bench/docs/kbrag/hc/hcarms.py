@@ -341,9 +341,10 @@ def pinned_violations(tree_rows):
 
 def inspect_first_call(lc, row):
     """Check 3's input: kb/answer's searches in this row carry no annotations / with_summary."""
-    rid = next((r["run_id"] for r in row.get("tree") or [] if r.get("agent") == "kb/answer"), None)
+    rid = next((r["run_id"] for r in row.get("tree") or [] if r.get("agent") == "kb/answer"
+                or (r.get("agent") or "").startswith("kbhc/answer-")), None)
     if not rid:
-        row["first_call"] = {"run_id": None, "error": "no kb/answer run in the tree"}
+        row["first_call"] = {"run_id": None, "error": "no kb/answer (or copy) run in the tree"}
         return
     try:
         ev = lc.run_events(rid)
@@ -416,6 +417,7 @@ def arm_oracle(lc, data, arm, q, rep, attempt, usage, row, ctx):
 
 ARM_FN = {"kb-today": arm_agent, "kb-first": arm_agent, "kb-today+answer-first": arm_agent, "rag-lc": arm_agent,
           "oracle": arm_oracle}
+ARM_FN.update({a: arm_agent for a in hcconfig.P3_ARMS})
 
 
 # --- the runner --------------------------------------------------------------------
@@ -425,7 +427,7 @@ class Runner:
                  budget=hcconfig.BUDGET_USD, key_prefix=None, state_fn=None, log=print, split_map=None,
                  contract=None, kb_yaml=None):
         self.lc, self.data, self.arms, self.split = lc, data, list(arms), split
-        bad = [a for a in self.arms if a not in hcconfig.ARMS_FOR[data.name]]
+        bad = [a for a in self.arms if a not in hcconfig.RUNNABLE_FOR[data.name]]
         if bad:
             raise Stop("arm(s) %s do not run on set %s" % (", ".join(bad), data.name), 4)
         # The oracle copies kb/answer's block and prompt; without kb/answer in the bundle it
@@ -443,7 +445,7 @@ class Runner:
         self.state_fn = state_fn        # () -> (digest, [problems])
         self.split_map = split_map      # qid -> "dev" | "test" (ConditionalQA only)
         self.digest = None
-        self.rows = {a: common.read_jsonl(self.path(a)) for a in hcconfig.ARMS}
+        self.rows = {a: common.read_jsonl(self.path(a)) for a in hcconfig.ARMS + hcconfig.P3_ARMS}
         self.lock = threading.RLock()
         self.inflight = {}
 
