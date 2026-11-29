@@ -214,31 +214,10 @@ func (d *Document) validSchemeDocs(ctx context.Context, key sqlmem.ScopeKey, mai
 		first[c.doc] = c.entry
 		ids = append(ids, c.doc)
 	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	ph, args := inPlaceholders(ids)
-	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE id IN (`+ph+`)`, args...)
-	if err != nil {
-		return ontologyDocs{}, err
-	}
-	exists := map[string]bool{}
-	for _, r := range res.Rows {
-		if len(r) > 0 {
-			exists[asStr(r[0])] = true
-		}
-	}
-	names, err := d.namesOfDocuments(ctx, key, ids)
-	if err != nil {
-		return ontologyDocs{}, err
-	}
 	for _, id := range ids {
-		if !exists[id] || firstReservedTenantPath(names[id]) != "" {
-			continue
-		}
-		if _, isSubject, err := d.subjectRootOf(ctx, key, id, true); err != nil {
+		if problem, err := d.schemeDocProblem(ctx, key, main, id); err != nil {
 			return ontologyDocs{}, err
-		} else if isSubject {
+		} else if problem != "" {
 			continue
 		}
 		if out.schemes == nil {
@@ -247,6 +226,36 @@ func (d *Document) validSchemeDocs(ctx context.Context, key sqlmem.ScopeKey, mai
 		out.schemes[id] = first[id]
 	}
 	return out, nil
+}
+
+// schemeDocProblem says why a @document reference to id may not be followed from the
+// main ontology document main, "" when it may: the one definition the guard set and the
+// merged read both judge by. An earlier entry naming the same document is the caller's
+// to check, since only it knows the order. A failed lookup is an error, never "".
+func (d *Document) schemeDocProblem(ctx context.Context, key sqlmem.ScopeKey, main, id string) (string, error) {
+	if id == main {
+		return "names the main ontology document itself", nil
+	}
+	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE id = ? LIMIT 1`, id)
+	if err != nil {
+		return "", err
+	}
+	if len(res.Rows) == 0 {
+		return "names a document that does not exist in the tenant scope", nil
+	}
+	names, err := d.namesOfDocuments(ctx, key, []string{id})
+	if err != nil {
+		return "", err
+	}
+	if p := firstReservedTenantPath(names[id]); p != "" {
+		return "names a document that holds the reserved name " + p, nil
+	}
+	if _, isSubject, err := d.subjectRootOf(ctx, key, id, true); err != nil {
+		return "", err
+	} else if isSubject {
+		return "names a subject document", nil
+	}
+	return "", nil
 }
 
 // schemeDocumentReferencedRefusal is the refusal of an op that would take a referenced
