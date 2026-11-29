@@ -4,6 +4,13 @@ Releases before 0.20.0 have no entry here: their notes are in the release
 commits (`git log -- packages/explorer/package.json`) and in the runtime's
 `REVISIONS.md`.
 
+## 0.20.1
+
+- `styles.css` builds in a Next.js host. Its header comment held the text
+  `--lc-text-*/--lc-font-mono`, whose `*/` closed the comment early; Next.js 16
+  (Turbopack) failed the host's build with "Parsing CSS source code failed,
+  Unexpected token CloseParenthesis" (#3083). No rule, class or prop changed.
+
 ## 0.20.0
 
 The RFC GZ redesign (#2854, #2859, #2868, #2972): one single-line row for the
