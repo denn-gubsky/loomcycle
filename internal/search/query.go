@@ -196,10 +196,8 @@ func domainSupport(pushed bool) Support {
 	return Approximated
 }
 
-// postFilterOnly is the Honours answer of a driver that sends none of the
-// common options: only the domain lists hold, through the circuit's
-// post-filter. Serper, Exa and Tavily answer this until their mappings land
-// (RFC HK P2).
-func postFilterOnly(Query) map[QueryOption]Support {
-	return map[QueryOption]Support{OptIncludeDomains: Approximated, OptExcludeDomains: Approximated}
+// lastDay is the calendar day (UTC) holding the last instant before an
+// exclusive upper bound — the inclusive end date a day-granular provider takes.
+func lastDay(before time.Time) time.Time {
+	return before.Add(-time.Nanosecond).UTC()
 }

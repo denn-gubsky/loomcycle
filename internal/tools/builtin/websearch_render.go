@@ -29,6 +29,7 @@ type searchOutcome struct {
 	dropped       int // results outside the date window, across every provider tried
 	passedOver    []string
 	window        bool // a date window was asked, so an undated result is marked
+	usage         *search.Usage
 }
 
 // renderText is the numbered list the model has always seen. RFC HK adds a
@@ -99,6 +100,7 @@ type searchJSON struct {
 	MoreAvailable       *bool            `json:"more_results_available,omitempty"`
 	DroppedOutOfWindow  int              `json:"dropped_out_of_window,omitempty"`
 	PassedOver          []string         `json:"passed_over,omitempty"`
+	Usage               *searchJSONUsage `json:"usage,omitempty"`
 }
 
 type searchJSONItem struct {
@@ -125,6 +127,7 @@ func (o searchOutcome) renderJSON() string {
 		Partial:             o.partial,
 		UnresponsiveEngines: o.unresponsive,
 		MoreAvailable:       o.moreAvailable,
+		Usage:               jsonUsage(o.usage),
 		DroppedOutOfWindow:  o.dropped,
 		PassedOver:          o.passedOver,
 	}
@@ -177,3 +180,16 @@ func capChars(s string, n int) string {
 }
 
 func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+// searchJSONUsage is what the provider said the call cost (Exa, Tavily).
+type searchJSONUsage struct {
+	CostDollars *float64 `json:"cost_dollars,omitempty"`
+	Credits     *float64 `json:"credits,omitempty"`
+}
+
+func jsonUsage(u *search.Usage) *searchJSONUsage {
+	if u == nil {
+		return nil
+	}
+	return &searchJSONUsage{CostDollars: u.CostDollars, Credits: u.Credits}
+}
