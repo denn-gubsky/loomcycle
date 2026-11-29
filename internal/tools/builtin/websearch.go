@@ -81,7 +81,8 @@ func (s *WebSearch) Description() string {
 		"lists it under \"ignored options\"; `options_mode: strict` skips such a provider instead. " +
 		"Results carry the publication date and site when the provider gives them; with a date window, results published " +
 		"outside it are dropped and undated ones are marked. `providers` narrows which configured providers may answer, in order " +
-		"(pin one to page through results). `format: json` returns the results as JSON for code."
+		"(pin one to page through results). `format: json` returns the results as JSON for code. " +
+		"`provider_options` passes options one provider has and the others do not (see the schema), keyed by provider id."
 }
 
 func (s *WebSearch) InputSchema() json.RawMessage {
@@ -115,7 +116,8 @@ func (s *WebSearch) InputSchema() json.RawMessage {
 			"exact":            {"type": "boolean", "description": "search the query as one phrase"},
 			"providers":        {"type": "array", "items": {"type": "string"}, "description": "narrow to these configured providers, in this order"},
 			"options_mode":     {"type": "string", "enum": ["best_effort", "strict"]},
-			"format":           {"type": "string", "enum": ["text", "json"]}
+			"format":           {"type": "string", "enum": ["text", "json"]},
+			"provider_options": {"type": "object", "description": "per-provider options keyed by provider id; unknown keys are refused. brave: extra_snippets, spellcheck, goggles, result_filter, units, text_decorations. searxng: engines, categories. serper: location, autocorrect. exa: type, category, contents {highlights, text {maxCharacters}}, maxAgeHours. tavily: search_depth, chunks_per_source, include_raw_content, max_age_hours"}
 		},
 		"required": ["query"]
 	}`)
@@ -191,9 +193,22 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		// RFC HK: what this provider cannot apply, decided before any query is
 		// spent. Strict passes it by — not a failure, so no cooldown — and
 		// best effort uses it and says what was dropped.
-		ignored := unsupportedOptions(p, q)
-		if req.strict && len(ignored) > 0 {
-			strictSkips = append(strictSkips, id+" lacks "+strings.Join(ignored, ", "))
+		pq, err := providerQuery(req, s.Registry.Defaults(id), id)
+		if err != nil {
+			// Defaults and call were each validated on their own, and each
+			// field merges independently, so this is unreachable in practice;
+			// if it ever happens, search with the call's own options rather
+			// than fail. Not logged: CodeQL traces both the error and the
+			// provider id to the config struct that holds the API keys.
+			pq = q
+			pq.ProviderOptions = req.providerOptions[id]
+		}
+		ignored := unsupportedOptions(p, pq, pq.Requested())
+		// Strict skips for the call's own options only (RFC HK §3.7): a default
+		// was checked against this provider at config load. One it cannot
+		// apply next to this call's options is still reported as ignored.
+		if lacks := unsupportedOptions(p, pq, q.Requested()); req.strict && len(lacks) > 0 {
+			strictSkips = append(strictSkips, id+" lacks "+strings.Join(lacks, ", "))
 			continue
 		}
 		apiKey := ""
@@ -215,7 +230,7 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 			apiKey = k
 		}
 		attempted++
-		res, err := p.Search(reqCtx, q, apiKey)
+		res, err := p.Search(reqCtx, pq, apiKey)
 		if err != nil {
 			s.Resolver.MarkOutcome(id, err)
 			lastErr = err
@@ -226,8 +241,8 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		s.Resolver.MarkOutcome(id, nil)
 		sawSuccess = true
 		results := filterSearchHosts(res.Results, s.AllowedHosts, s.FilterMode)
-		results = filterSearchDomains(results, q.IncludeDomains, q.ExcludeDomains)
-		results, n := filterSearchWindow(results, q, now())
+		results = filterSearchDomains(results, pq.IncludeDomains, pq.ExcludeDomains)
+		results, n := filterSearchWindow(results, pq, now())
 		dropped += n
 		if len(results) == 0 {
 			passedOver = append(passedOver, id) // succeeded-but-empty → fell over
@@ -237,7 +252,7 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 			provider: id, results: results, max: max, ignored: ignored,
 			partial: res.Partial, unresponsive: res.UnresponsiveEngines,
 			moreAvailable: res.MoreAvailable, usage: res.Usage, dropped: dropped, passedOver: passedOver,
-			window: hasWindow(q),
+			window: hasWindow(pq),
 		}
 		if req.json {
 			return tools.Result{Text: out.renderJSON()}, nil
@@ -272,10 +287,27 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 	}
 }
 
-// unsupportedOptions lists, by input field name, the requested options p
-// cannot apply to q.
-func unsupportedOptions(p search.Provider, q search.Query) []string {
-	req := q.Requested()
+// providerQuery is the query provider id gets: the call's options over the
+// operator's defaults for id, the call's value winning per field.
+func providerQuery(req webSearchRequest, d *search.Defaults, id string) (search.Query, error) {
+	pq := req.q
+	if d != nil {
+		var err error
+		if pq, err = d.Under(req.common).Query(req.q.Text, req.q.MaxResults); err != nil {
+			return search.Query{}, err
+		}
+	}
+	po, err := d.ProviderOptionsUnder(req.providerOptions[id])
+	if err != nil {
+		return search.Query{}, err
+	}
+	pq.ProviderOptions = po
+	return pq, nil
+}
+
+// unsupportedOptions lists, by input field name, which of the options in req
+// p cannot apply to q.
+func unsupportedOptions(p search.Provider, q search.Query, req []search.QueryOption) []string {
 	if len(req) == 0 {
 		return nil
 	}

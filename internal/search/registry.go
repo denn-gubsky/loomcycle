@@ -4,7 +4,8 @@ import "fmt"
 
 // Registry is the set of constructed search providers, keyed by ID.
 type Registry struct {
-	byID map[string]Provider
+	byID     map[string]Provider
+	defaults map[string]*Defaults
 }
 
 // ProviderSpec is the minimal per-provider config the registry builder needs,
@@ -14,6 +15,9 @@ type ProviderSpec struct {
 	ID      string
 	BaseURL string
 	Options []Option
+	// Defaults is the operator's search_providers.<id>.defaults (RFC HK §3.7);
+	// nil = none. BuildRegistry validates it against the built driver.
+	Defaults *Defaults
 }
 
 // BuildRegistry constructs a Registry from specs, dispatching each ID to its
@@ -21,6 +25,7 @@ type ProviderSpec struct {
 // against KnownProviderIDs first, so this is a defense-in-depth backstop.
 func BuildRegistry(specs []ProviderSpec) (*Registry, error) {
 	byID := make(map[string]Provider, len(specs))
+	defaults := map[string]*Defaults{}
 	for _, sp := range specs {
 		var p Provider
 		switch sp.ID {
@@ -40,9 +45,23 @@ func BuildRegistry(specs []ProviderSpec) (*Registry, error) {
 		default:
 			return nil, fmt.Errorf("unknown search provider %q", sp.ID)
 		}
+		if err := ValidateDefaults(p, sp.Defaults); err != nil {
+			return nil, fmt.Errorf("search_providers.%s.defaults: %w", sp.ID, err)
+		}
 		byID[sp.ID] = p
+		if sp.Defaults != nil {
+			defaults[sp.ID] = sp.Defaults
+		}
 	}
-	return &Registry{byID: byID}, nil
+	return &Registry{byID: byID, defaults: defaults}, nil
+}
+
+// Defaults returns the operator's defaults for id, nil when it has none.
+func (r *Registry) Defaults(id string) *Defaults {
+	if r == nil {
+		return nil
+	}
+	return r.defaults[id]
 }
 
 // Get returns the provider for id.

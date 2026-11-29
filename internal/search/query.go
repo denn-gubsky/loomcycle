@@ -1,6 +1,7 @@
 package search
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -88,6 +89,10 @@ type Query struct {
 	IncludeDomains  []string   // validated hostnames
 	ExcludeDomains  []string   // validated hostnames
 	Exact           bool       // search the text as one phrase
+
+	// ProviderOptions is this provider's provider_options entry, already
+	// checked by ValidateProviderOptions; the circuit sets it per provider.
+	ProviderOptions json.RawMessage
 }
 
 // Requested lists the common options this query sets, in a stable order — the
