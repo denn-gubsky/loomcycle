@@ -154,6 +154,14 @@ func (f *Filter) hijack(w http.ResponseWriter, r *http.Request, fw *forward) {
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		f.log.Warn("docker filter: a hijack was not upgraded", "path", r.URL.Path, "status", resp.StatusCode)
 		copyHeaders(w.Header(), resp.Header)
+		// The daemon's refusal is JSON; anything else goes as plain text
+		// and is never sniffed, so no answer can render as a page.
+		ct := "text/plain; charset=utf-8"
+		if strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+			ct = "application/json"
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Connection", "close")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, io.LimitReader(resp.Body, maxBody))

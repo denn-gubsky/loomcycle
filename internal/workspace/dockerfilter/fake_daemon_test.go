@@ -241,7 +241,8 @@ func (d *fakeDaemon) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // upgrade answers attach and exec start: 101 and an echo, except for the
-// exec named e-no101, which is answered 409 with the connection left plain,
+// execs named e-no101 (and e-no101-html, whose 409 says it is HTML), which
+// are answered 409 with the connection left plain,
 // recording anything more that arrives on it.
 func (d *fakeDaemon) upgrade(w http.ResponseWriter, r *http.Request, p string) {
 	conn, brw, err := http.NewResponseController(w).Hijack()
@@ -250,9 +251,13 @@ func (d *fakeDaemon) upgrade(w http.ResponseWriter, r *http.Request, p string) {
 	}
 	defer conn.Close()
 	if m := regexp.MustCompile(`^/exec/([^/]+)/`).FindStringSubmatch(p); m != nil {
-		if o := d.resolve(&d.es, m[1]); o != nil && o.Names[0] == "e-no101" {
+		if o := d.resolve(&d.es, m[1]); o != nil && strings.HasPrefix(o.Names[0], "e-no101") {
 			d.record("UPGRADE no101")
-			_, _ = io.WriteString(conn, "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+			if o.Names[0] == "e-no101-html" {
+				_, _ = io.WriteString(conn, "HTTP/1.1 409 Conflict\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<b>no</b>!!!!")
+			} else {
+				_, _ = io.WriteString(conn, "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+			}
 			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 			buf := make([]byte, 4096)
 			for {

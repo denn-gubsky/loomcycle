@@ -783,3 +783,25 @@ func TestNew_RefusesAScopeItCannotEnforce(t *testing.T) {
 		t.Error("an egress root whose parent is missing was taken")
 	}
 }
+
+// A non-101 answer to a hijack is relayed as JSON or plain text, never as
+// the daemon's own type, and never sniffed: whatever the daemon says, the
+// answer cannot render as a page (CodeQL go/reflected-xss).
+func TestFilter_ANon101AnswerIsNeverRelayedAsHTML(t *testing.T) {
+	h := newHarness(t)
+	sid := h.id(h.call(http.MethodPost, "/containers/create?name=loomws-k-ws1", h.good(nil)))
+	for name, want := range map[string]string{"e-no101": "application/json", "e-no101-html": "text/plain; charset=utf-8"} {
+		h.d.add(&h.d.es, name, fakeObj{Names: []string{name}, Container: sid})
+		got, _ := h.hijack("/exec/"+name+"/start", "")
+		head, _, _ := strings.Cut(got, "\r\n\r\n")
+		if !strings.HasPrefix(head, "HTTP/1.1 409") {
+			t.Fatalf("%s: a non-101 answer is not relayed: %q", name, got)
+		}
+		if !strings.Contains(head, "\r\nContent-Type: "+want+"\r\n") {
+			t.Errorf("%s: relayed head %q, want Content-Type %s", name, head, want)
+		}
+		if !strings.Contains(head, "\r\nX-Content-Type-Options: nosniff\r\n") {
+			t.Errorf("%s: relayed head %q has no nosniff", name, head)
+		}
+	}
+}
