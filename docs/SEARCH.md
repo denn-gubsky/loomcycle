@@ -87,6 +87,129 @@ block). Set `LOOMCYCLE_WEBSEARCH_PROVENANCE=1` to also append a `(via searxng)` 
 `(via brave — searxng fell over)` footer to each result, so a fallover is visible
 per query.
 
+## Narrowing a search (RFC HK)
+
+`WebSearch` takes optional inputs that narrow a search, in one provider-neutral form. Each provider maps them to its own parameters, or says it cannot. A call that sets none of them reaches every provider exactly as before.
+
+| Input | Meaning |
+|---|---|
+| `vertical` | `web` (default) or `news` |
+| `country` | ISO 3166-1 alpha-2 code (`UA`, `DE`) or `ALL` |
+| `language` | content language: `uk`, `ru`, `pt-br`, `uk-UA` |
+| `ui_language` | label language, where a provider has one (`de-DE`) |
+| `freshness` | `day`, `week`, `month` or `year` |
+| `published_after` / `published_before` | a date (`2026-11-28`) or RFC 3339 date-time; not with `freshness`. A bare `published_before` date includes that whole day |
+| `page` | 1–100 |
+| `safesearch` | `off`, `moderate` or `strict` |
+| `include_domains` / `exclude_domains` | up to 50 hostnames each (`example.ua`, no scheme or path) |
+| `exact` | search the query as one phrase |
+| `providers` | narrow the cascade to these providers, in this order (pin one to page through results) |
+| `options_mode` | `best_effort` (default) or `strict` |
+| `format` | `text` (default) or `json` |
+| `provider_options` | options one provider has and the others do not, keyed by provider id |
+
+A bad value is refused before any provider is queried, with the field named.
+
+### What each provider applies
+
+**native** = the provider applies it as asked. **≈** = approximated: the provider is sent the nearest wider value and loomcycle's own filter narrows the rest; it counts as applied. **—** = unsupported.
+
+| Option | Brave | SearXNG | Serper | Exa | Tavily |
+|---|---|---|---|---|---|
+| `vertical=news` | native (news endpoint) | native (`categories=news`) | native (`/news`) | native (`category=news`) | native (`topic=news`) |
+| `country` | native for Brave's country list (**no `UA`**) | only when `language` is a locale of that country (`uk-UA` + `UA`) | native (`gl`) | native (`userLocation`) | native on web search, by Tavily's country list; **— on news** |
+| `language` | native for Brave's list | native | native (`hl`) | — | native (filters) |
+| `ui_language` | native for Brave's list | — | — | — | — |
+| `freshness` | ≈ (Brave filters by discovery date) | native; `week` ≈ (sent as `month`) | native | native | native |
+| `published_after/before` | ≈ | ≈ (smallest covering range; — past a year) | ≈ (day-granular) | native | ≈ (day-granular) |
+| `page` | native up to page 10 | native | native | — | — |
+| `safesearch` | native | native | — | native | native (— at the `fast` depths) |
+| domains | native while they fit the query (one include domain; excludes as `-site:`), else ≈ | same | same | native | native |
+| `exact` | native | native | native | — | native |
+
+Domain lists and date windows are also applied by loomcycle to every provider's results (see *Dates, sources and output*), so a list a provider did not take is still honoured, at the cost of result count.
+
+A country outside a provider's list is never mapped to something else: `country=UA` on Brave is reported as ignored, not sent as `ALL`. For Ukrainian news on Brave, use `language: uk` plus domains or a goggle instead.
+
+### Strict and best effort
+
+Before spending a query, the circuit asks each provider which of the requested options it can apply.
+
+- **`best_effort`** (default): the provider answers anyway, and the result always says what it ignored, in a footer line (`ignored options (brave cannot apply them): country`) or the JSON `ignored_options`. A news search that quietly became a web search is the failure this exists to show.
+- **`strict`**: a provider that cannot apply every option the call set is passed by without a query and without a cooldown, and the next one is tried. If none can, the call is refused and names what each provider lacks.
+
+Approximated options count as applied in both modes. Strict checks only the call's own options; operator defaults (below) are checked when the config loads.
+
+The fallover rules are unchanged: an error or an empty result moves on to the next provider, and the result looks the same whichever provider answered.
+
+### Dates, sources and output
+
+Results carry what the provider says about them: publication time, the provider's own age text ("2 hours ago"), the site's name and host, extra excerpts, the SearXNG engines that found it, a relevance score, the author. Serper's relative dates are resolved against the time of the answer.
+
+**Date window.** With `freshness` or `published_after/before`, loomcycle drops results published outside the window and counts them. A result with no date is kept and marked `date unknown`; it is never guessed. A window that leaves nothing falls over to the next provider like any empty result.
+
+**Domains.** `include_domains` / `exclude_domains` are applied to every provider's results, a subdomain counting as its domain. The operator's `allowed_hosts` still applies first and is never widened.
+
+**Partial answers.** When SearXNG engines did not respond (a captcha suspends an engine for a day by default), the result says so: `partial answer: engines that did not respond: …`.
+
+**Text output** keeps the numbered list, with one line under a result when there is a date or a site (`2026-11-29 07:40 UTC · Example News (example.ua)`) and footer lines for ignored options, a partial answer and dropped results. Snippets are capped at 256 characters.
+
+**JSON output** (`format: json`), for code-js agents:
+
+```json
+{"provider": "searxng",
+ "results": [{"title": "…", "url": "…", "snippet": "…", "published_at": "2026-11-29T07:40:00Z",
+              "age": "2 hours ago", "source_name": "Example News", "source_host": "example.ua",
+              "extra_snippets": [], "engines": ["google news"], "score": 1.5}],
+ "ignored_options": ["country"], "partial": true, "unresponsive_engines": ["qwant news"],
+ "more_results_available": true, "dropped_out_of_window": 3, "passed_over": ["brave"],
+ "usage": {"credits": 1}}
+```
+
+`published_at` is `null` for an undated result. `usage` is the provider's own cost report (Exa dollars, Tavily credits) when it sends one. Snippets are capped at 1024 characters, extra excerpts at 5 × 256.
+
+### Provider options
+
+`provider_options` passes what only one provider has. Each provider checks its own entry against a fixed list: an unknown key, a wrong type or an out-of-range value refuses the whole call before any query, also for a provider this call would not reach. Nothing in it reaches a provider except as one of these typed fields.
+
+| Provider | Options |
+|---|---|
+| `brave` | `extra_snippets`, `spellcheck`, `text_decorations` (booleans); `goggles` (up to 3: an `https://` URL, which Brave fetches, or an inline goggle up to 4 KB); `result_filter` and `units` (web search only) |
+| `searxng` | `engines` (up to 20 names; SearXNG ignores names the instance does not run); `categories` (replace the news category; leaving `news` out of a news search makes `vertical` unsupported) |
+| `serper` | `location` (up to 200 characters, e.g. `"Kyiv, Ukraine"`); `autocorrect` |
+| `exa` | `type` (`auto`, `fast`, `instant`, `lite`, `deep-lite`, `deep`); `category` (`company`, `publication`, `news`, `personal site`, `financial report`, `people` — company and people take no dates, people no `exclude_domains`); `contents.highlights`; `contents.text.maxCharacters` (1–2000); `maxAgeHours` (−1..720) |
+| `tavily` | `search_depth` (`basic`, `advanced`, `fast`, `ultra-fast` — the fast depths have no safe search); `chunks_per_source` (1–3); `include_raw_content` (`false`, `true`, `"text"`, `"markdown"` — the page text replaces the snippet, still capped); `max_age_hours` (−1..720) |
+
+```json
+{"query": "новини економіки", "vertical": "news", "language": "uk", "freshness": "day",
+ "provider_options": {"searxng": {"engines": ["google news", "bing news"]},
+                      "brave": {"extra_snippets": true}}}
+```
+
+### Operator defaults
+
+An operator can give each provider standing options in `loomcycle.yaml`:
+
+```yaml
+search_providers:
+  searxng:
+    base_url: "http://searxng:8080"
+    defaults: { language: uk, provider_options: { engines: ["google news", "bing news"] } }
+  brave:
+    defaults: { country: ALL, language: uk, safesearch: "off" }
+```
+
+- `defaults` takes `vertical`, `country`, `language`, `ui_language`, `freshness`, `safesearch`, the domain lists and that provider's `provider_options`. Not a page, a date range or `exact`.
+- A call's own value wins, field by field. The date window counts as one field: a call's `published_after` replaces a default `freshness`. `provider_options` merge key by key.
+- Defaults are checked when the config loads, by the same rules as a call. A default the provider cannot apply is a config error, so it never reaches a search: `brave: { defaults: { country: UA } }` fails boot with `search_providers.brave.defaults: brave cannot apply country`.
+- A default the provider cannot apply together with a call's options (Tavily's country on a news search) is reported as ignored; strict mode does not skip the provider for it.
+
+Defaults are per provider and set by the operator. Per-agent defaults are not supported.
+
+### Storing results
+
+Search providers set their own terms for keeping results. Brave's standard plans grant no right to store them (its FAQ points to custom plans). loomcycle does not store search results itself; whether an agent may keep what it found is the deployment's concern.
+
 ---
 
 ## Deploying self-hosted SearXNG (recipe)
