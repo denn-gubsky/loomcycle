@@ -3498,7 +3498,8 @@ components:
         margins: { type: object, additionalProperties: { type: number }, description: "node_stats mode assign: the margin (at most 1) a ranking needs per level, keyed by the level as a string; a negative margin turns a level off. Default {\"2\": 0.03}: level 1 has none." }
         quiet_periods: { type: integer, description: "node_stats mode growth: the periods counted as recent (default 6, at most 120); a node with members but none dated in them is quiet." }
         scheme: { type: string, description: "node_stats / measure: only this scheme's concepts (by name; measure unplaced: only this scheme)." }
-        measure: { type: string, enum: [count, share, shift, unplaced], description: "measure: which built-in series of the taxonomy — count, share, shift (only where vectors are kept) or unplaced (per scheme)." }
+        measure: { type: string, description: "measure: which series — a built-in one of the taxonomy (count, share, shift only where vectors are kept, or unplaced per scheme), or a measure the confirmed ontology declares, by name, readable only by members of its @acl group." }
+        explain: { type: boolean, description: "measure, a declared measure: also return the node's latest point term by term (each member's factors, value and contribution; a member's title only if the caller may read it), its issues, and how far its value moves with each factor held at 1. Needs node (and subject, for a measure taken per subject)." }
         node: { type: string, description: "measure: one node — a concept by chunk id or tag, or a document class by name. With compare, the concept and those under it." }
         from: { type: integer, format: int64, description: "measure: only periods starting at or after this instant (unix nanos); with compare, the range compared (default compare.to)." }
         to: { type: integer, format: int64, description: "measure: only periods starting before this instant (unix nanos, exclusive)." }
