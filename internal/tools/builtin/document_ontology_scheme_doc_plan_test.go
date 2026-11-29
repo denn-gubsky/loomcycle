@@ -322,6 +322,52 @@ func TestOntologyEdit_DocumentReferenceToRemoteBoundDocumentIsRefused(t *testing
 	wantCode(t, "point a scheme entry at a remote-bound document", text, isErr, schemeDocumentRemoteCode)
 }
 
+// TestOntologyRead_RemoteBoundSchemeDocumentIsOutOfForce: the reader, not only the
+// writer, refuses a peer-bound scheme document. An entry written while inert (its
+// @document not followed, so the document is not guarded), the target then bound to a
+// peer, and the entry put in force without a body write: the scheme is out of force,
+// its concepts are absent, and the read stays complete. The binding is written as
+// set_remote writes it (the root's `_remote` field); set_remote itself needs a
+// configured document source.
+func TestOntologyRead_RemoteBoundSchemeDocumentIsOutOfForce(t *testing.T) {
+	e := newSchemeDocEnv(t, "")
+	concept := e.mustDo(t, e.opCtx, `{"op":"create_chunk","scope":"tenant","document_id":"`+e.other+`","parent_id":"`+otherRoot(t, e)+
+		`","title":"Pulled","body":""}`)["id"].(string)
+	body, _ := json.Marshal("@document " + e.other + "\n")
+	entry := e.mustDo(t, e.opCtx, `{"op":"create_chunk","scope":"tenant","document_id":"`+e.ontology+`","parent_id":"`+e.section+
+		`","title":"peer-plan","body":`+string(body)+`,"status":"proposed"}`)["id"].(string)
+	e.mustDo(t, e.opCtx, fmt.Sprintf(`{"op":"update_chunk","scope":"tenant","id":"%s","revision":%d,"fields":{"_remote":{"source":"peer","ref":"/x"}}}`,
+		otherRoot(t, e), e.revision(t, otherRoot(t, e))))
+	if _, text, isErr := e.update(t, entry, map[string]any{"status": ""}); isErr {
+		t.Fatalf("putting the entry in force: %s", text)
+	}
+	read := e.tenantRead(t)
+	if s := schemeOf(read, "peer-plan"); s != nil {
+		t.Fatalf("a scheme naming a peer-bound document is in force: %+v", s.Concepts)
+	}
+	if s := outOfForceScheme(read, "peer-plan"); s == nil || !strings.Contains(strings.Join(s.Issues, "; "), "bound to a peer") {
+		t.Errorf("the scheme is not listed out of force with the reason: %+v", read.SchemesOutOfForce)
+	}
+	if read.partial || read.ContentVersion == "" {
+		t.Errorf("the read is partial (%v) or has no content version", read.partial)
+	}
+	if _, ok := planEntries(read)[concept]; ok {
+		t.Error("a concept of the peer-bound document is an entry")
+	}
+
+	// A binding that appears on a document already followed changes the cached read's
+	// key: the next read has that scheme out of force too.
+	if schemeOf(read, "file-plan") == nil {
+		t.Fatal("the file-plan scheme is not in force before its document is bound")
+	}
+	if _, text, isErr := e.update(t, e.schemeRoot, map[string]any{"fields": map[string]any{"_remote": map[string]any{"source": "peer", "ref": "/y"}}}); isErr {
+		t.Fatalf("binding the scheme document's root: %s", text)
+	}
+	if schemeOf(e.tenantRead(t), "file-plan") != nil {
+		t.Error("the cached read still has a scheme whose document became peer-bound")
+	}
+}
+
 func otherRoot(t *testing.T, e schemeDocEnv) string {
 	t.Helper()
 	return e.mustDo(t, e.opCtx, `{"op":"get_document","scope":"tenant","id":"`+e.other+`"}`)["root_chunk_id"].(string)

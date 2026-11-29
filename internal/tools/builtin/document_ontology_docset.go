@@ -294,6 +294,16 @@ func (d *Document) schemeDocProblem(ctx context.Context, key sqlmem.ScopeKey, ma
 	} else if isSubject {
 		return "names a subject document", nil
 	}
+	// A peer-bound document (set_remote) is never followed (owner ruling Q3): a pull
+	// would rewrite the scheme's concepts past every ontology check. The write-time
+	// refusal (schemeDocumentRemoteRefusal) only catches a body written in force; an
+	// entry written inert, its target then bound, then put in force by a status change
+	// alone, is caught here, where the guard set and the read both judge.
+	if source, _, err := d.readRemoteBinding(ctx, key, store.MemoryScopeTenant, id); err != nil {
+		return "", err
+	} else if source != "" {
+		return "names a document bound to a peer (set_remote " + strconv.Quote(source) + ")", nil
+	}
 	return "", nil
 }
 
