@@ -39,6 +39,7 @@ func assertSchemeDocumentConceptsAreRestored(t *testing.T, e schemeDocEnv) {
 	finance := e.addConcept(t, e.schemeRoot, "Finance", "Money matters.")
 	audit := e.addConcept(t, e.concept, "Audit trails", "Who did what.")
 	ledger := e.addConcept(t, finance, "Ledgers", "Books of account.")
+	archive := e.addConcept(t, e.schemeRoot, "Archive", "Kept for good.")
 	rel := e.release(t)
 
 	if _, text, isErr := e.update(t, e.concept, map[string]any{"title": "Regulation"}); isErr {
@@ -53,9 +54,20 @@ func assertSchemeDocumentConceptsAreRestored(t *testing.T, e schemeDocEnv) {
 	if _, r := e.do(t, e.opCtx, `{"op":"delete_chunk","scope":"tenant","id":"`+ledger+`"}`); r.IsError {
 		t.Fatalf("delete: %s", r.Text)
 	}
+	if _, r := e.do(t, e.opCtx, `{"op":"move_chunk","scope":"tenant","id":"`+archive+`","new_parent_id":"`+e.concept+`"}`); r.IsError {
+		t.Fatalf("move under a concept: %s", r.Text)
+	}
 	added := e.addConcept(t, e.schemeRoot, "Marketing", "")
 
 	plan := e.rollbackPlan(t, rel.Seq)
+	// The scheme document's root is a parent a plan can name (it stands for the
+	// scheme): moving Archive back to the top is a direct move the plan counts, not a
+	// change it cannot count.
+	for _, ch := range plan.Changes {
+		if ch.Entry.ChunkID == archive && (ch.Op != connector.OntologyPlanMove || ch.Risk != connector.OntologyRiskNone) {
+			t.Errorf("the plan's change of Archive = %s, want a move of risk none", diffJSON(ch))
+		}
+	}
 	rep, err := e.d.ApplyOntologyRollback(e.opCtx, rel.Seq, plan.Fingerprint)
 	if err != nil {
 		t.Fatalf("apply: %v (report %s)", err, diffJSON(rep))
@@ -66,6 +78,9 @@ func assertSchemeDocumentConceptsAreRestored(t *testing.T, e schemeDocEnv) {
 	}
 	if c := conceptNamed(s, "Finance"); c == nil || c.ChunkID != finance || c.EntryStatus != "" {
 		t.Errorf("Finance = %+v, want it in force again", c)
+	}
+	if c := conceptNamed(s, "Archive"); c == nil || c.Parent != "" {
+		t.Errorf("Archive = %+v, want it back at the top of the scheme", c)
 	}
 	if c := conceptNamed(s, "Audit trails"); c == nil || c.Parent != "Compliance" {
 		t.Errorf("Audit trails = %+v, want it back under Compliance", c)
