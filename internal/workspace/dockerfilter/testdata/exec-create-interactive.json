@@ -1,0 +1,23 @@
+{
+ "User": "",
+ "Privileged": false,
+ "Tty": false,
+ "AttachStdin": true,
+ "AttachStderr": true,
+ "AttachStdout": true,
+ "DetachKeys": "",
+ "Env": null,
+ "WorkingDir": "/workspace",
+ "Cmd": [
+  "/bin/sh",
+  "-c",
+  "f=/tmp/.loom-exec-$1; echo $$ > \"$f\" || exit 125; shift; exec \"$@\"",
+  "sh",
+  "78e487bd7f3a86e4edd56325",
+  "/bin/sh",
+  "-c",
+  "exec 2>&1; eval \"$1\"",
+  "sh",
+  "echo booting; httpd -f -p 127.0.0.1:8080 -h /workspace"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "User": "",
+ "Privileged": false,
+ "Tty": false,
+ "AttachStdin": false,
+ "AttachStderr": true,
+ "AttachStdout": true,
+ "DetachKeys": "",
+ "Env": null,
+ "WorkingDir": "/workspace",
+ "Cmd": [
+  "/bin/sh",
+  "-c",
+  "f=/tmp/.loom-exec-$2; echo $$ > \"$f\" || exit 125; /bin/sh -c \"$1\"; s=$?; rm -f \"$f\"; exit $s",
+  "sh",
+  "tail -n +2 /proc/net/route; tail -n +2 /proc/net/ipv6_route 2>/dev/null | grep -v ' lo$'",
+  "2c5668b562e082155358fe85"
+ ]
+}

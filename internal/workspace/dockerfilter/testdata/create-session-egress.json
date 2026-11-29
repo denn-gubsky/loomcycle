@@ -1,0 +1,130 @@
+{
+ "Hostname": "",
+ "Domainname": "",
+ "User": "{{USER}}",
+ "AttachStdin": false,
+ "AttachStdout": false,
+ "AttachStderr": false,
+ "Tty": false,
+ "OpenStdin": false,
+ "StdinOnce": false,
+ "Env": [
+  "HOME=/workspace",
+  "XDG_CACHE_HOME=/workspace/.cache",
+  "npm_config_fund=false",
+  "npm_config_update_notifier=false",
+  "TMPDIR=/tmp",
+  "LOOMCYCLE_EGRESS=http://egress/",
+  "npm_config_registry=http://egress/npm/",
+  "npm_config_audit=false",
+  "GOFLAGS=-modcacherw",
+  "npm_config_cache=/workspace/.cache/npm",
+  "GOPROXY=http://egress/goproxy/",
+  "PIP_CACHE_DIR=/workspace/.cache/pip",
+  "PIP_INDEX_URL=http://egress/pypi/simple/",
+  "PIP_TRUSTED_HOST=egress",
+  "GOSUMDB=sum.golang.org http://egress/gosum/"
+ ],
+ "Cmd": [
+  "sleep",
+  "infinity"
+ ],
+ "Image": "{{IMAGE}}",
+ "Volumes": {},
+ "WorkingDir": "/workspace",
+ "Entrypoint": null,
+ "Labels": {
+  "loomcycle.workspace": "ws1",
+  "loomcycle.workspace.worker": "{{KEY}}"
+ },
+ "HostConfig": {
+  "Binds": [
+   "{{EGRESS}}/cargo-config.toml:/.cargo/config.toml:ro",
+   "{{ROOT}}/ws1:/workspace:rw"
+  ],
+  "ContainerIDFile": "",
+  "LogConfig": {
+   "Type": "",
+   "Config": {}
+  },
+  "NetworkMode": "loomws-{{KEY}}-ws1-net",
+  "PortBindings": {},
+  "RestartPolicy": {
+   "Name": "no",
+   "MaximumRetryCount": 0
+  },
+  "AutoRemove": false,
+  "VolumeDriver": "",
+  "VolumesFrom": null,
+  "ConsoleSize": [
+   0,
+   0
+  ],
+  "CapAdd": null,
+  "CapDrop": [
+   "ALL"
+  ],
+  "CgroupnsMode": "",
+  "Dns": [
+   "127.0.0.1"
+  ],
+  "DnsOptions": [],
+  "DnsSearch": [],
+  "ExtraHosts": null,
+  "GroupAdd": null,
+  "IpcMode": "",
+  "Cgroup": "",
+  "Links": null,
+  "OomScoreAdj": 0,
+  "PidMode": "",
+  "Privileged": false,
+  "PublishAllPorts": false,
+  "ReadonlyRootfs": true,
+  "SecurityOpt": [
+   "no-new-privileges"
+  ],
+  "Tmpfs": {
+   "/tmp": "rw,size=16m,mode=1777,nosuid,nodev,exec"
+  },
+  "UTSMode": "",
+  "UsernsMode": "",
+  "ShmSize": 0,
+  "Runtime": "{{RUNTIME}}",
+  "Isolation": "",
+  "CpuShares": 0,
+  "Memory": 268435456,
+  "NanoCpus": 2000000000,
+  "CgroupParent": "",
+  "BlkioWeight": 0,
+  "BlkioWeightDevice": [],
+  "BlkioDeviceReadBps": [],
+  "BlkioDeviceWriteBps": [],
+  "BlkioDeviceReadIOps": [],
+  "BlkioDeviceWriteIOps": [],
+  "CpuPeriod": 0,
+  "CpuQuota": 0,
+  "CpuRealtimePeriod": 0,
+  "CpuRealtimeRuntime": 0,
+  "CpusetCpus": "",
+  "CpusetMems": "",
+  "Devices": [],
+  "DeviceCgroupRules": null,
+  "DeviceRequests": null,
+  "MemoryReservation": 0,
+  "MemorySwap": 268435456,
+  "MemorySwappiness": -1,
+  "OomKillDisable": false,
+  "PidsLimit": 128,
+  "Ulimits": null,
+  "CpuCount": 0,
+  "CpuPercent": 0,
+  "IOMaximumIOps": 0,
+  "IOMaximumBandwidth": 0,
+  "MaskedPaths": null,
+  "ReadonlyPaths": null,
+  "Init": true
+ },
+ "NetworkingConfig": {
+  "EndpointsConfig": {}
+ }
+}
