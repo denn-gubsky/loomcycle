@@ -65,6 +65,14 @@ func TestContainer_EveryCLICallPinsTheAPIVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Kill only once the started client has logged its call: killed
+	// sooner, it would end before it wrote its line.
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(strings.Join(calls(), "\n"), "|exec -i"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the started program's call never ran: %q", calls())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err := p.Kill(); err != nil {
 		t.Fatal(err)
 	}
