@@ -64,6 +64,15 @@ type Results struct {
 	// UnresponsiveEngines names them.
 	Partial             bool
 	UnresponsiveEngines []string
+	// Usage is what the provider says the call cost, when it says (Exa
+	// costDollars.total, Tavily usage.credits); nil otherwise.
+	Usage *Usage
+}
+
+// Usage is a provider's own report of what one call cost.
+type Usage struct {
+	CostDollars *float64 // Exa
+	Credits     *float64 // Tavily
 }
 
 // Provider is one search backend (brave/serper/exa/tavily/searxng). Mirrors the
@@ -158,6 +167,8 @@ func parseTime(s string) *time.Time {
 		"2006-01-02 15:04:05.999999999-07:00",
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02",
+		time.RFC1123Z, // Tavily news: "Mon, 25 Nov 2026 14:20:00 +0000"
+		time.RFC1123,  // and "Mon, 25 Nov 2026 14:20:00 GMT"
 	} {
 		if t, err := time.Parse(layout, s); err == nil {
 			t = t.UTC()
@@ -165,6 +176,60 @@ func parseTime(s string) *time.Time {
 		}
 	}
 	return nil
+}
+
+// ageUnits are the units of a relative age ("3 hours ago"). Month and year are
+// the calendar-agnostic 30 and 365 days: an age that coarse is an estimate on
+// the provider's side too.
+var ageUnits = map[string]time.Duration{
+	"second": time.Second, "sec": time.Second,
+	"minute": time.Minute, "min": time.Minute,
+	"hour": time.Hour, "hr": time.Hour,
+	"day": 24 * time.Hour, "week": 7 * 24 * time.Hour,
+	"month": 30 * 24 * time.Hour, "year": 365 * 24 * time.Hour,
+}
+
+// parseAge reads a date a provider gives as display text: a relative age
+// ("2 hours ago", "an hour ago", "yesterday"), a Google-style date
+// ("Nov 28, 2026", "28 Nov 2026"), or any form parseTime takes. Relative ages
+// resolve against now. nil when it is none of those.
+func parseAge(s string, now time.Time) *time.Time {
+	s = strings.TrimSpace(s)
+	if t := parseTime(s); t != nil {
+		return t
+	}
+	for _, layout := range []string{"Jan 2, 2006", "2 Jan 2006", "January 2, 2006", "2 January 2006"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return &t
+		}
+	}
+	l := strings.ToLower(s)
+	if l == "yesterday" {
+		t := now.Add(-24 * time.Hour).UTC()
+		return &t
+	}
+	f := strings.Fields(l)
+	if len(f) != 3 || f[2] != "ago" {
+		return nil
+	}
+	n := 0
+	switch f[0] {
+	case "a", "an":
+		n = 1
+	default:
+		for _, c := range f[0] {
+			if c < '0' || c > '9' || n > 100000 {
+				return nil
+			}
+			n = n*10 + int(c-'0')
+		}
+	}
+	unit, ok := ageUnits[strings.TrimSuffix(f[1], "s")]
+	if !ok || n == 0 {
+		return nil
+	}
+	t := now.Add(-time.Duration(n) * unit).UTC()
+	return &t
 }
 
 // hostOf is the lower-cased host of a result URL, "" when it does not parse.
