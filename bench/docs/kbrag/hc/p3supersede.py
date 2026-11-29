@@ -1,0 +1,77 @@
+"""Set aside the rows of every P3 question not finished on one release (PREREG-HC Amendment 3).
+
+    python3 -I bench/docs/kbrag/hc/p3supersede.py --out <work>/p3 --set cqa --reps 1            # dry run
+    python3 -I bench/docs/kbrag/hc/p3supersede.py --out <work>/p3 --set cqa --reps 1 --apply
+
+Run it with no harness running, after the server moved to a new release and before the next
+launch. A question is finished when every arm of hcconfig.P3_ARMS holds an ok row for each of
+its reps 0..reps-1 and all those rows ran on one release (p3analyze.release_of). Every row of
+an unfinished question, failed attempts included, moves from runs/<arm>.jsonl to
+runs/superseded/<arm>.jsonl, so the next launch runs the whole question again on one release
+and check 9 can hold. Rows are copied to the superseded file before the arm file is rewritten.
+"""
+import argparse, os, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.dirname(HERE))
+import hcconfig, p3analyze  # noqa: E402
+import common  # noqa: E402
+
+
+def unfinished(rows, versions, reps):
+    """rows: {arm: [row, ...]} -> the sorted qids that are not finished on one release."""
+    qids = {r["qid"] for rs in rows.values() for r in rs}
+    out = []
+    for q in sorted(qids):
+        rels, done = set(), True
+        for a in hcconfig.P3_ARMS:
+            last = common.latest(r for r in rows.get(a, []) if r["qid"] == q)
+            for rep in range(reps):
+                r = last.get((q, rep))
+                if not r or r["status"] != "ok":
+                    done = False
+                else:
+                    rels.add(p3analyze.release_of(r, versions))
+        if not done or len(rels) != 1 or None in rels:
+            out.append(q)
+    return out
+
+
+def supersede(d, reps, apply):
+    rows = {a: common.read_jsonl(os.path.join(d, a + ".jsonl")) for a in hcconfig.P3_ARMS}
+    versions = common.read_jsonl(os.path.join(d, "versions.jsonl"))
+    drop = set(unfinished(rows, versions, reps))
+    moved = {a: [r for r in rs if r["qid"] in drop] for a, rs in rows.items()}
+    if apply:
+        os.makedirs(os.path.join(d, "superseded"), exist_ok=True)
+        for a, rs in rows.items():
+            if not moved[a]:
+                continue
+            for r in moved[a]:
+                common.append_jsonl(os.path.join(d, "superseded", a + ".jsonl"), r)
+            path = os.path.join(d, a + ".jsonl")
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8"):
+                pass
+            for r in rs:
+                if r["qid"] not in drop:
+                    common.append_jsonl(tmp, r)
+            os.replace(tmp, path)
+    return sorted(drop), {a: len(m) for a, m in moved.items()}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--set", required=True, choices=hcconfig.SETS)
+    ap.add_argument("--reps", type=int, required=True)
+    ap.add_argument("--apply", action="store_true")
+    a = ap.parse_args()
+    drop, n = supersede(os.path.join(a.out, a.set, "runs"), a.reps, a.apply)
+    print("%s %d question(s) unfinished: %s" % ("moved" if a.apply else "would move", len(drop), drop[:20]))
+    print("rows per arm:", n)
+
+
+if __name__ == "__main__":
+    main()

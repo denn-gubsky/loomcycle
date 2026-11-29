@@ -445,6 +445,7 @@ class Runner:
         self.state_fn = state_fn        # () -> (digest, [problems])
         self.split_map = split_map      # qid -> "dev" | "test" (ConditionalQA only)
         self.digest = None
+        self.release = None             # "version@commit" read at the launch's start, on every row
         self.rows = {a: common.read_jsonl(self.path(a)) for a in hcconfig.ARMS + hcconfig.P3_ARMS}
         self.lock = threading.RLock()
         self.inflight = {}
@@ -521,7 +522,7 @@ class Runner:
         q = self.data.qs[qid]
         usage = Usage()
         row = {"arm": arm, "set": self.data.name, "split": self.split, "qid": qid, "rep": rep, "attempt": attempt,
-               "state": self.digest, "status": "ok", "error": None, "ts": iso()}
+               "state": self.digest, "release": self.release, "status": "ok", "error": None, "ts": iso()}
         t0 = time.time()
         try:
             ARM_FN[arm](self.lc, self.data, arm, q, rep, attempt, usage, row,
@@ -577,6 +578,7 @@ class Runner:
                     self.log("%s %d/%d runs; study increase $%.4f" % (iso(), n["n"], len(jobs), self.spend.increase()))
                     self.ledger_guard(started)
                     self.check_state()
+                    self.check_release()
 
         try:
             common.run_jobs(jobs, job, self.workers)
@@ -594,7 +596,27 @@ class Runner:
             v = self.lc.version()
         except Exception as e:
             v = {"error": str(e)[:200]}
+        if when == "start" and v.get("version"):
+            self.release = release_key(v)
         common.append_jsonl(os.path.join(self.dir, "versions.jsonl"), dict(v, when=when, ts=iso()))
+
+    def check_release(self):
+        """Stop when the server now reports another release than at the launch's start (PREREG-HC
+        Amendment 3: every row carries the release it ran on). An unreadable version proves
+        nothing; the next check reads it again."""
+        if not self.release:
+            return
+        try:
+            v = self.lc.version()
+        except Exception:
+            return
+        if v.get("version") and release_key(v) != self.release:
+            self.event("release_changed", was=self.release, now=release_key(v))
+            raise Stop("RELEASE CHANGED: %s -> %s" % (self.release, release_key(v)), 4)
+
+
+def release_key(v):
+    return "%s@%s" % (v.get("version"), v.get("commit"))
 
 
 def plan(qids, reps, spread=None, spread_reps=hcconfig.SPREAD_REPS):

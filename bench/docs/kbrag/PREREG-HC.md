@@ -541,3 +541,35 @@ Two development questions (dev-0, dev-1) × six arms ran on 2026-11-29: 12 of 12
 route `answer`, `FIRST: found`, reranked. SECTIONS was 5, or 10 / 20 for the K arms.
 `p3-expand` read 15–17 chunks against `p3-base`'s 5. `p3-mq3`'s tree held
 `kbhc/rewrite-p3` on Haiku. Each row cost $0.0002–0.0005.
+
+## Amendment 3 — 2026-11-29 (RFC HC P3: one release per question; written mid-run, before any P3 analysis)
+
+The ConditionalQA runs of Amendment 2 were paused on 2026-11-29 at 1,447 ok rows of 4,800, all
+on 1.174.0 (commit d2a40693b), so the owner could move the dev server to 1.175.0. No P3 row had
+been scored, condensed or analysed. The owner chose to go on under 1.175.0 rather than start
+again, and judged that the release leaves the knowledge-base path alone. The diff agrees: no
+change to search, the reranker, the Anthropic driver or code-js. Document gains declared
+measures and a scheme-document ACL rule. The arm copies are tenant defs and do not move.
+
+### The change
+
+- **Check 9 is per question.** It passes when every scored question ran all six arms on one
+  release (version and commit). Rows may span releases. The paired difference is taken inside
+  a question, so a release-wide shift common to all arms cancels. Each option's ConditionalQA
+  difference is also reported per release, descriptively. The test still pools the questions.
+- **Each row records its release.** `hcarms.py` writes `release` on every row, read at the
+  launch's start. It reads the version again every 20 runs and stops (`RELEASE CHANGED`) if the
+  server moved. A row written before the field existed takes the release the server reported
+  at the start of the launch that wrote it (`versions.jsonl`). All three earlier launches
+  started on 1.174.0@d2a40693b.
+- **Unfinished questions run again whole.** Before the first launch on the new release,
+  `p3supersede.py --apply` moves every row of a question that is not finished on one release
+  (some arm lacks an ok row) to `runs/superseded/<arm>.jsonl`. The next launch then runs the
+  whole question on the new release. The dry run on 2026-11-29 found 2 such questions
+  (train-1127, train-448). Superseded rows are kept, never scored.
+- The p7 guard has not started. All of it runs on one release.
+
+Nothing else in Amendment 2 changes: arms, copies, tests, the guard, the budget and the other
+checks stand. Tests: `tests/test_hc_p3.py` `TestRelease` (stamping, the stop, a split question
+failing check 9 and blocking adoption, two releases passing when each question is on one, the
+launch-window fallback) and `TestSupersede`.
