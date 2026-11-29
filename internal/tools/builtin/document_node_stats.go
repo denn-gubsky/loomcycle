@@ -577,6 +577,9 @@ type NodeStatsReport struct {
 	Removed  int      `json:"removed"`
 	// Series is the series stage's part (RFC GM 6A, document_measure.go).
 	Series *SeriesReport `json:"series,omitempty"`
+	// Declared is the declared measures' part (RFC GM P8.2,
+	// document_measure_declared.go); absent when the ontology declares none.
+	Declared *DeclaredMeasuresReport `json:"declared,omitempty"`
 	// Definitions is the definitions stage's part (compute, where the vector stage
 	// runs and a concept is in force: document_node_definitions.go).
 	Definitions *NodeDefinitionsReport `json:"definitions,omitempty"`
@@ -773,6 +776,11 @@ func (d *Document) NodeStatsPass(ctx context.Context, key sqlmem.ScopeKey, tenan
 	}
 	series, points := sp.seriesDiff(storedPoints)
 	ans.Series = &series
+	// The declared measures (RFC GM P8.2, document_measure_declared.go): their reads,
+	// and with compute their own write, run while no other transaction is open.
+	if ans.Declared, err = d.declaredMeasures(ctx, key, read, scheme, compute, time.Now().UnixNano()); err != nil {
+		return ans, err
+	}
 	// The definitions stage (RFC GM P3.3, document_node_definitions.go): only where
 	// the vector stage runs, after every read above and before any other write.
 	if compute && p.model != "" {
