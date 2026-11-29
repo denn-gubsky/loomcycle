@@ -301,7 +301,7 @@ func (d *Document) structuralPlanGate(ctx context.Context, key sqlmem.ScopeKey, 
 // in-force entries of top's subtree (see structuralPlanGate).
 func structuralChanges(before, after OntologyRead, rows planRows, ov *ontologyOverlay, top string) []connector.OntologyChange {
 	was, now := planEntries(before), planEntries(after)
-	moved := planRows{parent: make(map[string]string, len(rows.parent))}
+	moved := planRows{parent: make(map[string]string, len(rows.parent)), roots: rows.roots}
 	for id, p := range rows.parent {
 		moved.parent[id] = p
 	}
@@ -375,13 +375,19 @@ func registryKeyOf(fields json.RawMessage) string {
 
 // readerParent is the chunk the reader takes as the parent of an entry placed under id:
 // id itself when it is an in-force entry, a section header or the root, else the
-// nearest such ancestor. Bounded by the rows read, so a malformed tree ends.
+// nearest such ancestor. A grafted scheme document's root counts as such a chunk: it
+// stands for its scheme, and the plan reads it so (rows.roots). Going on to the scheme
+// entry above it would name a parent in the main document, a move across documents
+// that the plan refuses. Bounded by the rows read, so a malformed tree ends.
 func readerParent(read OntologyRead, rows planRows, entries map[string]planEntry, id string) string {
 	sections := map[string]bool{read.RootChunkID: true}
 	for _, s := range read.SectionChunks {
 		sections[s] = true
 	}
 	for i, at := 0, id; at != "" && i <= len(rows.parent); i++ {
+		if _, root := rows.roots[at]; root {
+			return at
+		}
 		if _, ok := entries[at]; ok || sections[at] {
 			return at
 		}
