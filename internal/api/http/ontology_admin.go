@@ -182,6 +182,13 @@ type ontologyResponse struct {
 	// ChangeAccepted says what accepting a change or retire proposal applied to the
 	// entry it names (RFC GQ P4.2); set only on that accept.
 	ChangeAccepted *builtin.ChangeAcceptReport `json:"change_accepted,omitempty"`
+
+	// Signals (RFC GQ P6.8) is Document op=ontology_signals for the tenant, with the
+	// names only user and agent scopes use counted rather than named
+	// (ontology_signals_view.go). On GET only, and absent when the op refuses the
+	// caller (a member): it reads every scope of the tenant, too much for every write's
+	// answer.
+	Signals *ontologySignalsView `json:"signals,omitempty"`
 }
 
 // ontologyTenant is the tenant every ontology route reads and writes: an admin's
@@ -217,6 +224,7 @@ func (s *Server) handleOntology(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
 		return
 	}
+	resp.Signals = s.ontologySignals(r.Context(), tenant, resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
