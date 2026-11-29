@@ -52,6 +52,11 @@ type OntologyScheme struct {
 	// Locked: the scheme's header carries @locked (RFC FO 3.1a). It locks the scheme
 	// entry; each concept carries its own.
 	Locked bool `json:"locked,omitempty"`
+	// Document is the id of the scheme document holding this scheme's concepts (RFC
+	// GM P1.5, RFC FO 3.4a): a recorded document id, never a Path. "" when the
+	// concepts are inline under the entry. Whether the id names a document the
+	// reference may follow is the runtime's to judge (ontologyDocSet).
+	Document string `json:"document,omitempty"`
 }
 
 // OntologyConcept is one concept of a scheme.
@@ -122,7 +127,7 @@ const (
 )
 
 // ParseSchemeBody reads a scheme entry's body: @ordered, @render, the header (@domain,
-// @projects, @origin, @source, @version, @period) and its prose.
+// @projects, @origin, @source, @version, @period), @document and its prose.
 //
 // Whether a @projects class exists is not known here — the classes are another
 // section — so CheckSchemeReferences reports that once the whole document is read.
@@ -165,6 +170,10 @@ func ParseSchemeBody(name, body string) OntologyScheme {
 				s.Issues = append(s.Issues, "@period "+strconv.Quote(d.Value)+" is not a period (want "+
 					SchemePeriodDay+", "+SchemePeriodWeek+" or "+SchemePeriodMonth+"); the default, month, applies")
 			}
+		case "document":
+			if v, ok := schemeDocumentRef(&s.Issues, strings.TrimSpace(d.Value)); ok {
+				s.Document = singleValue(&s.Issues, d, s.Document, v)
+			}
 		case "section":
 		case LockedDirective:
 			s.Locked = lockedFlag(d, &s.Issues) || s.Locked
@@ -182,6 +191,29 @@ func ParseSchemeBody(name, body string) OntologyScheme {
 		}
 	}
 	return s
+}
+
+// schemeDocumentRefMax bounds a @document value: a document id is 32 hex characters,
+// and anything far longer is not one.
+const schemeDocumentRefMax = 128
+
+// schemeDocumentRef checks a @document value's shape. A Path is refused rather than
+// resolved: a name can be moved onto another document, and the reference must keep
+// naming the one the operator chose (RFC FO 3.4a condition 2). A refused value is
+// reported and not followed.
+func schemeDocumentRef(issues *[]string, v string) (string, bool) {
+	switch {
+	case v == "":
+		*issues = append(*issues, "@document needs a value; ignored")
+		return "", false
+	case strings.HasPrefix(v, "/"):
+		*issues = append(*issues, "@document "+strconv.Quote(v)+": a Path is not accepted; give the document id")
+		return "", false
+	case len(v) > schemeDocumentRefMax || strings.ContainsAny(v, " \t\r\n/"):
+		*issues = append(*issues, "@document "+strconv.Quote(v)+" is not a document id; ignored")
+		return "", false
+	}
+	return v, true
 }
 
 // singleValue is a one-valued directive's value after d: v, unless v is empty (reported,

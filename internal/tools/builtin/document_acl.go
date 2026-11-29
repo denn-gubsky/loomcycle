@@ -221,6 +221,9 @@ type docACL struct {
 	// on; one that asks about most of the scope keeps the single listing.
 	indexed bool
 	byDoc   map[string][]string // indexed mode: document id → names (nil = none), as asked
+	// ontDocs is the tenant ontology's documents, read once per set the first time a
+	// name is asked for in the tenant scope (nil = not read yet).
+	ontDocs *ontologyDocs
 }
 
 // newDocACL returns the caller's set for this scope, or nil when there is none.
@@ -309,8 +312,19 @@ func (a *docACL) primeNames(ctx context.Context, docIDs []string) error {
 	return nil
 }
 
-// namesOf returns the Path-tree names of a document in this scope.
+// namesOf returns the Path-tree names of a document in this scope. A scheme document
+// the tenant ontology references answers with the ontology's names (RFC GM P1.5, owner
+// ruling Q1): it holds the ontology's concepts, so a reader the ontology is hidden from
+// must not reach them through the scheme document's own name, and a rule on that name
+// does not decide it.
 func (a *docACL) namesOf(ctx context.Context, docID string) ([]string, error) {
+	docs, err := a.ontologyDocs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if docs.isScheme(docID) {
+		docID = docs.main
+	}
 	if a.indexed {
 		if err := a.primeNames(ctx, []string{docID}); err != nil {
 			return nil, err
@@ -325,6 +339,24 @@ func (a *docACL) namesOf(ctx context.Context, docID string) ([]string, error) {
 		a.paths = paths
 	}
 	return a.paths[docID], nil
+}
+
+// ontologyDocs is the tenant ontology's documents for this set's scope, read once. It
+// FAILS CLOSED: a set that cannot be read is an error, never "no scheme documents",
+// which would read a scheme document under its own names. Outside the tenant scope,
+// and for a set with no Document tool behind it, it is empty.
+func (a *docACL) ontologyDocs(ctx context.Context) (ontologyDocs, error) {
+	if a.key.Scope != "tenant" || a.d == nil {
+		return ontologyDocs{}, nil
+	}
+	if a.ontDocs == nil {
+		docs, err := a.d.ontologyDocSet(ctx, a.key)
+		if err != nil {
+			return ontologyDocs{}, fmt.Errorf("which documents are the tenant ontology's: %w", err)
+		}
+		a.ontDocs = &docs
+	}
+	return *a.ontDocs, nil
 }
 
 // namesOfDocuments maps each of the given documents to its Path-tree names

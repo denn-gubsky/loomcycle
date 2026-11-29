@@ -89,6 +89,7 @@ var knownDirectives = map[string]bool{
 	"retention": true, "acl": true, "render": true,
 	// scheme header and concept focus (RFC GM); "domain" and "version" are listed above
 	"projects": true, "origin": true, "source": true, "focus": true, "period": true,
+	"document": true,
 	// instances
 	"a": true, "nesting": true,
 	// any entry of the four sections (RFC FO 3.1a)

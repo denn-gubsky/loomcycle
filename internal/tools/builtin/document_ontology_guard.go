@@ -67,14 +67,15 @@ func (d *Document) guardOntologyWrite(ctx context.Context, key sqlmem.ScopeKey, 
 		return nil // a read, or an op that cannot reach a document's content
 	}
 	// By the RECORDED id (document_ontology_identity.go), whatever the document is named
-	// now. FAILS CLOSED for these write ops: not knowing which document is the ontology
-	// must not read as "this is not it".
-	docID, err := d.resolveOntologyID(ctx, key)
+	// now, plus every scheme document an in-force scheme entry references (RFC GM P1.5:
+	// the same guard, RFC FO 3.4a condition 1). FAILS CLOSED for these write ops: not
+	// knowing which documents are the ontology's must not read as "this is not one".
+	docs, err := d.ontologyDocSet(ctx, key)
 	if err != nil {
-		return refusal(errFrom("could not determine which document is the tenant ontology, so this "+
+		return refusal(errFrom("could not determine which documents are the tenant ontology's, so this "+
 			"write is refused: "+err.Error(), err))
 	}
-	if docID == "" {
+	if docs.main == "" {
 		return nil // no ontology document in this tenant — nothing to protect
 	}
 	// Which documents does this call touch? EVERY field a guarded handler addresses a
@@ -82,13 +83,13 @@ func (d *Document) guardOntologyWrite(ctx context.Context, key sqlmem.ScopeKey, 
 	// on all of them: picking one (document_id, else id) let a call carry an unrelated
 	// document_id while its handler acted on the ontology chunk named by id.
 	own, related := d.guardTargets(ctx, key, op, in)
-	hit := false
+	docID := "" // the ontology document the call reaches: its own target first
 	for _, t := range append(own, related...) {
-		if t == docID {
-			hit = true
+		if docID == "" && docs.has(t) {
+			docID = t
 		}
 	}
-	if !hit {
+	if docID == "" {
 		// Disagreeing addresses outside the ontology are the handlers' business: the
 		// consolidator names its home document beside a natural key that fact homing or
 		// a subject merge has moved, and upsert_chunk follows the key.
@@ -113,7 +114,7 @@ func (d *Document) guardOntologyWrite(ctx context.Context, key sqlmem.ScopeKey, 
 		// itself still a proposal stays allowed.
 		self := ""
 		if op == "upsert_chunk" {
-			existing, status, err := d.ontologyChunkByNaturalKey(ctx, key, docID, in.NaturalKey)
+			existing, status, err := d.ontologyChunkByNaturalKey(ctx, key, docs.ids(), in.NaturalKey)
 			if err != nil {
 				return refusal(errFrom("could not check the natural key against the ontology, so this "+
 					"write is refused: "+err.Error(), err))
@@ -146,20 +147,26 @@ func (d *Document) guardOntologyWrite(ctx context.Context, key sqlmem.ScopeKey, 
 		}
 		return r
 	}
-	return refusal(errPermission("an agent may not modify the ontology document — it may only add a "+
+	what := "the ontology document"
+	if docs.isScheme(docID) {
+		what = "the ontology document or a scheme document it references"
+	}
+	return refusal(errPermission("an agent may not modify "+what+" — it may only add a "+
 		"proposal (op=propose_entity). Resolving one, editing a live entity, importing "+
 		"over the document, re-homing it, or removing anything is the operator's decision.", ""))
 }
 
-// ontologyChunkByNaturalKey returns the chunk of the ontology document holding key,
-// and its status; "" when no ontology chunk holds it.
-func (d *Document) ontologyChunkByNaturalKey(ctx context.Context, key sqlmem.ScopeKey, ontologyID, naturalKey string) (id, status string, err error) {
+// ontologyChunkByNaturalKey returns the chunk of the ontology's documents (ontologyIDs:
+// the main document and its scheme documents) holding key, and its status; "" when no
+// ontology chunk holds it.
+func (d *Document) ontologyChunkByNaturalKey(ctx context.Context, key sqlmem.ScopeKey, ontologyIDs []string, naturalKey string) (id, status string, err error) {
 	nk := strings.TrimSpace(naturalKey)
-	if nk == "" {
+	if nk == "" || len(ontologyIDs) == 0 {
 		return "", "", nil
 	}
+	ph, args := inPlaceholders(ontologyIDs)
 	res, err := d.query(ctx, key, `SELECT c.id, coalesce(c.status, '') FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id
-		  WHERE m.natural_key = ? AND c.document_id = ? LIMIT 1`, nk, ontologyID)
+		  WHERE m.natural_key = ? AND c.document_id IN (`+ph+`) LIMIT 1`, append([]any{nk}, args...)...)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) < 2 {
 		return "", "", err
 	}

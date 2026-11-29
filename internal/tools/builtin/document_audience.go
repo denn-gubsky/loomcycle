@@ -99,7 +99,22 @@ func (d *Document) unrestrictedDocList(ctx context.Context, key sqlmem.ScopeKey)
 		}
 	}
 	list := &docReadList{unnamedReadable: unnamed, differs: map[string]bool{}}
+	// A scheme document is judged under the ontology's names (namesOf), so one filed
+	// nowhere can still differ from the bare scope's verdict: ask it too.
+	docs, err := a.ontologyDocs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	asked := make([]string, 0, len(a.paths)+len(docs.schemes))
 	for id := range a.paths {
+		asked = append(asked, id)
+	}
+	for id := range docs.schemes {
+		if _, named := a.paths[id]; !named {
+			asked = append(asked, id)
+		}
+	}
+	for _, id := range asked {
 		ok, err := a.everyName(ctx, id, allows)
 		if err != nil {
 			return nil, err

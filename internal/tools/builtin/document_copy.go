@@ -62,6 +62,9 @@ const (
 	copyPathCollision = "path_collision"
 	copyKeyCollision  = "key_collision"
 	copyWriteFailed   = "write_failed"
+	// A scheme document the ontology references (RFC GM P1.5) is part of the
+	// ontology, and is copied or moved no more than it is.
+	copyIsSchemeDocument = "is_scheme_document"
 	// move_documents only.
 	moveIDCollision = "id_collision"
 )
@@ -268,13 +271,12 @@ func (d *Document) planCopy(ctx context.Context, p *copyPlan, op string, ids []s
 	if err != nil {
 		return fmt.Errorf("names: %w", err)
 	}
-	ontology := ""
-	if p.src.Scope == "tenant" {
-		// FAILS CLOSED: a plan that cannot tell which document is the ontology must
-		// not proceed as if none were, or it would copy or move the ontology away.
-		if ontology, err = d.resolveOntologyID(ctx, p.src); err != nil {
-			return fmt.Errorf("could not determine which document is the tenant ontology: %w", err)
-		}
+	// FAILS CLOSED: a plan that cannot tell which documents are the ontology's must
+	// not proceed as if none were, or it would copy or move the ontology away. Outside
+	// the tenant scope the set is empty.
+	ontology, err := d.ontologyDocSet(ctx, p.src)
+	if err != nil {
+		return fmt.Errorf("could not determine which documents are the tenant ontology's: %w", err)
 	}
 	claimed := map[string]string{} // target name → the member taking it
 	for _, id := range ids {
@@ -292,8 +294,13 @@ func (d *Document) planCopy(ctx context.Context, p *copyPlan, op string, ids []s
 			continue
 		}
 		doc := &copyDoc{id: id, title: asStr(res.Rows[0][0]), names: names[id]}
-		if id == ontology {
+		if id == ontology.main {
 			p.refuse(id, copyIsOntology, "the tenant ontology is edited in place, never copied or moved")
+			continue
+		}
+		if ontology.isScheme(id) {
+			p.refuse(id, copyIsSchemeDocument, "a scheme document the tenant ontology references is part of it, "+
+				"and is edited in place, never copied or moved")
 			continue
 		}
 		// A move removes the source's names, so moving the document at a reserved
