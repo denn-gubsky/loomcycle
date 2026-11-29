@@ -17,8 +17,9 @@ package builtin
 //   - none     — nothing stored rests on what the change touches, or the edit changes
 //     only the meaning (D2: such edits stay direct).
 //
-// The fingerprint is sha256 of ontologyFingerprint, taken BEFORE the read: an edit that
-// lands between the two makes the plan's fingerprint stale, never the reverse.
+// The fingerprint covers every document of the ontology (ontologyPlanFingerprint), taken
+// BEFORE the read: an edit that lands between the two makes the plan's fingerprint
+// stale, never the reverse.
 
 import (
 	"context"
@@ -104,10 +105,24 @@ type plannedChange struct {
 	release int64
 }
 
-// planRows is the ontology document's chunk tree, every status included.
+// planRows is the ontology's chunk tree, every status included: the main document's
+// chunks and, grafted under each in-force scheme entry that names one with @document,
+// its scheme document's (RFC GM P1.5). The scheme document's root is a child of the
+// entry, so a subtree, a delete's set and the reader's parent of an entry run across
+// documents as the read does.
 type planRows struct {
 	kids   map[string][]string
 	parent map[string]string
+	status map[string]string
+	// doc is each chunk's document; roots maps a grafted scheme document's root chunk
+	// to the scheme entry it is grafted under.
+	doc   map[string]string
+	roots map[string]string
+}
+
+func (r *planRows) add(id, parent, status, doc string) {
+	r.parent[id], r.status[id], r.doc[id] = parent, status, doc
+	r.kids[parent] = append(r.kids[parent], id)
 }
 
 // PlanOntology answers what changes would do to the tenant ontology's dependents. It
@@ -170,7 +185,7 @@ func (d *Document) planChangesAt(ctx context.Context, key sqlmem.ScopeKey, mscop
 		return out, connector.WithMessage(connector.ErrOntologyPlanNotFound, "this tenant has no ontology document")
 	}
 	out.ContentVersion = before.ContentVersion
-	rows, err := d.planChunkRows(ctx, key, before.DocumentID)
+	rows, err := d.planChunkRows(ctx, key, before)
 	if err != nil {
 		return out, planReadErr(err)
 	}
@@ -296,13 +311,23 @@ func (d *Document) planChangesAt(ctx context.Context, key sqlmem.ScopeKey, mscop
 	return out, nil
 }
 
-// ontologyPlanFingerprint is the fingerprint a plan reports: sha256 of
-// ontologyFingerprint, in hex. A destructive change compares a caller's against it
-// (document_ontology_fingerprint.go).
+// ontologyPlanFingerprint is the fingerprint a plan reports: sha256, in hex, of the
+// fingerprint of every document of the ontology (ontologyReadFingerprint: the main
+// document's, and each scheme document's its @document references name, RFC GM P1.5),
+// so an edit inside a scheme document makes a plan stale as an edit of the main one
+// does. With no @document reference it is sha256 of ontologyFingerprint, as before. A
+// destructive change compares a caller's against it (document_ontology_fingerprint.go).
+//
+// Fails closed: where the read's cache key would go past the cache (part of it could
+// not be read), a plan's fingerprint is an error, never one that leaves a scheme
+// document out.
 func (d *Document) ontologyPlanFingerprint(ctx context.Context, key sqlmem.ScopeKey, docID string) (string, error) {
-	raw, err := d.ontologyFingerprint(ctx, key, docID)
+	raw, complete, err := d.ontologyReadFingerprint(ctx, key, docID)
 	if err != nil {
 		return "", err
+	}
+	if !complete {
+		return "", errors.New("the fingerprint of a scheme document the ontology references could not be read")
 	}
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:]), nil
@@ -374,11 +399,30 @@ func validatePlanChanges(changes []connector.OntologyChange) error {
 	return nil
 }
 
-// planChunkRows reads the ontology document's chunk tree, every status included: a
-// delete takes proposals under an entry with it.
-func (d *Document) planChunkRows(ctx context.Context, key sqlmem.ScopeKey, docID string) (planRows, error) {
-	out := planRows{kids: map[string][]string{}, parent: map[string]string{}}
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, '') FROM chunks WHERE document_id = ? ORDER BY position`, docID)
+// ontologyReadDocs is the documents a read of the ontology took its entries from: the
+// main document, then each scheme document it followed (RFC GM P1.5), each once.
+func ontologyReadDocs(read OntologyRead) []string {
+	out := []string{read.DocumentID}
+	seen := map[string]bool{read.DocumentID: true}
+	for _, s := range read.Schemes {
+		if s.Document != "" && !seen[s.Document] {
+			seen[s.Document] = true
+			out = append(out, s.Document)
+		}
+	}
+	return out
+}
+
+// planChunkRows reads the chunk tree of the ontology read describes, every status
+// included (a delete takes proposals under an entry with it): the main document, and
+// each scheme document the read followed, grafted under its scheme entry. A scheme
+// document is read in pages, as the reader reads it; one the read did not follow (out
+// of force) is not grafted, since none of its chunks is an entry.
+func (d *Document) planChunkRows(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead) (planRows, error) {
+	out := planRows{kids: map[string][]string{}, parent: map[string]string{}, status: map[string]string{},
+		doc: map[string]string{}, roots: map[string]string{}}
+	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(status, '') FROM chunks WHERE document_id = ? ORDER BY position`,
+		read.DocumentID)
 	if err != nil {
 		return out, err
 	}
@@ -386,11 +430,53 @@ func (d *Document) planChunkRows(ctx context.Context, key sqlmem.ScopeKey, docID
 		return out, fmt.Errorf("the ontology document has more chunks than one read returns")
 	}
 	for _, r := range res.Rows {
-		id, parent := asStr(r[0]), asStr(r[1])
-		out.parent[id] = parent
-		out.kids[parent] = append(out.kids[parent], id)
+		if len(r) >= 3 {
+			out.add(asStr(r[0]), asStr(r[1]), asStr(r[2]), read.DocumentID)
+		}
+	}
+	grafted := map[string]bool{}
+	for _, s := range read.Schemes {
+		if s.Document == "" || grafted[s.Document] {
+			continue
+		}
+		grafted[s.Document] = true
+		if err := d.graftPlanRows(ctx, key, &out, s.ChunkID, s.Document); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
+}
+
+// graftPlanRows adds scheme document docID's chunks to rows, its root under entry. A
+// document that went, or grew past the ceiling, since the read is an error: the rows
+// would not be the tree the read's entries came from.
+func (d *Document) graftPlanRows(ctx context.Context, key sqlmem.ScopeKey, rows *planRows, entry, docID string) error {
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	if err != nil {
+		return err
+	}
+	if len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
+		return fmt.Errorf("scheme document %s went while the ontology was read", docID)
+	}
+	root := asStr(res.Rows[0][0])
+	chunks, over, err := d.pagedChunkRows(ctx, key, docID, schemeDocPageRows, schemeDocMaxConcepts+1)
+	if err != nil {
+		return err
+	}
+	if over {
+		return fmt.Errorf("scheme document %s grew past %d concepts while the ontology was read", docID, schemeDocMaxConcepts)
+	}
+	// Paged in id order: put siblings back in document order, as the main read has them.
+	sort.SliceStable(chunks, func(i, j int) bool { return chunks[i].position < chunks[j].position })
+	rows.roots[root] = entry
+	for _, c := range chunks {
+		parent := c.parentID
+		if c.id == root {
+			parent = entry
+		}
+		rows.add(c.id, parent, c.status, docID)
+	}
+	return nil
 }
 
 // subtree is id and every chunk under it, breadth first. Bounded by the rows read, so
@@ -511,7 +597,18 @@ func (d *Document) resolvePlanChange(ctx context.Context, key sqlmem.ScopeKey, m
 		}
 	case connector.OntologyPlanMove:
 		parent := strings.TrimSpace(ch.Parent)
-		if err := planMoveParent(at, e, parent, before, entries, inSubtree); err != nil {
+		// A chunk moves within its own document (move_chunk refuses any other parent).
+		// A scheme document's root stands for its scheme: a move there takes a concept
+		// to the top of the scheme (RFC GM P1.5).
+		if pd, ok := rows.doc[parent]; ok && pd != rows.doc[e.ChunkID] {
+			return nil, connector.WithMessage(connector.ErrOntologyPlanInvalid,
+				at+": parent "+strconv.Quote(parent)+" is in another document than the entry; a chunk moves only within its own document")
+		}
+		as := parent
+		if entry, ok := rows.roots[parent]; ok {
+			as = entry
+		}
+		if err := planMoveParent(at, e, as, before, entries, inSubtree); err != nil {
 			return nil, err
 		}
 		if rows.parent[e.ChunkID] == parent {

@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -43,6 +44,11 @@ import (
 // schemeDocumentReferencedCode is the refusal code of an op refused on a referenced
 // scheme document for every caller (delete_document, set_remote, sync).
 const schemeDocumentReferencedCode = "scheme_document_referenced"
+
+// schemeDocumentRemoteCode refuses a @document reference to a document bound to a
+// peer (set_remote): a pull would rewrite the scheme's concepts past every ontology
+// check (RFC GM P1.5, owner ruling Q3).
+const schemeDocumentRemoteCode = "scheme_document_remote"
 
 // ontologyDocs is the tenant ontology's documents: the main document and each valid
 // scheme document. The zero value is a tenant with no ontology.
@@ -102,6 +108,29 @@ func (d *Document) ontologyDocSet(ctx context.Context, key sqlmem.ScopeKey) (ont
 		return ontologyDocs{}, err
 	}
 	return d.validSchemeDocs(ctx, key, main, cands)
+}
+
+// inOntologyDocs reports whether docID is one of the tenant ontology's documents: the
+// main one, or a scheme document a scheme entry references (RFC GM P1.5). The main
+// document is answered without reading the set. A gate asks this, not "is it the
+// main document", so a concept kept in a scheme document meets the gates an inline
+// one does. Outside the tenant scope it is false; a failed lookup is an error.
+func (d *Document) inOntologyDocs(ctx context.Context, key sqlmem.ScopeKey, docID string) (bool, error) {
+	if key.Scope != "tenant" || docID == "" {
+		return false, nil
+	}
+	main, err := d.resolveOntologyID(ctx, key)
+	if err != nil || main == "" {
+		return false, err
+	}
+	if main == docID {
+		return true, nil
+	}
+	docs, err := d.ontologyDocSet(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	return docs.isScheme(docID), nil
 }
 
 // memoSchemeDocCandidates is schemeDocCandidates memoized on the main document's
@@ -276,22 +305,71 @@ func schemeDocumentReferencedRefusal(op, docID, verb string) tools.Result {
 		"Remove @document from the scheme's entry in the ontology first, or edit the scheme document in place.")
 }
 
-// schemeDeleteTakesASubtree reports whether deleting chunkID of scheme document docID
-// takes more than one leaf: chunkID is the document's root, or has a child. Raw reads,
-// so a missing table or a failed read is an error, never "a leaf".
-func (d *Document) schemeDeleteTakesASubtree(ctx context.Context, key sqlmem.ScopeKey, docID, chunkID string) (bool, error) {
+// isDocumentRoot reports whether chunkID is the root chunk of document docID. A raw
+// read, so a missing table or a failed read is an error, never "not the root".
+func (d *Document) isDocumentRoot(ctx context.Context, key sqlmem.ScopeKey, docID, chunkID string) (bool, error) {
+	if chunkID == "" {
+		return false, nil
+	}
 	res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE id = ? AND root_chunk_id = ? LIMIT 1`, []any{docID, chunkID})
 	if err != nil {
 		return false, err
 	}
-	if len(res.Rows) > 0 {
-		return true, nil
-	}
-	res, err = d.sqlRead(ctx, key, `SELECT 1 FROM chunks WHERE parent_id = ? LIMIT 1`, []any{chunkID})
-	if err != nil {
-		return false, err
-	}
 	return len(res.Rows) > 0, nil
+}
+
+// schemeDocumentRemoteRefusal refuses writing, into the tenant ontology's main
+// document docID, a body whose @document names a document bound to a peer
+// (set_remote), for every caller (RFC GM P1.5, owner ruling Q3): a pull would rewrite
+// the scheme's concepts past every ontology check, and set_remote is refused on a
+// referenced scheme document only once the reference stands. Asked by create_chunk,
+// update_chunk and import_md, the operator's ways to write an in-force entry. A
+// document that does not exist is not bound (the read puts the scheme out of force).
+// Fails closed.
+func (d *Document) schemeDocumentRemoteRefusal(ctx context.Context, key sqlmem.ScopeKey, op, docID string, bodies ...string) *tools.Result {
+	if key.Scope != "tenant" || docID == "" {
+		return nil
+	}
+	var refs []string
+	for _, b := range bodies {
+		if ref := schemeDocumentOf(b); ref != "" {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	fail := func(err error) *tools.Result {
+		r := errFrom(op+": could not tell whether the document @document names is bound to a peer, so nothing was written: "+err.Error(), err)
+		return &r
+	}
+	main, err := d.resolveOntologyID(ctx, key)
+	if err != nil {
+		return fail(err)
+	}
+	if main == "" || main != docID {
+		return nil
+	}
+	for _, ref := range refs {
+		res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE id = ? LIMIT 1`, []any{ref})
+		if err != nil {
+			return fail(err)
+		}
+		if len(res.Rows) == 0 {
+			continue
+		}
+		source, _, err := d.readRemoteBinding(ctx, key, store.MemoryScopeTenant, ref)
+		if err != nil {
+			return fail(err)
+		}
+		if source != "" {
+			r := errBusiness(op+": "+schemeDocumentRemoteCode+": @document "+ref+" names a document bound to a peer "+
+				"(set_remote "+strconv.Quote(source)+"); a pull would rewrite the scheme's concepts past every ontology check. Nothing was written.",
+				"Name a document that is not bound to a peer: import the scheme's concepts into a new tenant document and reference that.")
+			return &r
+		}
+	}
+	return nil
 }
 
 // schemeDocumentPeerRefusal refuses set_remote and sync on a referenced scheme

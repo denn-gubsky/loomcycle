@@ -20,9 +20,10 @@ package builtin
 //	carrying the new tag keeps one;
 //	classification_tags: a root's fields.classification.proposed_tags, likewise.
 //
-// NOT THE ONTOLOGY'S OWN TAGS. The ontology document's concept chunks carry their mirror
-// tags too; MirrorSchemeTags (run at confirm) owns those and rewrites them from the
-// concepts themselves, so the job leaves the ontology document alone.
+// NOT THE ONTOLOGY'S OWN TAGS. The ontology's concept chunks carry their mirror tags too,
+// in the main document and in each scheme document it references; MirrorSchemeTags (run
+// at confirm) owns those and rewrites them from the concepts themselves, so the job
+// leaves the ontology's documents alone (retagSkipDocs).
 //
 // WHEN. An update_chunk or move_chunk of a chunk of the tenant ontology that changes any
 // concept's or scheme's tag (conceptRetagGate, before the write; finishConceptRetag,
@@ -137,24 +138,35 @@ func retagged(tag, from, to string) (string, bool) {
 	return "", false
 }
 
-// retagSkipDoc is the document whose tags the job leaves alone in a scope: the tenant
-// ontology, in the tenant scope; "" (no document) elsewhere.
-func (d *Document) retagSkipDoc(ctx context.Context, sc renameScope) (string, error) {
+// retagSkipDocs are the documents whose tags the job leaves alone in a scope: the
+// tenant ontology's, in the tenant scope — the main document and each scheme document
+// it references (RFC GM P1.5), whose concept chunks carry their own mirror tags for
+// confirm to rewrite; [""] (no document) elsewhere. Fails closed: a set that cannot be
+// read stops the step rather than rewrite a scheme document's own tags.
+func (d *Document) retagSkipDocs(ctx context.Context, sc renameScope) ([]string, error) {
 	if !sc.tenant {
-		return "", nil
+		return []string{""}, nil
 	}
-	return d.resolveOntologyID(ctx, sc.key)
+	docs, err := d.ontologyDocSet(ctx, sc.key)
+	if err != nil {
+		return nil, err
+	}
+	if ids := docs.ids(); len(ids) > 0 {
+		return ids, nil
+	}
+	return []string{""}, nil
 }
 
 // retagMatch is the condition matching table's rows tagged from or under it, on
 // documents other than skip. table and idCol are literals of retagSteps.
-func retagMatch(table, idCol, from, skip string) (string, []any) {
+func retagMatch(table, idCol, from string, skip []string) (string, []any) {
 	cond := `(tag = ? OR substr(tag, 1, ?) = ?)`
 	args := []any{from, runeLen(from + "/"), from + "/"}
+	ph, sargs := inPlaceholders(skip)
 	if table == "chunk_tags" {
-		return cond + ` AND ` + idCol + ` NOT IN (SELECT id FROM chunks WHERE document_id = ?)`, append(args, skip)
+		return cond + ` AND ` + idCol + ` NOT IN (SELECT id FROM chunks WHERE document_id IN (` + ph + `))`, append(args, sargs...)
 	}
-	return cond + ` AND ` + idCol + ` <> ?`, append(args, skip)
+	return cond + ` AND ` + idCol + ` NOT IN (` + ph + `)`, append(args, sargs...)
 }
 
 // retagTagRows moves table's tags, one row at a time: the new row is inserted when the
@@ -163,7 +175,7 @@ func retagMatch(table, idCol, from, skip string) (string, []any) {
 // statements leaves both rows, and the re-run deletes the old one.
 func retagTagRows(table, idCol string) renameRunFn {
 	return func(d *Document, ctx context.Context, sc renameScope, j *ontologyJob, deadline time.Time) (int, bool, error) {
-		skip, err := d.retagSkipDoc(ctx, sc)
+		skip, err := d.retagSkipDocs(ctx, sc)
 		if err != nil {
 			return 0, false, err
 		}
@@ -209,7 +221,7 @@ func retagTagRows(table, idCol string) renameRunFn {
 // leftRetagRows counts table's rows still tagged an old tag or under it.
 func leftRetagRows(table, idCol string) renameLeftFn {
 	return func(d *Document, ctx context.Context, sc renameScope, from []string, _ string) (int, error) {
-		skip, err := d.retagSkipDoc(ctx, sc)
+		skip, err := d.retagSkipDocs(ctx, sc)
 		if err != nil {
 			return 0, err
 		}
@@ -318,11 +330,11 @@ func (d *Document) conceptRetagGate(ctx context.Context, key sqlmem.ScopeKey, ms
 		return nil, &r
 	}
 	rctx := noWrites(ctx)
-	ontID, err := d.resolveOntologyID(rctx, key)
+	inOnt, err := d.inOntologyDocs(rctx, key, row.DocumentID)
 	if err != nil {
 		return fail(err)
 	}
-	if ontID == "" || ontID != row.DocumentID {
+	if !inOnt {
 		return nil, nil
 	}
 	tagsAt := func(ov *ontologyOverlay) (map[string]string, *tools.Result) {

@@ -66,7 +66,7 @@ func (d *Document) countPlanDependents(ctx context.Context, key sqlmem.ScopeKey,
 		if err := d.countPlanTenant(ctx, key, before, after, members, p); err != nil {
 			return 0, 0, false, err
 		}
-		if err := d.countPlanNames(ctx, key, before.DocumentID, true, p); err != nil {
+		if err := d.countPlanNames(ctx, key, ontologyReadDocs(before), true, p); err != nil {
 			return 0, 0, false, err
 		}
 	}
@@ -110,7 +110,7 @@ func (d *Document) countPlanDependents(ctx context.Context, key sqlmem.ScopeKey,
 			q := &plannedChange{entry: p.entry, classes: p.classes, kinds: p.kinds, tags: p.tags,
 				newlyFunctional: p.newlyFunctional, newlyAsymmetric: p.newlyAsymmetric,
 				counts: map[string]*connector.OntologyPlanCount{}}
-			if serr = d.countPlanNames(sctx, at, "", false, q); serr != nil {
+			if serr = d.countPlanNames(sctx, at, nil, false, q); serr != nil {
 				break
 			}
 			scratch[i] = q.counts
@@ -313,10 +313,10 @@ func (d *Document) planClassMatch(ctx context.Context, key sqlmem.ScopeKey, tabl
 }
 
 // countPlanNames counts the name-keyed dependents of one change in one scope. Samples
-// are taken only when tenant is set; excludeDoc (the ontology document, in the tenant
-// scope) is left out of the concept-tag count, since its concept chunks carry their
-// own mirror tags.
-func (d *Document) countPlanNames(ctx context.Context, key sqlmem.ScopeKey, excludeDoc string, tenant bool, p *plannedChange) error {
+// are taken only when tenant is set; excludeDocs (the ontology's documents, in the
+// tenant scope: the main one and each scheme document it follows) are left out of the
+// concept-tag count, since their concept chunks carry their own mirror tags.
+func (d *Document) countPlanNames(ctx context.Context, key sqlmem.ScopeKey, excludeDocs []string, tenant bool, p *plannedChange) error {
 	type count struct {
 		name, stmt, sample string
 		args               []any
@@ -363,14 +363,18 @@ func (d *Document) countPlanNames(ctx context.Context, key sqlmem.ScopeKey, excl
 			}
 		}
 	}
+	if len(excludeDocs) == 0 {
+		excludeDocs = []string{""} // no document has the empty id: the query keeps its shape
+	}
+	xph, xargs := inPlaceholders(excludeDocs)
 	for _, tag := range p.tags {
 		cond := `(t.tag = ? OR substr(t.tag, 1, ?) = ?)`
 		ta := []any{tag, utf8.RuneCountInString(tag + "/"), tag + "/"}
 		inner := `SELECT c.document_id AS doc FROM chunk_tags t JOIN chunks c ON c.id = t.chunk_id WHERE ` + cond +
 			` UNION SELECT t.document_id AS doc FROM document_tags t WHERE ` + cond
-		args := append(append(append([]any{}, ta...), ta...), excludeDoc)
-		counts = append(counts, count{"concept_tags", `SELECT count(*) FROM (` + inner + `) x WHERE x.doc <> ?`,
-			`SELECT x.doc FROM (` + inner + `) x WHERE x.doc <> ? ORDER BY x.doc`, args})
+		args := append(append(append([]any{}, ta...), ta...), xargs...)
+		counts = append(counts, count{"concept_tags", `SELECT count(*) FROM (` + inner + `) x WHERE x.doc NOT IN (` + xph + `)`,
+			`SELECT x.doc FROM (` + inner + `) x WHERE x.doc NOT IN (` + xph + `) ORDER BY x.doc`, args})
 	}
 	for _, c := range counts {
 		n, err := d.planCount(ctx, key, c.stmt, c.args...)
@@ -456,7 +460,7 @@ func (d *Document) planStatusCounts(ctx context.Context, key sqlmem.ScopeKey, wh
 // by a chunk id of the subtree, and what the ontology itself says about the entry.
 func (d *Document) countPlanTenant(ctx context.Context, key sqlmem.ScopeKey, before, after OntologyRead,
 	members conceptMembership, p *plannedChange) error {
-	if err := d.countSubtreeStatements(ctx, key, before.DocumentID, p); err != nil {
+	if err := d.countSubtreeStatements(ctx, key, ontologyReadDocs(before), p); err != nil {
 		return fmt.Errorf("statements: %w", err)
 	}
 	if err := d.countSubtreeRows(ctx, key, p); err != nil {
@@ -553,8 +557,11 @@ func (p *plannedChange) countPolicyChanges(before, after OntologyRead) {
 
 // countSubtreeStatements counts the statements touching any chunk of the subtree, each
 // once — what a delete removes with it. An edge between two chunks of the subtree, or
-// from one ontology chunk to another, is counted by its from-end only.
-func (d *Document) countSubtreeStatements(ctx context.Context, key sqlmem.ScopeKey, ontologyDoc string, p *plannedChange) error {
+// from one ontology chunk to another, is counted by its from-end only. ontologyDocs are
+// the ontology's documents (ontologyReadDocs): a statement from a concept of a scheme
+// document is from the ontology, not from outside it.
+func (d *Document) countSubtreeStatements(ctx context.Context, key sqlmem.ScopeKey, ontologyDocs []string, p *plannedChange) error {
+	oph, oargs := inPlaceholders(ontologyDocs)
 	inSubtree := map[string]bool{}
 	for _, id := range p.subtree {
 		inSubtree[id] = true
@@ -576,8 +583,8 @@ func (d *Document) countSubtreeStatements(ctx context.Context, key sqlmem.ScopeK
 		}
 		fold(n, b)
 		// Into the subtree from outside the ontology document.
-		n, b, err = d.planStatusCounts(ctx, key, `e.to_id IN (`+ph+`) AND e.from_id NOT IN (SELECT id FROM chunks WHERE document_id = ?)`,
-			append(append([]any{}, ids...), ontologyDoc))
+		n, b, err = d.planStatusCounts(ctx, key, `e.to_id IN (`+ph+`) AND e.from_id NOT IN (SELECT id FROM chunks WHERE document_id IN (`+oph+`))`,
+			append(append([]any{}, ids...), oargs...))
 		if err != nil {
 			return err
 		}
@@ -585,8 +592,8 @@ func (d *Document) countSubtreeStatements(ctx context.Context, key sqlmem.ScopeK
 		// Into the subtree from another ontology chunk outside it (a focus statement):
 		// few, so read as rows and checked against the whole subtree.
 		res, err := d.planQuery(ctx, key, `SELECT e.from_id, e.status, CASE WHEN e.expired_at IS NULL THEN 0 ELSE 1 END
-			   FROM chunk_edges e WHERE e.to_id IN (`+ph+`) AND e.from_id IN (SELECT id FROM chunks WHERE document_id = ?)`,
-			append(append([]any{}, ids...), ontologyDoc)...)
+			   FROM chunk_edges e WHERE e.to_id IN (`+ph+`) AND e.from_id IN (SELECT id FROM chunks WHERE document_id IN (`+oph+`))`,
+			append(append([]any{}, ids...), oargs...)...)
 		if err != nil {
 			return err
 		}

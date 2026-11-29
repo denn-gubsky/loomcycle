@@ -168,8 +168,9 @@ func (d *Document) ontologyLockedUpdateRefusal(ctx context.Context, key sqlmem.S
 	rctx := noWrites(ctx)
 	if sameName {
 		// The title holds the name unchanged: only a body edit of a document's
-		// top-level chunk can still matter. One cheap read keeps a plain body edit
-		// anywhere else free of the ontology lookups.
+		// top-level chunk, or one that changes a @document reference, can still
+		// matter. Cheap reads keep a plain body edit anywhere else free of the
+		// ontology lookups.
 		if !hasBody {
 			return nil
 		}
@@ -178,14 +179,20 @@ func (d *Document) ontologyLockedUpdateRefusal(ctx context.Context, key sqlmem.S
 			return fail(err)
 		}
 		if !top {
-			return nil
+			stored, err := d.readBody(rctx, mscope, key, row.ID)
+			if err != nil {
+				return fail(err)
+			}
+			if schemeDocumentOf(stored.Body) == schemeDocumentOf(in.Body) {
+				return nil
+			}
 		}
 	}
-	ontID, err := d.resolveOntologyID(rctx, key)
+	inOnt, err := d.inOntologyDocs(rctx, key, row.DocumentID)
 	if err != nil {
 		return fail(err)
 	}
-	if ontID == "" || ontID != row.DocumentID {
+	if !inOnt {
 		return nil
 	}
 	read, err := d.ontologyForKey(rctx, key, mscope, memrank.OntologyPath, nil)
@@ -204,6 +211,11 @@ func (d *Document) ontologyLockedUpdateRefusal(ctx context.Context, key sqlmem.S
 	if hasBody && row.ParentID != "" && row.ParentID == read.RootChunkID && sectionReading(cur.Body) != sectionReading(in.Body) {
 		verb = "changed: the new body changes how the section reader reads this chunk"
 	}
+	if e, ok := entries[row.ID]; ok && verb == "" && hasBody && e.Kind == planKindScheme && schemeDocumentOf(cur.Body) != schemeDocumentOf(in.Body) {
+		// Adding, dropping or switching @document takes the concepts read from the old
+		// place out of the ontology (RFC GM P1.5): a locked one among them is retired.
+		verb = "changed: the new body changes which document the scheme's concepts are read from (@document)"
+	}
 	if e, ok := entries[row.ID]; ok && verb == "" && !sameName {
 		if name == "" {
 			body := cur.Body
@@ -219,7 +231,7 @@ func (d *Document) ontologyLockedUpdateRefusal(ctx context.Context, key sqlmem.S
 	if verb == "" {
 		return nil
 	}
-	rows, err := d.planChunkRows(rctx, key, ontID)
+	rows, err := d.planChunkRows(rctx, key, read)
 	if err != nil {
 		return fail(err)
 	}
@@ -228,6 +240,12 @@ func (d *Document) ontologyLockedUpdateRefusal(ctx context.Context, key sqlmem.S
 		return &r
 	}
 	return nil
+}
+
+// schemeDocumentOf is the scheme document a scheme entry's body names with @document,
+// "" for none.
+func schemeDocumentOf(body string) string {
+	return memrank.ParseSchemeBody("", body).Document
 }
 
 // sectionReading is how the section pre-pass reads a root child's body: the kind it

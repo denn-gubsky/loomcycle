@@ -219,7 +219,7 @@ func (d *Document) entryProposalPlan(ctx context.Context, key sqlmem.ScopeKey, r
 	} else {
 		p.kinds = []string{name}
 	}
-	if err := d.countPlanNames(rctx, key, read.DocumentID, true, p); err != nil {
+	if err := d.countPlanNames(rctx, key, ontologyReadDocs(read), true, p); err != nil {
 		return nil, err
 	}
 	would := make(map[string]int, len(p.counts))

@@ -260,7 +260,7 @@ func (d *Document) resolveChangeTarget(ctx context.Context, key sqlmem.ScopeKey,
 		r := errBusiness("propose_entity: this tenant has no ontology document yet", "")
 		return tg, &r, nil
 	}
-	if tg.rows, err = d.planChunkRows(ctx, key, read.DocumentID); err != nil {
+	if tg.rows, err = d.planChunkRows(ctx, key, read); err != nil {
 		return tg, nil, err
 	}
 	tg.read, tg.entries, tg.retired = read, planEntries(read), retiredEntryChunks(read)
