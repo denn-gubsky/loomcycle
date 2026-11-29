@@ -197,7 +197,9 @@ func (s *WebSearch) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		if err != nil {
 			// Defaults and call were each validated; a merge that fails is a
 			// bug, so search with the call's own options rather than fail.
-			slog.WarnContext(ctx, "websearch: provider defaults not applied", "provider", id, "err", err)
+			// The error is not logged: it quotes operator config values, and
+			// the config struct also carries the providers' API keys.
+			slog.WarnContext(ctx, "websearch: provider defaults not applied", "provider", id)
 			pq = q
 			pq.ProviderOptions = req.providerOptions[id]
 		}
