@@ -51,9 +51,28 @@ var shadowReadFns = map[string]bool{
 	"cursor_to_xml": true, "cursor_to_xmlschema": true, "ts_stat": true, "ts_rewrite": true,
 }
 
-// shadowStatsRe matches the engines' column statistics, which hold sample values of
-// the tables' columns (postgres pg_stats most_common_vals; sqlite_stat4 samples).
-var shadowStatsRe = regexp.MustCompile(`^(?:pg_stats(?:_ext(?:_exprs)?)?|pg_statistic(?:_ext(?:_data)?)?|sqlite_stat[0-9])$`)
+// shadowStatsRe matches postgres's column statistics, which hold sample values of the
+// tables' columns (pg_stats most_common_vals). sqlite's are engine tables.
+var shadowStatsRe = regexp.MustCompile(`^(?:pg_stats(?:_ext(?:_exprs)?)?|pg_statistic(?:_ext(?:_data)?)?)$`)
+
+// sqliteEngineTables reach a scope's file beneath its tables, where no table name
+// appears: sqlite_dbpage reads (and, without defensive mode, writes) raw pages, every
+// table's text included; dbstat reports every table's pages; the schema catalogs hold
+// every table's definition (and, during a shadowed read, the views' withheld ids).
+var sqliteEngineTables = map[string]bool{
+	"sqlite_dbpage": true, "sqlite_dbstat": true, "dbstat": true,
+	"sqlite_schema": true, "sqlite_master": true, "sqlite_temp_schema": true, "sqlite_temp_master": true,
+}
+
+// IsEngineTable reports a sqlite engine table or table-valued function, by its
+// lower-cased name: sqliteEngineTables, the statistics tables (sqlite_stat*, sample
+// values of indexed columns) and the pragma_* functions (engine state and every
+// table's shape). The one list: the Memory tool's SQL guard and the Document plane's
+// shadowed raw reads both refuse these. On postgres no such table exists, so refusing
+// the names there costs nothing.
+func IsEngineTable(name string) bool {
+	return sqliteEngineTables[name] || strings.HasPrefix(name, "sqlite_stat") || strings.HasPrefix(name, "pragma_")
+}
 
 // shadowBypass refuses what would read past the shadow views. It reads the statement
 // as tokens — the dialect's own tokenizer, so every quoting form ("x", [x], `x`, and on
@@ -106,6 +125,11 @@ func shadowBypass(statement string, views []ShadowView, d dialect, schemas []str
 			n := norm(t)
 			if shadowStatsRe.MatchString(n) {
 				return nil, refuse("the engine's column statistics are not readable in this read")
+			}
+			// Names read case-folded even when quoted: sqlite's names are not
+			// case-sensitive, and a quoted postgres name of this spelling names nothing.
+			if IsEngineTable(strings.ToLower(t.text)) {
+				return nil, refuse("%s reads the database file beneath its tables (pages, statistics, the schema catalog); it is not readable in this read", strings.ToLower(t.text))
 			}
 			if d == dialectPostgres && shadowReadFns[n] {
 				return nil, refuse("%s runs SQL given as text, or dumps a table by name; it is not allowed in this read", n)

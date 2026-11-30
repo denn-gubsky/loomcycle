@@ -429,6 +429,70 @@ func TestWithheldQuestions_RawSQLUnreviewedTableIsEmpty(t *testing.T) {
 	})
 }
 
+// TestWithheldQuestions_RawSQLCannotReadTheFileBeneathItsTables: the engine tables
+// that read the scope's file beneath its tables — raw pages (sqlite_dbpage, whose
+// bytes hold a question's title), page stats (dbstat), statistics, the schema catalogs
+// (which during a shadowed read hold the views' withheld ids) and the pragma functions
+// — are refused off the operator plane while questions are withheld; on postgres the
+// file-reading functions are refused by the statement floor.
+func TestWithheldQuestions_RawSQLCannotReadTheFileBeneathItsTables(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		refused := []string{"SELECT pg_read_binary_file('PG_VERSION')"}
+		if f.d.docSQL().Tier() != "postgres" {
+			refused = []string{
+				"SELECT data FROM sqlite_dbpage",
+				`SELECT data FROM "SQLITE_DBPAGE"('main')`,
+				"SELECT name, pageno, payload FROM dbstat",
+				"SELECT name FROM sqlite_dbstat",
+				"SELECT sql FROM sqlite_master",
+				"SELECT sql FROM sqlite_schema",
+				"SELECT sql FROM sqlite_temp_master",
+				"SELECT * FROM pragma_table_info('chunks')",
+			}
+		}
+		for _, sql := range refused {
+			if _, r := f.exec(f.reader, map[string]any{"op": "query_chunks", "sql": sql}); !r.IsError {
+				t.Errorf("%s: a reader's answer = %s, want a refusal", sql, r.Text)
+			}
+		}
+	})
+}
+
+// TestWithheldQuestions_RawSQLFTSTablesAreListedAndEmpty: an FTS5 table's own name and
+// its shadow tables (_content, _data, ...) are ordinary tables in the catalog, so they
+// are listed and, unreviewed, read empty off the operator plane — or, for a shadow
+// table, whose name sqlite reserves against the view, refused; the operator reads the
+// text.
+func TestWithheldQuestions_RawSQLFTSTablesAreListedAndEmpty(t *testing.T) {
+	d, base, _ := documentFixture(t)
+	f := newWithholdFixture(t, d, base)
+	key, _, _ := d.resolveScope(f.operator, "tenant")
+	if _, err := d.docSQL().Exec(f.operator, key, `CREATE VIRTUAL TABLE zz_fts USING fts5(body)`, nil, 0); err != nil {
+		t.Skipf("fts5 is not available here: %v", err)
+	}
+	if err := d.exec(f.operator, key, `INSERT INTO zz_fts (body) VALUES (?)`, "What is the risk note policy?"); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := d.planeColumns(f.operator, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"zz_fts", "zz_fts_content", "zz_fts_data"} {
+		if cols[table] == nil {
+			t.Errorf("the catalog does not list %s", table)
+		}
+		// A shadow table's name is reserved, so sqlite refuses a view of that name: a
+		// read naming one fails before it runs. Either way nothing of it is read.
+		v := map[string]any{"op": "query_chunks", "sql": "SELECT * FROM " + table}
+		if _, r := f.exec(f.reader, copyMap(v)); f.mentions(r.Text) || !r.IsError && strings.Contains(r.Text, `"rows":[[`) {
+			t.Errorf("%s: a reader's answer = %s, want no rows or a refusal", table, r.Text)
+		}
+	}
+	if _, o := f.exec(f.operator, map[string]any{"op": "query_chunks", "sql": "SELECT body FROM zz_fts"}); o.IsError || !strings.Contains(o.Text, "risk note policy") {
+		t.Errorf("the operator's answer = %s", o.Text)
+	}
+}
+
 // TestWithheldQuestions_GetEdgeOfTheirStatementIsNotFound: a statement with a question
 // at either end answers as a statement that does not exist; the operator reads it.
 func TestWithheldQuestions_GetEdgeOfTheirStatementIsNotFound(t *testing.T) {
