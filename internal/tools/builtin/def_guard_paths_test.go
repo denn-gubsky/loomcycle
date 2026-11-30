@@ -21,6 +21,8 @@ type guardPathFamily struct {
 	// other is a different body: a create of the active content is answered
 	// as a no-op (deduplicated) by some families and moves nothing.
 	other string
+	// versions counts the stored versions of name, in every tenant.
+	versions func(name string) int
 	// extra are the family's other ops that free a held name (a delete, or a
 	// retire of the active version): input built from the colleague's def id.
 	extra []func(colleagueDefID, name string) string
@@ -56,17 +58,39 @@ func guardPathFamilies(t *testing.T) []guardPathFamily {
 	mcp, _, mcpDone := mcpServerDefFixture(t)
 	t.Cleanup(mcpDone)
 	team, _ := localTeamFixture(t)
+	count := func(n int, err error) int {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	return []guardPathFamily{
-		{name: "agent", base: localAuthorCtx("acme", []string{"any"}, []string{"*"}), exec: run(agent),
+		{name: "agent", versions: func(n string) int {
+			r, err := agent.Store.AgentDefListByName(context.Background(), n)
+			return count(len(r), err)
+		}, base: localAuthorCtx("acme", []string{"any"}, []string{"*"}), exec: run(agent),
 			overlay: `{"system_prompt":"p","tools":["Read"]}`, other: `{"system_prompt":"q","tools":["Read"]}`,
 			extra: []func(string, string) string{func(id, _ string) string { return `{"op":"retire","def_id":"` + id + `","retired":true}` }}},
-		{name: "skill", base: skillCtx, exec: run(skill), overlay: `{"body":"b"}`, other: `{"body":"c"}`},
-		{name: "hook", base: hookTenantCtx("acme"), exec: run(hook), overlay: httpHookOverlay,
+		{name: "skill", versions: func(n string) int {
+			r, err := skill.Store.SkillDefListByName(context.Background(), n)
+			return count(len(r), err)
+		}, base: skillCtx, exec: run(skill), overlay: `{"body":"b"}`, other: `{"body":"c"}`},
+		{name: "hook", versions: func(n string) int {
+			r, err := hook.Store.HookDefListByName(context.Background(), n)
+			return count(len(r), err)
+		}, base: hookTenantCtx("acme"), exec: run(hook), overlay: httpHookOverlay,
 			other: strings.Replace(httpHookOverlay, "hooks.example/gate", "hooks.example/other", 1),
 			extra: []func(string, string) string{func(_, name string) string { return `{"op":"delete","name":"` + name + `"}` }}},
-		{name: "mcp_server", base: tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http"}), exec: run(mcp),
+		{name: "mcp_server", versions: func(n string) int {
+			r, err := mcp.Store.MCPServerDefListByName(context.Background(), n)
+			return count(len(r), err)
+		}, base: tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http"}), exec: run(mcp),
 			overlay: `{"transport":"http","url":"https://n8n.example.com/mcp"}`, other: `{"transport":"http","url":"https://internal.example/mcp"}`},
-		{name: "team", base: localAuthorCtx("acme", []string{"any"}, []string{"*"}), exec: run(team),
+		{name: "team", versions: func(n string) int {
+			r, err := team.Store.TeamDefListByName(context.Background(), n)
+			return count(len(r), err)
+		}, base: localAuthorCtx("acme", []string{"any"}, []string{"*"}), exec: run(team),
 			overlay: localTeam(`{"system_prompt":"review","tools":["Read"]}`),
 			other:   localTeam(`{"system_prompt":"review again","tools":["Read"]}`),
 			extra:   []func(string, string) string{func(_, name string) string { return `{"op":"delete","name":"` + name + `"}` }}},
@@ -114,8 +138,14 @@ func TestMemberPromoteGuard_EveryPromotePathOfEveryFamilyAsksIt(t *testing.T) {
 				"create with promote": create(name, true, f.other),
 				"fork with promote":   fork(name, true),
 			} {
+				before := f.versions(name)
 				if _, text, refused := f.exec(dev, input); !refused || !strings.Contains(text, "held by another member") {
 					t.Errorf("%s over a colleague's name: refused=%v %s", what, refused, text)
+				}
+				// Refused before anything is written: no version a refused
+				// promote leaves behind (nor, for an MCP server, a dial).
+				if after := f.versions(name); after != before {
+					t.Errorf("%s over a colleague's name was refused but wrote a version (%d → %d)", what, before, after)
 				}
 			}
 			proposal, text, refused := f.exec(dev, fork(name, false))
