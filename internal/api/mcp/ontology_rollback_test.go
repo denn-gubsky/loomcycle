@@ -111,3 +111,27 @@ func TestOntologyTool_RollbackMatchesTheConnector(t *testing.T) {
 		t.Errorf("an internal failure = %v, want ontology_write_failed without its text", b)
 	}
 }
+
+// ontology op=rollback hands run_questions to the connector and returns the
+// comparison as the connector answered it (RFC GQ P7.4b).
+func TestOntologyTool_RollbackRunQuestionsMatchesTheConnector(t *testing.T) {
+	before := connector.OntologyQuestionsRun{Ran: 1, Pass: 1, Complete: true, TopDocuments: 10, Backend: "in_process", Issues: []string{},
+		Questions: []connector.OntologyQuestionResult{{ChunkID: "q1", Question: "Who approves leave?", Result: "pass",
+			Sources: []connector.OntologyQuestionSource{{Form: "path", Value: "/kb/leave", DocumentID: "d1", Rank: 2}}}}}
+	res := connector.ApplyOntologyRollbackResult{Tenant: "acme", Rollback: connector.OntologyRollbackReport{Release: 2, Risk: "none",
+		Applied: []connector.OntologyRollbackStep{}}, QuestionsRun: &connector.OntologyQuestionsCompare{Before: before,
+		StoppedPassing: []connector.OntologyQuestionChange{}, Unavailable: "the run after failed"}}
+	mc := &mockConnector{rollbackRes: res}
+	out, err := handleOntology(context.Background(), &handlerEnv{connector: mc},
+		json.RawMessage(`{"op":"rollback","seq":2,"plan_fingerprint":"fp","run_questions":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got connector.ApplyOntologyRollbackResult
+	if out.IsError || json.Unmarshal([]byte(out.Content[0].Text), &got) != nil || !reflect.DeepEqual(got, res) {
+		t.Errorf("rollback = %s, want the connector's", out.Content[0].Text)
+	}
+	if !mc.rollbackReq.RunQuestions {
+		t.Errorf("run_questions did not reach the connector: %+v", mc.rollbackReq)
+	}
+}

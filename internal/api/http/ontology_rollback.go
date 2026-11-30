@@ -26,20 +26,22 @@ import (
 )
 
 // handleOntologyRollback serves POST /v1/_ontology/rollback. The body is {seq,
-// plan_fingerprint}; an admin may focus another tenant with ?tenant=.
+// plan_fingerprint, run_questions?}; an admin may focus another tenant with ?tenant=.
 func (s *Server) handleOntologyRollback(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Seq             int64  `json:"seq"`
 		PlanFingerprint string `json:"plan_fingerprint"`
+		RunQuestions    bool   `json:"run_questions"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid_body", `expected {"seq": <release>, "plan_fingerprint": "<the plan's fingerprint>"}`)
+		writeJSONError(w, http.StatusBadRequest, "invalid_body", `expected {"seq": <release>, "plan_fingerprint": "<the plan's fingerprint>", "run_questions": false}`)
 		return
 	}
 	res, err := s.ApplyOntologyRollback(r.Context(), connector.ApplyOntologyRollbackRequest{
 		Tenant: r.URL.Query().Get("tenant"), Seq: body.Seq, PlanFingerprint: body.PlanFingerprint,
+		RunQuestions: body.RunQuestions,
 	})
 	if err != nil {
 		writeOntologyRollbackError(w, err)
@@ -91,14 +93,24 @@ func (s *Server) ApplyOntologyRollback(ctx context.Context, req connector.ApplyO
 		return out, connector.WithMessage(connector.ErrOntologyPlanUnavailable, "rolling the ontology back needs SQL Memory; none is configured")
 	}
 	tenant := s.adminFocusedTenant(ctx, req.Tenant)
-	rep, err := s.ontologyDocument().ApplyOntologyRollback(s.ontologyDocCtx(ctx, memInject{Tenant: tenant}), req.Seq, req.PlanFingerprint)
+	doc, dctx := s.ontologyDocument(), s.ontologyDocCtx(ctx, memInject{Tenant: tenant})
+	// run_questions (RFC GQ P7.4b): the run before is taken outside the rollback, so its
+	// searches never count against the rollback's plan budget nor hold its lock.
+	q, err := s.ontologyQuestionsBefore(ctx, doc, dctx, tenant, req.RunQuestions)
+	if err != nil {
+		return out, err
+	}
+	rep, err := doc.ApplyOntologyRollback(dctx, req.Seq, req.PlanFingerprint)
 	out.Tenant, out.Rollback = tenant, rep
 	if err != nil {
+		// A refused rollback, or one that went part of the way, answers no run: the
+		// before is dropped and no after is taken.
 		return out, s.rollbackRefusal(ctx, tenant, rep, err)
 	}
 	if len(rep.Applied) > 0 {
 		s.recordOntologyRollback(ctx, tenant, rep)
 	}
+	out.QuestionsRun = q.after(dctx, doc)
 	return out, nil
 }
 

@@ -1080,6 +1080,11 @@ class LoomcycleServicer:
         entry_locked are FAILED_PRECONDITION, invalid_request INVALID_ARGUMENT;
         the plan's own refusals map as PlanOntology's.
 
+        With run_questions the competency questions run immediately before the
+        rollback writes and again once it applied (questions_run). A refused
+        rollback answers no run, and a failed run before it refuses it
+        (UNAVAILABLE unavailable) with nothing written.
+
         Mirrors POST /v1/_ontology/rollback.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)

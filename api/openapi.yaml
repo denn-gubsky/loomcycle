@@ -821,43 +821,8 @@ paths:
                   scopes_skipped: { type: integer }
                   complete: { type: boolean, description: "false when a user or agent scope was left out (a fault, or the time budget); the other-scope counts are then a floor." }
                   questions:
-                    type: object
+                    allOf: [{ $ref: "#/components/schemas/OntologyQuestionsRun" }]
                     description: "Present only with `run_questions`. The run of the competency questions against the tenant scope as it is now; no document title is returned."
-                    properties:
-                      ran: { type: integer, description: "Questions that got a verdict: pass, fail or unresolved." }
-                      pass: { type: integer }
-                      fail: { type: integer }
-                      unresolved: { type: integer }
-                      not_run: { type: integer }
-                      complete: { type: boolean, description: "false when any question was not run (no embedder, a failed search, or the budget ran out)." }
-                      top_documents: { type: integer, description: "How many documents a source must be among to pass (10)." }
-                      backend: { type: string, enum: [in_process], description: "The search that ran: the in-process backend over the server's store and embedder, with no rerank — not necessarily the one an agent's search uses." }
-                      unavailable: { type: string, description: "Why questions were not run when the reason is the server's: no embedder, or a failed search." }
-                      issues: { type: array, items: { type: string }, description: "The Questions section's own advisories, and each question's prefixed with the question." }
-                      note: { type: string, description: "Set when a retire or delete was counted: a retired or deleted entry's documents stay searchable, so out_of_force and would_fail are a dependency verdict, not a search result." }
-                      questions:
-                        type: array
-                        description: "One per question, in document order."
-                        items:
-                          type: object
-                          properties:
-                            chunk_id: { type: string }
-                            question: { type: string }
-                            groups: { type: array, items: { type: string }, description: "The group headings above the question, outermost first." }
-                            result: { type: string, enum: [pass, fail, unresolved, not_run], description: "pass: a resolved source is among the first ten documents; fail: some source resolved and none is; unresolved: no source resolved; not_run: no embedder, or the budget ran out." }
-                            sources:
-                              type: array
-                              items:
-                                type: object
-                                properties:
-                                  form: { type: string, enum: [key, work, path] }
-                                  value: { type: string }
-                                  document_id: { type: string, description: "The document the source resolved to; absent when it did not." }
-                                  rank: { type: integer, description: "The document's place among those the search returned, 1 first; absent when it was not returned or the question was not run." }
-                                  issue: { type: string, description: "Why the source did not resolve: no chunk holds the identity key, no document holds the work key or the anchor is not assigned yet, nothing (or a folder) at the path, or the source is an ontology document." }
-                                  out_of_force: { type: boolean, description: "The document rests on a change planned: its class is retired or deleted (subclasses and former names included), or it is the subject of a retired or deleted instance." }
-                            out_of_force: { type: boolean, description: "Some resolved source is out of force under the changes." }
-                            would_fail: { type: boolean, description: "The question passes now and every source that put it among the first ten documents is out of force under the changes." }
         "400":
           description: "`invalid_body` (not JSON, an unknown field, over 64 KiB) or `invalid_request` (no changes without `run_questions`, more than 50 — counting each proposal as the changes it makes — an unknown op, a missing name, parent, body or id, or a proposal that accepting would refuse as it stands: its mark is not the change the ontology now allows, or its entry is locked)."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -905,6 +870,7 @@ paths:
               properties:
                 seq: { type: integer, minimum: 1, description: "The release to roll back to." }
                 plan_fingerprint: { type: string, description: "The fingerprint of the plan of `{op: release, seq}`." }
+                run_questions: { type: boolean, description: "Run the competency questions immediately before the rollback writes and again once it applied, each with its own 20-second budget, and answer both in `questions_run`. A refused rollback answers no run; a run before it that fails refuses it (503 `unavailable`) with nothing written." }
       responses:
         "200":
           description: The rollback was applied (or there was nothing to change).
@@ -935,6 +901,9 @@ paths:
                       rollback_release: { type: integer }
                       notes: { type: array, items: { type: string } }
                       warnings: { type: array, items: { type: string } }
+                  questions_run:
+                    allOf: [{ $ref: "#/components/schemas/OntologyQuestionsCompare" }]
+                    description: "Present only with `run_questions`."
         "400":
           description: "`invalid_body` or `invalid_request` (no seq, or a rollback that cannot be planned)."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -1228,10 +1197,16 @@ paths:
                 chunk_id: { type: string, description: "The proposal's chunk id." }
                 action: { type: string, enum: [accept, reject] }
                 plan_fingerprint: { type: string, description: "accept of a change or retire proposal: the fingerprint of a plan of its change (POST /v1/_ontology/plan). Needed when something rests on what it changes; ignored otherwise." }
+                run_questions: { type: boolean, description: "accept only (refused `invalid_body` with reject): run the competency questions immediately before the accept writes and again once it returned, each with its own 20-second budget, and answer both in `questions_run`. A refused accept answers no run; a run before it that fails refuses it (503 `ontology_unavailable`) with nothing written." }
       responses:
         "200":
-          description: "The ontology's state after the action. On an accepted change proposal it carries `change_accepted` {proposal, target, target_name, kind, op, applied (retire, rename, move, edit), risk, counts, complete, superseded, warnings}; on an accepted whole scheme, `scheme_accepted`."
-          content: { application/json: { schema: { type: object } } }
+          description: "The ontology's state after the action. On an accepted change proposal it carries `change_accepted` {proposal, target, target_name, kind, op, applied (retire, rename, move, edit), risk, counts, complete, superseded, warnings}; on an accepted whole scheme, `scheme_accepted`; on an accept asked with `run_questions`, `questions_run` (an OntologyQuestionsCompare)."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  questions_run: { $ref: "#/components/schemas/OntologyQuestionsCompare" }
         "400":
           description: "`invalid_body` or `invalid_action`."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -3386,6 +3361,63 @@ components:
         code: { type: string }
         error: { type: string }
       required: [code, error]
+    OntologyQuestionsRun:
+      type: object
+      description: "A run of the tenant ontology's competency questions (RFC GQ P7.4) against the tenant scope as it is now; no document title is returned. Nothing is stored."
+      properties:
+        ran: { type: integer, description: "Questions that got a verdict: pass, fail or unresolved." }
+        pass: { type: integer }
+        fail: { type: integer }
+        unresolved: { type: integer }
+        not_run: { type: integer }
+        complete: { type: boolean, description: "false when any question was not run (no embedder, a failed search, or the budget ran out)." }
+        top_documents: { type: integer, description: "How many documents a source must be among to pass (10)." }
+        backend: { type: string, enum: [in_process], description: "The search that ran: the in-process backend over the server's store and embedder, with no rerank — not necessarily the one an agent's search uses." }
+        unavailable: { type: string, description: "Why questions were not run when the reason is the server's: no embedder, or a failed search." }
+        issues: { type: array, items: { type: string }, description: "The Questions section's own advisories, and each question's prefixed with the question." }
+        note: { type: string, description: "Set when a retire or delete was counted: a retired or deleted entry's documents stay searchable, so out_of_force and would_fail are a dependency verdict, not a search result." }
+        questions:
+          type: array
+          description: "One per question, in document order."
+          items:
+            type: object
+            properties:
+              chunk_id: { type: string }
+              question: { type: string }
+              groups: { type: array, items: { type: string }, description: "The group headings above the question, outermost first." }
+              result: { type: string, enum: [pass, fail, unresolved, not_run], description: "pass: a resolved source is among the first ten documents; fail: some source resolved and none is; unresolved: no source resolved; not_run: no embedder, or the budget ran out." }
+              sources:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    form: { type: string, enum: [key, work, path] }
+                    value: { type: string }
+                    document_id: { type: string, description: "The document the source resolved to; absent when it did not." }
+                    rank: { type: integer, description: "The document's place among those the search returned, 1 first; absent when it was not returned or the question was not run." }
+                    issue: { type: string, description: "Why the source did not resolve: no chunk holds the identity key, no document holds the work key or the anchor is not assigned yet, nothing (or a folder) at the path, or the source is an ontology document." }
+                    out_of_force: { type: boolean, description: "The document rests on a change planned: its class is retired or deleted (subclasses and former names included), or it is the subject of a retired or deleted instance." }
+              out_of_force: { type: boolean, description: "Some resolved source is out of force under the changes." }
+              would_fail: { type: boolean, description: "The question passes now and every source that put it among the first ten documents is out of force under the changes." }
+    OntologyQuestionsCompare:
+      description: "The competency questions run immediately before an ontology write (accepting a proposal, or rolling back to a release) and again once it returned (RFC GQ P7.4b). Each run counts no change. Nothing is stored."
+      type: object
+      properties:
+        before: { $ref: "#/components/schemas/OntologyQuestionsRun" }
+        after:
+          allOf: [{ $ref: "#/components/schemas/OntologyQuestionsRun" }]
+          description: "Absent, with `unavailable` saying why, when the run after the write failed; the write stands either way."
+        stopped_passing:
+          type: array
+          description: "The questions that passed before and do not pass after."
+          items:
+            type: object
+            properties:
+              chunk_id: { type: string }
+              question: { type: string }
+              result: { type: string, enum: [fail, unresolved, not_run, absent], description: "The result after the write; absent: no longer in the run." }
+        unavailable: { type: string }
+        note: { type: string, description: "Set when an ontology job (a class rename, a concept re-tag, a class merge) is unfinished once the write returned: after is the state before the job's remaining work." }
     OntologyRelease:
       description: One complete release of the tenant ontology (RFC GQ P3).
       type: object

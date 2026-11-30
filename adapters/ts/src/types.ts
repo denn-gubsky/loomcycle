@@ -2534,6 +2534,78 @@ export interface OntologyRollbackReport {
 export interface ApplyOntologyRollbackResult {
   tenant: string;
   rollback: OntologyRollbackReport;
+  /** Present only with `runQuestions`: the competency questions run before
+   *  and after the rollback (RFC GQ P7.4b). */
+  questions_run?: OntologyQuestionsCompare;
+}
+
+/** One `@expect` line of a competency question, as a run resolved it. */
+export interface OntologyQuestionSource {
+  form: "key" | "work" | "path";
+  value: string;
+  /** The document it resolved to; absent, with `issue`, when it did not. */
+  document_id?: string;
+  /** Its place among the documents the search returned, 1 first; absent
+   *  when it was not returned or the question was not run. */
+  rank?: number;
+  issue?: string;
+  out_of_force?: boolean;
+}
+
+/** One competency question's run, in document order. */
+export interface OntologyQuestionResult {
+  chunk_id: string;
+  question: string;
+  /** The group headings above it, outermost first. */
+  groups?: string[];
+  result: "pass" | "fail" | "unresolved" | "not_run";
+  sources: OntologyQuestionSource[];
+  out_of_force: boolean;
+  would_fail: boolean;
+}
+
+/** A run of the tenant ontology's competency questions (RFC GQ P7.4): each
+ *  question's title searched in the tenant scope, the ontology's own
+ *  documents left out, and its sources looked for among the first
+ *  `top_documents` documents. Nothing is stored; no title is returned. */
+export interface OntologyQuestionsRun {
+  /** Questions that got a verdict: pass, fail or unresolved. */
+  ran: number;
+  pass: number;
+  fail: number;
+  unresolved: number;
+  not_run: number;
+  /** False when any question was not run. */
+  complete: boolean;
+  top_documents: number;
+  backend: string;
+  /** Why questions were not run when the reason is the server's. */
+  unavailable?: string;
+  issues: string[];
+  /** Set when a retire or delete was counted against the sources. */
+  note?: string;
+  questions: OntologyQuestionResult[];
+}
+
+/** A question that passed before an ontology write and not after it, with
+ *  its result after (`absent`: no longer in the run). */
+export interface OntologyQuestionChange {
+  chunk_id: string;
+  question: string;
+  result: "fail" | "unresolved" | "not_run" | "absent";
+}
+
+/** The competency questions run immediately before an ontology write and
+ *  again once it returned (RFC GQ P7.4b); each run counts no change. `after`
+ *  is absent, with `unavailable` saying why, when the run after the write
+ *  failed (the write stands). `note` is set when an ontology job is
+ *  unfinished once the write returned. */
+export interface OntologyQuestionsCompare {
+  before: OntologyQuestionsRun;
+  after?: OntologyQuestionsRun;
+  stopped_passing: OntologyQuestionChange[];
+  unavailable?: string;
+  note?: string;
 }
 
 /** The class-rename job a rename would start (RFC GQ P5): the rows each step
