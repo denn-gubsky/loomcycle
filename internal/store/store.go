@@ -3897,7 +3897,11 @@ type AgentDefStore interface {
 	// pointer is per-tenant, and a def can only be promoted within its
 	// own tenant — implementations refuse if the def's tenant_id ≠
 	// tenantID. tenantID "" = the shared/operator/legacy tenant.
-	AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), recorded on
+	// the pointer and replaced by every promote; a zero promoter records
+	// nothing, so the holder reads back unknown. *DefGetActive returns it
+	// on the row's ActivePromoter.
+	AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 
 	// AgentDefGetActive returns the currently-active row for
 	// `(tenantID, name)` — the (name, version) pointed at by
@@ -3984,7 +3988,11 @@ type SkillDefStore interface {
 	// def can only be promoted within its own tenant — implementations
 	// refuse if the def's tenant_id ≠ tenantID. tenantID "" = the shared/
 	// operator/legacy tenant.
-	SkillDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), recorded on
+	// the pointer and replaced by every promote; a zero promoter records
+	// nothing, so the holder reads back unknown. *DefGetActive returns it
+	// on the row's ActivePromoter.
+	SkillDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// SkillDefGetActive returns the currently-active row for
 	// `(tenantID, name)`. Returns *ErrNotFound when no active pointer
 	// exists (the caller falls through to the static skills.Set). RFC N:
@@ -4017,7 +4025,8 @@ type TeamDefStore interface {
 	// def can only be promoted within its own tenant — implementations
 	// refuse if the def's tenant_id ≠ tenantID. tenantID "" = the shared/
 	// operator/legacy tenant. promoter is the promoting caller's confinement,
-	// recorded on the pointer and replaced by every promote.
+	// recorded on the pointer and replaced by every promote; its ACLOwner
+	// and Class are also the name's RFC HP holder (TeamDefPromoter.Holder).
 	TeamDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter TeamDefPromoter) error
 	// TeamDefGetActive returns the currently-active row for
 	// `(tenantID, name)`. Returns *ErrNotFound when no active pointer
@@ -4157,7 +4166,11 @@ type HookDefStore interface {
 	HookDefListNames(ctx context.Context) ([]HookDefNameSummary, error)
 	// HookDefSetActive UPSERTs the hook_def_active pointer for (tenantID,
 	// name). Refused when the def's tenant_id ≠ tenantID.
-	HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), recorded on
+	// the pointer and replaced by every promote; a zero promoter records
+	// nothing, so the holder reads back unknown. *DefGetActive returns it
+	// on the row's ActivePromoter.
+	HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// HookDefGetActive returns the active row for (tenantID, name), or
 	// *ErrNotFound when no pointer exists.
 	HookDefGetActive(ctx context.Context, tenantID, name string) (HookDefRow, error)
@@ -4197,7 +4210,11 @@ type MCPServerDefStore interface {
 	// def can only be promoted within its own tenant — implementations
 	// refuse if the def's tenant_id ≠ tenantID. tenantID "" = the
 	// shared/operator/legacy tenant.
-	MCPServerDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), recorded on
+	// the pointer and replaced by every promote; a zero promoter records
+	// nothing, so the holder reads back unknown. *DefGetActive returns it
+	// on the row's ActivePromoter.
+	MCPServerDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// MCPServerDefGetActive returns the active row for (tenantID, name).
 	// Returns *ErrNotFound when no active pointer exists. RFC N: tenantID
 	// "" = the shared/operator/legacy tenant.
@@ -6203,6 +6220,11 @@ type AgentDefRow struct {
 	// A legacy row reads FALSE, which is the safe direction: nothing gains
 	// authority by having predated the column.
 	OperatorAuthored bool `json:"operator_authored,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Authority, not content: never served, never in the
+	// content hash.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // AgentDefNameSummary is one entry of AgentDefListNames' output.
@@ -6319,6 +6341,11 @@ type SkillDefRow struct {
 	// tenants forking the same body get the same content_sha256. Set from
 	// the authoritative principal at the write site; never from the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Authority, not content: never served, never in the
+	// content hash.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // SkillDefNameSummary mirrors AgentDefNameSummary.
@@ -6350,6 +6377,9 @@ type SkillDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// skill_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // ---- TeamDef substrate types ----
@@ -6399,6 +6429,11 @@ type TeamDefRow struct {
 	// authority, not content — which teamgraph.Sign gets for free by hashing
 	// the definition rather than the row.
 	OperatorAuthored bool `json:"operator_authored,omitempty"`
+	// ActivePromoter is the promoter recorded on the active pointer, set
+	// only on a row read through it (TeamDefGetActive); nil on every other
+	// read, and on a pointer promoted before the capture existed. Never
+	// served.
+	ActivePromoter *TeamDefPromoter `json:"-"`
 }
 
 // WebhookCount is one counter of a webhook definition's deliveries (see
@@ -6529,6 +6564,39 @@ type TeamDefNameSummary struct {
 	ActivePromoter *TeamDefPromoter `json:"-"`
 }
 
+// DefPromoter class values (RFC HP §2): which plane made a version active.
+const (
+	DefPromoterOperator = "operator"
+	DefPromoterMember   = "member"
+)
+
+// DefPromoter is who made a definition's active version active — the
+// version every run of the name in the tenant gets (RFC HP §2). It lives on
+// the active pointer of the agent, skill, hook and MCP server families (the
+// team's is TeamDefPromoter.ACLOwner + Class): promoting is the act, and the
+// same version can be promoted by different callers over time.
+//
+// Three states, which must never collapse into each other:
+//
+//   - recorded: Class set, Subject the promoter (tools.AuthorACLOwner).
+//   - recorded as nobody: Class set, Subject nil — a promote with no subject
+//     on ctx (open mode, a server-internal write).
+//   - unrecorded: Class "" — a pointer promoted before the record existed
+//     (or restored from a snapshot that predates it). Nobody knows whose it
+//     is, which is not "nobody's" (RFC HP D1).
+//
+// The zero value is unrecorded on purpose: a caller or a snapshot that says
+// nothing records nothing, and reads back as unknown rather than as nobody.
+// Authority, not content: kept off the def row and out of its content hash.
+type DefPromoter struct {
+	Subject *authz.SubjectRef `json:"subject,omitempty"`
+	Class   string            `json:"class,omitempty"`
+}
+
+// Recorded reports whether the promoter was recorded at all (states one and
+// two); false is a pointer whose holder is unknown.
+func (p DefPromoter) Recorded() bool { return p.Class != "" }
+
 // TeamDefPromoter is the confinement of whoever promoted a team's active
 // version, captured at promote time.
 //
@@ -6557,6 +6625,21 @@ type TeamDefPromoter struct {
 	// and the sweep says so until the team is promoted again. A promote
 	// ignores it — a promote always records.
 	ACLOwnerUnrecorded bool `json:"acl_owner_unrecorded,omitempty"`
+	// Class is the promoter's class for RFC HP (DefPromoterOperator or
+	// DefPromoterMember), read as DefPromoter.Class is: "" is a pointer
+	// promoted before the class was recorded, whose holder is unknown.
+	Class string `json:"class,omitempty"`
+}
+
+// Holder is the team pointer's promoter as RFC HP reads it, in DefPromoter's
+// three states. A pointer with no capture, with no recorded class, or with an
+// unrecorded subject is unrecorded: any one unknown part makes the holder
+// unknown, never nobody.
+func (p *TeamDefPromoter) Holder() DefPromoter {
+	if p == nil || p.Class == "" || p.ACLOwnerUnrecorded {
+		return DefPromoter{}
+	}
+	return DefPromoter{Subject: p.ACLOwner, Class: p.Class}
 }
 
 // TeamDefActiveEntry mirrors SkillDefActiveEntry. Pairs a team
@@ -6603,6 +6686,11 @@ type HookDefRow struct {
 	// hash. Set from the authoritative principal at the write site, never from
 	// the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Authority, not content: never served, never in the
+	// content hash.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // HookDefNameSummary mirrors TeamDefNameSummary.
@@ -6624,6 +6712,9 @@ type HookDefActiveEntry struct {
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
 	TenantID          string    `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // ---- v0.9.x MCPServerDef substrate types ----
@@ -6655,6 +6746,11 @@ type MCPServerDefRow struct {
 	// get the same content_sha256. Set from the authoritative principal
 	// at the write site; never from the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Authority, not content: never served, never in the
+	// content hash.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // MCPServerDefNameSummary mirrors AgentDefNameSummary.
@@ -6684,6 +6780,9 @@ type MCPServerDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// mcp_server_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // VolumeDefRow is one persistent dynamic volume (RFC AH Phase 2a). Flat
@@ -7822,6 +7921,9 @@ type AgentDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// agent_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // MemorySnapshotEntry is one memory row enriched with its scope +

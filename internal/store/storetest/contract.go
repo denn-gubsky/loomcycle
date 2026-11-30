@@ -413,6 +413,8 @@ func Run(t *testing.T, factory Factory) {
 		{"TeamDefActivePointerIdempotent", testTeamDefActivePointerIdempotent},
 		{"TeamDefActivePointerCarriesItsPromoter", testTeamDefActivePointerCarriesItsPromoter},
 		{"TeamDefActivePointerRecordsItsACLOwner", testTeamDefActivePointerRecordsItsACLOwner},
+		// RFC HP §2: the promoter of every guarded family's active pointer.
+		{"DefActivePointerRecordsItsPromoter", testDefActivePointerRecordsItsPromoter},
 		{"TeamDefRetireReversible", testTeamDefRetireReversible},
 		{"TeamDefDelete", testTeamDefDelete},
 		{"TeamDefDeleteDropsItsOwnChannels", testTeamDefDeleteDropsItsOwnChannels},
@@ -9515,13 +9517,13 @@ func testAgentDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", "promo", a.DefID, ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "promo", a.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", "promo", b.DefID, ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "promo", b.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", "promo", a.DefID, ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "promo", a.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.AgentDefGetActive(ctx, "", "promo")
@@ -9571,7 +9573,7 @@ func testAgentDefRetireActiveClearsPointer(t *testing.T, s store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", "rca-agent", row.DefID, ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "rca-agent", row.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AgentDefSetRetired(ctx, row.DefID, true); err != nil {
@@ -9602,7 +9604,7 @@ func testAgentDefRetireNonActiveLeavesPointer(t *testing.T, s store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", "rna-agent", v2.DefID, ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "rna-agent", v2.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	// Retire the OLD, non-active v1 — the active pointer must still be v2.
@@ -9692,7 +9694,7 @@ func testSkillDefListNamesLiveCount(t *testing.T, s store.Store) {
 		t.Errorf("LiveVersionCount = %d, want 1 (retired excluded)", sum.LiveVersionCount)
 	}
 	// Pointing active at the retired v1 surfaces ActiveRetired.
-	if err := s.SkillDefSetActive(ctx, "", "slc-skill", v1.DefID, ""); err != nil {
+	if err := s.SkillDefSetActive(ctx, "", "slc-skill", v1.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if !find().ActiveRetired {
@@ -9734,7 +9736,7 @@ func testMCPServerDefListNamesLiveCount(t *testing.T, s store.Store) {
 	if sum.LiveVersionCount != 1 {
 		t.Errorf("LiveVersionCount = %d, want 1 (retired excluded)", sum.LiveVersionCount)
 	}
-	if err := s.MCPServerDefSetActive(ctx, "", "mlc-mcp", v1.DefID, ""); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "", "mlc-mcp", v1.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if !find().ActiveRetired {
@@ -9783,10 +9785,10 @@ func testAgentDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.AgentDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.AgentDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -9810,7 +9812,7 @@ func testAgentDefTenantIsolation(t *testing.T, s store.Store) {
 
 	// A def can only be promoted within its own tenant — promoting A's
 	// def under tenant-b must be refused.
-	if err := s.AgentDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.AgentDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 
@@ -10073,7 +10075,7 @@ func testRetentionPurgeDefVersions(t *testing.T, s store.Store) {
 	// Promote a RETIRED version (rt-3) as active — AFTER retiring, so the
 	// retire-of-active clear-pointer path doesn't fire. This yields the
 	// "ActiveRetired" corrupt-legacy state the active guard must survive.
-	if err := s.AgentDefSetActive(ctx, "", name, "rt-3", ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", name, "rt-3", "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote rt-3: %v", err)
 	}
 
@@ -10157,7 +10159,7 @@ func testRetentionPurgeDefVersions(t *testing.T, s store.Store) {
 	if err := s.AgentDefSetRetired(ctx, "pa-1", true); err != nil {
 		t.Fatalf("retire pa-1: %v", err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", pname, "pa-2", ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", pname, "pa-2", "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote pa-2: %v", err)
 	}
 	// keepLastN=0 so keep-N doesn't mask the parent-exclusion: pa-1 is retired,
@@ -10189,7 +10191,7 @@ func testRetentionPurgesRetiredHookDefVersionsKeepsActive(t *testing.T, s store.
 	if err := s.HookDefSetRetired(ctx, "rh-1", true); err != nil {
 		t.Fatalf("retire rh-1: %v", err)
 	}
-	if err := s.HookDefSetActive(ctx, "tenant-a", "guard", "rh-2", ""); err != nil {
+	if err := s.HookDefSetActive(ctx, "tenant-a", "guard", "rh-2", "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote rh-2: %v", err)
 	}
 
@@ -10237,7 +10239,7 @@ func testRetentionKeepsHookDefVersionsPinnedByLiveRuns(t *testing.T, s store.Sto
 			t.Fatalf("retire %s: %v", id, err)
 		}
 	}
-	if err := s.HookDefSetActive(ctx, tenant, name, "rp-5", ""); err != nil {
+	if err := s.HookDefSetActive(ctx, tenant, name, "rp-5", "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote rp-5: %v", err)
 	}
 	// The same shape of retired, non-active agent def, under an id a live run
@@ -10250,7 +10252,7 @@ func testRetentionKeepsHookDefVersionsPinnedByLiveRuns(t *testing.T, s store.Sto
 	if err := s.AgentDefSetRetired(ctx, "rpa-1", true); err != nil {
 		t.Fatalf("retire rpa-1: %v", err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", "pinned-agent", "rpa-2", ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "pinned-agent", "rpa-2", "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote rpa-2: %v", err)
 	}
 
@@ -10489,13 +10491,13 @@ func testSkillDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SkillDefSetActive(ctx, "", "skill-promo", a.DefID, ""); err != nil {
+	if err := s.SkillDefSetActive(ctx, "", "skill-promo", a.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SkillDefSetActive(ctx, "", "skill-promo", b.DefID, ""); err != nil {
+	if err := s.SkillDefSetActive(ctx, "", "skill-promo", b.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SkillDefSetActive(ctx, "", "skill-promo", a.DefID, ""); err != nil {
+	if err := s.SkillDefSetActive(ctx, "", "skill-promo", a.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.SkillDefGetActive(ctx, "", "skill-promo")
@@ -10574,10 +10576,10 @@ func testSkillDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.SkillDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.SkillDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.SkillDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.SkillDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -10601,7 +10603,7 @@ func testSkillDefTenantIsolation(t *testing.T, s store.Store) {
 
 	// A def can only be promoted within its own tenant — promoting A's
 	// def under tenant-b must be refused.
-	if err := s.SkillDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.SkillDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -11512,14 +11514,14 @@ func testMCPServerDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	r1, _ := s.MCPServerDefCreate(ctx, mkMCPServerDef("md-active-1", "mcp-active", ""))
 	r2, _ := s.MCPServerDefCreate(ctx, mkMCPServerDef("md-active-2", "mcp-active", ""))
 
-	if err := s.MCPServerDefSetActive(ctx, "", "mcp-active", r1.DefID, "test"); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "", "mcp-active", r1.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.MCPServerDefGetActive(ctx, "", "mcp-active")
 	if got.DefID != r1.DefID {
 		t.Errorf("active = %s, want %s", got.DefID, r1.DefID)
 	}
-	if err := s.MCPServerDefSetActive(ctx, "", "mcp-active", r2.DefID, "test"); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "", "mcp-active", r2.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.MCPServerDefGetActive(ctx, "", "mcp-active")
@@ -11558,10 +11560,10 @@ func testMCPServerDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.MCPServerDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.MCPServerDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -11585,7 +11587,7 @@ func testMCPServerDefTenantIsolation(t *testing.T, s store.Store) {
 
 	// A def can only be promoted within its own tenant — promoting A's
 	// def under tenant-b must be refused.
-	if err := s.MCPServerDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.MCPServerDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -17633,7 +17635,7 @@ func testHookDefListNamesGroupedPerTenant(t *testing.T, s store.Store) {
 	if err := s.HookDefSetRetired(ctx, a1.DefID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.HookDefSetActive(ctx, "tenant-a", "shared-name", a1.DefID, ""); err != nil {
+	if err := s.HookDefSetActive(ctx, "tenant-a", "shared-name", a1.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -17684,7 +17686,7 @@ func testHookDefActivePointerPerTenant(t *testing.T, s store.Store) {
 	}
 	// Re-pointing is an idempotent UPSERT.
 	for _, id := range []string{a1.DefID, a2.DefID, a1.DefID} {
-		if err := s.HookDefSetActive(ctx, "tenant-a", name, id, "agent-p"); err != nil {
+		if err := s.HookDefSetActive(ctx, "tenant-a", name, id, "agent-p", store.DefPromoter{}); err != nil {
 			t.Fatalf("set active %s: %v", id, err)
 		}
 	}
@@ -17700,16 +17702,16 @@ func testHookDefActivePointerPerTenant(t *testing.T, s store.Store) {
 		t.Errorf("tenant-b sees tenant-a's pointer: err=%v, want *ErrNotFound", err)
 	}
 	// A def is only promotable within its own tenant, and under its own name.
-	if err := s.HookDefSetActive(ctx, "tenant-b", name, a2.DefID, ""); err == nil {
+	if err := s.HookDefSetActive(ctx, "tenant-b", name, a2.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (tenant-a's def under tenant-b) unexpectedly succeeded")
 	}
-	if err := s.HookDefSetActive(ctx, "tenant-a", "some-other-name", a2.DefID, ""); err == nil {
+	if err := s.HookDefSetActive(ctx, "tenant-a", "some-other-name", a2.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("promote under a different name unexpectedly succeeded")
 	}
-	if err := s.HookDefSetActive(ctx, "tenant-a", name, "no-such-def", ""); !errors.As(err, &nf) {
+	if err := s.HookDefSetActive(ctx, "tenant-a", name, "no-such-def", "", store.DefPromoter{}); !errors.As(err, &nf) {
 		t.Errorf("promote unknown def: err=%v, want *ErrNotFound", err)
 	}
-	if err := s.HookDefSetActive(ctx, "tenant-b", name, b1.DefID, ""); err != nil {
+	if err := s.HookDefSetActive(ctx, "tenant-b", name, b1.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.HookDefGetActive(ctx, "tenant-b", name); err != nil || got.DefID != b1.DefID {
@@ -17772,7 +17774,7 @@ func testHookDefDeleteRemovesOnlyCallerTenant(t *testing.T, s store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.HookDefSetActive(ctx, "tenant-a", name, a1.DefID, ""); err != nil {
+	if err := s.HookDefSetActive(ctx, "tenant-a", name, a1.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	b1, err := s.HookDefCreate(ctx, mkHookDef("hd-d-b1", "tenant-b", name, ""))
@@ -17782,7 +17784,7 @@ func testHookDefDeleteRemovesOnlyCallerTenant(t *testing.T, s store.Store) {
 	if _, err := s.HookDefCreate(ctx, mkHookDef("hd-d-b2", "tenant-b", name, b1.DefID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.HookDefSetActive(ctx, "tenant-b", name, b1.DefID, ""); err != nil {
+	if err := s.HookDefSetActive(ctx, "tenant-b", name, b1.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.HookDefCreate(ctx, mkHookDef("hd-d-keep", "tenant-b", "keeper", "")); err != nil {
@@ -17861,10 +17863,10 @@ func testHookDefSnapshotRoundTrip(t *testing.T, s store.Store) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.HookDefSetActive(ctx, "tb", "a", "hd-s-tb-a", ""); err != nil {
+	if err := s.HookDefSetActive(ctx, "tb", "a", "hd-s-tb-a", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.HookDefSetActive(ctx, "ta", "z", "hd-s-ta-z", ""); err != nil {
+	if err := s.HookDefSetActive(ctx, "ta", "z", "hd-s-ta-z", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 
