@@ -67,6 +67,19 @@ If the agent you want to widen is already a **dynamic** agent — one you create
 
 This is why the recommended pattern is: **derive your own dynamic agent from the bundled one once** (Case 2), then widen *that* in place whenever you need more — you only pay the "new identity / fresh conversation" cost a single time.
 
+## Which version runs: the active pointer
+
+A dynamic agent name can carry many versions. A run resolves the name by its **active pointer**, not by the newest version:
+
+- **`create` promotes by default** (`promote` defaults to `true`), so after each deploy the version you just created is the one that runs. **`fork` does not** (`promote` defaults to `false`); promote the fork with `op=promote def_id=…` once you are happy with it.
+- **Identical content returns the same `def_id`.** Creating content identical to the active version mints nothing: the response carries the active version's `def_id` and `"deduplicated": true`.
+- **Earlier versions stay live until retired.** They can still be read by `def_id`, forked and promoted back, and `op=list name=…` shows them all. Retiring a version (`op=retire def_id=… retired=true`) keeps its history; retiring the active one clears the pointer, so the name stops resolving until a version is promoted or created again.
+- **`retire_others: true`** on `create` or `promote` retires every other live version of the name in your own tenant, in the same transaction as the pointer move, so the name is left with exactly one live version. The response lists what it retired as `retired_others`. It is refused with `promote: false` (that would leave the name with no runnable version), and it never touches another tenant's versions or the shared ones. Like `retire`, it will not retire an operator's version for a member: the whole call is refused instead.
+
+```json
+{"op": "create", "name": "research/summarizer", "overlay": {"system_prompt": "…"}, "retire_others": true}
+```
+
 ## Prefer delegation when you can
 
 Widening a chat agent's own ceiling gives it — and anything that can prompt it — direct access to the new tool. When the new capability is a self-contained task (run code, hit a specific API, drive a browser), the safer composition is a **dedicated sub-agent**: give the sub-agent the powerful tools, keep your chat agent's ceiling narrow, and let it **delegate** via the `Agent` tool. The chat agent orchestrates; the sub-agent is the only thing holding the sharp tools, and it was vetted by you. (This is the model the `dev/sandbox` agent uses for code execution.)

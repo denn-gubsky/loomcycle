@@ -101,8 +101,18 @@ SSRF semantics (network tools):
 - Redirects re-validate the destination against the same allowlist on every hop.
 
 Response size (network tools):
-- `HTTP` returns at most **256 KiB** of response body, marked `[truncated at N bytes]` when cut.
-- `WebFetch` goes through the same guarded request path but reads up to **2 MiB** of raw page before stripping HTML, so a page whose first few hundred KiB are inline CSS still yields its text; a `<script>`/`<style>` block cut off by that read is dropped rather than returned as text. The stripped text is then cut — on a character boundary, marked `[truncated]` — to the run's context window in tokens, as bytes of text (about a quarter of the window at ~4 bytes a token), never above 256 KiB. The window is the one the model actually runs with — what its provider reports, lowered by `max_context_tokens` when that is set — so an agent with no `max_context_tokens` on a small local model is still sized to that model; only when no window is known at all is it 256 KiB. The optional `max_chars` input (bytes of UTF-8, so multi-byte text cannot overrun the window) asks for less or more, clamped to 1–256 KiB.
+- `HTTP` returns at most **256 KiB** of response body by default, marked `[truncated at N bytes]` when cut. A call may pass `max_bytes` to ask for more (or less). It is lowered to the operator's ceiling, `LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES` (default 256 KiB, at most 64 MiB), and a cut there reads `[truncated at N bytes; ceiling]`, so the agent sees why. Raising the ceiling changes no call that does not ask: a large body costs the model context. A ceiling below 256 KiB lowers the default too.
+- `WebFetch` goes through the same guarded request path but reads up to **2 MiB** of raw page before stripping HTML, so a page whose first few hundred KiB are inline CSS still yields its text; a `<script>`/`<style>` block cut off by that read is dropped rather than returned as text. The stripped text is then cut — on a character boundary, marked `[truncated]` — to the run's context window in tokens, as bytes of text (about a quarter of the window at ~4 bytes a token), never above 256 KiB. The window is the one the model actually runs with — what its provider reports, lowered by `max_context_tokens` when that is set — so an agent with no `max_context_tokens` on a small local model is still sized to that model; only when no window is known at all is it 256 KiB. The optional `max_chars` input (bytes of UTF-8, so multi-byte text cannot overrun the window) asks for less or more, clamped to 1–256 KiB. `max_raw_bytes` asks for a larger (or smaller) raw read, lowered to the larger of the ceiling and 2 MiB, so the ceiling never shrinks WebFetch's own 2 MiB; when that lowered read cuts the page, the text ends in `[truncated at N bytes; ceiling]` instead of `[truncated]`.
+
+Charset (network tools):
+- A text body (`text/*`, `application/xml`, `application/*+xml`, `application/json`, `application/javascript`) in a charset other than UTF-8 is decoded to UTF-8, by the first of: the `Content-Type` charset; an XML declaration's `encoding` at the start of the body; for HTML, a `<meta charset>` or `http-equiv` declaration in the first 1 KiB. With none of them, or a label the WHATWG encoding list does not know, the body is returned as it arrives. Decoding happens before the size cap, which counts the decoded bytes and never splits a character.
+- `HTTP` adds a last head line `X-Loomcycle-Decoded-From: <charset>` when it decoded the body. An XML prolog is left as it was, so a parser in the agent must ignore its declared `encoding` (it is reading a string).
+- A body that is a file is never decoded; the inbox keeps its bytes.
+
+Status (`WebFetch`):
+- A page whose status is not 2xx is still returned, after a first line `[status N]`, so a 403 bot-protection page does not read as the article. A 2xx result has no such line.
+- `fail_on_status: true` turns a 4xx or 5xx into an error result, `status N from <host>` (a catchable throw in a code-js agent).
+- `HTTP` already returns the status line in its head.
 
 ### Per-call access control: Document, Path, CredentialDef
 

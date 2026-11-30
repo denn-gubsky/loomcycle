@@ -3,6 +3,8 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -37,6 +39,9 @@ func (f *WebFetch) Description() string {
 		"Returns extracted text, cut by default to about a quarter of this run's context window and never more than 256 KiB, ending in [truncated] when cut; " +
 		"pass `max_chars` to ask for less, or for more up to that 256 KiB ceiling. " +
 		"A URL that serves a file (PDF, image, Office document) returns only a line `[file: volume:inbox:… ]` naming where it was kept for this run. " +
+		"A page in another charset (declared by Content-Type, an XML prolog or an HTML <meta>) is decoded to UTF-8. " +
+		"A status other than 2xx puts a first line `[status N]` before the text; pass `fail_on_status: true` to get an error for a 4xx or 5xx instead. " +
+		"Up to 2 MiB of the page is read before stripping; `max_raw_bytes` reads more, up to the operator's ceiling. " +
 		"Use this when you already have a URL and want the page's content — documentation, an article, a JSON endpoint you only need to read. " +
 		"Do NOT use it to FIND pages: use WebSearch to discover URLs first. " +
 		"Do NOT use it when you need a method other than GET, custom headers, or a request body — that is the HTTP tool. " +
@@ -50,7 +55,9 @@ func (f *WebFetch) InputSchema() json.RawMessage {
 			"url": {"type": "string", "description": "Absolute URL (http or https). Host must be allowlisted."},
 			"max_chars": {"type": "integer", "minimum": 1, "description": "Most text to return, counted in bytes of UTF-8 (a non-ASCII character counts more than once). Default: about a quarter of this run's context window. Never more than 262144 (256 KiB)."},
 			"assets": {"type": "boolean", "description": "Also download the page's images and the PDF, Office and image files it links to into this run's inbox (folder web/<host>/), on the same host allowlist as the page. Each link in the text becomes a Markdown link to its volume:inbox: reference; one not fetched keeps its URL and says why. A last line [assets] lists them as JSON. Default false."},
-			"assets_max": {"type": "integer", "minimum": 1, "maximum": 100, "description": "With assets: the most files to download. Default 20."}
+			"assets_max": {"type": "integer", "minimum": 1, "maximum": 100, "description": "With assets: the most files to download. Default 20."},
+			"fail_on_status": {"type": "boolean", "description": "Return an error (status N from <host>) instead of the page when the status is 4xx or 5xx. Default false: the page is returned after a [status N] line."},
+			"max_raw_bytes": {"type": "integer", "minimum": 1, "description": "Most bytes of the page to read before stripping it. Default 2097152 (2 MiB). Above the larger of the operator's ceiling and 2 MiB it is lowered to that, and a cut there is marked [truncated at N bytes; ceiling]. The text returned is still bounded by max_chars."}
 		},
 		"required": ["url"]
 	}`)
@@ -58,10 +65,12 @@ func (f *WebFetch) InputSchema() json.RawMessage {
 
 func (f *WebFetch) Execute(ctx context.Context, input json.RawMessage) (tools.Result, error) {
 	var args struct {
-		URL       string `json:"url"`
-		MaxChars  *int   `json:"max_chars"`
-		Assets    bool   `json:"assets"`
-		AssetsMax *int   `json:"assets_max"`
+		URL          string `json:"url"`
+		MaxChars     *int   `json:"max_chars"`
+		Assets       bool   `json:"assets"`
+		AssetsMax    *int   `json:"assets_max"`
+		FailOnStatus bool   `json:"fail_on_status"`
+		MaxRawBytes  *int64 `json:"max_raw_bytes"`
 	}
 	if err := json.Unmarshal(input, &args); err != nil {
 		return tools.Result{Text: "invalid input: " + err.Error(), IsError: true}, nil
@@ -73,19 +82,36 @@ func (f *WebFetch) Execute(ctx context.Context, input json.RawMessage) (tools.Re
 	// few hundred KiB are often inline CSS, so cutting BEFORE stripping returns
 	// the CSS and loses the article. An explicit HTTP.MaxResponseBytes is the
 	// operator's own bound on what is read off the wire and still wins.
-	rawCap := int64(webFetchMaxRawBytes)
+	raw := responseLimit{bytes: webFetchMaxRawBytes}
 	if f.HTTP.MaxResponseBytes > 0 {
-		rawCap = f.HTTP.MaxResponseBytes
+		raw.bytes = f.HTTP.MaxResponseBytes
+	}
+	if args.MaxRawBytes != nil {
+		if *args.MaxRawBytes <= 0 {
+			return tools.Result{Text: "max_raw_bytes must be a positive number of bytes", IsError: true}, nil
+		}
+		// The ceiling never drops below WebFetch's own 2 MiB default, so an
+		// operator ceiling sized for HTTP cannot shrink what WebFetch reads.
+		raw = clampToCeiling(*args.MaxRawBytes, max(f.HTTP.responseCeiling(), webFetchMaxRawBytes))
 	}
 	var got httpOutcome
-	res, err := f.HTTP.do(ctx, "GET", args.URL, nil, "", rawCap, "webfetch", &got)
+	res, err := f.HTTP.do(ctx, "GET", args.URL, nil, "", raw, "webfetch", &got)
 	if err != nil || res.IsError {
 		return res, err
+	}
+	// A page that is not 2xx is still returned (an error page can say why),
+	// but marked, so a bot-protection 403 does not read as the article.
+	statusLine := ""
+	if got.status < 200 || got.status > 299 {
+		if args.FailOnStatus && got.status >= 400 {
+			return tools.Result{Text: fmt.Sprintf("status %d from %s", got.status, finalHost(got.finalURL, args.URL)), IsError: true}, nil
+		}
+		statusLine = fmt.Sprintf("[status %d]\n", got.status)
 	}
 	// A file is not a page: it was kept in the run's inbox, and the line
 	// naming it is the whole answer.
 	if got.captured != nil {
-		return tools.Result{Text: got.captured.Stub}, nil
+		return tools.Result{Text: statusLine + got.captured.Stub}, nil
 	}
 	// res.Text starts with status + headers + blank line + body. Split on
 	// the first blank line to keep only body text for extraction.
@@ -97,7 +123,7 @@ func (f *WebFetch) Execute(ctx context.Context, input json.RawMessage) (tools.Re
 	// a <script>/<style> block, stripping drops everything after its opening
 	// tag, the marker with it, and the page would read as complete.
 	rawCut := false
-	if m := responseTruncatedMarker(rawCap); strings.HasSuffix(body, m) {
+	if m := responseTruncatedMarker(raw.bytes, raw.atCeiling); strings.HasSuffix(body, m) {
 		body = strings.TrimSuffix(body, m)
 		rawCut = true
 	}
@@ -110,13 +136,28 @@ func (f *WebFetch) Execute(ctx context.Context, input json.RawMessage) (tools.Re
 		body, assets = f.fetchAssets(ctx, body, got.finalURL, n)
 	}
 	out, cut := cutOnRune(stripHTML(body), f.outputLimit(ctx, args.MaxChars))
-	if cut || rawCut {
+	switch {
+	case rawCut && raw.atCeiling:
+		// The caller asked to read more and the operator's ceiling stopped it.
+		out += responseTruncatedMarker(raw.bytes, true)
+	case cut || rawCut:
 		out += "\n[truncated]"
 	}
 	if args.Assets {
 		out += assetsSection(assets)
 	}
-	return tools.Result{Text: out}, nil
+	return tools.Result{Text: statusLine + out}, nil
+}
+
+// finalHost is the host a response came from (after redirects), for an error
+// that names it; the requested URL's when the final one does not parse.
+func finalHost(finalURL, requested string) string {
+	for _, s := range []string{finalURL, requested} {
+		if u, err := url.Parse(s); err == nil && u.Hostname() != "" {
+			return u.Hostname()
+		}
+	}
+	return ""
 }
 
 // outputLimit is how many bytes of stripped text this call returns. A fixed

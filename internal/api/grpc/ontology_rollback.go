@@ -25,11 +25,13 @@ func (s *Server) ApplyOntologyRollback(ctx context.Context, req *loomcyclepb.App
 	}
 	res, err := s.connector.ApplyOntologyRollback(ctx, connector.ApplyOntologyRollbackRequest{
 		Tenant: req.GetTenant(), Seq: req.GetSeq(), PlanFingerprint: req.GetPlanFingerprint(),
+		RunQuestions: req.GetRunQuestions(),
 	})
 	if err != nil {
 		return nil, ontologyRollbackErrToStatus(err)
 	}
-	return &loomcyclepb.ApplyOntologyRollbackResponse{Tenant: res.Tenant, Rollback: rollbackReportToProto(res.Rollback)}, nil
+	return &loomcyclepb.ApplyOntologyRollbackResponse{Tenant: res.Tenant, Rollback: rollbackReportToProto(res.Rollback),
+		QuestionsRun: questionsCompareToProto(res.QuestionsRun)}, nil
 }
 
 func rollbackReportToProto(r connector.OntologyRollbackReport) *loomcyclepb.OntologyRollbackReport {

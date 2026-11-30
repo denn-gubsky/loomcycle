@@ -487,6 +487,39 @@ describe("ontology rollback", () => {
     expect(JSON.parse(call[1]!.body as string)).toEqual({ seq: 2, plan_fingerprint: "f".repeat(64) });
   });
 
+  it("rollbackOntology sends run_questions only when asked and reads questions_run typed", async () => {
+    const run = (result: "pass" | "fail") => ({
+      ran: 1, pass: result === "pass" ? 1 : 0, fail: result === "fail" ? 1 : 0, unresolved: 0, not_run: 0,
+      complete: true, top_documents: 10, backend: "in_process", issues: [],
+      questions: [{
+        chunk_id: "q1", question: "Who approves leave?", result,
+        sources: [{ form: "path" as const, value: "/kb/leave", document_id: "d1", rank: result === "pass" ? 2 : 12 }],
+        out_of_force: false, would_fail: false,
+      }],
+    });
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        ...report,
+        questions_run: {
+          before: run("pass"), after: run("fail"),
+          stopped_passing: [{ chunk_id: "q1", question: "Who approves leave?", result: "fail" }],
+        },
+      }),
+      jsonResponse(report),
+    ]);
+    const res = await client.rollbackOntology(2, "f".repeat(64), { runQuestions: true });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({
+      seq: 2, plan_fingerprint: "f".repeat(64), run_questions: true,
+    });
+    expect(res.questions_run!.stopped_passing[0]!.result).toBe("fail");
+    expect(res.questions_run!.before.questions[0]!.sources[0]!.rank).toBe(2);
+    expect(res.questions_run!.after!.fail).toBe(1);
+
+    const plain = await client.rollbackOntology(2, "f".repeat(64), { runQuestions: false });
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({ seq: 2, plan_fingerprint: "f".repeat(64) });
+    expect(plain.questions_run).toBeUndefined();
+  });
+
   it("rollbackOntology throws plan_stale with the current fingerprint in its body", async () => {
     const { client } = makeClient([
       jsonResponse({ code: "plan_stale", error: "rollback: plan_stale: …", fingerprint: "e".repeat(64) }, 409),

@@ -383,6 +383,11 @@ service Loomcycle {
   // entry_locked are FAILED_PRECONDITION, invalid_request INVALID_ARGUMENT;
   // the plan's own refusals map as PlanOntology's.
   //
+  // With run_questions the competency questions run immediately before the
+  // rollback writes and again once it applied (questions_run). A refused
+  // rollback answers no run, and a failed run before it refuses it
+  // (UNAVAILABLE unavailable) with nothing written.
+  //
   // Mirrors POST /v1/_ontology/rollback.
   rpc ApplyOntologyRollback(ApplyOntologyRollbackRequest) returns (ApplyOntologyRollbackResponse);
 
@@ -2845,6 +2850,9 @@ message ApplyOntologyRollbackRequest {
   int64 seq = 2;
   // The fingerprint of the plan of {op: release, seq} (PlanOntology).
   string plan_fingerprint = 3;
+  // Run the competency questions before and after the rollback, and answer
+  // both in ApplyOntologyRollbackResponse.questions_run (RFC GQ P7.4b).
+  bool run_questions = 4;
 }
 
 // OntologyRollbackStep is one write a rollback made.
@@ -2878,6 +2886,86 @@ message OntologyRollbackReport {
 message ApplyOntologyRollbackResponse {
   string tenant = 1;
   OntologyRollbackReport rollback = 2;
+  // Present only when the request asked for run_questions.
+  OntologyQuestionsCompare questions_run = 3;
+}
+
+// OntologyQuestionsRun is a run of the tenant ontology's competency questions
+// (RFC GQ P7.4): each question's title searched in the tenant scope with the
+// ontology's own documents left out, and its expected sources looked for
+// among the first top_documents documents. HTTP's `questions` object. Nothing
+// is stored, and no document title is returned.
+message OntologyQuestionsRun {
+  // Questions that got a verdict (pass, fail or unresolved), and each count.
+  int32 ran = 1;
+  int32 pass = 2;
+  int32 fail = 3;
+  int32 unresolved = 4;
+  int32 not_run = 5;
+  // False when any question was not run.
+  bool complete = 6;
+  int32 top_documents = 7;
+  // The search that ran: in_process.
+  string backend = 8;
+  // Why questions were not run when the reason is the server's; empty
+  // otherwise.
+  string unavailable = 9;
+  repeated string issues = 10;
+  // Set when a retire or delete was counted against the sources.
+  string note = 11;
+  // One per question, in document order.
+  repeated OntologyQuestionResult questions = 12;
+}
+
+// OntologyQuestionResult is one question's run.
+message OntologyQuestionResult {
+  string chunk_id = 1;
+  string question = 2;
+  // The group headings above the question, outermost first.
+  repeated string groups = 3;
+  // pass | fail | unresolved | not_run
+  string result = 4;
+  repeated OntologyQuestionSource sources = 5;
+  bool out_of_force = 6;
+  bool would_fail = 7;
+}
+
+// OntologyQuestionSource is one @expect line of a question.
+message OntologyQuestionSource {
+  // key | work | path
+  string form = 1;
+  string value = 2;
+  // The document it resolved to; empty, with issue, when it did not.
+  string document_id = 3;
+  // Its place among the documents the search returned, 1 first; 0 when it
+  // was not returned or the question was not run.
+  int32 rank = 4;
+  string issue = 5;
+  bool out_of_force = 6;
+}
+
+// OntologyQuestionsCompare is the competency questions run immediately
+// before an ontology write and again once it returned (RFC GQ P7.4b). Each
+// run counts no change. after is absent, with unavailable saying why, when
+// the run after the write failed; the write stands either way. note is set
+// when an ontology job is unfinished once the write returned: after is the
+// state before the job's remaining work.
+message OntologyQuestionsCompare {
+  OntologyQuestionsRun before = 1;
+  OntologyQuestionsRun after = 2;
+  // The questions that passed before and do not pass after.
+  repeated OntologyQuestionChange stopped_passing = 3;
+  string unavailable = 4;
+  string note = 5;
+}
+
+// OntologyQuestionChange is a question that stopped passing, with its result
+// after the write: fail | unresolved | not_run | absent (no longer in the
+// run).
+message OntologyQuestionChange {
+  string chunk_id = 1;
+  string question = 2;
+  string result = 3;
 }
 
 // OntologyRenameJobPlan is the class-rename job a rename would start: the

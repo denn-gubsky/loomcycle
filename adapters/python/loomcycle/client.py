@@ -2271,7 +2271,7 @@ class LoomcycleClient:
         }
 
     async def rollback_ontology(
-        self, seq: int, plan_fingerprint: str, *, tenant: str = ""
+        self, seq: int, plan_fingerprint: str, *, tenant: str = "", run_questions: bool = False
     ) -> Mapping[str, Any]:
         """Roll the tenant ontology back to release *seq*: apply the plan of
         ``{"op": "release", "seq": seq}`` (:meth:`plan_ontology`), which the
@@ -2289,13 +2289,25 @@ class LoomcycleClient:
         shapes a job), ``matches`` whether the ontology in force now
         declares the release's content version.
 
+        With *run_questions* the competency questions run immediately
+        before the rollback writes and again once it applied, and the
+        result adds ``questions_run`` ``{before, after, stopped_passing,
+        unavailable, note}``: ``before`` and ``after`` each a run as the
+        plan's ``questions`` block shapes it (``after`` ``None`` when the
+        run after the write failed, ``unavailable`` saying why),
+        ``stopped_passing`` the questions that passed before and not after
+        (``{chunk_id, question, result}``). A refused rollback answers no
+        run; nothing is stored.
+
         For an admin or a tenant operator only. A refusal raises with the
         code on ``.reason``: ``plan_required`` / ``plan_stale`` (the error's
         ``.fingerprint`` is the ontology's current one), ``partially_applied``
         (``.applied`` lists the writes made), ``rename_job_pending``,
         ``entry_locked``, ``invalid_request``, ``entry_not_found``,
         ``forbidden``, ``unavailable``."""
-        req = pb.ApplyOntologyRollbackRequest(tenant=tenant, seq=seq, plan_fingerprint=plan_fingerprint)
+        req = pb.ApplyOntologyRollbackRequest(
+            tenant=tenant, seq=seq, plan_fingerprint=plan_fingerprint, run_questions=run_questions
+        )
         try:
             resp = await self._stub.ApplyOntologyRollback(req, metadata=self._auth_metadata())
         except grpc.aio.AioRpcError as e:
@@ -2310,7 +2322,7 @@ class LoomcycleClient:
                 le.applied = json.loads(meta["applied"]) if meta.get("applied") else []  # type: ignore[attr-defined]
                 raise
         r = resp.rollback
-        return {
+        out: dict[str, Any] = {
             "tenant": resp.tenant,
             "rollback": {
                 "release": r.release,
@@ -2327,6 +2339,9 @@ class LoomcycleClient:
                 "warnings": list(r.warnings),
             },
         }
+        if resp.HasField("questions_run"):
+            out["questions_run"] = _ontology_questions_compare(resp.questions_run)
+        return out
 
     async def list_ontology_releases(self, *, tenant: str = "") -> Mapping[str, Any]:
         """List the tenant ontology's releases — the copies taken when it
@@ -4122,6 +4137,60 @@ def _ontology_job(j: "pb.OntologyJobStatus") -> Mapping[str, Any]:
         "created_at": j.created_at,
         "updated_at": j.updated_at,
         "alias": j.alias,
+    }
+
+
+def _ontology_questions_run(r: "pb.OntologyQuestionsRun") -> Mapping[str, Any]:
+    """A run of the competency questions as HTTP's ``questions`` object
+    shapes it (RFC GQ P7.4); the empty optional strings are ``""``."""
+    return {
+        "ran": r.ran,
+        "pass": getattr(r, "pass"),  # a Python keyword
+        "fail": r.fail,
+        "unresolved": r.unresolved,
+        "not_run": r.not_run,
+        "complete": r.complete,
+        "top_documents": r.top_documents,
+        "backend": r.backend,
+        "unavailable": r.unavailable,
+        "issues": list(r.issues),
+        "note": r.note,
+        "questions": [
+            {
+                "chunk_id": q.chunk_id,
+                "question": q.question,
+                "groups": list(q.groups),
+                "result": q.result,
+                "sources": [
+                    {
+                        "form": s.form,
+                        "value": s.value,
+                        "document_id": s.document_id,
+                        "rank": s.rank,
+                        "issue": s.issue,
+                        "out_of_force": s.out_of_force,
+                    }
+                    for s in q.sources
+                ],
+                "out_of_force": q.out_of_force,
+                "would_fail": q.would_fail,
+            }
+            for q in r.questions
+        ],
+    }
+
+
+def _ontology_questions_compare(c: "pb.OntologyQuestionsCompare") -> Mapping[str, Any]:
+    """The questions run before and after an ontology write (RFC GQ
+    P7.4b); ``after`` is ``None`` when the run after the write failed."""
+    return {
+        "before": _ontology_questions_run(c.before),
+        "after": _ontology_questions_run(c.after) if c.HasField("after") else None,
+        "stopped_passing": [
+            {"chunk_id": q.chunk_id, "question": q.question, "result": q.result} for q in c.stopped_passing
+        ],
+        "unavailable": c.unavailable,
+        "note": c.note,
     }
 
 

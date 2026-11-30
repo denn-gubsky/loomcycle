@@ -286,7 +286,13 @@ func TestOpenAPISpec_PublishesTheOntologyPlanRoute(t *testing.T) {
 	if dig(post, "requestBody", "content", "application/json", "schema", "properties", "run_questions", "type") != "boolean" {
 		t.Error("the request body does not publish run_questions")
 	}
-	results := dig(post, "responses", "200", "content", "application/json", "schema", "properties", "questions", "properties",
+	// The block is the shared OntologyQuestionsRun schema (RFC GQ P7.4b), which the
+	// accept and rollback answers reference too.
+	if ref := dig(post, "responses", "200", "content", "application/json", "schema", "properties", "questions", "allOf"); fmt.Sprint(ref) !=
+		"[map[$ref:#/components/schemas/OntologyQuestionsRun]]" {
+		t.Errorf("the plan's questions = %v, want the OntologyQuestionsRun schema", ref)
+	}
+	results := dig(doc, "components", "schemas", "OntologyQuestionsRun", "properties",
 		"questions", "items", "properties", "result", "enum")
 	wantResults := []any{connector.OntologyQuestionPass, connector.OntologyQuestionFail, connector.OntologyQuestionUnresolved, connector.OntologyQuestionNotRun}
 	if fmt.Sprint(results) != fmt.Sprint(wantResults) {

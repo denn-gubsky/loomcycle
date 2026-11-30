@@ -642,6 +642,43 @@ async def test_rollback_ontology_sends_seq_and_fingerprint_and_returns_the_repor
     }
 
 
+@pytest.mark.asyncio
+async def test_rollback_ontology_run_questions_sends_the_flag_and_reads_questions_run():
+    def run(result: str, rank: int):
+        kw = {"pass": 1} if result == "pass" else {"fail": 1}
+        return pb.OntologyQuestionsRun(
+            ran=1, complete=True, top_documents=10, backend="in_process",
+            questions=[pb.OntologyQuestionResult(
+                chunk_id="q1", question="Who approves leave?", result=result,
+                sources=[pb.OntologyQuestionSource(form="path", value="/kb/leave", document_id="d1", rank=rank)],
+            )],
+            **kw,
+        )
+
+    class _Questions(_RollbackStub):
+        async def ApplyOntologyRollback(self, req, metadata=None):
+            resp = await super().ApplyOntologyRollback(req, metadata)
+            resp.questions_run.CopyFrom(pb.OntologyQuestionsCompare(
+                before=run("pass", 2),
+                stopped_passing=[pb.OntologyQuestionChange(chunk_id="q1", question="Who approves leave?", result="fail")],
+                unavailable="the questions could not be run after the write",
+            ))
+            return resp
+
+    stub = _Questions()
+    got = await _client(stub).rollback_ontology(2, "f" * 64, run_questions=True)
+    assert stub.req.run_questions is True
+    qr = got["questions_run"]
+    assert qr["before"]["pass"] == 1 and qr["before"]["questions"][0]["sources"][0]["rank"] == 2
+    assert qr["after"] is None and qr["unavailable"].startswith("the questions")
+    assert qr["stopped_passing"] == [{"chunk_id": "q1", "question": "Who approves leave?", "result": "fail"}]
+
+    plain = _RollbackStub()
+    got = await _client(plain).rollback_ontology(2, "f" * 64)
+    assert plain.req.run_questions is False
+    assert "questions_run" not in got
+
+
 def _status_with_metadata(code: int, message: str, reason: str, meta: dict) -> bytes:
     """A serialized google.rpc.Status carrying ErrorInfo{reason, domain,
     metadata}."""
