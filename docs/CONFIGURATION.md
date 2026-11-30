@@ -4012,6 +4012,7 @@ Overrides of the `storage:` SQL Memory settings (the variable wins; see [which o
 | `LOOMCYCLE_SQLMEM_SCOPE_TTL_MS` | `0` | Drops agent and user scopes idle this long (checked hourly). Off by default: it deletes data. |
 | `LOOMCYCLE_SQLMEM_TOTAL_MAX_BYTES` | `0` | When all durable scopes together exceed this, the largest idle ones are dropped. Off by default: it deletes data. |
 | `LOOMCYCLE_SQLMEM_SHARED_SCHEMAS` | — | Postgres tier: comma-separated read-only schemas added to every scope's `search_path`. Visible to every tenant. |
+| `LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS` | off | Enforce the `define` permission (CREATE, ALTER, DROP) inside runs too, so a member's run cannot change the tenant scope's tables. Off a run (MCP, the SQL Memory routes) it is always enforced. |
 
 ### Retention and usage
 

@@ -83,7 +83,9 @@ var catalog = []TypeSpec{
 	globType("localapi", "invoke"),
 	globType("search", "use"),
 	scopedType("memory", ':', memoryScopes, "read", "write", "recall", "browse"),
-	scopedType("sqlmem", ':', sqlScopes, "read", "write"),
+	// define is CREATE/ALTER/DROP, apart from write's INSERT/UPDATE/DELETE
+	// (RFC HN §3.3): a tenant's schema is its operator's to change.
+	scopedType("sqlmem", ':', sqlScopes, "read", "write", "define"),
 	// propose files a relation for review without changing anything live (RFC FN
 	// propose_statement), so every baseline grants it wherever it grants read.
 	// review rules on proposed relations in bulk (RFC FS): held by grant on a

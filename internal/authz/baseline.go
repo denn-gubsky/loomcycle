@@ -162,6 +162,9 @@ func Baselines() map[string]ACL {
 				{Effect: Allow, Actions: []string{"read", "write", "recall"}, Resources: []string{"memory:user", "memory:agent", "memory:tenant"}},
 				{Effect: Allow, Actions: []string{"browse"}, Resources: []string{"memory:user", "memory:agent"}, When: &Condition{OwnerIsSelf: &self}},
 				{Effect: Allow, Actions: []string{"read", "write"}, Resources: []string{"sqlmem:user", "sqlmem:agent", "sqlmem:tenant"}},
+				// define (CREATE/ALTER/DROP) on its own scopes only: a tenant's
+				// tables are the operator's to shape (RFC HN §3.3).
+				{Effect: Allow, Actions: []string{"define"}, Resources: []string{"sqlmem:user", "sqlmem:agent"}},
 				{Effect: Allow, Actions: []string{"read", "write", "delete", "link", "propose"}, Resources: []string{"document:user", "document:agent", "document:tenant"}},
 				{Effect: Allow, Actions: []string{"browse"}, Resources: []string{"document:user", "document:agent"}, When: &Condition{OwnerIsSelf: &self}},
 				{Effect: Allow, Actions: []string{"read"}, Resources: []string{"history:self", "history:user"}},
@@ -210,7 +213,7 @@ func Baselines() map[string]ACL {
 				{Effect: Allow, Actions: []string{"use"}, Resources: []string{"transport:mcp"}},
 				{Effect: Allow, Actions: []string{"invoke"}, Resources: []string{"mcp-tool:credentialdef", "mcp-tool:evaluation", "mcp-tool:authz", "mcp-tool:calc"}},
 				{Effect: Allow, Actions: []string{"read", "write", "recall"}, Resources: []string{"memory:user", "memory:agent"}},
-				{Effect: Allow, Actions: []string{"read", "write"}, Resources: []string{"sqlmem:user", "sqlmem:agent"}},
+				{Effect: Allow, Actions: []string{"read", "write", "define"}, Resources: []string{"sqlmem:user", "sqlmem:agent"}},
 				{Effect: Allow, Actions: []string{"read", "write", "delete", "link", "propose"}, Resources: []string{"document:user", "document:agent"}},
 				{Effect: Allow, Actions: []string{"read"}, Resources: []string{"history:self", "history:user"}},
 				// The per-user channel surface (its own subject only) and the
@@ -232,7 +235,7 @@ func Baselines() map[string]ACL {
 				{Effect: Allow, Actions: []string{"read", "steer", "cancel", "compact", "retune", "review", "delete"}, Resources: []string{"run:*"}},
 				selfTokenRule,
 				{Effect: Deny, Actions: []string{"read", "write", "recall", "browse"}, Resources: []string{"memory:tenant", "memory:global"}},
-				{Effect: Deny, Actions: []string{"read", "write"}, Resources: []string{"sqlmem:tenant"}},
+				{Effect: Deny, Actions: []string{"read", "write", "define"}, Resources: []string{"sqlmem:tenant"}},
 				{Effect: Deny, Actions: []string{"read", "write", "delete", "link", "browse", "propose", "review"}, Resources: []string{"document:tenant"}},
 				{Effect: Deny, Actions: []string{"read"}, Resources: []string{"history:tenant", "history:global"}},
 			}},

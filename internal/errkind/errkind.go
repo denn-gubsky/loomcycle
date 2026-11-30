@@ -113,6 +113,14 @@ type Info struct {
 	// wire (see MarshalJSON), because the tool_result text a run persists
 	// already carries it.
 	Hint string
+
+	// Code and SQLState name a SQL Memory failure (RFC HN §3.5): the machine
+	// code an application branches on (invalid_statement, define_denied,
+	// sql_error, ...) and, for a refusal by the database, its SQLSTATE. The
+	// MCP structured error carries them; like Hint they are not on the
+	// SSE/gRPC error_info wire (infoWire), so nothing persisted changes shape.
+	Code     string
+	SQLState string
 }
 
 // infoWire is Info's JSON shape: the SSE `error_info` object, and a persisted

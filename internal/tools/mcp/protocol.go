@@ -117,6 +117,11 @@ type StructuredError struct {
 	// CorrectCallFormat is what a correct call to the tool looks like, on a
 	// failure whose shape may be the cause. Omitted otherwise.
 	CorrectCallFormat *tools.CallFormat `json:"correctCallFormat,omitempty"`
+
+	// Code and SQLState name a SQL Memory failure (RFC HN §3.5); omitted on
+	// every other failure.
+	Code     string `json:"code,omitempty"`
+	SQLState string `json:"sqlstate,omitempty"`
 }
 
 // StructuredErrorJSON renders info as the StructuredContent payload. A failure
@@ -141,6 +146,8 @@ func StructuredErrorJSON(info tools.ErrorInfo) json.RawMessage {
 		IsRetryable:       info.Retryable,
 		Description:       info.Description,
 		CorrectCallFormat: info.CallFormat,
+		Code:              info.Code,
+		SQLState:          info.SQLState,
 	}
 	// A backoff hint on a non-retryable failure would tell a caller to wait
 	// and then retry something that can never succeed. Drop it rather than
