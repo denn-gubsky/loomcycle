@@ -67,7 +67,7 @@ func channelOpQuestions(input json.RawMessage) ([]authz.Surface, error) {
 	}
 	_ = json.Unmarshal(input, &head)
 	switch head.Op {
-	case "publish", "subscribe", "peek", "ack", "release":
+	case "publish", "subscribe", "peek", "ack", "release", "listen", "unlisten":
 		return []authz.Surface{*channelQuestion(head.Op, head.Channel)}, nil
 	case "list_channels":
 		return []authz.Surface{{Action: "subscribe", Type: "channel", Name: authz.AnyInstance}}, nil
@@ -94,7 +94,8 @@ func channelQuestion(op, channel string) *authz.Surface {
 	switch op {
 	case "publish":
 		verb = "publish"
-	case "subscribe", "peek":
+	case "subscribe", "peek", "listen", "unlisten":
+		// Listening reads the channel, as subscribe does (RFC HL).
 		verb = "subscribe"
 	case "ack":
 		verb = "ack"
