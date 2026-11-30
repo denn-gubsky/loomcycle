@@ -29,6 +29,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -168,6 +169,31 @@ func (d *Document) ReconcileDeadLinks(ctx context.Context, key sqlmem.ScopeKey, 
 	// Not expressible as a join: the two live in different stores. Which is also
 	// why this class exists at all, since a cross-store delete cannot be
 	// transactional.
+	// A chunk is written row first, body second, and nothing serialises this pass
+	// against writers. A chunk whose row commits after the id walk passed its place
+	// and whose body lands before the listing above is in no live set yet has a
+	// body: without this re-read it would look orphaned and lose its text. So every
+	// candidate is checked against the chunks table again, after the listing, and
+	// only one still absent is reaped. A failed re-read deletes nothing.
+	var candidates []string
+	for _, u := range units {
+		if !live[u.chunkID] {
+			candidates = append(candidates, u.chunkID)
+		}
+	}
+	for _, b := range bodies {
+		if !live[b.chunkID] {
+			candidates = append(candidates, b.chunkID)
+		}
+	}
+	born, err := d.chunksPresent(ctx, key, candidates)
+	if err != nil {
+		return rep, err
+	}
+	for id := range born {
+		live[id] = true
+	}
+
 	for _, u := range units {
 		if live[u.chunkID] {
 			continue
@@ -238,6 +264,33 @@ func (d *Document) liveChunkIDs(ctx context.Context, key sqlmem.ScopeKey) (map[s
 		}
 		after = next
 	}
+}
+
+// chunkRecheckBatch bounds the ids one re-read binds, under every backend's
+// bound-parameter limit.
+const chunkRecheckBatch = 500
+
+// chunksPresent returns which of ids have a chunks row now.
+func (d *Document) chunksPresent(ctx context.Context, key sqlmem.ScopeKey, ids []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	for start := 0; start < len(ids); start += chunkRecheckBatch {
+		batch := ids[start:min(start+chunkRecheckBatch, len(ids))]
+		args := make([]any, len(batch))
+		marks := make([]string, len(batch))
+		for i, id := range batch {
+			args[i], marks[i] = id, "?"
+		}
+		res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE id IN (`+strings.Join(marks, ",")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range res.Rows {
+			if id := asStr(r[0]); id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out, nil
 }
 
 type chunkBodyRow struct {
