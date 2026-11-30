@@ -326,15 +326,6 @@ func Run(t *testing.T, factory Factory) {
 		{"ChannelGlobalFallbackCursorKeepsTenantsOwnMessages", testChannelGlobalFallbackCursorKeepsTenantsOwnMessages},
 		{"ChannelGetPointLookup", testChannelGetPointLookup},
 		{"ChannelsCreateConflictsOnTenantAndName", testChannelsCreateConflictsOnTenantAndName},
-		// RFC HL §1.1: a cursor per subscriber
-		{"ChannelSubscribersAdvanceApart", testChannelSubscribersAdvanceApart},
-		{"ChannelSharedSubscriberIsTheOldCursor", testChannelSharedSubscriberIsTheOldCursor},
-		{"ChannelSubscriberRegressionIsPerSubscriber", testChannelSubscriberRegressionIsPerSubscriber},
-		{"ChannelNamedSubscriberHasNoOperatorFallback", testChannelNamedSubscriberHasNoOperatorFallback},
-		{"ChannelTailCursorStartsAfterTheNewest", testChannelTailCursorStartsAfterTheNewest},
-		{"ChannelDeleteSubscriberLeavesOthers", testChannelDeleteSubscriberLeavesOthers},
-		{"ChannelSubscriberCursorSurvivesASnapshot", testChannelSubscriberCursorSurvivesASnapshot},
-		{"ChannelsDeleteRemovesEverySubscribersCursor", testChannelsDeleteRemovesEverySubscribersCursor},
 		// RFC CY hold breakpoint
 		{"ChannelHoldRoundTripsOnTheDefinition", testChannelHoldRoundTripsOnTheDefinition},
 		{"ChannelReleaseHandsOverOldestFirst", testChannelReleaseHandsOverOldestFirst},
@@ -809,7 +800,7 @@ func Run(t *testing.T, factory Factory) {
 	// pool of its own and Postgres refuses past max_connections (100 by
 	// default), whatever -parallel a machine with many cores picks.
 	sem := make(chan struct{}, contractParallelism)
-	for _, tc := range tests {
+	for _, tc := range append(tests, channelSubscriberTests()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sem <- struct{}{}

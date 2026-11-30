@@ -15,6 +15,28 @@ import (
 // cursor every reader used before; a listening run reads under its own, so
 // neither takes the other's messages.
 
+// channelSubscriberTests are Run's entries for this file, kept out of Run's
+// table so that function stays inside its funclen allowance. Each still gets
+// a store of its own.
+func channelSubscriberTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"ChannelSubscribersAdvanceApart", testChannelSubscribersAdvanceApart},
+		{"ChannelSharedSubscriberIsTheOldCursor", testChannelSharedSubscriberIsTheOldCursor},
+		{"ChannelSubscriberRegressionIsPerSubscriber", testChannelSubscriberRegressionIsPerSubscriber},
+		{"ChannelNamedSubscriberHasNoOperatorFallback", testChannelNamedSubscriberHasNoOperatorFallback},
+		{"ChannelTailCursorStartsAfterTheNewest", testChannelTailCursorStartsAfterTheNewest},
+		{"ChannelDeleteSubscriberLeavesOthers", testChannelDeleteSubscriberLeavesOthers},
+		{"ChannelSubscriberCursorSurvivesASnapshot", testChannelSubscriberCursorSurvivesASnapshot},
+		{"ChannelsDeleteRemovesEverySubscribersCursor", testChannelsDeleteRemovesEverySubscribersCursor},
+	}
+}
+
 // pubN publishes n messages to an agent-scoped channel and returns their
 // cursors in publish order.
 func pubN(t *testing.T, s store.Store, tenant, channel string, n int) []string {
