@@ -34,7 +34,8 @@ type toolEmitter func(name string, input json.RawMessage) (text string, isError 
 //   - The three multi-op META-tools are objects whose methods are the ops:
 //     Memory.get/set/delete/search(obj) → "Memory" with {op, ...obj}
 //     Channel.publish/subscribe(obj)    → "Channel" with {op, ...obj}
-//     Agent.spawn(obj)                  → "Agent" with obj
+//     Agent.<op>(obj)                   → "Agent" with {op, ...obj}
+//     Agent.spawn(obj)                  → "Agent" with obj (an op in obj wins)
 //   - EVERY OTHER allowed tool — built-ins (WebFetch, Read, HTTP, WebSearch,
 //     Grep, Glob, …) and mcp__<server>__<tool> — binds as a FLAT callable by
 //     its name (all valid JS identifiers), args verbatim:
@@ -62,12 +63,14 @@ func buildBindFunc(toolNames []string) bindFunc {
 				// add/recall and Channel.peek/list_channels from code-agents.)
 				_ = rt.Set(name, rt.NewDynamicObject(&metaTool{rt: rt, emit: emit, toolName: name}))
 			case "Agent":
-				ag := rt.NewObject()
-				// Agent.spawn maps to the Agent tool's default invocation; the
-				// Agent tool's own schema validates name/prompt at dispatch. Its
-				// result is the sub-agent's output → parse if JSON.
-				_ = ag.Set("spawn", rawCallable(rt, emit, "Agent", true))
-				_ = rt.Set(name, ag) // JS: Agent.spawn(...)
+				// Agent binds like Memory/Channel (RFC HO D4): Agent.<op>(obj)
+				// dispatches {op:"<op>", ...obj} — parallel_spawn, open, send,
+				// poll, cancel, close, and any op added later. spawn is the one
+				// exception and keeps its older form: obj goes to the tool
+				// verbatim, so an `op` inside it still wins
+				// (Agent.spawn({op:"parallel_spawn", …}) predates the methods)
+				// and without one the tool's default op (spawn) applies.
+				_ = rt.Set(name, rt.NewDynamicObject(&metaTool{rt: rt, emit: emit, toolName: name, verbatimOp: "spawn"}))
 			default:
 				// Built-in (WebFetch/Read/HTTP/…) or mcp__server__tool — a flat
 				// callable by canonical name; the tool's own schema is the
@@ -93,18 +96,25 @@ var metaReservedProps = map[string]bool{
 }
 
 // metaTool is the goja DynamicObject backing a multi-op meta-tool (Memory,
-// Channel). Property access for any non-reserved key returns an opCallable for
-// that op name — so Memory.<anyOp>(obj) dispatches {op:"<anyOp>", ...obj}
-// without the binding enumerating the op set (the tool's dispatch validates).
+// Channel, Agent). Property access for any non-reserved key returns an
+// opCallable for that op name — so Memory.<anyOp>(obj) dispatches
+// {op:"<anyOp>", ...obj} without the binding enumerating the op set (the
+// tool's dispatch validates).
 type metaTool struct {
 	rt       *goja.Runtime
 	emit     toolEmitter
 	toolName string
+	// verbatimOp, when set, names the one method that hands its object to the
+	// tool as written instead of injecting the op (Agent.spawn).
+	verbatimOp string
 }
 
 func (m *metaTool) Get(key string) goja.Value {
 	if key == "" || metaReservedProps[key] {
 		return nil // undefined → goja falls through to Object.prototype
+	}
+	if key == m.verbatimOp {
+		return m.rt.ToValue(rawCallable(m.rt, m.emit, m.toolName, true))
 	}
 	return m.rt.ToValue(opCallable(m.rt, m.emit, m.toolName, key))
 }
@@ -115,7 +125,7 @@ func (m *metaTool) Keys() []string              { return nil } // ops are open-e
 
 // opCallable builds a JS function that injects {"op": op} into its object
 // argument and dispatches it to toolName. Used for the multi-op meta-tools
-// (Memory, Channel) whose JS methods are the op names.
+// (Memory, Channel, Agent) whose JS methods are the op names.
 func opCallable(rt *goja.Runtime, emit toolEmitter, toolName, op string) func(goja.FunctionCall) goja.Value {
 	return func(call goja.FunctionCall) goja.Value {
 		input, err := opInput(rt, call, op)

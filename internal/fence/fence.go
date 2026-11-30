@@ -63,6 +63,26 @@ func EscapeUntrusted(s string) string {
 	return ltSpellings.ReplaceAllLiteralString(s, lt)
 }
 
+// IsExtensionKind reports whether kind is a caller's own label for untrusted
+// text: "x-" then 1 to 32 of [a-z0-9_-] (RFC HO D5). Such a kind keeps its
+// label, so a program can route blocks by it, and is fenced exactly as
+// "untrusted" is. The prefix is what keeps it safe: no tag the runtime gives a
+// meaning (a boundary, "system", CodeKind, a runtime-only kind) starts with
+// "x-", so a label of this form can only ever name an escaped block.
+func IsExtensionKind(kind string) bool {
+	name, ok := strings.CutPrefix(kind, "x-")
+	if !ok || len(name) == 0 || len(name) > 32 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // CodeKind is the untrusted kind whose text reaches the model exactly as
 // written, for code under review: escaping turns `Vec<T>` into `Vec‹T>`,
 // hides the difference between `&lt;` and `<`, and drops the bidi controls a

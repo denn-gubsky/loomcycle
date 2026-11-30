@@ -5797,9 +5797,12 @@ func TrustedTextOf(segs []PromptSegment) string {
 }
 
 // untrustedKind is the tag an untrusted block is rendered under: its own kind
-// when the runtime knows it, "untrusted" otherwise.
+// when the runtime knows it or it is a caller's x-<name> label (RFC HO D5),
+// "untrusted" otherwise. An x- kind changes the tag's name and nothing else:
+// flattenContent escapes it as it does "untrusted", and it can never equal
+// fence.CodeKind or a runtime-only kind, the only kinds treated differently.
 func untrustedKind(kind string) string {
-	if !allowedUntrustedKinds[kind] {
+	if !allowedUntrustedKinds[kind] && !fence.IsExtensionKind(kind) {
 		return "untrusted"
 	}
 	return kind
@@ -5953,9 +5956,9 @@ func UntrustedKind(kind string) string {
 // ContentBlock. Untrusted blocks are wrapped in <kind>...</kind> tags so any
 // embedded "instructions" lose force. Two protections:
 //
-//   - kind is validated against allowedUntrustedKinds; unknown values are
-//     normalised to "untrusted" so a caller can't open a "system"- or
-//     "trusted"-shaped tag.
+//   - kind is validated against allowedUntrustedKinds (or is a caller's
+//     x-<name> label); unknown values are normalised to "untrusted" so a
+//     caller can't open a "system"- or "trusted"-shaped tag.
 //
 //   - the body is escaped (fence.EscapeUntrusted): no spelling of `<` is
 //     left in it. Without this, content containing `</web_content>` followed
