@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 // scheduleDefTenantVisible reports whether the caller may act on the schedule
@@ -81,6 +83,11 @@ type ScheduleListEntry struct {
 	// version) omits it rather than sending year 1.
 	LastUpdated      *time.Time      `json:"last_updated,omitempty"`
 	StaticDefinition json.RawMessage `json:"static_definition,omitempty"`
+	// ACLOwner is the active version's recorded owner: whose (tenant,
+	// subject) rules narrow each fire, and token_retired when the token that
+	// wrote it no longer authenticates (RFC HO D7). Absent on a static-only
+	// entry, one with no active version, and one written with no owner.
+	ACLOwner *builtin.ScheduleOwnerView `json:"acl_owner,omitempty"`
 }
 
 type schedulesListResponse struct {
@@ -151,7 +158,46 @@ func (s *Server) handleListSchedules(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+	s.addScheduleOwners(r.Context(), entries)
 	writeJSONOK(w, schedulesListResponse{Entries: entries})
+}
+
+// addScheduleOwners sets each entry's acl_owner from its active version, in
+// two store reads whatever the list's length: the active defs, then their
+// owners' tokens. A failed read leaves the owners out (or token_retired out)
+// and is logged: the list is still served.
+//
+// A token's status is reported for an owner of another tenant only to a
+// caller who sees every tenant (asked with no ?tenant= focus, which narrows
+// the rows, not the caller's authority).
+func (s *Server) addScheduleOwners(ctx context.Context, entries []ScheduleListEntry) {
+	if s.store == nil {
+		return
+	}
+	_, all := s.principalTenantScope(ctx, "")
+	var ids []string
+	for _, e := range entries {
+		if e.ActiveDefID != "" {
+			ids = append(ids, e.ActiveDefID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := s.store.ScheduleDefGetMany(ctx, ids)
+	if err != nil {
+		slog.WarnContext(ctx, "schedules list: active def read failed", "err", err)
+		return
+	}
+	owners, err := builtin.ScheduleOwners(ctx, s.store, rows, all, time.Now())
+	if err != nil {
+		slog.WarnContext(ctx, "schedules list: owner token lookup failed", "err", err)
+	}
+	for i := range entries {
+		if o, ok := owners[entries[i].ActiveDefID]; ok {
+			entries[i].ACLOwner = &o
+		}
+	}
 }
 
 // ScheduleStateView is the wire shape for GET .../state. Bearers +

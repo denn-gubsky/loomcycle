@@ -151,3 +151,71 @@ func TestPlanOntology_ReleaseOpsRoundTrip(t *testing.T) {
 		t.Errorf("the planned change's release = %d, want 2", got)
 	}
 }
+
+// TestApplyOntologyRollbackRPC_RunQuestionsCarriesTheComparison (RFC GQ P7.4b): the
+// request's run_questions reaches the connector, and the comparison comes back with
+// every field of both runs and the questions that stopped passing; with no run the
+// field is absent.
+func TestApplyOntologyRollbackRPC_RunQuestionsCarriesTheComparison(t *testing.T) {
+	run := func(result string, rank int) connector.OntologyQuestionsRun {
+		return connector.OntologyQuestionsRun{Ran: 1, Pass: 1, Complete: true, TopDocuments: 10, Backend: "in_process",
+			Unavailable: "u", Issues: []string{"i"}, Note: "n", Questions: []connector.OntologyQuestionResult{{
+				ChunkID: "q1", Question: "Who approves leave?", Groups: []string{"HR"}, Result: result, OutOfForce: true, WouldFail: true,
+				Sources: []connector.OntologyQuestionSource{{Form: "path", Value: "/kb/leave", DocumentID: "d1", Rank: rank, Issue: "x", OutOfForce: true}},
+			}}}
+	}
+	after := run("fail", 12)
+	cmp := connector.OntologyQuestionsCompare{Before: run("pass", 2), After: &after, Unavailable: "v", Note: "job",
+		StoppedPassing: []connector.OntologyQuestionChange{{ChunkID: "q1", Question: "Who approves leave?", Result: "fail"}}}
+	mc := &mockConnector{rollbackRes: connector.ApplyOntologyRollbackResult{Tenant: "acme", QuestionsRun: &cmp}}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+
+	res, err := client.ApplyOntologyRollback(context.Background(), &loomcyclepb.ApplyOntologyRollbackRequest{Seq: 2, PlanFingerprint: "fp", RunQuestions: true})
+	if err != nil {
+		t.Fatalf("ApplyOntologyRollback: %v", err)
+	}
+	if !mc.rollbackReq.RunQuestions {
+		t.Error("run_questions did not reach the connector")
+	}
+	if got := questionsCompareFromProto(res.GetQuestionsRun()); !reflect.DeepEqual(got, &cmp) {
+		t.Errorf("questions_run = %+v\nwant %+v", got, &cmp)
+	}
+
+	mc.rollbackRes.QuestionsRun = nil
+	res, err = client.ApplyOntologyRollback(context.Background(), &loomcyclepb.ApplyOntologyRollbackRequest{Seq: 2, PlanFingerprint: "fp"})
+	if err != nil || res.QuestionsRun != nil || mc.rollbackReq.RunQuestions {
+		t.Errorf("without run_questions: %v %v, asked %+v", err, res.GetQuestionsRun(), mc.rollbackReq)
+	}
+}
+
+func questionsRunFromProto(r *loomcyclepb.OntologyQuestionsRun) *connector.OntologyQuestionsRun {
+	if r == nil {
+		return nil
+	}
+	out := &connector.OntologyQuestionsRun{Ran: int(r.GetRan()), Pass: int(r.GetPass()), Fail: int(r.GetFail()), Unresolved: int(r.GetUnresolved()),
+		NotRun: int(r.GetNotRun()), Complete: r.GetComplete(), TopDocuments: int(r.GetTopDocuments()), Backend: r.GetBackend(),
+		Unavailable: r.GetUnavailable(), Issues: r.GetIssues(), Note: r.GetNote()}
+	for _, q := range r.GetQuestions() {
+		cq := connector.OntologyQuestionResult{ChunkID: q.GetChunkId(), Question: q.GetQuestion(), Groups: q.GetGroups(), Result: q.GetResult(),
+			OutOfForce: q.GetOutOfForce(), WouldFail: q.GetWouldFail()}
+		for _, s := range q.GetSources() {
+			cq.Sources = append(cq.Sources, connector.OntologyQuestionSource{Form: s.GetForm(), Value: s.GetValue(), DocumentID: s.GetDocumentId(),
+				Rank: int(s.GetRank()), Issue: s.GetIssue(), OutOfForce: s.GetOutOfForce()})
+		}
+		out.Questions = append(out.Questions, cq)
+	}
+	return out
+}
+
+func questionsCompareFromProto(c *loomcyclepb.OntologyQuestionsCompare) *connector.OntologyQuestionsCompare {
+	if c == nil {
+		return nil
+	}
+	out := &connector.OntologyQuestionsCompare{Before: *questionsRunFromProto(c.GetBefore()), After: questionsRunFromProto(c.GetAfter()),
+		Unavailable: c.GetUnavailable(), Note: c.GetNote()}
+	for _, q := range c.GetStoppedPassing() {
+		out.StoppedPassing = append(out.StoppedPassing, connector.OntologyQuestionChange{ChunkID: q.GetChunkId(), Question: q.GetQuestion(), Result: q.GetResult()})
+	}
+	return out
+}

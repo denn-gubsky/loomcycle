@@ -1542,6 +1542,11 @@ type OntologyChange struct {
 type PlanOntologyRequest struct {
 	Tenant  string           `json:"tenant,omitempty"`
 	Changes []OntologyChange `json:"changes"`
+	// RunQuestions runs the ontology's competency questions against the tenant
+	// scope as it is now, and says which of them rest on what Changes would
+	// retire or delete (RFC GQ P7.4). With it, Changes may be empty: the plan is
+	// then of the ontology as it stands.
+	RunQuestions bool `json:"run_questions,omitempty"`
 }
 
 // OntologyPlanEntry names an entry of the ontology: its chunk, its name, the
@@ -1706,6 +1711,11 @@ type ApplyOntologyRollbackRequest struct {
 	Tenant          string `json:"tenant,omitempty"`
 	Seq             int64  `json:"seq"`
 	PlanFingerprint string `json:"plan_fingerprint"`
+	// RunQuestions runs the competency questions immediately before the
+	// rollback writes and again once it applied, and answers both
+	// (ApplyOntologyRollbackResult.QuestionsRun, RFC GQ P7.4b). A refused
+	// rollback answers no run.
+	RunQuestions bool `json:"run_questions,omitempty"`
 }
 
 // OntologyRollbackStep is one write a rollback made: the op, the entry's chunk id
@@ -1740,6 +1750,8 @@ type OntologyRollbackReport struct {
 type ApplyOntologyRollbackResult struct {
 	Tenant   string                 `json:"tenant"`
 	Rollback OntologyRollbackReport `json:"rollback"`
+	// QuestionsRun is present only when the request asked for it.
+	QuestionsRun *OntologyQuestionsCompare `json:"questions_run,omitempty"`
 }
 
 // PlanOntologyResult is a plan. It wrote nothing. Fingerprint identifies the
@@ -1764,6 +1776,113 @@ type PlanOntologyResult struct {
 	// proposal, a review rule or a reorder). "" when the ontology could not be read
 	// whole.
 	ContentVersion string `json:"content_version"`
+
+	// Questions is the run of the competency questions, present only when the
+	// request asked for it (RunQuestions).
+	Questions *OntologyQuestionsRun `json:"questions,omitempty"`
+}
+
+// The result of one competency question (OntologyQuestionResult.Result).
+const (
+	// OntologyQuestionPass: a resolved source is among the first TopDocuments
+	// documents a search for the question returns.
+	OntologyQuestionPass = "pass"
+	// OntologyQuestionFail: some source resolved and none is among them.
+	OntologyQuestionFail = "fail"
+	// OntologyQuestionUnresolved: no source of the question resolved.
+	OntologyQuestionUnresolved = "unresolved"
+	// OntologyQuestionNotRun: no embedder, or the run's time budget ran out.
+	OntologyQuestionNotRun = "not_run"
+)
+
+// OntologyQuestionsRun is a run of the tenant ontology's competency questions
+// (RFC GQ P7.4): each question's title searched in the tenant scope with the
+// ontology's own documents left out, and its expected sources looked for among
+// the first TopDocuments documents. Nothing is stored, and no document title is
+// returned.
+//
+// Ran counts the questions that got a verdict (pass, fail or unresolved);
+// NotRun those that did not. Complete is false when any question was not run.
+// Unavailable says why questions were not run when the reason is the server's
+// (no embedder, a failed search), "" otherwise. Backend names the search that
+// ran. Issues are the Questions section's own advisories and each question's,
+// prefixed with the question. Note is set when a retire or delete was counted
+// against the sources: a retired or deleted entry's documents stay searchable,
+// so OutOfForce and WouldFail are a dependency verdict, not a search result.
+type OntologyQuestionsRun struct {
+	Ran          int                      `json:"ran"`
+	Pass         int                      `json:"pass"`
+	Fail         int                      `json:"fail"`
+	Unresolved   int                      `json:"unresolved"`
+	NotRun       int                      `json:"not_run"`
+	Complete     bool                     `json:"complete"`
+	TopDocuments int                      `json:"top_documents"`
+	Backend      string                   `json:"backend"`
+	Unavailable  string                   `json:"unavailable,omitempty"`
+	Issues       []string                 `json:"issues"`
+	Note         string                   `json:"note,omitempty"`
+	Questions    []OntologyQuestionResult `json:"questions"`
+}
+
+// OntologyQuestionResult is one question's run, in document order. OutOfForce:
+// a resolved source's document is of a class the plan's changes retire or
+// delete (subclasses and former names included), or is the subject of an
+// instance they retire or delete. WouldFail: the question passes now and every
+// source that put it among the first documents is out of force.
+type OntologyQuestionResult struct {
+	ChunkID    string                   `json:"chunk_id"`
+	Question   string                   `json:"question"`
+	Groups     []string                 `json:"groups,omitempty"`
+	Result     string                   `json:"result"`
+	Sources    []OntologyQuestionSource `json:"sources"`
+	OutOfForce bool                     `json:"out_of_force"`
+	WouldFail  bool                     `json:"would_fail"`
+}
+
+// OntologyQuestionSource is one @expect line of a question. DocumentID is the
+// document it resolved to ("" with Issue when it did not); Rank its place among
+// the documents the search returned, 1 first (0 when it was not returned or the
+// question was not run); OutOfForce as on the question, for this source alone.
+type OntologyQuestionSource struct {
+	Form       string `json:"form"`
+	Value      string `json:"value"`
+	DocumentID string `json:"document_id,omitempty"`
+	Rank       int    `json:"rank,omitempty"`
+	Issue      string `json:"issue,omitempty"`
+	OutOfForce bool   `json:"out_of_force,omitempty"`
+}
+
+// OntologyQuestionAbsent is OntologyQuestionChange.Result for a question that
+// passed before a write and is not in the run after it.
+const OntologyQuestionAbsent = "absent"
+
+// OntologyQuestionsCompare is the competency questions run before and after an
+// ontology write: accepting a proposal, or rolling back to a release, asked with
+// run_questions (RFC GQ P7.4b). Before is the run against the ontology as it
+// stood immediately before the write; After the run once the write returned.
+// Neither counts a change as out of force: each is a run of the ontology as it
+// stands. StoppedPassing lists the questions that passed before and do not
+// pass after, each with its result after. Nothing is stored.
+//
+// After is nil, with Unavailable saying why, when the run after the write
+// failed; the write stands either way. Note is set when the write started a
+// job (a class rename or a class merge): After is the state right after the
+// call returned, before the job carried the change through stored rows.
+type OntologyQuestionsCompare struct {
+	Before         OntologyQuestionsRun     `json:"before"`
+	After          *OntologyQuestionsRun    `json:"after,omitempty"`
+	StoppedPassing []OntologyQuestionChange `json:"stopped_passing"`
+	Unavailable    string                   `json:"unavailable,omitempty"`
+	Note           string                   `json:"note,omitempty"`
+}
+
+// OntologyQuestionChange is a question that stopped passing: its chunk, its
+// text, and its result after the write (fail, unresolved, not_run, or absent
+// when it is no longer in the run).
+type OntologyQuestionChange struct {
+	ChunkID  string `json:"chunk_id"`
+	Question string `json:"question"`
+	Result   string `json:"result"`
 }
 
 // OntologyRelease is the header of one complete release of the tenant

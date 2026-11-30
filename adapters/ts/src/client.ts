@@ -1318,19 +1318,26 @@ export class LoomcycleClient {
    * `bodyText` carries `applied`), `rename_job_pending`, `entry_locked`,
    * `invalid_request`, `invalid_body`, `entry_not_found`, `forbidden`,
    * `unavailable`.
+   *
+   * With `runQuestions` the competency questions run immediately before the
+   * rollback writes and again once it applied, and the result carries
+   * `questions_run` ({@link OntologyQuestionsCompare}). A refused rollback
+   * answers no run; nothing is stored.
    */
   async rollbackOntology(
     seq: number,
     planFingerprint: string,
-    opts?: { tenant?: string; signal?: AbortSignal },
+    opts?: { tenant?: string; runQuestions?: boolean; signal?: AbortSignal },
   ): Promise<ApplyOntologyRollbackResult> {
     const q = opts?.tenant !== undefined
       ? `?tenant=${encodeURIComponent(opts.tenant)}`
       : "";
+    const body: Record<string, unknown> = { seq, plan_fingerprint: planFingerprint };
+    if (opts?.runQuestions) body.run_questions = true;
     return postJSON<ApplyOntologyRollbackResult>(
       this.ctx,
       `/v1/_ontology/rollback${q}`,
-      { seq, plan_fingerprint: planFingerprint },
+      body,
       opts,
     );
   }

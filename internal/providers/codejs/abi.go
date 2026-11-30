@@ -46,4 +46,6 @@ package codejs
 //	1.3.0  run(input) gets `input.untrusted`; a spawn's `untrusted` list takes
 //	       `{ref: "input"}` to forward it.
 //	1.4.0  run(input) gets `input.trusted_prompt`: the trusted text alone.
-const ABIVersion = "1.4.0"
+//	1.5.0  Agent.<op>(obj) for every Agent op (parallel_spawn, open, send,
+//	       poll, cancel, close); an `x-<name>` untrusted kind keeps its label.
+const ABIVersion = "1.5.0"

@@ -104,6 +104,26 @@ the block is fenced under (`untrusted` when the caller gave none, or one the
 runtime does not know). Read evidence from here; do not cut it back out of
 `input.prompt`.
 
+#### Untrusted kinds
+
+The kinds a caller may write on an untrusted block (on a run's segments, or
+in a spawn's `untrusted` list) are `untrusted` (the default), `user_input`,
+`web_content`, `tool_output`, `search_result`, `uploaded_cv`, `qa_question`
+and `code`. Three more are the runtime's alone: `run_metadata`,
+`recent_history` and `channel_message`; a caller that writes one gets
+`untrusted`. Two more are kept as written on a run's segments: `file_content`
+(text extracted from a file) and `attached_file` (a file a person attached in
+a chat, which the chat bridges send). A spawn's `untrusted` list takes only
+the eight above and `x-` kinds.
+
+A caller may also name its **own** kind: `x-` followed by 1 to 32 of
+`a-z`, `0-9`, `_` and `-`, such as `x-articles`. The label is kept, so a
+program can route blocks by it (`input.untrusted[i].kind === "x-articles"`),
+and a model child sees the block inside `<x-articles>…</x-articles>`; in
+every other way it is an `untrusted` block — escaped the same, never a
+boundary, never instructions. Any other kind, including an `x-` kind with
+upper case, other characters or a longer name, becomes `untrusted`.
+
 `input.trusted_prompt` is the other half: the caller's instructions without
 the evidence. The runtime builds it from the blocks the caller declared
 trusted, never from the fenced text, so no untrusted block reaches it however
@@ -166,7 +186,8 @@ tool, built-in or MCP, is callable. A tool you didn't allow is not a
 |---|---|---|
 | `Memory.<op>(obj)` | Memory | multi-op meta-tool; `<op>` is any Memory op (get/set/delete/list/incr/search/merge/append_dedupe/bounded_list/add/recall); obj is the input minus `op` |
 | `Channel.<op>(obj)` | Channel | multi-op meta-tool; `<op>` is any Channel op (publish/subscribe/ack/peek/list_channels); subscribe is a non-blocking peek |
-| `Agent.spawn(obj)` | Agent | spawn an LLM (or code) sub-agent; returns its final text **behind an attribution header**, or, with `result: "object"`, an object with its status, answer and token usage — see Return types. Text the child must treat as data goes in `untrusted`, not in `prompt`; `untrusted: [{ ref: "input" }]` passes on the run's own untrusted input |
+| `Agent.spawn(obj)` | Agent | spawn an LLM (or code) sub-agent; returns its final text **behind an attribution header**, or, with `result: "object"`, an object with its status, answer and token usage — see Return types. Text the child must treat as data goes in `untrusted`, not in `prompt`; `untrusted: [{ ref: "input" }]` passes on the run's own untrusted input. `obj` goes to the tool as written, so `Agent.spawn({ op: "poll", … })` still works |
+| `Agent.<op>(obj)` | Agent | every other Agent op: `parallel_spawn`, `open`, `send`, `poll`, `cancel`, `close`; obj is the input minus `op` — see **Fan out** below |
 | `WebFetch(obj)` / `Read(obj)` / `HTTP(obj)` / `WebSearch(obj)` / … | the built-in of that name | every other allowed **built-in**, flat by canonical name |
 | `mcp__<server>__<tool>(obj)` | that MCP tool | every allowed MCP tool, flat by name |
 
@@ -221,6 +242,33 @@ valid JSON falls back to the raw string rather than throwing.
 > handled outcome, never as an assertion failure.
 (Return type follows the tool, never the content — so the same code works
 whether a fetched page is JSON or HTML.)
+
+### Fan out
+
+`Agent.parallel_spawn` runs several children at once and returns
+`{ results: [...] }`, one row per entry in the order given. Every Agent op
+returns a parsed object. With `result: "object"` on the call, each row's
+`result` is the child's object (the shape above), in place of `output`:
+
+```js
+function run(input) {
+  var r = Agent.parallel_spawn({
+    spawns: [
+      { name: "summarize", prompt: "Summarize the article.", untrusted: [{ text: a, kind: "x-articles" }] },
+      { name: "summarize", prompt: "Summarize the article.", untrusted: [{ text: b, kind: "x-articles" }] }
+    ],
+    result: "object"
+  });
+  // r.results[i] = { index, agent, ok, run_id, result: { status, final_text, structured, usage, error, … } }
+  var done = r.results.filter(function (x) { return x.result.status === "completed"; });
+  return { final_text: done.map(function (x) { return x.result.final_text; }).join("\n") };
+}
+```
+
+The two forms are the same call: `Agent.parallel_spawn(obj)` is
+`Agent.spawn({ op: "parallel_spawn", ...obj })`, recorded and replayed
+identically. With `mode: "poll"` the call returns at once with a `batch_id`;
+read the children later with `Agent.poll({ batch_id: b.batch_id, wait: "all" })`.
 
 A tool the loop returns as an error surfaces as a **catchable** JS
 `throw` (`try { … } catch (e) { … }`); an uncaught throw fails the run
@@ -280,7 +328,7 @@ tests and snapshot equality.
   design center is the ~100ms-budget glue step.
 - **One tool call at a time.** Parallel tool calls within one code-agent are
   out of v1 (each loop turn advances the replay by one call). Fan out with
-  `Agent.spawn(...)`, which is already concurrent at the loomcycle layer.
+  `Agent.parallel_spawn(...)`, which runs the children concurrently.
 - **Resumable across restart / replica.** A code-agent holds no in-process
   state between tool calls: each turn re-runs `run()` from the top and
   *replays* the tool results recorded in the run transcript, dispatching only
@@ -363,5 +411,5 @@ tests and snapshot equality.
   `op=self` reports both, in `run_budget`: `wall_limit_ms` and
   `wall_elapsed_ms` beside the budget's figures.
 - **ABI versioning.** The JS-side API is versioned on its own semver
-  (currently 1.4.0), separate from loomcycle's release vector. Breaking a
+  (currently 1.5.0), separate from loomcycle's release vector. Breaking a
   signature is a major bump with a deprecation window.

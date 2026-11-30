@@ -3924,6 +3924,23 @@ type AgentDefStore interface {
 	// op). Retiring a NON-active version leaves the pointer untouched.
 	AgentDefSetRetired(ctx context.Context, defID string, retired bool) error
 
+	// AgentDefSetActiveRetireOthers is AgentDefSetActive followed by the
+	// retirement of every OTHER live version of (tenantID, name), in one
+	// transaction, so no reader sees the pointer moved with the old
+	// versions still live, or the versions retired with the pointer
+	// unmoved (RFC HO D6). The same def/name/tenant checks as
+	// AgentDefSetActive apply. Only rows of tenantID are touched: another
+	// tenant's versions of the name, and the shared "" tenant's when
+	// tenantID is not "", stay as they are.
+	//
+	// refuseOperatorAuthored: when true and one of the versions to retire
+	// is operator-authored, nothing is written and the call fails — the
+	// in-transaction backstop of the rule that a member may not retire an
+	// operator's version (RFC FY Part B).
+	//
+	// Returns the def_ids it retired (empty when there were none).
+	AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, refuseOperatorAuthored bool) ([]string, error)
+
 	// BackfillAgentDefContentSHA256 walks every agent_defs row with a
 	// NULL or empty content_sha256, calls signFn with the row's
 	// (name, definition) JSON to compute the canonical hash, and
@@ -4398,6 +4415,9 @@ type ScheduleDefStore interface {
 
 	ScheduleDefCreate(ctx context.Context, row ScheduleDefRow) (ScheduleDefRow, error)
 	ScheduleDefGet(ctx context.Context, defID string) (ScheduleDefRow, error)
+	// ScheduleDefGetMany returns the rows of defIDs, any order; an id with no
+	// row is left out. A listing reads many defs in a few queries this way.
+	ScheduleDefGetMany(ctx context.Context, defIDs []string) ([]ScheduleDefRow, error)
 	ScheduleDefGetByNameVersion(ctx context.Context, name string, version int) (ScheduleDefRow, error)
 	ScheduleDefListByName(ctx context.Context, name string) ([]ScheduleDefRow, error)
 	ScheduleDefListChildren(ctx context.Context, parentDefID string) ([]ScheduleDefRow, error)
@@ -4640,6 +4660,10 @@ type OperatorTokenStore interface {
 	// never stored; only token_hash = SHA-256(pepper‖token).
 	OperatorTokenDefCreate(ctx context.Context, row OperatorTokenDefRow) (OperatorTokenDefRow, error)
 	OperatorTokenDefGet(ctx context.Context, defID string) (OperatorTokenDefRow, error)
+	// OperatorTokenDefGetMany returns the rows of defIDs keyed by def_id; an id
+	// with no row is absent. Not tenant-filtered: the caller holds ids it read
+	// from rows it may see, and decides what of each token it may report.
+	OperatorTokenDefGetMany(ctx context.Context, defIDs []string) (map[string]OperatorTokenDefRow, error)
 	// OperatorTokenDefGetByTokenHash is the auth hot path: a single
 	// indexed lookup. Returns ErrNotFound when no row matches. Validity
 	// (retired_at vs now) is decided by the caller (the auth layer),

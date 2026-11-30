@@ -125,6 +125,28 @@ func (s *Store) OperatorTokenDefGet(ctx context.Context, defID string) (store.Op
 	return row, err
 }
 
+// OperatorTokenDefGetMany reads the rows of defIDs in one query. An id with
+// no row is absent from the map.
+func (s *Store) OperatorTokenDefGetMany(ctx context.Context, defIDs []string) (map[string]store.OperatorTokenDefRow, error) {
+	out := make(map[string]store.OperatorTokenDefRow, len(defIDs))
+	if len(defIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, operatorTokenDefSelect+` WHERE def_id = ANY($1)`, defIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		r, err := scanOperatorTokenDef(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[r.DefID] = r
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) OperatorTokenDefGetByTokenHash(ctx context.Context, tokenHash string) (store.OperatorTokenDefRow, error) {
 	row, err := scanOperatorTokenDef(s.pool.QueryRow(ctx, operatorTokenDefSelect+` WHERE token_hash = $1`, tokenHash))
 	if errors.Is(err, pgx.ErrNoRows) {

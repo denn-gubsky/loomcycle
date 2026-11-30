@@ -15,6 +15,7 @@ import (
 	"net/http"
 
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 // ontologyPlanBodyLimit bounds the request: at most 50 changes, each an edit body of
@@ -22,21 +23,23 @@ import (
 // Shared with the gRPC and MCP twins.
 const ontologyPlanBodyLimit = connector.OntologyPlanMaxRequestBytes
 
-// handleOntologyPlan serves POST /v1/_ontology/plan. The body is {changes: [...]};
-// an admin may focus another tenant with ?tenant=, as on the other ontology routes.
+// handleOntologyPlan serves POST /v1/_ontology/plan. The body is {changes: [...],
+// run_questions?}; an admin may focus another tenant with ?tenant=, as on the other
+// ontology routes.
 func (s *Server) handleOntologyPlan(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Changes []connector.OntologyChange `json:"changes"`
+		Changes      []connector.OntologyChange `json:"changes"`
+		RunQuestions bool                       `json:"run_questions"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, ontologyPlanBodyLimit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_body",
-			"expected {\"changes\": [{\"op\": \"retire|rename|move|edit|delete\", \"entry\": \"<chunk id>\", …} or {\"op\": \"proposal\", \"id\": \"<proposal chunk id>\"}]}, at most 64 KiB")
+			"expected {\"changes\": [{\"op\": \"retire|rename|move|edit|delete\", \"entry\": \"<chunk id>\", …} or {\"op\": \"proposal\", \"id\": \"<proposal chunk id>\"}], \"run_questions\": false}, at most 64 KiB")
 		return
 	}
 	res, err := s.PlanOntology(r.Context(), connector.PlanOntologyRequest{
-		Tenant: r.URL.Query().Get("tenant"), Changes: body.Changes,
+		Tenant: r.URL.Query().Get("tenant"), Changes: body.Changes, RunQuestions: body.RunQuestions,
 	})
 	if err != nil {
 		writeOntologyPlanError(w, err)
@@ -81,7 +84,8 @@ func (s *Server) PlanOntology(ctx context.Context, req connector.PlanOntologyReq
 			"planning ontology changes needs SQL Memory; none is configured")
 	}
 	tenant := s.adminFocusedTenant(ctx, req.Tenant)
-	res, err := s.ontologyDocument().PlanOntology(s.ontologyDocCtx(ctx, memInject{Tenant: tenant}), req.Changes)
+	res, err := s.ontologyDocument().PlanOntologyWith(s.ontologyDocCtx(ctx, memInject{Tenant: tenant}), req.Changes,
+		builtin.PlanOntologyOptions{RunQuestions: req.RunQuestions})
 	res.Tenant = tenant
 	if err != nil && connector.OntologyPlanCode(err) == "" {
 		slog.ErrorContext(ctx, "ontology plan failed", "tenant", tenant, "err", err)
