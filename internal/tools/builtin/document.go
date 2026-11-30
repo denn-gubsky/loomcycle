@@ -5762,14 +5762,6 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 	// Raw escape hatch: route the model's SELECT straight to SQL Memory (the
 	// validator gates it — read-only, no ATTACH/etc.).
 	if in.SQL != "" {
-		// A raw SELECT can read any chunk row, and no filter can be put into SQL the
-		// caller wrote without parsing it, so with the ontology's questions withheld
-		// from this caller (RFC GQ P7.2) it is refused rather than answered with them.
-		if questionWithholdingOf(ctx).active() {
-			return errPermission("query_chunks: raw sql is not available on the tenant scope off the operator plane while "+
-				"the tenant ontology holds chunks this caller may not read",
-				"Use the structured filters (document_id, type, status, tag, parent_id, under_path), which leave those chunks out."), nil
-		}
 		// Raw escape hatch: pass the model's SQL straight to the Manager (NO
 		// Rebind — the model uses the tier's native placeholders; rebinding
 		// could corrupt a `?` inside a string literal). Validator-gated.
@@ -5777,7 +5769,14 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 		if err != nil {
 			return docRawSQLFail("query_chunks: "+err.Error(), err), nil
 		}
-		return jsonResult(map[string]any{"columns": res.Columns, "rows": res.Rows, "truncated": res.Truncated})
+		// The ontology's questions, off the operator plane (RFC GQ P7.2): filtered
+		// out of the rows, never a refusal — the knowledge base's code agents read
+		// through raw SQL. What the filter cannot catch is on rawSQLRows.
+		rows, err := d.rawSQLRows(ctx, key, res.Rows)
+		if err != nil {
+			return errTransient("query_chunks: "+err.Error(), "Try again; the structured filters leave those chunks out too."), nil
+		}
+		return jsonResult(map[string]any{"columns": res.Columns, "rows": rows, "truncated": res.Truncated})
 	}
 	limit := in.Limit
 	if limit <= 0 || limit > 1000 {

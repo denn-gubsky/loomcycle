@@ -21,6 +21,17 @@ import (
 // the tenant ontology's Questions subtree. The zero value withholds nothing.
 type questionWithholding struct {
 	chunks map[string]bool
+	// questions are the question chunks among them, whose exact texts a raw SQL answer
+	// is also filtered on (rawSQLRows). Empty in the fail-closed case, where the
+	// whole ontology document is withheld and which chunks are questions is not known.
+	questions []string
+	// wholeDocument: the fail-closed case.
+	wholeDocument bool
+}
+
+// withholdsEither reports whether either end of a statement is withheld.
+func (w *questionWithholding) withholdsEither(s statementRow) bool {
+	return w.withholds(s.FromID) || w.withholds(s.ToID)
 }
 
 // withholds reports whether the chunk is part of the Questions subtree withheld from
@@ -65,7 +76,11 @@ func (d *Document) questionWithholdingFor(ctx context.Context, key sqlmem.ScopeK
 		if len(read.questionChunks) == 0 {
 			return nil, nil
 		}
-		return &questionWithholding{chunks: read.questionChunks}, nil
+		w := &questionWithholding{chunks: read.questionChunks}
+		for _, q := range read.Questions {
+			w.questions = append(w.questions, q.ChunkID)
+		}
+		return w, nil
 	}
 	docID, err := d.resolveOntologyID(ctx, key)
 	if err != nil {
@@ -81,7 +96,7 @@ func (d *Document) questionWithholdingFor(ctx context.Context, key sqlmem.ScopeK
 	if res.Truncated {
 		return nil, errors.New("the ontology document holds more chunks than one read returns, so the chunks to withhold are not known")
 	}
-	w := &questionWithholding{chunks: make(map[string]bool, len(res.Rows))}
+	w := &questionWithholding{chunks: make(map[string]bool, len(res.Rows)), wholeDocument: true}
 	for _, r := range res.Rows {
 		if len(r) > 0 {
 			w.chunks[asStr(r[0])] = true
@@ -196,6 +211,71 @@ func (w *questionWithholding) filterRows(res tools.Result) tools.Result {
 	res.Text = string(out)
 	return res
 }
+
+// rawSQLRows filters the answer to a raw query_chunks SELECT. The SQL is the caller's,
+// so the filter is on what came back, not on what was read: a row goes when any of its
+// cells is a withheld chunk's id, or exactly a question's title or the body of any of
+// its revisions (chunk_revisions keeps every body a question had).
+//
+// Not a view over the tables. A TEMP VIEW shadowing chunks needs a writable
+// transaction on Postgres (raw reads run READ ONLY, the write backstop), and a
+// schema-qualified name (main.chunks, <schema>.chunks) reads past it on both tiers.
+//
+// WHAT THIS DOES NOT CATCH, so what a raw SELECT can still learn: a value derived from
+// a question's text (substr, lower, a concatenation, a hash), an aggregate over its rows
+// (COUNT of the ontology document's chunks), and a group heading's title selected
+// without its id. A row of another chunk whose cell equals a question's exact title is
+// dropped too.
+//
+// In the fail-closed case (the ontology could not be read whole) which chunks are
+// questions is not known, so their texts are not either: the raw read is refused.
+func (d *Document) rawSQLRows(ctx context.Context, key sqlmem.ScopeKey, rows [][]any) ([][]any, error) {
+	w := questionWithholdingOf(ctx)
+	if !w.active() {
+		return rows, nil
+	}
+	if w.wholeDocument {
+		return nil, errors.New("the tenant ontology could not be read whole, so which of its chunks to leave out of a raw query is not known; try again")
+	}
+	texts := map[string]bool{}
+	for start := 0; start < len(w.questions); start += questionTextBatch {
+		batch := w.questions[start:min(start+questionTextBatch, len(w.questions))]
+		ph, args := inPlaceholders(batch)
+		res, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id IN (`+ph+`)
+			UNION SELECT body FROM chunk_revisions WHERE chunk_id IN (`+ph+`)`, append(args, args...)...)
+		if err != nil {
+			return nil, err
+		}
+		if res.Truncated {
+			return nil, errors.New("the ontology's questions hold more text than one read returns, so a raw query cannot be filtered on it")
+		}
+		for _, r := range res.Rows {
+			if t := asStr(r[0]); strings.TrimSpace(t) != "" {
+				texts[t] = true
+			}
+		}
+	}
+	kept := make([][]any, 0, len(rows))
+	for _, r := range rows {
+		drop := false
+		for _, cell := range r {
+			if v := asStr(cell); w.chunks[v] || texts[v] {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			kept = append(kept, r)
+		}
+	}
+	return kept, nil
+}
+
+// questionTextBatch bounds one IN list of question ids, small so one batch's distinct
+// titles and revision bodies stay well under the SQL row cap (a cut batch refuses
+// the raw read rather than filter on part of the text). At most
+// MaxQuestionsPerSection / 20 = 10 reads, paid only by a raw query_chunks.
+const questionTextBatch = 20
 
 func (w *questionWithholding) namesWithheld(m map[string]any) bool {
 	for _, k := range withheldRowKeys {

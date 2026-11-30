@@ -1989,7 +1989,9 @@ func (d *Document) getEdge(ctx context.Context, key sqlmem.ScopeKey, in docInput
 	if err != nil {
 		return errFrom("get_edge: "+err.Error(), err), nil
 	}
-	if len(res.Rows) == 0 {
+	// A statement with an end among the ontology's withheld questions does not exist
+	// for this caller (RFC GQ P7.2): the same answer as for an id no statement has.
+	if len(res.Rows) == 0 || questionWithholdingOf(ctx).withholdsEither(scanStatement(res.Rows[0])) {
 		return errNotFound("get_edge: no such statement: "+in.ID, "List statements with op=get_edges."), nil
 	}
 	r := res.Rows[0]

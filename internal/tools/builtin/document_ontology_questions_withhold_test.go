@@ -183,8 +183,9 @@ func TestWithheldQuestions_GraphRecallNeitherStartsFromNorWalksThroughThem(t *te
 	})
 }
 
-// TestWithheldQuestions_QueryChunksLeavesThemOutAndRefusesRawSQL.
-func TestWithheldQuestions_QueryChunksLeavesThemOutAndRefusesRawSQL(t *testing.T) {
+// TestWithheldQuestions_QueryChunksLeavesThemOut: the structured filter leaves the
+// Questions subtree out before its LIMIT.
+func TestWithheldQuestions_QueryChunksLeavesThemOut(t *testing.T) {
 	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
 		q := map[string]any{"op": "query_chunks", "document_id": f.ontology}
 		op, _ := f.exec(f.operator, copyMap(q))
@@ -195,12 +196,80 @@ func TestWithheldQuestions_QueryChunksLeavesThemOutAndRefusesRawSQL(t *testing.T
 		if got := rowIDs(raw, "chunks", "id"); contains(got, f.q) || contains(got, f.group) || contains(got, f.header) || len(got) == 0 {
 			t.Errorf("a reader's query_chunks = %v", got)
 		}
-		sql := map[string]any{"op": "query_chunks", "sql": "SELECT id, title FROM chunks"}
-		if _, r := f.exec(f.reader, copyMap(sql)); !r.IsError || !strings.Contains(r.Text, "raw sql is not available") {
-			t.Errorf("a reader's raw sql = %s, want the refusal", r.Text)
+	})
+}
+
+// TestWithheldQuestions_RawSQLAnswersWithoutThem: the knowledge base's code agents read
+// through raw query_chunks SQL, so with a Questions section present those reads still
+// answer — the same statements the bundle sends (sqlLiveParts, sqlChunkMeta,
+// sqlChunkClass, the per-document COUNT) — and no row names a question, by id or by its
+// exact title or body. The operator plane still reads them.
+func TestWithheldQuestions_RawSQLAnswersWithoutThem(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		read, _ := f.d.tenantOntologyRead(f.operator)
+		lit := func(ids ...string) string { return "'" + strings.Join(ids, "', '") + "'" }
+		kb := map[string]string{
+			"sqlLiveParts": "SELECT id, COALESCE(anchor, ''), COALESCE(stable_id, '') FROM chunks WHERE document_id = " +
+				lit(f.ontology) + " AND id <> " + lit(read.RootChunkID) + " AND invalid_at IS NULL ORDER BY id",
+			"sqlChunkMeta": "SELECT id, document_id, COALESCE(anchor, ''), COALESCE(stable_id, ''), COALESCE(invalid_at, 0) " +
+				"FROM chunks WHERE id IN (" + lit(f.q, f.plain, f.group) + ")",
+			"sqlChunkClass": "SELECT c.id, COALESCE(c.type, ''), CASE WHEN COALESCE(m.subject, '') <> '' THEN 1 ELSE 0 END " +
+				"FROM chunks c LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id WHERE c.id IN (" + lit(f.q, f.plain) + ")",
+			"count":     "SELECT document_id, COUNT(*) FROM chunks WHERE document_id IN (" + lit(f.ontology, f.plainDoc) + ") AND invalid_at IS NULL GROUP BY document_id",
+			"titles":    "SELECT title FROM chunks WHERE document_id = " + lit(f.ontology),
+			"revisions": "SELECT body FROM chunk_revisions",
 		}
-		if _, r := f.exec(f.operator, copyMap(sql)); r.IsError || !strings.Contains(r.Text, f.q) {
-			t.Errorf("the operator's raw sql = %s, want the question's row", r.Text)
+		for name, sql := range kb {
+			v := map[string]any{"op": "query_chunks", "sql": sql}
+			_, r := f.exec(f.reader, copyMap(v))
+			if r.IsError {
+				t.Errorf("%s: a reader's raw sql was refused: %s", name, r.Text)
+				continue
+			}
+			if f.mentions(r.Text) {
+				t.Errorf("%s: a reader's rows name a question: %s", name, r.Text)
+			}
+			switch name {
+			case "sqlLiveParts", "sqlChunkMeta", "sqlChunkClass", "count":
+				if !strings.Contains(r.Text, `"rows":[[`) {
+					t.Errorf("%s: a reader's answer has no rows: %s", name, r.Text)
+				}
+			}
+			if name == "sqlChunkMeta" && !strings.Contains(r.Text, f.plain) {
+				t.Errorf("sqlChunkMeta: a reader lost the ordinary chunk: %s", r.Text)
+			}
+			if name == "sqlLiveParts" || name == "sqlChunkMeta" || name == "titles" || name == "revisions" {
+				if _, o := f.exec(f.operator, copyMap(v)); o.IsError || !(strings.Contains(o.Text, f.q) || strings.Contains(o.Text, "risk note policy") ||
+					strings.Contains(o.Text, "@expect key policy:risk")) {
+					t.Errorf("%s: the operator's rows lack the question: %s", name, o.Text)
+				}
+			}
+		}
+	})
+}
+
+// TestWithheldQuestions_GetEdgeOfTheirStatementIsNotFound: a statement with a question
+// at either end answers as a statement that does not exist; the operator reads it.
+func TestWithheldQuestions_GetEdgeOfTheirStatementIsNotFound(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		edges, _ := f.exec(f.operator, map[string]any{"op": "get_edges", "document_id": f.plainDoc})
+		var stmt string
+		for _, e := range anyList(edges["edges"]) {
+			if m, _ := e.(map[string]any); m["to_id"] == f.q {
+				stmt, _ = m["id"].(string)
+			}
+		}
+		if stmt == "" {
+			t.Fatalf("no statement to the question among %v", edges)
+		}
+		if _, o := f.exec(f.operator, map[string]any{"op": "get_edge", "id": stmt}); o.IsError {
+			t.Fatalf("the operator's get_edge: %s", o.Text)
+		}
+		absent := strings.Repeat("0", 32)
+		_, got := f.exec(f.reader, map[string]any{"op": "get_edge", "id": stmt})
+		_, want := f.exec(f.reader, map[string]any{"op": "get_edge", "id": absent})
+		if !got.IsError || strings.ReplaceAll(got.Text, stmt, "<id>") != strings.ReplaceAll(want.Text, absent, "<id>") {
+			t.Errorf("a reader's get_edge of the question's statement = %s\nof one that does not exist = %s", got.Text, want.Text)
 		}
 	})
 }
