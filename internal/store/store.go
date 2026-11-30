@@ -3749,6 +3749,12 @@ type ChannelStore interface {
 	// The shared subscriber is refused: it is every reader's.
 	ChannelDeleteSubscriber(ctx context.Context, subscriber string) (int, error)
 
+	// ChannelSweepRunCursors removes the cursors of listening runs
+	// (subscriber ChannelRunSubscriber) whose run has ended or no longer
+	// exists, and returns how many. A run deletes its own when it ends; this
+	// catches one that ended without doing so (a crash, a lost replica).
+	ChannelSweepRunCursors(ctx context.Context) (int, error)
+
 	// ChannelSweepExpired deletes every channel_messages row whose
 	// expires_at has passed. Returns the deleted row count for the
 	// sweeper's log line. Safe under concurrent sweepers; mirrors

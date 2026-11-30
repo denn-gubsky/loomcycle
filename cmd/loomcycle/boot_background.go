@@ -996,6 +996,13 @@ func (b *boot) startChannelsSweeper() {
 				if swept > 0 {
 					slog.Info("channels sweep: deleted expired rows", "rows", swept)
 				}
+				// RFC HL: the cursors of listening runs that ended without
+				// removing them (a crash, a lost replica).
+				if n, err := storeIface.ChannelSweepRunCursors(ctx); err != nil {
+					slog.Error("channels sweep: run cursors", "err", err)
+				} else if n > 0 {
+					slog.Info("channels sweep: deleted the cursors of ended runs", "cursors", n)
+				}
 				if now := time.Now(); now.Sub(lastFeedSweep) >= time.Hour {
 					lastFeedSweep = now
 					purged, err := builtin.SweepDocumentFeeds(ctx, storeIface, builtin.DocumentFeedIdleTTL, now)

@@ -6861,6 +6861,22 @@ func (s *Store) ChannelDeleteSubscriber(ctx context.Context, subscriber string) 
 	return int(tag.RowsAffected()), nil
 }
 
+// ChannelSweepRunCursors — see store.Store doc. The run id is what follows
+// the "run:" prefix of the subscriber.
+func (s *Store) ChannelSweepRunCursors(ctx context.Context) (int, error) {
+	// #nosec G202 -- the IN list is $n placeholders
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM channel_cursors c
+		 WHERE c.subscriber LIKE 'run:%'
+		   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = substring(c.subscriber from 5)
+		                   AND r.status NOT IN (`+pgPlaceholders(1, len(store.TerminalRunStatuses))+`))`,
+		store.TerminalRunStatusArgs()...)
+	if err != nil {
+		return 0, fmt.Errorf("channel sweep run cursors: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // ChannelListCursorsForScope — see store.Store doc. v0.9.x introspection.
 func (s *Store) ChannelListCursorsForScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) ([]store.ChannelCursorEntry, error) {
 	fallback := tenantID
