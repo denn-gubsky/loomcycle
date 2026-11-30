@@ -260,7 +260,7 @@ A refusal by the SQL handler throws `LoomcycleSqlError` whatever its status:
 
 | Field | Meaning |
 |---|---|
-| `e.code` | `invalid_statement` (400), `scope_denied` (403), `define_denied` (403), `read_only` (403), `quota_exceeded` (413), `timeout` (504), `sql_error` (409 for a unique violation, else 422), `sqlmem_disabled` (503), `invalid_request` (400 for a malformed body, 404 for a scope the routes do not serve), `acl_unavailable` (503). A newer server may send a code not listed here. |
+| `e.code` | `invalid_statement` (400), `scope_denied` (403), `define_denied` (403), `read_only` (403), `quota_exceeded` (413), `timeout` (504), `sql_error` (409 for a unique violation, else 422), `sqlmem_disabled` (503), `invalid_request` (400 for a malformed body, 404 for a scope the routes do not serve). A newer server may send a code not listed here. |
 | `e.sqlstate` | The database's SQLSTATE on a `sql_error`, e.g. `23505` (unique violation). |
 | `e.statementIndex` | The 0-based statement a `batch` failed on; the whole batch was rolled back. |
 | `e.retryable` | True only for SQLSTATE `40001` (serialization failure) and `40P01` (deadlock). |
@@ -276,7 +276,7 @@ try {
 
 The nested body, and so `LoomcycleSqlError`, is everything the route answers after authentication and its own access check, including the scope checks: a scope the routes do not serve (`invalid_request`, 404), a scope the OAuth client's `restrictions.sql_scopes` leaves out (`scope_denied`), and SQL Memory switched off (`sqlmem_disabled`). Only a refusal before the handler (authentication, the token's scopes, the route's access check `acl_denied`, `restricted_token`) has the flat body and raises the class its status maps to (see [Errors](#errors)).
 
-So a missing permission can arrive either way. The route checks `read` for `query`, `schema` and `batch`, and `write` for `exec`; a refusal there is an `AclDeniedError`. A `batch` that writes is checked for `write` inside the handler, so the same refusal there is a `LoomcycleSqlError` with `code: "scope_denied"`. Handle both if you show the person a "not allowed" message.
+A missing `read` or `write` permission is an `AclDeniedError` on every route: the route checks `read` for `query`, `schema` and `batch` and `write` for `exec`, and a `batch` that writes is checked for `write` with the same flat refusal (since loomcycle 1.177; 1.176.0 sent it nested, as `LoomcycleSqlError` `scope_denied`).
 
 ### Memory / document change feeds (RFC CD Part C)
 

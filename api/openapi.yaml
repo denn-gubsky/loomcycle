@@ -3186,7 +3186,9 @@ components:
       description: |
         A SQL Memory refusal (RFC HN §3.5). A refusal by the route's access
         question itself (403 `acl_denied`, `insufficient_scope`,
-        `restricted_token`) has the server's common error body instead.
+        `restricted_token`), and a writing batch's `write` question (403
+        `acl_denied`, 503 `acl_unavailable`), have the server's common error
+        body instead.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/SqlErrorBody" }
@@ -3278,7 +3280,7 @@ components:
           properties:
             code:
               type: string
-              enum: [invalid_request, invalid_statement, scope_denied, define_denied, read_only, quota_exceeded, timeout, sql_error, sqlmem_disabled, acl_unavailable]
+              enum: [invalid_request, invalid_statement, scope_denied, define_denied, read_only, quota_exceeded, timeout, sql_error, sqlmem_disabled]
             message: { type: string }
             sqlstate: { type: string, description: "The database's SQLSTATE, on sql_error (23505 is a unique violation on both tiers)." }
             statement_index: { type: integer, description: "The failed statement of a batch, from 0." }

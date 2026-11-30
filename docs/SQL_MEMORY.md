@@ -782,12 +782,13 @@ A refusal from the SQL handler is `{"error": {"code", "message", "sqlstate"?,
 | `quota_exceeded` | 413 | the scope's byte quota |
 | `sql_error` | 409 / 422 | the database refused it; `sqlstate` is set. `23505` (unique violation) is 409, anything else 422. A SQLite constraint failure carries the PostgreSQL code too |
 | `sqlmem_disabled` | 503 | SQL Memory is off |
-| `acl_unavailable` | 503 | the batch's `write` check could not be answered |
 | `timeout` | 504 | the statement or batch timeout |
 
 A refusal before the handler (authentication, the route's access check
 `acl_denied`, `insufficient_scope`, `restricted_token`) keeps the flat body every
-other route uses. The `Memory` tool's SQL errors over MCP carry the same `code`
+other route uses. So does a writing `batch`'s `write` check, which the handler
+asks because the route only asks `read`: its refusal is the same flat
+`acl_denied` (or `acl_unavailable`, 503) that `exec` gets at the route. The `Memory` tool's SQL errors over MCP carry the same `code`
 and `sqlstate` as fields of the structured error.
 
 ### From TypeScript
