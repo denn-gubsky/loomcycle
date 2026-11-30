@@ -1010,6 +1010,10 @@ export interface ChannelEventInfo {
   payload_preview?: string;
   dropped_oldest?: number;
   cursor?: string;
+  /** A delivery to a run listening to the channel (RFC HL), not a subscribe. */
+  listener?: boolean;
+  /** The run listens to the channel with wake: the message may start a turn. */
+  wake?: boolean;
 }
 
 /** Payload on `interruption_pending` — the run asked a human a question and is

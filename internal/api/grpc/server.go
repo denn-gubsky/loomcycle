@@ -2289,7 +2289,28 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 	// A failed tool call's too: its classification and correct call format.
 	out.ErrorInfo = errorInfoToProto(ev.ErrorInfo)
 	out.Interruption = interruptionToProto(ev.Interruption)
+	out.Channel = channelEventToProto(ev.Channel)
 	return out
+}
+
+// channelEventToProto maps a channel_publish / channel_delivery payload,
+// with the listener fields of RFC HL.
+func channelEventToProto(in *providers.ChannelEventInfo) *loomcyclepb.ChannelEventInfo {
+	if in == nil {
+		return nil
+	}
+	return &loomcyclepb.ChannelEventInfo{
+		Channel:        in.Channel,
+		MessageId:      in.MessageID,
+		Scope:          in.Scope,
+		ScopeId:        in.ScopeID,
+		PayloadBytes:   int64(in.PayloadBytes),
+		PayloadPreview: in.PayloadPreview,
+		DroppedOldest:  int64(in.DroppedOldest),
+		Cursor:         in.Cursor,
+		Listener:       in.Listener,
+		Wake:           in.Wake,
+	}
 }
 
 // interruptionToProto maps the interruption_pending payload (RFC HG D6).

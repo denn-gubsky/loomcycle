@@ -1982,6 +1982,28 @@ message Event {
   // outside them is accepted. Before it a gRPC client saw the event with no
   // question at all. SERVER-generated. Nil on every other event type.
   InterruptionInfo interruption = 27;
+
+  // channel carries what a channel_publish or channel_delivery frame is about:
+  // the channel, the message and a preview of its payload. listener and wake
+  // mark a delivery to a run listening to the channel (RFC HL §1). Before it
+  // a gRPC client saw these events with no fields at all. Nil on every other
+  // event type.
+  ChannelEventInfo channel = 28;
+}
+
+// ChannelEventInfo is the type=channel_publish / channel_delivery payload.
+// Mirrors providers.ChannelEventInfo.
+message ChannelEventInfo {
+  string channel = 1;
+  string message_id = 2;
+  string scope = 3;            // agent | user | tenant | global
+  string scope_id = 4;
+  int64 payload_bytes = 5;
+  string payload_preview = 6;  // the first 200 characters
+  int64 dropped_oldest = 7;    // channel_publish: messages trimmed on overflow
+  string cursor = 8;           // channel_delivery: the cursor after this message
+  bool listener = 9;           // a delivery to a listening run (RFC HL)
+  bool wake = 10;              // the run listens to the channel with wake
 }
 
 // InterruptionInfo is the type=interruption_pending payload. Mirrors
