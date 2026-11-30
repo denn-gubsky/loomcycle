@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // ShadowView replaces table Name, for one statement, by a view of it.
@@ -40,32 +41,88 @@ type shadowQuerier interface {
 // shadowNameRe: a shadowed name is a plain identifier, interpolated into DDL.
 var shadowNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
-// shadowReadFnRe matches a postgres function that runs SQL handed to it as text, or
-// dumps a table it is given by name: the shadow cannot see into its argument.
-var shadowReadFnRe = regexp.MustCompile(`(?i)(?:\b|")(?:query_to_xml(?:_and_xmlschema)?|query_to_xmlschema|` +
-	`table_to_xml(?:_and_xmlschema)?|table_to_xmlschema|schema_to_xml(?:_and_xmlschema)?|schema_to_xmlschema|` +
-	`database_to_xml(?:_and_xmlschema)?|database_to_xmlschema|cursor_to_xml|cursor_to_xmlschema|ts_stat|ts_rewrite)"?\s*\(`)
+// shadowReadFns are the postgres functions that run SQL handed to them as text, or
+// dump a table given by name: no view can stand in for what their argument names.
+var shadowReadFns = map[string]bool{
+	"query_to_xml": true, "query_to_xml_and_xmlschema": true, "query_to_xmlschema": true,
+	"table_to_xml": true, "table_to_xml_and_xmlschema": true, "table_to_xmlschema": true,
+	"schema_to_xml": true, "schema_to_xml_and_xmlschema": true, "schema_to_xmlschema": true,
+	"database_to_xml": true, "database_to_xml_and_xmlschema": true, "database_to_xmlschema": true,
+	"cursor_to_xml": true, "cursor_to_xmlschema": true, "ts_stat": true, "ts_rewrite": true,
+}
 
 // shadowStatsRe matches the engines' column statistics, which hold sample values of
 // the tables' columns (postgres pg_stats most_common_vals; sqlite_stat4 samples).
-var shadowStatsRe = regexp.MustCompile(`(?i)(?:\b|")(?:pg_stats(?:_ext(?:_exprs)?)?|pg_statistic(?:_ext(?:_data)?)?|sqlite_stat[0-9])(?:\b|")`)
+var shadowStatsRe = regexp.MustCompile(`^(?:pg_stats(?:_ext(?:_exprs)?)?|pg_statistic(?:_ext(?:_data)?)?|sqlite_stat[0-9])$`)
 
-// shadowBypass refuses what would read past the shadow views.
-func shadowBypass(statement string, views []ShadowView, d dialect) error {
-	text := maskStringLiterals(stripComments(statement, d == dialectPostgres))
-	if d == dialectPostgres && shadowReadFnRe.MatchString(text) {
-		return refuse("a function that runs SQL given as text, or dumps a table by name, is not allowed in this read")
+// shadowBypass refuses what would read past the shadow views. It reads the statement
+// as tokens — the dialect's own tokenizer, so every quoting form ("x", [x], `x`, and on
+// sqlite a 'x' string used as a name) and every comment is read as the engine reads
+// it — and refuses:
+//
+//   - any qualified name X.Y whose qualifier X is a schema of the plane (sqlite main
+//     and temp; postgres the scope's schema and pg_temp*) or whose name Y is a shadowed
+//     table: the real table would be read instead of its view;
+//   - the engines' column statistics, which hold sample values of the columns;
+//   - on postgres, the functions that run SQL given as text (shadowReadFns).
+//
+// An alias's column (c.title) is neither, and passes. A statement postgres's tokenizer
+// cannot read plainly is refused.
+//
+// It returns the shadowed tables the statement names: with qualification and the
+// SQL-from-text functions refused, a statement reads only tables it names, so only
+// their views need creating.
+func shadowBypass(statement string, views []ShadowView, d dialect, schemas []string) (map[string]bool, error) {
+	var toks []widthToken
+	if d == dialectPostgres {
+		var err error
+		if toks, err = pgTokens(statement, false); err != nil {
+			return nil, err
+		}
+	} else {
+		toks = widthTokens(stripComments(statement, false), false)
 	}
-	if shadowStatsRe.MatchString(text) {
-		return refuse("the engine's column statistics are not readable in this read")
+	norm := func(t widthToken) string {
+		if d == dialectPostgres && t.quoted {
+			return t.text // a quoted postgres name is case-sensitive
+		}
+		return strings.ToLower(t.text)
 	}
+	name := func(t widthToken) bool {
+		// sqlite takes a '…' string where a name is expected.
+		return t.kind == tokIdent || d != dialectPostgres && t.kind == tokString
+	}
+	shadowed := map[string]bool{}
 	for _, v := range views {
-		re := regexp.MustCompile(`(?i)\.\s*"?` + regexp.QuoteMeta(v.Name) + `"?(?:[^a-z0-9_$]|$)`)
-		if re.MatchString(text) {
-			return refuse("%s may only be named unqualified in this read", v.Name)
+		shadowed[v.Name] = true
+	}
+	schema := map[string]bool{}
+	for _, s := range schemas {
+		schema[s] = true
+	}
+	named := map[string]bool{}
+	for i, t := range toks {
+		if name(t) {
+			n := norm(t)
+			if shadowStatsRe.MatchString(n) {
+				return nil, refuse("the engine's column statistics are not readable in this read")
+			}
+			if d == dialectPostgres && shadowReadFns[n] {
+				return nil, refuse("%s runs SQL given as text, or dumps a table by name; it is not allowed in this read", n)
+			}
+			if shadowed[n] {
+				named[n] = true
+			}
+		}
+		if t.kind != tokPunct || t.text != "." || i == 0 || i+1 >= len(toks) || !name(toks[i-1]) || !name(toks[i+1]) {
+			continue
+		}
+		x, y := norm(toks[i-1]), norm(toks[i+1])
+		if schema[x] || strings.HasPrefix(x, "pg_temp") || shadowed[y] {
+			return nil, refuse("a table may only be named unqualified in this read (%s.%s)", x, y)
 		}
 	}
-	return nil
+	return named, nil
 }
 
 // QueryCappedShadowed is QueryCapped with each named table shadowed by its view for
@@ -91,9 +148,25 @@ func (m *Manager) QueryCappedShadowed(ctx context.Context, key ScopeKey, stateme
 			return nil, fmt.Errorf("sqlmem: shadow view %q is not a plain table name with a query", v.Name)
 		}
 	}
-	if err := shadowBypass(statement, views, m.dialect); err != nil {
+	schemas := []string{"main", "temp"}
+	if m.dialect == dialectPostgres {
+		schema, _, err := pgScopeNames(m.onPlane(key))
+		if err != nil {
+			return nil, err
+		}
+		schemas = []string{schema}
+	}
+	named, err := shadowBypass(statement, views, m.dialect, schemas)
+	if err != nil {
 		return nil, err
 	}
+	used := make([]ShadowView, 0, len(named))
+	for _, v := range views {
+		if named[v.Name] {
+			used = append(used, v)
+		}
+	}
+	views = used
 	sq, ok := m.backend.(shadowQuerier)
 	if !ok {
 		return nil, errors.New("sqlmem: this backend cannot shadow a table for a read")

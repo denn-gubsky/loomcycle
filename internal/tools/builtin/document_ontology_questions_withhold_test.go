@@ -303,14 +303,29 @@ func TestWithheldQuestions_RawSQLCannotNameATablePastItsShadow(t *testing.T) {
 			`SELECT title FROM "main"."chunks"`,
 			"SELECT c.title FROM main . chunks c",
 			"SELECT body FROM main.chunk_revisions",
+			"SELECT title FROM main/* x */./* y */chunks",
+			"SELECT title FROM main -- x\n.chunks",
 		}
 		if f.d.docSQL().Tier() == "postgres" {
+			out, r := f.exec(f.operator, map[string]any{"op": "query_chunks", "sql": "SELECT current_schema()"})
+			schema := fmt.Sprint(anyList(anyList(out["rows"])[0])[0])
+			if r.IsError || schema == "" {
+				t.Fatalf("current_schema: %s", r.Text)
+			}
 			refused = append(refused,
+				`SELECT title FROM "`+schema+`".chunks`,
+				`SELECT title FROM "`+schema+`"."chunks"`,
+				`SELECT body FROM "`+schema+`" . chunk_revisions`,
 				"SELECT most_common_vals::text FROM pg_stats",
 				"SELECT query_to_xml('SELECT title FROM chunks', true, false, '')",
 				`SELECT "table_to_xml"('chunks', true, false, '')`)
 		} else {
-			refused = append(refused, "SELECT * FROM sqlite_stat1")
+			refused = append(refused,
+				"SELECT title FROM [main].[chunks]",
+				"SELECT title FROM `main`.`chunks`",
+				"SELECT title FROM 'main'.'chunks'",
+				"SELECT title FROM MAIN.CHUNKS",
+				"SELECT * FROM sqlite_stat1")
 		}
 		for _, sql := range refused {
 			if _, r := f.exec(f.reader, map[string]any{"op": "query_chunks", "sql": sql}); !r.IsError || f.mentions(r.Text) {
@@ -321,6 +336,95 @@ func TestWithheldQuestions_RawSQLCannotNameATablePastItsShadow(t *testing.T) {
 			if _, o := f.exec(f.operator, map[string]any{"op": "query_chunks", "sql": "SELECT title FROM main.chunks"}); o.IsError || !strings.Contains(o.Text, "risk note policy") {
 				t.Errorf("the operator's qualified read = %s", o.Text)
 			}
+		}
+	})
+}
+
+// TestWithheldQuestions_EveryPlaneTableIsReviewed: every table of the document plane
+// is on the reviewed allowlist (filtered or open) of what a raw query_chunks may read
+// while questions are withheld. A table a later build adds is shown empty until it is
+// reviewed, and this test fails until then; a listed table no longer in the plane
+// fails it too, so the lists stay the plane.
+func TestWithheldQuestions_EveryPlaneTableIsReviewed(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		takeRelease(t, f.d, f.operator, OntologyReleaseConfirm)
+		key, _, err := f.d.resolveScope(f.operator, "tenant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, err := f.d.planeColumns(f.operator, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for table := range cols {
+			_, filtered := questionShadowFiltered[table]
+			if !filtered && !questionShadowOpen[table] {
+				t.Errorf("table %s is on neither questionShadowFiltered nor questionShadowOpen: review what it holds of a chunk", table)
+			}
+		}
+		for table := range questionShadowFiltered {
+			if cols[table] == nil {
+				t.Errorf("questionShadowFiltered lists %s, which the plane does not hold", table)
+			}
+		}
+		for table := range questionShadowOpen {
+			if cols[table] == nil {
+				t.Errorf("questionShadowOpen lists %s, which the plane does not hold", table)
+			}
+		}
+	})
+}
+
+// TestWithheldQuestions_RawSQLReleasesEvidenceAndRulingsLeaveThemOut: text that holds a
+// question without naming its chunk — a release's whole-document Markdown, an evidence
+// quote and a ruling item of a statement with a question at one end — is absent from a
+// raw read off the operator plane, and present on it.
+func TestWithheldQuestions_RawSQLReleasesEvidenceAndRulingsLeaveThemOut(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		takeRelease(t, f.d, f.operator, OntologyReleaseConfirm)
+		edge, _ := f.c.exec(map[string]any{"op": "link_chunks", "scope": "tenant", "from_id": f.plain, "to_id": f.q,
+			"kind": "related", "evidence": []map[string]any{{"chunk_id": f.plain, "quote": "risk"}}})["id"].(string)
+		if edge == "" {
+			t.Fatal("no statement")
+		}
+		key, _, _ := f.d.resolveScope(f.operator, "tenant")
+		if err := f.d.exec(f.operator, key, `INSERT INTO statement_ruling_items (ruling_id, edge_id, prior, fingerprint) VALUES ('r1', ?, 'proposed', '')`, edge); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct{ sql, mark string }{
+			{"SELECT export_md FROM ontology_releases", "risk note policy"},
+			{"SELECT edge_id, quote FROM chunk_edge_evidence", edge},
+			{"SELECT edge_id FROM statement_ruling_items", edge},
+		} {
+			v := map[string]any{"op": "query_chunks", "sql": c.sql}
+			if _, o := f.exec(f.operator, copyMap(v)); o.IsError || !strings.Contains(o.Text, c.mark) {
+				t.Fatalf("%s: the operator's answer lacks %s: %s", c.sql, c.mark, o.Text)
+			}
+			if _, r := f.exec(f.reader, copyMap(v)); r.IsError || strings.Contains(r.Text, c.mark) || f.mentions(r.Text) {
+				t.Errorf("%s: a reader's answer = %s", c.sql, r.Text)
+			}
+		}
+	})
+}
+
+// TestWithheldQuestions_RawSQLUnreviewedTableIsEmpty: a table no review has listed is
+// read empty off the operator plane while questions are withheld (fail closed); the
+// operator reads its rows.
+func TestWithheldQuestions_RawSQLUnreviewedTableIsEmpty(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		key, _, _ := f.d.resolveScope(f.operator, "tenant")
+		if _, err := f.d.docSQL().Exec(f.operator, key, `CREATE TABLE zz_unreviewed (title TEXT)`, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.d.exec(f.operator, key, `INSERT INTO zz_unreviewed (title) VALUES ('What is the risk note policy?')`); err != nil {
+			t.Fatal(err)
+		}
+		v := map[string]any{"op": "query_chunks", "sql": "SELECT title FROM zz_unreviewed"}
+		if _, o := f.exec(f.operator, copyMap(v)); o.IsError || !strings.Contains(o.Text, "risk note policy") {
+			t.Fatalf("the operator's answer = %s", o.Text)
+		}
+		if _, r := f.exec(f.reader, copyMap(v)); r.IsError || f.mentions(r.Text) {
+			t.Errorf("a reader's answer = %s, want no rows", r.Text)
 		}
 	})
 }

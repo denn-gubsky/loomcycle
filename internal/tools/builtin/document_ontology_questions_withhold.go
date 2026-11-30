@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -203,18 +204,77 @@ func (w *questionWithholding) filterRows(res tools.Result) tools.Result {
 	return res
 }
 
-// questionShadowCols are the columns by which a document-plane table names a chunk.
-// chunks names it by id too.
-var questionShadowCols = []string{"chunk_id", "from_id", "to_id", "root_chunk_id", "parent_id"}
+// shadowFilter is one reviewed table's view while questions are withheld: the columns
+// it shows (default every one) and the rows (default every one).
+type shadowFilter struct {
+	// where builds the row condition; in is the withheld ids as a SQL list, edges the
+	// ids of the statements with a withheld end (a subquery), base a real table.
+	where func(in, edges string, base func(string) string) string
+	// blank names the columns shown as NULL, every row: text that contains withheld
+	// chunks without naming them by id (a release's whole-document Markdown).
+	blank []string
+}
+
+func notIn(col string) func(in, _ string, _ func(string) string) string {
+	return func(in, _ string, _ func(string) string) string { return col + " NOT IN " + in }
+}
+
+// questionShadowFiltered is the REVIEWED allowlist of document-plane tables a raw
+// query_chunks SELECT may read while questions are withheld, each with what keeps the
+// withheld chunks out of it. Reviewed by what each table holds of a chunk:
+// its id, its text (chunks.title, revision bodies, release entries and bodies,
+// annotations, evidence quotes, asset descriptions), or a statement that has a
+// withheld end (evidence and ruling items name the statement, not the chunk, so they
+// are filtered through the statement's ends).
+var questionShadowFiltered = map[string]shadowFilter{
+	"chunks":                  {where: notIn("id")},
+	"chunk_revisions":         {where: notIn("chunk_id")},
+	"chunk_tags":              {where: notIn("chunk_id")},
+	"chunk_layout":            {where: notIn("chunk_id")},
+	"chunk_assets":            {where: notIn("chunk_id")},
+	"chunk_memory_meta":       {where: notIn("chunk_id")},
+	"chunk_projection":        {where: notIn("chunk_id")},
+	"chunk_projection_anchor": {where: notIn("chunk_id")},
+	"chunk_annotations":       {where: notIn("chunk_id")},
+	"document_renders":        {where: notIn("root_chunk_id")},
+	"chunk_edges": {where: func(in, _ string, _ func(string) string) string {
+		return "from_id NOT IN " + in + " AND to_id NOT IN " + in
+	}},
+	"chunk_edge_evidence": {where: func(in, edges string, _ func(string) string) string {
+		return "(chunk_id IS NULL OR chunk_id NOT IN " + in + ") AND edge_id NOT IN (" + edges + ")"
+	}},
+	"statement_ruling_items": {where: func(_, edges string, _ func(string) string) string {
+		return "edge_id NOT IN (" + edges + ")"
+	}},
+	"ontology_release_entries": {where: func(in, _ string, _ func(string) string) string {
+		return "chunk_id NOT IN " + in + " AND (parent_id IS NULL OR parent_id NOT IN " + in + ")"
+	}},
+	"ontology_release_bodies": {where: func(in, _ string, base func(string) string) string {
+		return "sha NOT IN (SELECT body_sha FROM " + base("ontology_release_entries") + " WHERE chunk_id IN " + in + ")"
+	}},
+	// A release's export_md is the whole ontology document as Markdown, Questions
+	// section included: blanked, its other columns kept.
+	"ontology_releases": {blank: []string{"export_md"}},
+}
+
+// questionShadowOpen is the REVIEWED list of document-plane tables that hold nothing of
+// a chunk of the ontology document — no chunk id, no chunk text — and are read as they
+// are. A table on neither list is shown empty (fail closed), and
+// TestWithheldQuestions_EveryPlaneTableIsReviewed fails until it is put on one.
+var questionShadowOpen = map[string]bool{
+	"documents": true, "document_tags": true, "document_roles": true, "document_leases": true,
+	"document_moves": true, "chunk_types": true, "chunk_projection_basis": true, "ontology_jobs": true,
+	"subject_key_aliases": true, "statement_rulings": true, "measure_points": true,
+	"measure_point_terms": true, "node_definitions": true, "node_stats": true,
+}
 
 // questionShadows builds the views a raw query_chunks SELECT runs under (RFC GQ P7.2):
-// every table of the document plane that names a chunk, shadowed by a view without
-// the rows naming a withheld one, so those rows are physically absent from what the
-// caller's SQL reads — whatever it derives from them (substr, lower, a concatenation,
-// a COUNT). Release bodies are keyed by hash, so they lose the bodies a withheld
-// chunk's release entries point at. The tables are read from the plane's catalog at
-// the call, so a table a later build adds is shadowed when it names a chunk by one of
-// questionShadowCols. nil when nothing is withheld.
+// EVERY table of the document plane, as its catalog lists it at the call, is replaced
+// by a view — a filtered one from questionShadowFiltered, the table as it is from
+// questionShadowOpen, an empty one otherwise — so the withheld chunks are physically
+// absent from whatever the caller's SQL reads or derives (substr, lower, a
+// concatenation, a COUNT), and sqlmem refuses naming any of these tables qualified.
+// nil when nothing is withheld.
 func (d *Document) questionShadows(ctx context.Context, key sqlmem.ScopeKey) ([]sqlmem.ShadowView, error) {
 	w := questionWithholdingOf(ctx)
 	if !w.active() {
@@ -227,9 +287,51 @@ func (d *Document) questionShadows(ctx context.Context, key sqlmem.ScopeKey) ([]
 		}
 	}
 	in := "('" + strings.Join(ids, "', '") + "')"
-	catalog := `SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table'`
+	cols, err := d.planeColumns(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]sqlmem.ShadowView, 0, len(cols))
+	for table, cs := range cols {
+		table, cs := table, cs
+		views = append(views, sqlmem.ShadowView{Name: table, Select: func(base func(string) string) string {
+			if questionShadowOpen[table] {
+				return "SELECT * FROM " + base(table)
+			}
+			f, ok := questionShadowFiltered[table]
+			if !ok {
+				return "SELECT * FROM " + base(table) + " WHERE 1 = 0"
+			}
+			list := "*"
+			if len(f.blank) > 0 {
+				parts := make([]string, 0, len(cs))
+				for _, c := range cs {
+					if contains(f.blank, c) {
+						parts = append(parts, "CAST(NULL AS TEXT) AS "+c)
+					} else {
+						parts = append(parts, c)
+					}
+				}
+				list = strings.Join(parts, ", ")
+			}
+			q := "SELECT " + list + " FROM " + base(table)
+			if f.where != nil {
+				edges := "SELECT id FROM " + base("chunk_edges") + " WHERE from_id IN " + in + " OR to_id IN " + in
+				q += " WHERE " + f.where(in, edges, base)
+			}
+			return q
+		}})
+	}
+	sort.Slice(views, func(i, j int) bool { return views[i].Name < views[j].Name })
+	return views, nil
+}
+
+// planeColumns is the document plane's catalog: each table with its columns in order.
+func (d *Document) planeColumns(ctx context.Context, key sqlmem.ScopeKey) (map[string][]string, error) {
+	catalog := `SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table' ORDER BY m.name, p.cid`
 	if d.docSQL().Tier() == "postgres" {
-		catalog = `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`
+		catalog = `SELECT table_name, column_name FROM information_schema.columns
+			WHERE table_schema = current_schema() ORDER BY table_name, ordinal_position`
 	}
 	res, err := d.query(ctx, key, catalog)
 	if err != nil {
@@ -238,46 +340,19 @@ func (d *Document) questionShadows(ctx context.Context, key sqlmem.ScopeKey) ([]
 	if res.Truncated {
 		return nil, errors.New("the document plane's catalog is larger than one read returns")
 	}
-	cols := map[string]map[string]bool{}
+	cols := map[string][]string{}
 	for _, r := range res.Rows {
 		t, c := strings.ToLower(asStr(r[0])), strings.ToLower(asStr(r[1]))
-		if cols[t] == nil {
-			cols[t] = map[string]bool{}
+		if !shadowIdentRe.MatchString(t) || !shadowIdentRe.MatchString(c) {
+			return nil, fmt.Errorf("the document plane holds a table or column %s.%s that is not a plain name", t, c)
 		}
-		cols[t][c] = true
+		cols[t] = append(cols[t], c)
 	}
-	var views []sqlmem.ShadowView
-	for table, cs := range cols {
-		var conds []string
-		if table == "chunks" && cs["id"] {
-			conds = append(conds, "id NOT IN "+in)
-		}
-		for _, c := range questionShadowCols {
-			if cs[c] {
-				conds = append(conds, "("+c+" IS NULL OR CAST("+c+" AS TEXT) NOT IN "+in+")")
-			}
-		}
-		if table == "ontology_release_bodies" && cs["sha"] && cols["ontology_release_entries"]["body_sha"] {
-			conds = append(conds, "") // filled below: it names the entries table through base
-		}
-		if len(conds) == 0 {
-			continue
-		}
-		table, conds := table, conds
-		views = append(views, sqlmem.ShadowView{Name: table, Select: func(base func(string) string) string {
-			parts := make([]string, 0, len(conds))
-			for _, c := range conds {
-				if c == "" {
-					c = "sha NOT IN (SELECT body_sha FROM " + base("ontology_release_entries") + " WHERE chunk_id IN " + in + ")"
-				}
-				parts = append(parts, c)
-			}
-			return "SELECT * FROM " + base(table) + " WHERE " + strings.Join(parts, " AND ")
-		}})
-	}
-	sort.Slice(views, func(i, j int) bool { return views[i].Name < views[j].Name })
-	return views, nil
+	return cols, nil
 }
+
+// shadowIdentRe: a catalog name interpolated into a view is a plain identifier.
+var shadowIdentRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 // isHexID: a chunk id, 32 hex digits — the only thing interpolated into a view.
 func isHexID(s string) bool {
