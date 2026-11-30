@@ -38,7 +38,7 @@ const contentOntologyMD = "# Tenant Ontology\n\n" +
 	"## Review\n@section review\njudge_floor: 0.8\n\n" +
 	"- accept kind:cites method:rule:citation when quotes:resolved\n" +
 	"- human  *\n\n" +
-	"## Questions\n@section questions\n\n### why-late\n- `answer` text\n"
+	"## Timelines\n@section timelines\n\n### why-late\n- `answer` text\n"
 
 // contentOntologyVersion is contentOntologyMD's content version with each chunk id
 // replaced by "<kind>:<name>" (ids are random per import). It moves when the parsed
@@ -323,7 +323,7 @@ func TestOntologyContentVersion_ChunkUnderAnOutOfForceSectionDoesNotChangeIt(t *
 
 	f.update("why-late", map[string]any{"body": "@memory_scope tenant\n- `answer` text\n- `owner` text\n", "title": "why-so-late"})
 	f.must(map[string]any{"op": "create_chunk", "scope": "tenant", "document_id": f.read().DocumentID,
-		"parent_id": f.chunk("Questions"), "title": "why-early", "body": "@functional\n- `answer` text\n"})
+		"parent_id": f.chunk("Timelines"), "title": "why-early", "body": "@functional\n- `answer` text\n"})
 	if f.fingerprint() == fp0 {
 		t.Fatal("the plan fingerprint did not move; the document did not change")
 	}

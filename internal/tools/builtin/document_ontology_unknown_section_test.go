@@ -10,11 +10,11 @@ import (
 )
 
 // unknownSectionOntologyMD carries a section of a kind this build does not know
-// (`questions`, which RFC GQ adds later) between known sections, with nested entries,
+// (`timelines`, which no build declares) between known sections, with nested entries,
 // a field and directives that would each mean something if read as a class.
 const unknownSectionOntologyMD = "# Tenant Ontology\n\n" +
 	"## Classes\n@section classes\n\n### project\n- `name`\n\n" +
-	"## Questions\n@section questions\n\n" +
+	"## Timelines\n@section timelines\n\n" +
 	"### why-late\n- `answer` text\n@memory_scope tenant\n\n#### why-later\n\n" +
 	"## Relations\n@section relations\n\n### cites\n\n" +
 	"## incident\n- `summary`\n"
@@ -31,7 +31,7 @@ func TestOntology_UnknownSectionKindIsNotInForce(t *testing.T) {
 	if !ok {
 		t.Fatal("tenant ontology read failed")
 	}
-	outOfForce := []string{"Questions", "why-late", "why-later"}
+	outOfForce := []string{"Timelines", "why-late", "why-later"}
 	names := map[string]bool{}
 	for _, tm := range read.Terms {
 		names[tm.Name] = true
@@ -89,7 +89,7 @@ func TestOntology_UnknownSectionIssueNamesTheKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"Questions": unknown section kind "questions": its entries are not in force`
+	want := `"Timelines": unknown section kind "timelines": its entries are not in force`
 	if len(read.Issues) != 1 || read.Issues[0] != want {
 		t.Errorf("issues = %q, want [%q]", read.Issues, want)
 	}
@@ -102,7 +102,7 @@ func TestOntology_HeadingWithoutSectionIsStillAClass(t *testing.T) {
 	d, ctx, _ := documentFixture(t)
 	path := ontologyDocFixture(t, d, ctx, "# Tenant Ontology\n\n"+
 		"## event\n@memory_scope tenant\n@section classes\n\n### incident\n\n"+
-		"## Questions\n@section questions\n\n### why\n\n"+
+		"## Timelines\n@section timelines\n\n### why\n\n"+
 		"## project\n- `name`\n")
 	read, err := d.OntologyTermsFromTree(ctx, "user", path)
 	if err != nil {

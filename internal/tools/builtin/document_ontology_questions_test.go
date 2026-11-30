@@ -106,16 +106,20 @@ func TestOntologyRead_GroupsNestAndMeanNothingElse(t *testing.T) {
 	}
 }
 
-// TestOntologyRead_ProposedChunkUnderQuestionsIsNotRead: an agent may file a proposed
-// chunk anywhere in the ontology, but questions take no proposals: it is neither a
-// question nor a proposal, and the section says so.
+// TestOntologyRead_ProposedChunkUnderQuestionsIsNotRead: questions take no proposals —
+// a chunk under the section marked proposed is neither a question nor a proposal, and
+// the section says so. (An agent cannot place one there: the section is withheld from
+// it, so the parent reads as missing; the operator's chunk stands in for an old one.)
 func TestOntologyRead_ProposedChunkUnderQuestionsIsNotRead(t *testing.T) {
 	f := newQuestionsFixture(t)
 	read := f.read()
-	_, r := f.do(f.runCtx(), map[string]any{"op": "create_chunk", "scope": "tenant", "document_id": read.DocumentID,
+	v := map[string]any{"op": "create_chunk", "scope": "tenant", "document_id": read.DocumentID,
 		"parent_id": read.SectionChunks[memrank.SectionQuestions], "title": "Is this proposed?",
-		"body": "@expect key policy:proposed", "status": memrank.OntologyStatusProposed})
-	if r.IsError {
+		"body": "@expect key policy:proposed", "status": memrank.OntologyStatusProposed}
+	if _, r := f.do(f.runCtx(), v); !r.IsError || !strings.Contains(r.Text, "no such parent_id") {
+		t.Errorf("an agent filed a chunk under the withheld section: %s", r.Text)
+	}
+	if _, r := f.do(f.ctx, v); r.IsError {
 		t.Fatalf("file a proposed chunk: %s", r.Text)
 	}
 	read = f.read()
