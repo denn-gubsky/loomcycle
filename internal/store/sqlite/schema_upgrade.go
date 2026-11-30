@@ -381,7 +381,7 @@ func columnsSection2() schemaPlan {
 		// Mirrors postgres 0149.
 		`ALTER TABLE channel_cursors ADD COLUMN subscriber TEXT NOT NULL DEFAULT ''`,
 		// The channels a workspace declared (RFC HL P2, D5); NULL, none
-		// declared, for every row before. Mirrors postgres 0150.
+		// declared, for every row before. Mirrors postgres 0151.
 		`ALTER TABLE workspaces ADD COLUMN channels TEXT`,
 	}}
 }

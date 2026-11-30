@@ -8,11 +8,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestMigrate0150_WorkspaceChannelsUpDownRoundTrips: migrating to 0150 adds
+// TestMigrate0151_WorkspaceChannelsUpDownRoundTrips: migrating to 0151 adds
 // the workspaces.channels column with NULL for a row written before it (none
 // declared, RFC HL P2), the up file applied a second time is a no-op, down
 // drops it, and up again adds it back.
-func TestMigrate0150_WorkspaceChannelsUpDownRoundTrips(t *testing.T) {
+func TestMigrate0151_WorkspaceChannelsUpDownRoundTrips(t *testing.T) {
 	dsn := pgDSNFromEnv(t)
 	ctx := context.Background()
 	schema := uniqueSchemaName(t)
@@ -55,17 +55,17 @@ func TestMigrate0150_WorkspaceChannelsUpDownRoundTrips(t *testing.T) {
 	}
 	if _, err := admin.Exec(ctx, `INSERT INTO `+schema+`.workspaces (id, tenant_id, user_id, name, worker_id, owner_run_id, state, created_at, updated_at)
 		VALUES ('ws_old', 'acme', 'alice', 'work', 'w1', 'run-1', 'ready', now(), now())`); err != nil {
-		t.Fatalf("write a row before 0150: %v", err)
+		t.Fatalf("write a row before 0151: %v", err)
 	}
-	migrateTo(150)
+	migrateTo(151)
 	if !hasColumn() {
-		t.Fatal("at 150: no workspaces.channels column")
+		t.Fatal("at 151: no workspaces.channels column")
 	}
 	var chans *string
 	if err := admin.QueryRow(ctx, `SELECT channels FROM `+schema+`.workspaces WHERE id = 'ws_old'`).Scan(&chans); err != nil || chans != nil {
-		t.Fatalf("a row from before 0150 has channels %v, %v; want NULL", chans, err)
+		t.Fatalf("a row from before 0151 has channels %v, %v; want NULL", chans, err)
 	}
-	up, err := os.ReadFile("migrations/0150_workspace_channels.up.sql")
+	up, err := os.ReadFile("migrations/0151_workspace_channels.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestMigrate0150_WorkspaceChannelsUpDownRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, string(up)); err != nil {
-		t.Fatalf("apply 0150 a second time: %v", err)
+		t.Fatalf("apply 0151 a second time: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestMigrate0150_WorkspaceChannelsUpDownRoundTrips(t *testing.T) {
 	if hasColumn() {
 		t.Fatal("down to 149: workspaces.channels is left")
 	}
-	migrateTo(150)
+	migrateTo(151)
 	if !hasColumn() {
 		t.Fatal("up again: no workspaces.channels column")
 	}
