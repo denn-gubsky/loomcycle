@@ -1198,7 +1198,8 @@ export type PromptContent =
   // `kind` labels the source: untrusted, web_content, uploaded_cv,
   // qa_question, user_input, tool_output, search_result, or code (kept exactly
   // as written, fenced by a boundary derived from the text, instead of having
-  // `<` escaped); any other value is fenced as untrusted.
+  // `<` escaped). `x-<name>` (1-32 of a-z, 0-9, _ and -) keeps its label and is
+  // fenced as untrusted; any other value is fenced as untrusted.
   | { type: "untrusted-block"; kind: string; text: string }
   // Image input (RFC AT), valid only in a user segment. `data` is the
   // base64-encoded image bytes with NO "data:" prefix; there is deliberately
