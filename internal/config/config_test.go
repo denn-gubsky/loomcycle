@@ -2843,6 +2843,8 @@ func TestAgentGateWarnings(t *testing.T) {
 		{"eval no scopes", AgentDef{Tools: []string{"Evaluation"}}, []string{"evaluation_scopes is empty"}},
 		{"channel no acl", AgentDef{Tools: []string{"Channel"}}, []string{"channels.publish and channels.subscribe are both empty"}},
 		{"channel publish-only is fine", AgentDef{Tools: []string{"Channel"}, Channels: AgentChannelACL{Publish: []string{"x"}}}, nil},
+		// listen is one of the Channel tool's ops, so a listen list alone is a grant.
+		{"channel listen-only is fine", AgentDef{Tools: []string{"Channel"}, Channels: AgentChannelACL{Listen: []string{"x"}}}, nil},
 		// Listing the Interruption tool now auto-enables it → no warning either way.
 		{"interruption tool present, no flag", AgentDef{Tools: []string{"Interruption"}}, nil},
 		{"interruption enabled", AgentDef{Tools: []string{"Interruption"}, Interruption: AgentInterruptionACL{Enabled: true}}, nil},

@@ -396,7 +396,7 @@ func normalize(c *AgentContent) {
 	// "channels" key → byte-identical to every pre-F14 row. Only an agent
 	// that actually sets publish/subscribe (or an interruption field)
 	// contributes to the hash.
-	if c.Channels != nil && len(c.Channels.Publish) == 0 && len(c.Channels.Subscribe) == 0 {
+	if c.Channels != nil && len(c.Channels.Publish) == 0 && len(c.Channels.Subscribe) == 0 && len(c.Channels.Listen) == 0 {
 		c.Channels = nil
 	}
 	if c.Interruption != nil && !c.Interruption.Enabled && len(c.Interruption.Kinds) == 0 && c.Interruption.MaxPending == 0 {
@@ -530,8 +530,8 @@ func FromYAMLAgent(a *Agent) AgentContent {
 		MemoryIndexMaxBytes:   a.MemoryIndexMaxBytes,
 		MemoryRoots:           a.MemoryRoots,
 	}
-	if len(a.Channels.Publish) > 0 || len(a.Channels.Subscribe) > 0 {
-		c.Channels = &AgentChannelACL{Publish: a.Channels.Publish, Subscribe: a.Channels.Subscribe}
+	if len(a.Channels.Publish) > 0 || len(a.Channels.Subscribe) > 0 || len(a.Channels.Listen) > 0 {
+		c.Channels = &AgentChannelACL{Publish: a.Channels.Publish, Subscribe: a.Channels.Subscribe, Listen: a.Channels.Listen}
 	}
 	if a.Interruption.Enabled || len(a.Interruption.Kinds) > 0 || a.Interruption.MaxPending != 0 {
 		c.Interruption = &AgentInterruptionACL{Enabled: a.Interruption.Enabled, Kinds: a.Interruption.Kinds, MaxPending: a.Interruption.MaxPending}

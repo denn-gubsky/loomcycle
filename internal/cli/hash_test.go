@@ -270,3 +270,24 @@ func TestRunHashAgent_ConfigModeDoesNotHashCalc(t *testing.T) {
 		t.Errorf("[Read] hashes %s, want %s (the pre-Calc hash)", plain, want)
 	}
 }
+
+// RFC HL: the by-name hash carries channels.listen, so an agent that listens
+// hashes apart from the same agent without it, as the substrate hashes them.
+func TestRunHashAgent_ConfigModeHashesChannelsListen(t *testing.T) {
+	hash := func(acl string) string {
+		t.Helper()
+		yamlPath := filepath.Join(t.TempDir(), "loomcycle.yaml")
+		body := "defaults: { provider: anthropic, model: claude-sonnet-4-6 }\nchannels:\n  app/events: { scope: user }\nagents:\n  listener:\n    tools: [Channel]\n    system_prompt: x\n    channels:\n" + acl
+		if err := os.WriteFile(yamlPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if code := RunHash([]string{"agent", "--config", yamlPath, "listener"}, &stdout, &stderr); code != 0 {
+			t.Fatalf("RunHash exit %d; stderr=%s", code, stderr.String())
+		}
+		return strings.TrimSpace(stdout.String())
+	}
+	if hash("      subscribe: [app/events]\n") == hash("      subscribe: [app/events]\n      listen: [app/events]\n") {
+		t.Error("channels.listen did not change the by-name hash: it would not match the deployed substrate hash")
+	}
+}

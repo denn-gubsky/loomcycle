@@ -191,3 +191,15 @@ func TestApplyTeamOverlay_CarriesEveryLocalKind(t *testing.T) {
 		}
 	}
 }
+
+// RFC HL: a team's own agent that lists "./x" under channels.listen is held
+// to the team's declarations as its publish and subscribe entries are.
+func TestLocalAgentChannelGrantIssues_ListenNamesADeclaredChannel(t *testing.T) {
+	def := teamgraph.Definition{Local: &teamgraph.Local{Agents: map[string]json.RawMessage{
+		"listener": json.RawMessage(`{"system_prompt":"x","channels":{"listen":["./missing"]}}`),
+	}}}
+	issues := localAgentChannelGrantIssues(def)
+	if len(issues) != 1 || issues[0].Kind != teamIssueLocalChannelMissing || issues[0].Side != "listen" {
+		t.Fatalf("issues = %+v, want one local_channel_missing on the listen side", issues)
+	}
+}

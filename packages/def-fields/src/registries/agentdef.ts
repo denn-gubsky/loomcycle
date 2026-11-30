@@ -338,6 +338,7 @@ export const agentDefRegistry: DefRegistry = {
       fields: [
         { key: "publish", label: "Publish to", group: "Capabilities", type: "string-list", hint: "Channels the agent may post messages to." },
         { key: "subscribe", label: "Subscribe to", group: "Capabilities", type: "string-list", hint: "Channels the agent may read from." },
+        { key: "listen", label: "Listen to", group: "Capabilities", type: "string-list", hint: "Channels a run of the agent may listen to: a message there can start a turn of the run. Needs channel_listen enabled on the runtime." },
       ] },
     { key: "interruption", label: "Interruption", group: "Capabilities", type: "object",
       hint: "Whether the agent may raise interruptions that pause it for a human answer.",
