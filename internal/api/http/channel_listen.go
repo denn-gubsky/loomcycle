@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 // The transcript rows of RFC HL §1. Store-only: the live stream and a
@@ -160,10 +161,17 @@ func (l *runListener) Listen(ctx context.Context, req tools.ChannelListenRequest
 		return err
 	}
 	l.mu.Lock()
-	l.listened[req.Name] = row
 	l.startedListening = true
 	l.mu.Unlock()
-	l.appendRow(ctx, rowChannelListen, row)
+	// The row is what a resume listens again from: a listen it does not hold
+	// would end silently at the next resume, so it is undone instead.
+	if err := l.appendRow(ctx, rowChannelListen, row); err != nil {
+		l.pump.Unlisten(req.Name)
+		return fmt.Errorf("channel listen: record the listen: %w", err)
+	}
+	l.mu.Lock()
+	l.listened[req.Name] = row
+	l.mu.Unlock()
 	return nil
 }
 
@@ -176,13 +184,16 @@ func (l *runListener) Unlisten(ctx context.Context, name string) (bool, error) {
 	delete(l.listened, name)
 	l.mu.Unlock()
 	if was {
-		l.appendRow(ctx, rowChannelUnlisten, map[string]string{"channel": name})
+		_ = l.appendRow(ctx, rowChannelUnlisten, map[string]string{"channel": name})
 	}
 	return was, nil
 }
 
 // resume listens again, from the stored cursors, to what the run's
-// transcript says it listened to.
+// transcript says it listened to and may listen to still. ctx is the resumed
+// run's loop context: each channel is resolved again against its policy,
+// identity and isolation, and one that no longer resolves, or now resolves
+// to another channel, is not listened to again.
 func (l *runListener) resume(ctx context.Context, rows []channelListenRow) {
 	if l.pump == nil {
 		if len(rows) > 0 {
@@ -191,6 +202,14 @@ func (l *runListener) resume(ctx context.Context, rows []channelListenRow) {
 		return
 	}
 	for _, row := range rows {
+		stored, scope, scopeID, err := builtin.ResolveListen(ctx, row.Channel)
+		if err == nil && (stored != row.Stored || string(scope) != row.Scope || scopeID != row.ScopeID || row.TenantID != tools.RunIdentity(ctx).TenantID) {
+			err = errors.New("the channel resolves to another one now")
+		}
+		if err != nil {
+			slog.Warn("channel listen: a resumed run may no longer listen", "run_id", l.runID, "channel", row.Channel, "err", err)
+			continue
+		}
 		if err := l.pump.Listen(ctx, row.pumpChannel(), channellisten.FromStored); err != nil {
 			slog.Warn("channel listen: a resumed run could not listen again", "run_id", l.runID, "channel", row.Channel, "err", err)
 			continue
@@ -206,30 +225,35 @@ func (r channelListenRow) pumpChannel() channellisten.Channel {
 	return channellisten.Channel{Name: r.Channel, Stored: r.Stored, TenantID: r.TenantID, Scope: store.MemoryScope(r.Scope), ScopeID: r.ScopeID, Wake: r.Wake}
 }
 
-func (l *runListener) appendRow(ctx context.Context, typ string, v any) {
+func (l *runListener) appendRow(ctx context.Context, typ string, v any) error {
 	payload, err := json.Marshal(v)
 	if err != nil {
-		return
+		return err
 	}
 	if err := l.s.store.AppendEvent(context.WithoutCancel(ctx), l.runID, typ, payload); err != nil {
 		slog.Error("store: AppendEvent failed", "run_id", l.runID, "type", typ, "err", err)
+		return err
 	}
+	return nil
 }
 
 // onChannel records a delivery the loop took: the channel_input row the
 // transcript replays, then one channel_delivery event per message, marked as
 // a listener's. The loop settles the delivery after this returns, so the
-// cursor moves only once the row is written.
-func (l *runListener) onChannel(m steer.Message) {
+// cursor moves only once the row is written; when it is not, the error
+// refuses the delivery and the batch is offered again.
+func (l *runListener) onChannel(m steer.Message) error {
 	b := m.Channel
 	if b == nil {
-		return
+		return errors.New("channel listen: a delivery with no batch")
 	}
 	row := channelInputRow{Channel: b.Channel, Wake: b.Wake, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
 	for _, it := range b.Messages {
 		row.Messages = append(row.Messages, channelInputRowEntry{ID: it.ID, Publisher: it.Publisher, Payload: it.Payload})
 	}
-	l.appendRow(l.runCtx, rowChannelInput, row)
+	if err := l.appendRow(l.runCtx, rowChannelInput, row); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	ch := l.listened[b.Channel]
 	l.mu.Unlock()
@@ -240,12 +264,13 @@ func (l *runListener) onChannel(m steer.Message) {
 			Listener: true, Wake: b.Wake,
 		}})
 	}
+	return nil
 }
 
 // onChannelOrNil and backlogOrNil are the loop hooks of a run that may have
 // no listener (a resumed sub-run): nil then, so the loop refuses a delivery
 // it could not record.
-func (l *runListener) onChannelOrNil() func(steer.Message) {
+func (l *runListener) onChannelOrNil() func(steer.Message) error {
 	if l == nil {
 		return nil
 	}

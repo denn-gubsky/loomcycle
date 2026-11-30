@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -89,7 +90,7 @@ func TestRun_ChannelDelivery_MidRunIsAppendedFencedAndRecorded(t *testing.T) {
 		Segments:   steerSegs(),
 		SteerQueue: q,
 		OnSteer:    func(steer.Message) { steers++ },
-		OnChannel:  func(m steer.Message) { recorded = append(recorded, m) },
+		OnChannel:  func(m steer.Message) error { recorded = append(recorded, m); return nil },
 	})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -108,6 +109,35 @@ func TestRun_ChannelDelivery_MidRunIsAppendedFencedAndRecorded(t *testing.T) {
 	}
 	if got := log.of("news"); len(got) != 1 || !got[0] {
 		t.Errorf("settled %v, want [true]", got)
+	}
+}
+
+// A delivery the runner could not record is refused, not taken: it is not in
+// the conversation, and its settle leaves the cursor where it was, so the
+// batch comes again instead of being lost to a resume.
+func TestRun_ChannelDelivery_AFailedRecordRefusesIt(t *testing.T) {
+	var log settleLog
+	q := make(chan steer.Message, 4)
+	q <- log.delivery("news", false, "rates rose")
+	prov := &steerProvider{}
+	_, err := Run(context.Background(), RunOptions{
+		Provider: prov, Model: "x",
+		Tools:      []tools.Tool{noopTool{}},
+		Dispatcher: tools.NewDispatcher([]tools.Tool{noopTool{}}),
+		Segments:   steerSegs(),
+		SteerQueue: q,
+		OnChannel:  func(steer.Message) error { return errors.New("store down") },
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for i, req := range prov.requests {
+		if userTurnWith(req, "rates rose") != "" {
+			t.Errorf("request %d holds a delivery that was never recorded", i)
+		}
+	}
+	if got := log.of("news"); len(got) != 1 || got[0] {
+		t.Errorf("settled %v, want [false]", got)
 	}
 }
 
@@ -181,7 +211,7 @@ func startParkedRun(t *testing.T, mutate func(*RunOptions)) *parkedRun {
 		Segments:    steerSegs(),
 		SteerQueue:  r.q,
 		Interactive: true,
-		OnChannel:   func(steer.Message) {},
+		OnChannel:   func(steer.Message) error { return nil },
 		OnEvent: func(ev providers.Event) {
 			if ev.Type == providers.EventAwaitingInput {
 				r.parked <- struct{}{}
@@ -296,7 +326,7 @@ func TestRun_ChannelDelivery_AnOperatorTurnBringsTheBacklog(t *testing.T) {
 // not appended and not lost, and the hold goes on.
 func TestRun_ChannelDelivery_RefusedWhileHeldForReview(t *testing.T) {
 	var log settleLog
-	r := startReviewRun(t, context.Background(), func(o *RunOptions) { o.OnChannel = func(steer.Message) {} })
+	r := startReviewRun(t, context.Background(), func(o *RunOptions) { o.OnChannel = func(steer.Message) error { return nil } })
 	r.waitFor(t, providers.EventAwaitingReview)
 	r.q <- log.delivery("alerts", true, "server down")
 	if got := log.waitSettled(t, "alerts", 1); got[0] {
@@ -331,7 +361,7 @@ func TestFinishSteer_ADeliveryAtTheEndIsAnswered(t *testing.T) {
 	var log settleLog
 	q := make(chan steer.Message, 1)
 	q <- log.delivery("news", true, "late news")
-	opts := &RunOptions{SteerQueue: q, OnChannel: func(steer.Message) {}}
+	opts := &RunOptions{SteerQueue: q, OnChannel: func(steer.Message) error { return nil }}
 	msgs, _, took := finishSteer(opts, nil, true, func(providers.Event) {})
 	if !took || userTurnWith(msgs, "late news") == "" {
 		t.Errorf("took = %v, messages %+v; want the delivery taken and answered", took, msgs)
@@ -347,7 +377,7 @@ func TestTakeStatefulSteer_RefusesADelivery(t *testing.T) {
 	var log settleLog
 	q := make(chan steer.Message, 1)
 	q <- log.delivery("news", true, "x")
-	said := takeStatefulSteer(&RunOptions{SteerQueue: q, OnChannel: func(steer.Message) {}}, true, func(providers.Event) {})
+	said := takeStatefulSteer(&RunOptions{SteerQueue: q, OnChannel: func(steer.Message) error { return nil }}, true, func(providers.Event) {})
 	if len(said) != 0 {
 		t.Errorf("the stateful run took %v", said)
 	}
