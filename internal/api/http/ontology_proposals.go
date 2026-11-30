@@ -47,6 +47,9 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 		// PlanFingerprint is the fingerprint of a plan of a change proposal's change,
 		// needed to accept one the plan classes destroys or stales (RFC GQ P2.4, P4.2).
 		PlanFingerprint string `json:"plan_fingerprint"`
+		// RunQuestions runs the competency questions immediately before the accept
+		// writes and again after it, and answers both in questions_run (RFC GQ P7.4b).
+		RunQuestions bool `json:"run_questions"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_body",
@@ -56,6 +59,10 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 	action := strings.ToLower(strings.TrimSpace(body.Action))
 	if action != "accept" && action != "reject" {
 		writeJSONError(w, http.StatusBadRequest, "invalid_action", "action must be \"accept\" or \"reject\"")
+		return
+	}
+	if body.RunQuestions && action != "accept" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_body", "run_questions is taken only with action \"accept\"")
 		return
 	}
 	chunkID := strings.TrimSpace(body.ChunkID)
@@ -104,6 +111,13 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 				target.Status, meminject.OntologyStatusProposed))
 		return
 	}
+	// run_questions: the run before every accept below, taken before any of them writes
+	// (ontology_questions_compare.go). A refused accept answers no run.
+	q, err := s.ontologyQuestionsBefore(r.Context(), doc, dctx, tenant, body.RunQuestions)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
+		return
+	}
 	// A CHANGE OR RETIRE PROPOSAL (RFC GQ P4.1) names another entry; clearing its own
 	// status, which the generic accept below does, would put "retire: X" in force as an
 	// entry of that name and change nothing about X. It is applied to X in place (P4.2),
@@ -116,7 +130,7 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if marked || target.Change != nil {
-			s.acceptChangeProposal(w, r, doc, dctx, tenant, chunkID, body.PlanFingerprint)
+			s.acceptChangeProposal(w, r, doc, dctx, tenant, chunkID, body.PlanFingerprint, q)
 			return
 		}
 	}
@@ -144,6 +158,7 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			resp.NotAnnounced = notAnnounced
+			resp.QuestionsRun = q.after(dctx, doc)
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
@@ -168,6 +183,7 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 			resp.SchemeAccepted = &rep
+			resp.QuestionsRun = q.after(dctx, doc)
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
@@ -214,7 +230,7 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 			writeJSONError(w, http.StatusInternalServerError, "ontology_write_failed", aerr.Error())
 			return
 		case handled:
-			s.writeOntologyState(w, r.Context(), tenant)
+			s.writeAcceptedOntologyState(w, r.Context(), tenant, doc, dctx, q)
 			return
 		}
 	}
@@ -227,7 +243,7 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusInternalServerError, "ontology_write_failed", err.Error())
 		return
 	}
-	s.writeOntologyState(w, r.Context(), tenant)
+	s.writeAcceptedOntologyState(w, r.Context(), tenant, doc, dctx, q)
 }
 
 // acceptChangeProposal applies a change or retire proposal to the entry it names (RFC
@@ -239,19 +255,22 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 // move was not; the body's `applied` says what was, and it is recorded. A change that
 // was applied is recorded (ontology_change_applied).
 func (s *Server) acceptChangeProposal(w http.ResponseWriter, r *http.Request, doc *builtin.Document, dctx context.Context,
-	tenant, chunkID, planFingerprint string) {
+	tenant, chunkID, planFingerprint string, q ontologyQuestionsAround) {
 	_, rep, err := doc.AcceptChangeProposal(dctx, "tenant", chunkID, planFingerprint)
 	if err != nil {
+		// Refused, or applied in part: no questions run is answered.
 		s.answerChangeAcceptError(w, r, tenant, rep, err)
 		return
 	}
 	s.recordOntologyChange(r, tenant, rep)
+	questions := q.after(dctx, doc)
 	resp, err := s.ontologyState(r.Context(), tenant)
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
 		return
 	}
 	resp.ChangeAccepted = &rep
+	resp.QuestionsRun = questions
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -586,6 +605,20 @@ func (s *Server) writeOntologyState(w http.ResponseWriter, ctx context.Context, 
 		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
 		return
 	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// writeAcceptedOntologyState is writeOntologyState after an action that may carry a
+// run before it (run_questions): the run after it is taken first, then the state read.
+func (s *Server) writeAcceptedOntologyState(w http.ResponseWriter, ctx context.Context, tenant string, doc *builtin.Document,
+	dctx context.Context, q ontologyQuestionsAround) {
+	questions := q.after(dctx, doc)
+	resp, err := s.ontologyState(ctx, tenant)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
+		return
+	}
+	resp.QuestionsRun = questions
 	writeJSON(w, http.StatusOK, resp)
 }
 
