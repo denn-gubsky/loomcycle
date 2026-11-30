@@ -43,6 +43,11 @@ scopes but not on the tenant's, so a tenant's tables are the operator's to
 create. It is enforced off a run always, and in a run when the operator turns
 it on (`LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS`).
 
+An application reaches the `user` and `tenant` databases off a run over
+`POST /v1/_memory/sql/{scope}/query|exec|batch` and `GET …/schema`
+(`client.sql` in `@loomcycle/client`), under the same validator, limits,
+audit and `define` rule. The operator guide is `docs/SQL_MEMORY.md`.
+
 ## Scope = which database
 `scope` selects the database: `agent` (this agent, durable, cross-run),
 `user` (this end-user, durable, cross-agent), or `run` (ephemeral scratch,

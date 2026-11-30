@@ -506,9 +506,12 @@ const CALC_REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 422, 503]);
  *  (`{error: {code, message, sqlstate?, statement_index?}}`), a shape no other
  *  route sends, and raise LoomcycleSqlError whatever the status: the status
  *  table would make a 409 unique violation a SessionBusyError or a 422 a
- *  SnapshotVersionError. A refusal made before the handler ran (scope gate,
- *  route ACL, auth) has the flat `{code, error}` body and goes through
- *  raiseFromResponse like every other route. */
+ *  SnapshotVersionError. The handler also runs the scope checks (a scope the
+ *  routes do not serve, the OAuth client's `sql_scopes`, SQL Memory off) and
+ *  a `batch`'s `write` check, so those arrive nested too. Only a refusal made
+ *  before the handler ran (auth, the token's scopes, the route ACL) has the
+ *  flat `{code, error}` body and goes through raiseFromResponse like every
+ *  other route. */
 export async function raiseFromSqlResponse(resp: Response): Promise<never> {
   let bodyText = "";
   try {

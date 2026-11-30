@@ -150,7 +150,7 @@ describe("client.sql.schema", () => {
       tables: [
         {
           name: "items",
-          columns: [{ name: "id", type: "bigint", nullable: false }],
+          columns: [{ name: "id", type: "bigint", nullable: false, primary_key: true }],
           indexes: [{ name: "items_pkey", columns: ["id"], unique: true }],
         },
       ],

@@ -230,7 +230,7 @@ Read and write a scope's SQL Memory database off any run, as the token's own pri
 | `sql.query<Row>({scope, statement, args?, rows?})` | `Promise<{columns, rows: Row[], truncated}>` | Rows keyed by column name; `rows: "arrays"` keeps the wire shape (type the call `query<unknown[]>`). `truncated` is true when the server's row cap cut the result. Mirrors `POST /v1/_memory/sql/{scope}/query`. |
 | `sql.exec({scope, statement, args?})` | `Promise<{rowsAffected}>` | Mirrors `POST /v1/_memory/sql/{scope}/exec`. |
 | `sql.batch({scope, statements, readOnly?})` | `Promise<{results}>` | One transaction, rolled back on the first error. Each result is `{rowsAffected}` or `{columns, rows, truncated}` (rows as objects), in order. `readOnly: true` for a consistent multi-query read. Mirrors `POST /v1/_memory/sql/{scope}/batch`. |
-| `sql.schema({scope})` | `Promise<{tables}>` | `[{name, columns: [{name, type, nullable}], indexes: [{name, columns, unique}]}]`, so an app can tell at start that the operator has not created its tables yet. Mirrors `GET /v1/_memory/sql/{scope}/schema`. |
+| `sql.schema({scope})` | `Promise<{tables}>` | `[{name, columns: [{name, type, nullable, primary_key}], indexes: [{name, columns, unique}]}]`, so an app can tell at start that the operator has not created its tables yet. Mirrors `GET /v1/_memory/sql/{scope}/schema`. |
 
 **Bind parameters only.** Pass every value in `args`: `$1, $2, …` on a Postgres-tier deployment, `?` on SQLite. Never build `statement` by interpolating a value into it — that is SQL injection, whatever the value's source.
 
@@ -252,7 +252,7 @@ await client.sql.batch({
 });
 ```
 
-- **Values arrive as the server maps them**: `bigint` and `numeric` as strings, timestamps and dates as ISO-8601 strings, `jsonb` parsed, `bytea` as base64. The client converts nothing.
+- **Values arrive as the server maps them**: `bigint` and `numeric` as strings (so `count(*)` is `"1"`; on SQLite an integer stays a number), timestamps and dates as ISO-8601 strings, `jsonb` parsed, `bytea` as base64. The client converts nothing.
 - **`CREATE` / `ALTER` / `DROP` need the `define` permission**, which a tenant member does not hold on the `tenant` scope: creating a tenant's tables is an operator step.
 - **App (OAuth client) tokens get no SQL by default.** The operator lists the scopes the client may reach in its `restrictions.sql_scopes`; until then every call is refused with `scope_denied`. A personal token, a member's Web UI session and an operator token are unaffected.
 
@@ -260,7 +260,7 @@ A refusal by the SQL handler throws `LoomcycleSqlError` whatever its status:
 
 | Field | Meaning |
 |---|---|
-| `e.code` | `invalid_statement` (400), `scope_denied` (403), `define_denied` (403), `read_only` (403), `quota_exceeded` (413), `timeout` (504), `sql_error` (409 for a unique violation, else 422), `sqlmem_disabled` (503). |
+| `e.code` | `invalid_statement` (400), `scope_denied` (403), `define_denied` (403), `read_only` (403), `quota_exceeded` (413), `timeout` (504), `sql_error` (409 for a unique violation, else 422), `sqlmem_disabled` (503), `invalid_request` (400 for a malformed body, 404 for a scope the routes do not serve), `acl_unavailable` (503). A newer server may send a code not listed here. |
 | `e.sqlstate` | The database's SQLSTATE on a `sql_error`, e.g. `23505` (unique violation). |
 | `e.statementIndex` | The 0-based statement a `batch` failed on; the whole batch was rolled back. |
 | `e.retryable` | True only for SQLSTATE `40001` (serialization failure) and `40P01` (deadlock). |
@@ -274,7 +274,9 @@ try {
 }
 ```
 
-A call refused before the SQL handler ran (a token lacking a scope, an access-control rule at the route, auth) raises the class its status maps to (see [Errors](#errors)).
+The nested body, and so `LoomcycleSqlError`, is everything the route answers after authentication and its own access check, including the scope checks: a scope the routes do not serve (`invalid_request`, 404), a scope the OAuth client's `restrictions.sql_scopes` leaves out (`scope_denied`), and SQL Memory switched off (`sqlmem_disabled`). Only a refusal before the handler (authentication, the token's scopes, the route's access check `acl_denied`, `restricted_token`) has the flat body and raises the class its status maps to (see [Errors](#errors)).
+
+So a missing permission can arrive either way. The route checks `read` for `query`, `schema` and `batch`, and `write` for `exec`; a refusal there is an `AclDeniedError`. A `batch` that writes is checked for `write` inside the handler, so the same refusal there is a `LoomcycleSqlError` with `code: "scope_denied"`. Handle both if you show the person a "not allowed" message.
 
 ### Memory / document change feeds (RFC CD Part C)
 

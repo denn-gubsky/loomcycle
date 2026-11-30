@@ -10497,16 +10497,17 @@ export interface SqlBatchOutput {
   results: SqlBatchResult[];
 }
 
-/** One column of a table in {@link SqlSchema}. Provisional: the element
- *  shape follows the RFC HN draft until the server route ships. */
+/** One column of a table in {@link SqlSchema}, as the server sends it. */
 export interface SqlColumn {
   name: string;
   /** The database's own type name (`text`, `bigint`, `timestamptz`, …). */
   type: string;
   nullable: boolean;
+  /** Whether the column is part of the table's primary key. */
+  primary_key: boolean;
 }
 
-/** One index of a table in {@link SqlSchema}. Provisional, as {@link SqlColumn}. */
+/** One index of a table in {@link SqlSchema}. */
 export interface SqlIndex {
   name: string;
   columns: string[];
@@ -10536,7 +10537,11 @@ export type SqlErrorCode =
   | "quota_exceeded"
   | "timeout"
   | "sql_error"
-  | "sqlmem_disabled";
+  | "sqlmem_disabled"
+  /** A malformed body (400), or a scope the routes do not serve (404). */
+  | "invalid_request"
+  /** The batch's write check could not be answered (503). */
+  | "acl_unavailable";
 
 /** `client.sql`: SQL Memory read and written off a run, as the token's own
  *  principal (RFC HN). Mirrors `/v1/_memory/sql/{scope}/…`. */
