@@ -108,6 +108,16 @@ type OntologyRead struct {
 	// checked against the classes, relations and schemes the document would put in
 	// force; one with any issue is out of force (InForce false) on its own.
 	Measures []memrank.OntologyMeasure
+	// Questions are the Questions section's competency questions in document order (RFC
+	// GQ P7.2). Not entries: no prompt render, content version or plan reads them, and
+	// each one's issues stay on it.
+	Questions []memrank.OntologyQuestion
+	// QuestionIssues are the Questions section's own advisories (a proposal under it, a
+	// chunk too deep, the cap). Never in Issues, which agents are shown.
+	QuestionIssues []string
+	// questionChunks is every chunk at or under the Questions section header: what a
+	// Document read off the operator plane leaves out (owner ruling Q1).
+	questionChunks map[string]bool
 	// SectionChunks maps each declared section kind to its chunk, so a proposal can be
 	// filed into the right section.
 	SectionChunks map[string]string
@@ -570,9 +580,10 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 				}
 			}
 			review = &p
-		case memrank.SectionMeasures, sectionOutOfForce:
-			// Measures are read once the classes are (readMeasures); an unknown section
-			// kind not at all. Their own arm, so the catch-all never reads them as classes.
+		case memrank.SectionMeasures, memrank.SectionQuestions, sectionOutOfForce:
+			// Measures are read once the classes are (readMeasures), questions after the
+			// walk (readQuestions); an unknown section kind not at all. Their own arm, so
+			// the catch-all never reads them as classes.
 		default: // no directive: a class as before sections, unless a whole proposed scheme
 			if !sw.rootProposal(c) {
 				walk([]ontologyChunk{c}, rootID, "", 1, false)
@@ -591,6 +602,9 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review, SchemesOutOfForce: sw.outOfForce,
 		classChunks: classChunks, Measures: readMeasures(kids, sectionChunks, entityName, bodyOf, out, relations, schemes),
 	}
+	qs := readQuestions(kids, sectionChunks[memrank.SectionQuestions], bodyOf)
+	read.Questions, read.QuestionIssues, read.questionChunks = qs.questions, qs.issues, qs.subtree
+	read.partial = partial // readQuestions reads bodies too
 	treeParent := treeParentOf(kids, sw.grafted)
 	if !read.partial {
 		read.ContentVersion = ontologyContentVersion(read, treeParent)

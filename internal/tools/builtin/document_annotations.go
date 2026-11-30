@@ -485,6 +485,17 @@ func (s *annotationScope) inputs(ctx context.Context, t annotationTarget, prompt
 	if err != nil {
 		return in, err
 	}
+	// The ontology's Questions section is not an input off the operator plane (RFC GQ
+	// P7.2): its header is the one child of the root it would show.
+	if withheld := questionWithholdingOf(ctx); withheld.active() {
+		kept := cres.Rows[:0]
+		for _, r := range cres.Rows {
+			if !withheld.withholds(asStr(r[0])) {
+				kept = append(kept, r)
+			}
+		}
+		cres.Rows = kept
+	}
 	var childIDs []string
 	for _, r := range cres.Rows {
 		childIDs = append(childIDs, asStr(r[0]))

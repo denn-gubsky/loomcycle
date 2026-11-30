@@ -1989,7 +1989,9 @@ func (d *Document) getEdge(ctx context.Context, key sqlmem.ScopeKey, in docInput
 	if err != nil {
 		return errFrom("get_edge: "+err.Error(), err), nil
 	}
-	if len(res.Rows) == 0 {
+	// A statement with an end among the ontology's withheld questions does not exist
+	// for this caller (RFC GQ P7.2): the same answer as for an id no statement has.
+	if len(res.Rows) == 0 || questionWithholdingOf(ctx).withholdsEither(scanStatement(res.Rows[0])) {
 		return errNotFound("get_edge: no such statement: "+in.ID, "List statements with op=get_edges."), nil
 	}
 	r := res.Rows[0]
@@ -2439,9 +2441,14 @@ func (d *Document) exportEdgeLines(ctx context.Context, key sqlmem.ScopeKey, doc
 		return nil, err
 	}
 	lines := make([]string, 0, len(rows))
+	withheld := questionWithholdingOf(ctx)
 	for _, r := range rows {
 		s := scanStatement(r)
 		from := s.FromID
+		// A relation of the ontology's questions, off the operator plane (RFC GQ P7.2).
+		if withheld.withholds(s.FromID) || withheld.withholds(s.ToID) {
+			continue
+		}
 		if nk := asStr(r[statementColCount]); nk != "" {
 			// An inbound source in a document the caller may not read is left out:
 			// its natural key and kind would describe that document.

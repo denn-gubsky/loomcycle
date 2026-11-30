@@ -71,9 +71,10 @@ func retiredIssues(kids map[string][]ontologyChunk, rootID string, sectionOf map
 			issues = append(issues, "the section "+strconv.Quote(memrank.TrimOntologyName(c.title))+
 				" cannot be retired; its status is ignored")
 		}
-		// Review rules are list items, and an unknown section's entries are not in force
-		// at all: neither holds entries a status could apply to.
-		if kind != memrank.SectionReview && kind != sectionOutOfForce {
+		// Review rules are list items, questions are not entries, and an unknown
+		// section's entries are not in force at all: none holds entries a status could
+		// apply to.
+		if kind != memrank.SectionReview && kind != memrank.SectionQuestions && kind != sectionOutOfForce {
 			walk(kids[c.id], "")
 		}
 	}

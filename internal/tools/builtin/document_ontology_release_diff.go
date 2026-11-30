@@ -186,6 +186,9 @@ type loadedRelease struct {
 	// body could not be read.
 	items   map[string]diffItem
 	partial bool
+	// questions are its Questions section as read back (RFC GQ P7.2): copied as every
+	// non-inert chunk is, never compared, since they are not entries.
+	questions []memrank.OntologyQuestion
 	// orphans counts chunks under a proposal the release did not copy, or under an
 	// erased entry.
 	orphans int
@@ -311,7 +314,7 @@ func (d *Document) loadRelease(ctx context.Context, key sqlmem.ScopeKey, seq int
 	}
 	rel.body = src.body
 	read, treeParent := parseOntology(src, nil)
-	rel.items, rel.partial = diffItems(read, treeParent), read.partial
+	rel.items, rel.partial, rel.questions = diffItems(read, treeParent), read.partial, read.Questions
 	// What the release shows is not an entry at all: its root, its section headers and
 	// each scheme document's root.
 	rel.structural = map[string]bool{src.rootID: true}

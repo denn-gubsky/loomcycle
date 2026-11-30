@@ -143,7 +143,7 @@ func TestOntology_SectionsOnlyDocumentDoesNotFallBackToFlatParsing(t *testing.T)
 func TestOntology_UnknownSectionOnlyDocumentDoesNotFallBackToFlatParsing(t *testing.T) {
 	s, mi := ontologyFixture(t)
 	replaceOntologyWithSections(t, s, mi, []ontologyTestChunk{
-		{title: "Questions", body: "@section questions\n", kids: []ontologyTestChunk{{title: "why-late"}}},
+		{title: "Timelines", body: "@section timelines\n", kids: []ontologyTestChunk{{title: "why-late"}}},
 	})
 	s.setOntologyStatus(t, mi.Tenant, meminject.OntologyConfirmedStatus, http.StatusOK)
 
@@ -152,14 +152,14 @@ func TestOntology_UnknownSectionOnlyDocumentDoesNotFallBackToFlatParsing(t *test
 		t.Errorf("an unknown-section-only document produced classes %v, notes %v", termNames(terms), notes)
 	}
 	prompt, _ := s.applyMemoryInjection(context.Background(), config.AgentDef{SystemPrompt: "{{memory:ontology}}"}, mi)
-	if strings.Contains(prompt.SystemPrompt, "Questions") || strings.Contains(prompt.SystemPrompt, "why-late") {
+	if strings.Contains(prompt.SystemPrompt, "Timelines") || strings.Contains(prompt.SystemPrompt, "why-late") {
 		t.Errorf("an out-of-force section reached the prompt:\n%s", prompt.SystemPrompt)
 	}
 	got := s.getOntology(t, mi.Tenant)
-	if hasTerm(got.Terms, "Questions") || hasTerm(got.Terms, "why-late") || len(got.Sections) != 0 {
+	if hasTerm(got.Terms, "Timelines") || hasTerm(got.Terms, "why-late") || len(got.Sections) != 0 {
 		t.Errorf("GET /v1/_ontology terms = %v sections = %v", termNames(got.Terms), got.Sections)
 	}
-	if !strings.Contains(strings.Join(got.Notes, "\n"), `unknown section kind "questions"`) {
+	if !strings.Contains(strings.Join(got.Notes, "\n"), `unknown section kind "timelines"`) {
 		t.Errorf("GET /v1/_ontology notes = %q, want the unknown section reported", got.Notes)
 	}
 }

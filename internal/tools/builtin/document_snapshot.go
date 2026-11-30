@@ -504,7 +504,13 @@ func (d *Document) snapshotChunks(ctx context.Context, key sqlmem.ScopeKey, docs
 		return nil, false, err
 	}
 	out := make([]snapshotChunk, 0, len(res.Rows))
+	withheld := questionWithholdingOf(ctx)
 	for _, r := range res.Rows {
+		// The ontology's questions, off the operator plane (RFC GQ P7.2). The subtree
+		// goes whole, so no chunk left is placed under a missing parent.
+		if withheld.withholds(asStr(r[0])) {
+			continue
+		}
 		c := snapshotChunk{
 			id: asStr(r[0]), docID: asStr(r[1]), parentID: asStr(r[2]), position: asInt(r[3]),
 			typ: asStr(r[4]), status: asStr(r[5]), title: asStr(r[6]),
@@ -758,7 +764,9 @@ LIMIT ?`, a...)
 				ends := [2]struct {
 					chunk, doc string
 				}{{asStr(r[1]), asStr(r[11])}, {asStr(r[2]), asStr(r[12])}}
-				keep := true
+				// A relation with a withheld question at either end is dropped, as one
+				// into a document the caller may not read is (RFC GQ P7.2).
+				keep := !questionWithholdingOf(ctx).withholds(ends[0].chunk) && !questionWithholdingOf(ctx).withholds(ends[1].chunk)
 				for _, end := range ends {
 					if _, on := chunkIdx[end.chunk]; on {
 						continue
