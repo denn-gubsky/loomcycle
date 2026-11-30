@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -207,8 +208,10 @@ func TestMigrate_UpgradedDBAdmitsASecondTenantOnEveryTenantKeyedTable(t *testing
 	if runState != 1 {
 		t.Errorf("schedule_run_state row lost across the schedule_defs rebuild (got %d rows)", runState)
 	}
-	// The legacy table's own indexes came back with it.
-	for _, idx := range []string{"agent_defs_by_name", "webhook_defs_by_name", "memory_by_expires_at", "uniq_channel_cursors_tenant"} {
+	// The legacy table's own indexes came back with it, and the upsert target
+	// is there. (uniq_channel_cursors_tenant came back too, then the index pass
+	// replaced it by uniq_channel_cursors_subscriber, RFC HL §1.1.)
+	for _, idx := range []string{"agent_defs_by_name", "webhook_defs_by_name", "memory_by_expires_at", "uniq_channel_cursors_subscriber"} {
 		var name string
 		if err := st.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&name); err != nil {
 			t.Errorf("index %s missing after the rebuild: %v", idx, err)
@@ -351,8 +354,28 @@ func TestMigrate_FreshDBCarriesEveryTenantLeadingKeyAndNeedsNoRebuild(t *testing
 		if err != nil {
 			t.Fatalf("%s: %v", lk.table, err)
 		}
+		// A tenant-leading key that was itself widened later (channel_cursors
+		// gained subscriber, RFC HL §1.1) is a legacy key now: a fresh table
+		// must not carry it.
+		if isWidenedLegacyKey(lk.table, want) {
+			if has {
+				t.Errorf("%s: fresh schema still has the since-widened key %v", lk.table, want)
+			}
+			continue
+		}
 		if !has {
 			t.Errorf("%s: fresh schema has no key on %v", lk.table, want)
 		}
 	}
+}
+
+// isWidenedLegacyKey reports whether key is one widenedLegacyKeys lists for
+// table: a key the table had once and has outgrown.
+func isWidenedLegacyKey(table string, key []string) bool {
+	for _, lk := range widenedLegacyKeys {
+		if lk.table == table && slices.Equal(lk.key, key) {
+			return true
+		}
+	}
+	return false
 }

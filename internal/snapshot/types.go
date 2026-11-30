@@ -1038,11 +1038,16 @@ type ChannelCursorEntry struct {
 	// subscriber resumed from a position that was not its own. "" (omitted)
 	// is the operator layer, where a cursor from an older snapshot still
 	// restores.
-	TenantID  string    `json:"tenant_id,omitempty"`
-	Scope     string    `json:"scope"`
-	ScopeID   string    `json:"scope_id"`
-	Cursor    string    `json:"cursor"`
-	UpdatedAt time.Time `json:"updated_at"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Scope    string `json:"scope"`
+	ScopeID  string `json:"scope_id"`
+	// Subscriber is the cursor's reader (RFC HL §1.1): "" (omitted) is the
+	// shared cursor, where a cursor from an older snapshot restores; a
+	// listening run's own cursor travels with it, so a run restored on
+	// another instance listens on from where it was.
+	Subscriber string    `json:"subscriber,omitempty"`
+	Cursor     string    `json:"cursor"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // ChannelDefsSection carries the runtime-created channel definitions (the

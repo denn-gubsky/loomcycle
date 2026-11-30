@@ -30,6 +30,10 @@ var widenedLegacyKeys = []struct {
 	// a partial index over live rows (workspace_exposures_live_port). The
 	// rebuild only drops a key, so no row can collide.
 	{"workspace_exposures", []string{"workspace_id", "port"}},
+	// channel_cursors gained subscriber (RFC HL §1.1, postgres 0149): one
+	// channel holds a cursor per listening run beside the shared one. No
+	// row collides under the new key: every row before holds ''.
+	{"channel_cursors", []string{"tenant_id", "channel", "scope", "scope_id"}},
 }
 
 // rebuildWidenedKeys rebuilds every table still on a key in widenedLegacyKeys

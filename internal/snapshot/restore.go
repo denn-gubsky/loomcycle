@@ -443,12 +443,13 @@ func restoreChannelsSection(ctx context.Context, rs *restoreRun) error {
 				continue
 			}
 			inserted, err := s.SnapshotRestoreChannelCursor(ctx, store.ChannelCursorEntry{
-				Channel:   c.Channel,
-				TenantID:  c.TenantID,
-				Scope:     store.MemoryScope(c.Scope),
-				ScopeID:   c.ScopeID,
-				Cursor:    c.Cursor,
-				UpdatedAt: c.UpdatedAt,
+				Channel:    c.Channel,
+				TenantID:   c.TenantID,
+				Scope:      store.MemoryScope(c.Scope),
+				ScopeID:    c.ScopeID,
+				Subscriber: c.Subscriber,
+				Cursor:     c.Cursor,
+				UpdatedAt:  c.UpdatedAt,
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("channel_cursor %s/%s/%s: %v", c.Channel, c.Scope, c.ScopeID, err))

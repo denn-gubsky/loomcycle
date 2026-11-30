@@ -42,6 +42,10 @@ func channelsSection() schemaPlan {
 		// without visible_at), the CREATE TABLE IF NOT EXISTS is a
 		// no-op and creating the index here would fail with
 		// "no such column: visible_at". Keep the index in addIndexes.
+		// subscriber (RFC HL §1.1): "" is the shared cursor every reader of
+		// the scope identity uses; a listening run has its own. An upgraded
+		// DB's (tenant_id, channel, scope, scope_id) key is replaced by
+		// rebuildWidenedKeys.
 		`CREATE TABLE IF NOT EXISTS channel_cursors (
 			channel    TEXT    NOT NULL,
 			scope      TEXT    NOT NULL,
@@ -49,7 +53,8 @@ func channelsSection() schemaPlan {
 			cursor     TEXT    NOT NULL,
 			updated_at INTEGER NOT NULL,
 			tenant_id  TEXT    NOT NULL DEFAULT '',
-			PRIMARY KEY (tenant_id, channel, scope, scope_id)
+			subscriber TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, channel, scope, scope_id, subscriber)
 		)`,
 		// Channel hooks: a hook chain's durable progress and lease on one
 		// message awaiting its channel's hooks. Mirrors postgres migration
