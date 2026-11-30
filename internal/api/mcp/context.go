@@ -66,24 +66,17 @@ func mcpPrincipalCtx(ctx context.Context) context.Context {
 	if !ok || p.Subject == "" {
 		return operatorCtx(ctx)
 	}
-	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{
-		UserID:   p.Subject,
-		AgentID:  operatorAgentID,
-		TenantID: p.TenantID,
-		// RFC BX P2b defense-in-depth: stamp the isolation bit server-side from
-		// the principal, exactly like every HTTP run-start site (s.isolatedForCtx)
-		// — so ConfineIsolatedScope still refuses tenant/global data scopes if an
-		// isolated (substrate:user-topped) principal ever reaches this MCP-direct
-		// path. Today the /v1/_mcp route gate is substrate:tenant, which a
-		// substrate:user token cannot satisfy, so this is unreachable now; stamping
-		// it keeps the invariant true if that gate is ever widened.
-		Isolated: auth.IsIsolated(p, ok),
-	})
-	ctx = tools.WithAgentName(ctx, operatorAgentName)
+	// The principal's own identity, built as the HTTP SQL Memory routes build
+	// it (RFC HN P0), so a table one writes is the one the other reads. It
+	// carries the isolation bit, set server-side from the principal like every
+	// HTTP run-start site (RFC BX P2b defense in depth: an isolated principal
+	// reaches this path only for its self-service tools).
+	ctx = tools.WithRunIdentity(ctx, tools.OffRunIdentity(p, operatorAgentID))
 	// RFC FY Part B: who is calling, as on the HTTP plane. The policies granted
 	// below are the same for a tenant operator's session and a member's; the
 	// tier is what keeps a member from deciding for the tenant.
 	ctx = tools.WithCallerTier(ctx, tools.TierForPrincipal(p, ok, p.TenantID))
+	ctx = tools.WithAgentName(ctx, operatorAgentName)
 	return grantOperatorPolicies(ctx, operatorAgentName, auth.HasScope(p.Scopes, auth.ScopeAdmin))
 }
 
@@ -180,20 +173,12 @@ func grantOperatorPolicies(ctx context.Context, agentName string, isAdmin bool) 
 			AllowedScopes: []string{"agent", "user", "tenant", "global"},
 			Consolidation: true,
 		}
-		// SQL Memory: never stamped before, which meant EVERY sql_* op over MCP failed
-		// default-deny with "this agent has no sql_scopes configured" — at any scope,
-		// since v1.2.0. Verified against a live deployment rather than inferred.
-		//
-		// Documents hid the gap: the Document tool talks to sqlmem directly instead of
-		// through the Memory tool's policy check, so document ops over MCP worked while
-		// the SQL ops beside them did not.
-		//
-		// `run` is omitted on purpose: an MCP-direct call has no run, so granting it
-		// would trade a clear "not configured" refusal for a confusing "requires an
-		// active run" one.
-		rp.SqlMem = tools.SqlMemPolicyValue{
-			AllowedScopes: []string{"agent", "user", "tenant"},
-		}
+		// SQL Memory: the grant the HTTP SQL Memory routes use too (RFC HN P0):
+		// every off-run scope (no `run` — an MCP-direct call has none) narrowed
+		// by the caller's access rules, as a run's sql_scopes are at its start.
+		// Without a grant every sql_* op here fails default-deny ("no sql_scopes
+		// configured").
+		rp.SqlMem = tools.OffRunSqlMemPolicy(ctx, p, hasPrincipal)
 		// Channel: unrestricted, said with the discriminator rather than a "*" in
 		// the allowlist. The matcher supports an exact name and a trailing "/*"
 		// prefix only, so the old []string{"*"} matched NO channel and this plane

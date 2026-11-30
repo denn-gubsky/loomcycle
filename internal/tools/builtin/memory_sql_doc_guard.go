@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // Memory's SQL ops and the Document tool reach the same per-scope database, so
@@ -402,7 +401,7 @@ var leadingDropRe = regexp.MustCompile(`(?i)^\s*drop\b`)
 // table, and audits the refusal like any failed statement. A DROP skips the
 // planted-object check: it has passed the name check, so it cannot touch a
 // document table, and it is how an agent removes the object the check found.
-func (m *Memory) guardDocumentTables(ctx context.Context, op, scope, scopeID string, key sqlmem.ScopeKey, stmt string) (tools.Result, bool) {
+func (m *Memory) guardDocumentTables(ctx context.Context, op, scope, scopeID string, key sqlmem.ScopeKey, stmt string) *SQLFailure {
 	postgres := m.SqlMem.Tier() == "postgres"
 	why, hint := refuseEngineTables(stmt, postgres), engineTablesHint
 	if why == "" {
@@ -412,15 +411,15 @@ func (m *Memory) guardDocumentTables(ctx context.Context, op, scope, scopeID str
 		obj, err := plantedDocumentObject(ctx, m.SqlMem, &m.docGuardChecked, key)
 		if err != nil {
 			m.auditSql(ctx, op, scope, scopeID, stmt, 0, 0, err)
-			return errFrom(fmt.Sprintf("%s: %s", op, err), err), true
+			return sqlErrorFailure(op, err)
 		}
 		if obj != "" {
 			why = fmt.Sprintf("this scope's %s reaches a document table or the database file beneath the tables; drop it before using Memory SQL here", obj)
 		}
 	}
 	if why == "" {
-		return tools.Result{}, false
+		return nil
 	}
 	m.auditSql(ctx, op, scope, scopeID, stmt, 0, 0, errors.New(why))
-	return errBusiness(op+": document_tables_reserved: "+why, hint), true
+	return newSQLFailure(SQLCodeInvalidStatement, errBusiness(op+": document_tables_reserved: "+why, hint))
 }

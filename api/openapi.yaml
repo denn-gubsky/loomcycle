@@ -232,6 +232,118 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/_memory/sql/{scope}/query:
+    post:
+      tags: [memory]
+      summary: Run one read-only statement in a SQL Memory scope, off any run (RFC HN).
+      description: |
+        As the signed-in person: `user` is the caller's own scope, `tenant` its
+        token's tenant. Asks `read sqlmem:{scope}`. The same validator, limits,
+        document-table guard and audit as the Memory tool's sql_query. Values
+        are mapped by column type: 64-bit integers and numerics as strings,
+        timestamps and dates as ISO-8601, JSON parsed, bytes as base64. Bind
+        parameters only (`$1…` on Postgres, `?` on SQLite).
+      operationId: sqlMemoryQuery
+      parameters: [{ $ref: "#/components/parameters/SqlScope" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SqlStatementRequest" }
+      responses:
+        "200":
+          description: The rows, as arrays in column order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SqlQueryResult" }
+        "400": { $ref: "#/components/responses/SqlError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SqlError" }
+        "404": { $ref: "#/components/responses/SqlError" }
+        "422": { $ref: "#/components/responses/SqlError" }
+        "503": { $ref: "#/components/responses/SqlError" }
+        "504": { $ref: "#/components/responses/SqlError" }
+  /v1/_memory/sql/{scope}/exec:
+    post:
+      tags: [memory]
+      summary: Run one write statement in a SQL Memory scope, off any run (RFC HN).
+      description: |
+        Asks `write sqlmem:{scope}`; a CREATE, ALTER or DROP also needs
+        `define sqlmem:{scope}` (a member holds it on user, not tenant).
+      operationId: sqlMemoryExec
+      parameters: [{ $ref: "#/components/parameters/SqlScope" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SqlStatementRequest" }
+      responses:
+        "200":
+          description: How many rows the statement changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SqlExecResult" }
+        "400": { $ref: "#/components/responses/SqlError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SqlError" }
+        "404": { $ref: "#/components/responses/SqlError" }
+        "409": { $ref: "#/components/responses/SqlError" }
+        "413": { $ref: "#/components/responses/SqlError" }
+        "422": { $ref: "#/components/responses/SqlError" }
+        "503": { $ref: "#/components/responses/SqlError" }
+        "504": { $ref: "#/components/responses/SqlError" }
+  /v1/_memory/sql/{scope}/batch:
+    post:
+      tags: [memory]
+      summary: Run several statements in one transaction, all or nothing (RFC HN).
+      description: |
+        One connection, BEGIN … COMMIT; the first failure rolls everything back
+        and its error carries `statement_index`. At most
+        `sqlmem_batch_max_statements` (default 50) statements. Asks `read
+        sqlmem:{scope}`, and `write` too unless `read_only` (a consistent
+        multi-query read, refused if any statement writes).
+      operationId: sqlMemoryBatch
+      parameters: [{ $ref: "#/components/parameters/SqlScope" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SqlBatchRequest" }
+      responses:
+        "200":
+          description: One result per statement, in order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SqlBatchResult" }
+        "400": { $ref: "#/components/responses/SqlError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SqlError" }
+        "404": { $ref: "#/components/responses/SqlError" }
+        "409": { $ref: "#/components/responses/SqlError" }
+        "413": { $ref: "#/components/responses/SqlError" }
+        "422": { $ref: "#/components/responses/SqlError" }
+        "503": { $ref: "#/components/responses/SqlError" }
+        "504": { $ref: "#/components/responses/SqlError" }
+  /v1/_memory/sql/{scope}/schema:
+    get:
+      tags: [memory]
+      summary: List a SQL Memory scope's tables, columns and indexes (RFC HN).
+      description: |
+        Asks `read sqlmem:{scope}`. Never creates the scope: one nobody has
+        written has no tables. The Document tool's tables are not listed.
+        `primary_key` on a column is additive to the RFC shape.
+      operationId: sqlMemorySchema
+      parameters: [{ $ref: "#/components/parameters/SqlScope" }]
+      responses:
+        "200":
+          description: The scope's tables, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SqlSchemaResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/SqlError" }
+        "404": { $ref: "#/components/responses/SqlError" }
+        "503": { $ref: "#/components/responses/SqlError" }
   /v1/_memory/embed_stats:
     get:
       tags: [memory]
@@ -2954,6 +3066,12 @@ components:
       in: path
       required: true
       schema: { type: string, enum: [agent, user, tenant] }
+    SqlScope:
+      name: scope
+      in: path
+      required: true
+      schema: { type: string, enum: [user, tenant] }
+      description: user is the caller's own scope; tenant is its token's tenant. Any other value is a 404.
     ScopeIDPath:
       name: scope_id
       in: path
@@ -3004,6 +3122,14 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    SqlError:
+      description: |
+        A SQL Memory refusal (RFC HN §3.5). A refusal by the route's access
+        question itself (403 `acl_denied`, `insufficient_scope`,
+        `restricted_token`) has the server's common error body instead.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/SqlErrorBody" }
     ToolRefused:
       description: The op-dispatch tool refused the request.
       content:
@@ -3016,6 +3142,86 @@ components:
               error: { type: string }
             required: [code, tool, error]
   schemas:
+    SqlStatementRequest:
+      type: object
+      required: [statement]
+      properties:
+        statement: { type: string, description: "One statement. Values go in args, never into the text." }
+        args: { type: array, items: {}, description: "Positional bind parameters ($1… on Postgres, ? on SQLite)." }
+    SqlBatchRequest:
+      type: object
+      required: [statements]
+      properties:
+        statements:
+          type: array
+          items: { $ref: "#/components/schemas/SqlStatementRequest" }
+        read_only: { type: boolean, description: "Run as a read-only transaction; a statement that writes is refused (403 read_only)." }
+    SqlQueryResult:
+      type: object
+      required: [columns, rows, truncated]
+      properties:
+        columns: { type: array, items: { type: string } }
+        rows: { type: array, items: { type: array, items: {} }, description: "Each row is an array in column order." }
+        truncated: { type: boolean, description: "The row or byte cap was reached and more rows existed." }
+    SqlExecResult:
+      type: object
+      required: [rows_affected]
+      properties:
+        rows_affected: { type: integer, format: int64 }
+    SqlBatchResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            oneOf:
+              - { $ref: "#/components/schemas/SqlExecResult" }
+              - { $ref: "#/components/schemas/SqlQueryResult" }
+    SqlSchemaResult:
+      type: object
+      required: [tables]
+      properties:
+        tables:
+          type: array
+          items:
+            type: object
+            required: [name, columns, indexes]
+            properties:
+              name: { type: string }
+              columns:
+                type: array
+                items:
+                  type: object
+                  required: [name, type, nullable]
+                  properties:
+                    name: { type: string }
+                    type: { type: string }
+                    nullable: { type: boolean }
+                    primary_key: { type: boolean }
+              indexes:
+                type: array
+                items:
+                  type: object
+                  required: [name, unique, columns]
+                  properties:
+                    name: { type: string }
+                    unique: { type: boolean }
+                    columns: { type: array, items: { type: string } }
+    SqlErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [invalid_request, invalid_statement, scope_denied, define_denied, read_only, quota_exceeded, timeout, sql_error, sqlmem_disabled, acl_unavailable]
+            message: { type: string }
+            sqlstate: { type: string, description: "The database's SQLSTATE, on sql_error (23505 is a unique violation on both tiers)." }
+            statement_index: { type: integer, description: "The failed statement of a batch, from 0." }
     SpeechRequest:
       type: object
       required: [input]

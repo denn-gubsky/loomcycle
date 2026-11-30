@@ -185,7 +185,14 @@ func eqRoutes(t *testing.T) []eqRoute {
 	t.Helper()
 	var out []eqRoute
 	add := func(method, pattern string) {
-		path := regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(pattern, "x")
+		path := pattern
+		// The SQL Memory routes (RFC HN) ask about the scope their path
+		// names and serve only user and tenant (a 404 otherwise), so the
+		// question is asked of a scope they serve.
+		if strings.HasPrefix(path, "/v1/_memory/sql/{scope}/") {
+			path = strings.Replace(path, "{scope}", "user", 1)
+		}
+		path = regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(path, "x")
 		if p := strings.TrimSuffix(path, "/"); p != "" {
 			path = p
 		}
