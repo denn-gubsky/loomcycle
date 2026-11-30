@@ -432,38 +432,42 @@ func (p *Pump) release(l *listened) {
 // one offered to a parked run: it counts as a wake if the run takes it. A
 // run held for review is parked too and refuses it, and that is no wake.
 func (p *Pump) read(ctx context.Context, l *listened, waking bool) (steer.Message, bool) {
-	key := l.key(p.o.RunID)
+	// Listen may change the channel's wake while it is in flight: read a copy.
+	p.mu.Lock()
+	ch := l.Channel
+	p.mu.Unlock()
+	key := ch.key(p.o.RunID)
 	from, err := p.o.Store.ChannelCommittedCursorAs(ctx, key)
 	if err != nil {
-		slog.Warn("channellisten: read the cursor", "run_id", p.o.RunID, "channel", l.Name, "err", err)
+		slog.Warn("channellisten: read the cursor", "run_id", p.o.RunID, "channel", ch.Name, "err", err)
 		return steer.Message{}, false
 	}
 	msgs, next, err := p.o.Store.ChannelReadAs(ctx, key, from, p.o.BatchLimit)
 	if err != nil {
-		slog.Warn("channellisten: read the channel", "run_id", p.o.RunID, "channel", l.Name, "err", err)
+		slog.Warn("channellisten: read the channel", "run_id", p.o.RunID, "channel", ch.Name, "err", err)
 		return steer.Message{}, false
 	}
 	if len(msgs) == 0 {
 		return steer.Message{}, false
 	}
-	batch := &steer.ChannelBatch{Channel: l.Name, Wake: l.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
+	batch := &steer.ChannelBatch{Channel: ch.Name, Wake: ch.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
 	for _, m := range msgs {
 		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload)})
 	}
 	var once sync.Once
 	settle := func(recorded bool) {
-		once.Do(func() { p.settle(l, key, next, recorded, waking, len(batch.Messages)) })
+		once.Do(func() { p.settle(l, ch, key, next, recorded, waking, len(batch.Messages)) })
 	}
 	return steer.Message{Kind: steer.KindChannel, EnqueuedAt: p.o.Now(), Channel: batch, Settle: settle}, true
 }
 
 // settle commits a recorded batch's cursor, or holds back a refused one.
 // Called by the loop, once per delivery it read.
-func (p *Pump) settle(l *listened, key store.ChannelCursorKey, next string, recorded, waking bool, n int) {
+func (p *Pump) settle(l *listened, ch Channel, key store.ChannelCursorKey, next string, recorded, waking bool, n int) {
 	if waking {
 		p.settleWake(p.o.Now(), recorded)
 		if recorded && p.o.OnWake != nil {
-			p.o.OnWake(l.Channel, n)
+			p.o.OnWake(ch, n)
 		}
 	}
 	if recorded {
@@ -473,7 +477,7 @@ func (p *Pump) settle(l *listened, key store.ChannelCursorKey, next string, reco
 		err := p.o.Store.ChannelAckAs(ctx, key, next)
 		cancel()
 		if err != nil && !errors.Is(err, store.ErrChannelCursorRegression) {
-			slog.Warn("channellisten: commit the cursor (the batch will be delivered again)", "run_id", p.o.RunID, "channel", l.Name, "err", err)
+			slog.Warn("channellisten: commit the cursor (the batch will be delivered again)", "run_id", p.o.RunID, "channel", ch.Name, "err", err)
 		}
 		p.release(l)
 	} else {
