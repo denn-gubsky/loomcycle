@@ -274,7 +274,9 @@ try {
 }
 ```
 
-A call refused before the SQL handler ran (a token lacking a scope, an access-control rule at the route, auth) raises the class its status maps to (see [Errors](#errors)).
+The nested body, and so `LoomcycleSqlError`, is everything the route answers after authentication and its own access check, including the scope checks: a scope the routes do not serve (`invalid_request`, 404), a scope the OAuth client's `restrictions.sql_scopes` leaves out (`scope_denied`), and SQL Memory switched off (`sqlmem_disabled`). Only a refusal before the handler (authentication, the token's scopes, the route's access check `acl_denied`, `restricted_token`) has the flat body and raises the class its status maps to (see [Errors](#errors)).
+
+So a missing permission can arrive either way. The route checks `read` for `query`, `schema` and `batch`, and `write` for `exec`; a refusal there is an `AclDeniedError`. A `batch` that writes is checked for `write` inside the handler, so the same refusal there is a `LoomcycleSqlError` with `code: "scope_denied"`. Handle both if you show the person a "not allowed" message.
 
 ### Memory / document change feeds (RFC CD Part C)
 
