@@ -555,9 +555,11 @@ func ontologyEntryChunks(read builtin.OntologyRead) (classes, instances map[stri
 // It carries the channel bus and writer the run path's Document tool has: adopting a
 // subject (accepting a proposal, confirming instances) announces it on
 // memory/subjects, and without them the announcement was silently skipped — the
-// operator plane is the only place adoption happens.
+// operator plane is the only place adoption happens. It carries the server's embedder
+// too: the plan's run_questions searches the tenant scope (RFC GQ P7.4), and without
+// one every question would answer not_run.
 func (s *Server) ontologyDocument() *builtin.Document {
-	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem, Bus: s.channelBus}
+	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem, Bus: s.channelBus, Embedder: s.embedder}
 	if w, ok := s.systemPublisher.(channels.Writer); ok {
 		doc.Writer = w
 	}

@@ -751,12 +751,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [changes]
               additionalProperties: false
               properties:
+                run_questions:
+                  type: boolean
+                  description: "Also run the ontology's competency questions (its Questions section, RFC GQ P7.4) and answer them in `questions`. Each question's title is searched in the tenant scope (at most 50 chunks, every document of the ontology left out, no rerank) and the hits folded to documents in rank order; the question passes when a document one of its `@expect` lines names is among the first ten. For the changes planned (retire and delete only, including what a proposal or a release expands to), each question says whether a source rests on them and whether it would stop passing. With it, `changes` may be empty or absent: the plan is then of the ontology as it stands. The questions share a 20-second budget of their own; nothing is stored."
                 changes:
                   type: array
-                  minItems: 1
+                  description: "At least one change, unless `run_questions` is true."
                   maxItems: 50
                   items:
                     type: object
@@ -818,8 +820,46 @@ paths:
                   scopes_counted: { type: integer }
                   scopes_skipped: { type: integer }
                   complete: { type: boolean, description: "false when a user or agent scope was left out (a fault, or the time budget); the other-scope counts are then a floor." }
+                  questions:
+                    type: object
+                    description: "Present only with `run_questions`. The run of the competency questions against the tenant scope as it is now; no document title is returned."
+                    properties:
+                      ran: { type: integer, description: "Questions that got a verdict: pass, fail or unresolved." }
+                      pass: { type: integer }
+                      fail: { type: integer }
+                      unresolved: { type: integer }
+                      not_run: { type: integer }
+                      complete: { type: boolean, description: "false when any question was not run (no embedder, a failed search, or the budget ran out)." }
+                      top_documents: { type: integer, description: "How many documents a source must be among to pass (10)." }
+                      backend: { type: string, enum: [in_process], description: "The search that ran: the in-process backend over the server's store and embedder, with no rerank — not necessarily the one an agent's search uses." }
+                      unavailable: { type: string, description: "Why questions were not run when the reason is the server's: no embedder, or a failed search." }
+                      issues: { type: array, items: { type: string }, description: "The Questions section's own advisories, and each question's prefixed with the question." }
+                      note: { type: string, description: "Set when a retire or delete was counted: a retired or deleted entry's documents stay searchable, so out_of_force and would_fail are a dependency verdict, not a search result." }
+                      questions:
+                        type: array
+                        description: "One per question, in document order."
+                        items:
+                          type: object
+                          properties:
+                            chunk_id: { type: string }
+                            question: { type: string }
+                            groups: { type: array, items: { type: string }, description: "The group headings above the question, outermost first." }
+                            result: { type: string, enum: [pass, fail, unresolved, not_run], description: "pass: a resolved source is among the first ten documents; fail: some source resolved and none is; unresolved: no source resolved; not_run: no embedder, or the budget ran out." }
+                            sources:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  form: { type: string, enum: [key, work, path] }
+                                  value: { type: string }
+                                  document_id: { type: string, description: "The document the source resolved to; absent when it did not." }
+                                  rank: { type: integer, description: "The document's place among those the search returned, 1 first; absent when it was not returned or the question was not run." }
+                                  issue: { type: string, description: "Why the source did not resolve: no chunk holds the identity key, no document holds the work key or the anchor is not assigned yet, nothing (or a folder) at the path, or the source is an ontology document." }
+                                  out_of_force: { type: boolean, description: "The document rests on a change planned: its class is retired or deleted (subclasses and former names included), or it is the subject of a retired or deleted instance." }
+                            out_of_force: { type: boolean, description: "Some resolved source is out of force under the changes." }
+                            would_fail: { type: boolean, description: "The question passes now and every source that put it among the first ten documents is out of force under the changes." }
         "400":
-          description: "`invalid_body` (not JSON, an unknown field, over 64 KiB) or `invalid_request` (no changes, more than 50 — counting each proposal as the changes it makes — an unknown op, a missing name, parent, body or id, or a proposal that accepting would refuse as it stands: its mark is not the change the ontology now allows, or its entry is locked)."
+          description: "`invalid_body` (not JSON, an unknown field, over 64 KiB) or `invalid_request` (no changes without `run_questions`, more than 50 — counting each proposal as the changes it makes — an unknown op, a missing name, parent, body or id, or a proposal that accepting would refuse as it stands: its mark is not the change the ontology now allows, or its entry is locked)."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "403": { description: "`forbidden`: not an admin or a tenant operator." }
         "404":

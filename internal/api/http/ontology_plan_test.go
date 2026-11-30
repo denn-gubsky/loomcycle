@@ -209,6 +209,57 @@ func TestOntologyPlanRoute_RefusalsCarryTheirCodes(t *testing.T) {
 	}
 }
 
+// TestOntologyPlanRoute_RunQuestionsAloneAnswersTheQuestions (RFC GQ P7.4): the body
+// decoder admits run_questions, which needs no change, and the answer carries the
+// questions block; without it the same body with no change is still refused. The
+// route's Document carries the server's embedder, so a run can search.
+func TestOntologyPlanRoute_RunQuestionsAloneAnswersTheQuestions(t *testing.T) {
+	s, mi := ontologyFixture(t)
+	installPlanOntology(t, s, mi)
+	doc, ctx := s.ontologyDocument(), s.ontologyDocCtx(context.Background(), mi)
+	id, err := doc.TenantOntologyID(ctx)
+	if err != nil || id == "" {
+		t.Fatalf("ontology id: %v", err)
+	}
+	create := func(v map[string]any) string {
+		b, _ := json.Marshal(v)
+		res, err := doc.Execute(ctx, b)
+		if err != nil || res.IsError {
+			t.Fatalf("%v: %v %s", v["op"], err, res.Text)
+		}
+		var out map[string]any
+		_ = json.Unmarshal([]byte(res.Text), &out)
+		cid, _ := out["id"].(string)
+		return cid
+	}
+	section := create(map[string]any{"op": "create_chunk", "scope": "tenant", "document_id": id, "title": "Questions", "body": "@section questions"})
+	create(map[string]any{"op": "create_chunk", "scope": "tenant", "document_id": id, "parent_id": section,
+		"title": "Which rule applies?", "body": "@expect path /kb/nowhere"})
+
+	code, out := s.postPlan(t, context.Background(), mi.Tenant, `{"run_questions":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("run_questions alone = %d %v, want 200", code, out)
+	}
+	qs, _ := out["questions"].(map[string]any)
+	list, _ := dig(qs, "questions").([]any)
+	if qs == nil || len(list) != 1 || dig(list[0], "result") != connector.OntologyQuestionUnresolved || dig(qs, "unresolved") != float64(1) {
+		t.Errorf("questions = %v, want the one question unresolved", out["questions"])
+	}
+	if changes, _ := out["changes"].([]any); changes == nil || len(changes) != 0 {
+		t.Errorf("changes = %v, want []", out["changes"])
+	}
+	code, out = s.postPlan(t, context.Background(), mi.Tenant, `{"changes":[]}`)
+	if code != http.StatusBadRequest || out["questions"] != nil {
+		t.Errorf("no change without run_questions = %d %v, want 400", code, out)
+	}
+
+	emb := &fakeEmbedder{provider: "fake", model: "m", dim: 4}
+	s.SetEmbedder(emb)
+	if got := s.ontologyDocument().Embedder; got != emb {
+		t.Errorf("the ontology routes' Document carries embedder %v, want the server's", got)
+	}
+}
+
 // TestOpenAPISpec_PublishesTheOntologyPlanRoute — POST /v1/_ontology/plan is in the
 // published contract, with the ops the Document plans and the risk classes it answers.
 func TestOpenAPISpec_PublishesTheOntologyPlanRoute(t *testing.T) {
@@ -231,6 +282,15 @@ func TestOpenAPISpec_PublishesTheOntologyPlanRoute(t *testing.T) {
 	wantRisk := []any{connector.OntologyRiskDestroys, connector.OntologyRiskStales, connector.OntologyRiskNone}
 	if fmt.Sprint(risk) != fmt.Sprint(wantRisk) {
 		t.Errorf("risk enum = %v, want %v", risk, wantRisk)
+	}
+	if dig(post, "requestBody", "content", "application/json", "schema", "properties", "run_questions", "type") != "boolean" {
+		t.Error("the request body does not publish run_questions")
+	}
+	results := dig(post, "responses", "200", "content", "application/json", "schema", "properties", "questions", "properties",
+		"questions", "items", "properties", "result", "enum")
+	wantResults := []any{connector.OntologyQuestionPass, connector.OntologyQuestionFail, connector.OntologyQuestionUnresolved, connector.OntologyQuestionNotRun}
+	if fmt.Sprint(results) != fmt.Sprint(wantResults) {
+		t.Errorf("question result enum = %v, want %v", results, wantResults)
 	}
 }
 
