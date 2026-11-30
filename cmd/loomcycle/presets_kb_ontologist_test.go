@@ -210,11 +210,18 @@ func runOntologistCode(t *testing.T, f *ontFixture, code string, p tools.RunPoli
 // runOntologistWith runs code with model as its Agent tool (a fake writer).
 func runOntologistWith(t *testing.T, f *ontFixture, code string, p tools.RunPolicy, input string, model tools.Tool) ontRun {
 	t.Helper()
+	return runOntologistAs(t, f, code, p, input, model, "run-ontologist")
+}
+
+// runOntologistAs is runOntologistWith under its own run id: the runtime caps the
+// open proposals of one run, so a second pass needs another.
+func runOntologistAs(t *testing.T, f *ontFixture, code string, p tools.RunPolicy, input string, model tools.Tool, runID string) ontRun {
+	t.Helper()
 	doc := &ontCounting{Tool: f.d}
 	set := []tools.Tool{doc, model}
 	disp := tools.NewDispatcher(set)
 	disp.SetToolModes(p.ToolModes)
-	res, err := loop.Run(ontRunCtx(p), loop.RunOptions{
+	res, err := loop.Run(tools.WithRunID(ontRunCtx(p), runID), loop.RunOptions{
 		Provider:   codejs.New(codejs.Config{CodeRoot: t.TempDir(), RunTimeout: codejs.DefaultRunTimeout}),
 		Model:      "code-js",
 		AgentName:  "kb/ontologist",
@@ -418,8 +425,7 @@ func TestKBOntologist_RefusesBadInput(t *testing.T) {
 		``:                         "empty input",
 		`not json`:                 "not JSON",
 		`[]`:                       "JSON object",
-		`{"mode":"bootstrap"}`:     "mode bootstrap is not in this build",
-		`{"mode":"build"}`:         "mode must be report or propose",
+		`{"mode":"build"}`:         "mode must be report, propose or bootstrap",
 		`{"mode":"propose","x":1}`: "unknown field",
 		`{"scope":"user"}`:         "scope must be tenant",
 		`{"colour":"red"}`:         "unknown field",
@@ -469,7 +475,9 @@ func TestKnowledgeBaseBundle_OntologistAuthority(t *testing.T) {
 		t.Fatalf("the shipped kb/ontologist body does not parse: %v", err)
 	}
 	allowed := map[string]bool{"describe_ontology": true, "ontology_signals": true, "query_chunks": true, "get_chunk": true,
-		"get_document": true, "get_edge": true, "lease": true, "release": true, "propose_entity": true}
+		"get_document": true, "get_edge": true, "lease": true, "release": true, "propose_entity": true,
+		// Bootstrap mode's briefs.
+		"list_annotations": true, "documents_summary": true}
 	ops := regexp.MustCompile(`\bop: "([a-z_]+)"`).FindAllStringSubmatch(a.Code, -1)
 	if len(ops) == 0 {
 		t.Fatal("found no Document op in the kb/ontologist body")
