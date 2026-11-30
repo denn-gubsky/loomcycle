@@ -6750,10 +6750,12 @@ type TeamDefActiveEntry struct {
 // provenance semantics as TeamDefRow; the Definition payload is a hooks.Def the
 // store does not interpret.
 //
-// There is no OperatorAuthored column: a HookDef is only ever written from an
-// operator surface (the tool is in no agent's tool list), and whether a hook
-// may widen hosts is decided by the definition that names it, not by the
-// HookDef.
+// There is no OperatorAuthored column. A HookDef is written off-run only (the
+// tool is in no agent's tool list), but by a tenant's operators AND its
+// non-isolated members, through the same surfaces as an AgentDef. Whose
+// version a name runs is the active pointer's recorded promoter (DefPromoter,
+// RFC HP), which the member promote guard reads; whether a hook may widen
+// hosts is decided by the definition that names it, not by the HookDef.
 type HookDefRow struct {
 	DefID            string          `json:"def_id"`
 	Name             string          `json:"name"`
