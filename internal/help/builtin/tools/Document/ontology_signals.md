@@ -24,7 +24,8 @@ it allows no write.
 - `scope` — `tenant`, or omitted. Any other scope is refused.
 - `limit` — the most groups listed per signal: default 20, at most 100.
 - `signals` — optional lists to add to the answer, by name:
-  `recurring_subjects` and `unused_entries` (below). An unknown name is
+  `recurring_subjects`, `undeclared_fields`, `near_duplicates` and
+  `unused_entries` (below). An unknown name is
   refused. Omit it, or pass `[]`, and the answer is exactly the one described
   here without them. `limit` does not apply to them.
 
@@ -92,7 +93,8 @@ The answer holds ids and counts only. To read what a sample says, fetch it with
 
 They keep an ontology in force up to date, and are only in the answer when
 `signals` names them. Each is ids and counts only: no title, body or field
-value, not even a subject's title (read it with `get_document`). Every
+value, not even a subject's title (read it with `get_document`). Names are
+the ontology's (a class, a field name), never the corpus's values. Every
 threshold below is a starting value, not a measured one.
 
 - `recurring_subjects` — `{subjects, truncated}`: subjects that should perhaps
@@ -126,6 +128,37 @@ threshold below is a starting value, not a measured one.
   scope or runs past the plan's budget, `complete` is false and **nothing** is
   listed: an incomplete count cannot say an entry is unused. At most 20 are
   listed; `truncated` says more were found.
+- `undeclared_fields` — `{complete, classes_scanned, classes, truncated}`:
+  fields a class's chunks carry and the class does not declare. Each class is
+  `{chunk_id, class, rows, sampled, fields}`, each field `{name, type, chunks,
+  documents}`. Scanned are the tenant's classes in force with an entry of their
+  own and at least 5 **tenant-scope** chunks (former names included), up to
+  **50** classes, most rows first; of each, the newest **200** chunks are read
+  (`sampled`; `rows` counts them all). A field is listed when it is neither
+  declared nor inherited by the class (case ignored), is not one the runtime
+  keeps itself (`classification`, `principal`, `provenance`, `merged_into`,
+  `_remote`, `aliases` and the ontology's own marks), is a name `add_fields`
+  can file, and at least **5** sampled chunks in at least **2** documents, and
+  at least **20%** of the sample, carry it. `type` is `number` when every value
+  is a number, `date` when every value is a date (YYYY-MM-DD, YYYY-MM or RFC
+  3339), `text` otherwise. When the plan's budget runs out between classes,
+  `complete` is false and the rest are not scanned.
+- `near_duplicates` — `{complete, classes, relations, instances, truncated}`:
+  entries that look like one thing declared twice. Two leaf classes in force
+  are a pair when their names normalise to one word (letters and digits, case
+  ignored, a plural `-s` or `-ies` taken off: `match: "name"`) or one is the
+  other's `@alt` (`match: "alt"`), both have tenant-scope chunks, and their
+  field sets (declared and seen in the sample) overlap by at least **0.5**
+  (`field_overlap`, Jaccard) or they share an identity value in the tenant
+  scope (`identity_collisions` counts them; each refuses a merge until its
+  subjects are merged). A pair is `{retire, merge_into, match, field_overlap,
+  identity_collisions}`, each side `{chunk_id, class, rows, dependents}`: the
+  survivor (`merge_into`) has more dependents, as a plan of its retirement
+  counts them in every scope, then is the older entry. When the plan cannot
+  count every scope, `complete` is false, `dependents` are 0 and tenant-scope
+  rows decide. Relation pairs (by name) and instance pairs of one class (by
+  name or `@alt`) are `{a, b, match}` chunk ids, listed only: no merge of them
+  is proposed. At most 20 of each.
 
 ```json
 {"op": "ontology_signals", "scope": "tenant", "signals": ["recurring_subjects", "unused_entries"]}
@@ -139,6 +172,24 @@ threshold below is a starting value, not a measured one.
    "class": "organization", "documents": 7, "statements": 9}], "truncated": false},
  "unused_entries": {"complete": true, "checked": 14,
    "entries": [{"chunk_id": "…", "kind": "relation", "age_days": 131}], "truncated": false}}
+```
+
+```json
+{"op": "ontology_signals", "scope": "tenant", "signals": ["undeclared_fields", "near_duplicates"]}
+```
+
+```json result
+{"ontology": {"document_id": "…", "confirmed": true, "fingerprint": "…"},
+ "complete": true, "scopes_counted": 12, "scopes_skipped": 0,
+ "undeclared_types": [], "undeclared_kinds": [], "invalid_ends": [], "truncated": [],
+ "undeclared_fields": {"complete": true, "classes_scanned": 3, "classes": [{"chunk_id": "…",
+   "class": "Invoice", "rows": 412, "sampled": 200,
+   "fields": [{"name": "currency", "type": "text", "chunks": 61, "documents": 17}]}], "truncated": false},
+ "near_duplicates": {"complete": true, "classes": [{
+   "retire": {"chunk_id": "…", "class": "Contracts", "rows": 4, "dependents": 9},
+   "merge_into": {"chunk_id": "…", "class": "Contract", "rows": 38, "dependents": 51},
+   "match": "name", "field_overlap": 0.67, "identity_collisions": 1}],
+   "relations": [], "instances": [], "truncated": false}}
 ```
 
 ## Examples

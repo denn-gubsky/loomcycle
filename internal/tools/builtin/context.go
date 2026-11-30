@@ -934,6 +934,7 @@ func (c *Context) execPermissions(ctx context.Context) (tools.Result, error) {
 		"channels": map[string]any{
 			"publish":   chPol.Publish,
 			"subscribe": chPol.Subscribe,
+			"listen":    chPol.Listen,
 		},
 		"agent_def_scopes":  adPol.Scopes,
 		"skills":            sdPol.Effective(),
@@ -1191,6 +1192,9 @@ func (c *Context) execChannels(ctx context.Context, in contextInput) (tools.Resu
 		Hold        bool   `json:"hold,omitempty"`
 		Publish     bool   `json:"publish"`
 		Subscribe   bool   `json:"subscribe"`
+		// Listen is set only where the agent may listen (RFC HL), so the
+		// listing of an agent without channels.listen reads as it did.
+		Listen bool `json:"listen,omitempty"`
 	}
 	// Union of operator-declared channels + the caller's publish /
 	// subscribe lists. Operator may declare channels the agent has no
@@ -1207,6 +1211,7 @@ func (c *Context) execChannels(ctx context.Context, in contextInput) (tools.Resu
 	// exact name appears in either list.
 	publishSet := stringSet(pol.Publish)
 	subscribeSet := stringSet(pol.Subscribe)
+	listenSet := stringSet(pol.Listen)
 
 	out := make([]channelSummary, 0, len(allNames))
 	for name := range allNames {
@@ -1224,6 +1229,7 @@ func (c *Context) execChannels(ctx context.Context, in contextInput) (tools.Resu
 			Hold:        def.Hold,
 			Publish:     publishSet[name],
 			Subscribe:   subscribeSet[name],
+			Listen:      listenSet[name],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -1232,6 +1238,7 @@ func (c *Context) execChannels(ctx context.Context, in contextInput) (tools.Resu
 		"count":               len(out),
 		"publish_wildcards":   filterWildcards(pol.Publish),
 		"subscribe_wildcards": filterWildcards(pol.Subscribe),
+		"listen_wildcards":    filterWildcards(pol.Listen),
 	})
 }
 

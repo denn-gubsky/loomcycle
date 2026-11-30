@@ -155,6 +155,13 @@ func ceilingCases() []ceilingCase {
 				return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Channel = tools.ChannelPolicyValue{Subscribe: []string{"team/review"}} })
 			},
 			wider: `{"channels":{"subscribe":["team/*"]}}`, within: `{"channels":{"subscribe":["team/review"]}}`},
+		{field: "channels.listen",
+			policy: func(ctx context.Context) context.Context {
+				return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Channel = tools.ChannelPolicyValue{Listen: []string{"team/review"}} })
+			},
+			// Subscribing is not listening: an author who may read every
+			// channel still may not let one start another agent's turns.
+			wider: `{"channels":{"listen":["team/*"]}}`, within: `{"channels":{"listen":["team/review"]}}`},
 		{field: "interruption",
 			policy: func(ctx context.Context) context.Context {
 				return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {

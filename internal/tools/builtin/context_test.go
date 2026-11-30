@@ -1247,6 +1247,52 @@ func TestContextTool_ChannelsListsAccessible(t *testing.T) {
 	}
 }
 
+// RFC HL: the channels listing and the permissions report say where the agent
+// may listen; a channel it may not listen to carries no listen key at all, so
+// the listing of an agent without channels.listen reads as it did.
+func TestContextTool_ChannelsAndPermissionsReportListen(t *testing.T) {
+	tool, _, ctx, _, _, _ := substrateFixture(t)
+	chCtx := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+		rp.Channel = tools.ChannelPolicyValue{
+			Subscribe: []string{"alerts"},
+			Listen:    []string{"app/events", "app/*"},
+			Channels: map[string]tools.ChannelDef{
+				"app/events": {Name: "app/events", Scope: "user"},
+				"alerts":     {Name: "alerts", Scope: "global"},
+			},
+		}
+	})
+	res, _ := tool.Execute(chCtx, json.RawMessage(`{"op":"channels"}`))
+	if res.IsError {
+		t.Fatalf("channels: %s", res.Text)
+	}
+	out := decodeResult(t, res.Text)
+	if w := out["listen_wildcards"].([]any); len(w) != 1 || w[0].(string) != "app/*" {
+		t.Errorf("listen_wildcards = %v, want [app/*]", w)
+	}
+	for _, c := range out["channels"].([]any) {
+		m := c.(map[string]any)
+		switch m["name"].(string) {
+		case "app/events":
+			if m["listen"] != true {
+				t.Errorf("app/events: listen = %v, want true", m["listen"])
+			}
+		case "alerts":
+			if _, ok := m["listen"]; ok {
+				t.Errorf("alerts: carries listen = %v, want no key", m["listen"])
+			}
+		}
+	}
+	res, _ = tool.Execute(chCtx, json.RawMessage(`{"op":"permissions"}`))
+	if res.IsError {
+		t.Fatalf("permissions: %s", res.Text)
+	}
+	perm := decodeResult(t, res.Text)
+	if l := perm["channels"].(map[string]any)["listen"].([]any); len(l) != 2 || l[0] != "app/events" {
+		t.Errorf("permissions channels.listen = %v, want [app/events app/*]", l)
+	}
+}
+
 // ---- help ----
 
 func TestContextTool_HelpRefusesWithoutHelpRegistry(t *testing.T) {

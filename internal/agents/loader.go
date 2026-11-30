@@ -190,6 +190,7 @@ type Agent struct {
 type AgentChannelACL struct {
 	Publish   []string `json:"publish,omitempty"   yaml:"publish"`
 	Subscribe []string `json:"subscribe,omitempty" yaml:"subscribe"`
+	Listen    []string `json:"listen,omitempty"    yaml:"listen"`
 }
 
 // AgentInterruptionACL mirrors config.AgentInterruptionACL locally so this

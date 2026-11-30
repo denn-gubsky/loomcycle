@@ -238,7 +238,7 @@ func runHashAgentByName(name, cfgPath string, stdout, stderr io.Writer) int {
 		// F14: channels / evaluation_scopes / interruption are now content-
 		// identifying, so the by-name hash must include them to match the
 		// deployed substrate hash for an agent that uses them.
-		Channels:         agents.AgentChannelACL{Publish: def.Channels.Publish, Subscribe: def.Channels.Subscribe},
+		Channels:         agents.AgentChannelACL{Publish: def.Channels.Publish, Subscribe: def.Channels.Subscribe, Listen: def.Channels.Listen},
 		EvaluationScopes: def.EvaluationScopes,
 		Interruption:     agents.AgentInterruptionACL{Enabled: def.Interruption.Enabled, Kinds: def.Interruption.Kinds, MaxPending: def.Interruption.MaxPending},
 		// crypto_scopes, tool_modes and the *_def_scopes gates are deliberately not copied:

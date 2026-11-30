@@ -148,7 +148,7 @@ func (s *Server) withTeamLocalChannels(ctx context.Context, agentDef config.Agen
 		return p
 	}
 	granted := map[string]bool{}
-	for _, entry := range append(append([]string(nil), p.Publish...), p.Subscribe...) {
+	for _, entry := range append(append(append([]string(nil), p.Publish...), p.Subscribe...), p.Listen...) {
 		if name, isLocal := teamgraph.LocalRef(strings.TrimSpace(entry)); isLocal {
 			granted[name] = true
 		}

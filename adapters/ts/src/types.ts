@@ -6817,6 +6817,9 @@ export interface EnsureMcpServerResult {
 export interface AgentChannelACL {
   publish?: string[];
   subscribe?: string[];
+  /** Channels a run of the agent may listen to (RFC HL): a message there can
+   *  start a turn of the run. Needs the operator's `channel_listen.enabled`. */
+  listen?: string[];
 }
 
 /** Per-agent Interruption tool gate (mirrors the sidecar `interruption:` agent

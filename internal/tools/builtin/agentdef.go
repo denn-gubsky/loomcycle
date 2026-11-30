@@ -1975,8 +1975,8 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.RetryAttempts != nil {
 		d.RetryAttempts = ov.RetryAttempts
 	}
-	// Channel ACL: a non-nil publish or subscribe list signals "set".
-	if ov.Channels.Publish != nil || ov.Channels.Subscribe != nil {
+	// Channel ACL: a non-nil publish, subscribe or listen list signals "set".
+	if ov.Channels.Publish != nil || ov.Channels.Subscribe != nil || ov.Channels.Listen != nil {
 		d.Channels = ov.Channels
 	}
 	if ov.EvaluationScopes != nil {
@@ -2337,8 +2337,8 @@ func signFromMergedDef(name string, def mergedDef) string {
 	// config→agents (the agents package stays config-free); nil when empty
 	// so a no-ACL agent hashes exactly as pre-F14 (normalize() also
 	// collapses defensively).
-	if len(def.Channels.Publish) > 0 || len(def.Channels.Subscribe) > 0 {
-		c.Channels = &agents.AgentChannelACL{Publish: def.Channels.Publish, Subscribe: def.Channels.Subscribe}
+	if len(def.Channels.Publish) > 0 || len(def.Channels.Subscribe) > 0 || len(def.Channels.Listen) > 0 {
+		c.Channels = &agents.AgentChannelACL{Publish: def.Channels.Publish, Subscribe: def.Channels.Subscribe, Listen: def.Channels.Listen}
 	}
 	if def.Interruption.Enabled || len(def.Interruption.Kinds) > 0 || def.Interruption.MaxPending != 0 {
 		c.Interruption = &agents.AgentInterruptionACL{Enabled: def.Interruption.Enabled, Kinds: def.Interruption.Kinds, MaxPending: def.Interruption.MaxPending}

@@ -586,3 +586,18 @@ func TestWithTeamLocalChannels_OnlyTheTeamsOwnAgentInItsTenant(t *testing.T) {
 		}
 	}
 }
+
+// RFC HL: a "./<name>" under listen lists the team's channel as the other two
+// sides do.
+func TestWithTeamLocalChannels_ListenGrantsTheTeamsChannel(t *testing.T) {
+	h := newChannelHarness(t, nil)
+	sc := h.seed("tdf_triage_1", "triage", starterTeam)
+	ctx := acmeUser("alice")(context.Background())
+	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "acme", UserID: "alice"})
+	ctx = store.WithTeamScope(ctx, sc)
+	got := h.srv.withTeamLocalChannels(ctx, config.AgentDef{TeamDefID: sc.DefID},
+		tools.ChannelPolicyValue{Listen: []string{"./events"}, Channels: map[string]tools.ChannelDef{}})
+	if cd, ok := got.Channels["./events"]; !ok || cd.Name != "_team/triage/events" {
+		t.Fatalf("a listen-only grant: catalog = %+v", got.Channels)
+	}
+}
