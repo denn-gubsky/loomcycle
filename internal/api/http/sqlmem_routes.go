@@ -372,17 +372,23 @@ func (s *Server) handleSQLBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // sqlWriteAllowed asks `write sqlmem:{scope}` of the caller, the question the
-// exec route asks at the gate, and writes the refusal in the routes' envelope.
+// exec route asks at the gate, and answers a refusal the way the gate does:
+// the flat acl_denied (or acl_unavailable) body, not the SQL handler's nested
+// one. A client then sees one shape for one missing permission, whether the
+// route or the batch asked it.
 func (s *Server) sqlWriteAllowed(w http.ResponseWriter, r *http.Request, scope string) bool {
 	err := s.connectorAsk(r.Context(), authz.Surface{Action: "write", Type: "sqlmem", Name: scope})
 	if err == nil {
 		return true
 	}
 	var denied *errACLDenied
-	if errors.As(err, &denied) && denied.unavailable {
-		writeSQLError(w, http.StatusServiceUnavailable, "acl_unavailable", "access control could not be evaluated; retry")
-		return false
+	switch {
+	case errors.As(err, &denied) && denied.unavailable:
+		writeACLReply(w, aclFail(http.StatusServiceUnavailable, "acl_unavailable", "access control could not be evaluated; retry"))
+	case errors.As(err, &denied):
+		writeACLDenied(w, denied.surface, denied.decision)
+	default:
+		writeSQLError(w, http.StatusForbidden, builtin.SQLCodeScopeDenied, err.Error())
 	}
-	writeSQLError(w, http.StatusForbidden, builtin.SQLCodeScopeDenied, err.Error())
 	return false
 }

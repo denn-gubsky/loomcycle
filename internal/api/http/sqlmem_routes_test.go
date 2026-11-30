@@ -275,8 +275,12 @@ func TestSQLRoutes_ACLWriteDenyHoldsOnExecAndBatchNotQuery(t *testing.T) {
 		t.Fatalf("exec under a write deny: %d %v, want 403", code, out)
 	}
 	code, out := f.asPrincipal(t, p, "/v1/_memory/sql/tenant/batch", `{"statements":[{"statement":"INSERT INTO reg VALUES (1)"}]}`)
-	if code != http.StatusForbidden || sqlErrCode(out) != builtin.SQLCodeScopeDenied {
-		t.Fatalf("batch under a write deny: %d %v, want 403 scope_denied", code, out)
+	// The batch's write question is the one the exec route asks at the gate,
+	// so its refusal is the gate's flat acl_denied body, not the SQL handler's
+	// nested one: a client sees one shape for one missing permission.
+	if code != http.StatusForbidden || out["code"] != "acl_denied" || out["action"] != "write" ||
+		out["resource"] != "sqlmem:tenant" || sqlErrCode(out) != "" {
+		t.Fatalf("batch under a write deny: %d %v, want 403 flat acl_denied write sqlmem:tenant", code, out)
 	}
 	if code, out := f.asPrincipal(t, p, "/v1/_memory/sql/tenant/batch", `{"read_only":true,"statements":[{"statement":"SELECT 1"}]}`); code != http.StatusOK {
 		t.Fatalf("read_only batch under a write deny: %d %v, want 200", code, out)

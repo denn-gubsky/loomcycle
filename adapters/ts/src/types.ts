@@ -10540,7 +10540,8 @@ export type SqlErrorCode =
   | "sqlmem_disabled"
   /** A malformed body (400), or a scope the routes do not serve (404). */
   | "invalid_request"
-  /** The batch's write check could not be answered (503). */
+  /** Sent only by loomcycle 1.176.0, when a batch's write check could not
+   *  be answered (503); later servers send the flat acl_unavailable body. */
   | "acl_unavailable";
 
 /** `client.sql`: SQL Memory read and written off a run, as the token's own
