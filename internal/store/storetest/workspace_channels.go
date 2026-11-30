@@ -70,8 +70,8 @@ func testWorkspaceChannelsRoundTripAndNilStaysNil(t *testing.T, s store.Store) {
 			}
 		}
 	}
-	// The schema survives byte for byte, and listen:false is kept apart from
-	// the default.
+	// The schema reads back as compact JSON (written compact here, so equal
+	// to what was given), and listen:false is kept apart from the default.
 	r, err := s.WorkspaceGet(context.Background(), "acme", "ws_c2")
 	if err != nil || r.Channels == nil {
 		t.Fatalf("get: %+v, %v", r.Channels, err)
@@ -158,5 +158,44 @@ func testWorkspaceSetChannelsIsACompareAndSet(t *testing.T, s store.Store) {
 	}
 	if ok, err := s.WorkspaceSetChannels(ctx, "acme", "ws_nope", nil, one); err != nil || ok {
 		t.Fatalf("a missing row: %v, %v", ok, err)
+	}
+}
+
+// RunWorkspaceChannelsStoredNone: a channels value that reads back as none —
+// "{}", "null", "[]", "" or text that does not decode, written behind the
+// store's back (an older or hand-edited row) — never makes the row refuse
+// a set from none for ever: the compare-and-set from nil wins over it, as it
+// does over NULL. A stored value that does decode is a declaration, and a
+// set from none still loses to it. writeRaw sets the row's channels column
+// to value as is, bypassing the store's encoding.
+func RunWorkspaceChannelsStoredNone(t *testing.T, s store.Store, writeRaw func(t *testing.T, tenantID, id, value string)) {
+	t.Helper()
+	ctx := context.Background()
+	decl := &store.WorkspaceChannels{"done": {From: store.WorkspaceChannelFromApp, Wake: true}}
+	for i, raw := range []string{"{}", "null", "[]", "", "not json", `{"done":`} {
+		row := createWorkspace(t, s, mkWorkspace(fmt.Sprintf("ws_raw%d", i), "acme", "run-1", fmt.Sprintf("raw%d", i), "w1"))
+		writeRaw(t, "acme", row.ID, raw)
+		got, err := s.WorkspaceGet(ctx, "acme", row.ID)
+		if err != nil || got.Channels != nil {
+			t.Fatalf("stored %q reads %#v, %v; want none", raw, got.Channels, err)
+		}
+		if ok, err := s.WorkspaceSetChannels(ctx, "acme", row.ID, got.Channels, decl); err != nil || !ok {
+			t.Errorf("a set from none over stored %q = %v, %v; want true", raw, ok, err)
+			continue
+		}
+		if after, err := s.WorkspaceGet(ctx, "acme", row.ID); err != nil || after.Channels == nil || !reflect.DeepEqual(*after.Channels, *decl) {
+			t.Errorf("after the set over stored %q: %#v, %v", raw, after.Channels, err)
+		}
+	}
+	row := createWorkspace(t, s, mkWorkspace("ws_rawdecl", "acme", "run-1", "rawdecl", "w1"))
+	writeRaw(t, "acme", row.ID, `{"progress":{"from":"app"}}`)
+	if ok, err := s.WorkspaceSetChannels(ctx, "acme", row.ID, nil, decl); err != nil || ok {
+		t.Errorf("a set from none over a stored declaration = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceSetChannels(ctx, "acme", "ws_nope", nil, decl); err != nil || ok {
+		t.Errorf("a set from none on a missing row = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceSetChannels(ctx, "other", row.ID, nil, decl); err != nil || ok {
+		t.Errorf("another tenant's set from none = %v, %v; want false", ok, err)
 	}
 }

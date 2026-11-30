@@ -372,9 +372,10 @@ func TestSnapshotWorkspaces_ToolchainsTravelAndABadListIsRestoredAsUnknown(t *te
 	}
 }
 
-// RFC HL P2: a workspace's channel declaration travels with its row, byte
-// for byte in its schema, and a row with none carries no channels key at all
-// — the shape of every snapshot before the field — and restores with none.
+// RFC HL P2: a workspace's channel declaration travels with its row (its
+// schema as the compact JSON the store keeps), and a row with none carries no
+// channels key at all — the shape of every snapshot before the field — and
+// restores with none.
 func TestSnapshotWorkspaces_ChannelsTravelAndAnEntryWithoutThemRestoresNone(t *testing.T) {
 	w, closeSrc := newWSSource(t)
 	defer closeSrc()

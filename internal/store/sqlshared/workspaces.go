@@ -616,9 +616,13 @@ func decodeWorkspaceChannels(s *string) *store.WorkspaceChannels {
 }
 
 // WorkspaceSetChannels is a compare-and-set on the channels column, as
-// WorkspaceSetShares is on shares: the WHERE names the declaration the
-// caller read (IS NULL for none, since NULL equals nothing), so a
-// declaration written meanwhile by another call is not overwritten.
+// WorkspaceSetShares is on shares: the WHERE names the stored text the caller
+// read, so a declaration written meanwhile by another call is not
+// overwritten. A caller that read none (from nil or empty) may have read a
+// stored value that decodes to none — NULL, but also "{}", "null" or text
+// that does not decode (decodeWorkspaceChannels) — so the stored text is read
+// first and, when it decodes to none, the set compares against exactly that
+// text. Otherwise such a row would refuse every set from none for ever.
 func WorkspaceSetChannels(ctx context.Context, q Querier, tenantID, id string, from, to *store.WorkspaceChannels) (bool, error) {
 	next, err := encodeWorkspaceChannels(to)
 	if err != nil {
@@ -627,6 +631,22 @@ func WorkspaceSetChannels(ctx context.Context, q Querier, tenantID, id string, f
 	was, err := encodeWorkspaceChannels(from)
 	if err != nil {
 		return false, fmt.Errorf("workspace set channels: from: %w", err)
+	}
+	if was == nil {
+		var stored *string
+		err := q.QueryRow(ctx, `SELECT channels FROM workspaces WHERE tenant_id = ? AND id = ?`, tenantID, id).Scan(&stored)
+		if IsNoRows(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("workspace set channels: read: %w", err)
+		}
+		if decodeWorkspaceChannels(stored) != nil {
+			return false, nil // a declaration is stored: the caller's none is stale
+		}
+		if stored != nil {
+			was = *stored
+		}
 	}
 	d := q.Dialect()
 	query := `UPDATE workspaces SET channels = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND `

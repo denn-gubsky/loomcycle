@@ -50,6 +50,8 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"SetChannelsIsACompareAndSet":            testWorkspaceSetChannelsIsACompareAndSet,
 		"ChannelDropPrefixTakesOnlyItsWorkspace": testWorkspaceChannelDropPrefixTakesOnlyItsWorkspace,
 		"ChannelDropPrefixRefusesABadPrefix":     testWorkspaceChannelDropPrefixRefusesABadPrefix,
+		"ChannelDropPrefixCountsCharacters":      testWorkspaceChannelDropPrefixCountsCharacters,
+		"ChannelDropPrefixTakesHookProgress":     testWorkspaceChannelDropPrefixTakesHookProgress,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)

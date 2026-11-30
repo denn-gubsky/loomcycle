@@ -3842,8 +3842,10 @@ type ChannelStore interface {
 
 	// ChannelDropPrefix deletes, in the tenant, every message and every
 	// subscriber's cursor (and the hook progress of a message awaiting
-	// hooks) of each channel whose name starts with prefix, in every scope:
-	// a workspace's channels at its release (RFC HL P2, B15). It refuses
+	// hooks) of each channel whose name starts with prefix, in every scope
+	// stored under the tenant (a global message is stored under the shared
+	// tenant, so only a drop in that tenant reaches it): a workspace's
+	// channels at its release (RFC HL P2, B15). It refuses
 	// any prefix but one workspace's own, wsspec.IsWorkspaceChannelPrefix,
 	// and matches it as text, never as a pattern, so neither a shorter
 	// prefix nor a wildcard in the id reaches another workspace's channels.
