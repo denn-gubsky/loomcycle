@@ -11,11 +11,12 @@ import (
 )
 
 // TestMCPServerDefFork_AMemberMayNotMoveInheritedCredentialHeaders (RFC HP §4,
-// D2): a member's fork that changes the url while it keeps the parent's
-// $cred: / $oauth: / ${run.*} header unchanged is refused, with promote or
-// without, and writes no version; the refusal names the header key, never its
-// value. Removing the header, writing a value of one's own, keeping the url,
-// a header with no credential reference, and an operator's fork all pass.
+// D2): a member's fork that changes the url while it still names a $cred: /
+// $oauth: / ${run.*} credential the active version names is refused, with
+// promote or without, and writes no version; the refusal names the header
+// key, never its value. Removing the header, naming a credential of one's
+// own, keeping the url, a header with no credential reference, and an
+// operator's fork all pass.
 func TestMCPServerDefFork_AMemberMayNotMoveInheritedCredentialHeaders(t *testing.T) {
 	tool, _, done := mcpServerDefFixture(t)
 	t.Cleanup(done)

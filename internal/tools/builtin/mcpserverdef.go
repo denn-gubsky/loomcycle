@@ -293,6 +293,11 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	if err := m.validateOverlay(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	// A create of a name that has an active version writes a version of it,
+	// which can be promoted later: the same question as a fork (RFC HP D2).
+	if err := m.checkCredentialMove(ctx, tenantID, in.Name, def); err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 
 	defJSON, err := json.Marshal(def)
 	if err != nil {
@@ -446,8 +451,8 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	// Before any write or dial, with or without promote (RFC HP D2).
-	if err := memberForkCredentialMoveGuard(ctx, def, parent); err != nil {
-		return errResult(err.Error()), nil
+	if err := m.checkCredentialMove(ctx, tenantID, in.Name, def); err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 
 	defJSON, err := json.Marshal(def)
@@ -663,6 +668,9 @@ func (m *MCPServerDef) execPromote(ctx context.Context, in mcpServerDefInput) (t
 // MUST be evicted so the next agent call gets a fresh client.
 func (m *MCPServerDef) promoteAndWireRegistry(ctx context.Context, row store.MCPServerDefRow, promotedByAgentID string) error {
 	if err := memberPromoteGuard(ctx, m.Store, defFamilyMCPServer, m.staticServer, "promote", row.TenantID, row.Name); err != nil {
+		return err
+	}
+	if err := m.credentialMoveCheck(ctx, row.TenantID, row.Name, row.Definition); err != nil {
 		return err
 	}
 	// The pointer move and the registry Set are one step under the
