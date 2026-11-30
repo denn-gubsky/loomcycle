@@ -80,7 +80,7 @@ func TestOntologyPlanFingerprint_SchemeDocumentEditMakesThePlanStale(t *testing.
 	e.placeOn(t, e.concept)
 	before := ontologyFingerprintNow(t, e.d, e.opCtx)
 	key := mustTenantKey(t, e.d, e.opCtx)
-	sig, err := e.d.ontologySignalsAt(noWrites(e.opCtx), key, store.MemoryScopeTenant, 10)
+	sig, err := e.d.ontologySignalsAt(noWrites(e.opCtx), key, store.MemoryScopeTenant, 10, nil)
 	if err != nil || sig.Ontology.Fingerprint != before {
 		t.Fatalf("signals fingerprint %q (%v), want the plan's %q", sig.Ontology.Fingerprint, err, before)
 	}
@@ -90,7 +90,7 @@ func TestOntologyPlanFingerprint_SchemeDocumentEditMakesThePlanStale(t *testing.
 	if after == before {
 		t.Fatalf("an edit inside the scheme document left the plan fingerprint %q unchanged", before)
 	}
-	if sig, err = e.d.ontologySignalsAt(noWrites(e.opCtx), key, store.MemoryScopeTenant, 10); err != nil || sig.Ontology.Fingerprint != after {
+	if sig, err = e.d.ontologySignalsAt(noWrites(e.opCtx), key, store.MemoryScopeTenant, 10, nil); err != nil || sig.Ontology.Fingerprint != after {
 		t.Errorf("signals fingerprint after the edit %q (%v), want %q", sig.Ontology.Fingerprint, err, after)
 	}
 	_, text, isErr := e.update(t, e.concept, map[string]any{"status": memrank.OntologyStatusRetired, "plan_fingerprint": before})

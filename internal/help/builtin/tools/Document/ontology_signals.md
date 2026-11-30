@@ -23,6 +23,10 @@ it allows no write.
 
 - `scope` — `tenant`, or omitted. Any other scope is refused.
 - `limit` — the most groups listed per signal: default 20, at most 100.
+- `signals` — optional lists to add to the answer, by name:
+  `recurring_subjects` and `unused_entries` (below). An unknown name is
+  refused. Omit it, or pass `[]`, and the answer is exactly the one described
+  here without them. `limit` does not apply to them.
 
 ## What counts as declared
 
@@ -83,6 +87,59 @@ only, so a row found only in user or agent scopes has an empty `sample`.
 
 The answer holds ids and counts only. To read what a sample says, fetch it with
 `get_chunk`, `get_document` or `get_edge` in the tenant scope.
+
+## Opt-in signals
+
+They keep an ontology in force up to date, and are only in the answer when
+`signals` names them. Each is ids and counts only: no title, body or field
+value, not even a subject's title (read it with `get_document`). Every
+threshold below is a starting value, not a measured one.
+
+- `recurring_subjects` — `{subjects, truncated}`: subjects that should perhaps
+  be instances. Each is `{document_id, root_chunk_id, class, documents,
+  statements}`. A subject is listed when all of these hold:
+  - it is a subject document of the **tenant scope** (its root carries a
+    natural key);
+  - its class is in force, not retired, and already named by the `@a` of an
+    instance that is not retired (`class` is that class's current name);
+  - live statements (asserted, not retired, not refuted, in force now) from at
+    least **3 distinct other documents** point at a chunk of it (`documents`;
+    `statements` counts them). Statements from its own document and from the
+    ontology's documents do not count;
+  - no instance stands for it yet: it is not tagged `ontology-instance`, its
+    natural key is neither an instance's recorded `registry_key` nor the key
+    adoption would give an instance, and its title or subject is not an
+    instance's name or `@alt` (case ignored; retired instances count);
+  - it is not bound to a user account.
+
+  At most 20 are listed, most `documents` first; `truncated` says more
+  qualified.
+- `unused_entries` — `{complete, checked, entries, truncated}`: entries nothing
+  uses. Each is `{chunk_id, kind, age_days}`, `kind` being `class`, `relation`
+  or `instance` (concepts are never offered). An entry is offered when the
+  ontology is confirmed and the entry is at least **90 days** old (its chunk's
+  creation), not locked, not seed (a class or kind named like the standard
+  vocabulary), not an adopted instance, not retired, and has no child in force.
+  `checked` counts those. Each is then counted as a plan of its retirement
+  would count it (`ontology` tool `plan`), in walks of 50, across every scope
+  of the tenant, and listed only when every count is 0. When any walk skips a
+  scope or runs past the plan's budget, `complete` is false and **nothing** is
+  listed: an incomplete count cannot say an entry is unused. At most 20 are
+  listed; `truncated` says more were found.
+
+```json
+{"op": "ontology_signals", "scope": "tenant", "signals": ["recurring_subjects", "unused_entries"]}
+```
+
+```json result
+{"ontology": {"document_id": "…", "confirmed": true, "fingerprint": "…"},
+ "complete": true, "scopes_counted": 12, "scopes_skipped": 0,
+ "undeclared_types": [], "undeclared_kinds": [], "invalid_ends": [], "truncated": [],
+ "recurring_subjects": {"subjects": [{"document_id": "…", "root_chunk_id": "…",
+   "class": "organization", "documents": 7, "statements": 9}], "truncated": false},
+ "unused_entries": {"complete": true, "checked": 14,
+   "entries": [{"chunk_id": "…", "kind": "relation", "age_days": 131}], "truncated": false}}
+```
 
 ## Examples
 

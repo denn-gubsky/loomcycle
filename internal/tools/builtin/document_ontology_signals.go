@@ -69,6 +69,10 @@ type OntologySignals struct {
 	// Truncated names each list that is not whole: cut at the group limit, or read from
 	// a scope whose distinct values passed the store's row cap.
 	Truncated []string `json:"truncated"`
+	// The opt-in lists `signals` asks for (document_ontology_signals_maintain.go);
+	// absent unless asked, so the default answer is unchanged.
+	RecurringSubjects *RecurringSubjectsSignal `json:"recurring_subjects,omitempty"`
+	UnusedEntries     *UnusedEntriesSignal     `json:"unused_entries,omitempty"`
 }
 
 // OntologySignalsOntology says which ontology the signals were read against.
@@ -194,6 +198,10 @@ func (d *Document) ontologySignals(ctx context.Context, in docInput) (tools.Resu
 	if limit == 0 {
 		limit = ontologySignalsGroups
 	}
+	want, err := parseMaintainSignals(in.Signals)
+	if err != nil {
+		return errValidation(err.Error(), "Omit signals, or name the lists to add."), nil
+	}
 	key, mscope, err := d.ontologyTenantKey(ctx)
 	if err != nil {
 		return docFail(ontologySignalsOp, err), nil
@@ -205,7 +213,7 @@ func (d *Document) ontologySignals(ctx context.Context, in docInput) (tools.Resu
 	if refused != nil {
 		return *refused, nil
 	}
-	out, err := d.ontologySignalsAt(noWrites(ctx), key, mscope, limit)
+	out, err := d.ontologySignalsAt(noWrites(ctx), key, mscope, limit, want)
 	if err != nil {
 		return errFrom(ontologySignalsOp+": "+err.Error(), err), nil
 	}
@@ -477,7 +485,7 @@ func (t *signalsTally) add(read signalsScopeRead, tenant bool) {
 }
 
 // ontologySignalsAt reads the signals of the tenant key names. ctx is under noWrites.
-func (d *Document) ontologySignalsAt(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, limit int) (OntologySignals, error) {
+func (d *Document) ontologySignalsAt(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, limit int, want map[string]bool) (OntologySignals, error) {
 	out := OntologySignals{UndeclaredTypes: []UndeclaredTypeSignal{}, UndeclaredKinds: []UndeclaredKindSignal{},
 		InvalidEnds: []InvalidEndsSignal{}, Truncated: []string{}}
 	// A tenant with no ontology document, or no tenant scope at all, is read against
@@ -566,6 +574,11 @@ func (d *Document) ontologySignalsAt(ctx context.Context, key sqlmem.ScopeKey, m
 	for _, s := range []string{signalUndeclaredTypes, signalUndeclaredKinds, signalKindEnds, signalInvalidEnds} {
 		if t.cut[s] {
 			out.Truncated = append(out.Truncated, s)
+		}
+	}
+	if len(want) > 0 {
+		if err := d.fillMaintainSignals(ctx, key, tenantAt, tenantHeld, mscope, read, want, &out); err != nil {
+			return out, err
 		}
 	}
 	return out, nil

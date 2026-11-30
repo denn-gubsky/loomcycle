@@ -883,8 +883,9 @@ type OntologyProposal struct {
 // from Directives and Meaning only (never from the proposal's evidence text), after
 // checking them again.
 type ProposedEntry struct {
-	// Kind is class or relation, as filed; Signal the building signal it answers
-	// (undeclared_type, undeclared_kind, invalid_ends), "" when none was given.
+	// Kind is class, relation or instance, as filed; Signal the signal it answers
+	// (undeclared_type, undeclared_kind, invalid_ends for a class or relation;
+	// recurring_subject for an instance), "" when none was given.
 	Kind   string `json:"kind"`
 	Signal string `json:"signal,omitempty"`
 	// Meaning is the entry's meaning with its directive lines quoted; Directives its
@@ -938,7 +939,13 @@ const (
 // kept; Meaning is the new meaning, its directive lines quoted, absent when kept.
 // Directives, when SetsDirectives is true, is the entry's COMPLETE new directive set,
 // each validated by its section's parser when filed and again when accepted (D12); an
-// empty set with SetsDirectives clears them. A retire carries only its target.
+// empty set with SetsDirectives clears them. AddFields (a class edit only) are fields
+// appended to the class's own. A retire carries its target and, for a class, MergeInto:
+// the class the retired one's rows are to be merged into (RFC GQ P7.9).
+//
+// Signal, Evidence and FiledBy say why and by whom it was filed (RFC GQ P7.9); they
+// change nothing an accept writes. Every field P7.9 added is omitempty, so a change filed
+// without them is stored byte for byte as before.
 type ProposedChange struct {
 	Op string `json:"op"`
 	// Target is the entry's chunk id, kept by accepting (D1). TargetName, Section and
@@ -953,6 +960,20 @@ type ProposedChange struct {
 	Meaning        string              `json:"meaning,omitempty"`
 	SetsDirectives bool                `json:"sets_directives,omitempty"`
 	Directives     []ProposedDirective `json:"directives,omitempty"`
+	AddFields      []ProposedField     `json:"add_fields,omitempty"`
+	// MergeInto is the surviving class's chunk id; MergeIntoName its name as filed.
+	MergeInto     string             `json:"merge_into,omitempty"`
+	MergeIntoName string             `json:"merge_into_name,omitempty"`
+	Signal        string             `json:"signal,omitempty"`
+	Evidence      []ProposedEvidence `json:"evidence,omitempty"`
+	FiledBy       *ProposalFiler     `json:"filed_by,omitempty"`
+}
+
+// ProposedField is one field a class edit adds: its name and its type (text, number or
+// date).
+type ProposedField struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 // ProposedDirective is one directive of a change proposal: @Name Value, Value "" for a
