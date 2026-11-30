@@ -8,6 +8,42 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.176.0
+
+*An application can read and write SQL Memory without starting a run, as the person whose token it holds: four routes, a `batch` that runs as one transaction, typed errors with the database's SQLSTATE, and `client.sql` in `@loomcycle/client` (RFC HN). Changing a scope's tables is a permission of its own, `define`, which a tenant member does not hold on the tenant scope. Scheme documents now carry plans, the GQ gates, proposals and releases, and a large scheme is paged (RFC GM P1.5). `kb/ontologist` gains a bootstrap mode, and the Ontology page shows its proposals with the signals they answer (RFC GQ).*
+
+The v1.176 line: #3092 to #3107.
+- `@loomcycle/client` moves to 1.176.0 with `client.sql.query`, `exec`, `batch` and `schema`, and `LoomcycleSqlError` (#3100, #3105). The Python adapter moves to 1.176.0 (`python-v1.176.0`) with no API change.
+- No migration and no proto change. Code-js ABI unchanged (1.4.0).
+
+### Upgrade notes
+
+- **The MCP `memory` tool now applies the caller's access-control rules per SQL scope (#3102).** Over `/v1/_mcp`, a member denied `read sqlmem:tenant` gets no tenant SQL, and a `CREATE`, `ALTER` or `DROP` needs the new `define` permission. A member holds `define` on the `user` and `agent` scopes but not on `tenant`, so a member's `DROP TABLE` on the tenant scope over MCP is now refused with `define_denied`. Creating a tenant's tables is a tenant operator's step, or grant `define` on `sqlmem:tenant` through a group or rule list.
+- **Inside runs `define` is not enforced yet.** Set `LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS=1` to enforce it there too. It is off in this release because a member's run of an agent that creates tenant tables would start failing; it will default on in a later minor. Move such table creation to the operator before then.
+- **An OAuth client's tokens get no SQL over the new routes until the client lists the scopes** in `restrictions.sql_scopes`. A personal token, a Web UI session and an operator token are not affected.
+
+### SQL Memory off a run (RFC HN)
+
+- `POST /v1/_memory/sql/{scope}/query`, `/exec`, `/batch` and `GET /v1/_memory/sql/{scope}/schema`, for `{scope}` `user` or `tenant`. The scope is in the path, so the route's access check (`read`, or `write` for `exec`) runs before the body is read. The same validator, row and byte caps, timeout, quota, document-table guard and audit apply as for the `Memory` tool (#3102).
+- `batch` runs its statements in one transaction on one connection and rolls the whole batch back on the first failure, naming that statement's index. At most `storage.sqlmem_batch_max_statements` (default 50). `read_only: true` runs it in a read-only transaction (#3102).
+- Values are mapped by column type: `bigint` and `numeric` as strings (`count(*)` comes back as `"1"`), `timestamptz` as ISO-8601 in UTC, `date` as `YYYY-MM-DD`, `jsonb` parsed, `bytea` as base64. On SQLite an integer stays a number. The `Memory` tool's own results are unchanged (#3102).
+- A refusal from the SQL handler is `{"error": {"code", "message", "sqlstate"?, "statement_index"?}}`: `invalid_request`, `invalid_statement`, `scope_denied`, `define_denied`, `read_only`, `quota_exceeded`, `sql_error` (409 for a unique violation, else 422), `sqlmem_disabled`, `acl_unavailable` and `timeout`. A refusal before the handler keeps the flat body every other route uses. The MCP tool's SQL errors carry the same `code` and `sqlstate` (#3102).
+- `schema` lists a scope's tables with their columns (`name`, `type`, `nullable`, `primary_key`) and indexes, without creating the scope (#3102).
+- The new ACL verb `define` on the `sqlmem` type covers `CREATE`, `ALTER`, `DROP` and, on PostgreSQL, `SELECT … INTO`. Admin and tenant operator hold it on every scope; a member and an isolated user on `user` and `agent` (#3102).
+- The SQL audit record gains `sql_transport` (`http`, `mcp` or `run`) beside `auth_client` (#3102).
+- `client.sql` in `@loomcycle/client` returns rows as objects keyed by column name (`rows: "arrays"` for the wire shape) and throws `LoomcycleSqlError` with `code`, `sqlstate` and `statementIndex`; it is retryable only for SQLSTATE `40001` and `40P01` (#3100, #3105).
+- `docs/SQL_MEMORY.md` "Off a run: the SQL Memory routes and `client.sql`" and the `sql-memory` help topic (#3105).
+
+### Ontology and knowledge base (RFC GM, GQ, HC)
+
+- Scheme documents: plans and the GQ gates now see edits, retirements, renames, moves and locks inside a scheme document (#3096); a concept can be proposed under a scheme-document concept or the scheme itself, and accepted (#3098); releases copy the scheme documents and rollback restores them (#3099).
+- A scheme with more than 500 concepts is cut to its first 500 in `GET /v1/_ontology` and `describe_ontology`, and the rest is paged. Gates, the mirror and assign still read every concept (#3103).
+- `kb/ontologist` gains `mode: bootstrap`, which starts an ontology from the corpus for a tenant that declares only the seed classes (GQ P6.7, #3094).
+- `GET /v1/_ontology` returns `signals`, and the Ontology page shows each `kb/ontologist` proposal with its structured data and the signal it answers (GQ P6.8, #3095).
+- `ontology_signals` lists recurring subjects no instance stands for and old entries nothing uses (GQ P7.7, #3104). Change proposals carry their signal, evidence and filer, and an instance proposal can carry structured data (GQ P7.9, #3107). Competency questions are parsed (GQ P7.1, #3101).
+- `docs/DOCUMENTS.md`: the scheme document and measures sections (#3097, #3106).
+- RFC HC P3 measurement: Amendment 3 (one release per question) and a fix that never reuses a run key after a superseded row (#3092, #3093).
+
 ## What's in v1.175.0
 
 *A workspace worker no longer needs the Docker socket: a built-in filter, `loomcycle worker --role docker-filter`, holds it and forwards only what the container engine sends (RFC HJ). `WebSearch` can narrow a search by vertical, country, language, date and domain on all five providers, returns dated results, and takes provider options and operator defaults (RFC HK). A framed workspace page now shows in the browser (G39). Ontologies can declare their own measures and keep a large scheme in a document of its own (RFC GM).*
