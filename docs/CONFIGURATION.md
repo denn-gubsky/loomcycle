@@ -189,7 +189,7 @@ The table says, for each area, what is set in which plane and what is inferred. 
 | Traces and logs ([Observability](#observability)) | The standard `OTEL_*` variables, `LOOMCYCLE_LOG_LEVEL`, `LOOMCYCLE_LOG_FORMAT`, `LOOMCYCLE_ENVIRONMENT`; gate: `LOOMCYCLE_TENANT_TELEMETRY` | `observability:` (per-tenant sampler ratios, the hosts a tenant's collector may name) | Tracing is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set |
 | Process metrics | `LOOMCYCLE_METRICS_LISTEN`, `LOOMCYCLE_METRICS_RETENTION_DAYS` | `metrics:` (`enabled`, `collect_system`, `sample_interval`) | none |
 | Audit ([Audit trail](#audit-trail)) | `LOOMCYCLE_AUDIT_STORE`, `LOOMCYCLE_AUDIT_LOG_PATH`, `LOOMCYCLE_AUDIT_RETENTION_DAYS` | none | The store-backed audit stream is on when a sign-in gate, strict mode, a `LOOMCYCLE_ACL` other than `compat`, or more than one principal is configured |
-| Triggers: schedules, webhooks, A2A | `LOOMCYCLE_SCHEDULER_TICK_SECONDS`, `LOOMCYCLE_A2A_SERVER_CARD`; gates: `LOOMCYCLE_WEBHOOKS_ALLOW_UNAUTHENTICATED`, `LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST`, `LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST` | `scheduled_runs:`, `webhooks:`, `channels:`, `a2a_server_cards:`, `a2a_agents:` | The scheduler and the webhook receiver always run. A2A is served when `LOOMCYCLE_A2A_SERVER_CARD` names a card |
+| Triggers: schedules, webhooks, A2A | `LOOMCYCLE_SCHEDULER_TICK_SECONDS`, `LOOMCYCLE_A2A_SERVER_CARD`; gates: `LOOMCYCLE_WEBHOOKS_ALLOW_UNAUTHENTICATED`, `LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST`, `LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST` | `scheduled_runs:`, `webhooks:`, `channels:`, `channel_listen:` ([9q](#9q-channel-listening-channel_listen)), `a2a_server_cards:`, `a2a_agents:` | The scheduler and the webhook receiver always run. A2A is served when `LOOMCYCLE_A2A_SERVER_CARD` names a card |
 | Files ([9d](#9d-filesystem-volumes--per-agent-rorw-scopes-rfc-ah), [`WORKSPACES.md`](WORKSPACES.md)) | Gates: `LOOMCYCLE_GIT_SOURCE_HOSTS`, `LOOMCYCLE_GIT_PUSH_HOSTS` | `volumes:` | An agent with no volume has no disk access. Commands run only in a workspace: `Bash`, `Bashbox` and their variables were removed in v1.172.0, and a variable still set refuses the start ([`MIGRATING-FROM-BASH.md`](MIGRATING-FROM-BASH.md#environment-variables)) |
 | Outbound network ([`TOOLS.md`](TOOLS.md)) | Gates: `LOOMCYCLE_HTTP_HOST_ALLOWLIST`, `LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST`, `LOOMCYCLE_HTTP_CALLER_AUTHORITATIVE`; search keys such as `BRAVE_API_KEY` | `search_providers:` (with per-provider `defaults:`, see [`SEARCH.md`](SEARCH.md)), `search_priority:`, `hooks.private_host_allowlist` | With no allowlist the HTTP tools reach no host |
 | MCP servers ([`MCP_INTEGRATION.md`](MCP_INTEGRATION.md)) | Gates: `LOOMCYCLE_MCP_ALLOW_PRIVILEGED_TOOLS`, `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO` (both off by default), `LOOMCYCLE_MCP_ALLOW_PRIVATE_IPS` (on by default) | `mcp_servers:`, `local_api:` | none |
@@ -4899,18 +4899,22 @@ channel_listen:
   max_wakes_per_minute: 20   # per run; default 20, at most 600
   max_per_run: 8             # channels one run listens to at once; default 8, at most 64
 
+channels:
+  app/events:   { scope: tenant }
+  build/status: { scope: global }
+
 agents:
   assistant:
-    interactive: true
+    tools: [Channel]
     channels:
       listen: [app/events, build/*]   # the allowlist; matched like publish and subscribe
 ```
 
 - **Off by default.** Off, nothing listens, whatever an agent lists, and runs behave as before. There is no environment variable: the yaml block is the only source. An unknown key in the block, or a bound out of range, fails the load.
-- **`max_wakes_per_minute`** bounds the turns waking messages may start in one run each minute, since each is a model call. Over it, the messages wait in their channel and come with the run's next turn. A wake is also refused while the run's tenant or user is over a hard token budget (see [Strict token budgets](#strict-token-budgets)).
+- **`max_wakes_per_minute`** bounds the turns waking messages may start in one run each minute, since each is a model call. Over it, the messages wait in their channel and come with the run's next turn. A wake is also refused while the operator's, the run's tenant's or its user's hard token budget (`PUT /v1/_limits`) is used up. This check is made whatever `LOOMCYCLE_LIMITS_ENFORCE` says.
 - **`max_per_run`** bounds the channels one run listens to at once; one more is refused with `limit`.
-- **The agent's `channels.listen`** is an allowlist, separate from `publish` and `subscribe`: a channel there can start turns of the run. Its entries are checked at load as theirs are: a declared channel, or a `/*` prefix that matches one. It does not start listening by itself. A tenant member cannot grant it through an AgentDef, and a runtime-authored agent may be given only channels its author's run may listen to. It is part of the agent's `content_sha256`; an agent without it keeps its hash.
-- **Who may listen:** a top-level run only, not a sub-agent or a team member, and not a run with a stateful context.
+- **The agent's `channels.listen`** is an allowlist, separate from `publish` and `subscribe`: a channel there can start turns of the run. Its entries are checked at load as theirs are: a declared channel, or a `/*` prefix that matches one. It does not start listening by itself. A tenant member cannot grant it through an AgentDef, and a runtime-authored agent may be given only channels its author's run may listen to, or that the version it forks already held. It is part of the agent's `content_sha256`; an agent without it keeps its hash.
+- **Who may listen:** a top-level run only, not a sub-agent or a team member, and not a run with a stateful context. `wake` matters only for a run started interactive (`interactive: true` on the run request): only such a run parks.
 
 ## 10. Cross-references
 

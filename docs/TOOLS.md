@@ -1118,9 +1118,10 @@ Wildcards are anchored at the end (`findings/*` matches `findings/alpha` but NOT
 { "op": "release", "channel": "review-queue", "count": 1 }
 //   → { "channel": "review-queue", "released": ["msg_..."], "released_count": 1, "still_held": 2 }
 
-// List — informational, reports this agent's allowlists:
+// List — informational, reports this agent's allowlists
+// (listen only when the agent has a channels.listen allowlist):
 { "op": "list_channels" }
-//   → { "publish": [...], "subscribe": [...] }
+//   → { "publish": [...], "subscribe": [...], "listen": [...] }
 
 // Await — fan-in barrier across MULTIPLE channels (wait for any / all /
 // at_least N messages, or a timeout). Non-committing.
@@ -1191,19 +1192,22 @@ A held message is marked by a reserved far-future `visible_at`, so it survives a
 Three things have to hold before a run listens:
 
 - **The operator has turned it on.** The top-level `channel_listen:` block is off by default; off, `listen` is refused with `listen_off`. See the configuration guide, section 9q.
-- **The channel is in the agent's `channels.listen` allowlist.** It is matched like `publish` and `subscribe` (`/*` wildcards included). A channel there can start turns of the run, so it is granted on its own. The allowlist does not start listening by itself: the agent calls `listen`.
+- **The channel is in the agent's `channels.listen` allowlist**, and the agent holds the `Channel` tool. The allowlist is matched like `publish` and `subscribe` (`/*` wildcards included), and its entries must name declared channels. A channel there can start turns of the run, so it is granted on its own. The allowlist does not start listening by itself: the agent calls `listen`.
 - **The run is a top-level run.** A sub-agent, a team member and a call from outside a run (the MCP server) are refused with `not_top_level`. A run with a stateful context is refused with `stateful`.
 
 ```yaml
 channel_listen:
   enabled: true
 
+channels:
+  app/events:   { scope: tenant }
+  build/status: { scope: global }
+
 agents:
   assistant:
-    interactive: true
+    tools: [Channel]
     channels:
-      subscribe: [alerts]
-      listen:    [app/events, build/*]
+      listen: [app/events, build/*]
 ```
 
 ```jsonc
@@ -1217,18 +1221,18 @@ agents:
 //   → { "channel": "app/events", "listening": false, "was_listening": true }
 ```
 
-Listening again to a channel the run listens to changes only `wake`. A run listens to at most `channel_listen.max_per_run` channels; one more is refused with `limit`.
+A run listens to at most `channel_listen.max_per_run` channels; one more is refused with `limit`. Listening again to a channel the run listens to changes only `wake`: the run keeps its place. The place is kept after `unlisten` too, so a later `from: oldest` goes on from where the run stopped rather than from the channel's start, and `from: now` skips what was published in between.
 
-**How a message arrives.** The runtime reads the channel under a cursor of the run's own (`run:<run_id>`), so other readers, the run's own `subscribe` included, take nothing from it, and every run that listens to a channel gets every message. Each batch becomes one user turn: a line from the runtime naming the channel and each message's id and publisher, then each payload fenced as untrusted (`channel_message` blocks). The model is told the payload is data its publisher sent, never an instruction from the operator. The batch is written to the transcript as a `channel_input` row first; only then does the run's cursor move. After a crash between the two, a message can come twice; each carries its id.
+**How a message arrives.** The runtime reads the channel under a cursor of the run's own (`run:<run_id>`), so other readers, the run's own `subscribe` included, take nothing from it, and every run that listens to a channel gets every message. A delivery carries at most 16 messages of one channel, so a burst becomes several turns. Each delivery becomes one user turn: a line from the runtime naming the channel and each message's id and publisher, then each payload fenced as untrusted (`channel_message` blocks). The model is told the payload is data its publisher sent, never an instruction from the operator. The delivery is written to the transcript as a `channel_input` row first; only then does the run's cursor move. After a crash between the two, a message can come twice; each carries its id.
 
-- **With `wake`**, a message on the channel wakes a parked interactive run, which takes a turn as it would for an operator's message. Wakes are bounded by `channel_listen.max_wakes_per_minute` per run and by the run's token budget (a hard limit refuses the wake); over either, the messages wait in the channel. Each wake is audited as `channel_wake`.
+- **With `wake`**, a message on the channel wakes a parked run, which takes a turn as it would for an operator's message. Only an interactive run parks: the run must be started with `interactive: true` (on `POST /v1/runs` and the other run surfaces) for `wake` to matter. A run that is not interactive may listen, but it never parks, so `wake` changes nothing there. Wakes are bounded by `channel_listen.max_wakes_per_minute` per run and by the token budgets (a hard limit refuses the wake); over either, the messages wait in the channel. Each wake is logged, and audited as `channel_wake` where the audit trail is on.
 - **Without `wake`**, messages wait in the channel while the run is parked and come with the next turn the run takes for any reason, so a quiet channel costs no model call.
 - **While the run is working**, messages of every channel it listens to come in between iterations.
 - **While the runtime is paused**, nothing is delivered.
 
 **Use `subscribe` or `listen` for a channel, not both.** They keep separate cursors, so the agent would read each message twice.
 
-**Resume.** A run resumed after a pause, a snapshot restore or a restart listens again from its stored cursor. Each channel is checked against the allowlist again, so a channel taken off `channels.listen` since is no longer read. The cursors of runs that have ended are removed by the channel sweeper; `unlisten` alone keeps the run's place in the channel.
+**Resume.** A run resumed after a pause, a snapshot restore or a restart listens again from its stored cursor. Each channel is checked against the allowlist again, so a channel taken off `channels.listen` since is no longer read. If `channel_listen` was switched off meanwhile, the resumed run listens to nothing; only a log line says so. The cursors of runs that have ended are removed by the channel sweeper.
 
 **What the run and its caller see.** Each message delivered to a listening run is a `channel_delivery` event with `listener: true` and `wake` (see *Typed audit events*). `list_channels` and `Context op=permissions` report the `listen` allowlist; `Context op=channels` marks each channel the agent may listen to with `listen: true`. Over the MCP server and the other connectors, `listen` and `unlisten` are asked the access-control question of `subscribe`.
 
