@@ -31,9 +31,9 @@ package builtin
 // bullets, then its meaning. The heading (the body's first, which names an entry with no
 // title) is ALWAYS the entry's own, so a new meaning never renames or unnames it.
 // Directives: the proposal's set when it sets one (each a bare `@name value` line), else
-// the entry's own lines as they are. Field bullets (a class's "- `name`"): ALWAYS the
-// entry's own — they are declarations, and a change proposal carries no field changes,
-// so accepting one never adds or removes a field. A proposed meaning is meaning text:
+// the entry's own lines as they are. Field bullets (a class's "- `name`"): the entry's
+// own, then any add_fields (RFC GQ P7.9) appended as "- `name` type" — a proposal adds
+// fields only that way and never removes or retypes one. A proposed meaning is meaning text:
 // its directive lines are quoted again (neutraliseDirectives, never trusting that the
 // mark's were), and so are its field-shaped bullets and headings, which
 // neutraliseDirectives leaves alone. Without a proposed meaning the entry keeps its own.
@@ -173,6 +173,14 @@ func (d *Document) AcceptChangeProposal(ctx context.Context, scope, chunkID, pla
 	}
 	rep = ChangeAcceptReport{Proposal: chunkID, Target: a.mark.Target, TargetName: a.mark.TargetName,
 		Kind: a.mark.Kind, Op: a.mark.Op}
+	// A retire with merge_into is a merge, which the class_merge job (RFC GQ P7.10)
+	// carries out. Until it exists the accept refuses, after the checks and before any
+	// write, rather than retiring the class and leaving its rows unmerged.
+	if a.mark.MergeInto != "" {
+		return true, rep, fmt.Errorf("%w: merge job not available yet: this proposal retires %s into %s, and merging a "+
+			"class's rows is not built; nothing was written. Leave it open, or reject it and propose a plain retire",
+			ErrChangeRenameJobPending, strconv.Quote(a.mark.TargetName), strconv.Quote(a.mark.MergeIntoName))
+	}
 	// An edit that changes nothing (a meaning equal to the entry's own) has nothing to
 	// plan; it still goes through the revision-only update below, then the proposal goes.
 	rep.Risk, rep.Complete = connector.OntologyRiskNone, true
@@ -260,6 +268,13 @@ func (d *Document) checkChangeAccept(ctx context.Context, key sqlmem.ScopeKey, m
 	if home == "" || home != self.DocumentID {
 		return invalid("it is not in this tenant's ontology")
 	}
+	// The evidence and the filer are filing's record, not part of the change: taken as
+	// stored (the evidence bounded as filing bounds it), so the comparison below is of
+	// everything the accept would write.
+	if len(stored.Evidence) > entryEvidenceMax {
+		return invalid(fmt.Sprintf("it carries more than %d pieces of evidence", entryEvidenceMax))
+	}
+	mark.Evidence, mark.FiledBy = stored.Evidence, stored.FiledBy
 	if !reflect.DeepEqual(mark, stored) {
 		return invalid("its mark is not the change the ontology now allows (filed against an entry that changed since, " +
 			"or edited after filing); reject it and propose again")
@@ -277,7 +292,8 @@ func (d *Document) checkChangeAccept(ctx context.Context, key sqlmem.ScopeKey, m
 
 // changeInputOf is the propose_entity input a stored mark stands for.
 func changeInputOf(m memrank.ProposedChange) (docInput, error) {
-	in := docInput{Scope: "tenant", Change: m.Op, Entry: m.Target, Section: m.Section, Name: m.Name, Parent: m.Parent}
+	in := docInput{Scope: "tenant", Change: m.Op, Entry: m.Target, Section: m.Section, Name: m.Name, Parent: m.Parent,
+		Signal: m.Signal, AddFields: m.AddFields, MergeInto: m.MergeInto}
 	if m.Meaning != "" {
 		meaning := m.Meaning
 		in.Meaning = &meaning
@@ -336,7 +352,7 @@ func (d *Document) composeChangeAccept(ctx context.Context, a *changeAccept, tar
 		return err
 	}
 	body := cur.Body
-	if m.Meaning != "" || m.SetsDirectives {
+	if m.Meaning != "" || m.SetsDirectives || len(m.AddFields) > 0 {
 		if next := composeChangeBody(m.Kind, cur.Body, m); next != cur.Body {
 			if strings.TrimSpace(next) == "" || len(next) > ontologyPlanMaxBody {
 				return fmt.Errorf("%w: the entry's new body would be empty or over %d bytes, which cannot be planned",
@@ -377,6 +393,15 @@ func composeChangeBody(kind, current string, m memrank.ProposedChange) string {
 	heading, directives, fields, meaning := splitEntryBody(kind, current)
 	if m.SetsDirectives {
 		directives = directiveLines(m.Directives)
+	}
+	if len(m.AddFields) > 0 {
+		// Appended after the class's own field bullets, in the order proposed; nothing
+		// else of the body changes.
+		lines := make([]string, 0, len(m.AddFields))
+		for _, f := range m.AddFields {
+			lines = append(lines, "- `"+f.Name+"` "+f.Type)
+		}
+		fields = strings.TrimSpace(strings.TrimSpace(fields) + "\n" + strings.Join(lines, "\n"))
 	}
 	if m.Meaning != "" {
 		meaning = quoteMeaningText(neutraliseDirectives(strings.TrimSpace(m.Meaning)))

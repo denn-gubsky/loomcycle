@@ -535,5 +535,10 @@ func (d *Document) proposeInstance(ctx context.Context, key sqlmem.ScopeKey, msc
 				"Do not propose it again; an operator decides."), nil
 		}
 	}
+	if wantsStructuredAdd(in) {
+		// RFC GQ P7.9: the class travels as the mark's @a, and the body stays evidence.
+		in.Parent = declared
+		return d.fileEntryProposal(ctx, key, mscope, read, planKindInstance, section, name, in)
+	}
 	return d.createOntologyProposal(ctx, key, mscope, read.DocumentID, section, name, "@a "+declared+"\n\n"+neutraliseDirectives(in.Body))
 }
