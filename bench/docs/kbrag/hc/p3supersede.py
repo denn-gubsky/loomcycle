@@ -9,6 +9,11 @@ its reps 0..reps-1 and all those rows ran on one release (p3analyze.release_of).
 an unfinished question, failed attempts included, moves from runs/<arm>.jsonl to
 runs/superseded/<arm>.jsonl, so the next launch runs the whole question again on one release
 and check 9 can hold. Rows are copied to the superseded file before the arm file is rewritten.
+
+A question is also unfinished when a live row holds a run a superseded row already held: the
+server replayed the old run for a reused idempotency key, so the row's release is not where
+the run ran (Amendment 3, note). hcarms.py now counts superseded rows in the attempt number,
+so a re-run gets a new key.
 """
 import argparse, os, sys
 
@@ -19,12 +24,14 @@ import hcconfig, p3analyze  # noqa: E402
 import common  # noqa: E402
 
 
-def unfinished(rows, versions, reps):
-    """rows: {arm: [row, ...]} -> the sorted qids that are not finished on one release."""
+def unfinished(rows, versions, reps, old=None):
+    """rows: {arm: [row, ...]} -> the sorted qids that are not finished on one release. old:
+    the superseded rows {arm: [row, ...]}; a live row holding one of their runs is a replay."""
     qids = {r["qid"] for rs in rows.values() for r in rs}
+    replayed = p3analyze.replayed_qids(rows, old or {})
     out = []
     for q in sorted(qids):
-        rels, done = set(), True
+        rels, done = set(), q not in replayed
         for a in hcconfig.P3_ARMS:
             last = common.latest(r for r in rows.get(a, []) if r["qid"] == q)
             for rep in range(reps):
@@ -41,7 +48,8 @@ def unfinished(rows, versions, reps):
 def supersede(d, reps, apply):
     rows = {a: common.read_jsonl(os.path.join(d, a + ".jsonl")) for a in hcconfig.P3_ARMS}
     versions = common.read_jsonl(os.path.join(d, "versions.jsonl"))
-    drop = set(unfinished(rows, versions, reps))
+    old = {a: common.read_jsonl(os.path.join(d, "superseded", a + ".jsonl")) for a in hcconfig.P3_ARMS}
+    drop = set(unfinished(rows, versions, reps, old))
     moved = {a: [r for r in rs if r["qid"] in drop] for a, rs in rows.items()}
     if apply:
         os.makedirs(os.path.join(d, "superseded"), exist_ok=True)

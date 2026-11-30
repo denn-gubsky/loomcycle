@@ -447,6 +447,10 @@ class Runner:
         self.digest = None
         self.release = None             # "version@commit" read at the launch's start, on every row
         self.rows = {a: common.read_jsonl(self.path(a)) for a in hcconfig.ARMS + hcconfig.P3_ARMS}
+        # Rows p3supersede.py set aside still count toward the attempt number: the attempt is in
+        # the run's idempotency key, and reusing one makes the server return the old run.
+        self.superseded = {a: common.read_jsonl(os.path.join(self.dir, "superseded", a + ".jsonl"))
+                           for a in hcconfig.ARMS + hcconfig.P3_ARMS}
         self.lock = threading.RLock()
         self.inflight = {}
 
@@ -476,11 +480,12 @@ class Runner:
 
     def todo(self, arm, qid, rep):
         mine = [r for r in self.rows[arm] if r["qid"] == qid and r["rep"] == rep]
+        gone = sum(1 for r in self.superseded[arm] if r["qid"] == qid and r["rep"] == rep)
         if not mine:
-            return True, 1
+            return True, gone + 1
         if mine[-1]["status"] == "ok":
             return False, None
-        return (self.retry_failed and len(mine) < 2), len(mine) + 1
+        return (self.retry_failed and len(mine) < 2), gone + len(mine) + 1
 
     def jobs(self, plan):
         out = []

@@ -250,5 +250,43 @@ class TestSupersede(unittest.TestCase):
         self.assertEqual(p3supersede.supersede(d, 1, apply=False)[0], [])
 
 
+class TestReplay(unittest.TestCase):
+    """Amendment 3 note: a re-run after superseding must not reuse an idempotency key."""
+
+    def move_question(self, st, q):
+        d = os.path.join(st.out, "cqa", "runs")
+        os.makedirs(os.path.join(d, "superseded"), exist_ok=True)
+        for arm in hcconfig.P3_ARMS:
+            rows = common.read_jsonl(os.path.join(d, arm + ".jsonl"))
+            os.remove(os.path.join(d, arm + ".jsonl"))
+            for r in rows:
+                common.append_jsonl(os.path.join(d, "superseded" if r["qid"] == q else "", arm + ".jsonl"), r)
+        return d
+
+    def test_a_superseded_question_runs_again_under_a_new_attempt(self):
+        st = P3Study()
+        q = QIDS[0]
+        d = self.move_question(st, q)
+        lc = FirstCallClient()
+        data = hcarms.SetData("cqa", st.cqa.qs, st.cqa)
+        hcarms.Runner(lc, data, arms=hcconfig.P3_ARMS, out=st.out, split="test", spend=FakeSpend(),
+                      log=lambda s: None).run(hcarms.plan(QIDS, 1))
+        for arm in hcconfig.P3_ARMS:
+            new = [r for r in common.read_jsonl(os.path.join(d, arm + ".jsonl")) if r["qid"] == q]
+            self.assertEqual([r["attempt"] for r in new], [2], arm)
+        self.assertEqual(p3supersede.supersede(d, 1, apply=False)[0], [])
+
+    def test_a_replayed_run_fails_check_9_and_is_superseded_again(self):
+        st = P3Study()
+        q = QIDS[0]
+        d = os.path.join(st.out, "cqa", "runs")
+        rows = [r for r in common.read_jsonl(os.path.join(d, "p3-base.jsonl")) if r["qid"] == q]
+        common.append_jsonl(os.path.join(d, "superseded", "p3-base.jsonl"), dict(rows[0], release="1.170.0@old"))
+        s = st.analyze()
+        self.assertEqual(s["checks"]["9_one_release_cqa"]["status"], "fail")
+        self.assertIn(q, s["checks"]["9_one_release_cqa"]["mixed"])
+        self.assertEqual(p3supersede.supersede(d, 1, apply=False)[0], [q])
+
+
 if __name__ == "__main__":
     unittest.main()
