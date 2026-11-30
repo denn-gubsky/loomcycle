@@ -170,7 +170,7 @@ func TestOntologySignals_WithoutTheNewSignalsAnswersAsBefore(t *testing.T) {
 		if !reflect.DeepEqual(a, b) {
 			t.Errorf("asking for the new signals changed the others:\nplain %s\nwith  %s", plain, both)
 		}
-		for _, name := range []string{"bogus", "near_duplicates", "undeclared_fields"} {
+		for _, name := range []string{"bogus", "near_duplicate", "Undeclared_Fields"} {
 			body, _ := json.Marshal(map[string]any{"op": ontologySignalsOp, "signals": []string{signalUnusedEntries, name}})
 			if _, r := docExec(t, f.d, f.op, string(body)); !r.IsError || !strings.Contains(r.Text, "unknown signal") || !strings.Contains(r.Text, name) {
 				t.Errorf("signals %s: %q, want a refusal naming the unknown signal", name, r.Text)
@@ -518,12 +518,15 @@ func assertMaintainSignalsWriteNothing(t *testing.T, d *Document, base context.C
 		StatementMethods: []string{"ontology"}}), "run-ontologist")
 	for name, c := range map[string]context.Context{"operator": caller, "granted run": granted} {
 		s, _ := f.signals(c, &Document{Store: d.Store, SqlMem: fresh, Bus: d.Bus},
-			map[string]any{"signals": []string{signalRecurringSubjects, signalUnusedEntries}})
+			map[string]any{"signals": knownMaintainSignals})
 		if now := traces(); now != wasTraces {
 			t.Errorf("%s: the read left a trace on the scopes (a last-use stamp or provisioning DDL):\nbefore %s\nafter  %s", name, wasTraces, now)
 		}
 		if now := snapshot(); now != was {
 			t.Errorf("%s: the read wrote:\nbefore %s\nafter  %s", name, was, now)
+		}
+		if s.UndeclaredFields == nil || s.NearDuplicates == nil {
+			t.Errorf("%s: the P7.8 lists are missing", name)
 		}
 		if listedSubject(s, subject) == nil || listedEntry(s, team) == nil || !s.UnusedEntries.Complete {
 			t.Errorf("%s: recurring %+v unused %+v; want the subject and team listed", name, s.RecurringSubjects, s.UnusedEntries)
