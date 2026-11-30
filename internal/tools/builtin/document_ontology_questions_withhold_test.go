@@ -416,7 +416,7 @@ func TestWithheldQuestions_RawSQLUnreviewedTableIsEmpty(t *testing.T) {
 		if _, err := f.d.docSQL().Exec(f.operator, key, `CREATE TABLE zz_unreviewed (title TEXT)`, nil, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.d.exec(f.operator, key, `INSERT INTO zz_unreviewed (title) VALUES ('What is the risk note policy?')`); err != nil {
+		if err := f.d.exec(f.operator, key, `INSERT INTO zz_unreviewed (title) VALUES (?)`, "What is the risk note policy?"); err != nil {
 			t.Fatal(err)
 		}
 		v := map[string]any{"op": "query_chunks", "sql": "SELECT title FROM zz_unreviewed"}
