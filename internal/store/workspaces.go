@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -108,8 +109,47 @@ type WorkspaceRow struct {
 	// as a root), and a reader then falls back to its worker's list; an
 	// empty list is a workspace that required no toolchain.
 	Toolchains []string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// Channels are the channels the workspace declared for its application
+	// (RFC HL §2, Storage, D5), stored as _ws/<id>/<name>. nil is none
+	// declared, kept as NULL; a declaration of no channels is stored and
+	// read back as nil too, so "none" has one spelling.
+	Channels  *WorkspaceChannels
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// WorkspaceChannels is a workspace's declaration (RFC HL §2): each declared
+// channel by its name within the workspace (not its stored name). The store
+// keeps it as written; the declaration's rules (names, bounds, the schema
+// subset) are checked before it is written.
+type WorkspaceChannels map[string]WorkspaceChannel
+
+// Who publishes on a declared channel (RFC HL §2).
+const (
+	// WorkspaceChannelFromApp: the workspace's application publishes, the
+	// agent reads.
+	WorkspaceChannelFromApp = "app"
+	// WorkspaceChannelFromAgent: the agent publishes, the application reads.
+	WorkspaceChannelFromAgent = "agent"
+)
+
+// WorkspaceChannel is one declared channel. The declaration writes its
+// defaults into the value, so a zero bound read back is one the declaration
+// left unset, never one the store chose.
+type WorkspaceChannel struct {
+	// From is WorkspaceChannelFromApp or WorkspaceChannelFromAgent.
+	From string `json:"from"`
+	// Wake: a message on it wakes the parked run that listens to it.
+	Wake bool `json:"wake,omitempty"`
+	// Listen: nil is the default (a from-app channel is listened to); false
+	// leaves it to be read with subscribe or await.
+	Listen       *bool `json:"listen,omitempty"`
+	MaxMessages  int   `json:"max_messages,omitempty"`
+	TTLSeconds   int   `json:"ttl_s,omitempty"`
+	MaxPerMinute int   `json:"max_per_minute,omitempty"`
+	MaxBytes     int   `json:"max_bytes,omitempty"`
+	// Schema is the JSON schema subset a message must match; nil for none.
+	Schema json.RawMessage `json:"schema,omitempty"`
 }
 
 // WorkspaceGit is a git workspace's repository, as the core holds it. It
@@ -232,6 +272,12 @@ type WorkspaceStore interface {
 	// reports false, and changes nothing, when the row is absent or its
 	// shares moved since the caller read them, so of two writers one wins.
 	WorkspaceSetShares(ctx context.Context, tenantID, id string, from, to []WorkspaceShare) (bool, error)
+	// WorkspaceSetChannels replaces the tenant's row's channel declaration
+	// with to, when it is still from (compared as stored; nil and an empty
+	// declaration are both none), and bumps updated_at. It reports false,
+	// and changes nothing, when the row is absent or its declaration moved
+	// since the caller read it, so of two writers one wins.
+	WorkspaceSetChannels(ctx context.Context, tenantID, id string, from, to *WorkspaceChannels) (bool, error)
 	// WorkspaceListByOwnerAgent returns the tenant's rows of this name whose
 	// owner run carried ownerAgentID, every state, oldest first: how a
 	// share's peer names a workspace (name@agent_id). Several when runs

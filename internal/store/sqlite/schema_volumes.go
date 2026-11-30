@@ -120,6 +120,7 @@ func volumesSection() schemaPlan {
 			root           TEXT NOT NULL DEFAULT '',
 			git            TEXT NOT NULL DEFAULT '',
 			toolchains     TEXT,
+			channels       TEXT,
 			created_at     INTEGER NOT NULL,
 			updated_at     INTEGER NOT NULL,
 			UNIQUE (owner_run_id, name)
