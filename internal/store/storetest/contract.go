@@ -413,8 +413,6 @@ func Run(t *testing.T, factory Factory) {
 		{"TeamDefActivePointerIdempotent", testTeamDefActivePointerIdempotent},
 		{"TeamDefActivePointerCarriesItsPromoter", testTeamDefActivePointerCarriesItsPromoter},
 		{"TeamDefActivePointerRecordsItsACLOwner", testTeamDefActivePointerRecordsItsACLOwner},
-		// RFC HP §2: the promoter of every guarded family's active pointer.
-		{"DefActivePointerRecordsItsPromoter", testDefActivePointerRecordsItsPromoter},
 		{"TeamDefRetireReversible", testTeamDefRetireReversible},
 		{"TeamDefDelete", testTeamDefDelete},
 		{"TeamDefDeleteDropsItsOwnChannels", testTeamDefDeleteDropsItsOwnChannels},

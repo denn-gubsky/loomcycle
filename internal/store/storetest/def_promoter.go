@@ -9,6 +9,18 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
+// RunDefPromoter runs the RFC HP promoter-record contract against a store. It
+// is its own runner, not a row of Run, beside RunEgressRouteDefs: Run's table
+// is held to its length by the function-length ratchet.
+func RunDefPromoter(t *testing.T, factory Factory) {
+	t.Helper()
+	t.Run("DefActivePointerRecordsItsPromoter", func(t *testing.T) {
+		s, cleanup := factory(t)
+		defer cleanup()
+		testDefActivePointerRecordsItsPromoter(t, s)
+	})
+}
+
 // promoterFamily is one definition family's active-pointer surface, so the
 // RFC HP promoter record is checked alike on every family that carries it.
 type promoterFamily struct {
