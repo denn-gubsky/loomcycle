@@ -15,8 +15,8 @@ import (
 // no-trace agent's mode off (admitNoTraceDrop): that is about the name's
 // stored version history, which a team's local agent does not have — a team
 // version is not a lineage of the agent, and a walk refuses a no-trace member.
-// The eighth is a member making its version active over an operator's agent
-// (memberActivationGuard): it is about the name's active pointer, which a
+// The eighth is a member making its version active over a name another holds
+// (memberPromoteGuard, RFC HP): it is about the name's active pointer, which a
 // team's local agent does not have. The ninth is dropping a read mode the
 // name's lineage holds (admitToolModesChange): like the no-trace check, it is
 // about the name's stored version history, which a team's local agent does

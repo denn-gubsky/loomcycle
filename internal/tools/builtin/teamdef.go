@@ -650,7 +650,7 @@ func (t *TeamDef) execCreate(ctx context.Context, in teamDefInput) (tools.Result
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
 	}
 	if in.Promote == nil || *in.Promote {
-		if err := t.memberTeamActivationGuard(ctx, "create", tenantID, in.Name); err != nil {
+		if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "create", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -754,7 +754,7 @@ func (t *TeamDef) execFork(ctx context.Context, in teamDefInput) (tools.Result, 
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
 	}
 	if in.Promote != nil && *in.Promote {
-		if err := t.memberTeamActivationGuard(ctx, "fork", tenantID, in.Name); err != nil {
+		if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "fork", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -963,7 +963,7 @@ func (t *TeamDef) execDelete(ctx context.Context, in teamDefInput) (tools.Result
 		return errResult("delete: missing required field: name"), nil
 	}
 	tenantID := tools.RunIdentity(ctx).TenantID
-	if err := t.memberTeamActivationGuard(ctx, "delete", tenantID, in.Name); err != nil {
+	if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "delete", tenantID, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
 	if err := t.configTeamGuard(ctx, "delete", tenantID, in.Name); err != nil {
@@ -1003,7 +1003,7 @@ func (t *TeamDef) execPromote(ctx context.Context, in teamDefInput) (tools.Resul
 		return errResult(fmt.Sprintf("promote: %s", err)), nil
 	}
 	ident := tools.RunIdentity(ctx)
-	if err := t.memberTeamActivationGuard(ctx, "promote", ident.TenantID, row.Name); err != nil {
+	if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "promote", ident.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// An older version may declare its own agents without the locks a later

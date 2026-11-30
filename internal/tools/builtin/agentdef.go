@@ -598,7 +598,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 		// RunIdentityValue today; carried via the run ctx separately.
 	}
 	if in.Promote == nil || *in.Promote {
-		if err := a.memberActivationGuard(ctx, "create", tenantID, in.Name); err != nil {
+		if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "create", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -829,7 +829,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
 	}
 	if in.Promote != nil && *in.Promote {
-		if err := a.memberActivationGuard(ctx, "fork", tenantID, in.Name); err != nil {
+		if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "fork", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -962,6 +962,11 @@ func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyVa
 	if row.OperatorAuthored && !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx) {
 		return errResult(fmt.Sprintf("retire: version %q of %q is an operator's; an operator retires it", row.DefID, row.Name)), nil
 	}
+	if *in.Retired {
+		if err := a.guardRetireOfActive(ctx, row); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 	if err := a.Store.AgentDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -1008,7 +1013,7 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 	if err := a.admitOverrideLockChange(ctx, "promote", ident.TenantID, row.Name, target); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := a.memberActivationGuard(ctx, "promote", ident.TenantID, row.Name); err != nil {
+	if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "promote", ident.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// RFC N: promote within the agent's own tenant. AgentDefSetActive
