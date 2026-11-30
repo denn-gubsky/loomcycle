@@ -4262,6 +4262,11 @@ export type SubstrateToolInput = {
   overlay?: Record<string, unknown>;
   description?: string;
   promote?: boolean;
+  // AgentDef create / promote: after the active pointer moves, retire every
+  // other live version of the name in the caller's tenant, in the same
+  // transaction. Refused with `promote: false`. The response lists the
+  // retired def_ids as `retired_others`.
+  retire_others?: boolean;
   retired?: boolean;
   // VolumeDef create takes a flat `mode` (ro|rw); the runtime derives the
   // path, so callers never supply one.
@@ -6666,6 +6671,9 @@ export interface AgentDefRowResponse {
    *  carried identical content, so no new version was minted. Absent on a
    *  real mint. Drives {@link LoomcycleClient.ensureCodeAgent}'s `changed`. */
   deduplicated?: boolean;
+  /** The def_ids a create with `retire_others: true` retired (empty when
+   *  there were none). Absent unless `retire_others` was set. */
+  retired_others?: string[];
   /** True on a get/list row of the shared tier (a definition made with no
    *  tenant): a non-admin token may read and fork it but not retire or promote it.
    *  Absent on your own tenant's rows, and for a caller whose own tenant is the

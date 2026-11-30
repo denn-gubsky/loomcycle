@@ -7253,6 +7253,79 @@ func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bo
 	return nil
 }
 
+// AgentDefSetActiveRetireOthers moves the active pointer and retires every
+// other live version of (tenantID, name) in one transaction. See the store
+// interface doc.
+func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, refuseOperatorAuthored bool) ([]string, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("agent_def retire others begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var rowName, rowTenant string
+	err = tx.QueryRow(ctx, `SELECT name, tenant_id FROM agent_defs WHERE def_id = $1`, defID).Scan(&rowName, &rowTenant)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &store.ErrNotFound{Kind: "agent_def", ID: defID}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("agent_def_active check: %w", err)
+	}
+	if rowName != name {
+		return nil, fmt.Errorf("agent_def_active: def_id %q has name %q, refusing to promote under name %q", defID, rowName, name)
+	}
+	if rowTenant != tenantID {
+		return nil, fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (tenant_id, name) DO UPDATE SET
+		    def_id               = EXCLUDED.def_id,
+		    promoted_at          = EXCLUDED.promoted_at,
+		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id`,
+		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID),
+	); err != nil {
+		return nil, fmt.Errorf("agent_def_active upsert: %w", err)
+	}
+
+	rows, err := tx.Query(ctx,
+		`SELECT def_id, operator_authored FROM agent_defs
+		  WHERE tenant_id = $1 AND name = $2 AND def_id <> $3 AND NOT retired
+		  ORDER BY version`,
+		tenantID, name, defID)
+	if err != nil {
+		return nil, fmt.Errorf("agent_def retire others list: %w", err)
+	}
+	var others []string
+	for rows.Next() {
+		var id string
+		var opAuthored bool
+		if err := rows.Scan(&id, &opAuthored); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("agent_def retire others scan: %w", err)
+		}
+		if opAuthored && refuseOperatorAuthored {
+			rows.Close()
+			return nil, fmt.Errorf("agent_def: version %q of %q is an operator's; an operator retires it", id, name)
+		}
+		others = append(others, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("agent_def retire others list: %w", err)
+	}
+	if len(others) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE agent_defs SET retired = TRUE WHERE def_id = ANY($1)`, others); err != nil {
+			return nil, fmt.Errorf("agent_def retire others: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("agent_def retire others commit: %w", err)
+	}
+	return others, nil
+}
+
 const agentDefSelect = `SELECT
 	def_id, name, version,
 	COALESCE(parent_def_id, ''),
