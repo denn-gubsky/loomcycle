@@ -200,5 +200,5 @@ func checkMoveAtPromote(t *testing.T, e *credMoveEnv, defID string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return e.tool.credentialMoveCheck(e.dev, row.TenantID, row.Name, row.Definition) != nil
+	return e.tool.credentialMoveCheck(e.dev, row) != nil
 }
