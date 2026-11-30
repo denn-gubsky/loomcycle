@@ -4292,8 +4292,14 @@ func (d *Document) deleteChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 		return errBusiness("delete_chunk: refusing to delete a document's root chunk — use delete_document", ""), nil
 	}
 	// RFC GQ D3: an ontology entry something rests on is retired, never deleted — for
-	// every caller, the operator plane included (document_ontology_delete.go).
-	refused, ontCheck := d.ontologyDeleteGuard(ctx, key, mscope, "delete_chunk", row.DocumentID, in.ID)
+	// every caller, the operator plane included (document_ontology_delete.go). The one
+	// exception is the runtime's own: a finished class merge deletes the merged class's
+	// entry, which the merge's plan approved (document_ontology_merge_job.go).
+	var refused *tools.Result
+	var ontCheck *ontologyDeleteCheck
+	if !mergeFinishDeletes(ctx, in.ID) {
+		refused, ontCheck = d.ontologyDeleteGuard(ctx, key, mscope, "delete_chunk", row.DocumentID, in.ID)
+	}
 	if refused != nil {
 		return *refused, nil
 	}

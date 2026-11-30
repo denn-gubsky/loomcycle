@@ -47,7 +47,7 @@ func ontologyJobToProto(j *connector.OntologyJobStatus) *loomcyclepb.OntologyJob
 	out := &loomcyclepb.OntologyJobStatus{
 		Id: j.ID, Kind: j.Kind, Entry: j.Entry, From: j.From, To: j.To, State: j.State, Step: j.Step, Error: j.Error,
 		Remaining: int32(j.Remain), Scope: j.Scope, ScopesDone: int32(j.ScopesDone), ToTags: j.ToTags,
-		ScopesTotal: int32(j.ScopesTotal), CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
+		ScopesTotal: int32(j.ScopesTotal), CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, Alias: j.Alias,
 	}
 	if len(j.Done) > 0 {
 		out.Done = make(map[string]int32, len(j.Done))

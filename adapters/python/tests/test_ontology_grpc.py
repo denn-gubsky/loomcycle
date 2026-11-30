@@ -425,7 +425,7 @@ _JOB = {
     "id": "j1", "kind": "concept_retag", "entry": "c1", "from": ["topics/risk"], "to": "topics/reporting/risk",
     "to_tags": ["topics/reporting/risk"], "state": "running", "step": "document_tags", "done": {"chunk_tags": 4},
     "error": "", "remaining": 7, "scope": "user", "scopes_done": 1, "scopes_total": 3,
-    "created_at": 1764000000123456789, "updated_at": 1764000000123456790,
+    "created_at": 1764000000123456789, "updated_at": 1764000000123456790, "alias": "",
 }
 
 
@@ -463,6 +463,19 @@ async def test_resume_ontology_job_sends_the_id_and_returns_the_job():
     got = await _client(stub).resume_ontology_job(id="j1", tenant="globex")
     assert (stub.req.id, stub.req.tenant) == ("j1", "globex")
     assert got["job"] == _JOB
+
+
+@pytest.mark.asyncio
+async def test_get_ontology_job_carries_a_class_merges_alias():
+    got = await _client(_JobStub(_pb_job(alias="not_written"))).get_ontology_job()
+    assert got["job"]["alias"] == "not_written"
+
+
+@pytest.mark.asyncio
+async def test_plan_ontology_sends_a_merge_change_with_into():
+    stub = _PlanStub()
+    await _client(stub).plan_ontology([{"op": "merge", "entry": "b1", "into": "a1"}])
+    assert [(c.op, c.entry, c.into) for c in stub.req.changes] == [("merge", "b1", "a1")]
 
 
 @pytest.mark.asyncio

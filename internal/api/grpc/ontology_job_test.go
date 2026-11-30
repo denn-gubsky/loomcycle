@@ -59,7 +59,7 @@ func jobFromProto(j *loomcyclepb.OntologyJobStatus) *connector.OntologyJobStatus
 	return &connector.OntologyJobStatus{ID: j.GetId(), Kind: j.GetKind(), Entry: j.GetEntry(), From: j.GetFrom(), To: j.GetTo(),
 		State: j.GetState(), Step: j.GetStep(), Done: done, Error: j.GetError(), Remain: int(j.GetRemaining()),
 		Scope: j.GetScope(), ScopesDone: int(j.GetScopesDone()), ToTags: j.GetToTags(), ScopesTotal: int(j.GetScopesTotal()),
-		CreatedAt: j.GetCreatedAt(), UpdatedAt: j.GetUpdatedAt()}
+		CreatedAt: j.GetCreatedAt(), UpdatedAt: j.GetUpdatedAt(), Alias: j.GetAlias()}
 }
 
 // The RPCs hand the tenant (and the resume's id) to the connector and render every
@@ -70,7 +70,7 @@ func TestOntologyJobRPCs_DelegateToTheConnector(t *testing.T) {
 	job := &connector.OntologyJobStatus{ID: "j1", Kind: "concept_retag", Entry: "c1", From: []string{"topics/risk"},
 		To: "topics/reporting/risk", ToTags: []string{"topics/reporting/risk"}, State: "blocked", Step: "document_tags",
 		Done: map[string]int{"chunk_tags": 4}, Error: "a user scope: document_tags: a row could not be rewritten", Remain: 7,
-		Scope: "user", ScopesDone: 1, ScopesTotal: 3, CreatedAt: 1764000000123456789, UpdatedAt: 1764000000123456790}
+		Scope: "user", ScopesDone: 1, ScopesTotal: 3, CreatedAt: 1764000000123456789, UpdatedAt: 1764000000123456790, Alias: "not_written"}
 	mc := &mockConnector{jobRes: connector.OntologyJobResult{Tenant: "acme", Job: job}}
 	client, cleanup := startTestServerWithConnector(t, mc)
 	defer cleanup()

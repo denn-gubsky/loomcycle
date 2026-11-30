@@ -2419,7 +2419,7 @@ export interface BindSubjectPrincipalResult {
 
 /** One change {@link LoomcycleClient.planOntology} is asked about: a direct
  *  change of an entry, or an open proposal by its chunk id. */
-export type OntologyChange = OntologyEntryChange | OntologyProposalChange | OntologyReleaseChange;
+export type OntologyChange = OntologyEntryChange | OntologyProposalChange | OntologyReleaseChange | OntologyMergeChange;
 
 /** A direct change. `entry` is an in-force entry of the tenant ontology by its
  *  chunk id; for `unretire` a retired one; for `add` a chunk id of release
@@ -2435,6 +2435,18 @@ export interface OntologyEntryChange {
   parent?: string;
   /** edit: the entry's new body, at most 32 KiB. */
   body?: string;
+}
+
+/** Merging the class `entry` into the class `into` (RFC GQ P7.10), both by chunk
+ *  id: leaf classes in force, not retired. The planned change carries a `job` of
+ *  kind `class_merge` — the rename job's steps toward `into`'s name and the
+ *  collisions in every scope, any of which refuses the accept. A retire proposal
+ *  with `merge_into` plans as this change. */
+export interface OntologyMergeChange {
+  op: "merge";
+  entry: string;
+  /** The surviving class's chunk id. */
+  into: string;
 }
 
 /** An open proposal of the tenant ontology, by its chunk id (RFC GQ P4.3). A
@@ -2557,7 +2569,7 @@ export interface OntologyRenameJobPlan {
   running?: OntologyJobStatus;
   notes?: string[];
   /** The job's kind. */
-  kind?: "class_rename" | "concept_retag";
+  kind?: "class_rename" | "concept_retag" | "class_merge";
   /** `concept_retag`: the tags the change moves, the topmost only; every tag
    *  equal to `from`, or under it, becomes `to` with the same rest. */
   tag_moves?: OntologyTagMove[];
@@ -2589,8 +2601,8 @@ export interface OntologyRenameCollision {
  *  concept re-tag. */
 export interface OntologyJobStatus {
   id: string;
-  kind: "class_rename" | "concept_retag";
-  /** The renamed or moved entry's chunk id. */
+  kind: "class_rename" | "concept_retag" | "class_merge";
+  /** The renamed or moved entry's chunk id; for a class merge, the merged class's. */
   entry: string;
   /** The old names (a class rename) or the old tags (a re-tag). */
   from: string[];
@@ -2615,6 +2627,11 @@ export interface OntologyJobStatus {
   /** Unix nanoseconds; set by the status read and the resume. */
   created_at?: number;
   updated_at?: number;
+  /** A finished `class_merge` (RFC GQ P7.10): `written` when the merged class's
+   *  entry was deleted and the survivor records it as `@renamed_from`;
+   *  `not_written` when the survivor already records a former name, so the merged
+   *  class stays retired as a tombstone. */
+  alias?: "written" | "not_written";
 }
 
 /** Result of {@link LoomcycleClient.getOntologyJob} and

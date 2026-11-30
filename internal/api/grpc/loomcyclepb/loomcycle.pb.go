@@ -10564,7 +10564,7 @@ func (x *BindSubjectPrincipalResponse) GetChanged() bool {
 type OntologyChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// retire | unretire | rename | move | edit | delete | add | release |
-	// proposal
+	// proposal | merge
 	Op string `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"`
 	// The entry's chunk id (every op but proposal and release); for add, a
 	// chunk id of release seq that is not in force now.
@@ -10585,7 +10585,11 @@ type OntologyChange struct {
 	// declare what it declared, each carrying `release`. add: the release the
 	// entry is added back from. Apply a release's plan with
 	// ApplyOntologyRollback.
-	Seq           int64 `protobuf:"varint,7,opt,name=seq,proto3" json:"seq,omitempty"`
+	Seq int64 `protobuf:"varint,7,opt,name=seq,proto3" json:"seq,omitempty"`
+	// merge (required, with entry and nothing else): the surviving class's
+	// chunk id. The class_merge job moves entry's rows to its name (RFC GQ
+	// P7.10).
+	Into          string `protobuf:"bytes,8,opt,name=into,proto3" json:"into,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10667,6 +10671,13 @@ func (x *OntologyChange) GetSeq() int64 {
 		return x.Seq
 	}
 	return 0
+}
+
+func (x *OntologyChange) GetInto() string {
+	if x != nil {
+		return x.Into
+	}
+	return ""
 }
 
 type PlanOntologyRequest struct {
@@ -11639,7 +11650,7 @@ func (x *OntologyRenameCollision) GetHolder() string {
 type OntologyJobStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// class_rename | concept_retag
+	// class_rename | concept_retag | class_merge
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The renamed or moved entry's chunk id.
 	Entry string `protobuf:"bytes,3,opt,name=entry,proto3" json:"entry,omitempty"`
@@ -11666,9 +11677,14 @@ type OntologyJobStatus struct {
 	ToTags []string `protobuf:"bytes,13,rep,name=to_tags,json=toTags,proto3" json:"to_tags,omitempty"`
 	// The scopes the job walks, and the job row's times (unix nanoseconds): set
 	// by GetOntologyJob and ResumeOntologyJob.
-	ScopesTotal   int32 `protobuf:"varint,14,opt,name=scopes_total,json=scopesTotal,proto3" json:"scopes_total,omitempty"`
-	CreatedAt     int64 `protobuf:"varint,15,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     int64 `protobuf:"varint,16,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	ScopesTotal int32 `protobuf:"varint,14,opt,name=scopes_total,json=scopesTotal,proto3" json:"scopes_total,omitempty"`
+	CreatedAt   int64 `protobuf:"varint,15,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt   int64 `protobuf:"varint,16,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// A finished class_merge: written (the merged class's entry went and the
+	// survivor records it as @renamed_from) or not_written (the survivor
+	// already records a former name; the merged class stays retired). Empty
+	// for every other job.
+	Alias         string `protobuf:"bytes,17,opt,name=alias,proto3" json:"alias,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11813,6 +11829,13 @@ func (x *OntologyJobStatus) GetUpdatedAt() int64 {
 		return x.UpdatedAt
 	}
 	return 0
+}
+
+func (x *OntologyJobStatus) GetAlias() string {
+	if x != nil {
+		return x.Alias
+	}
+	return ""
 }
 
 type GetOntologyJobRequest struct {
@@ -20283,7 +20306,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x04path\x18\x05 \x01(\tR\x04path\x12\x1c\n" +
 	"\tprincipal\x18\x06 \x01(\tR\tprincipal\x12\x1a\n" +
 	"\bprevious\x18\a \x01(\tR\bprevious\x12\x18\n" +
-	"\achanged\x18\b \x01(\bR\achanged\"\x98\x01\n" +
+	"\achanged\x18\b \x01(\bR\achanged\"\xac\x01\n" +
 	"\x0eOntologyChange\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x14\n" +
 	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x12\n" +
@@ -20291,7 +20314,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06parent\x18\x04 \x01(\tR\x06parent\x12\x12\n" +
 	"\x04body\x18\x05 \x01(\tR\x04body\x12\x0e\n" +
 	"\x02id\x18\x06 \x01(\tR\x02id\x12\x10\n" +
-	"\x03seq\x18\a \x01(\x03R\x03seq\"e\n" +
+	"\x03seq\x18\a \x01(\x03R\x03seq\x12\x12\n" +
+	"\x04into\x18\b \x01(\tR\x04into\"e\n" +
 	"\x13PlanOntologyRequest\x126\n" +
 	"\achanges\x18\x01 \x03(\v2\x1c.loomcycle.v1.OntologyChangeR\achanges\x12\x16\n" +
 	"\x06tenant\x18\x02 \x01(\tR\x06tenant\"p\n" +
@@ -20374,7 +20398,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06column\x18\x01 \x01(\tR\x06column\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12\x12\n" +
 	"\x04into\x18\x03 \x01(\tR\x04into\x12\x16\n" +
-	"\x06holder\x18\x04 \x01(\tR\x06holder\"\xf8\x03\n" +
+	"\x06holder\x18\x04 \x01(\tR\x06holder\"\x8e\x04\n" +
 	"\x11OntologyJobStatus\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -20395,7 +20419,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\x0f \x01(\x03R\tcreatedAt\x12\x1d\n" +
 	"\n" +
-	"updated_at\x18\x10 \x01(\x03R\tupdatedAt\x1a7\n" +
+	"updated_at\x18\x10 \x01(\x03R\tupdatedAt\x12\x14\n" +
+	"\x05alias\x18\x11 \x01(\tR\x05alias\x1a7\n" +
 	"\tDoneEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"/\n" +

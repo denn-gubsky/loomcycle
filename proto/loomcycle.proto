@@ -2756,7 +2756,7 @@ message BindSubjectPrincipalResponse {
 // OntologyChange is one change a plan is asked about.
 message OntologyChange {
   // retire | unretire | rename | move | edit | delete | add | release |
-  // proposal
+  // proposal | merge
   string op = 1;
   // The entry's chunk id (every op but proposal and release); for add, a
   // chunk id of release seq that is not in force now.
@@ -2778,6 +2778,10 @@ message OntologyChange {
   // entry is added back from. Apply a release's plan with
   // ApplyOntologyRollback.
   int64 seq = 7;
+  // merge (required, with entry and nothing else): the surviving class's
+  // chunk id. The class_merge job moves entry's rows to its name (RFC GQ
+  // P7.10).
+  string into = 8;
 }
 
 message PlanOntologyRequest {
@@ -2933,7 +2937,7 @@ message OntologyRenameCollision {
 // (HTTP's job object).
 message OntologyJobStatus {
   string id = 1;
-  // class_rename | concept_retag
+  // class_rename | concept_retag | class_merge
   string kind = 2;
   // The renamed or moved entry's chunk id.
   string entry = 3;
@@ -2963,6 +2967,11 @@ message OntologyJobStatus {
   int32 scopes_total = 14;
   int64 created_at = 15;
   int64 updated_at = 16;
+  // A finished class_merge: written (the merged class's entry went and the
+  // survivor records it as @renamed_from) or not_written (the survivor
+  // already records a former name; the merged class stays retired). Empty
+  // for every other job.
+  string alias = 17;
 }
 
 message GetOntologyJobRequest {
