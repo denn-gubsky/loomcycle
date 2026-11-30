@@ -766,7 +766,7 @@ func (b *postgresBackend) exec(ctx context.Context, key ScopeKey, statement stri
 			return nil, fmt.Errorf("sqlmem: quota check: %w", err)
 		}
 		if size >= int64(quota) {
-			return nil, fmt.Errorf("sqlmem: scope is at its quota (%d bytes >= %d) — delete rows or drop tables before writing", size, quota)
+			return nil, &QuotaError{Size: size, Quota: int64(quota)}
 		}
 	}
 

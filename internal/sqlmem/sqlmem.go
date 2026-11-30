@@ -78,6 +78,9 @@ type Config struct {
 	// global cap. Ignored when MaxOpenTxns is 0 (unbounded). The default tenant
 	// (ScopeTenant("")) is exempt: it is held to MaxOpenTxns alone.
 	MaxOpenTxnsPerTenant int
+	// MaxBatchStatements caps the statements of one Batch (RFC HN). 0 =
+	// DefaultMaxBatchStatements.
+	MaxBatchStatements int
 	// MaxTxnDepth caps the SAVEPOINT nesting depth of one explicit transaction
 	// (Phase 3b): a nested sql_begin past this errors, bounding the in-memory
 	// savepoint stack. 0 = unbounded.
@@ -306,9 +309,15 @@ const runScope = "run"
 
 // QueryResult is the shape returned by Query.
 type QueryResult struct {
-	Columns   []string
-	Rows      [][]any
-	Truncated bool // true when MaxRows was hit and more rows existed
+	Columns []string
+	// ColumnTypes is each column's database type name as the driver reports
+	// it, upper-case (postgres: INT8, NUMERIC, TIMESTAMPTZ, JSONB, BYTEA, ...;
+	// sqlite: the declared type, "" for an expression). Index-aligned with
+	// Columns. It lets a transport map values by type (RFC HN §3.7); the agent
+	// result does not show it.
+	ColumnTypes []string
+	Rows        [][]any
+	Truncated   bool // true when MaxRows was hit and more rows existed
 }
 
 // ExecResult is the shape returned by Exec. LastInsertID is sqlite-only
@@ -844,6 +853,12 @@ func collectRows(rows *sql.Rows, maxRows, maxBytes int) (*QueryResult, error) {
 		return nil, err
 	}
 	res := &QueryResult{Columns: cols, Rows: make([][]any, 0)}
+	if cts, err := rows.ColumnTypes(); err == nil && len(cts) == len(cols) {
+		res.ColumnTypes = make([]string, len(cts))
+		for i, ct := range cts {
+			res.ColumnTypes[i] = strings.ToUpper(ct.DatabaseTypeName())
+		}
+	}
 	total := 0
 	for rows.Next() {
 		if maxRows > 0 && len(res.Rows) >= maxRows {
