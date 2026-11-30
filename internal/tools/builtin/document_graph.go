@@ -555,7 +555,7 @@ func (d *Document) graphSeedIDs(ctx context.Context, key sqlmem.ScopeKey, in doc
 		for _, id := range in.SeedIDs {
 			args = append(args, id)
 		}
-	} else if ranked := d.graphSemanticSeeds(ctx, key, in.Query, graphSeedTopK); len(ranked) > 0 {
+	} else if ranked := questionWithholdingOf(ctx).without(d.graphSemanticSeeds(ctx, key, in.Query, graphSeedTopK)); len(ranked) > 0 {
 		// SEMANTIC FIRST when a query was given and the store can answer it. The
 		// title match below stays as the fallback, and as the only path when there
 		// is no embedder — a recall that worked before must not start failing.
@@ -654,6 +654,15 @@ func (d *Document) graphSeedIDs(ctx context.Context, key sqlmem.ScopeKey, in doc
 		return nil, info, err
 	}
 	rows := scanGraphRows(res.Rows, 0, "", "")
+	if withheld := questionWithholdingOf(ctx); withheld.active() {
+		kept := rows[:0]
+		for _, c := range rows {
+			if !withheld.withholds(c.ID) {
+				kept = append(kept, c)
+			}
+		}
+		rows = kept
+	}
 	if info.How != "title" {
 		// Explicit ids and semantic seeds are both already the chosen set; the
 		// whole-word filter exists to survive the LIKE prefilter and would drop a
@@ -821,6 +830,12 @@ func (d *Document) graphWalkSpec(ctx context.Context, in docInput) (graphWalk, e
 
 // walkNeighbours runs one hop of w from frontier.
 func (d *Document) walkNeighbours(ctx context.Context, key sqlmem.ScopeKey, frontier []string, hop int, in docInput, w graphWalk, rowCap int) ([]graphChunk, bool, error) {
+	// The ontology's questions, off the operator plane (RFC GQ P7.2): a walk neither
+	// starts from nor reaches one, so its neighbours are not shown through it.
+	withheld := questionWithholdingOf(ctx)
+	if frontier = withheld.without(frontier); len(frontier) == 0 {
+		return nil, false, nil
+	}
 	marks := placeholders(len(frontier))
 	temporal, targs := graphRecallTimeClause(in)
 	extra := ""
@@ -914,6 +929,9 @@ func (d *Document) walkNeighbours(ctx context.Context, key sqlmem.ScopeKey, fron
 			c.ViaStatus = st
 		}
 		c.viaEdge = asStr(r[graphChunkColCount+3])
+		if withheld.withholds(c.ID) {
+			continue // not walked into, so not walked through either
+		}
 		out = append(out, c)
 	}
 	return out, over, nil

@@ -1165,9 +1165,20 @@ func (d *Document) executeGated(ctx context.Context, in docInput, raw json.RawMe
 	if in.WithSummary && summaryOps[in.Op] {
 		ctx = withNodePlanCache(ctx) // read ops only: one plan per call
 	}
+	// RFC GQ P7.2, owner ruling Q1: the ontology's Questions subtree is left out of
+	// every read off the operator plane (document_ontology_questions_withhold.go). After
+	// the guards, so a write is still refused as the guards refuse it.
+	withheld, err := d.questionWithholdingFor(ctx, key)
+	if err != nil {
+		return errFrom("document: could not read which ontology chunks this caller may not see, so nothing was read: "+err.Error(), err), nil
+	}
+	ctx = withQuestionWithholding(ctx, withheld)
 	res, err := d.dispatch(ctx, key, mscope, in, raw)
 	if err != nil {
 		return res, err
+	}
+	if in.Op != "graph_snapshot" { // columnar: filtered where it is built
+		res = withheld.filterRows(res)
 	}
 	res = d.finishClassRules(ctx, key, in, classRules, res)
 	// Annotations go on after the access-control filter, so only on rows the
@@ -2524,6 +2535,10 @@ func asBytes(v any) []byte {
 }
 
 func (d *Document) getChunkRow(ctx context.Context, key sqlmem.ScopeKey, id string) (chunkRow, bool, error) {
+	// A question chunk this call may not see does not exist for it (RFC GQ P7.2).
+	if questionWithholdingOf(ctx).withholds(id) {
+		return chunkRow{}, false, nil
+	}
 	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE id = ? LIMIT 1`, id)
 	if err != nil {
 		return chunkRow{}, false, err
@@ -3879,7 +3894,7 @@ func (d *Document) getAsset(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	if in.ID == "" {
 		return errValidation("get_asset: missing required field: id (the chunk id)", "Pass `id`, the image chunk's id."), nil
 	}
-	mt, sz, ok := d.assetMeta(ctx, key, in.ID)
+	mt, sz, ok := d.assetMeta(ctx, key, visibleChunkID(ctx, in.ID))
 	if !ok {
 		return errNotFound("get_asset: no asset on chunk: "+in.ID, "Attach an image with op=set_asset, or check the id with op=get_chunk."), nil
 	}
@@ -4840,7 +4855,7 @@ func (d *Document) chunkHistory(ctx context.Context, key sqlmem.ScopeKey, in doc
 	}
 	res, err := d.query(ctx, key,
 		`SELECT revision, created_at, actor, provenance FROM chunk_revisions WHERE chunk_id = ? ORDER BY revision DESC LIMIT ?`,
-		in.ID, limit)
+		visibleChunkID(ctx, in.ID), limit)
 	if err != nil {
 		return errFrom("history: "+err.Error(), err), nil
 	}
@@ -4865,7 +4880,7 @@ func (d *Document) chunkHistory(ctx context.Context, key sqlmem.ScopeKey, in doc
 	// include: renders — the files rendered from the subtree rooted at this
 	// chunk; a document's root chunk lists the whole document's (RFC GR §4.8).
 	if contains(in.Include, "renders") {
-		renders, err := d.rendersRootedAt(ctx, key, in.ID, limit)
+		renders, err := d.rendersRootedAt(ctx, key, visibleChunkID(ctx, in.ID), limit)
 		if err != nil {
 			return errFrom("history: renders: "+err.Error(), err), nil
 		}
@@ -4896,7 +4911,7 @@ func (d *Document) getVersion(ctx context.Context, key sqlmem.ScopeKey, in docIn
 	if in.Revision == nil {
 		return errValidation("get_version: missing required field: revision", "Pass `revision`; list a chunk's revisions with op=history."), nil
 	}
-	body, prov, ok, err := d.revisionBody(ctx, key, in.ID, *in.Revision)
+	body, prov, ok, err := d.revisionBody(ctx, key, visibleChunkID(ctx, in.ID), *in.Revision)
 	if err != nil {
 		return errFrom("get_version: "+err.Error(), err), nil
 	}
@@ -4919,14 +4934,14 @@ func (d *Document) diffVersions(ctx context.Context, key sqlmem.ScopeKey, in doc
 	if in.FromRevision == nil || in.ToRevision == nil {
 		return errValidation("diff: from_revision and to_revision are required", "Pass both; list the chunk's revisions with op=history."), nil
 	}
-	fromBody, fromProv, ok, err := d.revisionBody(ctx, key, in.ID, *in.FromRevision)
+	fromBody, fromProv, ok, err := d.revisionBody(ctx, key, visibleChunkID(ctx, in.ID), *in.FromRevision)
 	if err != nil {
 		return errFrom("diff: "+err.Error(), err), nil
 	}
 	if !ok {
 		return errNotFound(fmt.Sprintf("diff: no such revision %d for chunk %s", *in.FromRevision, in.ID), "List the chunk's revisions with op=history."), nil
 	}
-	toBody, toProv, ok, err := d.revisionBody(ctx, key, in.ID, *in.ToRevision)
+	toBody, toProv, ok, err := d.revisionBody(ctx, key, visibleChunkID(ctx, in.ID), *in.ToRevision)
 	if err != nil {
 		return errFrom("diff: "+err.Error(), err), nil
 	}
@@ -5160,6 +5175,19 @@ func (d *Document) searchChunks(ctx context.Context, key sqlmem.ScopeKey, mscope
 	if aclList != nil {
 		sq.IDs, sq.ExcludeIDs = aclList.ids, aclList.excludeIDs
 	}
+	// The ontology's questions, off the operator plane (RFC GQ P7.2): withheld before
+	// the store cuts at topK, as the access list is, so the page is not short.
+	var noneLeft bool
+	if sq.IDs, sq.ExcludeIDs, noneLeft = questionWithholdingOf(ctx).narrow(sq.IDs, sq.ExcludeIDs); noneLeft {
+		empty := map[string]any{"chunks": []map[string]any{}}
+		if filter != nil {
+			empty["filter"] = filter.echo
+		}
+		if facets != nil {
+			empty["facets"] = facets.empty()
+		}
+		return jsonResult(empty)
+	}
 	var res memrank.SearchResult
 	if annMode != "only" {
 		r, err := d.searchBackend().Search(ctx, mscope, docMemScopeID(mscope, key), sq, memrank.DefaultRankConfig(), memrank.DedupConfig{})
@@ -5363,11 +5391,17 @@ func (d *Document) related(ctx context.Context, key sqlmem.ScopeKey, mscope stor
 		}
 		sf.IDs, sf.ExcludeIDs = filter.ids, filter.excludeIDs
 	}
+	// The ontology's questions, off the operator plane (RFC GQ P7.2): never a
+	// neighbour, and a question asked about reads as a chunk that does not exist.
+	var noneLeft bool
+	if sf.IDs, sf.ExcludeIDs, noneLeft = questionWithholdingOf(ctx).narrow(sf.IDs, sf.ExcludeIDs); noneLeft {
+		return jsonResult(withFilter(map[string]any{"related": []map[string]any{}}))
+	}
 	// The query text is the chunk's own body. An empty or media body has nothing
 	// to embed — the same predicate embedBody skips on write — so it has no
 	// neighbours; return an empty set rather than an error (a section/parent chunk
 	// legitimately has no body).
-	cb, err := d.readBody(ctx, mscope, key, in.ID)
+	cb, err := d.readBody(ctx, mscope, key, visibleChunkID(ctx, in.ID))
 	if err != nil {
 		return errFrom("related: body: "+err.Error(), err), nil
 	}
@@ -5455,7 +5489,7 @@ func (d *Document) unlinkedMentions(ctx context.Context, key sqlmem.ScopeKey, ms
 		limit = 200
 	}
 	// Resolve the target's title — the text to look for in other bodies.
-	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, in.ID)
+	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, visibleChunkID(ctx, in.ID))
 	if err != nil {
 		return errFrom("unlinked_mentions: "+err.Error(), err), nil
 	}
@@ -5728,6 +5762,14 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 	// Raw escape hatch: route the model's SELECT straight to SQL Memory (the
 	// validator gates it — read-only, no ATTACH/etc.).
 	if in.SQL != "" {
+		// A raw SELECT can read any chunk row, and no filter can be put into SQL the
+		// caller wrote without parsing it, so with the ontology's questions withheld
+		// from this caller (RFC GQ P7.2) it is refused rather than answered with them.
+		if questionWithholdingOf(ctx).active() {
+			return errPermission("query_chunks: raw sql is not available on the tenant scope off the operator plane while "+
+				"the tenant ontology holds chunks this caller may not read",
+				"Use the structured filters (document_id, type, status, tag, parent_id, under_path), which leave those chunks out."), nil
+		}
 		// Raw escape hatch: pass the model's SQL straight to the Manager (NO
 		// Rebind — the model uses the tier's native placeholders; rebinding
 		// could corrupt a `?` inside a string literal). Validator-gated.
@@ -5779,6 +5821,13 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 	if in.ParentID != "" {
 		where += " AND parent_id = ?"
 		args = append(args, in.ParentID)
+	}
+	// The ontology's questions, off the operator plane (RFC GQ P7.2): left out before
+	// the LIMIT. At most a few hundred ids (the section's cap plus its group headings).
+	if ids := questionWithholdingOf(ctx).ids(); len(ids) > 0 {
+		ph, wargs := inPlaceholders(ids)
+		where += " AND id NOT IN (" + ph + ")"
+		args = append(args, wargs...)
 	}
 	// tag: exact membership. tag_prefix: the tag itself OR anything nested under it
 	// (tag_prefix + '/…'). NOTE the LIKE metacharacters '%' and '_' in a prefix are
@@ -6088,12 +6137,18 @@ func (d *Document) loadChunkTree(ctx context.Context, key sqlmem.ScopeKey, docID
 	if err != nil {
 		return nil, nil, err
 	}
+	// The Questions subtree is withheld whole, so dropping its rows leaves no orphan:
+	// export_md and export_canvas read the ontology without it (RFC GQ P7.2).
+	withheld := questionWithholdingOf(ctx)
 	// Group children by parent (the global position ORDER BY keeps each parent's
 	// slice in ascending position). parent_id "" = a top-level (root) chunk.
 	byParent := map[string][]chunkRow{}
 	var roots []chunkRow
 	for _, r := range cres.Rows {
 		row := scanChunkRow(cres.Columns, r)
+		if withheld.withholds(row.ID) {
+			continue
+		}
 		if row.ParentID == "" {
 			roots = append(roots, row)
 		} else {
@@ -6841,6 +6896,9 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 		if row.ID == rootID {
 			continue // the root container is not canvas content
 		}
+		if questionWithholdingOf(ctx).withholds(row.ID) {
+			continue // the ontology's questions, off the operator plane (RFC GQ P7.2); its edges drop with it
+		}
 		cb, rerr := d.readBody(ctx, mscope, key, row.ID)
 		if rerr != nil {
 			return errFrom("export_canvas: body: "+rerr.Error(), rerr), nil
@@ -7324,7 +7382,7 @@ func (d *Document) listTags(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	switch {
 	case in.ID != "":
 		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ? GROUP BY tag ORDER BY tag`
-		args = []any{in.ID}
+		args = []any{visibleChunkID(ctx, in.ID)}
 	case in.DocumentID != "":
 		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ? GROUP BY tag ORDER BY tag`
 		args = []any{in.DocumentID}

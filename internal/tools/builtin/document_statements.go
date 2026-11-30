@@ -2439,9 +2439,14 @@ func (d *Document) exportEdgeLines(ctx context.Context, key sqlmem.ScopeKey, doc
 		return nil, err
 	}
 	lines := make([]string, 0, len(rows))
+	withheld := questionWithholdingOf(ctx)
 	for _, r := range rows {
 		s := scanStatement(r)
 		from := s.FromID
+		// A relation of the ontology's questions, off the operator plane (RFC GQ P7.2).
+		if withheld.withholds(s.FromID) || withheld.withholds(s.ToID) {
+			continue
+		}
 		if nk := asStr(r[statementColCount]); nk != "" {
 			// An inbound source in a document the caller may not read is left out:
 			// its natural key and kind would describe that document.
