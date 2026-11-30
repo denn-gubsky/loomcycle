@@ -65,8 +65,25 @@ type WorkspaceEntry struct {
 	// Toolchains are the ones the workspace was opened with (RFC HH §5).
 	// Never omitted: null (unknown, and every snapshot before) and []
 	// (required none) restore apart.
-	Toolchains []string  `json:"toolchains"`
-	CreatedAt  time.Time `json:"created_at"`
+	Toolchains []string `json:"toolchains"`
+	// Channels are the channels the workspace declared (RFC HL P2), by
+	// name. Absent (every snapshot before, and a workspace that declared
+	// none) restores as none.
+	Channels  map[string]WorkspaceChannelEntry `json:"channels,omitempty"`
+	CreatedAt time.Time                        `json:"created_at"`
+}
+
+// WorkspaceChannelEntry is one declared channel as it travels: names and
+// bounds, never a message.
+type WorkspaceChannelEntry struct {
+	From         string          `json:"from"`
+	Wake         bool            `json:"wake,omitempty"`
+	Listen       *bool           `json:"listen,omitempty"`
+	MaxMessages  int             `json:"max_messages,omitempty"`
+	TTLSeconds   int             `json:"ttl_s,omitempty"`
+	MaxPerMinute int             `json:"max_per_minute,omitempty"`
+	MaxBytes     int             `json:"max_bytes,omitempty"`
+	Schema       json.RawMessage `json:"schema,omitempty"`
 }
 
 // WorkspaceShareEntry is one share of a workspace as it travels.
@@ -88,6 +105,30 @@ type WorkspaceGitEntry struct {
 	DefaultBranch string `json:"default_branch,omitempty"`
 	Credential    string `json:"credential,omitempty"`
 	Mirror        string `json:"mirror"`
+}
+
+func channelsOut(in *store.WorkspaceChannels) map[string]WorkspaceChannelEntry {
+	if in == nil || len(*in) == 0 {
+		return nil
+	}
+	out := make(map[string]WorkspaceChannelEntry, len(*in))
+	for name, c := range *in {
+		out[name] = WorkspaceChannelEntry{From: c.From, Wake: c.Wake, Listen: c.Listen, MaxMessages: c.MaxMessages,
+			TTLSeconds: c.TTLSeconds, MaxPerMinute: c.MaxPerMinute, MaxBytes: c.MaxBytes, Schema: c.Schema}
+	}
+	return out
+}
+
+func channelsIn(in map[string]WorkspaceChannelEntry) *store.WorkspaceChannels {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(store.WorkspaceChannels, len(in))
+	for name, c := range in {
+		out[name] = store.WorkspaceChannel{From: c.From, Wake: c.Wake, Listen: c.Listen, MaxMessages: c.MaxMessages,
+			TTLSeconds: c.TTLSeconds, MaxPerMinute: c.MaxPerMinute, MaxBytes: c.MaxBytes, Schema: c.Schema}
+	}
+	return &out
 }
 
 func sharesOut(in []store.WorkspaceShare) []WorkspaceShareEntry {
@@ -133,7 +174,7 @@ func captureWorkspaces(ctx context.Context, s store.Store, out *WorkspacesSectio
 			Kind: r.Kind, Lifetime: r.Lifetime, Engine: r.Engine, OwnerKind: r.OwnerKind,
 			OwnerRunID: r.OwnerRunID, OwnerAgentID: r.OwnerAgentID, RootRunID: r.RootRunID,
 			State: string(r.State), Root: r.Root, Egress: r.Egress, Shares: sharesOut(r.Shares), Git: gitOut(r.Git),
-			Toolchains: r.Toolchains, CreatedAt: r.CreatedAt.UTC(),
+			Toolchains: r.Toolchains, Channels: channelsOut(r.Channels), CreatedAt: r.CreatedAt.UTC(),
 		})
 	}
 	return nil
@@ -207,7 +248,7 @@ func restorableWorkspace(ctx context.Context, s store.Store, e WorkspaceEntry, o
 	row := store.WorkspaceRow{
 		ID: e.ID, TenantID: e.TenantID, UserID: e.UserID, Name: e.Name, WorkerID: e.WorkerID,
 		Kind: e.Kind, Lifetime: e.Lifetime, Engine: e.Engine, Root: e.Root, Git: gitIn(e.Git),
-		Toolchains: restoredToolchains(e.Toolchains), State: store.WorkspaceLost, Egress: keepRoutes(e.Egress, opts.WorkspaceEgressRoutes),
+		Toolchains: restoredToolchains(e.Toolchains), Channels: channelsIn(e.Channels), State: store.WorkspaceLost, Egress: keepRoutes(e.Egress, opts.WorkspaceEgressRoutes),
 	}
 	if _, err := s.WorkspaceGet(ctx, e.TenantID, e.ID); err == nil {
 		return store.WorkspaceRow{}, "the target holds a workspace of that id"
