@@ -41,7 +41,7 @@ const (
 
 // SectionKinds lists the recognised section kinds in document order.
 func SectionKinds() []string {
-	return []string{SectionClasses, SectionRelations, SectionSchemes, SectionInstances, SectionReview, SectionMeasures}
+	return []string{SectionClasses, SectionRelations, SectionSchemes, SectionInstances, SectionReview, SectionMeasures, SectionQuestions}
 }
 
 func isSectionKind(s string) bool {

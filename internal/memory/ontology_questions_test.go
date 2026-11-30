@@ -161,16 +161,11 @@ func TestClassifyQuestionChunk_QuestionGroupOrEmpty(t *testing.T) {
 	}
 }
 
-// Until P7.2 lands the reader arm, `@section questions` must stay an unknown kind and
-// take its subtree out of force: the reader reads a known kind with no arm as classes.
-func TestSectionQuestions_IsNotYetAKnownKind(t *testing.T) {
-	for _, k := range SectionKinds() {
-		if k == SectionQuestions {
-			t.Fatal("SectionQuestions is in SectionKinds() before its reader arm (P7.2)")
-		}
-	}
+// Since P7.2 `@section questions` is a known kind: the reader reads it with its own arm
+// (TestOntologyRead_QuestionsSectionIsReadAsQuestions), not as an unknown section.
+func TestSectionQuestions_IsAKnownKind(t *testing.T) {
 	body := "@section " + SectionQuestions
-	if SectionKind(body) != "" || SectionIssue(body) == "" {
-		t.Fatalf("SectionKind = %q, SectionIssue = %q; want the unknown-kind issue", SectionKind(body), SectionIssue(body))
+	if SectionKind(body) != SectionQuestions || SectionIssue(body) != "" {
+		t.Fatalf("SectionKind = %q, SectionIssue = %q; want the questions kind and no issue", SectionKind(body), SectionIssue(body))
 	}
 }

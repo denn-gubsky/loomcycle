@@ -18,14 +18,12 @@ package memory
 // Questions are not entries: no status, no @locked, no proposals. A bad line is an
 // issue on its question and is ignored; nothing here takes anything else out of force.
 //
-// NOT IN FORCE YET. SectionQuestions is deliberately absent from SectionKinds(), so a
-// `@section questions` header still reads as an unknown kind and takes its subtree out
-// of force (#2739). The reader arm and the kind land together in P7.2: the reader reads
-// a kind without its own arm as classes, so adding the kind alone would turn every
-// question into a class. TestSectionQuestions_IsNotYetAKnownKind pins this.
+// IN FORCE SINCE P7.2. SectionQuestions is in SectionKinds() and the ontology reader
+// reads the section with its own arm (internal/tools/builtin/document_ontology_questions.go),
+// so a question is never read as a class.
 //
-// This file only parses one chunk. Walking the section and resolving the sources are
-// P7.2 and P7.4. Pure: no I/O.
+// This file parses one chunk; the reader walks the section (P7.2) and the plan resolves
+// the sources (P7.4). Pure: no I/O.
 
 import (
 	"strconv"
@@ -73,7 +71,11 @@ type QuestionSource struct {
 
 // OntologyQuestion is one question of the Questions section.
 type OntologyQuestion struct {
+	// ChunkID is the question's chunk; Groups are the titles of the group headings
+	// above it, outermost first. Both are set by the reader, not by ParseQuestion.
+	ChunkID  string           `json:"chunk_id,omitempty"`
 	Question string           `json:"question"`
+	Groups   []string         `json:"groups,omitempty"`
 	Sources  []QuestionSource `json:"sources,omitempty"`
 	Issues   []string         `json:"issues,omitempty"`
 }
