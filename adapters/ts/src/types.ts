@@ -10431,3 +10431,121 @@ export type DocumentAnnotateInput = {
   model?: string;
   manual?: boolean;
 };
+
+// ---- SQL Memory off a run (RFC HN) ----
+
+/** Which SQL Memory database a call reaches. The tenant is always the token's
+ *  and `user` is the caller's own subject: nothing on the wire names a tenant
+ *  or a scope id. */
+export type SqlScope = "user" | "tenant";
+
+/** One statement and its bind parameters (`$1…` on Postgres, `?` on SQLite).
+ *  Put every value in `args`, never into `statement`. */
+export interface SqlStatement {
+  statement: string;
+  args?: unknown[];
+}
+
+/** Body of {@link LoomcycleSql.query}. `rows` picks the row shape: `"objects"`
+ *  (the default) keys each row by column name, `"arrays"` returns the wire
+ *  shape, one array per row in `columns` order (type the call
+ *  `query<unknown[]>`). Use `"arrays"` when two columns share a name
+ *  (`SELECT a.id, b.id`): as objects the later one wins. */
+export interface SqlQueryInput extends SqlStatement {
+  scope: SqlScope;
+  rows?: "objects" | "arrays";
+}
+
+/** What {@link LoomcycleSql.query} returns. Values are as the server maps them
+ *  (bigint and numeric as strings, timestamps as ISO-8601 strings, jsonb
+ *  parsed, bytea as base64); the client converts none of them. `truncated` is
+ *  true when the server's row cap cut the result. */
+export interface SqlQueryResult<Row = Record<string, unknown>> {
+  columns: string[];
+  rows: Row[];
+  truncated: boolean;
+}
+
+/** Body of {@link LoomcycleSql.exec}. */
+export interface SqlExecInput extends SqlStatement {
+  scope: SqlScope;
+}
+
+/** What {@link LoomcycleSql.exec} returns. */
+export interface SqlExecResult {
+  rowsAffected: number;
+}
+
+/** Body of {@link LoomcycleSql.batch}: the statements run in one transaction,
+ *  in order, rolled back on the first error (whose index the error carries).
+ *  `readOnly` runs them in a read-only transaction, for a consistent read
+ *  across several queries. */
+export interface SqlBatchInput {
+  scope: SqlScope;
+  statements: SqlStatement[];
+  readOnly?: boolean;
+}
+
+/** One statement's result in a batch, in statement order: `{rowsAffected}`
+ *  for a statement that writes, `{columns, rows, truncated}` (rows keyed by
+ *  column name) for one that returns rows. Test `"columns" in r` to tell
+ *  them apart. */
+export type SqlBatchResult = SqlExecResult | SqlQueryResult;
+
+/** What {@link LoomcycleSql.batch} returns. */
+export interface SqlBatchOutput {
+  results: SqlBatchResult[];
+}
+
+/** One column of a table in {@link SqlSchema}. Provisional: the element
+ *  shape follows the RFC HN draft until the server route ships. */
+export interface SqlColumn {
+  name: string;
+  /** The database's own type name (`text`, `bigint`, `timestamptz`, …). */
+  type: string;
+  nullable: boolean;
+}
+
+/** One index of a table in {@link SqlSchema}. Provisional, as {@link SqlColumn}. */
+export interface SqlIndex {
+  name: string;
+  columns: string[];
+  unique: boolean;
+}
+
+/** One table of a scope's database. */
+export interface SqlTable {
+  name: string;
+  columns: SqlColumn[];
+  indexes: SqlIndex[];
+}
+
+/** What {@link LoomcycleSql.schema} returns: the scope's tables, so an
+ *  application can tell at start whether the operator has created them. */
+export interface SqlSchema {
+  tables: SqlTable[];
+}
+
+/** The `code` of a {@link LoomcycleSqlError}. A newer server may send a code
+ *  not listed here, so `e.code` stays typed as a string. */
+export type SqlErrorCode =
+  | "invalid_statement"
+  | "scope_denied"
+  | "define_denied"
+  | "read_only"
+  | "quota_exceeded"
+  | "timeout"
+  | "sql_error"
+  | "sqlmem_disabled";
+
+/** `client.sql`: SQL Memory read and written off a run, as the token's own
+ *  principal (RFC HN). Mirrors `/v1/_memory/sql/{scope}/…`. */
+export interface LoomcycleSql {
+  query<Row = Record<string, unknown>>(
+    input: SqlQueryInput,
+    opts?: { signal?: AbortSignal },
+  ): Promise<SqlQueryResult<Row>>;
+  exec(input: SqlExecInput, opts?: { signal?: AbortSignal }): Promise<SqlExecResult>;
+  batch(input: SqlBatchInput, opts?: { signal?: AbortSignal }): Promise<SqlBatchOutput>;
+  schema(input: { scope: SqlScope }, opts?: { signal?: AbortSignal }): Promise<SqlSchema>;
+}

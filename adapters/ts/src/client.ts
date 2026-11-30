@@ -37,6 +37,7 @@ import {
   putJSON,
   raiseFromCalcResponse,
   raiseFromResponse,
+  raiseFromSqlResponse,
 } from "./fetch-helpers.js";
 import { parseSSE } from "./stream.js";
 import { InteractiveSession } from "./interactive.js";
@@ -345,6 +346,9 @@ import type {
   ExposureList,
   ExposureLease,
   ExposureFrame,
+  LoomcycleSql,
+  SqlBatchResult,
+  SqlQueryResult,
 } from "./types.js";
 
 /** samplingToWire maps the camelCase SamplingOptions to the snake_case wire
@@ -475,12 +479,105 @@ function applyOverridesToWire(body: Record<string, unknown>, opts: RunOverrideOp
   if (opts.routing !== undefined) body.routing = opts.routing;
 }
 
+/** sqlRequest sends one SQL Memory call (RFC HN) and unwraps the JSON answer.
+ *  Its own fetch rather than postJSON/jsonFetch because a refusal goes
+ *  through raiseFromSqlResponse, which reads the route's nested error body. */
+async function sqlRequest<T>(
+  ctx: _FetchContext,
+  scope: string,
+  op: "query" | "exec" | "batch" | "schema",
+  body: unknown,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  const headers = authHeaders(ctx);
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const resp = await ctx.fetchImpl(
+    `${ctx.baseUrl}/v1/_memory/sql/${encodeURIComponent(scope)}/${op}`,
+    {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    },
+  );
+  if (!resp.ok) await raiseFromSqlResponse(resp);
+  return (await resp.json()) as T;
+}
+
+/** sqlStatementBody is one statement on the wire: `args` only when given. */
+function sqlStatementBody(s: { statement: string; args?: unknown[] }): Record<string, unknown> {
+  const body: Record<string, unknown> = { statement: s.statement };
+  if (s.args !== undefined) body.args = s.args;
+  return body;
+}
+
+/** zipSqlRows keys each wire row by column name. defineProperty rather than
+ *  assignment, so a column named `__proto__` is an own field and does not
+ *  set the row's prototype. Two columns with one name: the later wins. */
+function zipSqlRows(columns: string[], rows: unknown[][]): Record<string, unknown>[] {
+  return rows.map((row) => {
+    const obj: Record<string, unknown> = {};
+    columns.forEach((c, i) => {
+      Object.defineProperty(obj, c, { value: row[i], enumerable: true, writable: true, configurable: true });
+    });
+    return obj;
+  });
+}
+
+type SqlWireQueryResult = { columns: string[]; rows: unknown[][]; truncated: boolean };
+
+/** sqlApi builds `client.sql` over one fetch context. */
+function sqlApi(ctx: _FetchContext): LoomcycleSql {
+  return {
+    async query<Row = Record<string, unknown>>(
+      input: Parameters<LoomcycleSql["query"]>[0],
+      opts?: { signal?: AbortSignal },
+    ): Promise<SqlQueryResult<Row>> {
+      const res = await sqlRequest<SqlWireQueryResult>(ctx, input.scope, "query", sqlStatementBody(input), opts?.signal);
+      const rows = input.rows === "arrays" ? res.rows : zipSqlRows(res.columns, res.rows);
+      return { columns: res.columns, rows: rows as Row[], truncated: res.truncated };
+    },
+    async exec(input, opts) {
+      const res = await sqlRequest<{ rows_affected: number }>(
+        ctx,
+        input.scope,
+        "exec",
+        sqlStatementBody(input),
+        opts?.signal,
+      );
+      return { rowsAffected: res.rows_affected };
+    },
+    async batch(input, opts) {
+      const body: Record<string, unknown> = { statements: input.statements.map(sqlStatementBody) };
+      if (input.readOnly !== undefined) body.read_only = input.readOnly;
+      const res = await sqlRequest<{ results: Array<SqlWireQueryResult | { rows_affected: number }> }>(
+        ctx,
+        input.scope,
+        "batch",
+        body,
+        opts?.signal,
+      );
+      return {
+        results: res.results.map(
+          (r): SqlBatchResult =>
+            "columns" in r
+              ? { columns: r.columns, rows: zipSqlRows(r.columns, r.rows), truncated: r.truncated }
+              : { rowsAffected: r.rows_affected },
+        ),
+      };
+    },
+    schema(input, opts) {
+      return sqlRequest(ctx, input.scope, "schema", undefined, opts?.signal);
+    },
+  };
+}
 
 export class LoomcycleClient {
   private ctx: _FetchContext;
 
   private readonly tokenProvider?: TokenProvider;
   private oauthHelper?: LoomcycleOAuth;
+  private sqlHelper?: LoomcycleSql;
   private readonly rawFetch?: typeof fetch;
 
   constructor(opts: ClientOptions = {}) {
@@ -504,6 +601,17 @@ export class LoomcycleClient {
   get oauth(): LoomcycleOAuth {
     this.oauthHelper ??= new LoomcycleOAuth({ baseUrl: this.ctx.baseUrl, fetch: this.rawFetch });
     return this.oauthHelper;
+  }
+
+  /** SQL Memory off a run, as this token's principal (RFC HN): `query`,
+   *  `exec`, a one-transaction `batch`, and `schema`, over the `user` or
+   *  `tenant` scope. Mirrors `/v1/_memory/sql/{scope}/…`. Bind every value
+   *  through `args` (`$1…` on Postgres, `?` on SQLite), never into the
+   *  statement text. A refusal throws {@link LoomcycleSqlError} with `code`,
+   *  `sqlstate` and, for a batch, `statementIndex`. */
+  get sql(): LoomcycleSql {
+    this.sqlHelper ??= sqlApi(this.ctx);
+    return this.sqlHelper;
   }
 
   // ---- Run lifecycle ----

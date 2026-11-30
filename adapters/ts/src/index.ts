@@ -209,7 +209,8 @@
  *     SnapshotVersionError, SubstrateToolRefusedError (v0.8.22),
  *     AclDeniedError (a 403 an access-control rule decided; action,
  *     resource, reasons), CalcError (calc() refused the expression; the
- *     tool's code, hint, pos, category).
+ *     tool's code, hint, pos, category), LoomcycleSqlError (client.sql
+ *     refused the call; code, sqlstate, statementIndex).
  *     Every one carries `retryable` (true only for a refusal that clears
  *     on its own).
  *
@@ -904,6 +905,22 @@ export type {
   DeviceLoginPrompt,
   DeviceLoginOptions,
   DeviceLoginResult,
+  // SQL Memory off a run (RFC HN)
+  LoomcycleSql,
+  SqlScope,
+  SqlStatement,
+  SqlQueryInput,
+  SqlQueryResult,
+  SqlExecInput,
+  SqlExecResult,
+  SqlBatchInput,
+  SqlBatchResult,
+  SqlBatchOutput,
+  SqlColumn,
+  SqlIndex,
+  SqlTable,
+  SqlSchema,
+  SqlErrorCode,
 } from "./types.js";
 
 export {
@@ -920,6 +937,7 @@ export {
   InvalidArgumentError,
   ChannelCursorRegressionError,
   LoomcycleError,
+  LoomcycleSqlError,
   NotPausedError,
   OAuthError,
   PauseNotConfiguredError,

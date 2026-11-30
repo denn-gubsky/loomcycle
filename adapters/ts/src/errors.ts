@@ -537,6 +537,47 @@ export class CalcError extends LoomcycleError {
   }
 }
 
+/** LoomcycleSqlError — raised by `client.sql.*` when the SQL Memory route
+ *  refused the call with its typed body `{error: {code, message, sqlstate?,
+ *  statement_index?}}` (RFC HN), whatever the status. `code` is one of
+ *  {@link SqlErrorCode}; `sqlstate` is the database's SQLSTATE on a
+ *  `sql_error` (`23505` is a unique violation, sent as 409); `statementIndex`
+ *  is the 0-based statement a `batch` failed on (the whole batch was rolled
+ *  back).
+ *
+ *  A refusal made before the SQL handler ran (a token lacking a scope, an
+ *  access-control rule at the route) raises the class its status maps to,
+ *  as on every route. */
+export class LoomcycleSqlError extends LoomcycleError {
+  readonly sqlstate?: string;
+  readonly statementIndex?: number;
+
+  constructor(
+    message: string,
+    opts?: {
+      status?: number;
+      bodyText?: string;
+      code?: string;
+      sqlstate?: string;
+      statementIndex?: number;
+    },
+  ) {
+    super(message, opts);
+    this.name = "LoomcycleSqlError";
+    this.sqlstate = opts?.sqlstate;
+    this.statementIndex = opts?.statementIndex;
+  }
+
+  /** True only for a serialization failure (`40001`) or a deadlock
+   *  (`40P01`): the database aborted the transaction for a conflict that a
+   *  resend can win. A statement `timeout` is not retryable here, unlike a
+   *  decision-model timeout under the same code: a statement too slow for
+   *  the limit is as slow the second time. */
+  override get retryable(): boolean {
+    return this.sqlstate === "40001" || this.sqlstate === "40P01";
+  }
+}
+
 /** SubstrateToolRefusedError — raised by `client.agentDef()` /
  *  `client.skillDef()` when the in-process tool refused the call
  *  (scope deny, empty body, allowed-tools widening, etc.). HTTP
