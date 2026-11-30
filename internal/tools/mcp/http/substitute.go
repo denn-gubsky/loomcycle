@@ -40,14 +40,33 @@ var runCredRe = regexp.MustCompile(`\$\{run\.credentials\.([a-zA-Z0-9_-]{1,64})(
 // "user_bearer" or "credentials.<name>", with the same patterns the request
 // builder substitutes (nil when none). A check of what a header will send
 // reads the names from here, so it cannot drift from what is sent.
+//
+// ${run.credentials.default} is named "user_bearer": runident fills the
+// default credential from the run's bearer, so the two spell one secret.
 func RunRefNames(s string) []string {
 	var out []string
 	if runBearerRe.MatchString(s) {
 		out = append(out, "user_bearer")
 	}
 	for _, m := range runCredRe.FindAllStringSubmatch(s, -1) {
+		if m[1] == "default" {
+			out = append(out, "user_bearer")
+			continue
+		}
 		out = append(out, "credentials."+m[1])
 	}
+	return out
+}
+
+// ExpandRunFallbacks returns s as the request builder writes it for a run that
+// carries no ${run.*} credential: each such reference replaced by its fallback
+// (a bare one by nothing), in the builder's order. The builder resolves
+// stored-credential references ($cred:, $oauth:, $ghapp:) in that result, so a
+// reference whose name only a fallback supplies — "$cred:${run.credentials.n:-x}"
+// — is visible here as $cred:x and nowhere in s.
+func ExpandRunFallbacks(s string) string {
+	out, _ := substituteRunVars(s, "")
+	out, _, _ = substituteCredentialRefs(out, nil)
 	return out
 }
 
