@@ -44,6 +44,9 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"CountDurableByUser":                    testWorkspaceCountDurableByUser,
 		"ParkingKeepsTheGitRecord":              testWorkspaceParkingKeepsTheGitRecord,
 		"ToolchainsKeepUnknownApartFromNone":    testWorkspaceToolchainsKeepUnknownApartFromNone,
+		// RFC HL P2: the drop of a workspace's channels at its release.
+		"ChannelDropPrefixTakesOnlyItsWorkspace": testWorkspaceChannelDropPrefixTakesOnlyItsWorkspace,
+		"ChannelDropPrefixRefusesABadPrefix":     testWorkspaceChannelDropPrefixRefusesABadPrefix,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)

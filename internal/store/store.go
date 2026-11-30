@@ -3839,6 +3839,16 @@ type ChannelStore interface {
 	// non-empty scope narrows the purge to that scope's messages (one
 	// tenant's layer of a global channel, not its same-named channels).
 	ChannelPurge(ctx context.Context, tenantID, name string, scope MemoryScope) (int, error)
+
+	// ChannelDropPrefix deletes, in the tenant, every message and every
+	// subscriber's cursor (and the hook progress of a message awaiting
+	// hooks) of each channel whose name starts with prefix, in every scope:
+	// a workspace's channels at its release (RFC HL P2, B15). It refuses
+	// any prefix but one workspace's own, wsspec.IsWorkspaceChannelPrefix,
+	// and matches it as text, never as a pattern, so neither a shorter
+	// prefix nor a wildcard in the id reaches another workspace's channels.
+	// Idempotent; returns the number of messages deleted.
+	ChannelDropPrefix(ctx context.Context, tenantID, prefix string) (int, error)
 }
 
 // AgentDefStore persists the AgentDef substrate.
