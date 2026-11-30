@@ -99,6 +99,9 @@ type resumeAttempt struct {
 	loopCtx          context.Context
 	liveInterruption *runInterruption
 	releaseEphSet    func()
+	// listener is a resumed top-level run's channel listening (RFC HL §1);
+	// nil for a sub-run.
+	listener *runListener
 	gate             tools.PauseGate
 	deregGate        func()
 
@@ -788,6 +791,13 @@ func (r *resumeAttempt) loopContext() {
 	loopCtx = tools.WithSearchProviders(loopCtx, agentDef.SearchProviders)
 	loopCtx = tools.WithParentRunID(loopCtx, run.ParentRunID) // "" for a top-level run: stays unset
 	loopCtx = tools.WithRunID(loopCtx, run.ID)
+	if run.ParentRunID == "" {
+		// RFC HL §1: a top-level run listens again, from its stored cursors,
+		// to what its transcript says it listened to.
+		r.listener = s.newRunListener(runCtx, run.ID, run.TenantID, run.UserID, r.stateful, emit)
+		loopCtx = tools.WithChannelListener(loopCtx, r.listener)
+		r.listener.resume(runCtx, listenRowsOf(r.runEvents))
+	}
 	if added := runCfg.additions(); !added.Empty() {
 		// What the run added before it paused, restored as it was — a
 		// definition's with its source: already checked at its start, so
@@ -850,6 +860,8 @@ func (r *resumeAttempt) buildRunOptions() {
 		SteerQueue:          steerQ,
 		OnSteer:             onSteer,
 		CloseSteerIfEmpty:   closeSteer,
+		OnChannel:           r.listener.onChannelOrNil(),
+		ChannelBacklog:      r.listener.backlogOrNil(),
 		IdleTimeout:         s.resumedIdleTimeout(run), // a restored chat waits for its operator as a live one does
 		IdleExtend:          s.resumedIdleExtend(run),  // and a leased page keeps it as it keeps a live one
 		Effort:              effort,
@@ -964,6 +976,7 @@ func (r *resumeAttempt) launch() {
 		done: residentDone, runEvents: runEvents, stateful: stateful, slot: slot, hold: hold,
 		route: route,
 		teardown: func() {
+			r.listener.stopIfAny()
 			residentDone("failed", nil) // a no-op once the loop's end has filed it
 			deregSteer()
 			deregGate()

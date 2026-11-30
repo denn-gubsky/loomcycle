@@ -38,6 +38,11 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 	return out
 }
 
+// ChannelTurnContent is the turn a recorded delivery is replayed as, the same
+// the live run appended: a resumed or continued conversation reads it fenced
+// exactly as the run read it (RFC HL §1).
+func ChannelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock { return channelTurnContent(b) }
+
 func publisherOrUnknown(p string) string {
 	if p == "" {
 		return "an unnamed publisher"
