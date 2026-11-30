@@ -54,12 +54,33 @@ P3_COPY = {
 }
 P3_REWRITE_AGENT = "kbhc/rewrite-p3"
 
+# RFC HC P4 (PREREG-HC Amendment 4): the fate of kb/search (D2), on the questions the first call
+# escalated. Two arms, each a tenant-side COPY of kb/ask whose route is fixed: p4-search goes the
+# way an escalated question goes today (kb/search, then kb/walker on partial coverage), p4-walker
+# goes straight to kb/walker. The first call is off in both (run metadata first_call: false), so
+# the copies differ only in the forced route. p4copies.py creates them.
+P4_ARMS = ("p4-search", "p4-walker")
+P4_ROUTE = {"p4-search": "search", "p4-walker": "walker"}
+# The ConditionalQA test questions the production setting escalated: route starting "answer ->"
+# in an ok row of the gate study's kb-first arm (study/cqa/runs/kb-first.jsonl, every rep) or of
+# P3's p3-base arm (p3/cqa/runs/p3-base.jsonl, live rows). 43 questions, frozen here.
+P4_QIDS = tuple(sorted((
+    "train-1", "train-30", "dev-52", "train-80", "dev-131", "dev-138", "train-190", "dev-210", "dev-258",
+    "dev-259", "train-276", "train-280", "train-307", "train-368", "train-373", "train-387", "train-409",
+    "train-413", "train-489", "train-606", "train-790", "train-922", "train-927", "train-1022", "train-1236",
+    "train-1245", "train-1344", "train-1448", "train-1634", "train-1648", "train-1673", "train-1718",
+    "train-1776", "train-1875", "train-1879", "train-1922", "train-1972", "train-1992", "train-2023",
+    "train-2078", "train-2089", "train-2209", "train-2210")))
+# The p7 questions the same arms escalated (kb-first and p3-base), reported apart, never a gate.
+P4_P7_QIDS = ("p7-q01", "p7-q20")
+P4_REPS = 3
+
 # ARMS / ARMS_FOR are the gate study's (hcanalyze reads them); RUNNABLE_FOR is what the runner
 # accepts on a set.
 ARMS = GATE_ARMS
 ARMS_FOR = {"cqa": ARMS, "p7": ("kb-today", "kb-first", "kb-today+answer-first", "rag-lc")}
-RUNNABLE_FOR = {s: ARMS_FOR[s] + P3_ARMS for s in ARMS_FOR}
-KB_ARMS = ("kb-today", "kb-first", "kb-today+answer-first") + P3_ARMS
+RUNNABLE_FOR = {s: ARMS_FOR[s] + P3_ARMS + P4_ARMS for s in ARMS_FOR}
+KB_ARMS = ("kb-today", "kb-first", "kb-today+answer-first") + P3_ARMS + P4_ARMS
 # The agent each arm starts. kb-today+answer-first is kb/ask with an answer-first kb/search;
 # a tenant fork of kb/search would shadow it for kb-today too, so the arm runs a COPY of kb/ask
 # under its own name that spawns the answer-first search under its own name. Both copies are
@@ -72,7 +93,7 @@ AGENTS = {
     "rag-lc": "kb/answer",
     "oracle": "kb/read",
 }
-AGENTS.update({a: "kbhc/ask-" + a for a in P3_ARMS})
+AGENTS.update({a: "kbhc/ask-" + a for a in P3_ARMS + P4_ARMS})
 P3_ANSWER_AGENT = {a: "kbhc/answer-" + a for a in P3_ARMS}
 AF_SEARCH_AGENT = os.environ.get("KBRAG_HC_AF_SEARCH_AGENT", "kbhc/search-af")
 # Run metadata per arm. kb-first turns the first call on (RFC HC §2.3 flag).
@@ -84,6 +105,7 @@ METADATA = {
     "oracle": {},
 }
 METADATA.update({a: {"depth": "standard"} for a in P3_ARMS})
+METADATA.update({a: {"depth": "standard", "first_call": False} for a in P4_ARMS})
 
 # Agents whose active tenant def is recorded (content_sha256) before the study and checked
 # before every invocation and every 20 runs: a def that changes mid-study stops the runner.
@@ -92,15 +114,20 @@ WATCH = ("kb/ask", "kb/classify", "kb/search", "kb/screen", "kb/walker", "kb/sur
 # The P3 study watches its own copies instead of the gate study's (tenant_state --p3).
 P3_WATCH = (("kb/classify", "kb/search", "kb/screen", "kb/walker", "kb/survey", "kb/read", P3_REWRITE_AGENT)
             + tuple(AGENTS[a] for a in P3_ARMS) + tuple(P3_ANSWER_AGENT[a] for a in P3_ARMS))
+P4_WATCH = ("kb/classify", "kb/search", "kb/screen", "kb/walker") + tuple(AGENTS[a] for a in P4_ARMS)
 # Model-backed agents that must resolve to Haiku through a tenant fork (plan §3.2).
 HAIKU = ("anthropic", "claude-haiku-5-5")
 HAIKU_PINNED = ("kb/classify", "kb/search", "kb/screen", "kb/walker", "kb/read", AF_SEARCH_AGENT)
 P3_HAIKU_PINNED = ("kb/classify", "kb/search", "kb/screen", "kb/walker", "kb/read", P3_REWRITE_AGENT)
+P4_HAIKU_PINNED = ("kb/classify", "kb/search", "kb/screen", "kb/walker")
 # Which study's tenant state the runner and tenant_state.py watch: KBRAG_HC_STUDY=p3 for the P3
-# arms (their copies replace the gate study's kb/ask, kb/answer and answer-first copies).
+# arms (their copies replace the gate study's kb/ask, kb/answer and answer-first copies), p4 for
+# the P4 arms.
 STUDY_ENV = "KBRAG_HC_STUDY"
 if os.environ.get(STUDY_ENV, "gate") == "p3":
     WATCH, HAIKU_PINNED = P3_WATCH, P3_HAIKU_PINNED
+elif os.environ.get(STUDY_ENV, "gate") == "p4":
+    WATCH, HAIKU_PINNED = P4_WATCH, P4_HAIKU_PINNED
 # Agent-name prefixes whose model-backed runs must be Haiku in every run tree.
 PINNED_PREFIXES = ("kb/", "kbhc/")
 
@@ -142,7 +169,7 @@ RETRIEVAL_X_CHANCE = 10
 CAP_USD = 20.0
 BUDGET_USD = 19.0
 COST_FLOOR = {"kb-today": 0.05, "kb-first": 0.05, "kb-today+answer-first": 0.05}
-COST_FLOOR.update({a: 0.05 for a in P3_ARMS})
+COST_FLOOR.update({a: 0.05 for a in P3_ARMS + P4_ARMS})
 COST_FLOOR_DEFAULT = 0.01
 KEY_BASE = "kbrag-hc"
 
