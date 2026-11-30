@@ -165,7 +165,7 @@ func sqlStatementFailure(op string) *SQLFailure {
 // names in DefineDeniedScopes (the sqlmem `define` verb, RFC HN §3.3), and
 // records the refusal.
 func (m *Memory) defineDenied(ctx context.Context, op, scope, scopeID, statement string) *SQLFailure {
-	if !sqlmem.IsDefineStatement(statement) || !contains(tools.PolicyOf(ctx).SqlMem.DefineDeniedScopes, scope) {
+	if !m.SqlMem.IsDefineStatement(statement) || !contains(tools.PolicyOf(ctx).SqlMem.DefineDeniedScopes, scope) {
 		return nil
 	}
 	msg := fmt.Sprintf("%s: CREATE, ALTER and DROP in the %s scope need the define permission on sqlmem:%s, which this caller does not hold", op, scope, scope)

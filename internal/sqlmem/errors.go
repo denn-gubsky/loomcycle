@@ -88,6 +88,49 @@ func IsDefineStatement(statement string) bool {
 	return false
 }
 
+// IsDefineStatement is the define classification on this Manager's tier: the
+// leading keyword (the package's IsDefineStatement) and, on postgres, a
+// SELECT … INTO, which creates a table. sql_exec refuses a leading SELECT, but
+// a WITH-led one (`WITH x AS (…) SELECT * INTO t FROM x`) is a write the exec
+// allow-set admits, so a leading-keyword check alone let a caller without
+// define create a table. Any unquoted INTO that does not follow INSERT or
+// MERGE counts, read with the lexer every postgres check shares (pgTokens), in
+// both string readings, so a string, comment or dollar-quoted body cannot hide
+// one or fake one. A statement that lexer cannot read is not classified here:
+// the validator refuses it before it runs.
+//
+// SQLite has no SELECT … INTO, and a WITH there leads only SELECT, INSERT,
+// UPDATE, DELETE or REPLACE, none of which creates an object: the leading
+// keyword is the whole answer on that tier.
+func (m *Manager) IsDefineStatement(statement string) bool {
+	if IsDefineStatement(statement) {
+		return true
+	}
+	return m.dialect == dialectPostgres && pgCreatesByInto(statement)
+}
+
+func pgCreatesByInto(statement string) bool {
+	for _, backslash := range []bool{false, true} {
+		toks, err := pgTokens(statement, backslash)
+		if err != nil {
+			return false
+		}
+		for i, t := range toks {
+			if t.kind != tokIdent || t.quoted || !strings.EqualFold(t.text, "into") {
+				continue
+			}
+			prev := ""
+			if i > 0 && toks[i-1].kind == tokIdent && !toks[i-1].quoted {
+				prev = strings.ToLower(toks[i-1].text)
+			}
+			if prev != "insert" && prev != "merge" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // IsReadStatement reports whether the statement is one sql_query would run (a
 // SELECT, or a WITH whose body only reads) on this Manager's tier. A batch
 // uses it to decide whether a statement returns rows or a count.
