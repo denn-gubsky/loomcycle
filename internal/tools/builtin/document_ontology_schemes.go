@@ -393,16 +393,19 @@ func (d *Document) proposeConcept(ctx context.Context, key sqlmem.ScopeKey, msco
 	// parentName is the resolved parent's name: what a proposal's Parent reads (the
 	// nearest in-force ancestor's name), whether the call named it by name or by tag.
 	var parentChunk, parentTag, parentName string
+	var parentScheme memrank.OntologyScheme // the scheme the parent belongs to
 	var have []string
 	parentRetired := false
 	for _, s := range read.Schemes {
 		have = append(have, s.Name)
 		if parentChunk == "" && (s.Name == want || memrank.MirrorTag(s.Name, nil) == want) {
 			parentChunk, parentTag, parentName, parentRetired = s.ChunkID, memrank.MirrorTag(s.Name, nil), s.Name, s.EntryStatus != ""
+			parentScheme = s
 		}
 		for _, c := range s.Concepts {
 			if parentChunk == "" && (c.Tag == want || strings.EqualFold(c.Name, want)) {
 				parentChunk, parentTag, parentName, parentRetired = c.ChunkID, c.Tag, c.Name, c.EntryStatus != ""
+				parentScheme = s
 			}
 		}
 	}
@@ -430,7 +433,13 @@ func (d *Document) proposeConcept(ctx context.Context, key sqlmem.ScopeKey, msco
 				"Do not propose it again; an operator decides."), nil
 		}
 	}
-	return d.createOntologyProposal(ctx, key, mscope, read.DocumentID, parentChunk, name, neutraliseDirectives(in.Body))
+	// Filed where the concept would live: in the scheme document of a scheme that keeps
+	// its concepts in one (RFC FO 3.4a condition 6), else in the main document.
+	docID, parentChunk, err := d.conceptProposalHome(ctx, key, read, parentScheme, parentChunk)
+	if err != nil {
+		return errFrom("propose_entity: "+err.Error(), err), nil
+	}
+	return d.createOntologyProposal(ctx, key, mscope, docID, parentChunk, name, neutraliseDirectives(in.Body))
 }
 
 // EffectiveSchemesFor is the run's tenant's concept schemes in force: those of a

@@ -254,19 +254,19 @@ func (d *Document) checkChangeAccept(ctx context.Context, key sqlmem.ScopeKey, m
 		}
 		return invalid(why)
 	}
-	if tg.read.DocumentID != self.DocumentID {
+	// Where filing puts it: the target's own document (RFC GM P1.5: the scheme document
+	// of a concept kept in one).
+	home, parent := tg.changeProposalHome(mark)
+	if home == "" || home != self.DocumentID {
 		return invalid("it is not in this tenant's ontology")
 	}
 	if !reflect.DeepEqual(mark, stored) {
 		return invalid("its mark is not the change the ontology now allows (filed against an entry that changed since, " +
 			"or edited after filing); reject it and propose again")
 	}
-	section := tg.read.SectionChunks[mark.Section]
-	if section == "" {
-		section = tg.read.RootChunkID
-	}
-	if self.ParentID != section {
-		return invalid("a change proposal is filed under its target's section header; this one is not")
+	if self.ParentID != parent {
+		return invalid("a change proposal is filed under its target's section header (or the root of the scheme document " +
+			"its target is kept in); this one is not")
 	}
 	if memrank.TrimOntologyName(self.Title) != mark.Op+": "+mark.TargetName {
 		return invalid("its title is not the one filing gives it (" + strconv.Quote(mark.Op+": "+mark.TargetName) + ")")
@@ -500,8 +500,13 @@ func (d *Document) applyChangeAccept(ctx context.Context, a changeAccept, given 
 		upd["body"] = *a.body
 		parts = append(parts, "edit")
 	}
-	docID := a.tg.read.DocumentID
-	var before string
+	// The target's own document (a scheme document, for a concept kept in one), whose
+	// fingerprint shows the update; the whole ontology's must show nothing else.
+	docID := a.tg.rows.doc[a.mark.Target]
+	if docID == "" {
+		docID = a.tg.read.DocumentID
+	}
+	var before, beforeAll string
 	if a.mark.Parent != "" {
 		row, ok, err := d.getChunkRow(ctx, a.key, a.mark.Target)
 		if err != nil {
@@ -521,7 +526,7 @@ func (d *Document) applyChangeAccept(ctx context.Context, a changeAccept, given 
 	}
 	if a.mark.Parent != "" {
 		var err error
-		if before, err = d.ontologyFingerprint(noWrites(ctx), a.key, docID); err != nil {
+		if beforeAll, before, err = d.acceptFingerprints(noWrites(ctx), a.key, a.tg.read.DocumentID, docID); err != nil {
 			return err
 		}
 	}
@@ -549,17 +554,19 @@ func (d *Document) applyChangeAccept(ctx context.Context, a changeAccept, given 
 	if d.betweenAcceptWrites != nil {
 		d.betweenAcceptWrites()
 	}
-	after, err := d.ontologyFingerprint(noWrites(ctx), a.key, docID)
+	afterAll, after, err := d.acceptFingerprints(noWrites(ctx), a.key, a.tg.read.DocumentID, docID)
 	if err != nil {
 		return partial("the ontology could not be read: " + err.Error())
 	}
 	cur, ok, err := d.getChunkRow(ctx, a.key, a.mark.Target)
-	if err != nil || !ok || !onlyOwnWrite(before, after, int64(cur.Revision-a.revision)) {
+	if err != nil || !ok || !onlyOwnWrite(before, after, int64(cur.Revision-a.revision)) ||
+		strings.Replace(beforeAll, before, after, 1) != afterAll {
 		return partial("the ontology changed between the update and the move")
 	}
 	moveFP := ""
 	if given != "" {
-		sum := sha256.Sum256([]byte(after))
+		// What a plan reports now (ontologyPlanFingerprint): the whole ontology's.
+		sum := sha256.Sum256([]byte(afterAll))
 		moveFP = hex.EncodeToString(sum[:])
 	}
 	r, err := d.execOpResult(ctx, map[string]any{"op": "move_chunk", "scope": "tenant", "id": a.mark.Target,
@@ -572,6 +579,22 @@ func (d *Document) applyChangeAccept(ctx context.Context, a changeAccept, given 
 	}
 	rep.Applied = append(rep.Applied, "move")
 	return nil
+}
+
+// acceptFingerprints is the fingerprint of every document of the ontology whose main
+// document is main, as a plan's is taken (ontologyReadFingerprint, raw), and the
+// fingerprint of document own alone (ontologyFingerprint), which the first contains.
+// Fails closed: a scheme document's part that cannot be read is an error.
+func (d *Document) acceptFingerprints(ctx context.Context, key sqlmem.ScopeKey, main, own string) (all, ownFP string, err error) {
+	all, complete, err := d.ontologyReadFingerprint(ctx, key, main)
+	if err != nil {
+		return "", "", err
+	}
+	if !complete {
+		return "", "", errors.New("the fingerprint of a scheme document the ontology references could not be read")
+	}
+	ownFP, err = d.ontologyFingerprint(ctx, key, own)
+	return all, ownFP, err
 }
 
 // onlyOwnWrite reports whether the ontology fingerprint after an update differs from the

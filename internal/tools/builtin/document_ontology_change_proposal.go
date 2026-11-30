@@ -382,7 +382,10 @@ func (tg changeTarget) resolveChangeParent(want string) (id, name string, refusa
 		return "", "", &r
 	}
 	id = want
-	if _, ok := tg.entries[want]; !ok && want != section {
+	// A scheme document's root stands for its scheme (RFC GM P1.5).
+	if entry, ok := tg.rows.roots[want]; ok {
+		id = entry
+	} else if _, ok := tg.entries[want]; !ok && want != section {
 		var hits []string
 		for _, p := range tg.entries {
 			if p.Section == e.Section && (strings.EqualFold(p.Name, want) || (p.tag != "" && p.tag == want)) {
@@ -405,7 +408,14 @@ func (tg changeTarget) resolveChangeParent(want string) (id, name string, refusa
 	if why := tg.retired[id]; why != "" {
 		return "", "", retiredParentRefusal(why)
 	}
-	return id, tg.entries[id].Name, nil
+	// The chunk the entry is moved under: a scheme whose concepts are in a scheme
+	// document takes them under that document's root. A chunk is moved only within its
+	// own document, so a parent in another one is refused here, at filing.
+	place := tg.rows.placeUnder(id)
+	if tg.rows.doc[place] != tg.rows.doc[e.ChunkID] {
+		return refuse("is in another document than the entry; an entry moves only within its own document")
+	}
+	return place, tg.entries[id].Name, nil
 }
 
 // nameRefusal refuses a rename to a name an entry of the same kind already has (beside
@@ -601,16 +611,18 @@ func lockedAmong(ids []string, entries map[string]planEntry) string {
 	return ""
 }
 
-// fileChangeProposal writes the proposal chunk under the target's section.
+// fileChangeProposal writes the proposal chunk under the target's section header, or
+// under the root of the scheme document the target is kept in (changeProposalHome).
 func (d *Document) fileChangeProposal(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope,
 	tg changeTarget, mark memrank.ProposedChange, reason string) (tools.Result, error) {
-	parent := tg.read.SectionChunks[mark.Section]
-	if parent == "" {
-		parent = tg.read.RootChunkID // a class of a document without sections
+	docID, parent := tg.changeProposalHome(mark)
+	if docID == "" {
+		return errBusiness("propose_entity: the scheme document holding "+strconv.Quote(mark.TargetName)+
+			" could not be found; read the ontology again", ""), nil
 	}
 	fields, _ := json.Marshal(map[string]any{changeProposalField: mark})
 	title := mark.Op + ": " + mark.TargetName
-	id, err := d.createProposalChunk(ctx, key, mscope, tg.read.DocumentID, parent, title, reason, fields)
+	id, err := d.createProposalChunk(ctx, key, mscope, docID, parent, title, reason, fields)
 	if err != nil {
 		return errFrom("propose_entity: "+err.Error(), err), nil
 	}

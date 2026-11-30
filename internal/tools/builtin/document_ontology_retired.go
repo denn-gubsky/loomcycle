@@ -538,6 +538,17 @@ func (d *Document) retireChunks(ctx context.Context, key sqlmem.ScopeKey, entryI
 // rules propose_entity applies, for a proposal that did not come through it: an
 // agent's raw create_chunk/upsert_chunk, or one accepted after its parent was retired.
 func (d *Document) retiredProposalRefusal(ctx context.Context, key sqlmem.ScopeKey, docID, selfID, parentID, title string) (*tools.Result, error) {
+	if main, err := d.resolveOntologyID(ctx, key); err != nil {
+		return nil, err
+	} else if main != "" && docID != main {
+		docs, err := d.ontologyDocSet(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		if docs.isScheme(docID) {
+			return d.schemeDocRetiredProposalRefusal(ctx, key, docID, docs.schemes[docID], selfID, parentID, title)
+		}
+	}
 	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(status, ''), coalesce(title, '') FROM chunks WHERE document_id = ?`, docID)
 	if err != nil {
 		return nil, err
