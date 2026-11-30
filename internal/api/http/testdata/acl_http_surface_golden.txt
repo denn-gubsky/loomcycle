@@ -538,6 +538,11 @@ POST /v1/_memory/purge_stale_embeddings	substrate:tenant	false	write memory:*
 POST /v1/_memory/reembed	substrate:tenant	false	write memory:*
 POST /v1/_memory/repair-tenant	substrate:admin	false	manage runtime:tenants
 POST /v1/_memory/search	substrate:tenant	false	read memory:*
+POST /v1/_memory/sql/x/batch	any	false	read sqlmem:x
+POST /v1/_memory/sql/x/exec	any	false	write sqlmem:x
+POST /v1/_memory/sql/x/query	any	false	read sqlmem:x
+GET /v1/_memory/sql/x/schema	any	false	read sqlmem:x
+HEAD /v1/_memory/sql/x/schema	any	false	read sqlmem:x
 POST /v1/_memorybackenddef	substrate:tenant	false	read def:memorybackend/*
 POST /v1/_oauth/revoke	substrate:admin	false	-
 POST /v1/_oauth/token	substrate:admin	false	-

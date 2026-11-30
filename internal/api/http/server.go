@@ -4179,6 +4179,12 @@ func (s *Server) routes() *http.ServeMux {
 	// AND document-chunk bodies. Admin-only via the /v1/_* catch-all (a later
 	// phase re-gates the /v1/_memory/* family to the tenant axis).
 	mux.Handle("POST /v1/_memory/search", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleMemorySearch))))
+	// RFC HN — SQL Memory off any run, as the signed-in person: one read, one
+	// write, a one-call transaction (sqlmem_routes.go).
+	mux.Handle("POST /v1/_memory/sql/{scope}/query", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLQuery))))
+	mux.Handle("POST /v1/_memory/sql/{scope}/exec", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLExec))))
+	mux.Handle("POST /v1/_memory/sql/{scope}/batch", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLBatch))))
+	mux.Handle("GET /v1/_memory/sql/{scope}/schema", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLSchema))))
 	// RFC CD Part C — the memory/document change-data-capture SSE feed
 	// (substrate:tenant, member-carved-out; only populated when
 	// LOOMCYCLE_MEMORY_CHANGES_ENABLED).

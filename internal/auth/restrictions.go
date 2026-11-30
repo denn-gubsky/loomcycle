@@ -73,6 +73,31 @@ type Restrictions struct {
 	// it, and never with WorkerShared (CheckScopes); never taken from a
 	// minter (Within).
 	WorkerPersonal bool `json:"worker_personal,omitempty"`
+	// SqlScopes lists the SQL Memory scopes (user, tenant) the credential may
+	// reach over the SQL Memory routes, POST /v1/_memory/sql/{scope}/... (RFC
+	// HN §3.4). On an app's token (an OAuth client's, RFC FL) the default is
+	// none: an app gets no SQL until its client lists the scopes. On any other
+	// token it is unrestricted when absent and capped when set.
+	SqlScopes []string `json:"sql_scopes,omitempty"`
+}
+
+// KnownSqlScopes are the scopes SqlScopes may name: the ones the SQL Memory
+// routes serve.
+var KnownSqlScopes = []string{"user", "tenant"}
+
+// SqlScopeAllowed reports whether a credential may reach SQL Memory scope over
+// the SQL Memory routes. oauthClient is the principal's app, "" when its token
+// did not come from one.
+func (r Restrictions) SqlScopeAllowed(oauthClient, scope string) bool {
+	if len(r.SqlScopes) == 0 {
+		return oauthClient == ""
+	}
+	for _, s := range r.SqlScopes {
+		if s == scope {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseRetention reads a retention setting as written on a mint surface:
@@ -244,7 +269,7 @@ var restrictedAgentNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,1
 
 // IsZero reports whether nothing is restricted.
 func (r Restrictions) IsZero() bool {
-	return len(r.Agents) == 0 && len(r.Surfaces) == 0 && r.Overrides == nil && r.Rate == nil && r.Retention == "" && !r.TenantMetrics && !r.WorkerShared && !r.WorkerPersonal
+	return len(r.Agents) == 0 && len(r.Surfaces) == 0 && r.Overrides == nil && r.Rate == nil && r.Retention == "" && !r.TenantMetrics && !r.WorkerShared && !r.WorkerPersonal && len(r.SqlScopes) == 0
 }
 
 // CheckScopes refuses a record that does not fit the scopes of the token it
@@ -331,6 +356,9 @@ func (r Restrictions) Validate(agentsWasSet bool) error {
 	if err := validateSurfaces(r.Surfaces); err != nil {
 		return err
 	}
+	if err := validateSqlScopes(r.SqlScopes); err != nil {
+		return err
+	}
 	if len(r.Surfaces) > 0 && len(r.Agents) == 0 {
 		return fmt.Errorf("surfaces applies only with agents: a token not limited to agents already reaches every surface its scopes allow")
 	}
@@ -373,6 +401,22 @@ func validateSurfaces(surfaces []string) error {
 		}
 		if seen[s] {
 			return fmt.Errorf("surfaces: %q is listed twice", s)
+		}
+		seen[s] = true
+	}
+	return nil
+}
+
+// validateSqlScopes refuses a scope the SQL Memory routes do not serve, and a
+// repeat.
+func validateSqlScopes(scopes []string) error {
+	seen := make(map[string]bool, len(scopes))
+	for _, s := range scopes {
+		if s != "user" && s != "tenant" {
+			return fmt.Errorf("sql_scopes: %q is not a scope (one of: %s)", s, strings.Join(KnownSqlScopes, ", "))
+		}
+		if seen[s] {
+			return fmt.Errorf("sql_scopes: %q is listed twice", s)
 		}
 		seen[s] = true
 	}
@@ -423,6 +467,15 @@ func (r Restrictions) Within(minter Restrictions) (Restrictions, error) {
 			out.Overrides = &OverridePolicy{Allow: append([]string(nil), m.Allow...)}
 		} else {
 			out.Overrides = &OverridePolicy{Allow: intersect(out.Overrides.Allow, m.Allow)}
+		}
+	}
+	// SqlScopes, like Agents: the intersection, and an empty one is an error
+	// because an empty list here means "unrestricted" on a token not an app's.
+	if len(minter.SqlScopes) > 0 {
+		if len(out.SqlScopes) == 0 {
+			out.SqlScopes = append([]string(nil), minter.SqlScopes...)
+		} else if out.SqlScopes = intersect(out.SqlScopes, minter.SqlScopes); len(out.SqlScopes) == 0 {
+			return Restrictions{}, fmt.Errorf("sql_scopes: none of the listed scopes is one the minting token may reach")
 		}
 	}
 	if len(minter.Agents) > 0 {
@@ -491,6 +544,9 @@ func (r Restrictions) Describe() string {
 	if r.WorkerPersonal {
 		parts = append(parts, "worker_personal")
 	}
+	if len(r.SqlScopes) > 0 {
+		parts = append(parts, "sql_scopes=["+strings.Join(r.SqlScopes, ",")+"]")
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -541,6 +597,9 @@ func ParseRestrictions(s string) (Restrictions, error) {
 	// A surface this build does not know opens a route it cannot name, so the
 	// record is refused rather than read without it.
 	if err := validateSurfaces(r.Surfaces); err != nil {
+		return Restrictions{}, fmt.Errorf("restrictions: %w", err)
+	}
+	if err := validateSqlScopes(r.SqlScopes); err != nil {
 		return Restrictions{}, fmt.Errorf("restrictions: %w", err)
 	}
 	return r, nil
