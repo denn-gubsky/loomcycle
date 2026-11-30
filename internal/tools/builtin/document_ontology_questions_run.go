@@ -112,6 +112,98 @@ func (d *Document) planOntologyWith(ctx context.Context, changes []connector.Ont
 	return out, nil
 }
 
+// questionsAfterJobNote is the note of a before-and-after comparison when a job is
+// unfinished once the write returned (OntologyQuestionsCompare.Note).
+const questionsAfterJobNote = "after is the ontology right after the call returned: a job the write started (a class rename, a concept re-tag " +
+	"or a class merge) is still carrying the change through stored rows, so after does not show what the job has yet to do"
+
+// RunOntologyQuestions runs the competency questions against the tenant ontology as it
+// stands, counting no change (RFC GQ P7.4b): the run an accept or a rollback asked with
+// run_questions takes immediately before its write and again after it. It is the plan's
+// run (runQuestions) with its own budget, so its search time never counts against the
+// write's. Nothing is stored.
+func (d *Document) RunOntologyQuestions(ctx context.Context) (connector.OntologyQuestionsRun, error) {
+	return d.runOntologyQuestions(ctx, questionsRunClock{})
+}
+
+func (d *Document) runOntologyQuestions(ctx context.Context, clock questionsRunClock) (connector.OntologyQuestionsRun, error) {
+	if d.Store == nil || d.SqlMem == nil {
+		return connector.OntologyQuestionsRun{}, connector.WithMessage(connector.ErrOntologyPlanUnavailable,
+			"running the competency questions needs SQL Memory; none is configured")
+	}
+	// As the plan's run: the Questions section is read whole.
+	ctx = context.WithValue(ctx, questionWithholdingKey{}, (*questionWithholding)(nil))
+	key, mscope, err := d.ontologyTenantKey(ctx)
+	if err != nil {
+		return connector.OntologyQuestionsRun{}, connector.WithMessage(connector.ErrOntologyPlanUnavailable, err.Error())
+	}
+	run, err := d.runQuestions(noWrites(ctx), key, mscope, nil, clock)
+	if err != nil {
+		return run, planReadErr(err)
+	}
+	return run, nil
+}
+
+// OntologyQuestionsAfter runs the questions once a write returned and compares the run
+// with before, the run taken immediately before the write. A failed run leaves the
+// comparison without an after (CompareOntologyQuestions); the write stands either way.
+// The note says when a job is unfinished then: the write started one (a class rename
+// whose job did not finish inside it, a concept re-tag, a class merge), so after shows
+// the state before the job's remaining slices.
+func (d *Document) OntologyQuestionsAfter(ctx context.Context, before connector.OntologyQuestionsRun) connector.OntologyQuestionsCompare {
+	after, err := d.RunOntologyQuestions(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "ontology questions: the run after the write failed", "err", err)
+	}
+	return CompareOntologyQuestions(before, after, err, d.ontologyJobUnfinished(ctx))
+}
+
+// ontologyJobUnfinished says whether the tenant has an unfinished ontology job. A read
+// that fails answers false: the note is advice, and the run's verdicts stand without it.
+func (d *Document) ontologyJobUnfinished(ctx context.Context) bool {
+	key, _, err := d.ontologyJobKey(ctx)
+	if err != nil {
+		return false
+	}
+	j, err := d.unfinishedOntologyJob(noWrites(ctx), key)
+	return err == nil && j != nil
+}
+
+// CompareOntologyQuestions answers a write's run_questions: before and after, and the
+// questions that passed before and do not pass after. afterErr is the run after the
+// write's failure: the comparison then has no after and lists nothing, since the write
+// stands either way and a run that did not happen must not read as one that found no
+// change. jobStarted says the write started a job, which the note names.
+func CompareOntologyQuestions(before connector.OntologyQuestionsRun, after connector.OntologyQuestionsRun, afterErr error,
+	jobStarted bool) connector.OntologyQuestionsCompare {
+	out := connector.OntologyQuestionsCompare{Before: before, StoppedPassing: []connector.OntologyQuestionChange{}}
+	if jobStarted {
+		out.Note = questionsAfterJobNote
+	}
+	if afterErr != nil {
+		out.Unavailable = "the questions could not be run after the write, which was made; see the server log"
+		return out
+	}
+	out.After = &after
+	now := make(map[string]string, len(after.Questions))
+	for _, q := range after.Questions {
+		now[q.ChunkID] = q.Result
+	}
+	for _, q := range before.Questions {
+		if q.Result != connector.OntologyQuestionPass {
+			continue
+		}
+		res, ok := now[q.ChunkID]
+		if !ok {
+			res = connector.OntologyQuestionAbsent
+		}
+		if res != connector.OntologyQuestionPass {
+			out.StoppedPassing = append(out.StoppedPassing, connector.OntologyQuestionChange{ChunkID: q.ChunkID, Question: q.Question, Result: res})
+		}
+	}
+	return out
+}
+
 // planCurrentState is a plan of no change: the ontology's fingerprint, content version
 // and issues as it stands. Only run_questions asks for one; a plan of changes still
 // needs at least one (validatePlanChanges).

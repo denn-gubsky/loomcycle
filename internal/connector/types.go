@@ -1711,6 +1711,11 @@ type ApplyOntologyRollbackRequest struct {
 	Tenant          string `json:"tenant,omitempty"`
 	Seq             int64  `json:"seq"`
 	PlanFingerprint string `json:"plan_fingerprint"`
+	// RunQuestions runs the competency questions immediately before the
+	// rollback writes and again once it applied, and answers both
+	// (ApplyOntologyRollbackResult.QuestionsRun, RFC GQ P7.4b). A refused
+	// rollback answers no run.
+	RunQuestions bool `json:"run_questions,omitempty"`
 }
 
 // OntologyRollbackStep is one write a rollback made: the op, the entry's chunk id
@@ -1745,6 +1750,8 @@ type OntologyRollbackReport struct {
 type ApplyOntologyRollbackResult struct {
 	Tenant   string                 `json:"tenant"`
 	Rollback OntologyRollbackReport `json:"rollback"`
+	// QuestionsRun is present only when the request asked for it.
+	QuestionsRun *OntologyQuestionsCompare `json:"questions_run,omitempty"`
 }
 
 // PlanOntologyResult is a plan. It wrote nothing. Fingerprint identifies the
@@ -1843,6 +1850,39 @@ type OntologyQuestionSource struct {
 	Rank       int    `json:"rank,omitempty"`
 	Issue      string `json:"issue,omitempty"`
 	OutOfForce bool   `json:"out_of_force,omitempty"`
+}
+
+// OntologyQuestionAbsent is OntologyQuestionChange.Result for a question that
+// passed before a write and is not in the run after it.
+const OntologyQuestionAbsent = "absent"
+
+// OntologyQuestionsCompare is the competency questions run before and after an
+// ontology write: accepting a proposal, or rolling back to a release, asked with
+// run_questions (RFC GQ P7.4b). Before is the run against the ontology as it
+// stood immediately before the write; After the run once the write returned.
+// Neither counts a change as out of force: each is a run of the ontology as it
+// stands. StoppedPassing lists the questions that passed before and do not
+// pass after, each with its result after. Nothing is stored.
+//
+// After is nil, with Unavailable saying why, when the run after the write
+// failed; the write stands either way. Note is set when the write started a
+// job (a class rename or a class merge): After is the state right after the
+// call returned, before the job carried the change through stored rows.
+type OntologyQuestionsCompare struct {
+	Before         OntologyQuestionsRun     `json:"before"`
+	After          *OntologyQuestionsRun    `json:"after,omitempty"`
+	StoppedPassing []OntologyQuestionChange `json:"stopped_passing"`
+	Unavailable    string                   `json:"unavailable,omitempty"`
+	Note           string                   `json:"note,omitempty"`
+}
+
+// OntologyQuestionChange is a question that stopped passing: its chunk, its
+// text, and its result after the write (fail, unresolved, not_run, or absent
+// when it is no longer in the run).
+type OntologyQuestionChange struct {
+	ChunkID  string `json:"chunk_id"`
+	Question string `json:"question"`
+	Result   string `json:"result"`
 }
 
 // OntologyRelease is the header of one complete release of the tenant
