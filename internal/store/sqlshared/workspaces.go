@@ -15,7 +15,7 @@ import (
 
 // workspaceColNames is the column order scanWorkspace reads.
 var workspaceColNames = []string{"id", "tenant_id", "user_id", "name", "worker_id", "kind", "lifetime", "engine",
-	"owner_run_id", "owner_agent_id", "root_run_id", "state", "shares", "owner_kind", "opened_token", "last_used_at", "egress", "root", "git", "toolchains", "created_at", "updated_at"}
+	"owner_run_id", "owner_agent_id", "root_run_id", "state", "shares", "owner_kind", "opened_token", "last_used_at", "egress", "root", "git", "toolchains", "channels", "created_at", "updated_at"}
 
 var workspaceCols = workspaceColList("")
 
@@ -37,10 +37,11 @@ func scanWorkspace(d Dialect, sc Row) (store.WorkspaceRow, error) {
 		egress string
 		git    string
 		tools  *string
+		chans  *string
 	)
 	if err := sc.Scan(&r.ID, &r.TenantID, &r.UserID, &r.Name, &r.WorkerID, &r.Kind, &r.Lifetime, &r.Engine,
 		&r.OwnerRunID, &r.OwnerAgentID, &r.RootRunID, &state, &shares, &r.OwnerKind, &r.OpenedToken,
-		d.TimeDest(&r.LastUsedAt), &egress, &r.Root, &git, &tools, d.TimeDest(&r.CreatedAt), d.TimeDest(&r.UpdatedAt)); err != nil {
+		d.TimeDest(&r.LastUsedAt), &egress, &r.Root, &git, &tools, &chans, d.TimeDest(&r.CreatedAt), d.TimeDest(&r.UpdatedAt)); err != nil {
 		return store.WorkspaceRow{}, err
 	}
 	r.State = store.WorkspaceState(state)
@@ -56,6 +57,7 @@ func scanWorkspace(d Dialect, sc Row) (store.WorkspaceRow, error) {
 	}
 	r.Git = decodeWorkspaceGit(git)
 	r.Toolchains = decodeWorkspaceToolchains(tools)
+	r.Channels = decodeWorkspaceChannels(chans)
 	r.CreatedAt, r.UpdatedAt, r.LastUsedAt = r.CreatedAt.UTC(), r.UpdatedAt.UTC(), r.LastUsedAt.UTC()
 	return r, nil
 }
@@ -119,13 +121,17 @@ func WorkspaceCreate(ctx context.Context, q Querier, row store.WorkspaceRow) (st
 	if row.Root != "" && row.Lifetime == store.WorkspaceLifetimeDurable {
 		return store.WorkspaceRow{}, fmt.Errorf("workspace create: a root workspace is not durable")
 	}
+	chans, err := encodeWorkspaceChannels(row.Channels)
+	if err != nil {
+		return store.WorkspaceRow{}, fmt.Errorf("workspace create: %w", err)
+	}
 	d := q.Dialect()
 	now := time.Now().UTC()
-	_, err := q.Exec(ctx, `INSERT INTO workspaces (`+workspaceCols+`)
+	_, err = q.Exec(ctx, `INSERT INTO workspaces (`+workspaceCols+`)
 		VALUES (`+Placeholders(len(workspaceColNames))+`)`,
 		row.ID, row.TenantID, row.UserID, row.Name, row.WorkerID, row.Kind, row.Lifetime, row.Engine,
 		row.OwnerRunID, row.OwnerAgentID, row.RootRunID, string(row.State), encodeShares(row.Shares),
-		row.OwnerKind, row.OpenedToken, d.TimeArg(now), encodeEgress(row.Egress), row.Root, encodeWorkspaceGit(row.Git), encodeWorkspaceToolchains(row.Toolchains), d.TimeArg(now), d.TimeArg(now))
+		row.OwnerKind, row.OpenedToken, d.TimeArg(now), encodeEgress(row.Egress), row.Root, encodeWorkspaceGit(row.Git), encodeWorkspaceToolchains(row.Toolchains), chans, d.TimeArg(now), d.TimeArg(now))
 	if IsUniqueViolation(err) {
 		return store.WorkspaceRow{}, &store.ErrConflict{Kind: "workspace", ID: row.Name}
 	}
@@ -576,4 +582,64 @@ func decodeWorkspaceToolchains(s *string) []string {
 		return nil
 	}
 	return tc
+}
+
+// encodeWorkspaceChannels is the channels column's value: NULL for none
+// declared, nil or empty, else the JSON object. An untyped nil, so both
+// drivers bind it as NULL. encoding/json writes a map's keys sorted and a
+// RawMessage compacted, so one declaration always encodes to one text: the
+// compare-and-set compares that text. A declaration that does not encode (a
+// schema that is not JSON) is an error, never stored as none.
+func encodeWorkspaceChannels(c *store.WorkspaceChannels) (any, error) {
+	if c == nil || len(*c) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(*c)
+	if err != nil {
+		return nil, fmt.Errorf("channels: %w", err)
+	}
+	return string(b), nil
+}
+
+// decodeWorkspaceChannels reads the channels column. NULL, or a value that
+// does not decode, is none declared: closed, never a channel read wider than
+// it was written.
+func decodeWorkspaceChannels(s *string) *store.WorkspaceChannels {
+	if s == nil {
+		return nil
+	}
+	var c store.WorkspaceChannels
+	if err := json.Unmarshal([]byte(*s), &c); err != nil || len(c) == 0 {
+		return nil
+	}
+	return &c
+}
+
+// WorkspaceSetChannels is a compare-and-set on the channels column, as
+// WorkspaceSetShares is on shares: the WHERE names the declaration the
+// caller read (IS NULL for none, since NULL equals nothing), so a
+// declaration written meanwhile by another call is not overwritten.
+func WorkspaceSetChannels(ctx context.Context, q Querier, tenantID, id string, from, to *store.WorkspaceChannels) (bool, error) {
+	next, err := encodeWorkspaceChannels(to)
+	if err != nil {
+		return false, fmt.Errorf("workspace set channels: %w", err)
+	}
+	was, err := encodeWorkspaceChannels(from)
+	if err != nil {
+		return false, fmt.Errorf("workspace set channels: from: %w", err)
+	}
+	d := q.Dialect()
+	query := `UPDATE workspaces SET channels = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND `
+	args := []any{next, d.TimeArg(time.Now().UTC()), tenantID, id}
+	if was == nil {
+		query += `channels IS NULL`
+	} else {
+		query += `channels = ?`
+		args = append(args, was)
+	}
+	n, err := q.Exec(ctx, query, args...)
+	if err != nil {
+		return false, fmt.Errorf("workspace set channels: %w", err)
+	}
+	return n > 0, nil
 }
