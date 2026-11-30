@@ -122,6 +122,48 @@ func (s *Store) OperatorTokenDefGet(ctx context.Context, defID string) (store.Op
 	return row, err
 }
 
+// OperatorTokenDefGetMany reads the rows of defIDs in batches of
+// inListBatch, so a listing that needs many tokens costs a few queries,
+// not one per row. An id with no row is absent from the map.
+func (s *Store) OperatorTokenDefGetMany(ctx context.Context, defIDs []string) (map[string]store.OperatorTokenDefRow, error) {
+	out := make(map[string]store.OperatorTokenDefRow, len(defIDs))
+	if len(defIDs) == 0 {
+		return out, nil
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	for start := 0; start < len(defIDs); start += inListBatch {
+		batch := defIDs[start:min(start+inListBatch, len(defIDs))]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		// #nosec G202 -- the IN list is "?" placeholders; the ids are bound
+		rows, err := conn.QueryContext(ctx, operatorTokenDefSelect+` WHERE def_id IN (`+placeholders(len(batch))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			r, err := scanOperatorTokenDef(rows)
+			if err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out[r.DefID] = r
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) OperatorTokenDefGetByTokenHash(ctx context.Context, tokenHash string) (store.OperatorTokenDefRow, error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {

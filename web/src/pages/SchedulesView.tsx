@@ -252,6 +252,14 @@ function ScheduleListRow({ entry, selected, onClick }: ScheduleListRowProps) {
         {entry.in_substrate && entry.latest_version && (
           <span className="schedules-version-chip">v{entry.latest_version}</span>
         )}
+        {entry.acl_owner?.token_retired && (
+          <span
+            className="schedules-version-chip"
+            title={`Fires as ${entry.acl_owner.subject}; the token that wrote it is retired. Retire the schedule to stop it, or re-create it under another principal.`}
+          >
+            owner token retired
+          </span>
+        )}
       </div>
     </li>
   );

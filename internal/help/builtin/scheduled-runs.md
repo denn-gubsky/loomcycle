@@ -282,6 +282,46 @@ written before definitions recorded the tenant — runs, publishes and fires its
 hooks in the tenant that owns it. Re-save it to record the tenant. Webhooks
 follow the same rule.
 
+## Whose rules a fire runs under — the owner
+
+A schedule written through the ScheduleDef tool records its **owner**:
+the `(tenant, subject)` of whoever wrote it, as `acl_owner` in the
+definition. Each fire compiles that subject's **current** access-control
+rules and narrows the run by them; a run the rules do not allow is
+refused, and one whose rules cannot be read is refused rather than run
+without them. A schedule from the operator's yaml, or one written with no
+rules in force, has no owner.
+
+The owner also records the token that wrote the schedule
+(`token_def_id`), but only as provenance: nothing checks whether that
+token is still live. **A schedule outlives the token that authored it**,
+by design — schedules are meant to fire when no one is signed in, and a
+rotated or retired token does not stop them. So:
+
+- **To stop a schedule**, retire it (`ScheduleDef op=retire`) or pause it
+  (`POST /v1/_schedules/{def_id}/pause`). Retiring its author's token does
+  not.
+- **To rebind it to someone else**, re-create it (or fork it) as the new
+  principal: the owner is always whoever wrote the version, never a field
+  an overlay can set.
+- **To find schedules whose author's token is gone**, read the owner the
+  listings report. `GET /v1/_schedules/list-all` gives each entry the
+  active version's `acl_owner {tenant_id, subject, token_def_id,
+  token_retired}`, and `ScheduleDef op=get` / `op=list` give each version
+  the same block beside its definition. `token_retired: true` means that
+  token no longer authenticates (retired, expired or removed); `false`
+  means it does. It is absent when no token was recorded, and for an
+  owner of another tenant (an admin of one tenant writing a schedule into
+  another): that token's status is shown only to an admin. The Web UI
+  schedules list marks such an entry "owner token retired".
+
+`POST /v1/_schedules/{def_id}/run-now` does not run anything as its
+caller: it moves the schedule's next slot to now, and the scheduler fires
+that slot like any other, as the owner. A run you start yourself with
+`POST /v1/runs` (or `spawn_run`) for the same agent runs under your own
+token instead, so it may be allowed or refused differently from the
+schedule's fires.
+
 ## Schedules restored from a snapshot
 
 A snapshot carries every schedule with its run state, so a restored

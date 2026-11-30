@@ -9329,6 +9329,21 @@ export interface ScheduleListEntry {
   last_updated?: string;
   /** The yaml definition, for a static entry. */
   static_definition?: unknown;
+  /** The active version's recorded owner: whose (tenant, subject) rules
+   *  narrow each fire. `token_retired` is true when the token that wrote the
+   *  schedule no longer authenticates (retired, expired or removed); the
+   *  schedule still fires. Absent when no token was recorded, or for another
+   *  tenant's token unless you are an admin. Absent on the whole entry when
+   *  the active version records no owner. */
+  acl_owner?: ScheduleOwner;
+}
+
+/** A schedule's recorded owner, as the schedule listings report it. */
+export interface ScheduleOwner {
+  tenant_id: string;
+  subject: string;
+  token_def_id?: string;
+  token_retired?: boolean;
 }
 
 /** Response of {@link LoomcycleClient.listAllSchedules}. */

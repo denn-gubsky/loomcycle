@@ -476,6 +476,7 @@ export type {
   OperatorTokenDefNamesResponse,
   // Schedules admin (/v1/_schedules/...)
   ScheduleListEntry,
+  ScheduleOwner,
   ScheduleListResponse,
   ScheduleActiveRun,
   ScheduleStateView,

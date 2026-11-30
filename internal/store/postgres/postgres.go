@@ -8605,6 +8605,20 @@ func (s *Store) ScheduleDefGet(ctx context.Context, defID string) (store.Schedul
 	return row, err
 }
 
+// ScheduleDefGetMany reads the rows of defIDs in one query. An id with no
+// row is left out.
+func (s *Store) ScheduleDefGetMany(ctx context.Context, defIDs []string) ([]store.ScheduleDefRow, error) {
+	if len(defIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, scheduleDefSelect+` WHERE def_id = ANY($1)`, defIDs)
+	if err != nil {
+		return nil, fmt.Errorf("schedule_def get many: %w", err)
+	}
+	defer rows.Close()
+	return s.scanScheduleDefRows(rows)
+}
+
 func (s *Store) ScheduleDefGetByNameVersion(ctx context.Context, name string, version int) (store.ScheduleDefRow, error) {
 	row, err := s.scanScheduleDef(s.pool.QueryRow(ctx, scheduleDefSelect+` WHERE name = $1 AND version = $2`, name, version))
 	if errors.Is(err, pgx.ErrNoRows) {
