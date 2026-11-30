@@ -109,11 +109,12 @@ runtime does not know). Read evidence from here; do not cut it back out of
 The kinds a caller may write on an untrusted block (on a run's segments, or
 in a spawn's `untrusted` list) are `untrusted` (the default), `user_input`,
 `web_content`, `tool_output`, `search_result`, `uploaded_cv`, `qa_question`
-and `code`. The runtime labels text it adds itself with a few more
-(`run_metadata`, `recent_history`, `channel_message`, `file_content`,
-`attached_file`); the first three are the runtime's alone, and a caller that
-writes one gets `untrusted`. A spawn's `untrusted` list takes only the eight
-above and `x-` kinds.
+and `code`. Three more are the runtime's alone: `run_metadata`,
+`recent_history` and `channel_message`; a caller that writes one gets
+`untrusted`. Two more are kept as written on a run's segments: `file_content`
+(text extracted from a file) and `attached_file` (a file a person attached in
+a chat, which the chat bridges send). A spawn's `untrusted` list takes only
+the eight above and `x-` kinds.
 
 A caller may also name its **own** kind: `x-` followed by 1 to 32 of
 `a-z`, `0-9`, `_` and `-`, such as `x-articles`. The label is kept, so a
