@@ -699,12 +699,13 @@ func captureChannels(ctx context.Context, s store.Store, cfg []ChannelConfigEntr
 	out.Cursors = make([]ChannelCursorEntry, 0, len(cursors))
 	for _, c := range cursors {
 		out.Cursors = append(out.Cursors, ChannelCursorEntry{
-			Channel:   c.Channel,
-			TenantID:  c.TenantID,
-			Scope:     string(c.Scope),
-			ScopeID:   c.ScopeID,
-			Cursor:    c.Cursor,
-			UpdatedAt: c.UpdatedAt,
+			Channel:    c.Channel,
+			TenantID:   c.TenantID,
+			Scope:      string(c.Scope),
+			ScopeID:    c.ScopeID,
+			Subscriber: c.Subscriber,
+			Cursor:     c.Cursor,
+			UpdatedAt:  c.UpdatedAt,
 		})
 	}
 	return nil

@@ -2841,9 +2841,9 @@ type SnapshotReadStore interface {
 	// sequence.
 	SnapshotReadChannelMessages(ctx context.Context) ([]ChannelMessage, error)
 
-	// SnapshotReadChannelCursors returns every channel_cursors row.
-	// Ordered by (channel ASC, scope ASC, scope_id ASC) for
-	// determinism.
+	// SnapshotReadChannelCursors returns every channel_cursors row, the
+	// subscribers' own included. Ordered by (tenant_id, channel, scope,
+	// scope_id, subscriber) for determinism.
 	SnapshotReadChannelCursors(ctx context.Context) ([]ChannelCursorEntry, error)
 
 	// SnapshotReadEvaluations returns every evaluations row, ordered
@@ -3028,7 +3028,7 @@ type SnapshotRestoreStore interface {
 
 	// SnapshotRestoreChannelCursor inserts one channel_cursors row under
 	// entry.TenantID, preserving the snapshot's cursor + updated_at. A row
-	// already on (tenant_id, channel, scope, scope_id) is left alone, so a
+	// already on (tenant_id, channel, scope, scope_id, subscriber) is left alone, so a
 	// re-restore never rewinds a live cursor; `inserted` is true only on
 	// the first write.
 	SnapshotRestoreChannelCursor(ctx context.Context, entry ChannelCursorEntry) (bool, error)
@@ -3707,8 +3707,9 @@ type ChannelStore interface {
 	// when callers omit fromCursor — "pick up where I left off".
 	ChannelCommittedCursor(ctx context.Context, tenantID, channel string, scope MemoryScope, scopeID string) (string, error)
 
-	// ChannelListCursorsForScope returns every channel_cursors row
-	// matching (scope, scope_id). v0.9.x introspection — drives the
+	// ChannelListCursorsForScope returns every shared channel_cursors row
+	// matching (scope, scope_id); a run's own listening cursors are not
+	// listed. v0.9.x introspection — drives the
 	// Web UI's "channels this agent has subscribed to" view via the
 	// admin endpoint at GET /v1/agents/{name}/channels (scope=agent)
 	// and the equivalent per-user path. Empty slice when the
@@ -3716,6 +3717,37 @@ type ChannelStore interface {
 	// the UI can render "all channels this agent has ack'd on"
 	// without N+1 per-channel queries.
 	ChannelListCursorsForScope(ctx context.Context, tenantID string, scope MemoryScope, scopeID string) ([]ChannelCursorEntry, error)
+
+	// ChannelReadAs is ChannelSubscribe for one subscriber of a channel
+	// (RFC HL §1.1). With the shared subscriber it is exactly
+	// ChannelSubscribe. A named subscriber reads both layers of a global
+	// channel as one stream after fromCursor: its cursor was taken by its
+	// own reads (ChannelTailCursor or a batch it acked), never inherited
+	// from the operator layer, so the shared cursor's fallback reasoning
+	// does not apply to it.
+	ChannelReadAs(ctx context.Context, key ChannelCursorKey, fromCursor string, limit int) (msgs []ChannelMessage, nextCursor string, err error)
+
+	// ChannelAckAs is ChannelAck for one subscriber. Regression is judged
+	// against that subscriber's own cursor only.
+	ChannelAckAs(ctx context.Context, key ChannelCursorKey, cursor string) error
+
+	// ChannelCommittedCursorAs is ChannelCommittedCursor for one
+	// subscriber. A named subscriber with no cursor has "" (from the
+	// oldest message): it never falls back to the operator layer's.
+	ChannelCommittedCursorAs(ctx context.Context, key ChannelCursorKey) (string, error)
+
+	// ChannelTailCursor returns the cursor of the newest message a read of
+	// (channel, scope, scope_id) by tenantID would return now, or "" when
+	// there is none. A subscriber that acks it starts after everything
+	// already delivered: a message held, deferred or awaiting its hooks is
+	// not yet visible, and when it becomes visible it sorts after this
+	// cursor, so it is still delivered.
+	ChannelTailCursor(ctx context.Context, tenantID, channel string, scope MemoryScope, scopeID string) (string, error)
+
+	// ChannelDeleteSubscriber removes every cursor a named subscriber
+	// holds, on every channel and in every tenant, and returns how many.
+	// The shared subscriber is refused: it is every reader's.
+	ChannelDeleteSubscriber(ctx context.Context, subscriber string) (int, error)
 
 	// ChannelSweepExpired deletes every channel_messages row whose
 	// expires_at has passed. Returns the deleted row count for the
@@ -5151,6 +5183,31 @@ const (
 
 // ChannelOperatorTenant is the global channels' shared operator layer.
 const ChannelOperatorTenant = ""
+
+// ChannelSharedSubscriber is the cursor every reader of a channel's scope
+// identity shares: the one Subscribe, Await and Ack have always used, and
+// the only one there was before RFC HL.
+const ChannelSharedSubscriber = ""
+
+// ChannelCursorKey names one subscriber's committed cursor on a channel
+// (RFC HL §1.1). Subscriber is ChannelSharedSubscriber for the shared one;
+// a run listening to the channel reads under ChannelRunSubscriber, so it
+// takes no message from the agent's other readers, nor they from it.
+type ChannelCursorKey struct {
+	TenantID   string
+	Channel    string
+	Scope      MemoryScope
+	ScopeID    string
+	Subscriber string
+}
+
+// ChannelRunSubscriber is the subscriber a run listening to a channel reads
+// under.
+func ChannelRunSubscriber(runID string) string { return "run:" + runID }
+
+// ErrChannelSharedSubscriber refuses an operation meant for one named
+// subscriber when it is given the shared one.
+var ErrChannelSharedSubscriber = errors.New("store: the shared channel subscriber cannot be named here")
 
 // ChannelReadTenants returns the two keyspaces a channel read by tenantID
 // covers — the same one twice when there is only one — so a query can bind
@@ -7784,10 +7841,13 @@ type MemorySnapshotEntry struct {
 // returned by SnapshotReadChannelCursors for snapshot capture. The
 // cursor field is the opaque string form ack'd by the subscriber.
 type ChannelCursorEntry struct {
-	Channel   string      `json:"channel"`
-	TenantID  string      `json:"tenant_id,omitempty"`
-	Scope     MemoryScope `json:"scope"`
-	ScopeID   string      `json:"scope_id"`
-	Cursor    string      `json:"cursor"`
-	UpdatedAt time.Time   `json:"updated_at"`
+	Channel  string      `json:"channel"`
+	TenantID string      `json:"tenant_id,omitempty"`
+	Scope    MemoryScope `json:"scope"`
+	ScopeID  string      `json:"scope_id"`
+	// Subscriber is "" for the shared cursor (ChannelSharedSubscriber).
+	// ChannelListCursorsForScope reports shared cursors only.
+	Subscriber string    `json:"subscriber,omitempty"`
+	Cursor     string    `json:"cursor"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }

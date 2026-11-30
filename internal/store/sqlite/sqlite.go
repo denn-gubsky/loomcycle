@@ -3265,9 +3265,9 @@ func (s *Store) SnapshotReadChannelMessages(ctx context.Context) ([]store.Channe
 // SnapshotReadChannelCursors implements store.Store.
 func (s *Store) SnapshotReadChannelCursors(ctx context.Context) ([]store.ChannelCursorEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT channel, tenant_id, scope, scope_id, cursor, updated_at
+		`SELECT channel, tenant_id, scope, scope_id, subscriber, cursor, updated_at
 		 FROM channel_cursors
-		 ORDER BY tenant_id ASC, channel ASC, scope ASC, scope_id ASC`)
+		 ORDER BY tenant_id ASC, channel ASC, scope ASC, scope_id ASC, subscriber ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot read channel_cursors: %w", err)
 	}
@@ -3279,7 +3279,7 @@ func (s *Store) SnapshotReadChannelCursors(ctx context.Context) ([]store.Channel
 			scopeStr  string
 			updatedNs int64
 		)
-		if err := rows.Scan(&c.Channel, &c.TenantID, &scopeStr, &c.ScopeID, &c.Cursor, &updatedNs); err != nil {
+		if err := rows.Scan(&c.Channel, &c.TenantID, &scopeStr, &c.ScopeID, &c.Subscriber, &c.Cursor, &updatedNs); err != nil {
 			return nil, fmt.Errorf("scan channel_cursor: %w", err)
 		}
 		c.Scope = store.MemoryScope(scopeStr)
@@ -3833,7 +3833,7 @@ func (s *Store) SnapshotRestoreChannelMessage(ctx context.Context, m store.Chann
 }
 
 // SnapshotRestoreChannelCursor implements store.Store. INSERT OR
-// IGNORE on (tenant_id, channel, scope, scope_id) — first restore writes the
+// IGNORE on (tenant_id, channel, scope, scope_id, subscriber) — first restore writes the
 // snapshot's cursor; subsequent restores leave an evolved live cursor
 // alone so the (bool, error) return reads as "not inserted."
 func (s *Store) SnapshotRestoreChannelCursor(ctx context.Context, c store.ChannelCursorEntry) (bool, error) {
@@ -3845,8 +3845,8 @@ func (s *Store) SnapshotRestoreChannelCursor(ctx context.Context, c store.Channe
 		updatedNs = time.Now().UnixNano()
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO channel_cursors(channel, scope, scope_id, cursor, updated_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?)`,
-		c.Channel, string(c.Scope), c.ScopeID, c.Cursor, updatedNs, c.TenantID,
+		`INSERT OR IGNORE INTO channel_cursors(channel, scope, scope_id, cursor, updated_at, tenant_id, subscriber) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		c.Channel, string(c.Scope), c.ScopeID, c.Cursor, updatedNs, c.TenantID, c.Subscriber,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore channel_cursor: %w", err)
@@ -5414,7 +5414,18 @@ func (s *Store) ChannelPublish(ctx context.Context, msg store.ChannelMessage, ma
 // fromCursor == "" || "cur_0" → from the oldest non-expired row.
 // Returns the batch + the id of the LAST message as nextCursor.
 func (s *Store) ChannelSubscribe(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, string, error) {
-	return s.channelRead(ctx, tenantID, channel, scope, scopeID, fromCursor, limit)
+	return s.channelRead(ctx, sharedCursorKey(tenantID, channel, scope, scopeID), fromCursor, limit)
+}
+
+// ChannelReadAs reads as one subscriber (RFC HL §1.1); see store.ChannelStore.
+func (s *Store) ChannelReadAs(ctx context.Context, key store.ChannelCursorKey, fromCursor string, limit int) ([]store.ChannelMessage, string, error) {
+	return s.channelRead(ctx, key, fromCursor, limit)
+}
+
+// sharedCursorKey is the shared subscriber's key: the cursor every reader of
+// (channel, scope, scope_id) in tenantID uses.
+func sharedCursorKey(tenantID, channel string, scope store.MemoryScope, scopeID string) store.ChannelCursorKey {
+	return store.ChannelCursorKey{TenantID: tenantID, Channel: channel, Scope: scope, ScopeID: scopeID, Subscriber: store.ChannelSharedSubscriber}
 }
 
 // ChannelPeek is identical to ChannelSubscribe (non-consuming — the
@@ -5422,7 +5433,7 @@ func (s *Store) ChannelSubscribe(ctx context.Context, tenantID, channel string, 
 // difference lives entirely in the tool layer: Subscribe optionally
 // commits the returned cursor on the next call, Peek never does.
 func (s *Store) ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error) {
-	msgs, _, err := s.channelRead(ctx, tenantID, channel, scope, scopeID, fromCursor, limit)
+	msgs, _, err := s.channelRead(ctx, sharedCursorKey(tenantID, channel, scope, scopeID), fromCursor, limit)
 	return msgs, err
 }
 
@@ -5675,7 +5686,8 @@ func (s *Store) backfillContentSHA256(ctx context.Context, table string, signFn 
 // so subscribers can pick up exactly where they left off, including
 // deferred messages that become visible later than other messages
 // published in between.
-func (s *Store) channelRead(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, string, error) {
+func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fromCursor string, limit int) ([]store.ChannelMessage, string, error) {
+	tenantID, channel, scope, scopeID := key.TenantID, key.Channel, key.Scope, key.ScopeID
 	own, shared := store.ChannelReadTenants(tenantID, scope)
 	if limit <= 0 {
 		limit = 10
@@ -5685,8 +5697,10 @@ func (s *Store) channelRead(ctx context.Context, tenantID, channel string, scope
 		return nil, "", err
 	}
 
+	// Only the shared subscriber can hold the operator layer's cursor as a
+	// fallback; a named one's cursor is always its own (store.ChannelReadAs).
 	ownFromStart := false
-	if !fromOldest {
+	if !fromOldest && key.Subscriber == store.ChannelSharedSubscriber {
 		if ownFromStart, err = ownLayerFromStart(ctx, s.db, tenantID, channel, scope, scopeID, fromCursor, cursorMsgID); err != nil {
 			return nil, "", err
 		}
@@ -5786,6 +5800,11 @@ func (s *Store) channelRead(ctx context.Context, tenantID, channel string, scope
 // visible_at as a fixed-width hex prefix). Idempotent re-ack of the
 // SAME cursor is a no-op.
 func (s *Store) ChannelAck(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, cursor string) error {
+	return s.ChannelAckAs(ctx, sharedCursorKey(tenantID, channel, scope, scopeID), cursor)
+}
+
+// ChannelAckAs commits one subscriber's cursor; see ChannelAck.
+func (s *Store) ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cursor string) error {
 	if cursor == "" || cursor == "cur_0" {
 		return nil // nothing to commit
 	}
@@ -5804,7 +5823,7 @@ func (s *Store) ChannelAck(ctx context.Context, tenantID, channel string, scope 
 	// tenant that has never acked reads its own layer from the start (see
 	// ownLayerFromStart), so its first ack can lie before the operator's
 	// cursor without rewinding anything it holds.
-	existing, _, err := cursorOf(ctx, tx, tenantID, channel, scope, scopeID)
+	existing, _, err := cursorOf(ctx, tx, key.TenantID, key)
 	if err != nil {
 		return err
 	}
@@ -5816,15 +5835,16 @@ func (s *Store) ChannelAck(ctx context.Context, tenantID, channel string, scope 
 	}
 
 	now := time.Now().UnixNano()
-	// ON CONFLICT targets uniq_channel_cursors_tenant (added in addIndexes;
-	// the same columns as the PK) — see the memory upsert precedent.
+	// ON CONFLICT targets uniq_channel_cursors_subscriber (added in
+	// addIndexes; the same columns as the PK) — see the memory upsert
+	// precedent.
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO channel_cursors(channel, scope, scope_id, cursor, updated_at, tenant_id)
-		 VALUES (?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(tenant_id, channel, scope, scope_id) DO UPDATE SET
+		`INSERT INTO channel_cursors(channel, scope, scope_id, cursor, updated_at, tenant_id, subscriber)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(tenant_id, channel, scope, scope_id, subscriber) DO UPDATE SET
 		    cursor = excluded.cursor,
 		    updated_at = excluded.updated_at`,
-		channel, string(scope), scopeID, cursor, now, tenantID,
+		key.Channel, string(key.Scope), key.ScopeID, cursor, now, key.TenantID, key.Subscriber,
 	); err != nil {
 		return err
 	}
@@ -5834,21 +5854,27 @@ func (s *Store) ChannelAck(ctx context.Context, tenantID, channel string, scope 
 // ChannelCommittedCursor returns the last cursor ack'd for a
 // subscriber, or empty string when none.
 func (s *Store) ChannelCommittedCursor(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID string) (string, error) {
-	return committedCursor(ctx, s.db, tenantID, channel, scope, scopeID)
+	return committedCursor(ctx, s.db, sharedCursorKey(tenantID, channel, scope, scopeID))
 }
 
-// committedCursor is a subscriber's cursor: its own tenant's, or — on a
-// global channel it has never acked since the split — the operator layer's,
-// the cursor every tenant shared before.
+// ChannelCommittedCursorAs is one subscriber's committed cursor.
+func (s *Store) ChannelCommittedCursorAs(ctx context.Context, key store.ChannelCursorKey) (string, error) {
+	return committedCursor(ctx, s.db, key)
+}
+
+// committedCursor is a subscriber's cursor: its own tenant's, or — for the
+// shared subscriber on a global channel it has never acked since the split —
+// the operator layer's, the cursor every tenant shared before. A named
+// subscriber never had one there.
 func committedCursor(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, tenantID, channel string, scope store.MemoryScope, scopeID string) (string, error) {
-	tenants := []string{tenantID}
-	if store.ChannelCursorFallback(tenantID, scope) {
+}, key store.ChannelCursorKey) (string, error) {
+	tenants := []string{key.TenantID}
+	if key.Subscriber == store.ChannelSharedSubscriber && store.ChannelCursorFallback(key.TenantID, key.Scope) {
 		tenants = append(tenants, store.ChannelOperatorTenant)
 	}
 	for _, t := range tenants {
-		cursor, ok, err := cursorOf(ctx, q, t, channel, scope, scopeID)
+		cursor, ok, err := cursorOf(ctx, q, t, key)
 		if err != nil || ok {
 			return cursor, err
 		}
@@ -5856,15 +5882,16 @@ func committedCursor(ctx context.Context, q interface {
 	return "", nil
 }
 
-// cursorOf is one tenant's own committed cursor, with no fallback; ok is false
-// when it has none.
+// cursorOf is key's subscriber's own committed cursor in tenantID (the key's
+// tenant, or the operator layer for the fallback), with no fallback; ok is
+// false when it has none.
 func cursorOf(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, tenantID, channel string, scope store.MemoryScope, scopeID string) (string, bool, error) {
+}, tenantID string, key store.ChannelCursorKey) (string, bool, error) {
 	var cursor string
 	err := q.QueryRowContext(ctx,
-		`SELECT cursor FROM channel_cursors WHERE tenant_id = ? AND channel = ? AND scope = ? AND scope_id = ?`,
-		tenantID, channel, string(scope), scopeID,
+		`SELECT cursor FROM channel_cursors WHERE tenant_id = ? AND channel = ? AND scope = ? AND scope_id = ? AND subscriber = ?`,
+		tenantID, key.Channel, string(key.Scope), key.ScopeID, key.Subscriber,
 	).Scan(&cursor)
 	if err == sql.ErrNoRows {
 		return "", false, nil
@@ -5891,10 +5918,11 @@ func ownLayerFromStart(ctx context.Context, q interface {
 	if !store.ChannelCursorFallback(tenantID, scope) {
 		return false, nil
 	}
-	if _, has, err := cursorOf(ctx, q, tenantID, channel, scope, scopeID); err != nil || has {
+	shared := sharedCursorKey(tenantID, channel, scope, scopeID)
+	if _, has, err := cursorOf(ctx, q, tenantID, shared); err != nil || has {
 		return false, err
 	}
-	opCursor, has, err := cursorOf(ctx, q, store.ChannelOperatorTenant, channel, scope, scopeID)
+	opCursor, has, err := cursorOf(ctx, q, store.ChannelOperatorTenant, shared)
 	if err != nil || !has || fromCursor > opCursor {
 		return false, err
 	}
@@ -5909,6 +5937,46 @@ func ownLayerFromStart(ctx context.Context, q interface {
 	return false, err
 }
 
+// ChannelTailCursor is the cursor of the newest message a read would return
+// now; see store.ChannelStore.
+func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID string) (string, error) {
+	own, shared := store.ChannelReadTenants(tenantID, scope)
+	now := time.Now().UnixNano()
+	var (
+		id        string
+		visibleAt int64
+	)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, visible_at FROM channel_messages
+		  WHERE tenant_id IN (?, ?) AND channel = ? AND scope = ? AND scope_id = ?
+		    AND visible_at <= ?
+		    AND (expires_at IS NULL OR expires_at > ?)
+		  ORDER BY visible_at DESC, id DESC
+		  LIMIT 1`,
+		own, shared, channel, string(scope), scopeID, now, now,
+	).Scan(&id, &visibleAt)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return store.EncodeChannelCursor(time.Unix(0, visibleAt), id), nil
+}
+
+// ChannelDeleteSubscriber removes a named subscriber's cursors.
+func (s *Store) ChannelDeleteSubscriber(ctx context.Context, subscriber string) (int, error) {
+	if subscriber == store.ChannelSharedSubscriber {
+		return 0, store.ErrChannelSharedSubscriber
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM channel_cursors WHERE subscriber = ?`, subscriber)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // ChannelListCursorsForScope — see store.Store doc. v0.9.x
 // introspection. Ordered by channel ASC for deterministic UI render.
 func (s *Store) ChannelListCursorsForScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) ([]store.ChannelCursorEntry, error) {
@@ -5921,7 +5989,7 @@ func (s *Store) ChannelListCursorsForScope(ctx context.Context, tenantID string,
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT channel, scope, scope_id, cursor, updated_at
 		 FROM channel_cursors
-		 WHERE tenant_id IN (?, ?) AND scope = ? AND scope_id = ?
+		 WHERE tenant_id IN (?, ?) AND scope = ? AND scope_id = ? AND subscriber = ''
 		 ORDER BY channel ASC, tenant_id DESC`,
 		tenantID, fallback, string(scope), scopeID,
 	)

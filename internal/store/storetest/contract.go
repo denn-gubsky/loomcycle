@@ -326,6 +326,15 @@ func Run(t *testing.T, factory Factory) {
 		{"ChannelGlobalFallbackCursorKeepsTenantsOwnMessages", testChannelGlobalFallbackCursorKeepsTenantsOwnMessages},
 		{"ChannelGetPointLookup", testChannelGetPointLookup},
 		{"ChannelsCreateConflictsOnTenantAndName", testChannelsCreateConflictsOnTenantAndName},
+		// RFC HL §1.1: a cursor per subscriber
+		{"ChannelSubscribersAdvanceApart", testChannelSubscribersAdvanceApart},
+		{"ChannelSharedSubscriberIsTheOldCursor", testChannelSharedSubscriberIsTheOldCursor},
+		{"ChannelSubscriberRegressionIsPerSubscriber", testChannelSubscriberRegressionIsPerSubscriber},
+		{"ChannelNamedSubscriberHasNoOperatorFallback", testChannelNamedSubscriberHasNoOperatorFallback},
+		{"ChannelTailCursorStartsAfterTheNewest", testChannelTailCursorStartsAfterTheNewest},
+		{"ChannelDeleteSubscriberLeavesOthers", testChannelDeleteSubscriberLeavesOthers},
+		{"ChannelSubscriberCursorSurvivesASnapshot", testChannelSubscriberCursorSurvivesASnapshot},
+		{"ChannelsDeleteRemovesEverySubscribersCursor", testChannelsDeleteRemovesEverySubscribersCursor},
 		// RFC CY hold breakpoint
 		{"ChannelHoldRoundTripsOnTheDefinition", testChannelHoldRoundTripsOnTheDefinition},
 		{"ChannelReleaseHandsOverOldestFirst", testChannelReleaseHandsOverOldestFirst},

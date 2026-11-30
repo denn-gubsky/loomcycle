@@ -274,7 +274,9 @@ var pinnedEntryKeys = map[string][]string{
 	"ChannelConfigEntry": {"name", "description", "scope", "ttl_seconds", "max_messages", "allowed_publishers"},
 	"ChannelMessageEntry": {"id", "channel", "scope", "scope_id", "payload", "published_at", "expires_at",
 		"visible_at", "published_by_user_id", "tenant_id", "origin", "hook_tenant", "requested_visible_at"},
-	"ChannelCursorEntry": {"channel", "tenant_id", "scope", "scope_id", "cursor", "updated_at"},
+	// subscriber is '' (the shared cursor) or run:<run_id> (RFC HL): a run
+	// id, no secret, and a restored run reads on from its own cursor.
+	"ChannelCursorEntry": {"channel", "tenant_id", "scope", "scope_id", "cursor", "updated_at", "subscriber"},
 	"ChannelDefEntry": {"name", "tenant_id", "description", "scope", "semantic", "default_ttl", "max_messages",
 		"publisher", "period", "hold", "hooks", "created_at"},
 

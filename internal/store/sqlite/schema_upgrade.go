@@ -376,6 +376,10 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE workspace_exposures ADD COLUMN lease_expires_at INTEGER`,
 		`ALTER TABLE workspace_exposures ADD COLUMN closed_at INTEGER`,
 		`ALTER TABLE workspace_exposures ADD COLUMN closed_reason TEXT NOT NULL DEFAULT ''`,
+		// A cursor per subscriber (RFC HL §1.1); every row before is the
+		// shared cursor. The key gains the column in rebuildWidenedKeys.
+		// Mirrors postgres 0149.
+		`ALTER TABLE channel_cursors ADD COLUMN subscriber TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 
@@ -441,12 +445,18 @@ func indexesSection() schemaPlan {
 		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS channel_messages_awaiting_hook ON channel_messages(id) WHERE visible_at = %d`,
 			store.ChannelHookHeldVisibleAt().UnixNano()),
 		// The channel_cursors upsert (ChannelAck) targets this uniq index
-		// via ON CONFLICT(tenant_id, channel, scope, scope_id). It
-		// duplicates the PK — on an upgraded DB too, once
-		// rebuildTenantBlindKeys has replaced the old tenant-blind one — and
-		// is kept so the ON CONFLICT target never depends on a DB's history.
-		// Mirrors uniq_memory_tenant_scope_scope_id_key.
-		`CREATE UNIQUE INDEX IF NOT EXISTS uniq_channel_cursors_tenant ON channel_cursors(tenant_id, channel, scope, scope_id)`,
+		// via ON CONFLICT(tenant_id, channel, scope, scope_id, subscriber).
+		// It duplicates the PK — on an upgraded DB too, once the key
+		// rebuilds have replaced the old ones — and is kept so the ON
+		// CONFLICT target never depends on a DB's history. Mirrors
+		// uniq_memory_tenant_scope_scope_id_key.
+		//
+		// uniq_channel_cursors_tenant was the same index before the
+		// subscriber column (RFC HL §1.1). A key rebuild recreates it with
+		// the table, and left in place it would refuse a second subscriber
+		// on one channel, so it is dropped here, after every rebuild.
+		`DROP INDEX IF EXISTS uniq_channel_cursors_tenant`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uniq_channel_cursors_subscriber ON channel_cursors(tenant_id, channel, scope, scope_id, subscriber)`,
 		// v0.8.x process_samples_by_sampled_at. Drives the read
 		// path for /v1/_metrics/samples (window scan) and the
 		// sweep DELETE WHERE sampled_at < cutoff.
