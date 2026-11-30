@@ -62,6 +62,12 @@ for a child waiting for a concurrency slot — it starts when a sibling ends,
 after the call has returned. Every entry counts toward your live children
 from the start.
 
+From a code agent (code-js) this op is `Agent.parallel_spawn({spawns: [...],
+result: "object"})`, which returns the envelope above as an object: read
+`r.results[i].result.status` and `r.results[i].result.final_text`. Every
+Agent op is a method the same way (`Agent.poll`, `Agent.open`, …); see the
+`code-agents` topic.
+
 ## Errors
 
 - `spawns[N]: missing required field: name` / `prompt` — a bad entry refuses
