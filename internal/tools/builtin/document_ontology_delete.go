@@ -96,26 +96,18 @@ func (d *Document) ontologyDeleteGuard(ctx context.Context, key sqlmem.ScopeKey,
 		}
 		// A referenced scheme document goes for no caller while an entry names it
 		// (RFC FO 3.4a condition 8): the reference would name nothing, and the
-		// placements to its concepts' chunk ids would go with it. Nor may it be
-		// emptied by deleting its root or a concept with narrower concepts under
-		// it. Its concepts are not entries of the read yet, so there is no plan
-		// to ask whether anything rests on them; until RFC GM P1.5 PR3 counts
-		// their dependents, a delete that takes more than one leaf is refused
-		// outright. A leaf stays the operator's to delete (an agent's delete is
-		// refused by guardOntologyWrite before this).
-		if top == "" {
-			r := schemeDocumentReferencedRefusal(op, docID, "deleted")
-			return &r, nil
-		}
-		wide, err := d.schemeDeleteTakesASubtree(rctx, key, docID, top)
+		// placements to its concepts' chunk ids would go with it. Nor may its root be
+		// deleted, which empties it as surely. Its concepts are entries of the read
+		// (RFC GM P1.5 PR2), so below a concept is deleted as an inline one is: when
+		// nothing rests on it or on anything under it.
+		root, err := d.isDocumentRoot(rctx, key, docID, top)
 		if err != nil {
 			return fail(err)
 		}
-		if wide {
-			r := schemeDocumentReferencedRefusal(op, docID, "emptied (its root, or a concept with concepts under it, deleted)")
+		if top == "" || root {
+			r := schemeDocumentReferencedRefusal(op, docID, "deleted, nor emptied by deleting its root,")
 			return &r, nil
 		}
-		return nil, nil
 	}
 	read, err := d.ontologyForKey(rctx, key, mscope, memrank.OntologyPath, nil)
 	if err != nil {
@@ -124,21 +116,28 @@ func (d *Document) ontologyDeleteGuard(ctx context.Context, key sqlmem.ScopeKey,
 	if read.partial {
 		return lockReadPartial(op), nil
 	}
-	rows, err := d.planChunkRows(rctx, key, ontID)
+	rows, err := d.planChunkRows(rctx, key, read)
 	if err != nil {
 		return fail(err)
 	}
-	all, err := d.ontologyChunkStatuses(rctx, key, ontID)
-	if err != nil {
-		return fail(err)
-	}
-	// Only the subtree going: a chunk elsewhere in the document that moves under the
-	// target between here and the transaction must read as arrived.
-	check = &ontologyDeleteCheck{statuses: all}
+	// Only the subtree going: a chunk elsewhere in the ontology that moves under the
+	// target between here and the transaction must read as arrived. A chunk of a
+	// scheme document the read does not follow is not in the rows: deleting it reads
+	// as a leaf, and anything under it as arrived, so only a leaf of it goes.
+	check = &ontologyDeleteCheck{statuses: rows.status}
 	if top != "" {
 		check.statuses = map[string]string{}
 		for _, id := range rows.subtree(top) {
-			check.statuses[id] = all[id]
+			check.statuses[id] = rows.status[id]
+		}
+		if _, known := rows.doc[top]; !known {
+			row, found, err := d.getChunkRow(rctx, key, top)
+			if err != nil {
+				return fail(err)
+			}
+			if found {
+				check.statuses[top] = row.Status
+			}
 		}
 	}
 	entries := planEntries(read)
@@ -223,11 +222,11 @@ func (d *Document) ontologyMoveRefusal(ctx context.Context, key sqlmem.ScopeKey,
 		return &r
 	}
 	rctx := noWrites(ctx)
-	ontID, err := d.resolveOntologyID(rctx, key)
+	inOnt, err := d.inOntologyDocs(rctx, key, row.DocumentID)
 	if err != nil {
 		return fail(err)
 	}
-	if ontID == "" || ontID != row.DocumentID {
+	if !inOnt {
 		return nil
 	}
 	before, err := d.ontologyForKey(rctx, key, store.MemoryScopeTenant, memrank.OntologyPath, nil)
@@ -243,7 +242,7 @@ func (d *Document) ontologyMoveRefusal(ctx context.Context, key sqlmem.ScopeKey,
 	if err != nil {
 		return fail(err)
 	}
-	rows, err := d.planChunkRows(rctx, key, ontID)
+	rows, err := d.planChunkRows(rctx, key, before)
 	if err != nil {
 		return fail(err)
 	}
@@ -314,24 +313,6 @@ func (d *Document) chunkDocumentIDOrErr(ctx context.Context, key sqlmem.ScopeKey
 		return "", nil
 	}
 	return asStr(res.Rows[0][0]), nil
-}
-
-// ontologyChunkStatuses is every chunk of the ontology document with its status.
-func (d *Document) ontologyChunkStatuses(ctx context.Context, key sqlmem.ScopeKey, ontID string) (map[string]string, error) {
-	res, err := d.query(ctx, key, `SELECT id, coalesce(status, '') FROM chunks WHERE document_id = ?`, ontID)
-	if err != nil {
-		return nil, err
-	}
-	if res.Truncated {
-		return nil, fmt.Errorf("the ontology document has more chunks than one read returns")
-	}
-	out := make(map[string]string, len(res.Rows))
-	for _, r := range res.Rows {
-		if len(r) >= 2 {
-			out[asStr(r[0])] = asStr(r[1])
-		}
-	}
-	return out, nil
 }
 
 // ontologyDeleteRecheck re-asserts, inside the delete's transaction, what the guard

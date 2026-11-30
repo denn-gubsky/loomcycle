@@ -449,11 +449,12 @@ func (d *Document) ontologyRetireSubtree(ctx context.Context, key sqlmem.ScopeKe
 	if key.Scope != "tenant" {
 		return nil, false, nil, nil
 	}
-	docID, err := d.resolveOntologyID(ctx, key)
-	if err != nil || docID == "" || docID != row.DocumentID {
+	inOnt, err := d.inOntologyDocs(ctx, key, row.DocumentID)
+	if err != nil || !inOnt {
 		return nil, false, nil, err
 	}
 	if row.ParentID == "" {
+		// A scheme document's root is no more an entry than the main one's.
 		r := errValidation("update_chunk: the ontology's root cannot be retired",
 			"Retire an entry of a section instead; the root's status is the document's draft or confirmed.")
 		return nil, true, &r, nil
@@ -477,15 +478,13 @@ func (d *Document) ontologyRetireSubtree(ctx context.Context, key sqlmem.ScopeKe
 			return nil, true, &r, nil
 		}
 	}
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(status, '') FROM chunks WHERE document_id = ?`, docID)
+	// Across the ontology's documents: retiring a scheme entry that names a scheme
+	// document retires that document's concepts with it, in the same statement, as an
+	// inline scheme's concepts are (RFC GM P1.5). The scheme document's root is walked
+	// through but keeps its own status: it is not an entry.
+	rows, err := d.planChunkRows(ctx, key, read)
 	if err != nil {
 		return nil, true, nil, err
-	}
-	kids := map[string][]ontologyChunk{}
-	for _, r := range res.Rows {
-		if len(r) >= 3 {
-			kids[asStr(r[1])] = append(kids[asStr(r[1])], ontologyChunk{id: asStr(r[0]), status: asStr(r[2])})
-		}
 	}
 	var out []string
 	seen := map[string]bool{row.ID: true}
@@ -493,16 +492,19 @@ func (d *Document) ontologyRetireSubtree(ctx context.Context, key sqlmem.ScopeKe
 	for len(frontier) > 0 {
 		var next []string
 		for _, id := range frontier {
-			for _, k := range kids[id] {
-				if seen[k.id] {
+			for _, k := range rows.kids[id] {
+				if seen[k] {
 					continue
 				}
-				seen[k.id] = true
-				next, all = append(next, k.id), append(all, k.id)
+				seen[k] = true
+				next, all = append(next, k), append(all, k)
+				if _, root := rows.roots[k]; root {
+					continue
+				}
 				// A proposal under the entry stays a proposal; one already retired keeps
 				// its own revision.
-				if !memrank.IsInertEntityStatus(k.status) && !memrank.IsRetiredEntityStatus(k.status) {
-					out = append(out, k.id)
+				if st := rows.status[k]; !memrank.IsInertEntityStatus(st) && !memrank.IsRetiredEntityStatus(st) {
+					out = append(out, k)
 				}
 			}
 		}

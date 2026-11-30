@@ -21,9 +21,9 @@ package builtin
 //     as another kind is a retire, each one the reader places elsewhere a move
 //     (structuralPlanGate).
 //
-// The call carries plan_fingerprint, the fingerprint a plan reports (sha256 of
-// ontologyFingerprint, hex). Missing → plan_required; not the current one →
-// plan_stale. Both carry the current fingerprint. Additions, edits of the meaning alone
+// The call carries plan_fingerprint, the fingerprint a plan reports (sha256, hex, of the
+// fingerprints of every document of the ontology: ontologyPlanFingerprint). Missing →
+// plan_required; not the current one → plan_stale. Both carry the current fingerprint. Additions, edits of the meaning alone
 // and any change to an entry nothing rests on stay direct (D2), and so does
 // reorder_chunk: it never changes a parent, and nothing stored is keyed by a sibling's
 // position.
@@ -58,6 +58,14 @@ package builtin
 // re-checked under a lock — the operator-against-operator race every ontology guard here
 // accepts. The fingerprint itself sees every write, re-parenting included
 // (ontologyStructureHash), so a plan made before such a change is stale afterwards.
+//
+// ACROSS DOCUMENTS (RFC GM P1.5). A concept kept in a scheme document is an entry like
+// an inline one: these checks ask whether a chunk is in any of the ontology's documents
+// (inOntologyDocs), and the plan's rows graft each scheme document under its entry
+// (planChunkRows), so its subtree, its locks and what rests on it are counted as for an
+// inline concept. Adding, dropping or switching @document on a scheme entry is an edit
+// of the entry's directives: the plan counts what rests on the entry's whole subtree as
+// read before it, the concepts it takes out of the read included.
 
 import (
 	"context"
@@ -65,6 +73,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -280,7 +289,7 @@ func (d *Document) structuralPlanGate(ctx context.Context, key sqlmem.ScopeKey, 
 	if before.partial || after.partial {
 		return lockReadPartial(op)
 	}
-	rows, err := d.planChunkRows(rctx, key, before.DocumentID)
+	rows, err := d.planChunkRows(rctx, key, before)
 	if err != nil {
 		return fail(err)
 	}
@@ -381,12 +390,13 @@ func readerParent(read OntologyRead, rows planRows, entries map[string]planEntry
 	return id
 }
 
-// ontologyEntryOf reads the tenant ontology when row is a chunk of it and returns the
-// in-force entry row is; ok is false outside the ontology and for a chunk that is not an
-// entry (the root, a section header, a proposal).
+// ontologyEntryOf reads the tenant ontology when row is a chunk of it (of the main
+// document or of a scheme document it references) and returns the in-force entry row
+// is; ok is false outside the ontology and for a chunk that is not an entry (a root, a
+// section header, a proposal).
 func (d *Document) ontologyEntryOf(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, row chunkRow) (OntologyRead, planEntry, bool, error) {
-	ontID, err := d.resolveOntologyID(ctx, key)
-	if err != nil || ontID == "" || ontID != row.DocumentID {
+	inOnt, err := d.inOntologyDocs(ctx, key, row.DocumentID)
+	if err != nil || !inOnt {
 		return OntologyRead{}, planEntry{}, false, err
 	}
 	read, err := d.ontologyForKey(ctx, key, mscope, memrank.OntologyPath, nil)
@@ -450,26 +460,41 @@ func (d *Document) ontologyPlanGate(ctx context.Context, key sqlmem.ScopeKey, ms
 	return planFingerprintRefusal(op, given, planned, risky, complete)
 }
 
-// ontologyStructureHash is an order-independent hash of the ontology document's tree:
-// the sum, mod 2^64, of a hash of each (chunk id, parent id) pair. It changes when any
-// chunk is re-parented, whatever the clock says, and costs one indexed read of the
-// document's chunk rows. A read cut at the row cap says so ("cut"), so the fingerprint
-// stays deterministic; a plan of such an ontology is refused anyway (planChunkRows).
+// ontologyStructureHash is an order-independent hash of a document's tree: the sum,
+// mod 2^64, of a hash of each (chunk id, parent id) pair. It changes when any chunk is
+// re-parented, whatever the clock says. Read in pages keyed on the id
+// (schemeDocPageRows), so a document past the SQL row cap is hashed whole: a scheme
+// document may hold up to schemeDocMaxConcepts chunks, and a plan's fingerprint must
+// see a re-parent among all of them. The sum does not depend on the order, so a
+// document that fits one read hashes as it did before paging.
 func (d *Document) ontologyStructureHash(ctx context.Context, key sqlmem.ScopeKey, docID string) (string, error) {
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, '') FROM chunks WHERE document_id = ?`, docID)
-	if err != nil {
-		return "", err
-	}
-	if res.Truncated {
-		return "cut", nil
-	}
 	var sum uint64
-	for _, r := range res.Rows {
-		if len(r) < 2 {
-			continue
+	after := ""
+	for {
+		res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, '') FROM chunks WHERE document_id = ? AND id > ? ORDER BY id LIMIT ?`,
+			docID, after, schemeDocPageRows)
+		if err != nil {
+			return "", err
 		}
-		h := sha256.Sum256([]byte(asStr(r[0]) + "\x00" + asStr(r[1])))
-		sum += binary.BigEndian.Uint64(h[:8])
+		if len(res.Rows) == 0 {
+			if res.Truncated {
+				return "", fmt.Errorf("a chunk row of document %s is larger than one read returns", docID)
+			}
+			break
+		}
+		for _, r := range res.Rows {
+			if len(r) < 2 {
+				continue
+			}
+			h := sha256.Sum256([]byte(asStr(r[0]) + "\x00" + asStr(r[1])))
+			sum += binary.BigEndian.Uint64(h[:8])
+		}
+		if !res.Truncated && len(res.Rows) < schemeDocPageRows {
+			break
+		}
+		if after = asStr(res.Rows[len(res.Rows)-1][0]); after == "" {
+			return "", fmt.Errorf("document %s: a chunk row without an id", docID)
+		}
 	}
 	return strconv.FormatUint(sum, 16), nil
 }

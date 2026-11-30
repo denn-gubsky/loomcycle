@@ -3486,6 +3486,9 @@ func (d *Document) createChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 		}
 		return *refused, nil
 	}
+	if refused := d.schemeDocumentRemoteRefusal(ctx, key, "create_chunk", in.DocumentID, in.Body); refused != nil {
+		return *refused, nil
+	}
 	// RFC BP — after_id inserts the new chunk immediately after an existing
 	// sibling: adopt that sibling's parent, and insert-and-shift the later
 	// siblings by +1 (in one txn) so the new chunk lands at afterPos+1 with no
@@ -4036,6 +4039,11 @@ func (d *Document) updateChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 			return *refused, nil
 		}
 		retiring, retireSubtree = isOntology, sub
+	}
+	if _, has := present["body"]; has {
+		if refused := d.schemeDocumentRemoteRefusal(ctx, key, "update_chunk", row.DocumentID, in.Body); refused != nil {
+			return *refused, nil
+		}
 	}
 	// RFC GQ P2.3: a locked entry, and any entry above one, keeps its name and section.
 	if refused := d.ontologyLockedUpdateRefusal(ctx, key, mscope, row, in, present); refused != nil {
@@ -6485,10 +6493,15 @@ func (d *Document) importMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	}
 	// Checked before anything is written: import_md is not atomic, and a refusal
 	// half way would leave a partial document behind.
+	bodies := make([]string, 0, len(chunks))
 	for _, c := range chunks {
 		if r := emptyIntervalRefusal("import_md: chunk "+strconv.Quote(c.title), c.validAt, c.invalidAt); r != nil {
 			return *r, nil
 		}
+		bodies = append(bodies, c.body)
+	}
+	if refused := d.schemeDocumentRemoteRefusal(ctx, key, "import_md", in.DocumentID, bodies...); refused != nil {
+		return *refused, nil
 	}
 	// An IMPORT: the File tool's (provenance on the context) or one that names
 	// its source. Its chunk bodies carry the import origin, so the text is

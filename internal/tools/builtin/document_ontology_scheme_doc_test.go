@@ -43,7 +43,15 @@ func (e schemeDocEnv) mustDo(t *testing.T, ctx context.Context, req string) map[
 // scheme entry's status ("" = in force).
 func newSchemeDocEnv(t *testing.T, entryStatus string) schemeDocEnv {
 	t.Helper()
-	d, opCtx, base := ontologyAgentFixture(t)
+	d, base, _ := documentFixture(t)
+	return newSchemeDocEnvOn(t, d, base, entryStatus)
+}
+
+// newSchemeDocEnvOn is newSchemeDocEnv on a Document already built (the postgres
+// tier's, from pgDocumentOrSkip).
+func newSchemeDocEnvOn(t *testing.T, d *Document, base context.Context, entryStatus string) schemeDocEnv {
+	t.Helper()
+	d, opCtx, base := ontologyAgentFixtureOn(t, d, base)
 	e := schemeDocEnv{d: d, opCtx: opCtx, base: base, agentCtx: tools.WithRunID(base, "r_agent")}
 	read, err := d.OntologyTermsFromTree(opCtx, "tenant", memrank.OntologyPath)
 	if err != nil || read.DocumentID == "" {
