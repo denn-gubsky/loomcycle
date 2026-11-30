@@ -465,3 +465,20 @@ func TestAdminChannelSubscribe_LongPollCappedToOperatorLimit(t *testing.T) {
 		t.Errorf("Messages = %d on empty channel, want 0", len(resp.Messages))
 	}
 }
+
+// RFC HL: a run's channel policy carries its agent's listen list, and an agent
+// whose only channel grant is listen still sees the runtime channels.
+func TestChannelPolicy_CarriesListen(t *testing.T) {
+	srv, s, cleanup := channelCRUDFixture(t)
+	defer cleanup()
+	if err := s.ChannelsCreate(t.Context(), store.ChannelRow{Name: "app/events", Scope: "user", Semantic: "queue"}); err != nil {
+		t.Fatalf("ChannelsCreate: %v", err)
+	}
+	pol := srv.channelPolicyForAgent(t.Context(), config.AgentDef{Channels: config.AgentChannelACL{Listen: []string{"app/events"}}})
+	if all, l := pol.GrantsFor("listen"); all || len(l) != 1 || l[0] != "app/events" {
+		t.Errorf("GrantsFor(listen) = %v %v, want false [app/events]", all, l)
+	}
+	if _, ok := pol.Channels["app/events"]; !ok {
+		t.Errorf("a listen-only agent's policy lacks the runtime channel; map=%v", pol.Channels)
+	}
+}

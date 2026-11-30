@@ -332,9 +332,9 @@ func isTeamLocalRef(entry string) bool {
 
 func ceilChannels(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
 	pol := tools.PolicyOf(ctx).Channel
-	var basePub, baseSub []string
+	var basePub, baseSub, baseListen []string
 	if base != nil {
-		basePub, baseSub = base.Channels.Publish, base.Channels.Subscribe
+		basePub, baseSub, baseListen = base.Channels.Publish, base.Channels.Subscribe, base.Channels.Listen
 	}
 	for _, side := range []struct {
 		name        string
@@ -342,6 +342,9 @@ func ceilChannels(ctx context.Context, def mergedDef, base *mergedDef, held stri
 	}{
 		{"publish", def.Channels.Publish, basePub},
 		{"subscribe", def.Channels.Subscribe, baseSub},
+		// No plane holds every listen (there is no AllListen), so a member
+		// may set none and a run only what it may listen to itself.
+		{"listen", def.Channels.Listen, baseListen},
 	} {
 		all, allow := pol.GrantsFor(side.name)
 		if all {

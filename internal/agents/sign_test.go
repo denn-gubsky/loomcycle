@@ -259,6 +259,38 @@ func TestFromYAMLAgent_ChannelsAffectHash(t *testing.T) {
 	}
 }
 
+// RFC HL: channels.listen is content like the other two sides — a fork that
+// only adds it mints a new version — while an agent without it keeps the hash
+// it had before the field existed.
+func TestFromYAMLAgent_ChannelsListenAffectsHash(t *testing.T) {
+	sub := AgentChannelACL{Subscribe: []string{"in"}}
+	before := FromYAMLAgent(&Agent{Name: "x", Channels: sub})
+	withListen := FromYAMLAgent(&Agent{Name: "x", Channels: AgentChannelACL{Subscribe: []string{"in"}, Listen: []string{"app/events"}}})
+	if Sign(before) == Sign(withListen) {
+		t.Error("channels.listen did NOT affect the hash — a listen-only fork would be deduped as its parent")
+	}
+	listenOnly := FromYAMLAgent(&Agent{Name: "x", Channels: AgentChannelACL{Listen: []string{"app/events"}}})
+	if Sign(listenOnly) == Sign(FromYAMLAgent(&Agent{Name: "x"})) {
+		t.Error("a listen-only ACL hashed like a bare agent: FromYAMLAgent dropped it")
+	}
+	// The stored definition of an agent without listen, read back through the
+	// substrate path, must hash as it did before the field existed.
+	c := FromYAMLAgent(&Agent{Name: "x", Channels: sub})
+	b, err := json.Marshal(c.Channels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "listen") {
+		t.Errorf("channels without listen serialize as %s: an existing row's hash would move", b)
+	}
+	// An empty ACL read back from storage still collapses away.
+	empty := c
+	empty.Channels = &AgentChannelACL{Listen: []string{}}
+	if Sign(empty) != Sign(FromYAMLAgent(&Agent{Name: "x"})) {
+		t.Error("an empty listen list kept the channels key in the hash")
+	}
+}
+
 func TestFromYAMLAgent_EvaluationScopesAndInterruptionAffectHash(t *testing.T) {
 	// F14: evaluation_scopes + interruption also round-trip + are content.
 	bare := FromYAMLAgent(&Agent{Name: "x"})

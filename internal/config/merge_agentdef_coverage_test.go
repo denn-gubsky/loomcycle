@@ -109,7 +109,7 @@ func nonZeroAgentDef() AgentDef {
 		MemoryConsolidation:   true,
 		MemoryIndexMaxBytes:   4096,
 		MemoryRoots:           "lazy",
-		Channels:              AgentChannelACL{Publish: []string{"p"}, Subscribe: []string{"s"}},
+		Channels:              AgentChannelACL{Publish: []string{"p"}, Subscribe: []string{"s"}, Listen: []string{"l"}},
 		AgentDefScopes:        []string{"any"},
 		ScheduleDefScopes:     []string{"any"},
 
