@@ -75,11 +75,14 @@ func AuthorACLOwner(ctx context.Context) *authz.SubjectRef {
 //
 // The class is the plane, not the token's scopes alone:
 //
+//   - no subject at all (open mode, a server-internal write, a run no set
+//     binds and no principal reaches) is DefPromoterNobody — never the
+//     operator's. This cannot tell whether auth is configured, so it does not
+//     guess authority from an absence; the guard reads nobody as held.
 //   - off-run it is the caller tier the transport stamped (IsOperatorPlane):
 //     a substrate:tenant token acting on another tenant is a member there.
-//   - in a run (or with no stamp at all) it is the subject's token class — a
-//     run a member started promotes as that member — and with no subject at
-//     all (open mode, a server-internal write) the operator's.
+//   - in a run (or with no stamp) it is the subject's token class: a run a
+//     member started promotes as that member.
 //
 // Always recorded: a promote never leaves the class empty, which would read
 // back as "holder unknown".
@@ -87,11 +90,13 @@ func AuthorDefPromoter(ctx context.Context) store.DefPromoter {
 	subject := AuthorACLOwner(ctx)
 	class := store.DefPromoterMember
 	switch {
+	case subject == nil:
+		class = store.DefPromoterNobody
 	case IsOperatorPlane(ctx):
 		class = store.DefPromoterOperator
 	case IsOffRunPlane(ctx):
 		// A member or an isolated member, off-run.
-	case subject == nil || aclres.IsOperatorClass(subject.Class):
+	case aclres.IsOperatorClass(subject.Class):
 		class = store.DefPromoterOperator
 	}
 	return store.DefPromoter{Subject: subject, Class: class}

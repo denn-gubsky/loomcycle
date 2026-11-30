@@ -6565,9 +6565,13 @@ type TeamDefNameSummary struct {
 }
 
 // DefPromoter class values (RFC HP §2): which plane made a version active.
+// DefPromoterNobody is a promote with no subject on ctx at all (open mode, a
+// server-internal write, a run nobody's set binds). It is its own state, never
+// folded into operator: nothing may read "no principal" as operator authority.
 const (
 	DefPromoterOperator = "operator"
 	DefPromoterMember   = "member"
+	DefPromoterNobody   = "nobody"
 )
 
 // DefPromoter is who made a definition's active version active — the
@@ -6578,9 +6582,11 @@ const (
 //
 // Three states, which must never collapse into each other:
 //
-//   - recorded: Class set, Subject the promoter (tools.AuthorACLOwner).
-//   - recorded as nobody: Class set, Subject nil — a promote with no subject
-//     on ctx (open mode, a server-internal write).
+//   - recorded: Class DefPromoterOperator or DefPromoterMember, Subject the
+//     promoter (tools.AuthorACLOwner).
+//   - recorded as nobody: Class DefPromoterNobody, Subject nil — a promote
+//     with no subject on ctx (open mode, a server-internal write, a run no
+//     set binds). Not an operator promote; the guard reads it as held.
 //   - unrecorded: Class "" — a pointer promoted before the record existed
 //     (or restored from a snapshot that predates it). Nobody knows whose it
 //     is, which is not "nobody's" (RFC HP D1).
@@ -6625,8 +6631,9 @@ type TeamDefPromoter struct {
 	// and the sweep says so until the team is promoted again. A promote
 	// ignores it — a promote always records.
 	ACLOwnerUnrecorded bool `json:"acl_owner_unrecorded,omitempty"`
-	// Class is the promoter's class for RFC HP (DefPromoterOperator or
-	// DefPromoterMember), read as DefPromoter.Class is: "" is a pointer
+	// Class is the promoter's class for RFC HP (DefPromoterOperator,
+	// DefPromoterMember or DefPromoterNobody), read as DefPromoter.Class is,
+	// and DefPromoterNobody exactly when ACLOwner is nil: "" is a pointer
 	// promoted before the class was recorded, whose holder is unknown.
 	Class string `json:"class,omitempty"`
 }

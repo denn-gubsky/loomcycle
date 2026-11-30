@@ -185,7 +185,7 @@ func testDefActivePointerRecordsItsPromoter(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	member := &authz.SubjectRef{TenantID: "", Subject: "dev", TokenDefID: "def_dev", Class: "member"}
 	recorded := store.DefPromoter{Subject: member, Class: store.DefPromoterMember}
-	nobody := store.DefPromoter{Class: store.DefPromoterOperator}
+	nobody := store.DefPromoter{Class: store.DefPromoterNobody}
 	unrecorded := store.DefPromoter{}
 
 	for _, f := range promoterFamilies() {
@@ -238,9 +238,19 @@ func testDefActivePointerRecordsItsPromoter(t *testing.T, s store.Store) {
 				t.Fatal(err)
 			}
 			check("a promote that names no class", name, unrecorded)
-			if err := f.setActive(ctx, s, name, id, store.DefPromoter{Subject: member, Class: "admin"}); err == nil {
-				t.Errorf("a promote with class %q was stored", "admin")
+			for _, bad := range []store.DefPromoter{
+				{Subject: member, Class: "admin"},
+				// "No principal" must never be stored as an operator's, nor
+				// a subject's promote as nobody's.
+				{Class: store.DefPromoterOperator},
+				{Class: store.DefPromoterMember},
+				{Subject: member, Class: store.DefPromoterNobody},
+			} {
+				if err := f.setActive(ctx, s, name, id, bad); err == nil {
+					t.Errorf("a promote with class %q and subject %v was stored", bad.Class, bad.Subject)
+				}
 			}
+			check("after the refused promotes", name, unrecorded)
 
 			for state, p := range map[string]store.DefPromoter{"recorded": recorded, "nobody": nobody, "unrecorded": unrecorded} {
 				rname, rid := mk("restored-" + state)

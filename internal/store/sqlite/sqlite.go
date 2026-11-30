@@ -7030,7 +7030,7 @@ func (s *Store) TeamDefSetActive(ctx context.Context, tenantID, name, defID, pro
 	if err != nil {
 		return err
 	}
-	class, err := sqlshared.DefPromoterClassArg(promoter.Class)
+	class, err := sqlshared.TeamDefPromoterClassArg(&store.TeamDefPromoter{ACLOwner: promoter.ACLOwner, Class: promoter.Class})
 	if err != nil {
 		return fmt.Errorf("teamdef_active: %w", err)
 	}

@@ -25,7 +25,7 @@ func TestRoundTrip_DefPromoterKeepsEachStateAcrossCaptureAndRestore(t *testing.T
 	member := &authz.SubjectRef{TenantID: "", Subject: "dev", TokenDefID: "def_dev", Class: "member"}
 	states := map[string]store.DefPromoter{
 		"recorded":   {Subject: member, Class: store.DefPromoterMember},
-		"nobody":     {Class: store.DefPromoterOperator},
+		"nobody":     {Class: store.DefPromoterNobody},
 		"unrecorded": {},
 	}
 
