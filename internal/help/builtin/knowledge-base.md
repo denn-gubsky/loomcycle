@@ -89,7 +89,10 @@ names already proposed or rejected, and computes a relation's `domain` and
 `range` from its ends. It calls no model and writes nothing. With
 `{"mode": "propose"}` it asks `kb/ontology-writer` about each candidate and
 files the ones two runs agree on as proposals, with quoted evidence, for the
-operator to accept or reject.
+operator to accept or reject. With `{"mode": "bootstrap"}`, on an ontology
+that still declares only seed classes, it does the same and, when few rows
+carry a type, also asks the writer for classes from a sample of document
+briefs, filing at most ten a pass.
 
 ## Facts and subjects
 

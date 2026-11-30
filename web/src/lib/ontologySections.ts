@@ -253,11 +253,21 @@ export function ontologyTabs(r: OntologyResponse): OntologyTab[] {
 
 // ontologyHealthFindings counts what the Health tab reports: types in use that no class
 // declares, facts written under an older or unknown vocabulary, and undated statements
-// of a dated relation kind. Each kind counts once, however many rows it covers.
+// of a dated relation kind. Each kind counts once, however many rows it covers. With
+// the tenant's signals read (RFC GQ P6.8) they replace the tenant-scope type list:
+// undeclared types and kinds (named or private) are one finding, invalid ends another.
 export function ontologyHealthFindings(r: OntologyResponse): number {
   const v = factsUnderOlderVocabulary(r);
+  const s = r.signals;
+  const undeclared = s
+    ? (s.undeclared_types.length > 0 || s.undeclared_kinds.length > 0 || s.private.types > 0 || s.private.kinds > 0
+        ? 1
+        : 0) + (s.invalid_ends.length > 0 ? 1 : 0)
+    : (r.undeclared_types ?? []).length > 0
+      ? 1
+      : 0;
   return (
-    ((r.undeclared_types ?? []).length > 0 ? 1 : 0) +
+    undeclared +
     (v.older > 0 || v.unknown > 0 ? 1 : 0) +
     ((r.undated_statements ?? 0) > 0 ? 1 : 0)
   );

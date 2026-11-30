@@ -11,7 +11,7 @@ import {
   relationSummary,
   typedFieldLabel,
 } from "./ontologySections";
-import type { OntologyResponse } from "../api";
+import type { OntologyResponse, OntologySignals } from "../api";
 
 describe("typedFieldLabel", () => {
   it("leaves an untyped field as its bare name", () => {
@@ -203,6 +203,39 @@ describe("ontologyHealthFindings", () => {
       undated_statements: 7,
     });
     expect(ontologyHealthFindings(r)).toBe(3);
+  });
+
+  // RFC GQ P6.8: with the signals read, they replace the tenant-scope type list: types
+  // and kinds are one finding, statements of invalid ends another, and private names
+  // (counted only) are a finding too.
+  it("counts the signals in place of the tenant-scope type list", () => {
+    const signals = (over: Partial<OntologySignals>): OntologySignals => ({
+      ontology: { document_id: "d", confirmed: true, fingerprint: "f" },
+      complete: true,
+      scopes_counted: 0,
+      scopes_skipped: 0,
+      undeclared_types: [],
+      undeclared_kinds: [],
+      invalid_ends: [],
+      truncated: [],
+      private: { types: 0, type_rows: 0, kinds: 0, kind_statements: 0, ends: 0 },
+      ...over,
+    });
+    const stale = [{ type: "memo", count: 3 }];
+    expect(ontologyHealthFindings(flat({ undeclared_types: stale, signals: signals({}) }))).toBe(0);
+    expect(
+      ontologyHealthFindings(
+        flat({
+          signals: signals({
+            undeclared_kinds: [{ kind: "k", n: 1, by_status: {}, tenant_scope: 1, other_scopes: 0, ends: [], sample: [], proposal: "" }],
+            invalid_ends: [{ kind: "about", from: "a", to: "b", n: 2, domain: [], range: [], sample: [] }],
+          }),
+        }),
+      ),
+    ).toBe(2);
+    expect(
+      ontologyHealthFindings(flat({ signals: signals({ private: { types: 1, type_rows: 4, kinds: 0, kind_statements: 0, ends: 0 } }) })),
+    ).toBe(1);
   });
 
   it("finds nothing when every fact is on the current vocabulary", () => {

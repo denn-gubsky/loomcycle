@@ -715,3 +715,99 @@ describe("OntologySection rollback to a release (RFC GQ P5.7)", () => {
     ).toBe(false);
   });
 });
+
+// RFC GQ P6.8: kb/ontologist's proposal shows its structured data, its counts from the
+// tenant's signals, the plan as filed and again, and the run that filed it; the Health
+// tab shows the signals in place of the tenant-scope type list.
+describe("OntologySection kb/ontologist proposals and signals", () => {
+  let mounted: { root: Root; el: HTMLElement } | null = null;
+  afterEach(() => {
+    if (mounted) act(() => mounted!.root.unmount());
+    mounted?.el.remove();
+    mounted = null;
+    vi.unstubAllGlobals();
+  });
+
+  const withSignals: OntologyResponse = {
+    ...state,
+    undeclared_types: [{ type: "TenantOnlyList", count: 1 }],
+    proposals: [
+      {
+        chunk_id: "p-gadget",
+        name: "Gadget",
+        parent: "Memo",
+        status: "proposed",
+        body: "Proposed by kb/ontologist.",
+        entry: {
+          kind: "class",
+          signal: "undeclared_type",
+          meaning: "A device the board approves.",
+          evidence: [{ chunk_id: "k1", quote: "the gadget was approved" }],
+          plan: { fingerprint: "f0", risk: "none", would_declare: { typed_chunks: 3 } },
+          filed_by: { agent: "kb/ontologist", run_id: "run-7" },
+        },
+      },
+    ],
+    signals: {
+      ontology: { document_id: "d", confirmed: true, fingerprint: "f0" },
+      complete: true,
+      scopes_counted: 2,
+      scopes_skipped: 0,
+      undeclared_types: [
+        { type: "Gadget", population: "chunk", n: 5, tenant_scope: 3, other_scopes: 2, documents: 2, sample: [], proposal: "proposed" },
+      ],
+      undeclared_kinds: [],
+      invalid_ends: [],
+      truncated: [],
+      private: { types: 1, type_rows: 4, kinds: 0, kind_statements: 0, ends: 0 },
+    },
+  };
+
+  const card = (el: HTMLElement) => el.querySelector('[aria-label="proposal Gadget"]') as HTMLElement;
+
+  it("shows the proposal's signal, counts, meaning, quote, plan and filer", async () => {
+    const calls: Call[] = [];
+    stubServer(calls, [], withSignals);
+    mounted = await mount(operator);
+    const c = card(mounted.el);
+    expect(c).not.toBeNull();
+    const text = c.textContent ?? "";
+    expect(text).toContain("signal: type in use that no class declares");
+    expect(text).toContain("5 rows in 2 documents · 3 in the tenant scope, 2 in other scopes");
+    expect(text).toContain("A device the board approves.");
+    expect(c.querySelector("q")?.textContent).toBe("the gadget was approved");
+    expect(text).toContain("risk none · would become declared: typed chunks 3");
+    expect(c.querySelector('a[href="/agents?run=run-7"]')).not.toBeNull();
+
+    await act(async () => button(c, "plan again")!.click());
+    await settle();
+    expect(
+      calls.some(
+        (k) => k.url.startsWith("/v1/_ontology/plan") && JSON.stringify(k.body) === '{"changes":[{"op":"proposal","id":"p-gadget"}]}',
+      ),
+    ).toBe(true);
+    expect(c.textContent).toContain("Now: risk stales");
+
+    const links = Array.from(mounted.el.querySelectorAll("a")).map((a) => a.getAttribute("href") ?? "");
+    expect(links.some((h) => h.includes("agent=memory%2Fontologist"))).toBe(true);
+    expect(links.some((h) => h.includes("agent=kb%2Fontologist"))).toBe(true);
+  });
+
+  it("offers a member no plan again", async () => {
+    stubServer([], [], withSignals);
+    mounted = await mount(member);
+    expect(button(card(mounted.el), "plan again")).toBeUndefined();
+  });
+
+  it("shows the signals in the Health tab in place of the tenant-scope list", async () => {
+    stubServer([], [], withSignals);
+    mounted = await mount(operator, "/?section=health");
+    const health = mounted.el.querySelector('[aria-label="ontology signals"]') as HTMLElement;
+    expect(health).not.toBeNull();
+    expect(Array.from(health.querySelectorAll("tbody tr")).map((r) => r.querySelector("code")?.textContent)).toEqual([
+      "Gadget",
+    ]);
+    expect(health.textContent).toContain("1 type on 4 rows");
+    expect(mounted.el.textContent).not.toContain("TenantOnlyList");
+  });
+});
