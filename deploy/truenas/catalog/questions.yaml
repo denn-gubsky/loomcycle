@@ -521,6 +521,12 @@ questions:
             schema:
               type: string
               default: ""
+          - variable: LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS
+            label: LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS
+            description: '(example: 1)'
+            schema:
+              type: string
+              default: ""
           - variable: LOOMCYCLE_PGVECTOR_ENABLED
             label: LOOMCYCLE_PGVECTOR_ENABLED
             description: 'Memory op=recall does embedding-based semantic search. sqlite tier uses sqlite-vec; postgres tier uses pgvector. The embedder API key (if a hosted embedder) is a SECRET → .env.local. (example: 1)'

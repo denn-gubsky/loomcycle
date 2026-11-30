@@ -42,6 +42,12 @@ with `section: relations`, a concept with `section: schemes`, an instance with
   default; without it the answer is exactly what it is without the argument.
 - `with_stats` — `true` adds the member counts and the stored node statistics
   (see Node statistics below). Off by default, with the same guarantee.
+- `scheme` — page one scheme's concepts instead of describing the whole
+  ontology (see Paging a scheme below). Names a scheme of a confirmed ontology.
+- `after` — with `scheme`: the `next` of the page before, or a scheme's
+  `concepts_next`. Omit it for the first page.
+- `limit` — with `scheme`: concepts per page, 1 to 500 (default 500).
+  Without `scheme`, `after` and `limit` are ignored.
 
 ## Returns
 
@@ -124,6 +130,11 @@ review?, issues?}`:
   - `effective_groups` — every `@acl` group from the top of the scheme down to
     the concept: a narrower concept only adds groups. A group the tenant does
     not have is left out and reported.
+- A scheme with more than 500 concepts carries only its first 500, in read
+  order (a broader concept always comes before its narrower ones), plus
+  `concepts_total` (how many it has) and `concepts_next` (the `chunk_id` of the
+  last one carried). Page the rest with `scheme`. A scheme of 500 or fewer has
+  neither field. Counts, statistics and policy issues still cover every concept.
 - `policy` — `{enforced, note, open_mode?, issues?}`. `enforced` is false: the
   policy is reported, nothing removes access or deletes by age because of it
   yet. `open_mode` is true when no access-control rules apply to the caller.
@@ -348,7 +359,32 @@ A `@projects` class that does not exist, an `@origin` or `@period` outside
 the three, and a `@focus` that names no class or instance are reported in the
 entry's `issues` and ignored.
 
+## Paging a scheme
+
+A scheme kept in a scheme document can hold up to 50,000 concepts. With
+`scheme` set, `describe_ontology` returns one page of that scheme's concepts:
+
+`{scheme, document_id, content_version?, total, concepts, next?}`
+
+- `document_id` — the document holding the concepts: the scheme document, or
+  the ontology document for a scheme whose concepts are under its entry.
+- `total` — how many concepts the scheme has.
+- `concepts` — up to `limit` concepts after `after`, in read order, each as
+  in `schemes` but without the effective policy or counts.
+- `next` — pass it as `after` for the next page. Absent on the last page.
+- `content_version` — as above. If it differs between your pages, the
+  ontology changed while you paged; start again.
+
+`with_counts` and `with_stats` are refused with `scheme`. An operator reads
+the same page with `GET /v1/_ontology/schemes/concepts?scheme=&after=&limit=`,
+which pages a draft ontology's schemes too.
+
 ## Errors
+
+- With `scheme`: a scheme that is not in force (or a draft ontology), a
+  `limit` outside 1 to 500, and an `after` that names no concept of the scheme
+  (the scheme changed since that page: start again without `after`) are
+  refused.
 
 - A permission error when the caller's access-control rules do not let it read
   the tenant's ontology document.

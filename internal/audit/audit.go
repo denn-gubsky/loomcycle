@@ -55,6 +55,10 @@ type Event struct {
 	SqlRows       int64  `json:"sql_rows,omitempty"`      // rows returned (query) or affected (exec)
 	SqlDurationMs int64  `json:"sql_duration_ms,omitempty"`
 	SqlError      string `json:"sql_error,omitempty"`
+	// SqlTransport is where the call came from (RFC HN §3.6): "run" inside a
+	// run, "mcp" over the MCP endpoint, "http" over the SQL Memory routes.
+	// The app a token came from travels in AuthClient.
+	SqlTransport string `json:"sql_transport,omitempty"`
 
 	// --- RFC CF §7 subject erasure (Action = "erase_intent" | "erase_result") ---
 	//

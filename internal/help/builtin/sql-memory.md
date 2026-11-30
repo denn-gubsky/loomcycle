@@ -37,6 +37,12 @@ agents:
     sql_scopes: [agent, run]   # closed enum {agent,user,run}; empty => every SQL op refuses
 ```
 
+Changing a scope's tables (`CREATE`, `ALTER`, `DROP`) is a permission of its
+own, `define`, apart from changing its rows: a member holds it on its own
+scopes but not on the tenant's, so a tenant's tables are the operator's to
+create. It is enforced off a run always, and in a run when the operator turns
+it on (`LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS`).
+
 ## Scope = which database
 `scope` selects the database: `agent` (this agent, durable, cross-run),
 `user` (this end-user, durable, cross-agent), or `run` (ephemeral scratch,

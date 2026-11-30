@@ -27,6 +27,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -411,7 +412,7 @@ func (s *Server) ontologyState(ctx context.Context, tenant string) (ontologyResp
 			}
 		}
 		if _, hasSchemes := read.SectionChunks[meminject.SectionSchemes]; hasSchemes {
-			resp.Schemes = read.Schemes
+			resp.Schemes = meminject.CutSchemesForWire(read.Schemes)
 			if dry, derr := doc.MirrorSchemeTags(dctx, true); derr == nil {
 				resp.SchemeMirrorStale = dry.Stale
 			}
@@ -637,4 +638,42 @@ func (s *Server) ontologyChunkRevision(dctx context.Context, doc *builtin.Docume
 		return 0, err
 	}
 	return chunk.Revision, nil
+}
+
+// handleOntologySchemeConcepts serves GET /v1/_ontology/schemes/concepts?scheme=<name>
+// &after=<chunk_id>&limit=<1..500> — one page of a scheme's concepts (RFC GM P1.5
+// condition 9). GET /v1/_ontology cuts a scheme over memrank's SchemeWireConcepts and
+// names its concepts_next; this reads on from there. Same tenant resolution and gate as
+// GET /v1/_ontology, and the same schemes: a draft's are paged too.
+func (s *Server) handleOntologySchemeConcepts(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := meminject.SchemeWireConcepts
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > meminject.SchemeWireConcepts {
+			writeJSONError(w, http.StatusBadRequest, "invalid_limit", builtin.ErrSchemeConceptsLimit.Error())
+			return
+		}
+		limit = n
+	}
+	name := q.Get("scheme")
+	if s.store == nil || s.sqlMem == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable",
+			"the ontology needs SQL Memory; none is configured")
+		return
+	}
+	mi := memInject{Tenant: s.ontologyTenant(r)}
+	page, err := s.ontologyDocument().TenantSchemeConceptsPage(s.ontologyDocCtx(r.Context(), mi), name, q.Get("after"), limit)
+	switch {
+	case errors.Is(err, builtin.ErrSchemeNotInForce):
+		writeJSONError(w, http.StatusNotFound, "scheme_not_found", "no scheme "+strconv.Quote(name)+" is in force")
+	case errors.Is(err, builtin.ErrSchemeCursorStale):
+		writeJSONError(w, http.StatusConflict, "cursor_stale", err.Error()+"; page the scheme again from the start")
+	case errors.Is(err, builtin.ErrSchemeConceptsLimit):
+		writeJSONError(w, http.StatusBadRequest, "invalid_limit", err.Error())
+	case err != nil:
+		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
+	default:
+		writeJSON(w, http.StatusOK, page)
+	}
 }

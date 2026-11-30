@@ -552,6 +552,15 @@ type StorageConfig struct {
 	// in-memory savepoint stack a looping agent can grow. Default 16. 0 =
 	// unbounded.
 	SqlMemMaxTxnDepth int `yaml:"sqlmem_max_txn_depth"`
+	// SqlMemBatchMaxStatements caps the statements of one POST
+	// /v1/_memory/sql/{scope}/batch (RFC HN). Default 50.
+	SqlMemBatchMaxStatements int `yaml:"sqlmem_batch_max_statements"`
+	// SqlMemDefineInRuns enforces the sqlmem `define` verb (CREATE, ALTER,
+	// DROP) inside runs as well as off them (RFC HN D4): a member's run may then
+	// not change the tenant scope's tables. Off by default for one release,
+	// because a member's run of an agent that creates tenant tables would start
+	// failing. Env only: LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS=1.
+	SqlMemDefineInRuns bool `yaml:"-"`
 	// SqlMemScopeTTLMS turns on durable-scope GC (Phase 3d): a durable
 	// (agent/user) scope idle longer than this is dropped by the sweeper. 0 =
 	// OFF (the default — GC DISCARDS DATA, so it is opt-in). Run scopes are never
@@ -5620,6 +5629,12 @@ func applyEnvSQLMem(cfg *Config) {
 	// stack per transaction; a nested sql_begin past it errors.
 	if cfg.Storage.SqlMemMaxTxnDepth == 0 {
 		cfg.Storage.SqlMemMaxTxnDepth = 16
+	}
+	if cfg.Storage.SqlMemBatchMaxStatements <= 0 {
+		cfg.Storage.SqlMemBatchMaxStatements = 50
+	}
+	if v := os.Getenv("LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS"); v != "" {
+		cfg.Storage.SqlMemDefineInRuns, _ = strconv.ParseBool(v)
 	}
 }
 
