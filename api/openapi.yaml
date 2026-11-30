@@ -1089,6 +1089,66 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503": { description: "`unavailable`: no SQL Memory on this server." }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/_ontology/schemes/concepts:
+    get:
+      tags: [documents]
+      summary: Page one scheme's concepts.
+      description: |
+        GET /v1/_ontology (and Document op=describe_ontology) carries at most
+        500 concepts of a scheme; a scheme with more carries its first 500 in
+        read order with `concepts_total` and `concepts_next`. This reads on from
+        there, in the same order (preorder: a broader concept always comes
+        before its narrower ones). It pages the schemes GET /v1/_ontology
+        lists, a draft ontology's included. Reads only; the same callers as
+        GET /v1/_ontology. If `content_version` differs between pages, the
+        ontology changed while paging: start again.
+      operationId: listOntologySchemeConcepts
+      parameters:
+        - { $ref: "#/components/parameters/OntologyReleaseTenant" }
+        - name: scheme
+          in: query
+          required: true
+          description: The scheme's name.
+          schema: { type: string }
+        - name: after
+          in: query
+          required: false
+          description: The `next` of the page before, or the scheme's `concepts_next`. Omit for the first page.
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          description: Concepts per page.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 500 }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scheme, document_id, total, concepts]
+                properties:
+                  scheme: { type: string }
+                  document_id: { type: string, description: "The scheme document, or the ontology document for a scheme whose concepts are under its entry." }
+                  content_version: { type: string }
+                  total: { type: integer }
+                  concepts: { type: array, items: { type: object } }
+                  next: { type: string, description: "The after for the next page; absent on the last." }
+        "400":
+          description: "`invalid_limit`: limit is not a number from 1 to 500."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403": { description: "`forbidden`: the caller may not read GET /v1/_ontology." }
+        "404":
+          description: "`scheme_not_found`: no scheme of that name is in force."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`cursor_stale`: after names no concept of that scheme; start again without it."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/_ontology/proposals:
     post:
       tags: [documents]
