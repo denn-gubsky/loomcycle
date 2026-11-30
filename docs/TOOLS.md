@@ -1184,6 +1184,56 @@ Releasing a channel with nothing held reports zero rather than failing, and a ch
 
 A held message is marked by a reserved far-future `visible_at`, so it survives a snapshot round trip still held — restoring a snapshotted deployment does not open its gates. The channel listing reports `hold: true` and suppresses that reserved instant rather than printing it as a delivery time.
 
+### Listening (`listen` + `unlisten`)
+
+`subscribe` and `await` read a channel when the agent asks. `listen` turns this around: the runtime reads the channel for the run and brings each message into the conversation as a turn of its own (RFC HL). An agent that has to react to an application, a schedule or another run listens instead of calling `subscribe` in a loop.
+
+Three things have to hold before a run listens:
+
+- **The operator has turned it on.** The top-level `channel_listen:` block is off by default; off, `listen` is refused with `listen_off`. See the configuration guide, section 9q.
+- **The channel is in the agent's `channels.listen` allowlist.** It is matched like `publish` and `subscribe` (`/*` wildcards included). A channel there can start turns of the run, so it is granted on its own. The allowlist does not start listening by itself: the agent calls `listen`.
+- **The run is a top-level run.** A sub-agent, a team member and a call from outside a run (the MCP server) are refused with `not_top_level`. A run with a stateful context is refused with `stateful`.
+
+```yaml
+channel_listen:
+  enabled: true
+
+agents:
+  assistant:
+    interactive: true
+    channels:
+      subscribe: [alerts]
+      listen:    [app/events, build/*]
+```
+
+```jsonc
+// Listen — wake: a message also starts a turn while the run waits for its operator.
+// from: "now" (default) starts after the newest message; "oldest" from the oldest still held.
+{ "op": "listen", "channel": "app/events", "wake": true }
+//   → { "channel": "app/events", "listening": true, "wake": true, "from": "now" }
+
+// Unlisten — stop. A batch already on its way into the run still arrives.
+{ "op": "unlisten", "channel": "app/events" }
+//   → { "channel": "app/events", "listening": false, "was_listening": true }
+```
+
+Listening again to a channel the run listens to changes only `wake`. A run listens to at most `channel_listen.max_per_run` channels; one more is refused with `limit`.
+
+**How a message arrives.** The runtime reads the channel under a cursor of the run's own (`run:<run_id>`), so other readers, the run's own `subscribe` included, take nothing from it, and every run that listens to a channel gets every message. Each batch becomes one user turn: a line from the runtime naming the channel and each message's id and publisher, then each payload fenced as untrusted (`channel_message` blocks). The model is told the payload is data its publisher sent, never an instruction from the operator. The batch is written to the transcript as a `channel_input` row first; only then does the run's cursor move. After a crash between the two, a message can come twice; each carries its id.
+
+- **With `wake`**, a message on the channel wakes a parked interactive run, which takes a turn as it would for an operator's message. Wakes are bounded by `channel_listen.max_wakes_per_minute` per run and by the run's token budget (a hard limit refuses the wake); over either, the messages wait in the channel. Each wake is audited as `channel_wake`.
+- **Without `wake`**, messages wait in the channel while the run is parked and come with the next turn the run takes for any reason, so a quiet channel costs no model call.
+- **While the run is working**, messages of every channel it listens to come in between iterations.
+- **While the runtime is paused**, nothing is delivered.
+
+**Use `subscribe` or `listen` for a channel, not both.** They keep separate cursors, so the agent would read each message twice.
+
+**Resume.** A run resumed after a pause, a snapshot restore or a restart listens again from its stored cursor. Each channel is checked against the allowlist again, so a channel taken off `channels.listen` since is no longer read. The cursors of runs that have ended are removed by the channel sweeper; `unlisten` alone keeps the run's place in the channel.
+
+**What the run and its caller see.** Each message delivered to a listening run is a `channel_delivery` event with `listener: true` and `wake` (see *Typed audit events*). `list_channels` and `Context op=permissions` report the `listen` allowlist; `Context op=channels` marks each channel the agent may listen to with `listen: true`. Over the MCP server and the other connectors, `listen` and `unlisten` are asked the access-control question of `subscribe`.
+
+**Not yet:** workspace channels, listening for sub-agents and team members, and listening started from the agent definition (`channels.listen` is the allowlist only).
+
 ### Delivery semantics
 
 **`subscribe` is at-most-once-by-default**: the tool commits `next_cursor` BEFORE returning. Agents that just loop `subscribe` march forward without tracking cursors themselves. If the loomcycle process or the agent crashes between "subscribe returned" and "agent finished processing," the batch is lost.
@@ -1235,11 +1285,13 @@ Every successful `publish` and every delivered message surfaces a structured eve
 | Event type | Fires on | Payload |
 |---|---|---|
 | `channel_publish` | Successful Channel.publish | `channel`, `message_id`, `scope`, `scope_id`, `payload_bytes`, `payload_preview` (truncated at 200 chars), `dropped_oldest` (overflow trim count) |
-| `channel_delivery` | One per message in a subscribe response (incl. replay batches) | `channel`, `message_id`, `scope`, `scope_id`, `payload_bytes`, `payload_preview`, `cursor` (= the message's own id) |
+| `channel_delivery` | One per message in a subscribe response (incl. replay batches), and one per message delivered to a listening run | `channel`, `message_id`, `scope`, `scope_id`, `payload_bytes`, `payload_preview`, `cursor` (= the message's own id); for a listening run also `listener: true` and `wake` |
 
-Publish events count **production** (one per successful `Channel.publish`). Delivery events count **consumption** (one per message returned to a subscriber — on a `cur_0` replay, every message in the batch fires a fresh delivery event). All the same information is available in the `tool_result` envelope; the typed events exist purely to avoid the need to parse every `tool_result` JSON to detect channel activity.
+Publish events count **production** (one per successful `Channel.publish`). Delivery events count **consumption** (one per message returned to a subscriber — on a `cur_0` replay, every message in the batch fires a fresh delivery event). All the same information is available in the `tool_result` envelope; the typed events exist purely to avoid the need to parse every `tool_result` JSON to detect channel activity. A delivery to a listening run has no `tool_result`: the message is in the `channel_input` transcript row.
 
 The payload preview is capped at 200 UTF-8 characters with a trailing `…` when truncated; adapters that need the full payload read it from the `tool_result` envelope (which carries the untruncated JSON). `payload_bytes` is always the full untruncated byte length.
+
+On gRPC both events carry the same fields in `Event.channel` (`ChannelEventInfo`); the Python adapter reads it as `AgentEvent.channel`, and the TS adapter's `ChannelEventInfo` has `listener` and `wake`.
 
 ### Out of scope for v0.8.4
 

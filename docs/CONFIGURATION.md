@@ -1206,7 +1206,7 @@ Parsed into the `frontmatter` struct by `parseAgent` in `internal/agents/loader.
 | **Capability fields** | | | |
 | `memory_scopes` | `[]string` | Memory tool scope gate | `agent` / `user` / `tenant`. Unset = the caller's own data: `user`, plus `tenant` when the run belongs to a tenant and is not isolated. A declared list is used as written, never widened. See "Unset scope gates" below. |
 | `memory_quota_bytes` | int | Per-agent memory byte cap | 0 = global default. |
-| `channels` | object | Channel tool ACL | `{publish: [...], subscribe: [...]}`. |
+| `channels` | object | Channel tool ACL | `{publish: [...], subscribe: [...], listen: [...]}`. `listen` names the channels a run of the agent may listen to (`Channel op=listen`); it does nothing while `channel_listen` is off. See §9q. |
 | `agent_def_scopes` | `[]string` | AgentDef tool scope | `self` / `named:<name>` / `any`. Empty = default-deny. `descendants` is refused at load and in an AgentDef create or fork overlay (`descendants is not supported; use self, named:<name> or any`), as it is in `schedule_def_scopes`, `a2a_server_card_def_scopes` and `a2a_agent_def_scopes`: it never walked the lineage it promised and granted every name, as `any` does. A definition stored before carrying it keeps loading and that grant authorises nothing (logged when it refuses). |
 | `evaluation_scopes` | `[]string` | Evaluation tool scope | `submit_self` / `submit_siblings` / `submit_descendants` / `submit_any` / `read_any`. Unset = `[submit_self]`: the agent may evaluate its own run and nothing else. See "Unset scope gates" below. |
 | `tool_modes` | map | Narrow a granted tool to its read operations | `{Document: read, Path: read}`: a tool in `read` mode runs only its read ops, and a write op (`import_md`, `update_chunk`, Path `mkdir`, …) is refused before the tool runs, with an error naming the op and the mode; nothing is changed. The refusal is at dispatch, so it holds for every call the run makes: the model's, a `code-js` agent's, a hook's. Only `Document` and `Path` take a mode, the only mode is `read`, and each tool must be in `tools`; anything else fails config load and AgentDef create/fork. Each op's class is listed beside the tool (`internal/tools/builtin/toolmode_ops.go`); an op that can write in any case is a write, except `classify` with `write: report`, `find_duplicates` without `propose: true` and `resolve_anchor` without `create_placeholder: true`, which are reads. Unset = every tool whole. A sub-agent holds its own modes plus every read mode of the run that spawned it, so a read-mode run cannot write through a child whose definition holds the tool whole; a resumed sub-run is held to them again. Not per-run overridable. The tools hold the mode themselves too, so a write another tool makes through them in-process is refused the same way: `File op=import`, a `Crypto` result written `to: document:…`, and a `TeamDef op=run` with `board_chunk_id` (which writes the board chunk's status) are refused for a run holding `Document` in read mode. A runtime-defined agent: an author holding a tool in read mode may grant it only in read mode, whatever version it forks; a fork may add a read mode, and no create, fork or promote may drop one the lineage holds (its active or newest version, or the operator's static definition of the agent) unless the call is made on the operator plane; a tenant with no active version of its own is also held to the shared tier's lineage, whose agent its runs resolve; a team's own agent is held to the read modes of the agent of the same name in the team's active version and in the newest team version that declares it; an operator's read mode on a static agent also holds over a tenant's own version of it. **What a read mode does not cover:** writes other tools make by their own means, not through `Document` or `Path` — `Memory op=set` with a `path` registers a Path-tree name, `Document` held whole writes its own Path-tree names (so `Path: read` alone does not stop them), and `Write`, `Edit`, `Workspace` or `Git` reach files; and the runtime's own prompt assembly, which may provision the operator's user-root, tenant-root and ontology templates on first reference. Reported by `Context op=permissions`. Authority, not content: not part of `content_sha256`. |
@@ -4888,6 +4888,29 @@ memory:
 - **Off by default.** On, the sweeper also needs a positive `interval` (a Go duration). A duration that does not parse stops the boot. There is no environment variable: the yaml block is the only source.
 - **What a pass does.** On one replica at a time, it walks every tenant scope that has document tables and a tenant ontology (others are skipped without being provisioned) and recomputes only the nodes whose inputs changed: a node's definition, its members, a member's annotation or the embed model. It makes no model call.
 - **Needs** SQL Memory. Without a vector index (Postgres with pgvector) and `memory.embedder` it keeps counts only.
+
+## 9q. Channel listening (`channel_listen:`)
+
+Lets a run listen to a channel: the runtime reads the channel for the run and brings each message in as a turn of its own, and with `wake` a message starts a turn of a parked interactive run (RFC HL). The agent starts it with `Channel op=listen`; see the tools guide, "Listening (`listen` + `unlisten`)".
+
+```yaml
+channel_listen:
+  enabled: true              # default false: every listen is refused (listen_off)
+  max_wakes_per_minute: 20   # per run; default 20, at most 600
+  max_per_run: 8             # channels one run listens to at once; default 8, at most 64
+
+agents:
+  assistant:
+    interactive: true
+    channels:
+      listen: [app/events, build/*]   # the allowlist; matched like publish and subscribe
+```
+
+- **Off by default.** Off, nothing listens, whatever an agent lists, and runs behave as before. There is no environment variable: the yaml block is the only source. An unknown key in the block, or a bound out of range, fails the load.
+- **`max_wakes_per_minute`** bounds the turns waking messages may start in one run each minute, since each is a model call. Over it, the messages wait in their channel and come with the run's next turn. A wake is also refused while the run's tenant or user is over a hard token budget (see [Strict token budgets](#strict-token-budgets)).
+- **`max_per_run`** bounds the channels one run listens to at once; one more is refused with `limit`.
+- **The agent's `channels.listen`** is an allowlist, separate from `publish` and `subscribe`: a channel there can start turns of the run. Its entries are checked at load as theirs are: a declared channel, or a `/*` prefix that matches one. It does not start listening by itself. A tenant member cannot grant it through an AgentDef, and a runtime-authored agent may be given only channels its author's run may listen to. It is part of the agent's `content_sha256`; an agent without it keeps its hash.
+- **Who may listen:** a top-level run only, not a sub-agent or a team member, and not a run with a stateful context.
 
 ## 10. Cross-references
 
