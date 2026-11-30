@@ -23,6 +23,8 @@ type httpOutcome struct {
 	// finalURL is the URL the body came from, after redirects; nil when no
 	// response was read.
 	finalURL string
+	// status is the final response's status code; 0 when none was read.
+	status int
 }
 
 // binaryResponse reports whether a response's body is a file, and its media
