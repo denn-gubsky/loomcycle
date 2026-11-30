@@ -366,3 +366,30 @@ func TestPump_UnsettledWakesHoldTheirPlacesInTheBound(t *testing.T) {
 	h.mustOffer().SettleChannel(true)
 	h.mustNotOffer(200 * time.Millisecond)
 }
+
+// An unlisten while a batch is in flight, then a listen again before it
+// settles, does not read the batch a second time: the channel comes back
+// still in flight, and the next batch follows only once the first settles.
+func TestPump_ListenAgainWithABatchInFlightDoesNotOfferItTwice(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", nil)
+	ctx := context.Background()
+	if err := p.Listen(ctx, appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(appEvents, `{"n":1}`)
+	first := h.mustOffer()
+
+	p.Unlisten(appEvents.Name)
+	if err := p.Listen(ctx, appEvents, FromStored); err != nil {
+		t.Fatal(err)
+	}
+	p.Kick()
+	h.mustNotOffer(150 * time.Millisecond)
+
+	first.SettleChannel(true)
+	h.publish(appEvents, `{"n":2}`)
+	if got := payloads(h.mustOffer()); len(got) != 1 || got[0] != `{"n":2}` {
+		t.Fatalf("after the first batch settled, payloads = %v, want only the next message", got)
+	}
+}

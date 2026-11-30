@@ -125,7 +125,11 @@ type Pump struct {
 
 	mu    sync.Mutex
 	chans map[string]*listened // by Name
-	wakes []time.Time          // the wakes the run took in the last minute
+	// draining holds a channel unlistened while a batch of it was in
+	// flight, until that batch settles: a listen again in the meantime takes
+	// it back still in flight, so the batch is not read and offered twice.
+	draining map[string]*listened
+	wakes    []time.Time // the wakes the run took in the last minute
 	// pendingWakes are waking deliveries offered and not yet settled. They
 	// hold their place in the bound until settled, so offers made before
 	// any of them is taken cannot pass it together.
@@ -152,7 +156,7 @@ func New(o Options) *Pump {
 	if o.Paused == nil {
 		o.Paused = func() bool { return false }
 	}
-	return &Pump{o: o, kick: make(chan struct{}, 1), chans: map[string]*listened{}}
+	return &Pump{o: o, kick: make(chan struct{}, 1), chans: map[string]*listened{}, draining: map[string]*listened{}}
 }
 
 // Listen adds ch, or changes its wake when the run listens to it already
@@ -190,7 +194,13 @@ func (p *Pump) Listen(ctx context.Context, ch Channel, from string) error {
 			p.mu.Unlock()
 			return ErrLimit
 		}
-		p.chans[ch.Name] = &listened{Channel: ch}
+		if d, ok := p.draining[ch.Name]; ok {
+			delete(p.draining, ch.Name)
+			d.Channel = ch
+			p.chans[ch.Name] = d
+		} else {
+			p.chans[ch.Name] = &listened{Channel: ch}
+		}
 	}
 	p.mu.Unlock()
 	p.Kick()
@@ -202,7 +212,10 @@ func (p *Pump) Listen(ctx context.Context, ch Channel, from string) error {
 func (p *Pump) Unlisten(name string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_, ok := p.chans[name]
+	l, ok := p.chans[name]
+	if ok && l.inflight {
+		p.draining[name] = l
+	}
 	delete(p.chans, name)
 	return ok
 }
@@ -418,13 +431,23 @@ func (p *Pump) holdBack(l *listened, until time.Time) {
 	p.mu.Lock()
 	l.inflight = false
 	l.notBefore = until
+	p.undrain(l)
 	p.mu.Unlock()
 }
 
 func (p *Pump) release(l *listened) {
 	p.mu.Lock()
 	l.inflight = false
+	p.undrain(l)
 	p.mu.Unlock()
+}
+
+// undrain forgets an unlistened channel once its last batch has settled.
+// Called with mu held.
+func (p *Pump) undrain(l *listened) {
+	if p.draining[l.Name] == l {
+		delete(p.draining, l.Name)
+	}
 }
 
 // read reads l's next batch from the run's committed cursor and returns it as
