@@ -221,6 +221,61 @@ console.log(`restored memory rows: ${result.memory_restored}`);
 | `listMemoryEntries(scope, scopeID, opts?)` | `Promise<MemoryEntriesResponse>` | Optional `prefix` + `limit`. |
 | `getMemoryEntry(scope, scopeID, key)` | `Promise<MemoryEntryResponse>` | Single row read. |
 
+### SQL Memory
+
+Read and write a scope's SQL Memory database off any run, as the token's own principal (RFC HN), so the audit names who changed what. The scope is `"user"` (the caller's own subject) or `"tenant"` (the token's tenant); nothing on the wire names a tenant or a scope id.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `sql.query<Row>({scope, statement, args?, rows?})` | `Promise<{columns, rows: Row[], truncated}>` | Rows keyed by column name; `rows: "arrays"` keeps the wire shape (type the call `query<unknown[]>`). `truncated` is true when the server's row cap cut the result. Mirrors `POST /v1/_memory/sql/{scope}/query`. |
+| `sql.exec({scope, statement, args?})` | `Promise<{rowsAffected}>` | Mirrors `POST /v1/_memory/sql/{scope}/exec`. |
+| `sql.batch({scope, statements, readOnly?})` | `Promise<{results}>` | One transaction, rolled back on the first error. Each result is `{rowsAffected}` or `{columns, rows, truncated}` (rows as objects), in order. `readOnly: true` for a consistent multi-query read. Mirrors `POST /v1/_memory/sql/{scope}/batch`. |
+| `sql.schema({scope})` | `Promise<{tables}>` | `[{name, columns: [{name, type, nullable}], indexes: [{name, columns, unique}]}]`, so an app can tell at start that the operator has not created its tables yet. Mirrors `GET /v1/_memory/sql/{scope}/schema`. |
+
+**Bind parameters only.** Pass every value in `args`: `$1, $2, …` on a Postgres-tier deployment, `?` on SQLite. Never build `statement` by interpolating a value into it — that is SQL injection, whatever the value's source.
+
+```ts
+type Item = { id: string; name: string; updated_at: string };
+
+const { rows } = await client.sql.query<Item>({
+  scope: "tenant",
+  statement: "SELECT id, name, updated_at FROM items WHERE name ILIKE $1 ORDER BY name LIMIT 50",
+  args: [`%${search}%`],
+});
+
+await client.sql.batch({
+  scope: "tenant",
+  statements: [
+    { statement: "UPDATE items SET name = $1, updated_at = now() WHERE id = $2", args: [name, id] },
+    { statement: "INSERT INTO item_history (item_id, name) VALUES ($1, $2)", args: [id, name] },
+  ],
+});
+```
+
+- **Values arrive as the server maps them**: `bigint` and `numeric` as strings, timestamps and dates as ISO-8601 strings, `jsonb` parsed, `bytea` as base64. The client converts nothing.
+- **`CREATE` / `ALTER` / `DROP` need the `define` permission**, which a tenant member does not hold on the `tenant` scope: creating a tenant's tables is an operator step.
+- **App (OAuth client) tokens get no SQL by default.** The operator lists the scopes the client may reach in its `restrictions.sql_scopes`; until then every call is refused with `scope_denied`. A personal token, a member's Web UI session and an operator token are unaffected.
+
+A refusal by the SQL handler throws `LoomcycleSqlError` whatever its status:
+
+| Field | Meaning |
+|---|---|
+| `e.code` | `invalid_statement` (400), `scope_denied` (403), `define_denied` (403), `read_only` (403), `quota_exceeded` (413), `timeout` (504), `sql_error` (409 for a unique violation, else 422), `sqlmem_disabled` (503). |
+| `e.sqlstate` | The database's SQLSTATE on a `sql_error`, e.g. `23505` (unique violation). |
+| `e.statementIndex` | The 0-based statement a `batch` failed on; the whole batch was rolled back. |
+| `e.retryable` | True only for SQLSTATE `40001` (serialization failure) and `40P01` (deadlock). |
+
+```ts
+try {
+  await client.sql.exec({ scope: "tenant", statement: "INSERT INTO items (id, name) VALUES ($1, $2)", args: [id, name] });
+} catch (e) {
+  if (e instanceof LoomcycleSqlError && e.sqlstate === "23505") return "already exists";
+  throw e;
+}
+```
+
+A call refused before the SQL handler ran (a token lacking a scope, an access-control rule at the route, auth) raises the class its status maps to (see [Errors](#errors)).
+
 ### Memory / document change feeds (RFC CD Part C)
 
 Live SSE tails of what changed in the caller's tenant's memory and documents — for a cache, an index, or a console that reacts to writes without polling.
@@ -1197,6 +1252,7 @@ When the error body is JSON with a string `code` (`token_limit_exceeded`, `per_u
 | 503 + "pause manager not configured" | `PauseNotConfiguredError` (subclass of `UnavailableError` — back-compat) |
 | 503 (other) | `UnavailableError` |
 | 500 / other | `LoomcycleError` (base) |
+| any status, from `client.sql.*` with a nested `{error: {code, …}}` body | `LoomcycleSqlError` (see [SQL Memory](#sql-memory)) |
 
 **`e.retryable`: can the same call succeed later?** Every error carries a read-only `retryable`. It is `true` only for a refusal that clears on its own: a `BackpressureError` (the server or a provider queue is busy), a `RateLimitedError` (the caller is starting runs faster than its run-start rate allows), a `PerUserQuotaExhaustedError` (the caller's own in-flight runs are at their cap), a 503 `UnavailableError` with code `runtime_paused` (the operator has paused the runtime), and a `decide()` call that failed (502 `call_failed`) or timed out (504 `timeout`). It is `false` for everything else, a hard token budget included, and so is a `BackpressureError` with code `configured_run_cap`: the user already holds as many configured runs as allowed, and waiting never makes room — start or discard one first. A 503 is shared between a paused runtime and features the deployment does not have (`decision_not_configured`, `store_unavailable`, …), and many 503 bodies carry no code, so only `runtime_paused` counts; a code-less 503 from run creation can also be a model tier with no provider available, which you may retry on your own judgement. The default is `false` because a wrong `true` turns a refusal that never clears into an endless loop. The client never retries on its own, so bound your loop even when `retryable` is true, and prefer `e.retryAfterMs` where the class has it.
 
