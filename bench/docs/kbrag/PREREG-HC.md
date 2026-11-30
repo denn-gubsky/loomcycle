@@ -573,3 +573,20 @@ Nothing else in Amendment 2 changes: arms, copies, tests, the guard, the budget 
 checks stand. Tests: `tests/test_hc_p3.py` `TestRelease` (stamping, the stop, a split question
 failing check 9 and blocking adoption, two releases passing when each question is on one, the
 launch-window fallback) and `TestSupersede`.
+
+### Note to Amendment 3 — 2026-11-29 (a replayed run)
+
+The first launch on 1.175.0 re-ran train-1127 and train-448 under attempt 1. The attempt is part
+of each run's idempotency key, so the server returned the runs it already held for those keys:
+the 1.174.0 runs cut short at 12:43 came back failed, and `p3-base` train-1127 came back as its
+1.174.0 run in a row stamped 1.175.0. Nothing else was affected; every other question kept keys
+it had never used.
+
+- `hcarms.py` now counts superseded rows in the attempt number, so a re-run gets a key not used
+  before.
+- A question whose live row holds a run a superseded row already held is now unfinished for
+  `p3supersede.py` and mixed for check 9, so a replay is caught and cannot pass.
+
+After the current launch, `p3supersede.py --apply` sets both questions aside again, and a last
+launch runs them under new keys. Tests: `TestReplay` (a re-run gets attempt 2; a replayed run
+fails check 9 and is superseded again); each fails without its fix.

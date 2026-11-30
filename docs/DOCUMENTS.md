@@ -1533,6 +1533,90 @@ Every directive this build reads. *Inherited* means a subclass takes its nearest
 
 No resolver applies `@retention` or `@acl` today: they are carried as data on the concept and shown, and nothing deletes, keeps or restricts a document because of them. The confirm response reports the `@focus` work as `scheme_focus` `{concepts, stale, written, retired, kept, errors}`, and `GET /v1/_ontology` lists what a confirm would write or retire as `scheme_focus_stale`.
 
+### Scheme documents (RFC GM P1.5)
+
+A large scheme can keep its concepts in a document of its own. The scheme entry in the ontology names it with `@document <document id>`. Give a recorded document id, never a Path; a Path value is reported and ignored.
+
+**When a reference is followed.** Only from an entry that is not a proposal or a rejection; a retired entry is still followed, because its concepts keep their placements. Only to a document in the tenant scope that is not the ontology itself, holds no reserved name, is not a subject document, and is not named by an earlier scheme entry. A proposal can never carry `@document`.
+
+**How it is read.** The tenant ontology read walks the scheme document's top chunks as the scheme's top concepts, exactly as it walks inline concepts, so tags and paths (`<scheme>/<path>`) do not depend on which document holds a concept. The scheme document holds concepts only:
+- a directive on its root is ignored;
+- `@section`, `@document` or a scheme-header directive on a concept inside it is an issue;
+- chunks under the scheme entry itself are not read, and the scheme reports how many it skipped;
+- `@render` on a document scheme is ignored, with an issue.
+
+It is read in pages of 5,000 rows, so the SQL row cap never cuts it. Past 50,000 concepts the scheme is out of force, never read in part.
+
+**Out of force.** When the reference cannot be followed (the document does not exist, is the ontology itself, holds a reserved name, is a subject document or is already named by an earlier scheme) or the ceiling is passed, the scheme is left out of the read and listed in `describe_ontology`'s `schemes_out_of_force` with the reason. The rest of the ontology stays in force, and the read is cached as usual. A fault reading the scheme document drops the scheme the same way, but the read is then partial: not cached and with no content version, so the next read tries again.
+
+**Cache and content version.** An edit inside a referenced scheme document invalidates the cached read and moves the content version, like an edit of the ontology itself. The ontology's fingerprint, the confirm gate and `ontology_version` stay on the main document. Plans across documents, accepting proposals filed in a scheme document, and releases come in later steps (P1.5 PR3–PR5). Until then a proposal filed in a scheme document shows in the read's proposals but cannot be accepted.
+
+**Size of the main document.** An ontology document with more chunks than the SQL row cap (10,000 by default) is read as partial, with an issue that says it was cut, and is read again on every call. Before, it was cut silently and cached as complete.
+
+**What the reference protects.** A referenced scheme document is guarded like the ontology document:
+- **Writes.** It is under the ontology's write guard: an agent may only file a `proposed` chunk in it. If the set of protected documents cannot be read, every agent write in the tenant scope is refused until it can (fail closed).
+- **delete_document / delete_chunk.** While it is referenced, nobody can delete the document, nor empty it through its root chunk or a concept that has narrower concepts (`scheme_document_referenced`). Remove `@document` from the scheme entry first. A leaf concept can still be deleted by an operator.
+- **copy_documents / move_documents.** Refused with `is_scheme_document`.
+- **set_remote / sync.** Refused for every caller; `diff_remote` stays allowed.
+- **classify.** A scheme document is not classified.
+- **Access control.** It is read under the ontology document's Path names, not its own, for every verb.
+- **Retention prune.** Skips its chunks, as it skips the ontology's.
+
+### Measures (RFC GM P8)
+
+A `measures` section declares numbers taken on a scheme's nodes per period, from factors of the scheme's members. One heading per measure; the first paragraph says in plain words what it reads.
+
+```markdown
+## Measures
+@section measures
+
+### standing
+How the press presents a person on each trait, per day.
+@taxonomy traits
+@members Claim
+@subject about Person
+@period day by published
+@factor polarity = placement.polarity
+@factor reliability = path published_by.reliability
+@distinct_by story max
+@rollup yes
+@decay 30d
+@scale -100 100 per 10
+@acl analysts
+```
+
+| Directive | Required | Meaning |
+|---|---|---|
+| heading | yes | The name, `[a-z][a-z0-9_-]*`, unique among measures. `count`, `share`, `shift` and `unplaced` are reserved. |
+| `@taxonomy <scheme>` | yes | The scheme in force whose nodes it is taken on. |
+| `@members <Class>` | yes | The class of things aggregated; subclasses included. |
+| `@subject <relation> <Class>` | no | Takes the measure per subject reached from the member by the relation; the relation's domain and range must fit. |
+| `@period day\|week\|month by <field>` | yes | The bucket, and the member's `date` field it counts under. |
+| `@factor <name> = <source>` | yes, one or more | One number; the value is the product of every factor. |
+| `@distinct_by <relation> max\|mean\|first` | no | Members related to one grouping thing are combined first (ties to the lowest member id; `first` = earliest by the period field), then summed. |
+| `@rollup yes\|no` | no (`yes`) | A broader node includes its narrower nodes' members; a member under two counts once. |
+| `@decay <n>d` | no | A half-life in days, 1–3650, applied when read, never stored. |
+| `@scale <lo> <hi> per <s>` | no | `clamp(sum / s, -1, 1)` mapped linearly onto `[lo, hi]`; without it the raw sum is shown. |
+| `@acl <group>` | yes | The only group that may read the measure. |
+
+**Factor sources:** `placement.<qualifier>` (a numeric qualifier on the member's `subject` statement), `member.<field>` (a number field), `path <rel>[/<rel>…].<field>` (a number field of the thing reached; each step's domain and range checked), `edge <rel>[/<rel>…].<qualifier>` (a numeric qualifier of the last relation), or a constant. A path has at most 4 relations; several things reached give their mean. A factor that cannot be read for a member makes that member contribute nothing and is listed under the point's issues, never counted as a zero.
+
+**Force.** Any issue takes that measure alone out of force: an unknown or misspelt directive, a repeated required directive, a reserved or taken name, a retired or unknown scheme, class, relation or field, a path that does not type-check, or a chunk nested under the measure. `retired` and `@locked` apply as to any entry. Any edit to a measure changes the ontology's content version.
+
+**Declaring them.** `describe_ontology` lists the measures of a confirmed ontology as `measures` (name, meaning, taxonomy, members, subject, period, factors, distinct_by, rollup, decay_days, scale, acl, in_force, issues, entry_status, locked, chunk_id) and checks there that the `@acl` group exists: a measure whose group is missing is out of force until the group exists, with no edit. `GET /v1/_ontology` lists them too. `propose_entity` cannot target a measure with a change; an operator edits it directly.
+
+**Computing.** The `node_stats` pass (`mode=compute`) computes every measure that is in force, not retired, and whose `@acl` group exists now. Its report gives the reason for each measure it skips; its `declared` field is absent when the ontology declares no measure. A member is a document of the `@members` class (subclasses included) placed under a concept of the `@taxonomy` by a live `subject` statement. Every member counts, whoever runs the pass. Points are append-only, like the built-in series, and each records the content version it was computed under, so a re-weighting never relabels old points. Changing `@decay`, `@scale`, `@acl` or the meaning writes nothing: they apply when a measure is read.
+
+**Reading.** `Document op=measure measure:<name>` reads a declared measure. Each point carries:
+- `sum`: the period's own sum;
+- `decayed_sum`: with `@decay`, every stored period up to this one, each weighted by 2^(−age/half-life);
+- `value`: the shown value, after `@scale`;
+- `members`, `groups`, `computed_at`, `content_version` and `issues`.
+
+`as_of` sets the moment the decay is taken at (default: each period's end); `shown_at` reads the points as stored at a past moment. `explain: true` with `node` (and `subject` for a measure taken per subject) returns the node's latest point term by term: each member's factors, value and contribution, `rest` (the stored sum less the listed terms; at most 200 are kept), the issues, and the sensitivity (the sum with each factor held at 1).
+
+**Access.** The ontology document's access check runs first. Then only a member of the measure's `@acl` group may read it, and the group must exist now. An unknown name, a measure with no group, a missing group and a caller outside the group all get the same refusal, so a caller learns neither that a measure exists nor what its group is called. In `explain`, a member the reader may not read shows only its contribution, under an opaque index (`withheld-N`), with no id, title, group or factors; issues naming such a member are rewritten the same way.
+
 ### A worked example
 
 A software company's policies and proposals. Each section, and most directives:
