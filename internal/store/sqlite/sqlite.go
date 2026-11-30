@@ -7765,6 +7765,35 @@ func (s *Store) ScheduleDefGet(ctx context.Context, defID string) (store.Schedul
 	return row, err
 }
 
+// inListBatch bounds the ids one IN (...) list binds, well under SQLite's
+// host-parameter limit.
+const inListBatch = 500
+
+// ScheduleDefGetMany reads the rows of defIDs in batches of inListBatch. An
+// id with no row is left out.
+func (s *Store) ScheduleDefGetMany(ctx context.Context, defIDs []string) ([]store.ScheduleDefRow, error) {
+	var out []store.ScheduleDefRow
+	for start := 0; start < len(defIDs); start += inListBatch {
+		batch := defIDs[start:min(start+inListBatch, len(defIDs))]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		// #nosec G202 -- the IN list is "?" placeholders; the ids are bound
+		rows, err := s.db.QueryContext(ctx, scheduleDefSelect+` WHERE def_id IN (`+placeholders(len(batch))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		got, err := s.scanScheduleDefRows(rows)
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got...)
+	}
+	return out, nil
+}
+
 func (s *Store) ScheduleDefGetByNameVersion(ctx context.Context, name string, version int) (store.ScheduleDefRow, error) {
 	row, err := s.scanScheduleDef(s.db.QueryRowContext(ctx, scheduleDefSelect+` WHERE name = ? AND version = ?`, name, version))
 	if err == sql.ErrNoRows {
