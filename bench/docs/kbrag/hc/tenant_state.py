@@ -75,7 +75,10 @@ def current(lc):
 
 
 def path(set_name):
-    return os.path.join(hcconfig.work(), set_name, "tenant_state.json")
+    # P4 shares P3's work directory (one spend baseline for both), so its state has its own file
+    # and never overwrites the P3 record.
+    name = "tenant_state-p4.json" if os.environ.get(hcconfig.STUDY_ENV) == "p4" else "tenant_state.json"
+    return os.path.join(hcconfig.work(), set_name, name)
 
 
 def load(set_name):

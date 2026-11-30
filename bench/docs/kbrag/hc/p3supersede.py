@@ -4,7 +4,7 @@
     python3 -I bench/docs/kbrag/hc/p3supersede.py --out <work>/p3 --set cqa --reps 1 --apply
 
 Run it with no harness running, after the server moved to a new release and before the next
-launch. A question is finished when every arm of hcconfig.P3_ARMS holds an ok row for each of
+launch. A question is finished when every arm (hcconfig.P3_ARMS, or --arms) holds an ok row for each of
 its reps 0..reps-1 and all those rows ran on one release (p3analyze.release_of). Every row of
 an unfinished question, failed attempts included, moves from runs/<arm>.jsonl to
 runs/superseded/<arm>.jsonl, so the next launch runs the whole question again on one release
@@ -24,7 +24,7 @@ import hcconfig, p3analyze  # noqa: E402
 import common  # noqa: E402
 
 
-def unfinished(rows, versions, reps, old=None):
+def unfinished(rows, versions, reps, old=None, arms=hcconfig.P3_ARMS):
     """rows: {arm: [row, ...]} -> the sorted qids that are not finished on one release. old:
     the superseded rows {arm: [row, ...]}; a live row holding one of their runs is a replay."""
     qids = {r["qid"] for rs in rows.values() for r in rs}
@@ -32,7 +32,7 @@ def unfinished(rows, versions, reps, old=None):
     out = []
     for q in sorted(qids):
         rels, done = set(), q not in replayed
-        for a in hcconfig.P3_ARMS:
+        for a in arms:
             last = common.latest(r for r in rows.get(a, []) if r["qid"] == q)
             for rep in range(reps):
                 r = last.get((q, rep))
@@ -45,11 +45,11 @@ def unfinished(rows, versions, reps, old=None):
     return out
 
 
-def supersede(d, reps, apply):
-    rows = {a: common.read_jsonl(os.path.join(d, a + ".jsonl")) for a in hcconfig.P3_ARMS}
+def supersede(d, reps, apply, arms=hcconfig.P3_ARMS):
+    rows = {a: common.read_jsonl(os.path.join(d, a + ".jsonl")) for a in arms}
     versions = common.read_jsonl(os.path.join(d, "versions.jsonl"))
-    old = {a: common.read_jsonl(os.path.join(d, "superseded", a + ".jsonl")) for a in hcconfig.P3_ARMS}
-    drop = set(unfinished(rows, versions, reps, old))
+    old = {a: common.read_jsonl(os.path.join(d, "superseded", a + ".jsonl")) for a in arms}
+    drop = set(unfinished(rows, versions, reps, old, arms))
     moved = {a: [r for r in rs if r["qid"] in drop] for a, rs in rows.items()}
     if apply:
         os.makedirs(os.path.join(d, "superseded"), exist_ok=True)
@@ -75,8 +75,9 @@ def main():
     ap.add_argument("--set", required=True, choices=hcconfig.SETS)
     ap.add_argument("--reps", type=int, required=True)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--arms", default=",".join(hcconfig.P3_ARMS), help="the study's arms (P4: p4-search,p4-walker)")
     a = ap.parse_args()
-    drop, n = supersede(os.path.join(a.out, a.set, "runs"), a.reps, a.apply)
+    drop, n = supersede(os.path.join(a.out, a.set, "runs"), a.reps, a.apply, tuple(a.arms.split(",")))
     print("%s %d question(s) unfinished: %s" % ("moved" if a.apply else "would move", len(drop), drop[:20]))
     print("rows per arm:", n)
 
