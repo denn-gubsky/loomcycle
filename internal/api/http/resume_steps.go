@@ -101,9 +101,9 @@ type resumeAttempt struct {
 	releaseEphSet    func()
 	// listener is a resumed top-level run's channel listening (RFC HL §1);
 	// nil for a sub-run.
-	listener *runListener
-	gate             tools.PauseGate
-	deregGate        func()
+	listener  *runListener
+	gate      tools.PauseGate
+	deregGate func()
 
 	runOpts      loop.RunOptions
 	residentDone func(string, *builtin.ChildCappedError)

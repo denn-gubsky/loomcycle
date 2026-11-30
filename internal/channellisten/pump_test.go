@@ -336,7 +336,7 @@ func TestPump_AResumedListenGoesOnFromTheStoredCursor(t *testing.T) {
 	h.publish(appEvents, `{"n":2}`)
 	_ = h.mustOffer() // offered, never settled: the replica went away
 
-	h2 :=&harness{t: t, st: h.st, bus: h.bus, offers: make(chan steer.Message, 16)}
+	h2 := &harness{t: t, st: h.st, bus: h.bus, offers: make(chan steer.Message, 16)}
 	p2 := h2.pump("r1", nil)
 	if err := p2.Listen(context.Background(), appEvents, FromStored); err != nil {
 		t.Fatal(err)
