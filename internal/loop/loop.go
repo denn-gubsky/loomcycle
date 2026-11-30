@@ -98,6 +98,16 @@ type RunOptions struct {
 	// event + emit the EventSteer SSE event. Same "cheap, loop-goroutine,
 	// tolerate failures" contract as OnHeartbeat.
 	OnSteer func(steer.Message)
+	// OnChannel fires once per channel delivery (steer.KindChannel) the run
+	// appended to its conversation, before the delivery is settled as taken,
+	// so the runner records it (RFC HL §1). nil refuses every delivery: a
+	// turn the transcript does not hold would be lost on resume.
+	OnChannel func(steer.Message)
+	// ChannelBacklog, when set, returns the deliveries waiting on channels
+	// that do not wake the run. The loop asks for them where a turn begins for
+	// another reason — an operator's turn or a waking delivery ending a park —
+	// and appends them before that turn's first model call.
+	ChannelBacklog func(context.Context) []steer.Message
 	// CloseSteerIfEmpty, when non-nil, closes SteerQueue to new messages if
 	// nothing is waiting in it, atomically with respect to a push, and reports
 	// whether it did. A run that is finishing (not interactive, not held)
@@ -1561,13 +1571,27 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 		if m.IsVerdict() {
 			continue // this run is waiting for work, not held for a verdict
 		}
-		messages = append(messages, providers.Message{
-			Role:    "user",
-			Content: steerTurnContent(m), // an operator's turn: dialogue, like the prompt
-		})
-		if opts.OnSteer != nil {
-			opts.OnSteer(m)
+		if m.IsChannel() {
+			// Only a channel listened to with wake ends a park. A delivery from
+			// another one stays in the channel and comes with the next turn.
+			if m.Channel == nil || !m.Channel.Wake {
+				m.SettleChannel(false)
+				continue
+			}
+			var took bool
+			if messages, took = opts.takeChannel(messages, m); !took {
+				continue
+			}
+		} else {
+			messages = append(messages, providers.Message{
+				Role:    "user",
+				Content: steerTurnContent(m), // an operator's turn: dialogue, like the prompt
+			})
+			if opts.OnSteer != nil {
+				opts.OnSteer(m)
+			}
 		}
+		messages = opts.appendChannelBacklog(ctx, messages)
 		// RFC DC P3: a real operator turn is the ONE moment a parked run's
 		// routing may have been retuned while it waited. Done here rather than
 		// at each of the three park call sites so there is one place it can be
@@ -2334,11 +2358,17 @@ func shouldAutoCompact(c *config.Compaction, used, window, iter, lastCompactIter
 // operator turn and must not be persisted as a user_input replay row). Returns
 // the (possibly compacted) messages + whether a compaction was applied, so the
 // caller can refresh the context footprint (lastCtxTokens) after a shrink.
-func drainSteer(q <-chan steer.Message, messages []providers.Message, onSteer func(steer.Message), emit func(providers.Event)) ([]providers.Message, bool) {
+func drainSteer(q <-chan steer.Message, messages []providers.Message, onSteer func(steer.Message), takeChannel func([]providers.Message, steer.Message) ([]providers.Message, bool), emit func(providers.Event)) ([]providers.Message, bool) {
 	compacted := false
 	for {
 		select {
 		case m := <-q:
+			if m.IsChannel() {
+				// Mid-run, every channel's delivery is taken: the run is
+				// about to call the model anyway.
+				messages, _ = takeChannel(messages, m)
+				continue
+			}
 			if m.Kind == steer.KindCompact {
 				messages = applyCompactSummary(messages, m.Text, m.KeepN, m.KeepFirst, emit)
 				compacted = true
@@ -2400,7 +2430,14 @@ func finishSteer(opts *RunOptions, messages []providers.Message, canAnswer bool,
 					opts.OnSteer(m)
 				}
 			}
-			messages, c = drainSteer(opts.SteerQueue, messages, onSteer, emit)
+			// A delivery taken here is a turn the run must answer before it
+			// finishes, as an operator's message is.
+			takeChannel := func(ms []providers.Message, m steer.Message) ([]providers.Message, bool) {
+				ms, took := opts.takeChannel(ms, m)
+				answer = answer || took
+				return ms, took
+			}
+			messages, c = drainSteer(opts.SteerQueue, messages, onSteer, takeChannel, emit)
 		} else {
 			messages, c = drainSteerUnanswerable(opts.SteerQueue, messages, emit)
 		}
@@ -2425,6 +2462,10 @@ func drainSteerUnanswerable(q <-chan steer.Message, messages []providers.Message
 				messages = applyCompactSummary(messages, m.Text, m.KeepN, m.KeepFirst, emit)
 				compacted = true
 			case m.IsVerdict():
+			case m.IsChannel():
+				// Left in the channel, unread by this run: nothing is lost,
+				// so nothing needs saying.
+				m.SettleChannel(false)
 			default:
 				emit(providers.Event{Type: providers.EventError,
 					Error: "an operator message arrived after the final answer and the run has no iteration left to answer it: " + clipRunes(m.Text, 200)})
@@ -4000,7 +4041,7 @@ func (s *runState) takeBoundaryInput() {
 	// user turns, which every provider accepts (replay already emits them).
 	if s.opts.SteerQueue != nil {
 		var steerCompacted bool
-		s.messages, steerCompacted = drainSteer(s.opts.SteerQueue, s.messages, s.opts.OnSteer, s.emit)
+		s.messages, steerCompacted = drainSteer(s.opts.SteerQueue, s.messages, s.opts.OnSteer, s.opts.takeChannel, s.emit)
 		if steerCompacted {
 			// A steer-delivered compaction shrank the running history; refresh
 			// the footprint so the auto-compact check + op=self below reflect
@@ -5768,18 +5809,19 @@ func untrustedKind(kind string) string {
 // declare. Anything else is normalised to "untrusted" so a caller can't
 // inject a tag that the model treats as a trusted boundary (e.g. "system").
 var allowedUntrustedKinds = map[string]bool{
-	"untrusted":       true,
-	"web_content":     true,
-	"uploaded_cv":     true,
-	"qa_question":     true,
-	"user_input":      true,
-	"tool_output":     true,
-	"search_result":   true,
-	"run_metadata":    true, // non-secret metadata projected from an external trigger body
-	"file_content":    true, // text extracted from a file a tool returned (File op=extract)
-	"attached_file":   true, // a file a person attached in a chat, named by its inbox ref (RFC HE)
-	RecentHistoryKind: true, // the user's earlier chats, preloaded into a new one (RFC HE F3)
-	fence.CodeKind:    true, // kept exactly as written, under a boundary derived from the text
+	"untrusted":        true,
+	"web_content":      true,
+	"uploaded_cv":      true,
+	"qa_question":      true,
+	"user_input":       true,
+	"tool_output":      true,
+	"search_result":    true,
+	"run_metadata":     true, // non-secret metadata projected from an external trigger body
+	"file_content":     true, // text extracted from a file a tool returned (File op=extract)
+	"attached_file":    true, // a file a person attached in a chat, named by its inbox ref (RFC HE)
+	RecentHistoryKind:  true, // the user's earlier chats, preloaded into a new one (RFC HE F3)
+	ChannelMessageKind: true, // a message on a channel the run listens to (RFC HL)
+	fence.CodeKind:     true, // kept exactly as written, under a boundary derived from the text
 }
 
 // RuntimeOnlyKind is the untrusted kind only the runtime may write: it marks
@@ -5793,7 +5835,7 @@ const RuntimeOnlyKind = "run_metadata"
 const RecentHistoryKind = "recent_history"
 
 // runtimeOnlyKinds are the kinds DemoteRuntimeKinds takes from a caller.
-var runtimeOnlyKinds = map[string]bool{RuntimeOnlyKind: true, RecentHistoryKind: true}
+var runtimeOnlyKinds = map[string]bool{RuntimeOnlyKind: true, RecentHistoryKind: true, ChannelMessageKind: true}
 
 // DemoteRuntimeKinds returns segs with every untrusted-block a caller labelled
 // with a runtime-only kind relabelled "untrusted". Every intake applies it to

@@ -230,6 +230,11 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 			return 0, false
 		}
 		switch {
+		case m.IsChannel():
+			// A run held for review takes no new input but a ruling; the
+			// delivery stays in the channel for after the hold.
+			m.SettleChannel(false)
+			return 0, false
 		case m.Kind == steer.KindCompact:
 			messages = applyCompactSummary(messages, m.Text, m.KeepN, m.KeepFirst, emit)
 			lastCtxTokens = estimatePromptTokens(preambleTokens, messages)

@@ -56,6 +56,50 @@ const (
 // compaction.
 func (m Message) IsVerdict() bool { return m.Kind == KindApprove || m.Kind == KindReject }
 
+// KindChannel is a delivery from a channel the run listens to (RFC HL §1):
+// messages other parties published, put into the run by the runtime. It is
+// never the operator's turn. The loop appends it as a fenced turn of its own
+// and reports through Settle whether it did, so the deliverer commits the
+// run's cursor only for what the run took.
+//
+// A delivery is local to the replica running the run: Settle is a function
+// and cannot cross the backplane, so Push never routes one elsewhere.
+const KindChannel = "channel"
+
+// IsChannel reports whether m is a channel delivery.
+func (m Message) IsChannel() bool { return m.Kind == KindChannel }
+
+// SettleChannel tells the deliverer what became of a channel delivery:
+// recorded is true when the run appended it to its conversation, false when
+// it refused it (held for review, no iteration left, parked and the channel
+// does not wake it), so it stays in the channel to be offered again. Every
+// path that reads a delivery from the queue calls it exactly once.
+func (m Message) SettleChannel(recorded bool) {
+	if m.Settle != nil {
+		m.Settle(recorded)
+	}
+}
+
+// ChannelBatch is what one delivery carries: messages of one channel, oldest
+// first.
+type ChannelBatch struct {
+	// Channel is the name the run listens under, as the agent wrote it.
+	Channel string
+	// Wake is whether the channel was listened to with wake: such a delivery
+	// may end a park.
+	Wake     bool
+	Messages []ChannelItem
+}
+
+// ChannelItem is one channel message. Publisher is the runtime's record of
+// who published it, not anything the publisher wrote; Payload is what the
+// publisher wrote and is untrusted.
+type ChannelItem struct {
+	ID        string
+	Publisher string
+	Payload   string
+}
+
 // Message is one operator-injected steering instruction (Kind == "") or a
 // control message (e.g. KindCompact). Carried over the same per-run queue so
 // the loop applies it at its next iteration / park boundary.
@@ -79,6 +123,11 @@ type Message struct {
 	// it, fences included, for whatever reads only Text (a stateful
 	// provider, an error naming the turn).
 	Content []Block
+	// Channel and Settle accompany a KindChannel delivery. Settle is called
+	// once by whichever path reads the message (see SettleChannel). Neither
+	// is serialised: a delivery never leaves the replica.
+	Channel *ChannelBatch
+	Settle  func(recorded bool)
 }
 
 // Block is one content block of an operator turn: Type is "trusted-text" (or
@@ -212,7 +261,9 @@ func (r *Registry) Push(ctx context.Context, runID string, m Message) (bool, err
 		return delivered, err
 	}
 	r.mu.RUnlock()
-	if cluster == nil {
+	if cluster == nil || m.IsChannel() {
+		// A delivery is offered only to a run on this replica: its Settle
+		// cannot travel to another one.
 		return false, ErrRunNotFound
 	}
 	// A verdict-only run on another replica refuses there (PushLocal).

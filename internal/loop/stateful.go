@@ -126,6 +126,12 @@ func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, e
 		if m.IsVerdict() {
 			continue // a stateful run is never held for review
 		}
+		if m.IsChannel() {
+			// Not delivered to a stateful run in RFC HL P1: its turns are
+			// framed as the operator's words, which a channel message is not.
+			m.SettleChannel(false)
+			continue
+		}
 		if opts.OnSteer != nil {
 			opts.OnSteer(m)
 		}
@@ -154,6 +160,10 @@ func takeStatefulSteer(opts *RunOptions, canAnswer bool, emit func(providers.Eve
 				return said
 			}
 			if m.Kind == steer.KindCompact || m.IsVerdict() {
+				continue
+			}
+			if m.IsChannel() {
+				m.SettleChannel(false) // as parkForStatefulTurn refuses it
 				continue
 			}
 			if !canAnswer {

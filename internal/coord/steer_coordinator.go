@@ -101,6 +101,10 @@ func NewSteerCoordinator(cfg SteerCoordinatorConfig) (*SteerCoordinator, error) 
 	}, nil
 }
 
+// ErrChannelDeliveryNotRouted is PushRemote's refusal of a channel delivery:
+// one is offered only to a run on the replica that reads the channel for it.
+var ErrChannelDeliveryNotRouted = errors.New("coord: a channel delivery is not routed to another replica")
+
 type steerEventPayload struct {
 	RunID       string `json:"run_id"`
 	Text        string `json:"text"`
@@ -130,6 +134,11 @@ type steerAckPayload struct {
 // a 404 (no reachably-live run). found=true ⇒ the run was reached; delivered
 // reports whether the owner's per-run buffer accepted it.
 func (c *SteerCoordinator) PushRemote(ctx context.Context, runID string, m steer.Message) (bool, bool, error) {
+	if m.IsChannel() {
+		// Its Settle stays behind on this replica, so the owner could never
+		// say whether the run took it (RFC HL P1, B3).
+		return false, false, ErrChannelDeliveryNotRouted
+	}
 	run, err := c.store.GetRun(ctx, runID)
 	if err != nil {
 		var notFound *store.ErrNotFound
@@ -226,6 +235,12 @@ func (c *SteerCoordinator) RunSteerSubscriber(ctx context.Context, reg *steer.Re
 		var p steerEventPayload
 		if err := json.Unmarshal(evt.Payload, &p); err != nil {
 			slog.Warn("coord: malformed steer event", "err", err)
+			continue
+		}
+		if p.Kind == steer.KindChannel {
+			// No replica sends one (PushRemote refuses it), and one that
+			// arrived would have no Settle to answer: never a run's input.
+			slog.Warn("coord: dropped a channel delivery from the backplane", "run_id", p.RunID, "from_replica", p.FromReplica)
 			continue
 		}
 		delivered, found, closed := reg.PushLocal(p.RunID, steer.Message{
