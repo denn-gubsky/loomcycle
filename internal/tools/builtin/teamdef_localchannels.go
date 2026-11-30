@@ -145,7 +145,7 @@ func localAgentChannelGrantIssues(def teamgraph.Definition) []teamIssue {
 		for _, side := range []struct {
 			key  string
 			list []string
-		}{{"publish", ov.Channels.Publish}, {"subscribe", ov.Channels.Subscribe}} {
+		}{{"publish", ov.Channels.Publish}, {"subscribe", ov.Channels.Subscribe}, {"listen", ov.Channels.Listen}} {
 			for i, entry := range side.list {
 				entry = strings.TrimSpace(entry)
 				path := fmt.Sprintf("%s.channels.%s[%d]", teamgraph.PathKey("local.agents", agent), side.key, i)

@@ -844,6 +844,8 @@ type CoreBlocksPolicyValue struct {
 //     channel names (with optional trailing "/*" wildcard) the agent
 //     may post to.
 //   - Subscribe is the matching allowlist for subscribe / peek / ack.
+//   - Listen is the agent's `channels.listen` allowlist (RFC HL §1): the
+//     channels a run may listen to, whose messages may start its turns.
 //   - Channels is a snapshot of the operator's `channels:` block,
 //     keyed by channel name. Carries per-channel defaults (scope,
 //     default_ttl, max_messages, semantic) so the tool layer can
@@ -861,6 +863,7 @@ type CoreBlocksPolicyValue struct {
 type ChannelPolicyValue struct {
 	Publish   []string
 	Subscribe []string
+	Listen    []string
 	Channels  map[string]ChannelDef
 
 	// AllPublish / AllSubscribe lift the allowlist entirely for that side.
@@ -871,6 +874,8 @@ type ChannelPolicyValue struct {
 	// sentinel value in the list precisely so a future reader cannot mistake
 	// one for the other, and so no operator-authored yaml can ever produce it:
 	// the field has no config path.
+	//
+	// There is no AllListen: only a run listens, so no plane holds them all.
 	AllPublish   bool
 	AllSubscribe bool
 }
@@ -885,6 +890,8 @@ func (p ChannelPolicyValue) GrantsFor(side string) (all bool, allowlist []string
 		return p.AllPublish, p.Publish
 	case "subscribe":
 		return p.AllSubscribe, p.Subscribe
+	case "listen":
+		return false, p.Listen
 	}
 	return false, nil
 }

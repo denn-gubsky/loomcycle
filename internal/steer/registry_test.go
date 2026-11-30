@@ -168,3 +168,50 @@ func TestRegistry_EveryAcceptedPushIsReadBeforeTheQueueCloses(t *testing.T) {
 		dereg()
 	}
 }
+
+// countingCluster records every push routed to another replica.
+type countingCluster struct{ pushes int }
+
+func (c *countingCluster) PushRemote(context.Context, string, Message) (bool, bool, error) {
+	c.pushes++
+	return true, true, nil
+}
+
+// A channel delivery is offered only to a run on this replica (RFC HL P1):
+// on a local miss it is refused as for an ended run and never handed to the
+// cluster, where its Settle could not follow it. An operator turn still is.
+func TestPush_AChannelDeliveryIsNeverRoutedToTheCluster(t *testing.T) {
+	r := NewRegistry(4)
+	c := &countingCluster{}
+	r.SetClusterSteerer(c)
+
+	delivery := Message{Kind: KindChannel, Channel: &ChannelBatch{Channel: "news"}}
+	if ok, err := r.Push(context.Background(), "elsewhere", delivery); ok || !errors.Is(err, ErrRunNotFound) {
+		t.Fatalf("Push = (%v, %v), want ErrRunNotFound", ok, err)
+	}
+	if c.pushes != 0 {
+		t.Fatalf("the delivery was routed to the cluster %d times", c.pushes)
+	}
+	if ok, err := r.Push(context.Background(), "elsewhere", Message{Text: "hi"}); !ok || err != nil || c.pushes != 1 {
+		t.Fatalf("an operator turn: Push = (%v, %v), cluster pushes %d; want it routed", ok, err, c.pushes)
+	}
+
+	q, dereg := r.Register(Entry{RunID: "here"})
+	defer dereg()
+	if ok, err := r.Push(context.Background(), "here", delivery); !ok || err != nil {
+		t.Fatalf("a local run: Push = (%v, %v), want it queued", ok, err)
+	}
+	if got := <-q; !got.IsChannel() || got.Channel.Channel != "news" {
+		t.Errorf("queued %+v, want the delivery", got)
+	}
+}
+
+// SettleChannel calls Settle once with the outcome, and is safe without one.
+func TestSettleChannel_ReportsTheOutcome(t *testing.T) {
+	var got []bool
+	Message{Kind: KindChannel, Settle: func(r bool) { got = append(got, r) }}.SettleChannel(true)
+	Message{Kind: KindChannel}.SettleChannel(false) // no Settle: nothing to call
+	if len(got) != 1 || !got[0] {
+		t.Errorf("Settle calls = %v, want [true]", got)
+	}
+}

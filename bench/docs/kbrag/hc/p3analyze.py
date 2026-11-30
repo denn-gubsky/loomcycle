@@ -27,14 +27,14 @@ ARMS = hcconfig.P3_ARMS
 BASE = "p3-base"
 
 
-def load(out, set_name):
+def load(out, set_name, arms=ARMS):
     d = os.path.join(out, set_name)
     rd = lambda sub, arm: common.read_jsonl(os.path.join(d, sub, arm + ".jsonl"))  # noqa: E731
-    return {"runs": {a: common.latest(rd("runs", a)) for a in ARMS},
+    return {"runs": {a: common.latest(rd("runs", a)) for a in arms},
             "condensed": {a: {(r["qid"], r["rep"], r["attempt"]): r for r in rd("condensed", a) if r["status"] == "ok"}
-                          for a in ARMS},
+                          for a in arms},
             "versions": common.read_jsonl(os.path.join(d, "runs", "versions.jsonl")),
-            "superseded": {a: rd(os.path.join("runs", "superseded"), a) for a in ARMS},
+            "superseded": {a: rd(os.path.join("runs", "superseded"), a) for a in arms},
             "events": common.read_jsonl(os.path.join(d, "runs", "events.jsonl"))}
 
 
@@ -97,15 +97,15 @@ def replayed_qids(rows, old):
     return {r["qid"] for rs in rows.values() for r in rs if seen.intersection(r.get("run_ids") or [])}
 
 
-def per_question_release(L, qids):
+def per_question_release(L, qids, arms=ARMS):
     """{qid: release} over the latest ok row of every arm; a question whose arms ran on more
     than one release (or on an unknown one), or that holds a replayed run, maps to None."""
     out = {}
-    live = {a: list(L["runs"][a].values()) for a in ARMS}
+    live = {a: list(L["runs"][a].values()) for a in arms}
     replayed = replayed_qids(live, L.get("superseded") or {})
     for q in qids:
         rels = {None} if q in replayed else set()
-        for a in ARMS:
+        for a in arms:
             for r in L["runs"][a].values():
                 if r["qid"] == q and r["status"] == "ok":
                     rels.add(release_of(r, L["versions"]))
@@ -114,8 +114,8 @@ def per_question_release(L, qids):
     return out
 
 
-def one_release(L, qids):
-    per = per_question_release(L, qids)
+def one_release(L, qids, arms=ARMS):
+    per = per_question_release(L, qids, arms)
     mixed = sorted(q for q, r in per.items() if r is None)
     counts = {}
     for r in per.values():

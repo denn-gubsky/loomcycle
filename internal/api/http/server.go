@@ -3067,10 +3067,11 @@ func (s *Server) mergedChannelDefsFor(ctx context.Context, tenantID string, incl
 // skipped when the agent has no channel allowlist at all (it can't touch a
 // channel either way), so the common no-channels run pays nothing.
 func (s *Server) channelPolicyForAgent(ctx context.Context, agentDef config.AgentDef) tools.ChannelPolicyValue {
-	includeRuntime := len(agentDef.Channels.Publish) > 0 || len(agentDef.Channels.Subscribe) > 0
+	includeRuntime := len(agentDef.Channels.Publish) > 0 || len(agentDef.Channels.Subscribe) > 0 || len(agentDef.Channels.Listen) > 0
 	return s.withTeamLocalChannels(ctx, agentDef, tools.ChannelPolicyValue{
 		Publish:   agentDef.Channels.Publish,
 		Subscribe: agentDef.Channels.Subscribe,
+		Listen:    agentDef.Channels.Listen,
 		Channels:  s.mergedChannelDefs(ctx, includeRuntime),
 	})
 }

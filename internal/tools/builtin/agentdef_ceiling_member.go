@@ -43,7 +43,8 @@ import (
 //	                         member may set one freely (no plane stamps a
 //	                         member's own modes)
 //	ceilChannels             the plane's grant; each publish/subscribe is asked
-//	                         of the runner's rules in the run
+//	                         of the runner's rules in the run. No plane grants
+//	                         listen (RFC HL §6), so a member may set none
 //	ceilSkills               the plane's grant; the runner's rules narrow skills
 //	                         at run start
 //	ceilEvaluation           the token's grant (submit_self for a member)

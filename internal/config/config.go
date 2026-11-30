@@ -307,6 +307,12 @@ type Config struct {
 	// (Resolved).
 	Workspace WorkspaceConfig `yaml:"workspace,omitempty"`
 
+	// ChannelListen is the `channel_listen:` block (RFC HL §1): whether a run
+	// may listen to a channel and take its messages as turns
+	// (channel_listen.go). Absent, nothing listens. Defaults are applied at
+	// use (Resolved).
+	ChannelListen ChannelListenConfig `yaml:"channel_listen,omitempty"`
+
 	// Observability is the `observability:` block: settings of the trace
 	// export that belong in config rather than the OTEL_* environment
 	// (observability.go). Read at startup.
@@ -3557,6 +3563,11 @@ type AgentChannelACL struct {
 	// register_agent) JSON shape is clean snake_case — yaml-load is unaffected.
 	Publish   []string `yaml:"publish" json:"publish,omitempty"`
 	Subscribe []string `yaml:"subscribe" json:"subscribe,omitempty"`
+	// Listen is the channels a run of this agent may listen to (RFC HL §1):
+	// whoever may publish there can start a turn in the run, so it is an
+	// allowlist of its own, never implied by Subscribe. Matched like the
+	// other two (an exact name or a trailing "/*").
+	Listen []string `yaml:"listen" json:"listen,omitempty"`
 }
 
 // ScheduledRun is one entry in the v1.x RFC E `scheduled_runs:` yaml
@@ -6547,6 +6558,7 @@ func agentFromDiscovered(d *agents.Agent) AgentDef {
 		Channels: AgentChannelACL{
 			Publish:   d.Channels.Publish,
 			Subscribe: d.Channels.Subscribe,
+			Listen:    d.Channels.Listen,
 		},
 		AgentDefScopes:   d.AgentDefScopes,
 		VolumeDefScopes:  d.VolumeDefScopes,
@@ -6752,6 +6764,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.Channels.Subscribe != nil {
 		out.Channels.Subscribe = override.Channels.Subscribe
+	}
+	if override.Channels.Listen != nil {
+		out.Channels.Listen = override.Channels.Listen
 	}
 	if override.AgentDefScopes != nil {
 		out.AgentDefScopes = override.AgentDefScopes
@@ -7586,7 +7601,7 @@ func agentGateWarnings(name string, a AgentDef) []string {
 	if has("Evaluation") && len(a.EvaluationScopes) == 0 {
 		w = append(w, fmt.Sprintf("agent %q: tools includes Evaluation but evaluation_scopes is empty — it will resolve to [submit_self], so the agent may evaluate its OWN run and nothing else; set evaluation_scopes to widen, or [\"-*\"] to grant none", name))
 	}
-	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 {
+	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 && len(a.Channels.Listen) == 0 {
 		w = append(w, fmt.Sprintf("agent %q: tools includes Channel but channels.publish and channels.subscribe are both empty — every Channel op will default-deny", name))
 	}
 	w = append(w, cryptoGateWarnings(name, a, has(CryptoToolName))...)
@@ -8064,6 +8079,9 @@ func validate(c *Config) error {
 		return err
 	}
 	if err := validateWorkspace(c); err != nil {
+		return err
+	}
+	if err := validateChannelListen(c.ChannelListen); err != nil {
 		return err
 	}
 	for name, agent := range c.Agents {

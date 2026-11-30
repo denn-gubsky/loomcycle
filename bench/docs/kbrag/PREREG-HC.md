@@ -590,3 +590,66 @@ it had never used.
 After the current launch, `p3supersede.py --apply` sets both questions aside again, and a last
 launch runs them under new keys. Tests: `TestReplay` (a re-run gets attempt 2; a replayed run
 fails check 9 and is superseded again); each fails without its fix.
+
+## Amendment 4 — 2026-11-30 (RFC HC P4: the fate of `kb/search`; committed before any scored P4 run)
+
+P3 ended on 2026-11-30 with no option adopted (results in the store: `rfc-hc-results`, section
+"P3 — the search options"). The owner then opened P4, RFC HC §7: decide D2, whether `kb/search`
+stays the escalation step after the first call or is retired in favour of `kb/walker`. RFC
+§2.8 and §6.5 make the decision on the escalated questions alone: `kb/search` is retired when
+the walker answers them at least as well, at no more cost. The owner made three rulings on
+2026-11-30:
+
+- **Questions.** The 43 ConditionalQA test questions that the production setting escalated: an
+  ok row with a route starting `answer ->` in the gate study's `kb-first` arm
+  (`study/cqa/runs/kb-first.jsonl`, any rep) or in P3's `p3-base` arm
+  (`p3/cqa/runs/p3-base.jsonl`, live rows). The selection reads routes only, never scores. The
+  list is frozen in `hcconfig.P4_QIDS`. The walker-set questions the same arms escalated
+  (p7-q01, p7-q20) run too and are reported apart; they are never part of the rule.
+- **Mechanics.** Both loops answer every question directly, three runs each. Re-running the
+  first call would often answer the question itself, which leaves nothing to compare. The
+  arms therefore skip the first call, and neither gets the ids the first call read.
+- **Rule: RFC §2.8 as written.** `kb/search` is retired when the walker's mean condensed F1
+  over the 43 questions is at least `kb/search`'s (point estimate, difference ≥ 0), and the
+  walker's mean USD per question is no higher. Otherwise `kb/search` stays the escalation
+  step (D2's first option). The CI and p are reported but decide nothing.
+
+### Arms
+
+Each arm runs its own tenant-side copy of `kb/ask`: the server's `kb/ask` (v1.175.0) with its
+route line fixed (`p4copies.py`). The arms run with `first_call: false`, so the copies differ
+only in that line.
+
+| arm | route | what runs | content_sha256 (both tenants) |
+|---|---|---|---|
+| `p4-search` | `search` | `kb/search`, then `kb/walker` on partial coverage, as an escalated question goes today | `f663bdfb…e257` |
+| `p4-walker` | `walker` | `kb/walker` alone | `d56591a6…a66f` |
+
+The classifier still runs in both arms. Its result only feeds the search path's
+partial-coverage rule, as it does today.
+
+### Runs
+
+- **ConditionalQA:** the 43 questions, three runs each, both arms, interleaved (seeded order, arm
+  order rotated per question). Output root `<work>/p4`.
+- **Walker set:** p7-q01 and p7-q20, three runs each, both arms.
+- **Work directory and spend:** P3's work directory and P3's spend baseline. The $19 stop
+  therefore counts P3 and P4 together (P3 used about $5.4).
+- **Tenant state:** recorded with `KBRAG_HC_STUDY=p4`, which watches the copies, `kb/classify`,
+  `kb/search`, `kb/screen` and `kb/walker`, in its own file (`tenant_state-p4.json`).
+- **Release:** Amendment 3 holds. Every row carries its release, a release change stops the
+  runner, and `p3supersede`'s rule applies per question.
+- **Smoke test (not scored):** dev-0 and dev-1, one run per arm, under `<work>/p4-smoke`. Both
+  routes ran as named.
+
+### Analysis (`p4analyze.py`)
+
+- **Per arm:** each question's score is its mean condensed F1 over its three runs. The arm also
+  reports cited-page recall, USD per question, wall time and routes.
+- **Difference:** walker − search per question, with a paired bootstrap 95% CI and a two-sided
+  p (10,000 resamples, seed 1).
+- **The rule needs:** both arms complete (every question, every run ok and condensed); check 2
+  (annotated); check 9 (each question's runs of both arms on one release); and no spend stop,
+  provider violation or tenant-state change.
+- **Walker set:** mean cited-document F1 per arm on the escalated walker questions that have
+  document gold. Reported apart.

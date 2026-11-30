@@ -310,6 +310,11 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 			return fmt.Errorf("agent %q: channels.subscribe[%d]: %w", name, i, err)
 		}
 	}
+	for i, ch := range agent.Channels.Listen {
+		if err := validateAgentChannelEntry(c.Channels, ch); err != nil {
+			return fmt.Errorf("agent %q: channels.listen[%d]: %w", name, i, err)
+		}
+	}
 	// AgentDef tool (v0.8.5): validate agent_def_scopes entries.
 	// Closed set: "self" / "named:<name>" / "any".
 	for i, sc := range agent.AgentDefScopes {

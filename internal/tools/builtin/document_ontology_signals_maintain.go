@@ -32,14 +32,15 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// The opt-in signals. P7.8 adds undeclared_fields and near_duplicates.
+// The opt-in signals. P7.8's undeclared_fields and near_duplicates are in
+// document_ontology_signals_fields.go.
 const (
 	signalRecurringSubjects = "recurring_subjects"
 	signalUnusedEntries     = "unused_entries"
 )
 
 // knownMaintainSignals is what `signals` takes, in the order the refusal names them.
-var knownMaintainSignals = []string{signalRecurringSubjects, signalUnusedEntries}
+var knownMaintainSignals = []string{signalRecurringSubjects, signalUndeclaredFields, signalNearDuplicates, signalUnusedEntries}
 
 const (
 	// recurringSubjectFloor is how many distinct other documents must hold a live
@@ -145,7 +146,7 @@ func (d *Document) fillMaintainSignals(ctx context.Context, key, at sqlmem.Scope
 		}
 		out.UnusedEntries = &s
 	}
-	return nil
+	return d.fillFieldSignals(ctx, key, at, held, mscope, read, want, out)
 }
 
 // recurringSubjects lists the tenant-scope subjects of an instanced class that live

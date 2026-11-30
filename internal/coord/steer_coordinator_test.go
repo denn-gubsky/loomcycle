@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -267,5 +269,46 @@ func TestSteerCoordinator_AClosedQueueOnTheOwnerReadsAsNotFound(t *testing.T) {
 	}
 	if len(q) != 0 {
 		t.Errorf("the closed queue holds %d message(s), want none", len(q))
+	}
+}
+
+// A channel delivery is never routed to another replica (RFC HL P1, B3): its
+// Settle stays behind, so the owner could not say whether the run took it.
+// PushRemote refuses it before anything is published, and an owner that
+// receives one anyway drops it rather than hand it to the run.
+func TestSteerCoordinator_AChannelDeliveryIsNotRouted(t *testing.T) {
+	bp := newMemBackplane()
+	const owner = "replica-B"
+	runs := map[string]store.Run{"run-1": {ID: "run-1", Status: store.RunRunning, ReplicaID: owner}}
+	a := newSteerCoord(t, bp, "replica-A", runs, true)
+	b := newSteerCoord(t, bp, owner, runs, true)
+	ownerReg := steer.NewRegistry(4)
+	q, dereg := ownerReg.Register(steer.Entry{RunID: "run-1"})
+	defer dereg()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go b.RunSteerSubscriber(ctx, ownerReg)
+	go a.RunSteerAckSubscriber(ctx)
+	time.Sleep(30 * time.Millisecond)
+
+	settled := false
+	m := steer.Message{Kind: steer.KindChannel, Channel: &steer.ChannelBatch{Channel: "news"},
+		Settle: func(bool) { settled = true }}
+	delivered, found, err := a.PushRemote(context.Background(), "run-1", m)
+	if !errors.Is(err, ErrChannelDeliveryNotRouted) || delivered || found {
+		t.Fatalf("PushRemote = (%v, %v, %v), want a refusal", delivered, found, err)
+	}
+	if settled {
+		t.Error("a refused delivery was settled; the deliverer keeps it")
+	}
+
+	forged, _ := json.Marshal(steerEventPayload{RunID: "run-1", Kind: steer.KindChannel, Text: "x", FromReplica: "replica-A"})
+	if err := bp.Publish(ctx, topicSteer, forged); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-q:
+		t.Fatalf("the owner's run received %+v from the backplane", got)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

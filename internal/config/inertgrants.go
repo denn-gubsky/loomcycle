@@ -91,7 +91,7 @@ func InertToolGrants(a AgentDef) []InertToolGrant {
 		})
 	}
 	// Channel: granted, but neither side of the ACL carries anything.
-	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 {
+	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 && len(a.Channels.Listen) == 0 {
 		out = append(out, InertToolGrant{
 			Tool: "Channel", Gate: "channels",
 			Message: "`Channel` is in this agent's tools but `channels.publish` and `channels.subscribe` are both empty, so every Channel call is refused. Set one, or drop the tool.",

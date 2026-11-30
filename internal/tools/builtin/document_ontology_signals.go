@@ -73,6 +73,9 @@ type OntologySignals struct {
 	// absent unless asked, so the default answer is unchanged.
 	RecurringSubjects *RecurringSubjectsSignal `json:"recurring_subjects,omitempty"`
 	UnusedEntries     *UnusedEntriesSignal     `json:"unused_entries,omitempty"`
+	// RFC GQ P7.8 (document_ontology_signals_fields.go).
+	UndeclaredFields *UndeclaredFieldsSignal `json:"undeclared_fields,omitempty"`
+	NearDuplicates   *NearDuplicatesSignal   `json:"near_duplicates,omitempty"`
 }
 
 // OntologySignalsOntology says which ontology the signals were read against.

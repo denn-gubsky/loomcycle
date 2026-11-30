@@ -92,7 +92,7 @@ def overlays(lib, kb):
     return out
 
 
-def apply_one(lc, lib, name, ov, apply):
+def apply_one(lc, lib, name, ov, apply, description="kb P3 study arm copy (tenant-side, not shipped)"):
     act = (lib.get(name) or {}).get("active_def_id")
     if act:
         row = lc.agentdef("get", def_id=act)
@@ -102,7 +102,7 @@ def apply_one(lc, lib, name, ov, apply):
     if not apply:
         return ("would fork" if act else "would create"), act, None
     r = lc.agentdef("fork" if act else "create", name=name, overlay=ov, promote=True,
-                    description="kb P3 study arm copy (tenant-side, not shipped)")
+                    description=description)
     did = r.get("def_id")
     row = lc.agentdef("get", def_id=did)
     b = tenant_state._body(row)

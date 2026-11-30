@@ -417,7 +417,7 @@ def arm_oracle(lc, data, arm, q, rep, attempt, usage, row, ctx):
 
 ARM_FN = {"kb-today": arm_agent, "kb-first": arm_agent, "kb-today+answer-first": arm_agent, "rag-lc": arm_agent,
           "oracle": arm_oracle}
-ARM_FN.update({a: arm_agent for a in hcconfig.P3_ARMS})
+ARM_FN.update({a: arm_agent for a in hcconfig.P3_ARMS + hcconfig.P4_ARMS})
 
 
 # --- the runner --------------------------------------------------------------------
@@ -446,11 +446,11 @@ class Runner:
         self.split_map = split_map      # qid -> "dev" | "test" (ConditionalQA only)
         self.digest = None
         self.release = None             # "version@commit" read at the launch's start, on every row
-        self.rows = {a: common.read_jsonl(self.path(a)) for a in hcconfig.ARMS + hcconfig.P3_ARMS}
+        self.rows = {a: common.read_jsonl(self.path(a)) for a in hcconfig.ARMS + hcconfig.P3_ARMS + hcconfig.P4_ARMS}
         # Rows p3supersede.py set aside still count toward the attempt number: the attempt is in
         # the run's idempotency key, and reusing one makes the server return the old run.
         self.superseded = {a: common.read_jsonl(os.path.join(self.dir, "superseded", a + ".jsonl"))
-                           for a in hcconfig.ARMS + hcconfig.P3_ARMS}
+                           for a in hcconfig.ARMS + hcconfig.P3_ARMS + hcconfig.P4_ARMS}
         self.lock = threading.RLock()
         self.inflight = {}
 
