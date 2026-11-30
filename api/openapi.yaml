@@ -3475,6 +3475,8 @@ components:
         entry: { type: string, description: "propose_entity with change: the in-force entry to change or retire, by chunk id (or name, or a concept's tag)." }
         meaning: { type: string, description: "propose_entity change=edit: the entry's new meaning; any @ line stays quoted text." }
         directives: { type: object, additionalProperties: true, description: "propose_entity change=edit: the entry's complete new directive set, name to value (a string, true for a flag, or a list for a repeated directive); {} clears them. Never locked. Carried as data." }
+        add_fields: { type: array, items: { type: object, required: [name, type], properties: { name: { type: string }, type: { type: string, enum: [text, number, date] } } }, description: "propose_entity change=edit on a class (RFC GQ P7.9): fields to append to the class's own. A field it has (own or inherited) or one the runtime keeps is refused." }
+        merge_into: { type: string, description: "propose_entity change=retire on a class (RFC GQ P7.9): the class to merge the retired one into, by chunk id or name. Both in force, not retired, with no subclasses, and different. Accepting one is refused until the merge job exists." }
         skos_xml: { type: string, description: "import_scheme: a SKOS concept scheme in RDF/XML, at most 2 MB (Turtle is not read). Pass this or markdown; language picks the labels, scheme one ConceptScheme of several." }
         media_type: { type: string }
         data: { type: string, description: "set_asset image bytes, base64." }

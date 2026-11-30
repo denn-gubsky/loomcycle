@@ -3733,9 +3733,10 @@ export interface OntologyProposal {
 /** A class or relation add proposal's structured data (RFC GQ P6.3): nothing in it is
  *  in force until an operator accepts it. */
 export interface ProposedEntry {
-  /** "class" or "relation". */
+  /** "class", "relation" or "instance" (RFC GQ P7.9). */
   kind: string;
-  /** The building signal it answers: undeclared_type, undeclared_kind or invalid_ends. */
+  /** The signal it answers: undeclared_type, undeclared_kind or invalid_ends for a class
+   *  or relation; recurring_subject for an instance. */
   signal?: string;
   meaning?: string;
   directives?: { name: string; value?: string }[];
@@ -3817,6 +3818,17 @@ export interface ProposedChange {
   /** When true, directives is the entry's complete new directive set. */
   sets_directives?: boolean;
   directives?: { name: string; value?: string }[];
+  /** A class edit's fields to append (RFC GQ P7.9): type text, number or date. */
+  add_fields?: { name: string; type: string }[];
+  /** A class retire's survivor (RFC GQ P7.9): its chunk id and name as filed. */
+  merge_into?: string;
+  merge_into_name?: string;
+  /** The maintain signal it answers: undeclared_field, near_duplicate or unused. */
+  signal?: string;
+  /** Up to five quotes, each checked to occur in its chunk of the tenant scope. */
+  evidence?: { chunk_id: string; part?: string; quote: string }[];
+  /** The run that filed it; absent for an off-run caller. */
+  filed_by?: { agent?: string; run_id: string };
 }
 
 /** A whole-scheme proposal's header and concept outline. */
