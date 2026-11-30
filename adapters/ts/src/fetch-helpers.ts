@@ -23,6 +23,7 @@ import {
   InsufficientScopeError,
   InvalidArgumentError,
   LoomcycleError,
+  LoomcycleSqlError,
   NotFoundError,
   NotPausedError,
   PauseNotConfiguredError,
@@ -499,6 +500,41 @@ export async function raiseFromCalcResponse(resp: Response): Promise<never> {
 }
 
 const CALC_REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 422, 503]);
+
+/** raiseFromSqlResponse maps a failed `/v1/_memory/sql/{scope}/…` call (RFC
+ *  HN). The SQL handler's refusals nest their fields under `error`
+ *  (`{error: {code, message, sqlstate?, statement_index?}}`), a shape no other
+ *  route sends, and raise LoomcycleSqlError whatever the status: the status
+ *  table would make a 409 unique violation a SessionBusyError or a 422 a
+ *  SnapshotVersionError. A refusal made before the handler ran (scope gate,
+ *  route ACL, auth) has the flat `{code, error}` body and goes through
+ *  raiseFromResponse like every other route. */
+export async function raiseFromSqlResponse(resp: Response): Promise<never> {
+  let bodyText = "";
+  try {
+    bodyText = await resp.text();
+  } catch {
+    // network-level body read failure — fall through with empty body
+  }
+  const nested = bodyObject(bodyText)?.error;
+  if (nested !== null && typeof nested === "object" && !Array.isArray(nested)) {
+    const e = nested as Record<string, unknown>;
+    const code = stringField(e.code);
+    if (code !== undefined) {
+      throw new LoomcycleSqlError(stringField(e.message) ?? code, {
+        status: resp.status,
+        bodyText: bodyText.slice(0, 1024),
+        code,
+        sqlstate: stringField(e.sqlstate),
+        statementIndex: numberField(e.statement_index),
+      });
+    }
+  }
+  // The body was consumed above; hand the shared dispatch an identical copy.
+  return raiseFromResponse(
+    new Response(bodyText, { status: resp.status, statusText: resp.statusText, headers: resp.headers }),
+  );
+}
 
 function calcCategory(v: unknown): CalcErrorCategory | undefined {
   return v === "validation" || v === "business" || v === "transient" ? v : undefined;
