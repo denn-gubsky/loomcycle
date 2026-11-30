@@ -22,9 +22,8 @@ func (s *Store) ChannelDropPrefix(ctx context.Context, tenantID, prefix string) 
 		return 0, fmt.Errorf("channel drop prefix begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	where := `tenant_id = ? AND substr(channel, 1, ?) = ?`
 	n := utf8.RuneCountInString(prefix)
-	res, err := tx.ExecContext(ctx, `DELETE FROM channel_messages WHERE `+where, tenantID, n, prefix)
+	res, err := tx.ExecContext(ctx, `DELETE FROM channel_messages WHERE tenant_id = ? AND substr(channel, 1, ?) = ?`, tenantID, n, prefix)
 	if err != nil {
 		return 0, fmt.Errorf("channel drop prefix messages: %w", err)
 	}
@@ -32,9 +31,12 @@ func (s *Store) ChannelDropPrefix(ctx context.Context, tenantID, prefix string) 
 	if err != nil {
 		return 0, fmt.Errorf("channel drop prefix rows-affected: %w", err)
 	}
-	for _, table := range []string{"channel_cursors", "channel_hook_state"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+where, tenantID, n, prefix); err != nil {
-			return 0, fmt.Errorf("channel drop prefix %s: %w", table, err)
+	for _, q := range []string{
+		`DELETE FROM channel_cursors WHERE tenant_id = ? AND substr(channel, 1, ?) = ?`,
+		`DELETE FROM channel_hook_state WHERE tenant_id = ? AND substr(channel, 1, ?) = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, tenantID, n, prefix); err != nil {
+			return 0, fmt.Errorf("channel drop prefix: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
