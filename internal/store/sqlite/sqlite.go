@@ -6396,6 +6396,81 @@ func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bo
 	return tx.Commit()
 }
 
+// AgentDefSetActiveRetireOthers moves the active pointer and retires every
+// other live version of (tenantID, name) in one transaction. See the store
+// interface doc.
+func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, refuseOperatorAuthored bool) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var rowName, rowTenant string
+	err = tx.QueryRowContext(ctx, `SELECT name, tenant_id FROM agent_defs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
+	if err == sql.ErrNoRows {
+		return nil, &store.ErrNotFound{Kind: "agent_def", ID: defID}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rowName != name {
+		return nil, fmt.Errorf("agent_def_active: def_id %q has name %q, refusing to promote under name %q", defID, rowName, name)
+	}
+	if rowTenant != tenantID {
+		return nil, fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, name) DO UPDATE SET
+		    def_id               = excluded.def_id,
+		    promoted_at          = excluded.promoted_at,
+		    promoted_by_agent_id = excluded.promoted_by_agent_id`,
+		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
+	); err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT def_id, operator_authored FROM agent_defs
+		  WHERE tenant_id = ? AND name = ? AND def_id <> ? AND retired = 0
+		  ORDER BY version`,
+		tenantID, name, defID)
+	if err != nil {
+		return nil, err
+	}
+	var others []string
+	for rows.Next() {
+		var id string
+		var opAuthored int
+		if err := rows.Scan(&id, &opAuthored); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if opAuthored != 0 && refuseOperatorAuthored {
+			_ = rows.Close()
+			return nil, fmt.Errorf("agent_def: version %q of %q is an operator's; an operator retires it", id, name)
+		}
+		others = append(others, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range others {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_defs SET retired = 1 WHERE def_id = ?`, id); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return others, nil
+}
+
 // agentDefSelect is the column list shared by every read. Kept in
 // one place so column additions need only a single touch-point.
 const agentDefSelect = `SELECT

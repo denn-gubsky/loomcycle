@@ -3918,6 +3918,23 @@ type AgentDefStore interface {
 	// op). Retiring a NON-active version leaves the pointer untouched.
 	AgentDefSetRetired(ctx context.Context, defID string, retired bool) error
 
+	// AgentDefSetActiveRetireOthers is AgentDefSetActive followed by the
+	// retirement of every OTHER live version of (tenantID, name), in one
+	// transaction, so no reader sees the pointer moved with the old
+	// versions still live, or the versions retired with the pointer
+	// unmoved (RFC HO D6). The same def/name/tenant checks as
+	// AgentDefSetActive apply. Only rows of tenantID are touched: another
+	// tenant's versions of the name, and the shared "" tenant's when
+	// tenantID is not "", stay as they are.
+	//
+	// refuseOperatorAuthored: when true and one of the versions to retire
+	// is operator-authored, nothing is written and the call fails — the
+	// in-transaction backstop of the rule that a member may not retire an
+	// operator's version (RFC FY Part B).
+	//
+	// Returns the def_ids it retired (empty when there were none).
+	AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, refuseOperatorAuthored bool) ([]string, error)
+
 	// BackfillAgentDefContentSHA256 walks every agent_defs row with a
 	// NULL or empty content_sha256, calls signFn with the row's
 	// (name, definition) JSON to compute the canonical hash, and
