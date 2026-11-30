@@ -13,8 +13,10 @@ import (
 // answers a caller without the grant), the static-name refusal (create's
 // alone: a team's own skill shadows no static skill), a bad overlay,
 // gateNewSkill's own verdict, the description cap (a property of the row, not
-// of the skill), and the two store writes.
-const skillDefCreateRefusals = 9
+// of the skill), the two store writes, and a member making its version active
+// over a name another holds (memberPromoteGuard, RFC HP): it is about the
+// name's active pointer, which a team's own skill does not have.
+const skillDefCreateRefusals = 10
 
 // A team's local skills pass gateNewSkill and nothing else of SkillDef create,
 // so a gate added to execCreate directly is one a local skill does not pass.

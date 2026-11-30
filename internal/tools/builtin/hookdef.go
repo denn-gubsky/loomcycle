@@ -256,6 +256,15 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 	if err := h.admitNoTraceHookDefChange(ctx, op, ident.TenantID, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	promote := defaultPromote
+	if in.Promote != nil {
+		promote = *in.Promote
+	}
+	if promote {
+		if err := memberPromoteGuard(ctx, h.Store, defFamilyHook, nil, op, ident.TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 	created, err := h.Store.HookDefCreate(ctx, store.HookDefRow{
 		DefID:            mintHookDefID(),
 		Name:             in.Name,
@@ -268,10 +277,6 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 	})
 	if err != nil {
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
-	}
-	promote := defaultPromote
-	if in.Promote != nil {
-		promote = *in.Promote
 	}
 	if promote {
 		if err := h.Store.HookDefSetActive(ctx, ident.TenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
@@ -441,6 +446,9 @@ func (h *HookDef) execPromote(ctx context.Context, in hookDefInput) (tools.Resul
 	if err := h.admitNoTraceHookDefChange(ctx, "promote", row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	if err := memberPromoteGuard(ctx, h.Store, defFamilyHook, nil, "promote", row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := h.Store.HookDefSetActive(ctx, row.TenantID, row.Name, row.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		return errResult(fmt.Sprintf("promote: %s", err)), nil
 	}
@@ -496,6 +504,11 @@ func (h *HookDef) execDelete(ctx context.Context, in hookDefInput) (tools.Result
 		return errResult("delete: missing required field: name"), nil
 	}
 	if err := h.admitNoTraceHookDefChange(ctx, "delete", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
+	// Deleting drops the pointer, after which nobody holds the name and the
+	// next create takes it: the same holder question as a promote (RFC HP §1).
+	if err := memberPromoteGuard(ctx, h.Store, defFamilyHook, nil, "delete", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
 	deleted, err := h.Store.HookDefDelete(ctx, tools.RunIdentity(ctx).TenantID, in.Name)

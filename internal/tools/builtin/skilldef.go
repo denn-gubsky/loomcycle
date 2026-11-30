@@ -247,6 +247,11 @@ func (s *SkillDef) execCreate(ctx context.Context, policy tools.SkillPolicyValue
 		ContentSHA256:    signFromSkillDef(in.Name, def),
 		TenantID:         tenantID,
 	}
+	if in.Promote == nil || *in.Promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilySkill, s.staticSkill, "create", tenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 	created, err := s.Store.SkillDefCreate(ctx, row)
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
@@ -442,6 +447,11 @@ func (s *SkillDef) execFork(ctx context.Context, policy tools.SkillPolicyValue, 
 		ContentSHA256:    signFromSkillDef(in.Name, def),
 		TenantID:         tenantID,
 	}
+	if in.Promote != nil && *in.Promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilySkill, s.staticSkill, "fork", tenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 	created, err := s.Store.SkillDefCreate(ctx, row)
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
@@ -542,6 +552,18 @@ func (s *SkillDef) execRetire(ctx context.Context, policy tools.SkillPolicyValue
 	return okJSON(map[string]any{"def_id": in.DefID, "retired": *in.Retired})
 }
 
+// staticSkill reports a static skill of name — a SKILL.md under
+// LOOMCYCLE_SKILLS_ROOT or an inline config skill, both in Set — which a
+// member's promote may not take over: the Skill tool resolves the tenant's
+// active version before it (RFC HP D4).
+func (s *SkillDef) staticSkill(name string) bool {
+	if s.Set == nil {
+		return false
+	}
+	_, ok := s.Set.Get(name)
+	return ok
+}
+
 func (s *SkillDef) execPromote(ctx context.Context, policy tools.SkillPolicyValue, in skillDefInput) (tools.Result, error) {
 	if in.DefID == "" {
 		return errResult("promote: missing required field: def_id"), nil
@@ -564,6 +586,9 @@ func (s *SkillDef) execPromote(ctx context.Context, policy tools.SkillPolicyValu
 		return errResult(err.Error()), nil
 	}
 	ident := tools.RunIdentity(ctx)
+	if err := memberPromoteGuard(ctx, s.Store, defFamilySkill, s.staticSkill, "promote", ident.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	// RFC N: promote within the skill's own tenant. SkillDefSetActive
 	// refuses when ident.TenantID ≠ row.TenantID, so a caller in tenant T
 	// cannot point at (or clobber) another tenant's active pointer — even

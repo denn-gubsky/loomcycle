@@ -330,6 +330,12 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	if in.Promote != nil {
 		promote = *in.Promote
 	}
+	// Before discovery: a refused promote must not dial the upstream either.
+	if promote {
+		if err := memberPromoteGuard(ctx, m.Store, defFamilyMCPServer, m.staticServer, "create", tenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 	// Automatic discovery-on-ingestion: fold the tools/list handshake into the
 	// create so v1 carries discovered_tools immediately (no separate
 	// rediscover). Best-effort + only when this version becomes active; an
@@ -455,6 +461,12 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 	promote := false
 	if in.Promote != nil {
 		promote = *in.Promote
+	}
+	// Before discovery: a refused promote must not dial the upstream either.
+	if promote {
+		if err := memberPromoteGuard(ctx, m.Store, defFamilyMCPServer, m.staticServer, "fork", tenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
 	}
 	// Discover only on a promoted fork: discovery dials by name, which the
 	// pool resolves to the about-to-be-active version's connection params, so
@@ -603,6 +615,16 @@ func (m *MCPServerDef) execRetire(ctx context.Context, in mcpServerDefInput) (to
 	return okJSON(map[string]any{"def_id": in.DefID, "retired": *in.Retired})
 }
 
+// staticServer reports a static yaml mcp_servers entry of name, which a
+// member's promote may not take over in any tenant (RFC HP D4).
+func (m *MCPServerDef) staticServer(name string) bool {
+	if m.Cfg == nil {
+		return false
+	}
+	_, ok := m.Cfg.MCPServers[name]
+	return ok
+}
+
 func (m *MCPServerDef) execPromote(ctx context.Context, in mcpServerDefInput) (tools.Result, error) {
 	if in.DefID == "" {
 		return errResult("promote: missing required field: def_id"), nil
@@ -636,6 +658,9 @@ func (m *MCPServerDef) execPromote(ctx context.Context, in mcpServerDefInput) (t
 // name (which may be using the previous active row's URL / headers)
 // MUST be evicted so the next agent call gets a fresh client.
 func (m *MCPServerDef) promoteAndWireRegistry(ctx context.Context, row store.MCPServerDefRow, promotedByAgentID string) error {
+	if err := memberPromoteGuard(ctx, m.Store, defFamilyMCPServer, m.staticServer, "promote", row.TenantID, row.Name); err != nil {
+		return err
+	}
 	// The pointer move and the registry Set are one step under the
 	// registry's write lock, so a concurrent rehydrate cannot Set the
 	// version this promote just replaced.
@@ -772,6 +797,9 @@ func (m *MCPServerDef) execRediscover(ctx context.Context, in mcpServerDefInput)
 	}
 	if m.Pool == nil {
 		return errResult("rediscover: pool not configured"), nil
+	}
+	if err := memberPromoteGuard(ctx, m.Store, defFamilyMCPServer, m.staticServer, "rediscover", tenantID, in.Name); err != nil {
+		return errResult(err.Error()), nil
 	}
 	newTools, err := m.discoverTools(ctx, tenantID, in.Name)
 	if err != nil {
