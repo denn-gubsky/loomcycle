@@ -445,6 +445,10 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 	if err := m.validateOverlay(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
+	// Before any write or dial, with or without promote (RFC HP D2).
+	if err := memberForkCredentialMoveGuard(ctx, def, parent); err != nil {
+		return errResult(err.Error()), nil
+	}
 
 	defJSON, err := json.Marshal(def)
 	if err != nil {
