@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.175) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.176) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,17 +214,19 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.175.0) takes the Docker socket away from the
-workspace worker: a built-in filter (`loomcycle worker --role
-docker-filter`) holds it and forwards only what the container engine
-sends, and every shipped compose uses it. `WebSearch` can narrow a search
-by vertical, country, language, date and domain on all five providers,
-returns dated results, and takes provider options and operator defaults.
-A framed workspace page now shows in the browser, and an ontology can
-declare its own measures.
+The most recent line (v1.176.0) lets an application read and write SQL
+Memory without starting a run, as the person whose token it holds: four
+routes (`/v1/_memory/sql/{scope}/query`, `exec`, `batch`, `schema`), a
+`batch` that runs as one transaction, and `client.sql` in
+`@loomcycle/client`. Changing a scope's tables is now a permission of its
+own (`define`), which a tenant member does not hold on the tenant scope.
+Scheme documents now carry plans, proposals and releases, and a large
+scheme is paged.
 
-Before it, v1.174.0 lets a workspace worker report any toolchain its
-image carries and shows a workspace's page in a sandboxed, leased iframe;
+Before it, v1.175.0 takes the Docker socket away from the workspace
+worker and lets `WebSearch` narrow a search on all five providers;
+v1.174.0 lets a workspace worker report any toolchain its image carries
+and shows a workspace's page in a sandboxed, leased iframe;
 v1.173.0 gives the knowledge-base ontologist a separate cap per section;
 and v1.172.0 removes the `Bash` tool, Bashbox, the
 gbash sandbox, `shell_credentials` and the sandbox sidecar: an agent runs
