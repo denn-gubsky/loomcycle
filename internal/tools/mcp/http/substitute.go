@@ -36,6 +36,21 @@ var runBearerRe = regexp.MustCompile(`\$\{run\.user_bearer(?::-(.*?))?\}`)
 //	2: fallback (when `:-` form is used; empty otherwise)
 var runCredRe = regexp.MustCompile(`\$\{run\.credentials\.([a-zA-Z0-9_-]{1,64})(?::-(.*?))?\}`)
 
+// RunRefNames names each ${run.*} credential a header value references, as
+// "user_bearer" or "credentials.<name>", with the same patterns the request
+// builder substitutes (nil when none). A check of what a header will send
+// reads the names from here, so it cannot drift from what is sent.
+func RunRefNames(s string) []string {
+	var out []string
+	if runBearerRe.MatchString(s) {
+		out = append(out, "user_bearer")
+	}
+	for _, m := range runCredRe.FindAllStringSubmatch(s, -1) {
+		out = append(out, "credentials."+m[1])
+	}
+	return out
+}
+
 // substituteRunVars replaces ${run.user_bearer} and
 // ${run.user_bearer:-FALLBACK} tokens in s with bearer (or the
 // fallback when bearer is empty). It is a pure function — concurrent
