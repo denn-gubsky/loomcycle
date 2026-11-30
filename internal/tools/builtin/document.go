@@ -5765,18 +5765,20 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 		// Raw escape hatch: pass the model's SQL straight to the Manager (NO
 		// Rebind — the model uses the tier's native placeholders; rebinding
 		// could corrupt a `?` inside a string literal). Validator-gated.
-		res, err := d.docSQL().QueryCapped(ctx, key, in.SQL, nil)
+		//
+		// The ontology's questions, off the operator plane (RFC GQ P7.2): the
+		// statement runs with every table naming a chunk shadowed by a view without
+		// the withheld rows (questionShadows), never refused — the knowledge base's
+		// code agents read through raw SQL.
+		views, err := d.questionShadows(ctx, key)
+		if err != nil {
+			return errFrom("query_chunks: shadow the ontology's withheld chunks: "+err.Error(), err), nil
+		}
+		res, err := d.docSQL().QueryCappedShadowed(ctx, key, in.SQL, views)
 		if err != nil {
 			return docRawSQLFail("query_chunks: "+err.Error(), err), nil
 		}
-		// The ontology's questions, off the operator plane (RFC GQ P7.2): filtered
-		// out of the rows, never a refusal — the knowledge base's code agents read
-		// through raw SQL. What the filter cannot catch is on rawSQLRows.
-		rows, err := d.rawSQLRows(ctx, key, res.Rows)
-		if err != nil {
-			return errTransient("query_chunks: "+err.Error(), "Try again; the structured filters leave those chunks out too."), nil
-		}
-		return jsonResult(map[string]any{"columns": res.Columns, "rows": rows, "truncated": res.Truncated})
+		return jsonResult(map[string]any{"columns": res.Columns, "rows": rawSQLRows(ctx, res.Rows), "truncated": res.Truncated})
 	}
 	limit := in.Limit
 	if limit <= 0 || limit > 1000 {

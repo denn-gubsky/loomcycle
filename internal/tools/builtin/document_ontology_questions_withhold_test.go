@@ -3,6 +3,8 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -99,7 +101,7 @@ func (f *withholdFixture) rawDispatch(ctx context.Context, v map[string]any) map
 // mentions reports whether the answer names any chunk of the Questions subtree.
 func (f *withholdFixture) mentions(text string) bool {
 	return strings.Contains(text, f.q) || strings.Contains(text, f.group) || strings.Contains(text, f.header) ||
-		strings.Contains(text, "risk note policy")
+		strings.Contains(strings.ToLower(text), "risk note policy") || strings.Contains(text, "@expect")
 }
 
 func rowIDs(out map[string]any, key, field string) []string {
@@ -243,6 +245,81 @@ func TestWithheldQuestions_RawSQLAnswersWithoutThem(t *testing.T) {
 					strings.Contains(o.Text, "@expect key policy:risk")) {
 					t.Errorf("%s: the operator's rows lack the question: %s", name, o.Text)
 				}
+			}
+		}
+	})
+}
+
+// TestWithheldQuestions_RawSQLDerivedValuesDoNotReachThem: what an answer-side filter
+// cannot see — a substring, a case fold, a concatenation of a question's title or body,
+// and a COUNT over its rows — finds nothing, because the rows are absent from what the
+// statement reads (the tables are shadowed). The operator's same statements find them.
+func TestWithheldQuestions_RawSQLDerivedValuesDoNotReachThem(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		for name, sql := range map[string]string{
+			"substr":          "SELECT substr(title, 1, 200) FROM chunks",
+			"lower":           "SELECT lower(title) FROM chunks",
+			"concatenation":   "SELECT '<' || title || '>' FROM chunks",
+			"revision substr": "SELECT substr(body, 2, 200) FROM chunk_revisions",
+			"release bodies":  "SELECT substr(body, 2, 200) FROM ontology_release_bodies",
+		} {
+			v := map[string]any{"op": "query_chunks", "sql": sql}
+			if name == "release bodies" {
+				takeRelease(t, f.d, f.operator, OntologyReleaseConfirm)
+			}
+			_, r := f.exec(f.reader, copyMap(v))
+			if r.IsError || f.mentions(r.Text) {
+				t.Errorf("%s: a reader's answer = %s", name, r.Text)
+			}
+			if _, o := f.exec(f.operator, copyMap(v)); o.IsError || !(strings.Contains(strings.ToLower(o.Text), "risk note policy") ||
+				strings.Contains(o.Text, "@expect")) {
+				t.Errorf("%s: the operator's answer lacks the question: %s", name, o.Text)
+			}
+		}
+		count := map[string]any{"op": "query_chunks", "sql": "SELECT COUNT(*) FROM chunks WHERE document_id = '" + f.ontology + "'"}
+		n := func(ctx context.Context) int {
+			out, r := f.exec(ctx, copyMap(count))
+			rows := anyList(out["rows"])
+			if r.IsError || len(rows) != 1 {
+				t.Fatalf("count: %s", r.Text)
+			}
+			v, _ := strconv.Atoi(fmt.Sprint(anyList(rows[0])[0]))
+			return v
+		}
+		if op, rd := n(f.operator), n(f.reader); rd != op-3 {
+			t.Errorf("COUNT of the ontology's chunks: reader %d, operator %d; want the header, group and question (3) not counted", rd, op)
+		}
+	})
+}
+
+// TestWithheldQuestions_RawSQLCannotNameATablePastItsShadow: a schema-qualified
+// shadowed table, the engine's column statistics, and on postgres a function that runs
+// SQL given as text, are refused while anything is withheld; the operator plane, with
+// nothing withheld, keeps the qualified name.
+func TestWithheldQuestions_RawSQLCannotNameATablePastItsShadow(t *testing.T) {
+	withholdBothTiers(t, func(t *testing.T, f *withholdFixture) {
+		refused := []string{
+			"SELECT title FROM main.chunks",
+			`SELECT title FROM "main"."chunks"`,
+			"SELECT c.title FROM main . chunks c",
+			"SELECT body FROM main.chunk_revisions",
+		}
+		if f.d.docSQL().Tier() == "postgres" {
+			refused = append(refused,
+				"SELECT most_common_vals::text FROM pg_stats",
+				"SELECT query_to_xml('SELECT title FROM chunks', true, false, '')",
+				`SELECT "table_to_xml"('chunks', true, false, '')`)
+		} else {
+			refused = append(refused, "SELECT * FROM sqlite_stat1")
+		}
+		for _, sql := range refused {
+			if _, r := f.exec(f.reader, map[string]any{"op": "query_chunks", "sql": sql}); !r.IsError || f.mentions(r.Text) {
+				t.Errorf("%s: a reader's answer = %s, want a refusal", sql, r.Text)
+			}
+		}
+		if f.d.docSQL().Tier() != "postgres" {
+			if _, o := f.exec(f.operator, map[string]any{"op": "query_chunks", "sql": "SELECT title FROM main.chunks"}); o.IsError || !strings.Contains(o.Text, "risk note policy") {
+				t.Errorf("the operator's qualified read = %s", o.Text)
 			}
 		}
 	})
