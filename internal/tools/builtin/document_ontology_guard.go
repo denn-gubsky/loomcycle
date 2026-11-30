@@ -368,8 +368,9 @@ func (d *Document) proposeEntity(ctx context.Context, in docInput) (tools.Result
 	if wantsWholeScheme(in) && section != memrank.SectionSchemes {
 		return errValidation("propose_entity: concepts and header describe a scheme; pass section=schemes", ""), nil
 	}
-	if wantsStructuredAdd(in) && section != "" && section != memrank.SectionClasses && section != memrank.SectionRelations {
-		return errValidation("propose_entity: meaning, directives, evidence and signal describe a new class or relation kind, "+
+	if wantsStructuredAdd(in) && section != "" && section != memrank.SectionClasses && section != memrank.SectionRelations &&
+		section != memrank.SectionInstances {
+		return errValidation("propose_entity: meaning, directives, evidence and signal describe a new class, relation kind or instance, "+
 			"or (with change=\"edit\") a change to an entry", "Omit them here, or pass change and entry."), nil
 	}
 	switch section {

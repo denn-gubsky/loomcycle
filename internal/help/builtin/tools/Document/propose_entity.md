@@ -49,11 +49,16 @@ run can open (the default `user` needs a user id; otherwise pass `agent`).
   takes none. Every other directive (`locked`, `acl`, `retention`,
   `memory_scope`, `auto_assert`, `identity` …) is refused by name: an operator
   adds it after accepting. With `change: edit`, see below.
-- `evidence` — a class or relation add: up to 5 quotes, each
+- `evidence` — an add, a change or a retire: up to 5 quotes, each
   `{chunk_id, quote, part?}` naming a chunk of the tenant scope; a quote that
   does not occur in its chunk is refused.
-- `signal` — a class or relation add: the building signal it answers,
-  `undeclared_type`, `undeclared_kind` or `invalid_ends`.
+- `signal` — the signal the proposal answers. A class or relation add:
+  `undeclared_type`, `undeclared_kind` or `invalid_ends`. An instance add:
+  `recurring_subject`. A change: `undeclared_field` (an edit), `near_duplicate`
+  or `unused` (a retire).
+- `add_fields` — `change: edit` on a class: fields to add (see below).
+- `merge_into` — `change: retire` on a class: the class to merge it into (see
+  below).
 
 ## A new class or relation kind with its data
 
@@ -64,8 +69,14 @@ with a plan computed when it is filed (the ontology's fingerprint and the
 tenant-scope rows already using the name) and the run that filed it. The answer
 adds `risk` (always `none` for an addition). Accepting writes the entry's text
 from the directives and the meaning, checked again — not from `body`, which
-stays the evidence the reviewer read. A run may hold at most 10 such open
-proposals; the eleventh is refused with `proposal_cap`.
+stays the evidence the reviewer read. A run may hold at most 10 open
+proposals carrying data — adds and changes together; the eleventh is refused
+with `proposal_cap`.
+
+An instance add (`section: instances`) carrying `meaning`, `evidence` or
+`signal` is filed the same way. Its only directive is `@a`, written from
+`parent` (pass `directives` only as `{"a": <parent>}`, or not at all).
+Accepting writes `@a <class>` above the meaning.
 
 ## Changing or retiring an entry
 
@@ -87,16 +98,27 @@ until an operator accepts it.
   - `directives` — its COMPLETE new directive set: an object of directive name
     to value — a string, `true` for a flag such as `symmetric`, or a list for a
     directive that repeats (`alt`); `{}` clears them. Only the directives the
-    entry's section takes, checked as the section reads them; never `locked`.
+    entry's section takes, checked as the section reads them; never `locked`;
+  - `add_fields` — on a class only: `[{name, type}]`, `type` being `text`,
+    `number` or `date`. A field the class already has (its own or inherited),
+    or one the runtime keeps (`classification`), is refused.
 - `body` — your reason and evidence, as for any proposal.
+- `signal`, `evidence` — why you file it (see above). They are kept with the
+  proposal for the reviewer and change nothing an accept writes.
 
-A retire names only `entry`. The proposal is filed under the entry's section,
+A retire names only `entry`, and on a class it may add `merge_into`: the class
+its rows should be merged into, by chunk id or name. Both classes must be in
+force, not retired, and different, and neither may have a subclass. It is
+checked again when an operator accepts; until the merge job is built, accepting
+it is refused (`rename_job_pending`, "merge job not available yet") and nothing
+is written. The proposal is filed under the entry's section,
 titled `edit: <name>` or `retire: <name>`, and the change travels as data in
 its fields (`change_proposal`), never in its text. An operator accepting one
 applies it to the entry in place, keeping its id: a retire retires the entry and
 everything under it; an edit renames it, moves it, and writes its body as the
-directives above the meaning (a class's field bullets stay as they are — a
-proposal never adds or removes a field). The change is checked again against
+directives above the meaning (a class's field bullets stay as they are, and
+any `add_fields` are appended after them — a proposal never removes or retypes
+a field). The change is checked again against
 the ontology as it then stands, and refused if the proposal no longer passes
 or was edited into something it would not pass. A class that something rests
 on is not renamed until the runtime can carry the new name through stored data;
@@ -150,7 +172,13 @@ has no Schemes section yet.
   value its parser cannot use, or `locked`; on an add, any directive but a
   relation's `domain` and `range`.
 - `propose_entity: proposal_cap: ...` — this run already has 10 open proposals
-  carrying data; stop and let an operator review them.
+  carrying data (adds and changes together); stop and let an operator review
+  them.
+- `propose_entity: add_fields: ...` — a type other than text, number or date,
+  a name that is not a field name, a field the class already has
+  (`field_exists`), or one the runtime keeps.
+- `propose_entity: merge_into: ...` — not a class in force, the class itself,
+  or a class with a subclass; `entry_retired` when it is retired.
 
 ## Examples
 
@@ -206,6 +234,23 @@ A retirement, and a rename with a new directive set:
 
 ```json
 {"op": "propose_entity", "change": "edit", "entry": "3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c", "name": "oversees", "directives": {"functional": true, "domain": "person"}, "body": "The 2026 charter renames the relation."}
+```
+
+New fields for a class, answering a maintain signal with a quote:
+
+```json
+{"op": "propose_entity", "change": "edit", "entry": "invoice", "signal": "undeclared_field", "add_fields": [{"name": "due_date", "type": "date"}, {"name": "amount", "type": "number"}], "evidence": [{"chunk_id": "9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e", "quote": "due 30 days after receipt"}], "body": "due_date is set on 41 of 120 invoices."}
+```
+
+A near-duplicate class retired into its survivor, and a recurring subject proposed
+as an instance:
+
+```json
+{"op": "propose_entity", "change": "retire", "entry": "bill", "merge_into": "invoice", "signal": "near_duplicate", "body": "bill and invoice share their fields."}
+```
+
+```json
+{"op": "propose_entity", "section": "instances", "name": "Initech", "parent": "organization", "signal": "recurring_subject", "meaning": "A software vendor the tenant buys from.", "body": "Referred to by 6 documents."}
 ```
 
 A top-level type from an agent with no user on its run:

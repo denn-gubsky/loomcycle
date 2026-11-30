@@ -10,7 +10,15 @@ package builtin
 //
 //	{"change_proposal": memrank.ProposedChange{op, target, target_name, section, kind,
 //	                                           name?, parent?, parent_name?, meaning?,
-//	                                           sets_directives?, directives?}}
+//	                                           sets_directives?, directives?, add_fields?,
+//	                                           merge_into?, merge_into_name?, signal?,
+//	                                           evidence?, filed_by?}}
+//
+// RFC GQ P7.9 added the last six: add_fields on a class edit (fields appended on
+// accept), merge_into on a class retire (accepted by the merge job, P7.10), and the
+// signal, evidence and filer an entry proposal already carries. All are omitempty, so a
+// change filed without them is stored as before; a change filed in a run records its
+// filer and counts toward the run's cap with the entry proposals (runProposalFiler).
 //
 // The chunk is filed under the target's SECTION, never under the target: the reader walks
 // a proposal's children against the nearest in-force ancestor, so a proposal under its
@@ -90,11 +98,33 @@ func directiveSet(names ...string) map[string]bool {
 	return out
 }
 
-// wantsChange reports a propose_entity call naming a change: change or entry. Meaning
-// and directives without either are an add proposal's structured data (RFC GQ P6.3).
+// wantsChange reports a propose_entity call naming a change: change or entry, or
+// add_fields or merge_into, which only a change carries (so without change they are
+// refused, never ignored). Meaning and directives without either are an add proposal's
+// structured data (RFC GQ P6.3).
 func wantsChange(in docInput) bool {
-	return strings.TrimSpace(in.Change) != "" || strings.TrimSpace(in.Entry) != ""
+	return strings.TrimSpace(in.Change) != "" || strings.TrimSpace(in.Entry) != "" ||
+		len(in.AddFields) > 0 || strings.TrimSpace(in.MergeInto) != ""
 }
+
+// changeSignals are the maintain signals of RFC GQ P7 a change proposal can answer, each
+// with the op it answers it by.
+var changeSignals = map[string]string{
+	"undeclared_field": memrank.ChangeOpEdit,
+	"near_duplicate":   memrank.ChangeOpRetire,
+	"unused":           memrank.ChangeOpRetire,
+}
+
+const (
+	// changeMaxAddFields bounds one edit's add_fields. A starting value, not measured.
+	changeMaxAddFields = 20
+	changeMaxFieldName = 64
+)
+
+// addFieldTypes are the types add_fields may give a field (RFC GQ P7.9): the ones a
+// value's shape can be inferred as, never a concept, ref, enum or anchor, which name
+// another entry.
+var addFieldTypes = directiveSet(memrank.FieldText, memrank.FieldNumber, memrank.FieldDate)
 
 // directivesGiven reports whether the call carries a directive set: a literal null is
 // none, never "clear them" ({} is that).
@@ -144,6 +174,19 @@ func (d *Document) proposeChange(ctx context.Context, in docInput) (tools.Result
 			return errBusiness("propose_entity: already_proposed: an open "+op+" proposal for "+strconv.Quote(e.Name)+
 				" exists ("+p.ChunkID+")", "Do not propose it again; an operator decides."), nil
 		}
+	}
+	// Filing's own: the evidence is shown to the reviewer and the filer counts toward the
+	// run's cap; neither changes what an accept writes, so an accept takes them as stored.
+	ev, r, err := d.proposalEvidence(ctx, key, mscope, in.Evidence)
+	if err != nil {
+		return errFrom("propose_entity: "+err.Error(), err), nil
+	}
+	if r != nil {
+		return *r, nil
+	}
+	mark.Evidence = ev
+	if mark.FiledBy, r = runProposalFiler(ctx, tg.read); r != nil {
+		return *r, nil
 	}
 	return d.fileChangeProposal(ctx, key, mscope, tg, mark, in.Body)
 }
@@ -196,17 +239,27 @@ func (d *Document) checkChange(ctx context.Context, key sqlmem.ScopeKey, mscope 
 		}
 		return refuse(retiredNameRefusal(why))
 	}
-	mark = memrank.ProposedChange{Op: op, Target: e.ChunkID, TargetName: e.Name, Section: e.Section, Kind: e.Kind}
+	mark = memrank.ProposedChange{Op: op, Target: e.ChunkID, TargetName: e.Name, Section: e.Section, Kind: e.Kind,
+		Signal: strings.TrimSpace(in.Signal)}
 	if op == memrank.ChangeOpEdit {
 		if r := tg.fillEdit(&mark, in); r != nil {
 			return refuse(r)
 		}
 	}
+	if strings.TrimSpace(in.MergeInto) != "" {
+		if r := tg.fillMerge(&mark, in.MergeInto); r != nil {
+			return refuse(r)
+		}
+	}
 	// A lock refuses retiring, renaming or moving the entry and any ancestor of a locked
-	// one (RFC FO 3.1a), and an edit of a locked entry could clear it.
+	// one (RFC FO 3.1a), and an edit of a locked entry could clear it. A merge's survivor
+	// is written to by the merge (its former name), so its lock refuses the merge too.
 	ids := []string{e.ChunkID}
 	if op == memrank.ChangeOpRetire || mark.Name != "" || mark.Parent != "" {
 		ids = tg.rows.subtree(e.ChunkID)
+	}
+	if mark.MergeInto != "" {
+		ids = append(ids, mark.MergeInto)
 	}
 	if tg.read.partial {
 		return tg, mark, &changeRefusal{res: *lockReadPartial("propose_entity"), unavailable: true}, nil
@@ -238,8 +291,22 @@ func checkChangeShape(op string, in docInput) *tools.Result {
 		return refuse("concepts and header describe a NEW scheme, not a change", "")
 	}
 	if op == memrank.ChangeOpRetire && (strings.TrimSpace(in.Name) != "" || strings.TrimSpace(in.Parent) != "" ||
-		in.Meaning != nil || directivesGiven(in)) {
-		return refuse("a retire proposal names only its entry; name, parent, meaning and directives belong to change=\"edit\"", "")
+		in.Meaning != nil || directivesGiven(in) || len(in.AddFields) > 0) {
+		return refuse("a retire proposal names only its entry (and, for a class, merge_into); name, parent, meaning, "+
+			"directives and add_fields belong to change=\"edit\"", "")
+	}
+	if op == memrank.ChangeOpEdit && strings.TrimSpace(in.MergeInto) != "" {
+		return refuse("merge_into belongs to change=\"retire\": the merged class is retired into the survivor", "")
+	}
+	if sig := strings.TrimSpace(in.Signal); sig != "" {
+		want, ok := changeSignals[sig]
+		if !ok {
+			return refuse("signal "+strconv.Quote(sig)+" is not a signal a change answers (undeclared_field for an edit; "+
+				"near_duplicate or unused for a retire)", "Omit it, or pass one of those.")
+		}
+		if want != op {
+			return refuse("signal "+sig+" is answered by change=\""+want+"\", not \""+op+"\"", "")
+		}
 	}
 	if len(in.Body) > proposalBodyMax || (in.Meaning != nil && len(*in.Meaning) > proposalBodyMax) {
 		return refuse(fmt.Sprintf("body and meaning are each at most %d bytes", proposalBodyMax), "")
@@ -362,10 +429,139 @@ func (tg changeTarget) fillEdit(mark *memrank.ProposedChange, in docInput) *tool
 		}
 		mark.SetsDirectives, mark.Directives = true, dirs
 	}
-	if mark.Name == "" && mark.Parent == "" && in.Meaning == nil && !mark.SetsDirectives {
-		return refuse("an edit proposal changes nothing: pass a new name, parent, meaning or directives")
+	if len(in.AddFields) > 0 {
+		fields, r := tg.checkAddFields(in.AddFields)
+		if r != nil {
+			return r
+		}
+		mark.AddFields = fields
+	}
+	if mark.Name == "" && mark.Parent == "" && in.Meaning == nil && !mark.SetsDirectives && len(mark.AddFields) == 0 {
+		return refuse("an edit proposal changes nothing: pass a new name, parent, meaning, directives or (a class) add_fields")
 	}
 	return nil
+}
+
+// checkAddFields checks a class edit's add_fields and returns them as the mark stores
+// them: each a field name the reader reads as one, of type text, number or date, that
+// the class does not have already (its own or inherited) and the runtime does not keep
+// (memrank.ReservedRootFields), each named once.
+func (tg changeTarget) checkAddFields(in []memrank.ProposedField) ([]memrank.ProposedField, *tools.Result) {
+	e := tg.entry
+	refuse := func(msg string) ([]memrank.ProposedField, *tools.Result) {
+		r := errValidation("propose_entity: add_fields: "+msg, "Pass [{name, type}] with type text, number or date.")
+		return nil, &r
+	}
+	if e.Kind != planKindClass {
+		return refuse(strconv.Quote(e.Name) + " is a " + e.Kind + "; only a class declares fields")
+	}
+	if len(in) > changeMaxAddFields {
+		return refuse(fmt.Sprintf("at most %d fields in one proposal", changeMaxAddFields))
+	}
+	// The class's own fields and every ancestor's, walked up by parent name over the
+	// classes as layered (seed included). The read's terms carry no resolved Inherited.
+	byName := map[string]memrank.OntologyTerm{}
+	for _, t := range memrank.EffectiveClasses(tg.read.Terms, true) {
+		byName[strings.ToLower(t.Name)] = t
+	}
+	have := map[string]bool{}
+	name := e.Name
+	for depth := 0; name != "" && depth < 64; depth++ {
+		t, ok := byName[strings.ToLower(name)]
+		if !ok {
+			break
+		}
+		for _, f := range t.Fields {
+			have[strings.ToLower(f)] = true
+		}
+		name = t.Parent
+	}
+	out := make([]memrank.ProposedField, 0, len(in))
+	seen := map[string]bool{}
+	for _, f := range in {
+		name, typ := strings.TrimSpace(f.Name), strings.ToLower(strings.TrimSpace(f.Type))
+		// A name the reader reads back as this field: the first backticked token of a
+		// bullet, never a directive (@), one word.
+		if !directiveNameRe.MatchString(name) || utf8.RuneCountInString(name) > changeMaxFieldName {
+			return refuse(strconv.Quote(f.Name) + " is not a field name (letters, digits and _, starting with a letter or _, " +
+				"at most " + strconv.Itoa(changeMaxFieldName) + " characters)")
+		}
+		if !addFieldTypes[typ] {
+			return refuse("field " + name + ": type " + strconv.Quote(f.Type) + " is not text, number or date")
+		}
+		if memrank.ReservedRootFields[name] || memrank.ReservedRootFields[strings.ToLower(name)] {
+			return refuse("field " + name + " is kept by the runtime itself; no class declares it")
+		}
+		if have[strings.ToLower(name)] {
+			return refuse("field_exists: " + strconv.Quote(e.Name) + " already has a field " + name + " (its own or inherited)")
+		}
+		if seen[strings.ToLower(name)] {
+			return refuse("field " + name + " is named twice")
+		}
+		seen[strings.ToLower(name)] = true
+		out = append(out, memrank.ProposedField{Name: name, Type: typ})
+	}
+	return out, nil
+}
+
+// fillMerge sets a class retire's merge_into (RFC GQ P7.9): the survivor, by chunk id or
+// name, must be a class in force and not retired, other than the target, and neither it
+// nor the target may have a subclass — a merge moves rows from one leaf to another
+// (RFC GQ P7 4.3). Filing and accepting both run it, through checkChange.
+func (tg changeTarget) fillMerge(mark *memrank.ProposedChange, want string) *tools.Result {
+	e := tg.entry
+	want = strings.TrimSpace(want)
+	refuse := func(msg string) *tools.Result {
+		r := errValidation("propose_entity: merge_into: "+msg, "Pass a leaf class in force, by chunk id or name.")
+		return &r
+	}
+	if e.Kind != planKindClass {
+		return refuse(strconv.Quote(e.Name) + " is a " + e.Kind + "; only a class is merged")
+	}
+	id := ""
+	if s, ok := tg.entries[want]; ok && s.Kind == planKindClass {
+		id = want
+	} else {
+		var hits []string
+		for _, s := range tg.entries {
+			if s.Kind == planKindClass && strings.EqualFold(s.Name, want) {
+				hits = append(hits, s.ChunkID)
+			}
+		}
+		switch len(hits) {
+		case 0:
+			return refuse(strconv.Quote(want) + " is not a class in force in this tenant's ontology")
+		case 1:
+			id = hits[0]
+		default:
+			return refuse(strconv.Quote(want) + " names more than one class; pass its chunk id")
+		}
+	}
+	survivor := tg.entries[id]
+	if id == e.ChunkID {
+		return refuse("a class is not merged into itself")
+	}
+	if why := tg.retired[id]; why != "" {
+		r := errEntryRetired("propose_entity", why+" (named in merge_into)")
+		return &r
+	}
+	for _, c := range []planEntry{e, survivor} {
+		if sub := tg.subclassOf(c.Name); sub != "" {
+			return refuse(strconv.Quote(c.Name) + " has the subclass " + strconv.Quote(sub) + "; only a class with none is merged")
+		}
+	}
+	mark.MergeInto, mark.MergeIntoName = id, survivor.Name
+	return nil
+}
+
+// subclassOf names one class declared under class, retired or not, "" for none.
+func (tg changeTarget) subclassOf(class string) string {
+	for _, t := range tg.read.Terms {
+		if strings.EqualFold(t.Parent, class) {
+			return t.Name
+		}
+	}
+	return ""
 }
 
 // resolveChangeParent finds an edit's new parent: the target's section header, or an
