@@ -47,6 +47,10 @@ tier only; on PostgreSQL it is 0.
   track of the tables you create, for example in a table of your own.
 - `Memory tool: this agent has no sql_scopes configured ...` / `sql scope ...
   not in this agent's sql_scopes` — not granted; retrying is pointless.
+- `sql_exec: CREATE, ALTER and DROP in the tenant scope need the define
+  permission ...` — the caller may change the scope's data but not its tables
+  (a member on the tenant scope, by default). Insert, update and delete rows
+  only, or ask an operator to create or change the table.
 - `SQL Memory is not enabled on this server ...`.
 - `sql_exec: sql_exec only runs DDL/DML (...); "select" is not allowed` — use
   `sql_query` to read.

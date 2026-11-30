@@ -121,6 +121,18 @@ func channelsAsk(method string, rest []string) Surface {
 	return instance(channelVerb(rest[2]), "channel", rest[1])
 }
 
+// sqlmemAsk asks verb of the SQL Memory scope /v1/_memory/sql/{scope}/...
+// names.
+func sqlmemAsk(verb string) func(string, []string) Surface {
+	return func(_ string, rest []string) Surface {
+		name := ""
+		if len(rest) >= 3 {
+			name = rest[2]
+		}
+		return instance(verb, "sqlmem", name)
+	}
+}
+
 // userAsk asks verb of the user /v1/_users/{subject} names.
 func userAsk(verb string) func(string, []string) Surface {
 	return func(_ string, rest []string) Surface {
@@ -403,6 +415,17 @@ var httpRoutes = []Route{
 	row("GET /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("read", "memory", "*")),
 	row("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("write", "memory", "*")),
 	row("POST /v1/_memory/search", ScopeTenant, false, q("read", "memory", "*")),
+	// SQL Memory off any run, as the signed-in person (RFC HN). Scope ""
+	// because an isolated user reaches its own user scope here too, which the
+	// member path (substrate:tenant routes) never admits; the question names
+	// the scope the path carries, so the caller's rules decide — the isolated
+	// baseline denies sqlmem:tenant, and a member's holds read and write on
+	// both. A batch asks read here (the body is not read at the gate) and the
+	// handler asks write unless the batch is read_only.
+	rowFn("POST /v1/_memory/sql/{scope}/batch", "", false, sqlmemAsk("read")),
+	rowFn("POST /v1/_memory/sql/{scope}/exec", "", false, sqlmemAsk("write")),
+	rowFn("POST /v1/_memory/sql/{scope}/query", "", false, sqlmemAsk("read")),
+	rowFn("GET /v1/_memory/sql/{scope}/schema", "", false, sqlmemAsk("read")),
 	row("POST /v1/_memorybackenddef", ScopeTenant, false, q("read", "def", "memorybackend/*")),
 	row("GET /v1/_memorybackenddef/names", ScopeTenant, false, q("read", "def", "memorybackend/*")),
 	row("GET /v1/_metrics/runs/{run_id}", ScopeAdmin, false, q("read", "runtime", "metrics")),
@@ -427,6 +450,7 @@ var httpRoutes = []Route{
 	row("GET /v1/_ontology/releases/diff", ScopeTenant, false, q("read", "document", "*")),
 	row("GET /v1/_ontology/releases/{seq}", ScopeTenant, false, q("read", "document", "*")),
 	row("POST /v1/_ontology/rollback", ScopeTenant, false, q("write", "document", "*")),
+	row("GET /v1/_ontology/schemes/concepts", ScopeTenant, false, q("read", "document", "*")),
 	// RFC GQ P5.6: the ontology job's status and its resume, the operator's as the rename is.
 	row("GET /v1/_ontology/job", ScopeTenant, false, q("read", "document", "*")),
 	row("POST /v1/_ontology/job/resume", ScopeTenant, false, q("write", "document", "*")),

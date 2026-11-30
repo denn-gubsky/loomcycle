@@ -79,8 +79,12 @@ var enforcedPairs = map[pairKey][]Site{
 
 	{"memory", "read"}:  {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
 	{"memory", "write"}: {SiteHTTPRoute, SiteConnector},
-	{"sqlmem", "read"}:  {Proof("TestNarrowScopesByACL")},
-	{"sqlmem", "write"}: {Proof("TestReadOnlyScopesByACL_NamesTheReadableScopesItMayNotWrite"), SiteConnector},
+	{"sqlmem", "read"}:  {Proof("TestNarrowScopesByACL"), SiteHTTPRoute},
+	{"sqlmem", "write"}: {Proof("TestReadOnlyScopesByACL_NamesTheReadableScopesItMayNotWrite"), SiteHTTPRoute, SiteConnector},
+	// Asked per scope when the SqlMem policy is built (off-run always, in a
+	// run behind LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS); the Memory tool refuses a
+	// CREATE/ALTER/DROP on a scope the policy names.
+	{"sqlmem", "define"}: {Proof("TestDefineDeniedScopesByACL_RefusesTheTenantScopeToAMember")},
 
 	{"document", "read"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
 	{"document", "write"}:   {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},

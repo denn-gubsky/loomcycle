@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -109,9 +110,10 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		},
 		// RFC AA: the agent's SQL Memory ACL. Empty sql_scopes → default-deny.
 		SqlMem: tools.SqlMemPolicyValue{
-			AllowedScopes:  sqlScopes,
-			ReadOnlyScopes: tools.ReadOnlyScopesByACL(ctx, acl, "sqlmem", sqlScopes),
-			QuotaBytes:     def.SqlQuotaBytes,
+			AllowedScopes:      sqlScopes,
+			ReadOnlyScopes:     tools.ReadOnlyScopesByACL(ctx, acl, "sqlmem", sqlScopes),
+			DefineDeniedScopes: s.runDefineDeniedScopes(ctx, acl, sqlScopes),
+			QuotaBytes:         def.SqlQuotaBytes,
 		},
 		// RFC BL P1: read by the Memory tool to enforce read_only/limit_bytes,
 		// and the parent blocks an inherit_core_blocks child picks up.
@@ -227,4 +229,16 @@ func workspaceOf(def config.AgentDef, given *tools.WorkspacePolicyValue) tools.W
 		return *given
 	}
 	return tools.WorkspaceFor(def.Workspace)
+}
+
+// runDefineDeniedScopes is a run's sqlmem define narrowing (RFC HN D4): none
+// unless LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS is on, else the scopes where the
+// principal that started the run may not CREATE, ALTER or DROP. A run with no
+// principal (a schedule, open mode) is the operator's.
+func (s *Server) runDefineDeniedScopes(ctx context.Context, acl *authz.Effective, scopes []string) []string {
+	if !s.cfg().Storage.SqlMemDefineInRuns {
+		return nil
+	}
+	p, ok := auth.PrincipalFromContext(ctx)
+	return tools.DefineDeniedScopesByACL(ctx, acl, scopes, tools.TierForPrincipal(p, ok, p.TenantID) == tools.TierOperatorPlane)
 }

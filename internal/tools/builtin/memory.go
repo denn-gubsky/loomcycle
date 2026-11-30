@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -656,8 +658,12 @@ func memoryReadOnlyScope(ctx context.Context, op, scope string) (tools.Result, b
 		readOnly = pol.SqlMem.ReadOnlyScopes
 	}
 	if contains(readOnly, scope) {
-		return errPermission(fmt.Sprintf("Memory tool: scope %q is read-only for this run — the access rules of the user who started it do not allow writing it, so op %s is refused", scope, op),
-			"Read from this scope only, or write to a scope this run may write; an operator can change the user's access rules."), true
+		res := errPermission(fmt.Sprintf("Memory tool: scope %q is read-only for this run — the access rules of the user who started it do not allow writing it, so op %s is refused", scope, op),
+			"Read from this scope only, or write to a scope this run may write; an operator can change the user's access rules.")
+		if strings.HasPrefix(op, "sql_") {
+			res.Error.Code = SQLCodeReadOnly // RFC HN §3.5, on the MCP structured error
+		}
+		return res, true
 	}
 	return tools.Result{}, false
 }
@@ -930,41 +936,10 @@ func (m *Memory) resolveSqlScope(ctx context.Context, requested string) (scope, 
 
 // execSqlQuery runs a read-only SELECT against the resolved scope DB.
 func (m *Memory) execSqlQuery(ctx context.Context, in memoryInput) (tools.Result, error) {
-	scope, scopeID, err := m.resolveSqlScope(ctx, in.Scope)
-	if err != nil {
-		return memErr(err.Error(), err), nil
+	res, f := m.sqlQueryCore(ctx, in.Scope, in.Statement, in.Args)
+	if f != nil {
+		return f.toolResult(), nil
 	}
-	if m.SqlMem == nil {
-		return errBusiness("SQL Memory is not enabled on this server (a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN; storage.sqlmem_enabled: false turns it off)",
-			"Use the key/value ops (get, set, search) instead, or ask an operator to enable SQL Memory."), nil
-	}
-	if strings.TrimSpace(in.Statement) == "" {
-		return errValidation("sql_query: missing required field: statement", "Pass the SQL text in statement."), nil
-	}
-	args, aerr := m.resolveEmbedArgs(ctx, in.Args)
-	if aerr != nil {
-		m.auditSql(ctx, "sql_query", scope, scopeID, in.Statement, 0, 0, aerr)
-		return memErr(fmt.Sprintf("sql_query: %s", aerr), aerr), nil
-	}
-	key := sqlmem.ScopeKey{Tenant: sqlScopeTenant(ctx), Scope: scope, ScopeID: scopeID}
-	if r, refused := m.guardDocumentTables(ctx, "sql_query", scope, scopeID, key, in.Statement); refused {
-		return r, nil
-	}
-	txnID := currentSqlTxnID(ctx, scope, scopeID)
-	start := time.Now()
-	var res *sqlmem.QueryResult
-	var qerr error
-	if txnID != "" && m.SqlMem.InTxn(txnID) {
-		res, qerr = m.SqlMem.QueryTxnCapped(ctx, txnID, in.Statement, args)
-	} else {
-		res, qerr = m.SqlMem.QueryCapped(ctx, key, in.Statement, args)
-	}
-	durMs := time.Since(start).Milliseconds()
-	if qerr != nil {
-		m.auditSql(ctx, "sql_query", scope, scopeID, in.Statement, 0, durMs, qerr)
-		return errFrom(fmt.Sprintf("sql_query: %s", qerr), qerr), nil
-	}
-	m.auditSql(ctx, "sql_query", scope, scopeID, in.Statement, int64(len(res.Rows)), durMs, nil)
 	return okJSON(map[string]any{
 		"columns":   res.Columns,
 		"rows":      res.Rows,
@@ -974,43 +949,10 @@ func (m *Memory) execSqlQuery(ctx context.Context, in memoryInput) (tools.Result
 
 // execSqlExec runs a DDL/DML statement against the resolved scope DB.
 func (m *Memory) execSqlExec(ctx context.Context, in memoryInput) (tools.Result, error) {
-	scope, scopeID, err := m.resolveSqlScope(ctx, in.Scope)
-	if err != nil {
-		return memErr(err.Error(), err), nil
+	res, f := m.sqlExecCore(ctx, in.Scope, in.Statement, in.Args)
+	if f != nil {
+		return f.toolResult(), nil
 	}
-	if m.SqlMem == nil {
-		return errBusiness("SQL Memory is not enabled on this server (a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN; storage.sqlmem_enabled: false turns it off)",
-			"Use the key/value ops (get, set, search) instead, or ask an operator to enable SQL Memory."), nil
-	}
-	if strings.TrimSpace(in.Statement) == "" {
-		return errValidation("sql_exec: missing required field: statement", "Pass the SQL text in statement."), nil
-	}
-	args, aerr := m.resolveEmbedArgs(ctx, in.Args)
-	if aerr != nil {
-		m.auditSql(ctx, "sql_exec", scope, scopeID, in.Statement, 0, 0, aerr)
-		return memErr(fmt.Sprintf("sql_exec: %s", aerr), aerr), nil
-	}
-	// Per-agent quota override wins over the manager default when > 0.
-	quota := tools.PolicyOf(ctx).SqlMem.QuotaBytes
-	key := sqlmem.ScopeKey{Tenant: sqlScopeTenant(ctx), Scope: scope, ScopeID: scopeID}
-	if r, refused := m.guardDocumentTables(ctx, "sql_exec", scope, scopeID, key, in.Statement); refused {
-		return r, nil
-	}
-	txnID := currentSqlTxnID(ctx, scope, scopeID)
-	start := time.Now()
-	var res *sqlmem.ExecResult
-	var xerr error
-	if txnID != "" && m.SqlMem.InTxn(txnID) {
-		res, xerr = m.SqlMem.ExecTxn(ctx, txnID, in.Statement, args, quota)
-	} else {
-		res, xerr = m.SqlMem.Exec(ctx, key, in.Statement, args, quota)
-	}
-	durMs := time.Since(start).Milliseconds()
-	if xerr != nil {
-		m.auditSql(ctx, "sql_exec", scope, scopeID, in.Statement, 0, durMs, xerr)
-		return errFrom(fmt.Sprintf("sql_exec: %s", xerr), xerr), nil
-	}
-	m.auditSql(ctx, "sql_exec", scope, scopeID, in.Statement, res.RowsAffected, durMs, nil)
 	return okJSON(map[string]any{
 		"rows_affected":  res.RowsAffected,
 		"last_insert_id": res.LastInsertID,
@@ -1222,6 +1164,12 @@ func (m *Memory) auditSql(ctx context.Context, op, scope, scopeID, statement str
 		SqlScopeID:    scopeID,
 		SqlRows:       rows,
 		SqlDurationMs: durMs,
+		SqlTransport:  sqlAuditTransport(ctx),
+	}
+	// The app (OAuth client, RFC FL) the caller's token came from, when it
+	// came from one: "who changed what" includes through which app.
+	if p, ok := auth.PrincipalFromContext(ctx); ok {
+		ev.AuthClient = p.OAuthClient
 	}
 	if opErr != nil {
 		ev.SqlError = opErr.Error()
@@ -1235,6 +1183,22 @@ func (m *Memory) auditSql(ctx context.Context, op, scope, scopeID, statement str
 	}
 	if err := m.SqlAudit.Record(ev); err != nil {
 		slog.ErrorContext(ctx, "sqlmem: audit record failed", "op", op, "scope", scope, "err", err)
+	}
+}
+
+// sqlAuditTransport is where a SQL Memory call came from, for its audit
+// record (RFC HN §3.6): "run" inside a run, else the transport the request
+// arrived on as its surface stamped it ("mcp" for the MCP endpoint and stdio),
+// and "http" for a request on an HTTP route (or one no surface named).
+func sqlAuditTransport(ctx context.Context) string {
+	if tools.RunID(ctx) != "" {
+		return "run"
+	}
+	switch t := authz.TransportFrom(ctx); t {
+	case "", "webui":
+		return "http"
+	default:
+		return t
 	}
 }
 

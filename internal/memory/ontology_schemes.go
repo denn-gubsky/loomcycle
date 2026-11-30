@@ -57,6 +57,41 @@ type OntologyScheme struct {
 	// concepts are inline under the entry. Whether the id names a document the
 	// reference may follow is the runtime's to judge (ontologyDocSet).
 	Document string `json:"document,omitempty"`
+	// ConceptsTotal and ConceptsNext are set only on a copy cut for the wire
+	// (CutSchemesForWire): the scheme has ConceptsTotal concepts, Concepts holds the
+	// first SchemeWireConcepts of them, and ConceptsNext is the chunk id of the last one
+	// held — the cursor to page the rest from. Never set on a read.
+	ConceptsTotal int    `json:"concepts_total,omitempty"`
+	ConceptsNext  string `json:"concepts_next,omitempty"`
+}
+
+// SchemeWireConcepts is the most concepts one answer carries for one scheme (RFC GM
+// P1.5, owner ruling 7): a scheme document may hold 50,000, and an answer listing every
+// concept of every scheme would be megabytes. The rest are paged.
+const SchemeWireConcepts = 500
+
+// CutSchemesForWire returns schemes with each scheme over SchemeWireConcepts concepts
+// cut to its first SchemeWireConcepts, in read order (preorder, so every concept's
+// broader concepts come before it), with ConceptsTotal and ConceptsNext set. A scheme
+// at or under the cut is returned as it is.
+//
+// A COPY, never the slice it was given: the read is shared through the ontology cache,
+// and the gates, the mirror and assign must keep seeing every concept.
+func CutSchemesForWire(schemes []OntologyScheme) []OntologyScheme {
+	if schemes == nil {
+		return nil
+	}
+	out := make([]OntologyScheme, len(schemes))
+	for i, s := range schemes {
+		if len(s.Concepts) > SchemeWireConcepts {
+			s.ConceptsTotal = len(s.Concepts)
+			s.ConceptsNext = s.Concepts[SchemeWireConcepts-1].ChunkID
+			// Full slice expression: an append on the copy cannot write into the read.
+			s.Concepts = s.Concepts[:SchemeWireConcepts:SchemeWireConcepts]
+		}
+		out[i] = s
+	}
+	return out
 }
 
 // OntologyConcept is one concept of a scheme.

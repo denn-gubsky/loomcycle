@@ -798,7 +798,13 @@ type SqlMemPolicyValue struct {
 	// let this run write (sqlmem:<scope>): sql_query still runs there,
 	// sql_exec and sql_begin do not. See MemoryPolicyValue.ReadOnlyScopes.
 	ReadOnlyScopes []string
-	QuotaBytes     int
+	// DefineDeniedScopes are the AllowedScopes where the caller may not run
+	// CREATE, ALTER or DROP (the sqlmem `define` verb, RFC HN §3.3); writing
+	// data there is still governed by ReadOnlyScopes. A deny list, so a policy
+	// built without it (a run with LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS off) defines
+	// as before.
+	DefineDeniedScopes []string
+	QuotaBytes         int
 }
 
 // WritableScopes is AllowedScopes without ReadOnlyScopes: where a write may

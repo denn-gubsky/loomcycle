@@ -101,6 +101,28 @@ func ReadOnlyScopesByACL(ctx context.Context, eff *authz.Effective, typ string, 
 	return out
 }
 
+// DefineDeniedScopesByACL returns the sqlmem scopes, out of scopes, where the
+// caller may not run CREATE, ALTER or DROP (RFC HN §3.3). operator is the
+// legacy answer the scope gates gave before the verb existed, which compat and
+// shadow mode fall back on when no rule decides: the operator (admin, tenant
+// operator, open mode) defines everywhere, anyone else on its own scopes but
+// not the tenant's. A rule decides either way: an allow on sqlmem:tenant lets a
+// member define there, a deny holds for the operator too.
+func DefineDeniedScopesByACL(ctx context.Context, eff *authz.Effective, scopes []string, operator bool) []string {
+	var out []string
+	for _, sc := range scopes {
+		legacy := operator || sc != "tenant"
+		res := authz.Resource{Type: "sqlmem", Name: scopeResourceName(sc)}
+		r := authz.Evaluate(ctx, eff, "define", res, legacy)
+		// In compat mode an allow never widens the legacy answer, so a rule
+		// granting a member define on the tenant scope is read as a grant.
+		if r.Unavailable || !(r.Allowed || authz.Grants(ctx, eff, "define", res)) {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
 // scopeResourceName maps a policy scope word to the catalog's name for it:
 // the history policy's `self` is the catalog's `self`, the memory tool's
 // scopes are their own names, and a legacy alias is passed through.

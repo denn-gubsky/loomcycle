@@ -510,7 +510,7 @@ func (b *sqliteBackend) exec(ctx context.Context, key ScopeKey, statement string
 		}
 		size += other
 		if size >= int64(quota) {
-			return nil, fmt.Errorf("sqlmem: scope is at its quota (%d bytes >= %d) — delete rows or drop tables before writing", size, quota)
+			return nil, &QuotaError{Size: size, Quota: int64(quota)}
 		}
 	}
 

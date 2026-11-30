@@ -151,7 +151,14 @@ type describedReview struct {
 
 // describeOntology answers op=describe_ontology for the caller's tenant. The call's
 // `scope` does not apply: the ontology is the tenant's.
-func (d *Document) describeOntology(ctx context.Context, withCounts, withStats bool) (tools.Result, error) {
+func (d *Document) describeOntology(ctx context.Context, in docInput) (tools.Result, error) {
+	withCounts, withStats := in.WithCounts, in.WithStats
+	if in.Scheme != "" && (withCounts || withStats) {
+		// Refused rather than ignored: a page carries the concepts as the read has them,
+		// and a caller asking for counts on it would otherwise get none without a word.
+		return errValidation("describe_ontology: with_counts and with_stats describe the whole ontology; they do not apply to a page of one scheme",
+			"Drop scheme to read the counts, or drop with_counts and with_stats to page the scheme's concepts."), nil
+	}
 	key, mscope, err := d.ontologyTenantKey(ctx)
 	if err != nil {
 		return docFail("describe_ontology", err), nil
@@ -171,6 +178,9 @@ func (d *Document) describeOntology(ctx context.Context, withCounts, withStats b
 			return *r, nil
 		}
 	}
+	if in.Scheme != "" {
+		return describeSchemePageResult(read, in)
+	}
 	out := describeOntologyRead(read)
 	d.describeInstanceSubjects(ctx, key, mscope, acl, read, &out)
 	d.describePolicy(ctx, read, &out)
@@ -185,6 +195,7 @@ func (d *Document) describeOntology(ctx context.Context, withCounts, withStats b
 		p := d.describeStats(ctx, key, read, &out)
 		d.describeSeries(ctx, key, read, p, &out)
 	}
+	cutDescribedSchemes(&out)
 	return jsonResult(out)
 }
 

@@ -274,6 +274,7 @@ func (b *boot) openSQLMemory() {
 			MaxOpenTxns:          cfg.Storage.SqlMemMaxOpenTxns,
 			MaxOpenTxnsPerTenant: cfg.Storage.SqlMemMaxOpenTxnsPerTenant,
 			MaxTxnDepth:          cfg.Storage.SqlMemMaxTxnDepth,
+			MaxBatchStatements:   cfg.Storage.SqlMemBatchMaxStatements,
 			ScopeTTLMS:           cfg.Storage.SqlMemScopeTTLMS,
 			GCIntervalMS:         cfg.Storage.SqlMemGCIntervalMS,
 			TotalMaxBytes:        cfg.Storage.SqlMemTotalMaxBytes,
