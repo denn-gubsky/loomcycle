@@ -796,7 +796,7 @@ func (r *resumeAttempt) loopContext() {
 		// to what its transcript says it listened to.
 		r.listener = s.newRunListener(runCtx, run.ID, run.TenantID, run.UserID, r.stateful, emit)
 		loopCtx = tools.WithChannelListener(loopCtx, r.listener)
-		r.listener.resume(runCtx, listenRowsOf(r.runEvents))
+		r.listener.resume(loopCtx, listenRowsOf(r.runEvents))
 	}
 	if added := runCfg.additions(); !added.Empty() {
 		// What the run added before it paused, restored as it was — a

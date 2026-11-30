@@ -33,7 +33,9 @@ type listenServer struct {
 func newListenServer(t *testing.T, enabled bool) *listenServer {
 	t.Helper()
 	cfg := makeBaseConfig()
-	cfg.Agents = map[string]config.AgentDef{"router": {Tier: "middle", Tools: []string{}, SystemPrompt: "you route"}}
+	cfg.Agents = map[string]config.AgentDef{"router": {Tier: "middle", Tools: []string{}, SystemPrompt: "you route",
+		Channels: config.AgentChannelACL{Listen: []string{"app/events"}}}}
+	cfg.Channels = map[string]config.Channel{"app/events": {Scope: "tenant"}, "app/other": {Scope: "tenant"}}
 	cfg.Tiers = map[string][]config.TierCandidate{"middle": {{Provider: "primary", Model: "model-a"}}}
 	cfg.ChannelListen = config.ChannelListenConfig{Enabled: enabled}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
@@ -70,7 +72,7 @@ func (h *listenServer) parkedListener(t *testing.T, user string, wake bool) stor
 		{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
 	})
 	appendResumeEvent(t, h.srv, run.ID, rowChannelListen, channelListenRow{
-		Channel: "app/events", Stored: "app/events", Scope: "user", ScopeID: "shared", Wake: wake,
+		Channel: "app/events", Stored: "app/events", Scope: "tenant", Wake: wake,
 	})
 	appendResumeEvent(t, h.srv, run.ID, "text", providers.Event{Type: providers.EventText, Text: "hello"})
 	appendResumeEvent(t, h.srv, run.ID, "done", providers.Event{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}})
@@ -96,7 +98,7 @@ func (h *listenServer) resume(t *testing.T, runs ...store.Run) {
 func (h *listenServer) publish(t *testing.T, payload string) {
 	t.Helper()
 	if _, _, err := h.st.ChannelPublish(context.Background(), store.ChannelMessage{
-		Channel: "app/events", Scope: store.MemoryScopeUser, ScopeID: "shared",
+		Channel: "app/events", Scope: store.MemoryScopeTenant,
 		Payload: json.RawMessage(payload), PublishedByUserID: "bob",
 	}, 0); err != nil {
 		t.Fatal(err)
@@ -141,7 +143,7 @@ func TestChannelListen_AWakingMessageWakesAParkedRun(t *testing.T) {
 	if !strings.Contains(tr, rowChannelInput) || !strings.Contains(tr, `"listener":true`) {
 		t.Errorf("the transcript lacks the channel_input row or a listener's channel_delivery:\n%s", tr)
 	}
-	key := store.ChannelCursorKey{Channel: "app/events", Scope: store.MemoryScopeUser, ScopeID: "shared", Subscriber: store.ChannelRunSubscriber(run.ID)}
+	key := store.ChannelCursorKey{Channel: "app/events", Scope: store.MemoryScopeTenant, Subscriber: store.ChannelRunSubscriber(run.ID)}
 	waitFor(t, "the run's cursor to move", func() bool {
 		c, err := h.st.ChannelCommittedCursorAs(context.Background(), key)
 		return err == nil && c != ""
@@ -320,7 +322,7 @@ func TestRunListener_StopDeletesOnlyAnEndedRunsCursors(t *testing.T) {
 		}
 		rctx, cancel := context.WithCancel(ctx)
 		l := h.srv.newRunListener(rctx, run.ID, "", "alice", false, func(providers.Event) {})
-		if err := l.Listen(ctx, tools.ChannelListenRequest{Name: "app/events", Stored: "app/events", Scope: "user", ScopeID: "shared"}); err != nil {
+		if err := l.Listen(ctx, tools.ChannelListenRequest{Name: "app/events", Stored: "app/events", Scope: "tenant"}); err != nil {
 			t.Fatal(err)
 		}
 		cancel()
@@ -330,7 +332,7 @@ func TestRunListener_StopDeletesOnlyAnEndedRunsCursors(t *testing.T) {
 			}
 		}
 		l.stop()
-		key := store.ChannelCursorKey{Channel: "app/events", Scope: store.MemoryScopeUser, ScopeID: "shared", Subscriber: store.ChannelRunSubscriber(run.ID)}
+		key := store.ChannelCursorKey{Channel: "app/events", Scope: store.MemoryScopeTenant, Subscriber: store.ChannelRunSubscriber(run.ID)}
 		c, err := h.st.ChannelCommittedCursorAs(ctx, key)
 		if err != nil {
 			t.Fatal(err)
@@ -341,5 +343,35 @@ func TestRunListener_StopDeletesOnlyAnEndedRunsCursors(t *testing.T) {
 		if !ended && c == "" {
 			t.Error("a run that has not ended lost its cursor")
 		}
+	}
+}
+
+// A listen is read on and on, so a resume checks it again: a channel the
+// agent's listen allowlist no longer grants is not listened to after the
+// resume, while one it still grants is (RFC HL §1).
+func TestChannelListen_AResumeDropsAListenTheAllowlistNoLongerGrants(t *testing.T) {
+	h := newListenServer(t, true)
+	run := h.parkedListener(t, "alice", true)
+	appendResumeEvent(t, h.srv, run.ID, rowChannelListen, channelListenRow{
+		Channel: "app/other", Stored: "app/other", Scope: "tenant", Wake: true,
+	})
+	h.resume(t, run)
+
+	if _, _, err := h.st.ChannelPublish(context.Background(), store.ChannelMessage{
+		Channel: "app/other", Scope: store.MemoryScopeTenant,
+		Payload: json.RawMessage(`{"secret":1}`), PublishedByUserID: "bob",
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	h.bus.Notify("app/other")
+	time.Sleep(500 * time.Millisecond)
+	if n := len(h.prov.requests()); n != 0 {
+		t.Fatalf("a channel the allowlist does not grant woke the resumed run (%d call(s))", n)
+	}
+
+	h.publish(t, `{"guess":"owl"}`)
+	waitFor(t, "the granted channel to wake the run", func() bool { return len(h.prov.requests()) == 1 })
+	if text := listenRequestText(h.prov.requests()[0]); strings.Contains(text, "secret") {
+		t.Errorf("the turn carried the ungranted channel's message:\n%s", text)
 	}
 }

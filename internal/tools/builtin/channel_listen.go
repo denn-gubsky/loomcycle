@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -39,6 +40,20 @@ func (c *Channel) execListen(ctx context.Context, policy tools.ChannelPolicyValu
 		return errFrom("listen: "+err.Error(), err), nil
 	}
 	return okJSON(map[string]any{"channel": in.Channel, "listening": true, "wake": in.Wake, "from": from})
+}
+
+// ResolveListen resolves a channel for a listen as op=listen does, against
+// the run policy, identity and isolation on ctx, and returns the name it is
+// stored under with the scope identity it is read under. A resumed run asks
+// it again for each channel its transcript says it listened to: a listen is
+// read on and on, so an allowlist narrowed since must end it (RFC HL §1).
+func ResolveListen(ctx context.Context, name string) (stored string, scope store.MemoryScope, scopeID string, err error) {
+	// resolveChannel reads nothing of its receiver.
+	def, scope, scopeID, err := (*Channel)(nil).resolveChannel(ctx, tools.PolicyOf(ctx).Channel, "listen", name)
+	if err != nil {
+		return "", "", "", err
+	}
+	return def.Name, scope, scopeID, nil
 }
 
 // execUnlisten stops reading a channel the run listens to.
