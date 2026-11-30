@@ -173,6 +173,24 @@ func TestMCPServerDefCreate_OverAnActiveNameCannotMoveItsReferences(t *testing.T
 	}
 }
 
+// With no version of the name in the member's tenant, a run there dials the
+// shared tier's: that is the base, so a fork of it into the tenant that moves
+// its credential is refused too.
+func TestMCPServerDefFork_TheSharedTierVersionIsTheBaseWhenTheTenantHasNone(t *testing.T) {
+	e := newCredMoveEnv(t)
+	shared := tools.WithCallerTier(auth.WithPrincipal(
+		tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http"}),
+		auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}}), tools.TierOperatorPlane)
+	if _, text, refused := e.exec(shared, `{"op":"create","name":"shared-gh","overlay":{"transport":"http","url":`+credMoveURLA+
+		`,"headers":{"Authorization":"Bearer $cred:github"}}}`); refused {
+		t.Fatalf("the shared server: %s", text)
+	}
+	if _, text, refused := e.exec(e.dev, `{"op":"fork","name":"shared-gh","overlay":{"url":`+credMoveURLB+`}}`); !refused ||
+		!strings.Contains(text, "remove them or supply your own") {
+		t.Errorf("a fork of the shared version moved its credential: refused=%v %s", refused, text)
+	}
+}
+
 // checkMoveAtPromote asks the credential-move check the promote path asks,
 // for a member, directly: the name is the operator's, so the promote guard
 // would refuse first and hide whether the credential check runs at all.
