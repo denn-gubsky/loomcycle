@@ -1,0 +1,395 @@
+package channellisten
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/steer"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+)
+
+type harness struct {
+	t      *testing.T
+	st     store.Store
+	bus    *channels.Bus
+	offers chan steer.Message
+	parked atomic.Bool
+	paused atomic.Bool
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	st, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return &harness{t: t, st: st, bus: channels.NewBus(), offers: make(chan steer.Message, 16)}
+}
+
+var appEvents = Channel{Name: "app/events", Stored: "app/events", TenantID: "t1", Scope: store.MemoryScopeUser, ScopeID: "alice"}
+
+func (h *harness) pump(runID string, mod func(*Options)) *Pump {
+	o := Options{
+		RunID: runID, Store: h.st, Bus: h.bus,
+		Offer: func(m steer.Message) bool {
+			select {
+			case h.offers <- m:
+				return true
+			default:
+				return false
+			}
+		},
+		Parked: h.parked.Load, Paused: h.paused.Load,
+		Retry: 20 * time.Millisecond, Poll: time.Second,
+	}
+	if mod != nil {
+		mod(&o)
+	}
+	p := New(o)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { p.Run(ctx); close(done) }()
+	h.t.Cleanup(func() { cancel(); <-done })
+	return p
+}
+
+func (h *harness) publish(ch Channel, payload string) {
+	h.t.Helper()
+	if _, _, err := h.st.ChannelPublish(context.Background(), store.ChannelMessage{
+		Channel: ch.Stored, TenantID: ch.TenantID, Scope: ch.Scope, ScopeID: ch.ScopeID,
+		Payload: json.RawMessage(payload), PublishedByUserID: "bob",
+	}, 0); err != nil {
+		h.t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // distinct visible_at, so the order is the publish order
+	h.bus.Notify(ch.Stored)
+}
+
+func (h *harness) next(within time.Duration) (steer.Message, bool) {
+	select {
+	case m := <-h.offers:
+		return m, true
+	case <-time.After(within):
+		return steer.Message{}, false
+	}
+}
+
+func (h *harness) mustOffer() steer.Message {
+	h.t.Helper()
+	m, ok := h.next(2 * time.Second)
+	if !ok {
+		h.t.Fatal("no delivery was offered")
+	}
+	return m
+}
+
+func (h *harness) mustNotOffer(within time.Duration) {
+	h.t.Helper()
+	if m, ok := h.next(within); ok {
+		h.t.Fatalf("a delivery was offered: %+v", m.Channel)
+	}
+}
+
+func payloads(m steer.Message) []string {
+	var out []string
+	for _, it := range m.Channel.Messages {
+		out = append(out, it.Payload)
+	}
+	return out
+}
+
+// A listen from now skips what the channel held; a new message is offered,
+// fenced as a channel delivery with its publisher, and the cursor moves only
+// when the run records it.
+func TestPump_ListensFromNowAndCommitsOnlyWhatTheRunRecorded(t *testing.T) {
+	h := newHarness(t)
+	h.publish(appEvents, `{"old":1}`)
+	p := h.pump("r1", nil)
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.mustNotOffer(100 * time.Millisecond)
+
+	h.publish(appEvents, `{"n":1}`)
+	m := h.mustOffer()
+	if !m.IsChannel() || m.Channel.Channel != "app/events" || m.Channel.Messages[0].Publisher != "bob" {
+		t.Fatalf("delivery = %+v", m.Channel)
+	}
+	if got := payloads(m); len(got) != 1 || got[0] != `{"n":1}` {
+		t.Fatalf("payloads = %v", got)
+	}
+	// Refused: offered again, the same message.
+	m.SettleChannel(false)
+	again := h.mustOffer()
+	if got := payloads(again); len(got) != 1 || got[0] != `{"n":1}` {
+		t.Fatalf("after a refusal, payloads = %v, want the same message again", got)
+	}
+	again.SettleChannel(true)
+	h.mustNotOffer(100 * time.Millisecond)
+
+	h.publish(appEvents, `{"n":2}`)
+	if got := payloads(h.mustOffer()); len(got) != 1 || got[0] != `{"n":2}` {
+		t.Fatalf("after a commit, payloads = %v, want only the next message", got)
+	}
+}
+
+// One batch per channel at a time: what arrives meanwhile waits for the
+// settle, and then comes as the next batch.
+func TestPump_OffersOneBatchPerChannelAtATime(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", nil)
+	if err := p.Listen(context.Background(), appEvents, FromOldest); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(appEvents, `{"n":1}`)
+	first := h.mustOffer()
+	h.publish(appEvents, `{"n":2}`)
+	h.mustNotOffer(100 * time.Millisecond)
+	first.SettleChannel(true)
+	if got := payloads(h.mustOffer()); len(got) != 1 || got[0] != `{"n":2}` {
+		t.Fatalf("second batch = %v", got)
+	}
+}
+
+// Two runs listening to one channel each get every message (RFC HL §1.1).
+func TestPump_TwoListenersEachGetEveryMessage(t *testing.T) {
+	h := newHarness(t)
+	h2 := &harness{t: t, st: h.st, bus: h.bus, offers: make(chan steer.Message, 16)}
+	for _, x := range []struct {
+		h  *harness
+		id string
+	}{{h, "r1"}, {h2, "r2"}} {
+		if err := x.h.pump(x.id, nil).Listen(context.Background(), appEvents, FromNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.publish(appEvents, `{"n":1}`)
+	for _, x := range []*harness{h, h2} {
+		m := x.mustOffer()
+		if got := payloads(m); len(got) != 1 || got[0] != `{"n":1}` {
+			t.Fatalf("payloads = %v", got)
+		}
+		m.SettleChannel(true)
+	}
+}
+
+// While the run is parked, a channel without wake is not offered: its
+// messages come with the next turn (Backlog).
+func TestPump_ParkedOffersOnlyWakingChannels(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	quiet := appEvents
+	loud := Channel{Name: "app/alerts", Stored: "app/alerts", TenantID: "t1", Scope: store.MemoryScopeUser, ScopeID: "alice", Wake: true}
+	p := h.pump("r1", nil)
+	for _, ch := range []Channel{quiet, loud} {
+		if err := p.Listen(context.Background(), ch, FromNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.publish(quiet, `{"q":1}`)
+	h.mustNotOffer(150 * time.Millisecond)
+
+	h.publish(loud, `{"l":1}`)
+	m := h.mustOffer()
+	if m.Channel.Channel != "app/alerts" || !m.Channel.Wake {
+		t.Fatalf("a parked run was offered %+v, want the waking channel", m.Channel)
+	}
+	m.SettleChannel(true)
+
+	backlog := p.Backlog(context.Background())
+	if len(backlog) != 1 || backlog[0].Channel.Channel != "app/events" || payloads(backlog[0])[0] != `{"q":1}` {
+		t.Fatalf("backlog = %+v, want the quiet channel's message", backlog)
+	}
+	backlog[0].SettleChannel(true)
+	if again := p.Backlog(context.Background()); len(again) != 0 {
+		t.Fatalf("a recorded backlog came again: %+v", again)
+	}
+}
+
+// The wake bound holds a parked run's waking deliveries back; the run's
+// next turn still brings them.
+func TestPump_TheWakeBoundHoldsWakesBack(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	var wakes atomic.Int32
+	loud := appEvents
+	loud.Wake = true
+	p := h.pump("r1", func(o *Options) {
+		o.MaxWakesPerMinute = 1
+		o.OnWake = func(Channel, int) { wakes.Add(1) }
+	})
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(loud, `{"n":1}`)
+	h.mustOffer().SettleChannel(true)
+	if wakes.Load() != 1 {
+		t.Fatalf("wakes = %d, want 1", wakes.Load())
+	}
+	h.publish(loud, `{"n":2}`)
+	h.mustNotOffer(200 * time.Millisecond)
+	if got := p.Backlog(context.Background()); len(got) != 1 || payloads(got[0])[0] != `{"n":2}` {
+		t.Fatalf("backlog = %+v, want the held-back message", got)
+	}
+}
+
+// A refused wake (a run held for review is parked too) does not count
+// against the bound.
+func TestPump_ARefusedWakeIsNoWake(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	var wakes atomic.Int32
+	loud := appEvents
+	loud.Wake = true
+	p := h.pump("r1", func(o *Options) {
+		o.MaxWakesPerMinute = 1
+		o.OnWake = func(Channel, int) { wakes.Add(1) }
+	})
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(loud, `{"n":1}`)
+	for i := 0; i < 3; i++ {
+		h.mustOffer().SettleChannel(false)
+	}
+	h.mustOffer().SettleChannel(true)
+	if wakes.Load() != 1 {
+		t.Fatalf("wakes = %d, want 1: refusals counted", wakes.Load())
+	}
+}
+
+// A spent budget keeps a parked run asleep.
+func TestPump_ASpentBudgetKeepsTheRunParked(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	loud := appEvents
+	loud.Wake = true
+	p := h.pump("r1", func(o *Options) { o.WakeAllowed = func() error { return errors.New("over budget") } })
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(loud, `{"n":1}`)
+	h.mustNotOffer(200 * time.Millisecond)
+}
+
+// Nothing is offered while the runtime is paused, and an unlistened channel
+// is offered no more.
+func TestPump_PausedAndUnlistenedOfferNothing(t *testing.T) {
+	h := newHarness(t)
+	h.paused.Store(true)
+	p := h.pump("r1", nil)
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(appEvents, `{"n":1}`)
+	h.mustNotOffer(150 * time.Millisecond)
+	h.paused.Store(false)
+	p.Kick()
+	h.mustOffer().SettleChannel(true)
+
+	if !p.Unlisten("app/events") {
+		t.Fatal("Unlisten reported the channel was not listened to")
+	}
+	h.publish(appEvents, `{"n":2}`)
+	h.mustNotOffer(150 * time.Millisecond)
+}
+
+// A run listens to at most MaxPerRun channels; listening again to one only
+// changes its wake.
+func TestPump_ListenIsBoundedAndIdempotent(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", func(o *Options) { o.MaxPerRun = 1 })
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	loud := appEvents
+	loud.Wake = true
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatalf("listening again: %v", err)
+	}
+	if got := p.Listening(); len(got) != 1 || !got[0].Wake {
+		t.Fatalf("listening = %+v, want the one channel, now waking", got)
+	}
+	other := Channel{Name: "b", Stored: "b", TenantID: "t1", Scope: store.MemoryScopeUser, ScopeID: "alice"}
+	if err := p.Listen(context.Background(), other, FromNow); !errors.Is(err, ErrLimit) {
+		t.Fatalf("a second channel: err = %v, want ErrLimit", err)
+	}
+}
+
+// A resumed run goes on from its stored cursor: what arrived while it was
+// away is delivered, what it recorded is not.
+func TestPump_AResumedListenGoesOnFromTheStoredCursor(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", nil)
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(appEvents, `{"n":1}`)
+	h.mustOffer().SettleChannel(true)
+	h.publish(appEvents, `{"n":2}`)
+	_ = h.mustOffer() // offered, never settled: the replica went away
+
+	h2 := &harness{t: t, st: h.st, bus: h.bus, offers: make(chan steer.Message, 16)}
+	p2 := h2.pump("r1", nil)
+	if err := p2.Listen(context.Background(), appEvents, FromStored); err != nil {
+		t.Fatal(err)
+	}
+	if got := payloads(h2.mustOffer()); len(got) != 1 || got[0] != `{"n":2}` {
+		t.Fatalf("after the resume, payloads = %v, want the unsettled message once", got)
+	}
+}
+
+// Waking offers made before any is settled hold their places in the bound:
+// several waking channels cannot pass it together.
+func TestPump_UnsettledWakesHoldTheirPlacesInTheBound(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	p := h.pump("r1", func(o *Options) { o.MaxWakesPerMinute = 1 })
+	for _, name := range []string{"a", "b", "c"} {
+		ch := Channel{Name: name, Stored: name, TenantID: "t1", Scope: store.MemoryScopeUser, ScopeID: "alice", Wake: true}
+		if err := p.Listen(context.Background(), ch, FromNow); err != nil {
+			t.Fatal(err)
+		}
+		h.publish(ch, `{"n":1}`)
+	}
+	first := h.mustOffer()
+	h.mustNotOffer(200 * time.Millisecond)
+	// A refusal gives the place back; the next waking delivery may take it.
+	first.SettleChannel(false)
+	h.mustOffer().SettleChannel(true)
+	h.mustNotOffer(200 * time.Millisecond)
+}
+
+// An unlisten while a batch is in flight, then a listen again before it
+// settles, does not read the batch a second time: the channel comes back
+// still in flight, and the next batch follows only once the first settles.
+func TestPump_ListenAgainWithABatchInFlightDoesNotOfferItTwice(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", nil)
+	ctx := context.Background()
+	if err := p.Listen(ctx, appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(appEvents, `{"n":1}`)
+	first := h.mustOffer()
+
+	p.Unlisten(appEvents.Name)
+	if err := p.Listen(ctx, appEvents, FromStored); err != nil {
+		t.Fatal(err)
+	}
+	p.Kick()
+	h.mustNotOffer(150 * time.Millisecond)
+
+	first.SettleChannel(true)
+	h.publish(appEvents, `{"n":2}`)
+	if got := payloads(h.mustOffer()); len(got) != 1 || got[0] != `{"n":2}` {
+		t.Fatalf("after the first batch settled, payloads = %v, want only the next message", got)
+	}
+}

@@ -1304,6 +1304,12 @@ type ChannelEventInfo struct {
 	// MessageID of THIS event (since delivery events fire per
 	// message in order). Empty on EventChannelPublish.
 	Cursor string `json:"cursor,omitempty"`
+	// Listener marks a delivery the runtime made to a run listening to the
+	// channel (RFC HL §1), as opposed to one the run read with subscribe.
+	// Wake says whether the run listens to it with wake. Both are false on
+	// every other event, and omitted.
+	Listener bool `json:"listener,omitempty"`
+	Wake     bool `json:"wake,omitempty"`
 }
 
 // InterruptionEventInfo is the structured payload on

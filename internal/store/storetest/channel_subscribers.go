@@ -34,6 +34,7 @@ func channelSubscriberTests() []struct {
 		{"ChannelDeleteSubscriberLeavesOthers", testChannelDeleteSubscriberLeavesOthers},
 		{"ChannelSubscriberCursorSurvivesASnapshot", testChannelSubscriberCursorSurvivesASnapshot},
 		{"ChannelsDeleteRemovesEverySubscribersCursor", testChannelsDeleteRemovesEverySubscribersCursor},
+		{"ChannelSweepRunCursorsKeepsLiveRuns", testChannelSweepRunCursorsKeepsLiveRuns},
 	}
 }
 
@@ -338,5 +339,47 @@ func testChannelsDeleteRemovesEverySubscribersCursor(t *testing.T, s store.Store
 	}
 	if got, _ := s.ChannelCommittedCursorAs(ctx, named); got != "" {
 		t.Errorf("a deleted channel's subscriber cursor = %q, want none", got)
+	}
+}
+
+// The sweep removes the cursors of a run that ended and of one that no longer
+// exists, and keeps a live run's and the shared cursor.
+func testChannelSweepRunCursorsKeepsLiveRuns(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	cur := pubN(t, s, "t1", "ch", 1)
+	sess, err := s.CreateSession(ctx, "t1", "lead", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "live", UserID: "alice", TenantID: "t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "ended", UserID: "alice", TenantID: "t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishRun(ctx, ended.ID, store.RunCompleted, "end_turn", store.Usage{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{store.ChannelRunSubscriber(live.ID), store.ChannelRunSubscriber(ended.ID), store.ChannelRunSubscriber("gone"), store.ChannelSharedSubscriber} {
+		if err := s.ChannelAckAs(ctx, subKey("t1", "ch", sub), cur[0]); err != nil {
+			t.Fatalf("ack as %q: %v", sub, err)
+		}
+	}
+	n, err := s.ChannelSweepRunCursors(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("sweep: %d removed, err %v; want 2 (the ended run's and the missing run's)", n, err)
+	}
+	for sub, want := range map[string]string{
+		store.ChannelRunSubscriber(live.ID):  cur[0],
+		store.ChannelSharedSubscriber:        cur[0],
+		store.ChannelRunSubscriber(ended.ID): "",
+		store.ChannelRunSubscriber("gone"):   "",
+	} {
+		got, err := s.ChannelCommittedCursorAs(ctx, subKey("t1", "ch", sub))
+		if err != nil || got != want {
+			t.Errorf("after the sweep, %q's cursor = %q (err %v), want %q", sub, got, err, want)
+		}
 	}
 }

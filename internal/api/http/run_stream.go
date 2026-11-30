@@ -35,9 +35,11 @@ const runStreamPollInterval = 250 * time.Millisecond
 //     against its optimistic echo (web/src/hooks/useRunStream.ts).
 func runEventToFrame(ev store.Event) (providers.Event, bool) {
 	switch ev.Type {
-	case "system_prompt", string(providers.EventPromptSnapshot):
+	case "system_prompt", string(providers.EventPromptSnapshot),
+		rowChannelListen, rowChannelUnlisten, rowChannelInput:
 		// Store-only records: the live emitter persists them and never
-		// forwards them, so a replay must not either.
+		// forwards them, so a replay must not either. A channel delivery
+		// shows as its channel_delivery events (RFC HL §1).
 		return providers.Event{}, false
 	case "user_input":
 		return userInputToSteerFrame(ev.Payload)

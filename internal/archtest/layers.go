@@ -260,6 +260,9 @@ var layers = []layer{
 			"internal/a2a",
 			"internal/capabilities",
 			"internal/channelhooks",
+			// A top-level run's channel listening (RFC HL): reads the store's
+			// per-subscriber cursors and offers deliveries to the steer queue.
+			"internal/channellisten",
 			"internal/clienttools",
 			"internal/codehook",
 			"internal/connector",
