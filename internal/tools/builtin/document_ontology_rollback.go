@@ -36,6 +36,14 @@ package builtin
 // content version, which hashes chunk ids, then differs from the release's too. One whose
 // chunk is still stored, out of force, is restored in place and keeps its id.
 //
+// SCHEME DOCUMENTS (RFC GM P1.5). A concept kept in a scheme document is rolled back in
+// that document: the chunks read are the main document's and each followed scheme
+// document's, grafted under its scheme entry, and an entry added back goes into its
+// parent's document. A release's scheme document that the ontology in force does not
+// follow from the same scheme entry refuses the plan (releaseSchemeDocsFollowed); a
+// scheme document followed now that the release did not copy leaves the read with its
+// scheme entry's change, so its concepts are not deleted one by one.
+//
 // THE APPLY (ApplyOntologyRollback) runs under the per-tenant accept lock and refuses
 // unless the caller sends the plan's fingerprint: plan_required without one, plan_stale
 // with an old one. Every write goes through the Document's own ops (update_chunk,
@@ -93,10 +101,11 @@ type rollbackEntry struct {
 	removed                      bool // in force now, not in the release
 }
 
-// curChunk is one chunk of the ontology document as it stands.
+// curChunk is one chunk of the ontology's documents as it stands, and its document. A
+// followed scheme document's root has its scheme entry as parent, as the plan rows
+// graft it (planChunkRows), so walking up from a concept reaches the entry.
 type curChunk struct {
-	parent, title, status string
-	revision              int
+	parent, title, status, doc string
 }
 
 // rollbackExpansion is a release's rollback as the plan expands it.
@@ -202,24 +211,57 @@ func addBackPlan(id string, item diffItem, seq int64, stored bool) *connector.On
 
 const grammarNote = "a grammar chunk of a class: the plan counts nothing that rests on it, so it is planned as stales"
 
-// readCurrentChunks reads the ontology document's chunks as they stand, materialised
-// before anything else is read (a SQLite scope has one connection).
-func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, docID string) (map[string]curChunk, error) {
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, ''), revision FROM chunks WHERE document_id = ?`, docID)
+// readCurrentChunks reads the chunks of the ontology's documents as they stand: the main
+// document and each scheme document the read follows (RFC GM P1.5), grafted under its
+// scheme entry. Each read is materialised before anything else is read (a SQLite scope
+// has one connection). followed maps each scheme document read to its scheme entry. A
+// scheme document that went, or grew past the ceiling, since the read is an error, as
+// in the plan rows.
+func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead) (cur map[string]curChunk, followed map[string]string, err error) {
+	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, '') FROM chunks WHERE document_id = ?`, read.DocumentID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if res.Truncated {
-		return nil, fmt.Errorf("the ontology document has more chunks than one read returns")
+		return nil, nil, fmt.Errorf("the ontology document has more chunks than one read returns")
 	}
-	out := make(map[string]curChunk, len(res.Rows))
+	cur = make(map[string]curChunk, len(res.Rows))
 	for _, r := range res.Rows {
-		if len(r) < 5 {
+		if len(r) < 4 {
 			continue
 		}
-		out[asStr(r[0])] = curChunk{parent: asStr(r[1]), title: asStr(r[2]), status: asStr(r[3]), revision: asInt(r[4])}
+		cur[asStr(r[0])] = curChunk{parent: asStr(r[1]), title: asStr(r[2]), status: asStr(r[3]), doc: read.DocumentID}
 	}
-	return out, nil
+	followed = map[string]string{}
+	for _, s := range read.Schemes {
+		if s.Document == "" || followed[s.Document] != "" {
+			continue
+		}
+		followed[s.Document] = s.ChunkID
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, s.Document)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
+			return nil, nil, fmt.Errorf("scheme document %s went while the ontology was read", s.Document)
+		}
+		root := asStr(res.Rows[0][0])
+		chunks, over, err := d.pagedChunkRows(ctx, key, s.Document, schemeDocPageRows, schemeDocMaxConcepts+1)
+		if err != nil {
+			return nil, nil, err
+		}
+		if over {
+			return nil, nil, fmt.Errorf("scheme document %s grew past %d concepts while the ontology was read", s.Document, schemeDocMaxConcepts)
+		}
+		for _, c := range chunks {
+			parent := c.parentID
+			if c.id == root {
+				parent = s.ChunkID
+			}
+			cur[c.id] = curChunk{parent: parent, title: c.title, status: c.status, doc: s.Document}
+		}
+	}
+	return cur, followed, nil
 }
 
 // expandRollback lists the changes that make the ontology in force declare what release
@@ -250,8 +292,17 @@ func (d *Document) expandRollback(ctx context.Context, key sqlmem.ScopeKey, msco
 	for _, id := range cur.SectionChunks {
 		exp.placeable[id] = true
 	}
-	if exp.cur, err = d.readCurrentChunks(ctx, key, cur.DocumentID); err != nil {
+	var followed map[string]string
+	if exp.cur, followed, err = d.readCurrentChunks(ctx, key, cur); err != nil {
 		return nil, planReadErr(err)
+	}
+	if err := releaseSchemeDocsFollowed(seq, rel, followed); err != nil {
+		return nil, err
+	}
+	for id, c := range exp.cur {
+		if c.doc != exp.docID && exp.cur[c.parent].doc == exp.docID {
+			exp.placeable[id] = true // a scheme document's root stands for its scheme
+		}
 	}
 	if rel.orphans > 0 {
 		exp.issues = append(exp.issues, fmt.Sprintf("release %d: %d entries sit under a proposal the release did not copy; the rollback leaves them as they are", seq, rel.orphans))
@@ -266,8 +317,21 @@ func (d *Document) expandRollback(ctx context.Context, key sqlmem.ScopeKey, msco
 			removed[df.ChunkID] = true
 		}
 	}
+	// A scheme document the ontology follows now and the release did not copy goes out
+	// of the read with its scheme entry's change (the entry is removed, or its body is
+	// edited back to the release's, which names no such document): its concepts are not
+	// removed one by one from a document that is then no longer the ontology's.
+	leaving := map[string]bool{}
+	for doc := range followed {
+		if _, copied := rel.schemeDocs[doc]; !copied {
+			leaving[doc] = true
+		}
+	}
 	for _, df := range diffs {
 		if df.Change == connector.OntologyDiffErased {
+			continue
+		}
+		if df.Change == connector.OntologyDiffRemoved && leaving[exp.cur[df.ChunkID].doc] {
 			continue
 		}
 		if err := d.expandRollbackEntry(ctx, key, mscope, exp, rel, seq, df, removed); err != nil {
@@ -275,6 +339,34 @@ func (d *Document) expandRollback(ctx context.Context, key sqlmem.ScopeKey, msco
 		}
 	}
 	return exp, nil
+}
+
+// releaseSchemeDocsFollowed refuses a rollback to a release whose scheme kept its
+// concepts in a scheme document (RFC GM P1.5) that the ontology in force does not follow
+// from the same scheme entry: the document is gone, no longer named, named by another
+// entry, or not followed (out of force). The rollback restores concepts in their own
+// document by their chunk ids; it never re-adds them elsewhere, and it does not restore
+// the reference itself, since what the document holds now was not planned. Fails
+// closed: the operator restores the reference (an edit of the scheme entry), then plans
+// the rollback again.
+func releaseSchemeDocsFollowed(seq int64, rel *loadedRelease, followed map[string]string) error {
+	docs := make([]string, 0, len(rel.schemeDocs))
+	for doc := range rel.schemeDocs {
+		docs = append(docs, doc)
+	}
+	sort.Strings(docs)
+	for _, doc := range docs {
+		entry := rel.schemeDocs[doc]
+		if followed[doc] == entry {
+			continue
+		}
+		name := rel.items[entry].state.Name
+		return connector.WithMessage(connector.ErrOntologyPlanInvalid, "release "+strconv.FormatInt(seq, 10)+" keeps the concepts of scheme "+
+			strconv.Quote(name)+" in scheme document "+doc+", which the ontology in force does not follow from that scheme "+
+			"(the document is gone, the scheme entry no longer names it with @document, or it is out of force); "+
+			"the rollback restores concepts only in their own document: put @document "+doc+" back on the scheme entry, then plan the rollback again")
+	}
+	return nil
 }
 
 // expandRollbackEntry adds one difference's changes to exp.
@@ -534,7 +626,7 @@ func (d *Document) ApplyOntologyRollback(ctx context.Context, seq int64, planFin
 		slog.WarnContext(ctx, "ontology: catch_up release before a rollback failed", "release", seq, "err", err)
 		rep.Warnings = append(rep.Warnings, "No release was taken of the ontology before this rollback: "+err.Error())
 	}
-	run := &rollbackRun{d: d, ctx: ctx, key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}}
+	run := &rollbackRun{d: d, ctx: ctx, key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}, newDocs: map[string]string{}}
 	if err := run.apply(plan); err != nil {
 		if len(rep.Applied) == 0 {
 			return rep, err
@@ -596,6 +688,8 @@ type rollbackRun struct {
 	exp    *rollbackExpansion
 	rep    *RollbackReport
 	newIDs map[string]string // a release chunk id added back -> the chunk it was written as
+	// newDocs maps a chunk written by addBack to its document.
+	newDocs map[string]string
 }
 
 // apply makes the plan's writes in an order where each finds what it needs: renames,
@@ -747,7 +841,16 @@ func (r *rollbackRun) addBack(e *rollbackEntry) error {
 	if !e.add || e.inPlace {
 		return nil
 	}
-	req := map[string]any{"op": "create_chunk", "document_id": r.docID, "parent_id": r.parentFor(e), "title": e.title,
+	parent := r.parentFor(e)
+	// Into the parent's own document: a concept of a scheme document goes back into it
+	// (RFC GM P1.5), under its parent there or the document's root.
+	doc := r.docID
+	if c, ok := r.exp.cur[parent]; ok {
+		doc = c.doc
+	} else if nd, ok := r.newDocs[parent]; ok {
+		doc = nd
+	}
+	req := map[string]any{"op": "create_chunk", "document_id": doc, "parent_id": parent, "title": e.title,
 		"body": e.body, "position": e.position}
 	if e.typ != "" {
 		req["type"] = e.typ
@@ -766,7 +869,7 @@ func (r *rollbackRun) addBack(e *rollbackEntry) error {
 	if newID == "" {
 		return fmt.Errorf("the chunk added back for %s reported no id", strconv.Quote(e.name))
 	}
-	r.newIDs[e.id] = newID
+	r.newIDs[e.id], r.newDocs[newID] = newID, doc
 	r.done("add", e, newID)
 	return nil
 }

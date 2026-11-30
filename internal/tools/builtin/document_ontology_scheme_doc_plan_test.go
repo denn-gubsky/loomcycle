@@ -212,6 +212,22 @@ func TestOntologyPlan_SchemeDocumentConceptMovesWithinItsDocument(t *testing.T) 
 	}
 }
 
+// TestMoveChunk_SchemeDocumentConceptMovesToTheTopOfItsScheme: move_chunk takes a
+// narrower concept of a scheme document to the top of its scheme, under the document's
+// root. The structural gate reads the root as the parent the reader places it under,
+// never the scheme entry above it in the main document, which would be a move across
+// documents and refused.
+func TestMoveChunk_SchemeDocumentConceptMovesToTheTopOfItsScheme(t *testing.T) {
+	e := newSchemeDocEnv(t, "")
+	child := e.addConcept(t, e.concept, "Audit trails", "")
+	if _, r := e.do(t, e.opCtx, `{"op":"move_chunk","scope":"tenant","id":"`+child+`","new_parent_id":"`+e.schemeRoot+`"}`); r.IsError {
+		t.Fatalf("move to the scheme document's root: %s", r.Text)
+	}
+	if c := conceptNamed(schemeOf(e.tenantRead(t), "file-plan"), "Audit trails"); c == nil || c.Parent != "" {
+		t.Errorf("Audit trails = %+v, want a top concept of file-plan", c)
+	}
+}
+
 // TestOntologyLock_SchemeDocumentLockedConceptKeepsItsName: @locked on a concept of a
 // scheme document holds as on an inline one: no rename.
 func TestOntologyLock_SchemeDocumentLockedConceptKeepsItsName(t *testing.T) {
