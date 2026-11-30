@@ -674,9 +674,164 @@ own). `INSERT INTO countries …` → `permission denied`.
   use a dedicated schema like `refdata`). The feature is **postgres-only**; on the
   sqlite tier the setting is ignored.
 
+## Off a run: the SQL Memory routes and `client.sql` (RFC HN)
+
+An application can read and write SQL Memory without starting a run, as the
+person whose token it holds. Four routes serve it:
+
+```
+POST /v1/_memory/sql/{scope}/query   {statement, args?}                     → {columns, rows, truncated}
+POST /v1/_memory/sql/{scope}/exec    {statement, args?}                     → {rows_affected}
+POST /v1/_memory/sql/{scope}/batch   {statements:[{statement, args?}], read_only?}
+                                                                            → {results:[…]}
+GET  /v1/_memory/sql/{scope}/schema                                         → {tables:[…]}
+```
+
+- `{scope}` is `user` (the token's own subject) or `tenant` (shared by the
+  token's tenant). Nothing on the wire names a tenant or a subject; any other
+  scope is refused with 404 `invalid_request`.
+- The same validator, row and byte caps, timeout, quota, document-table guard
+  and audit apply as for the `Memory` tool's `sql_query` and `sql_exec`.
+- `query` returns rows as arrays, in the order of `columns`.
+- `batch` runs every statement in **one transaction** on one connection, and
+  rolls the whole batch back on the first failure; the error names that
+  statement's index. At most `storage.sqlmem_batch_max_statements` statements
+  (default 50). Each result is `{rows_affected}` or, for a read,
+  `{columns, rows, truncated}`, in order. `read_only: true` runs the batch in a
+  read-only transaction and refuses any write in it: a consistent read of
+  several queries.
+- `schema` lists the scope's tables with their columns
+  (`{name, type, nullable, primary_key}`) and indexes (`{name, unique,
+  columns}`). It never creates the scope, so an application can check at start
+  whether the operator has created its tables.
+- Bind values with `args` (`$1, $2, …` on PostgreSQL, `?` on SQLite). Never
+  build a value into `statement`.
+
+### Values
+
+The routes map each value by its column type, so every client sees the same
+JSON:
+
+| Column type | JSON |
+|---|---|
+| `bigint` / `int8`, `numeric` | string (`"9007199254740993"`, `"12.50"`), so no digit is lost in JavaScript; `count(*)` is a `bigint`, so it comes back as `"1"` |
+| other integers, floats, booleans, text | as they are |
+| `timestamptz` | ISO-8601 in UTC |
+| `timestamp` | ISO-8601 without a zone |
+| `date` | `YYYY-MM-DD` |
+| `json`, `jsonb` | parsed JSON |
+| `bytea`, `blob` | base64 |
+
+On SQLite an `INTEGER` column or expression stays a JSON number. The `Memory`
+tool's results (in a run and over MCP) are not mapped and are unchanged.
+
+### Permissions
+
+Each route asks the access-control rules (the `sqlmem` type) about the scope in
+the path: `query` and `schema` need `read`, `exec` needs `write`, and a `batch`
+needs `write` unless it is `read_only`.
+
+Changing a scope's tables is a permission of its own, **`define`**, apart from
+changing its rows. A statement that starts with `CREATE`, `ALTER` or `DROP`
+needs it, and on PostgreSQL so does a `SELECT … INTO`, which creates a table.
+The baselines:
+
+| Who | `read` / `write` | `define` |
+|---|---|---|
+| admin, tenant operator | every scope | every scope |
+| member | `agent`, `user`, `tenant` | `agent`, `user` |
+| isolated user | `agent`, `user` | `agent`, `user` |
+
+So a tenant's tables are the operator's to create, and a member can change their
+rows but cannot drop them. A group or rule list that allows `define` on
+`sqlmem:tenant` grants it. `define` is enforced on these routes and on the MCP
+`memory` tool always. In runs it is enforced only with
+`LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS=1` (off by default for one release), because
+today a member can start a run of an agent that creates tenant tables.
+
+The `Memory` tool over MCP (`/v1/_mcp`) now applies the caller's rules per scope
+as well: a member denied `read sqlmem:tenant` gets no tenant SQL there either.
+
+### Application tokens
+
+A token issued to an OAuth client (an application acting for a person) gets **no
+SQL** over these routes until the client lists the scopes it may reach:
+
+```jsonc
+// the client's restrictions (ClientDef)
+{"restrictions": {"sql_scopes": ["tenant"]}}
+```
+
+The person's own rules still apply on top: the client caps what the person may
+do, it never widens it. A personal token, a Web UI session or an operator token
+is not affected; on those an absent list means no cap. A client confined to the
+run plane (`restrictions.agents`) gets `restricted_token` on these routes.
+
+### Errors
+
+A refusal from the SQL handler is `{"error": {"code", "message", "sqlstate"?,
+"statement_index"?}}`:
+
+| `code` | Status | When |
+|---|---|---|
+| `invalid_request` | 400 / 404 | a malformed body (400); a scope the routes do not serve (404) |
+| `invalid_statement` | 400 | the validator refuses the statement |
+| `scope_denied` | 403 | the rules or the client's `sql_scopes` refuse the scope |
+| `define_denied` | 403 | `CREATE` / `ALTER` / `DROP` without `define` |
+| `read_only` | 403 | a write to a read-only scope, or in a `read_only` batch |
+| `quota_exceeded` | 413 | the scope's byte quota |
+| `sql_error` | 409 / 422 | the database refused it; `sqlstate` is set. `23505` (unique violation) is 409, anything else 422. A SQLite constraint failure carries the PostgreSQL code too |
+| `sqlmem_disabled` | 503 | SQL Memory is off |
+| `acl_unavailable` | 503 | the batch's `write` check could not be answered |
+| `timeout` | 504 | the statement or batch timeout |
+
+A refusal before the handler (authentication, the route's access check
+`acl_denied`, `insufficient_scope`, `restricted_token`) keeps the flat body every
+other route uses. The `Memory` tool's SQL errors over MCP carry the same `code`
+and `sqlstate` as fields of the structured error.
+
+### From TypeScript
+
+`@loomcycle/client` wraps the routes as `client.sql`:
+
+```ts
+const { rows } = await client.sql.query<{ id: string; name: string }>({
+  scope: "tenant",
+  statement: "SELECT id, name FROM registry WHERE status = $1 ORDER BY name",
+  args: ["active"],
+});
+
+await client.sql.batch({
+  scope: "tenant",
+  statements: [
+    { statement: "UPDATE registry SET status = $1 WHERE id = $2", args: ["closed", id] },
+    { statement: "INSERT INTO registry_history (registry_id, change) VALUES ($1, $2)", args: [id, "closed"] },
+  ],
+});
+
+const { tables } = await client.sql.schema({ scope: "tenant" });
+```
+
+Rows come back as objects keyed by column name; pass `rows: "arrays"` for the
+wire shape. A refusal throws `LoomcycleSqlError` with `code`, `sqlstate` and
+`statementIndex`; it is retryable only for SQLSTATE `40001` and `40P01`.
+
+### Setting it up for an application
+
+1. As the tenant operator, create the tables (`exec`, or a `batch` of
+   `CREATE TABLE` statements, on the `tenant` scope).
+2. On the application's OAuth client, set `restrictions.sql_scopes: [tenant]`.
+3. In the application, call `client.sql.schema({scope: "tenant"})` at start to
+   report a missing table instead of failing on the first query.
+
 ## Audit
 
 Every op emits an `audit` event (actor tenant/subject, agent, run, scope, op,
 rows, duration, error) plus — in `full` mode — the **redacted** statement text
 (the F32 secret redactor scrubs it); `metadata` mode omits the statement for
 sensitive deployments. Auditing is best-effort and never blocks the op.
+
+An SQL event also records `sql_transport`, the way the statement arrived
+(`run`, `mcp`, `http`; a gRPC-originated call records `grpc`), and, for an
+application's token, its OAuth client in `auth_client`. A call off a run
+records no run id.
