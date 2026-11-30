@@ -66,12 +66,16 @@ func mcpPrincipalCtx(ctx context.Context) context.Context {
 	if !ok || p.Subject == "" {
 		return operatorCtx(ctx)
 	}
-	// The principal's own identity and tier, stamped by the builder the HTTP
-	// SQL Memory routes share (RFC HN P0), so a table one writes is the one the
-	// other reads. It stamps the isolation bit server-side from the principal,
-	// exactly like every HTTP run-start site (RFC BX P2b defense in depth: an
-	// isolated principal reaches this path only for its self-service tools).
-	ctx = tools.WithOffRunPrincipal(ctx, p, operatorAgentID)
+	// The principal's own identity, built as the HTTP SQL Memory routes build
+	// it (RFC HN P0), so a table one writes is the one the other reads. It
+	// carries the isolation bit, set server-side from the principal like every
+	// HTTP run-start site (RFC BX P2b defense in depth: an isolated principal
+	// reaches this path only for its self-service tools).
+	ctx = tools.WithRunIdentity(ctx, tools.OffRunIdentity(p, operatorAgentID))
+	// RFC FY Part B: who is calling, as on the HTTP plane. The policies granted
+	// below are the same for a tenant operator's session and a member's; the
+	// tier is what keeps a member from deciding for the tenant.
+	ctx = tools.WithCallerTier(ctx, tools.TierForPrincipal(p, ok, p.TenantID))
 	ctx = tools.WithAgentName(ctx, operatorAgentName)
 	return grantOperatorPolicies(ctx, operatorAgentName, auth.HasScope(p.Scopes, auth.ScopeAdmin))
 }

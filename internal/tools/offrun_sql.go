@@ -13,23 +13,22 @@ import (
 // refusal for a confusing "requires an active run" one.
 func offRunSqlScopes() []string { return []string{"agent", "user", "tenant"} }
 
-// WithOffRunPrincipal stamps the identity and tier of an off-run call made by
-// an authenticated principal p: the run identity the data tools key on (the
-// principal's own subject and tenant, its isolation bit) and who is calling.
-// agentID is the transport's synthetic agent id. The MCP-direct builtins and
-// the HTTP SQL Memory routes (RFC HN) both build their ctx with it, so a
-// user-scope or tenant-scope table one of them writes is the one the other
-// reads.
-func WithOffRunPrincipal(ctx context.Context, p auth.Principal, agentID string) context.Context {
-	ctx = WithRunIdentity(ctx, RunIdentityValue{
+// OffRunIdentity is the run identity of an off-run call made by an
+// authenticated principal p: its own subject and tenant, and its isolation
+// bit, with the transport's synthetic agent id. The MCP-direct builtins and
+// the HTTP SQL Memory routes (RFC HN) both stamp it, so a user-scope or
+// tenant-scope table one of them writes is the one the other reads. A value,
+// not a ctx setter, so each plane's stamping stays visible to the spawn
+// boundary's census of what a plane stamps.
+func OffRunIdentity(p auth.Principal, agentID string) RunIdentityValue {
+	return RunIdentityValue{
 		UserID:   p.Subject,
 		AgentID:  agentID,
 		TenantID: p.TenantID,
 		// RFC BX P2b: ConfineIsolatedScope reads this to keep an isolated
 		// member off the tenant scope whatever its policy lists.
 		Isolated: auth.IsIsolated(p, true),
-	})
-	return WithCallerTier(ctx, TierForPrincipal(p, true, p.TenantID))
+	}
 }
 
 // OffRunSqlMemPolicy is the SQL Memory grant of an off-run call (RFC HN P0):

@@ -3632,6 +3632,17 @@ func (s *Server) tenantTelemetryRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// sqlMemRoutes registers RFC HN's SQL Memory routes: off any run, as the
+// signed-in person — one read, one write, a one-call transaction and the
+// scope's schema (sqlmem_routes.go).
+func (s *Server) sqlMemRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("POST /v1/_memory/sql/{scope}/query", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLQuery))))
+	mux.Handle("POST /v1/_memory/sql/{scope}/exec", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLExec))))
+	mux.Handle("POST /v1/_memory/sql/{scope}/batch", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLBatch))))
+	mux.Handle("GET /v1/_memory/sql/{scope}/schema", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLSchema))))
+	return mux
+}
+
 // exposureRoutes registers RFC GW §5.3's exposure route: a workspace's
 // exposed port, every method, to the workspace's own user (the handler
 // decides who). Here, beside routes, so the route censuses that read this
@@ -4179,12 +4190,6 @@ func (s *Server) routes() *http.ServeMux {
 	// AND document-chunk bodies. Admin-only via the /v1/_* catch-all (a later
 	// phase re-gates the /v1/_memory/* family to the tenant axis).
 	mux.Handle("POST /v1/_memory/search", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleMemorySearch))))
-	// RFC HN — SQL Memory off any run, as the signed-in person: one read, one
-	// write, a one-call transaction (sqlmem_routes.go).
-	mux.Handle("POST /v1/_memory/sql/{scope}/query", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLQuery))))
-	mux.Handle("POST /v1/_memory/sql/{scope}/exec", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLExec))))
-	mux.Handle("POST /v1/_memory/sql/{scope}/batch", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLBatch))))
-	mux.Handle("GET /v1/_memory/sql/{scope}/schema", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSQLSchema))))
 	// RFC CD Part C — the memory/document change-data-capture SSE feed
 	// (substrate:tenant, member-carved-out; only populated when
 	// LOOMCYCLE_MEMORY_CHANGES_ENABLED).
@@ -4401,7 +4406,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(mux)))))
+	return s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(mux))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

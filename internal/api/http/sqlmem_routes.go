@@ -29,7 +29,7 @@ import (
 // {scope} is user (the caller's own) or tenant (its token's). Nothing on the
 // wire names a tenant or a scope id. The route table asks `read` or `write
 // sqlmem:{scope}` before the handler runs; the handler builds the ctx the MCP
-// plane builds (tools.WithOffRunPrincipal + tools.OffRunSqlMemPolicy) and calls
+// plane builds (tools.OffRunIdentity + tools.OffRunSqlMemPolicy) and calls
 // the Memory tool's own SQL path (builtin.Memory.SQL*), so the validator,
 // limits, quota, document-table guard and audit are the ones a run gets.
 // Values are mapped by column type here and only here (sqlValueForWire); the
@@ -119,15 +119,15 @@ func (s *Server) sqlMemoryTool() *builtin.Memory {
 func sqlRouteCtx(ctx context.Context) context.Context {
 	p, ok := auth.PrincipalFromContext(ctx)
 	if ok && p.Subject != "" {
-		ctx = tools.WithOffRunPrincipal(ctx, p, substrateAdminAgentID)
+		ctx = tools.WithRunIdentity(ctx, tools.OffRunIdentity(p, substrateAdminAgentID))
 	} else {
-		ctx = tools.WithCallerTier(ctx, tools.TierForPrincipal(p, ok, p.TenantID))
 		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{
 			UserID:   substrateAdminUserID,
 			AgentID:  substrateAdminAgentID,
 			TenantID: p.TenantID,
 		})
 	}
+	ctx = tools.WithCallerTier(ctx, tools.TierForPrincipal(p, ok, p.TenantID))
 	return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.SqlMem = tools.OffRunSqlMemPolicy(ctx, p, ok)
 	})

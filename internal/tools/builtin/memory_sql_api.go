@@ -263,7 +263,7 @@ func (m *Memory) sqlExecCore(ctx context.Context, requested, statement string, r
 }
 
 // SQLQuery runs one read for an off-run caller (POST …/sql/{scope}/query).
-// ctx carries the caller's identity and SqlMem policy (tools.WithOffRunPrincipal,
+// ctx carries the caller's identity and SqlMem policy (tools.OffRunIdentity,
 // tools.OffRunSqlMemPolicy).
 func (m *Memory) SQLQuery(ctx context.Context, scope, statement string, args []any) (*sqlmem.QueryResult, *SQLFailure) {
 	return m.sqlQueryCore(ctx, scope, statement, args)
