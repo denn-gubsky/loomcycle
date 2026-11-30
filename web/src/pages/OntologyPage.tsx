@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { usePrincipal, useUserId } from "../components/Layout";
 import { canDecideOntology } from "../lib/ontologyAuthority";
 import { ontologistRunHref, ontologyEditHref } from "../lib/ontologyEditHref";
@@ -57,7 +57,23 @@ import {
   OntologyRollbackStep,
   applyOntologyRollback,
   planOntologyRollback,
+  documentGetChunk,
+  OntologySignals,
+  ProposedEntry,
 } from "../api";
+import {
+  entryDirectiveLines,
+  entryEvidence,
+  entryPlanText,
+  entrySignalLabel,
+  evidenceHref,
+  filedByHref,
+  kbOntologistReportHref,
+  keepSignals,
+  proposalCounts,
+  proposalCountsText,
+  replanText,
+} from "../lib/ontologyEntryProposal";
 import { type OntologyPlanResult, applyWithPlan, retireWithPlan } from "../lib/ontologyRetirePlan";
 import { jobProgress, jobStateLabel, jobTitle, jobUnfinished } from "../lib/ontologyJob";
 import {
@@ -688,11 +704,22 @@ function OntologyGrammarsTab({ state }: { state: OntologyResponse }) {
 // OntologyHealthTab: what in the tenant's data disagrees with the ontology. Nothing
 // here is an error in the document; each is a gap between the vocabulary and the facts
 // already written under it.
-function OntologyHealthTab({ state }: { state: OntologyResponse }) {
+function OntologyHealthTab({
+  state,
+  onRecount,
+  busy,
+}: {
+  state: OntologyResponse;
+  onRecount: () => void;
+  busy: boolean;
+}) {
   const versions = factsUnderOlderVocabulary(state);
   return (
     <>
-      {(state.undeclared_types ?? []).length > 0 && (
+      {state.signals && <OntologySignalsView signals={state.signals} onRecount={onRecount} busy={busy} />}
+      {/* A member's read carries no signals (they count every user's scope): the
+          tenant-scope list is what it may see. */}
+      {!state.signals && (state.undeclared_types ?? []).length > 0 && (
         <p className="settings-help">
           <strong>Types in use that no class declares</strong> (tenant scope):{" "}
           {(state.undeclared_types ?? []).map((t) => (
@@ -716,6 +743,253 @@ function OntologyHealthTab({ state }: { state: OntologyResponse }) {
         </p>
       )}
     </>
+  );
+}
+
+// ─── Signals and kb/ontologist's proposals (RFC GQ P6.8) ─────────────────────
+
+const proposalState = (p: string) => (p ? <span className="settings-muted"> ({p})</span> : null);
+
+// OntologySignalsView is what the tenant's corpus uses and the ontology does not
+// declare, across the tenant scope and every user and agent scope. Names only those
+// scopes use are counted, not named: they are their owners'.
+function OntologySignalsView({
+  signals: s,
+  onRecount,
+  busy,
+}: {
+  signals: OntologySignals;
+  onRecount: () => void;
+  busy: boolean;
+}) {
+  const priv = s.private;
+  return (
+    <div className="settings-help" aria-label="ontology signals">
+      <p>
+        <strong>What the corpus uses and the ontology does not declare</strong>{" "}
+        <span className="settings-muted">
+          counted over the tenant scope and {s.scopes_counted} user and agent scope
+          {s.scopes_counted === 1 ? "" : "s"} when the page was read.
+        </span>{" "}
+        <button type="button" className="ghost-btn" onClick={onRecount} disabled={busy}>
+          Count again
+        </button>
+      </p>
+      {!s.complete && (
+        <p className="settings-muted">
+          {s.scopes_skipped} scope{s.scopes_skipped === 1 ? "" : "s"} could not be counted; the
+          counts are a floor.
+        </p>
+      )}
+      {s.undeclared_types.length > 0 && (
+        <table className="settings-table">
+          <caption>Types no class declares</caption>
+          <thead>
+            <tr>
+              <th>type</th>
+              <th>on</th>
+              <th>rows</th>
+              <th>documents</th>
+              <th>tenant scope</th>
+              <th>other scopes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.undeclared_types.map((t) => (
+              <tr key={`${t.population}:${t.type}`}>
+                <td>
+                  <code>{t.type}</code>
+                  {proposalState(t.proposal)}
+                </td>
+                <td>{t.population}</td>
+                <td>{t.n}</td>
+                <td>{t.documents}</td>
+                <td>{t.tenant_scope}</td>
+                <td>{t.other_scopes}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {s.undeclared_kinds.length > 0 && (
+        <table className="settings-table">
+          <caption>Relation kinds no relation declares</caption>
+          <thead>
+            <tr>
+              <th>kind</th>
+              <th>statements</th>
+              <th>tenant scope</th>
+              <th>other scopes</th>
+              <th>ends</th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.undeclared_kinds.map((k) => (
+              <tr key={k.kind}>
+                <td>
+                  <code>{k.kind}</code>
+                  {proposalState(k.proposal)}
+                </td>
+                <td>{k.n}</td>
+                <td>{k.tenant_scope}</td>
+                <td>{k.other_scopes}</td>
+                <td>
+                  {k.ends.map((e) => `${e.from || "untyped"} → ${e.to || "untyped"} ×${e.n}`).join(", ")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {s.invalid_ends.length > 0 && (
+        <table className="settings-table">
+          <caption>Statements whose ends the kind does not admit</caption>
+          <thead>
+            <tr>
+              <th>kind</th>
+              <th>from → to</th>
+              <th>statements</th>
+              <th>the kind admits</th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.invalid_ends.map((e) => (
+              <tr key={`${e.kind}:${e.from}:${e.to}`}>
+                <td>
+                  <code>{e.kind}</code>
+                </td>
+                <td>
+                  {e.from || "untyped"} → {e.to || "untyped"}
+                </td>
+                <td>{e.n}</td>
+                <td>
+                  {(e.domain.length > 0 ? e.domain.join(", ") : "any")} →{" "}
+                  {e.range.length > 0 ? e.range.join(", ") : "any"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {(priv.types > 0 || priv.kinds > 0 || priv.ends > 0) && (
+        <p className="settings-muted">
+          Not named here, because only users&rsquo; and agents&rsquo; own scopes use them:{" "}
+          {priv.types} type{priv.types === 1 ? "" : "s"} on {priv.type_rows} row
+          {priv.type_rows === 1 ? "" : "s"}, {priv.kinds} relation kind{priv.kinds === 1 ? "" : "s"} on{" "}
+          {priv.kind_statements} statement{priv.kind_statements === 1 ? "" : "s"}, and {priv.ends} pair
+          {priv.ends === 1 ? "" : "s"} of ends naming such a type.
+        </p>
+      )}
+      {s.truncated.length > 0 && (
+        <p className="settings-muted">Cut at their limit: {s.truncated.join(", ")}.</p>
+      )}
+      {s.undeclared_types.length + s.undeclared_kinds.length + s.invalid_ends.length === 0 &&
+        priv.types + priv.kinds + priv.ends === 0 && <p>Nothing: every type and kind in use is declared.</p>}
+    </div>
+  );
+}
+
+// EvidenceLink opens a quote's chunk. The proposal records the chunk only, so its
+// document is read when the operator follows the link, not for every quote on load.
+function EvidenceLink({ chunkId }: { chunkId: string }) {
+  const navigate = useNavigate();
+  const [failed, setFailed] = useState(false);
+  const open = async () => {
+    try {
+      const c = await documentGetChunk(chunkId, "tenant");
+      navigate(evidenceHref(c.document_id, chunkId));
+    } catch {
+      setFailed(true);
+    }
+  };
+  return failed ? (
+    <span className="settings-muted">chunk {chunkId} cannot be opened</span>
+  ) : (
+    <button type="button" className="ghost-btn" onClick={() => void open()}>
+      open chunk
+    </button>
+  );
+}
+
+// EntryProposalDetail is a class or relation add proposal filed with structured data:
+// the signal it answers and its counts now, the meaning and directives accepting would
+// write, the quotes it rests on, the plan as filed (and again, live, on request), and
+// the run that filed it. Accepting and rejecting stay the card's own buttons.
+function EntryProposalDetail({
+  p,
+  entry,
+  signals,
+  decides,
+}: {
+  p: OntologyProposal;
+  entry: ProposedEntry;
+  signals?: OntologySignals;
+  decides: boolean;
+}) {
+  const counts = proposalCounts(p, signals);
+  const directives = entryDirectiveLines(entry);
+  const evidence = entryEvidence(entry);
+  const [replan, setReplan] = useState<string | null>(null);
+  const [replanErr, setReplanErr] = useState<unknown>(null);
+  const [planning, setPlanning] = useState(false);
+  const planAgain = async () => {
+    setPlanning(true);
+    setReplanErr(null);
+    try {
+      setReplan(replanText(await planOntologyChanges([{ op: "proposal", id: p.chunk_id }])));
+    } catch (e) {
+      setReplanErr(e);
+    } finally {
+      setPlanning(false);
+    }
+  };
+  return (
+    <div className="ontology-entry-proposal" aria-label={`proposal ${p.name}`}>
+      {entry.signal && <div className="settings-muted">signal: {entrySignalLabel(entry.signal)}</div>}
+      {counts && <div className="settings-muted">{proposalCountsText(counts)}</div>}
+      {entry.meaning && <p className="ontology-entry-meaning">{entry.meaning}</p>}
+      {directives.length > 0 && (
+        <ul className="ontology-entry-directives">
+          {directives.map((d) => (
+            <li key={d}>
+              <code>{d}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+      {evidence.length > 0 && (
+        <ul className="ontology-entry-evidence">
+          {evidence.map((ev, i) => (
+            <li key={`${ev.chunk_id}-${i}`}>
+              <q>{ev.quote}</q> <EvidenceLink chunkId={ev.chunk_id} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="settings-muted">
+        {entry.plan ? entryPlanText(entry.plan) : "No plan was recorded when it was filed."}
+        {decides && (
+          <>
+            {" "}
+            <button type="button" className="ghost-btn" onClick={() => void planAgain()} disabled={planning}>
+              {planning ? "Planning…" : "plan again"}
+            </button>
+          </>
+        )}
+      </div>
+      {replan && <div className="settings-help">Now: {replan}</div>}
+      {replanErr != null && <ErrorNotice error={replanErr} />}
+      <div className="settings-muted">
+        {entry.filed_by ? (
+          <>
+            filed by {entry.filed_by.agent ? <code>{entry.filed_by.agent}</code> : "a run"} —{" "}
+            <Link to={filedByHref(entry.filed_by.run_id)}>run {entry.filed_by.run_id}</Link>
+          </>
+        ) : (
+          "filed outside a run"
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1379,7 +1653,8 @@ export default function OntologySection() {
     if (busy) return;
     setBusy(true);
     try {
-      setState(await call());
+      const next = await call();
+      setState((prev) => keepSignals(prev, next));
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -1550,8 +1825,19 @@ export default function OntologySection() {
                         <span className="settings-muted"> — {p.fields.join(", ")}</span>
                       )}
                     </div>
-                    {/* The evidence, so the operator judges a case and not a name. */}
-                    {p.body && <pre className="ontology-evidence">{p.body.trim()}</pre>}
+                    {/* The evidence, so the operator judges a case and not a name. A
+                        proposal with structured data shows it below; its filed text
+                        stays one click away. */}
+                    {p.body && !p.entry && <pre className="ontology-evidence">{p.body.trim()}</pre>}
+                    {p.entry && (
+                      <EntryProposalDetail p={p} entry={p.entry} signals={state.signals} decides={decides} />
+                    )}
+                    {p.body && p.entry && (
+                      <details className="settings-help">
+                        <summary>The proposal&rsquo;s text</summary>
+                        <pre className="ontology-evidence">{p.body.trim()}</pre>
+                      </details>
+                    )}
                     {p.scheme && <ProposedSchemeDetail scheme={p.scheme} />}
                     {p.change && <pre className="ontology-evidence">{proposedChangeText(p.change)}</pre>}
                     {decides && (
@@ -1594,6 +1880,16 @@ export default function OntologySection() {
               stages a pass that reads {pickedUser ? <code>{pickedUser}</code> : "a user"}
               &rsquo;s stored facts and files suggestions here. It cannot change anything on its
               own — everything it files waits for {decides ? "you" : "a tenant operator"}.
+            </span>
+          </p>
+          <p className="settings-help">
+            <Link className="settings-action-link" to={kbOntologistReportHref()}>
+              Report what the corpus needs →
+            </Link>{" "}
+            <span className="settings-muted">
+              stages <code>kb/ontologist</code> in report mode: it reads the tenant&rsquo;s signals
+              and says which classes and relation kinds a propose pass would suggest. It calls no
+              model and writes nothing.
             </span>
           </p>
 
@@ -1671,7 +1967,7 @@ export default function OntologySection() {
             {tab === "schemes" && <OntologySchemesDetail state={state} actions={entryActions} />}
             {tab === "instances" && <OntologyInstancesDetail state={state} actions={entryActions} />}
             {tab === "grammars" && <OntologyGrammarsTab state={state} />}
-            {tab === "health" && <OntologyHealthTab state={state} />}
+            {tab === "health" && <OntologyHealthTab state={state} onRecount={() => void load()} busy={busy} />}
             {tab === "releases" && (
               <OntologyReleasesTab
                 currentVersion={state.content_version}
