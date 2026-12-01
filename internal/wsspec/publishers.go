@@ -5,11 +5,11 @@ package wsspec
 // it puts before each message, so the model is told who sent it without
 // reading the store's sentinel.
 const (
-	// AppPublisher is the workspace's application: a process the agent
+	// PublisherApp is the workspace's application: a process the agent
 	// started there, publishing through the link.
-	AppPublisher = "_workspace_app"
-	// RuntimePublisher is the runtime itself (its notices on RuntimeChannel,
+	PublisherApp = "_workspace_app"
+	// PublisherRuntime is the runtime itself (its notices on RuntimeChannel,
 	// and every internal publish). It is channels.SystemPublisherUserID,
 	// which this leaf cannot import; a test keeps the two equal.
-	RuntimePublisher = "_system"
+	PublisherRuntime = "_system"
 )

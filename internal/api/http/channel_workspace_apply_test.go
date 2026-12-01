@@ -111,7 +111,7 @@ func TestRunListener_ApplyListensToTheDeclaredAppChannels(t *testing.T) {
 func TestRunListener_ApplyStartsFromTheOldest(t *testing.T) {
 	h, l, _, row, ctx := applyFixture(t)
 	if _, _, err := h.st.ChannelPublish(ctx, store.ChannelMessage{Channel: "_ws/ws_1/progress", Scope: store.MemoryScopeTenant,
-		Payload: json.RawMessage(`{"pct":5}`), PublishedByUserID: wsspec.AppPublisher}, 1); err != nil {
+		Payload: json.RawMessage(`{"pct":5}`), PublishedByUserID: wsspec.PublisherApp}, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.Apply(ctx, row, *row.Channels); err != nil {
@@ -297,7 +297,7 @@ func (h *listenServer) publishApp(t *testing.T, wsID, name, payload string, maxM
 	t.Helper()
 	stored := wsspec.StoredName(wsID, name)
 	if _, _, err := h.st.ChannelPublish(context.Background(), store.ChannelMessage{
-		Channel: stored, Scope: store.MemoryScopeTenant, Payload: json.RawMessage(payload), PublishedByUserID: wsspec.AppPublisher,
+		Channel: stored, Scope: store.MemoryScopeTenant, Payload: json.RawMessage(payload), PublishedByUserID: wsspec.PublisherApp,
 	}, maxMessages); err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestWorkspaceChannels_DoneWakesAParkedRunWithTheLatestProgress(t *testing.T
 			t.Errorf("the woken turn lacks %q:\n%s", want, text)
 		}
 	}
-	for _, not := range []string{`{"pct":10}`, `{"q":1}`, wsspec.AppPublisher} {
+	for _, not := range []string{`{"pct":10}`, `{"q":1}`, wsspec.PublisherApp} {
 		if strings.Contains(text, not) {
 			t.Errorf("the woken turn carries %q:\n%s", not, text)
 		}

@@ -160,7 +160,7 @@ func TestChannelWorkspace_SubscribeReadsTheApplicationsMessages(t *testing.T) {
 	tool, ctx := wsChannelFixture(t)
 	if _, _, err := tool.Store.ChannelPublish(context.Background(), store.ChannelMessage{
 		Channel: wsspec.StoredName("ws_1", "progress"), Scope: store.MemoryScopeTenant,
-		Payload: json.RawMessage(`{"pct":40}`), PublishedByUserID: wsspec.AppPublisher,
+		Payload: json.RawMessage(`{"pct":40}`), PublishedByUserID: wsspec.PublisherApp,
 	}, 1); err != nil {
 		t.Fatal(err)
 	}

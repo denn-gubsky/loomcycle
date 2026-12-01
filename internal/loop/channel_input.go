@@ -52,9 +52,9 @@ func publisherOrUnknown(p string) string {
 	switch p {
 	case "":
 		return "an unnamed publisher"
-	case wsspec.AppPublisher:
+	case wsspec.PublisherApp:
 		return "the workspace's application"
-	case wsspec.RuntimePublisher:
+	case wsspec.PublisherRuntime:
 		return "the runtime"
 	}
 	return p

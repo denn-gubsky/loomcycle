@@ -165,8 +165,8 @@ func TestChannelTurnContent_APayloadCannotLeaveTheFence(t *testing.T) {
 // stored.
 func TestChannelTurnContent_NamesTheSentinelPublishers(t *testing.T) {
 	for publisher, want := range map[string]string{
-		wsspec.AppPublisher:     "published by the workspace's application:",
-		wsspec.RuntimePublisher: "published by the runtime:",
+		wsspec.PublisherApp:     "published by the workspace's application:",
+		wsspec.PublisherRuntime: "published by the runtime:",
 		"alice":                 "published by alice:",
 		"":                      "published by an unnamed publisher:",
 	} {
@@ -178,9 +178,9 @@ func TestChannelTurnContent_NamesTheSentinelPublishers(t *testing.T) {
 }
 
 // wsspec cannot import channels; the runtime's sentinel is one value.
-func TestRuntimePublisher_IsTheSystemPublisher(t *testing.T) {
-	if wsspec.RuntimePublisher != channels.SystemPublisherUserID {
-		t.Fatalf("wsspec.RuntimePublisher = %q, channels.SystemPublisherUserID = %q", wsspec.RuntimePublisher, channels.SystemPublisherUserID)
+func TestPublisherRuntime_IsTheSystemPublisher(t *testing.T) {
+	if wsspec.PublisherRuntime != channels.SystemPublisherUserID {
+		t.Fatalf("wsspec.PublisherRuntime = %q, channels.SystemPublisherUserID = %q", wsspec.PublisherRuntime, channels.SystemPublisherUserID)
 	}
 }
 
