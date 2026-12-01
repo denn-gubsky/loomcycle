@@ -140,6 +140,9 @@ func validateScheduledRuns(c *Config) error {
 				if hook.Channel == "" {
 					return fmt.Errorf("scheduled_runs.%s.on_complete[%d]: channel required for channel.publish", name, i)
 				}
+				if err := CheckChannelTarget(hook.Channel); err != nil {
+					return fmt.Errorf("scheduled_runs.%s.on_complete[%d]: %w", name, i, err)
+				}
 			case "mcp.call":
 				if hook.Server == "" || hook.Tool == "" {
 					return fmt.Errorf("scheduled_runs.%s.on_complete[%d]: server + tool required for mcp.call", name, i)
@@ -151,6 +154,34 @@ func validateScheduledRuns(c *Config) error {
 			default:
 				return fmt.Errorf("scheduled_runs.%s.on_complete[%d]: unknown kind %q (want: channel.publish | mcp.call | memory.set)", name, i, hook.Kind)
 			}
+		}
+	}
+	return nil
+}
+
+// CheckChannelTarget refuses a channel a webhook or schedule delivers to, or
+// an on_complete hook publishes on, that names a workspace's own channel
+// (RFC HL §2): "_ws/<id>/<name>" or an "@<workspace>/<name>" reference. Only
+// that workspace's run and application reach such a channel; a definition
+// naming one would write into another workspace's inbox, or its _runtime
+// notices, from outside it. One check for the yaml load and the WebhookDef
+// and ScheduleDef tools.
+func CheckChannelTarget(channel string) error {
+	if wsspec.IsReservedChannelName(channel) {
+		return fmt.Errorf("channel %q: names under %q or starting %q are a workspace's own channels, which only that workspace's run and application reach", channel, wsspec.ChannelPrefix, wsspec.RefPrefix)
+	}
+	return nil
+}
+
+// CheckOnCompleteChannels is CheckChannelTarget for each channel.publish
+// hook of an on_complete list.
+func CheckOnCompleteChannels(hooks []ScheduledRunHook) error {
+	for i, h := range hooks {
+		if h.Kind != "channel.publish" {
+			continue
+		}
+		if err := CheckChannelTarget(h.Channel); err != nil {
+			return fmt.Errorf("on_complete[%d]: %w", i, err)
 		}
 	}
 	return nil

@@ -7841,6 +7841,9 @@ func validateScheduleDelivery(name string, sr ScheduledRun) error {
 		if sr.Channel == "" {
 			return fmt.Errorf("scheduled_runs.%s: delivery=channel requires `channel`", name)
 		}
+		if err := CheckChannelTarget(sr.Channel); err != nil {
+			return fmt.Errorf("scheduled_runs.%s: %w", name, err)
+		}
 		if scheduleHasTeamFields(sr) {
 			return fmt.Errorf("scheduled_runs.%s: delivery=channel forbids `team`, `vars` and `input` (set delivery: team to start a team walk instead of publishing)", name)
 		}
@@ -7891,6 +7894,9 @@ func validateStaticWebhook(name string, w Webhook) error {
 		if w.Channel == "" {
 			return fmt.Errorf("webhooks.%s: delivery=channel requires `channel`", name)
 		}
+		if err := CheckChannelTarget(w.Channel); err != nil {
+			return fmt.Errorf("webhooks.%s: %w", name, err)
+		}
 		if w.Agent != "" {
 			return fmt.Errorf("webhooks.%s: delivery=channel forbids `agent` (set channel, not agent)", name)
 		}
@@ -7909,6 +7915,9 @@ func validateStaticWebhook(name string, w Webhook) error {
 		}
 	default:
 		return fmt.Errorf("webhooks.%s: unknown delivery %q (want spawn, channel or team)", name, w.Delivery)
+	}
+	if err := CheckOnCompleteChannels(w.OnComplete); err != nil {
+		return fmt.Errorf("webhooks.%s: %w", name, err)
 	}
 	switch strings.ToLower(strings.TrimSpace(w.Auth.Kind)) {
 	case "", "hmac", "bearer", "none":
