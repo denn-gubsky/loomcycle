@@ -1,0 +1,305 @@
+package workspacelink
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// LinkStore is what the handler reads and acks a workspace's channels with:
+// under the workspace's own subscriber, never the shared cursor.
+type LinkStore interface {
+	ChannelReadAs(ctx context.Context, key store.ChannelCursorKey, fromCursor string, limit int) ([]store.ChannelMessage, string, error)
+	ChannelCommittedCursorAs(ctx context.Context, key store.ChannelCursorKey) (string, error)
+	ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cursor string) error
+}
+
+// Call is one call of a workspace's application on its link (RFC HL §3).
+type Call struct {
+	// Name is one of the wsspec.LinkCall names.
+	Name    string
+	Channel string
+	Body    []byte
+	Wait    time.Duration
+	Limit   int
+	Cursor  string
+}
+
+// Answer is a call's answer: an HTTP status, a JSON body and, with 429, the
+// seconds to wait.
+type Answer struct {
+	Status     int
+	Body       []byte
+	RetryAfter int
+}
+
+// Handler performs the calls a linked workspace's applications make, against
+// the workspace's declaration (RFC HL §2, §3, plan B9, B10). It is the only
+// thing that writes a workspace's channel for its application, and it writes
+// through the channel writer as every other writer does.
+//
+// Every call is decided from the workspace's row, which the caller read from
+// the store for the worker that carried the call: the handler names only that
+// workspace's channels, in its tenant.
+type Handler struct {
+	Store  LinkStore
+	Writer channels.Writer
+	// Bus wakes a waiting read when the agent publishes; nil polls nothing
+	// and a read answers what is there at once.
+	Bus *channels.Bus
+	// WakesPerMinute is channel_listen.max_wakes_per_minute: the waking
+	// publishes a workspace's applications may make each minute.
+	WakesPerMinute int
+	// Rate counts each channel's max_per_minute; Wakes the waking
+	// publishes. Per replica (plan §6).
+	Rate  *RateGate
+	Wakes *RateGate
+	// Now is the clock a message's expiry is set from; nil is time.Now.
+	Now func() time.Time
+}
+
+// NewHandler returns a handler with its gates on the wall clock.
+func NewHandler(st LinkStore, w channels.Writer, bus *channels.Bus, wakesPerMinute int) *Handler {
+	return &Handler{Store: st, Writer: w, Bus: bus, WakesPerMinute: wakesPerMinute, Rate: NewRateGate(nil), Wakes: NewRateGate(nil)}
+}
+
+// Serve performs call for the workspace of row.
+func (h *Handler) Serve(ctx context.Context, row store.WorkspaceRow, c Call) Answer {
+	if row.Channels == nil || len(*row.Channels) == 0 {
+		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
+	}
+	decl := *row.Channels
+	switch c.Name {
+	case wsspec.LinkCallPublish:
+		return h.publish(ctx, row, decl, c)
+	case wsspec.LinkCallRead:
+		return h.read(ctx, row, decl, c)
+	case wsspec.LinkCallAck:
+		return h.ack(ctx, row, decl, c)
+	case wsspec.LinkCallChannels:
+		return jsonAnswer(http.StatusOK, map[string]any{"channels": decl})
+	}
+	return refusal(http.StatusNotFound, "unknown_call", fmt.Sprintf("the link takes %s, %s, %s and %s",
+		wsspec.LinkCallPublish, wsspec.LinkCallRead, wsspec.LinkCallAck, wsspec.LinkCallChannels))
+}
+
+// declared is channel c of decl when it is declared in direction from.
+func declared(decl store.WorkspaceChannels, name, from string) (store.WorkspaceChannel, *Answer) {
+	ch, ok := decl[name]
+	if !ok {
+		a := refusal(http.StatusForbidden, "not_declared", fmt.Sprintf("the workspace declares no channel %q", name))
+		return ch, &a
+	}
+	if ch.From != from {
+		a := refusal(http.StatusForbidden, "wrong_direction", fmt.Sprintf("channel %q is from: %s; the application may not %s it", name, ch.From, verb(from)))
+		return ch, &a
+	}
+	return ch, nil
+}
+
+func verb(from string) string {
+	if from == store.WorkspaceChannelFromApp {
+		return "publish on"
+	}
+	return "read"
+}
+
+// publish checks a message in the plan's order (B10) and writes it.
+func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl store.WorkspaceChannels, c Call) Answer {
+	ch, refused := declared(decl, c.Channel, store.WorkspaceChannelFromApp)
+	if refused != nil {
+		return *refused
+	}
+	if err := ValidateMessage(ch, c.Body); err != nil {
+		if errors.Is(err, ErrTooLarge) {
+			return refusal(http.StatusRequestEntityTooLarge, "too_large", err.Error())
+		}
+		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
+	}
+	// A call refused by the wake bound has already been counted against
+	// the channel's rate: the cheaper check first, at the price of a
+	// refused call costing one of the channel's publishes that minute.
+	if ok, wait := h.Rate.Allow(row.ID+"/"+c.Channel, ch.MaxPerMinute); !ok {
+		return throttled(wait, fmt.Sprintf("channel %q takes %d publishes a minute", c.Channel, ch.MaxPerMinute))
+	}
+	if ch.Wake {
+		if ok, wait := h.Wakes.Allow(row.ID, h.WakesPerMinute); !ok {
+			return throttled(wait, fmt.Sprintf("the workspace's waking channels take %d publishes a minute (channel_listen.max_wakes_per_minute)", h.WakesPerMinute))
+		}
+	}
+	now := time.Now
+	if h.Now != nil {
+		now = h.Now
+	}
+	res, err := h.Writer.Write(ctx, channels.WriteRequest{
+		Channel:  wsspec.StoredName(row.ID, c.Channel),
+		TenantID: row.TenantID,
+		Scope:    store.MemoryScopeTenant,
+		Payload:  json.RawMessage(c.Body),
+		// Bounds the declaration wrote in at its defaults; a stored zero
+		// (none) is the store's default.
+		ExpiresAt:   expiry(now(), ch.TTLSeconds),
+		PublishedBy: wsspec.PublisherApp,
+		MaxMessages: ch.MaxMessages,
+	})
+	if err != nil {
+		return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not publish the message; try again")
+	}
+	return jsonAnswer(http.StatusAccepted, map[string]any{"id": res.Message.ID})
+}
+
+func expiry(now time.Time, ttlS int) time.Time {
+	if ttlS <= 0 {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(ttlS) * time.Second)
+}
+
+// linkMessage is one message a read answers.
+type linkMessage struct {
+	ID          string          `json:"id"`
+	Payload     json.RawMessage `json:"payload"`
+	PublishedAt time.Time       `json:"published_at"`
+	visibleAt   time.Time
+}
+
+// read answers the messages of a from: agent channel after the workspace's
+// cursor (or c.Cursor), waiting up to c.Wait for one. It does not advance
+// the cursor: ack does (plan B9).
+func (h *Handler) read(ctx context.Context, row store.WorkspaceRow, decl store.WorkspaceChannels, c Call) Answer {
+	if _, refused := declared(decl, c.Channel, store.WorkspaceChannelFromAgent); refused != nil {
+		return *refused
+	}
+	if c.Wait < 0 || c.Wait > wsspec.MaxLinkWaitMS*time.Millisecond || c.Limit < 0 || c.Limit > wsspec.MaxLinkReadLimit {
+		return refusal(http.StatusBadRequest, "invalid", fmt.Sprintf("wait_s is at most %d and limit from 1 to %d", wsspec.MaxLinkWaitMS/1000, wsspec.MaxLinkReadLimit))
+	}
+	limit := c.Limit
+	if limit == 0 {
+		limit = wsspec.MaxLinkReadLimit
+	}
+	if _, _, _, err := store.DecodeChannelCursor(c.Cursor); err != nil {
+		return refusal(http.StatusBadRequest, "invalid_cursor", "the cursor is not one a read answered")
+	}
+	key := linkKey(row, c.Channel)
+	// Registered before the first read, so a publish between the read
+	// and the wait still wakes it (channels.Bus.Register).
+	var waker chan struct{}
+	if h.Bus != nil && c.Wait > 0 {
+		waker = h.Bus.Register(key.Channel)
+		defer func() { h.Bus.Unregister(key.Channel, waker) }()
+	}
+	timer := time.NewTimer(c.Wait)
+	defer timer.Stop()
+	for {
+		from := c.Cursor
+		if from == "" {
+			cur, err := h.Store.ChannelCommittedCursorAs(ctx, key)
+			if err != nil {
+				return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not read the channel; try again")
+			}
+			from = cur
+		}
+		msgs, next, err := h.Store.ChannelReadAs(ctx, key, from, limit)
+		if err != nil {
+			return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not read the channel; try again")
+		}
+		if len(msgs) > 0 || waker == nil {
+			return readAnswer(msgs, next, from)
+		}
+		select {
+		case <-waker:
+			// The bus fires a waker once; register again for the next.
+			h.Bus.Unregister(key.Channel, waker)
+			waker = h.Bus.Register(key.Channel)
+		case <-timer.C:
+			return readAnswer(nil, "", from)
+		case <-ctx.Done():
+			return readAnswer(nil, "", from)
+		}
+	}
+}
+
+// readAnswer is a read's answer: the messages that fit in the answer's bound
+// and the cursor after the last of them (from when there are none, so an
+// ack of it is harmless).
+func readAnswer(msgs []store.ChannelMessage, next, from string) Answer {
+	out := make([]linkMessage, 0, len(msgs))
+	size := 64
+	for _, m := range msgs {
+		// The envelope around a payload is well under 256 bytes.
+		size += len(m.Payload) + 256
+		if len(out) > 0 && size > wsspec.MaxLinkAnswerBytes {
+			// Cut: the cursor is after the last message answered, so
+			// the rest is read again.
+			next = cursorOf(out[len(out)-1])
+			break
+		}
+		out = append(out, linkMessage{ID: m.ID, Payload: m.Payload, PublishedAt: m.PublishedAt, visibleAt: m.VisibleAt})
+	}
+	if len(out) == 0 {
+		next = from
+	}
+	return jsonAnswer(http.StatusOK, map[string]any{"messages": out, "cursor": next})
+}
+
+// cursorOf is the cursor after m, as the store encodes it.
+func cursorOf(m linkMessage) string {
+	return store.EncodeChannelCursor(m.visibleAt, m.ID)
+}
+
+// ack commits the workspace's cursor on a from: agent channel.
+func (h *Handler) ack(ctx context.Context, row store.WorkspaceRow, decl store.WorkspaceChannels, c Call) Answer {
+	if _, refused := declared(decl, c.Channel, store.WorkspaceChannelFromAgent); refused != nil {
+		return *refused
+	}
+	if c.Cursor == "" {
+		return refusal(http.StatusBadRequest, "invalid_cursor", `ack takes {"cursor": "<the cursor a read answered>"}`)
+	}
+	if _, _, _, err := store.DecodeChannelCursor(c.Cursor); err != nil {
+		return refusal(http.StatusBadRequest, "invalid_cursor", "the cursor is not one a read answered")
+	}
+	err := h.Store.ChannelAckAs(ctx, linkKey(row, c.Channel), c.Cursor)
+	if errors.Is(err, store.ErrChannelCursorRegression) {
+		return refusal(http.StatusConflict, "cursor_regression", "the cursor is older than the one already acked")
+	}
+	if err != nil {
+		return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not ack the cursor; try again")
+	}
+	return jsonAnswer(http.StatusOK, map[string]any{"cursor": c.Cursor})
+}
+
+// linkKey is the cursor key of channel name of row's workspace: its stored
+// name, in the tenant scope, under the workspace's own subscriber.
+func linkKey(row store.WorkspaceRow, name string) store.ChannelCursorKey {
+	return store.ChannelCursorKey{
+		TenantID:   row.TenantID,
+		Channel:    wsspec.StoredName(row.ID, name),
+		Scope:      store.MemoryScopeTenant,
+		Subscriber: wsspec.LinkSubscriber(row.ID),
+	}
+}
+
+func throttled(wait time.Duration, detail string) Answer {
+	a := refusal(http.StatusTooManyRequests, "rate_limited", detail)
+	a.RetryAfter = RetryAfterSeconds(wait)
+	return a
+}
+
+func refusal(status int, class, detail string) Answer {
+	return jsonAnswer(status, map[string]string{"error": class, "detail": detail})
+}
+
+func jsonAnswer(status int, v any) Answer {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return Answer{Status: http.StatusInternalServerError, Body: []byte(`{"error":"failed","detail":"the answer could not be encoded"}`)}
+	}
+	return Answer{Status: status, Body: b}
+}
