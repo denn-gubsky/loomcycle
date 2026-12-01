@@ -66,7 +66,7 @@ func (h *Host) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	cmd := exec.CommandContext(runCtx, "/bin/sh", "-c", req.Command)
 	cmd.Dir = req.Dir
 	procgroup.Bind(cmd)
-	cmd.Env = append(hostenv.Scrubbed(nil), extra...)
+	cmd.Env = append(append(hostenv.Scrubbed(nil), extra...), req.Env...)
 	out := &capped{max: maxOut}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

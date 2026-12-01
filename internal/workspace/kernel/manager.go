@@ -40,6 +40,11 @@ type Options struct {
 	MarkDir   string
 	StartWait time.Duration
 	Logger    *slog.Logger
+	// EnvFor, when set, is what a workspace's kernel is started with beside
+	// its driver's own environment: a linked workspace's link address (RFC
+	// HL §3). Asked when the kernel starts; a kernel keeps it until it is
+	// reset.
+	EnvFor func(workspace string) []string
 }
 
 // Request is one cell.
@@ -360,6 +365,9 @@ func (m *Manager) startKernel(ctx context.Context, req Request) (*proc, error) {
 		sr = engine.StartRequest{Argv: []string{"node", d.Node}}
 	}
 	sr.Workspace, sr.Root, sr.Dir = req.Workspace, req.Dir, req.Dir
+	if m.opt.EnvFor != nil {
+		sr.Env = append(sr.Env, m.opt.EnvFor(req.Workspace)...)
+	}
 	k, err := start(ctx, m.opt.Engine, sr, m.opt.StartWait)
 	if err != nil {
 		if ctx.Err() != nil {

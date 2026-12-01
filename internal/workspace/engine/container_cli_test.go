@@ -255,3 +255,40 @@ func TestRawDockerSocket_IsAnUnsetOrUnixHost(t *testing.T) {
 		}
 	}
 }
+
+// ExecRequest.Env is passed to the session's command with --env, before the
+// session's name; a value that is not NAME=value is refused before any call.
+func TestContainer_ExecPassesTheRequestsEnvironment(t *testing.T) {
+	cli, calls := fakeCLI(t)
+	c := testContainer(t, func(o *ContainerOptions) { o.CLI = cli })
+	ctx := context.Background()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(root, "ws1")
+	if err := os.Mkdir(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	req := ExecRequest{Workspace: "ws1", Root: ws, Dir: ws, Command: "true", Timeout: 10 * time.Second, Env: []string{"LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s"}}
+	if _, err := c.Exec(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range calls() {
+		if strings.Contains(l, "|exec -w /workspace --env LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s loomws-") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no exec call carries the variable: %q", calls())
+	}
+	before := len(calls())
+	req.Env = []string{"NOT A NAME=x"}
+	if _, err := c.Exec(ctx, req); err == nil || !strings.Contains(err.Error(), "NAME=value") {
+		t.Errorf("a malformed variable: %v", err)
+	}
+	if len(calls()) != before {
+		t.Errorf("a refused exec called the CLI: %q", calls()[before:])
+	}
+}

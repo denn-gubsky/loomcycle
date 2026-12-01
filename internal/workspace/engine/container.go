@@ -493,6 +493,14 @@ func (c *Container) Exec(ctx context.Context, req ExecRequest) (ExecResult, erro
 		return ExecResult{}, fmt.Errorf("exec: the directory is not in the workspace")
 	}
 	cwd := path.Join(WorkspaceMount, filepath.ToSlash(rel))
+	args := []string{"exec", "-w", cwd}
+	for _, kv := range req.Env {
+		name, _, ok := strings.Cut(kv, "=")
+		if !ok || !plainName(name) {
+			return ExecResult{}, fmt.Errorf("exec: %q is not NAME=value", kv)
+		}
+		args = append(args, "--env", kv)
+	}
 	if err := c.ensure(ctx, req.Workspace, req.Root); err != nil {
 		return ExecResult{}, fmt.Errorf("exec: %w", err)
 	}
@@ -504,7 +512,7 @@ func (c *Container) Exec(ctx context.Context, req ExecRequest) (ExecResult, erro
 	// Not CommandContext: killing the CLI client would leave the command
 	// running in the session. The kill below goes through the engine.
 	// #nosec G204 -- the CLI is the operator's setting, run without a shell; the agent's command is an argument of a shell inside the session, which is what this engine is for
-	cmd := pinAPI(exec.Command(c.opt.CLI, "exec", "-w", cwd, name, "/bin/sh", "-c", execWrapper, "sh", req.Command, token))
+	cmd := pinAPI(exec.Command(c.opt.CLI, append(args, name, "/bin/sh", "-c", execWrapper, "sh", req.Command, token)...))
 	out := &capped{max: c.opt.MaxOutput}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

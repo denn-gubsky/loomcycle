@@ -102,3 +102,18 @@ func TestHost_CancelledCallerEndsTheCommand(t *testing.T) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
+
+// ExecRequest.Env reaches the command beside the scrubbed environment, and
+// adds nothing of the worker's own.
+func TestHost_ExecAddsTheRequestsEnvironment(t *testing.T) {
+	t.Setenv("LOOMCYCLE_TEST_SECRET_TOKEN", "not-for-the-child")
+	res, err := (&Host{}).Exec(context.Background(), ExecRequest{Dir: t.TempDir(), Command: "env", Timeout: 5 * time.Second,
+		Env: []string{"LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(res.Output)
+	if !strings.Contains(out, "LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s\n") || strings.Contains(out, "LOOMCYCLE_TEST_SECRET_TOKEN") {
+		t.Errorf("env = %q, want the request's variable and none of the worker's", out)
+	}
+}
