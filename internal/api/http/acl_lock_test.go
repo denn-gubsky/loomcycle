@@ -218,9 +218,9 @@ func TestACLDef_ATenantListCannotShadowASharedList(t *testing.T) {
 	}
 }
 
-// A tenant list that already shadows a config list (written before create
-// refused the name) keeps resolving first; boot names each one so the
-// operator can rename it, and explain names it beside the decision.
+// A tenant list named like a config list (written before create refused the
+// name) no longer resolves first, but boot still names each one so the
+// operator can rename it.
 func TestACLBoot_ExistingShadowIsReported(t *testing.T) {
 	srv, ts, st := aclMgmtServerWith(t, authz.ModeCompat, withConfigDenyList("corp-yaml"))
 	ctx := context.Background()
@@ -249,9 +249,11 @@ func TestACLBoot_ExistingShadowIsReported(t *testing.T) {
 		strings.Contains(logged, "unrelated") || strings.Contains(logged, "gone") {
 		t.Errorf("boot report: %d shadows, log:\n%s\nwant the acme and shared corp-yaml rows and other's team-x only", n, logged)
 	}
+	// The config list resolves first (review 2026-11-29 M1): nothing shadows
+	// it, so explain names no shadow.
 	code, body := bearerCall(t, ts, operatorBearer, "POST", "/v1/_authz/explain", `{"action":{"name":"invoke"},"resource":{"type":"tool","id":"Bash"}}`)
-	if code != 200 || !strings.Contains(body, `"shadowed_lists":[{"acl":"corp-yaml","stored_in_tenant":"acme","shadows":"config"}]`) {
-		t.Errorf("explain over a shadowing list: %d %s, want it named under shadowed_lists", code, body)
+	if code != 200 || strings.Contains(body, "shadowed_lists") {
+		t.Errorf("explain with a stored list named like the config one: %d %s, want no shadowed_lists", code, body)
 	}
 }
 
@@ -286,9 +288,9 @@ func TestAuthzExplain_ANonReaderSeesNoShadowOrLockNotes(t *testing.T) {
 			}
 		}
 	}
-	code, body := bearerCall(t, ts, operatorBearer, "POST", "/v1/_authz/explain", asks[0])
-	if code != 200 || !strings.Contains(body, `"shadowed_lists"`) {
-		t.Errorf("explain as the operator, who may read lists: %d %s, want shadowed_lists", code, body)
+	code, body := bearerCall(t, ts, operatorBearer, "POST", "/v1/_authz/explain", asks[1])
+	if code != 200 || !strings.Contains(body, `"governed_by"`) {
+		t.Errorf("explain as the operator, who may read lists: %d %s, want governed_by", code, body)
 	}
 }
 
@@ -364,7 +366,7 @@ func TestReloadConfig_ReportsAStoredListShadowingANewConfigList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(res.Warnings, "\n"), "1 stored access-control list(s) shadow") {
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), "1 stored access-control list(s) share a name") {
 		t.Errorf("reload warnings: %q, want the shadowing list counted", res.Warnings)
 	}
 }
@@ -415,5 +417,23 @@ func TestAuthzExplain_AFocusedAdminSeesTheFocusedTenantsGroupLocks(t *testing.T)
 	code, body := bearerCall(t, ts, legacyAdminBearer, "POST", "/v1/_authz/explain?tenant=acme", `{"action":{"name":"manage"},"resource":{"type":"principal","id":"group:bound"}}`)
 	if code != 200 || !strings.Contains(body, `"governed_by":{"group":"bound","retire":["lock"]}`) {
 		t.Errorf("admin focused on acme explains acme's group: %d %s, want governed_by naming lock", code, body)
+	}
+}
+
+// A config-declared list resolves before a stored list of the same name: a
+// stored row a tenant wrote before such names were refused no longer replaces
+// the deny the deployment declared (review 2026-11-29 M1, ruling R12).
+func TestACLResolve_AConfigListResolvesBeforeAStoredOneOfTheSameName(t *testing.T) {
+	_, ts, st := aclMgmtServerWith(t, authz.ModeCompat, withConfigDenyList("corp-yaml"))
+	for _, tenant := range []string{"acme", ""} {
+		if _, err := st.AclDefPut(context.Background(), store.AclDefRow{TenantID: tenant, Name: "corp-yaml", Rules: []byte(harmlessRules)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(bearer, method, path, body string) (int, string) {
+		return bearerCall(t, ts, bearer, method, path, body)
+	}
+	if got := aclEvalBash(t, call, aliceBearer); got != "deny" {
+		t.Errorf("alice's Bash with a stored corp-yaml beside the config one = %q, want the config deny", got)
 	}
 }
