@@ -323,6 +323,67 @@ func TestPump_ListenIsBoundedAndIdempotent(t *testing.T) {
 	}
 }
 
+// A workspace's own channel does not count against MaxPerRun and is never
+// refused by it (RFC HL B5); an ordinary channel still is, whatever
+// workspace channels the run listens to.
+func TestPump_WorkspaceChannelsAreNotBoundedByMaxPerRun(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", func(o *Options) { o.MaxPerRun = 1 })
+	ws := func(name string) Channel {
+		return Channel{Name: "@sim/" + name, Stored: "_ws/ws_1/" + name, TenantID: "t1", Scope: store.MemoryScopeTenant}
+	}
+	for _, name := range []string{"done", "progress", "_runtime"} {
+		if err := p.Listen(context.Background(), ws(name), FromNow); err != nil {
+			t.Fatalf("workspace channel %s: %v", name, err)
+		}
+	}
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatalf("the one ordinary channel MaxPerRun allows: %v", err)
+	}
+	other := Channel{Name: "b", Stored: "b", TenantID: "t1", Scope: store.MemoryScopeUser, ScopeID: "alice"}
+	if err := p.Listen(context.Background(), other, FromNow); !errors.Is(err, ErrLimit) {
+		t.Fatalf("a second ordinary channel: err = %v, want ErrLimit", err)
+	}
+	if err := p.Listen(context.Background(), ws("more"), FromNow); err != nil {
+		t.Fatalf("a workspace channel past the bound: %v", err)
+	}
+}
+
+func TestChannel_BoundedIsReadFromTheStoredName(t *testing.T) {
+	for stored, want := range map[string]bool{
+		"app/events": true, "_team/t1/x": true, "ws/x": true,
+		"_ws/ws_1/done": false, "_ws/ws_1/_runtime": false,
+	} {
+		if got := (Channel{Name: "@sim/x", Stored: stored}).Bounded(); got != want {
+			t.Errorf("Stored %q: Bounded = %v, want %v", stored, got, want)
+		}
+	}
+}
+
+// A name listened to again for another stored channel (the workspace was
+// opened again under its name) reads the new one, not the old.
+func TestPump_ListenUnderTheSameNameForAnotherChannelMovesIt(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", nil)
+	old := Channel{Name: "@sim/done", Stored: "_ws/ws_1/done", TenantID: "t1", Scope: store.MemoryScopeTenant, Wake: true}
+	cur := old
+	cur.Stored = "_ws/ws_2/done"
+	for _, ch := range []Channel{old, cur} {
+		if err := p.Listen(context.Background(), ch, FromOldest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := p.Listening(); len(got) != 1 || got[0].Stored != cur.Stored {
+		t.Fatalf("listening = %+v, want only %s", got, cur.Stored)
+	}
+	h.publish(old, `{"from":"old"}`)
+	h.mustNotOffer(150 * time.Millisecond)
+	h.publish(cur, `{"from":"new"}`)
+	if got := payloads(h.mustOffer()); len(got) != 1 || got[0] != `{"from":"new"}` {
+		t.Fatalf("payloads = %v, want the new channel's message", got)
+	}
+}
+
 // A resumed run goes on from its stored cursor: what arrived while it was
 // away is delivered, what it recorded is not.
 func TestPump_AResumedListenGoesOnFromTheStoredCursor(t *testing.T) {
