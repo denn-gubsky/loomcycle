@@ -110,6 +110,10 @@ func checkWorkspacePublish(ref string, ch store.WorkspaceChannel, value []byte, 
 		return refuseChannel(errValidation, "Send a value the channel's declaration accepts (its max_bytes and schema).",
 			"Channel tool: publish on %q refused: %s", ref, err.Error())
 	}
+	if ttl < 0 {
+		return refuseChannel(errValidation, "Omit ttl, or pass a positive one no longer than the channel's ttl_s.",
+			"Channel tool: publish on %q refused: ttl %d is negative", ref, ttl)
+	}
 	if ch.TTLSeconds > 0 && ttl > int64(ch.TTLSeconds) {
 		return refuseChannel(errValidation, "Omit ttl, or pass one no longer than the channel's ttl_s.",
 			"Channel tool: publish on %q refused: ttl %d is longer than the channel's ttl_s %d", ref, ttl, ch.TTLSeconds)

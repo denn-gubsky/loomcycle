@@ -134,6 +134,7 @@ func TestChannelWorkspace_PublishIsCheckedAndStoredUnderTheWorkspace(t *testing.
 		`{"op":"publish","channel":"@sim/control","value":{"other":true}}`,
 		`{"op":"publish","channel":"@sim/control","value":{"stop":true,"pad":"` + strings.Repeat("x", 80) + `"}}`,
 		`{"op":"publish","channel":"@sim/control","value":{"stop":true},"ttl":61}`,
+		`{"op":"publish","channel":"@sim/control","value":{"stop":true},"ttl":-1}`,
 		`{"op":"broadcast","channels":["@sim/control"],"value":{"stop":1}}`,
 	} {
 		if res := execChannel(t, tool, ctx, in); !res.IsError {
