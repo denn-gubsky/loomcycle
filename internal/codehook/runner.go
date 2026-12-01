@@ -339,7 +339,7 @@ func newRuntime(seed uint32, anchor int64) *goja.Runtime {
 	rt := goja.New()
 	rt.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
 	codejs.HardenSandbox(rt, seed, anchor)
-	installLimits(rt)
+	codejs.InstallLimits(rt, hookLimitsProgram)
 	rt.SetMaxCallStackSize(maxCallStack)
 	return rt
 }
