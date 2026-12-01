@@ -33,7 +33,7 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 	out = append(out, providers.ContentBlock{Type: "text", Text: head.String()})
 	for i, m := range b.Messages {
 		out = append(out, providers.ContentBlock{Type: "text",
-			Text: fmt.Sprintf("Message %d of %d, id %s, published by %s:", i+1, n, m.ID, publisherOrUnknown(m.Publisher))})
+			Text: fmt.Sprintf("Message %d of %d, id %s, published by %s:", i+1, n, m.ID, publisherName(b.Stored, m.Publisher))})
 		out = append(out, flattenContent(PromptContentBlock{Type: "untrusted-block", Kind: ChannelMessageKind, Text: m.Payload}))
 	}
 	return out
@@ -44,18 +44,24 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 // exactly as the run read it (RFC HL §1).
 func ChannelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock { return channelTurnContent(b) }
 
-// publisherOrUnknown names a message's publisher in the trusted line. The
-// two sentinels are named for what they are (RFC HL B6): the model is not
-// expected to know the store's spelling of the runtime or of a workspace's
-// application, and a bare "_workspace_app" reads like a user id.
-func publisherOrUnknown(p string) string {
-	switch p {
-	case "":
+// publisherName names a message's publisher in the trusted line. On a
+// workspace's own channel (stored under wsspec.ChannelPrefix) the two
+// sentinels are named for what they are (RFC HL B6): there only the link
+// writes as the application and only the runtime as _system, since the
+// agent may publish only on a from: agent channel and reads none. Anywhere
+// else either id may be a run's (a team walk and a channel-hook run publish
+// as _system) or a principal's, so it is named as stored.
+func publisherName(stored, p string) string {
+	if p == "" {
 		return "an unnamed publisher"
-	case wsspec.PublisherApp:
-		return "the workspace's application"
-	case wsspec.PublisherRuntime:
-		return "the runtime"
+	}
+	if strings.HasPrefix(stored, wsspec.ChannelPrefix) {
+		switch p {
+		case wsspec.PublisherApp:
+			return "the workspace's application"
+		case wsspec.PublisherRuntime:
+			return "the runtime"
+		}
 	}
 	return p
 }

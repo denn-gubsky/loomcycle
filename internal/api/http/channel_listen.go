@@ -47,7 +47,11 @@ type channelListenRow struct {
 
 // channelInputRow is a channel_input row: one delivery as the run took it.
 type channelInputRow struct {
-	Channel  string                 `json:"channel"`
+	Channel string `json:"channel"`
+	// Stored is the name the channel is stored under: the replayed turn
+	// names the sentinel publishers only on a workspace's own channel, as
+	// the live one did. Absent on a row from before it: named as stored.
+	Stored   string                 `json:"stored,omitempty"`
 	Wake     bool                   `json:"wake,omitempty"`
 	Messages []channelInputRowEntry `json:"messages"`
 }
@@ -59,7 +63,7 @@ type channelInputRowEntry struct {
 }
 
 func (r channelInputRow) batch() *steer.ChannelBatch {
-	b := &steer.ChannelBatch{Channel: r.Channel, Wake: r.Wake, Messages: make([]steer.ChannelItem, 0, len(r.Messages))}
+	b := &steer.ChannelBatch{Channel: r.Channel, Stored: r.Stored, Wake: r.Wake, Messages: make([]steer.ChannelItem, 0, len(r.Messages))}
 	for _, m := range r.Messages {
 		b.Messages = append(b.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.Publisher, Payload: m.Payload})
 	}
@@ -360,7 +364,7 @@ func (l *runListener) onChannel(m steer.Message) error {
 	if b == nil {
 		return errors.New("channel listen: a delivery with no batch")
 	}
-	row := channelInputRow{Channel: b.Channel, Wake: b.Wake, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
+	row := channelInputRow{Channel: b.Channel, Stored: b.Stored, Wake: b.Wake, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
 	for _, it := range b.Messages {
 		row.Messages = append(row.Messages, channelInputRowEntry{ID: it.ID, Publisher: it.Publisher, Payload: it.Payload})
 	}

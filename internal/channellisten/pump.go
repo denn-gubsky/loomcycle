@@ -513,7 +513,7 @@ func (p *Pump) read(ctx context.Context, l *listened, waking bool) (steer.Messag
 	if len(msgs) == 0 {
 		return steer.Message{}, false
 	}
-	batch := &steer.ChannelBatch{Channel: ch.Name, Wake: ch.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
+	batch := &steer.ChannelBatch{Channel: ch.Name, Stored: ch.Stored, Wake: ch.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
 	for _, m := range msgs {
 		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload)})
 	}

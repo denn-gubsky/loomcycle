@@ -347,6 +347,19 @@ func TestWorkspaceChannels_DoneWakesAParkedRunWithTheLatestProgress(t *testing.T
 			t.Errorf("the woken turn carries %q:\n%s", not, text)
 		}
 	}
+	waitFor(t, "the delivery's row to keep its stored name", func() bool {
+		evs, err := h.st.GetTranscript(context.Background(), run.SessionID)
+		if err != nil {
+			return false
+		}
+		for _, ev := range evs {
+			var row channelInputRow
+			if ev.Type == rowChannelInput && json.Unmarshal(ev.Payload, &row) == nil && row.Channel == "@sim/done" && row.Stored == "_ws/ws_1/done" {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // A resume re-resolves each "@" listen against the workspace row: a channel
@@ -389,5 +402,26 @@ func TestWorkspaceChannels_AResumeDropsAChannelTheDeclarationDropped(t *testing.
 	text := listenRequestText(h.prov.waitForRequests(t, 1)[0])
 	if !strings.Contains(text, `{"a":1}`) || strings.Contains(text, `{"late":1}`) {
 		t.Fatalf("woken turn:\n%s", text)
+	}
+}
+
+// A recorded delivery keeps the name its channel is stored under, so the
+// replayed turn names the sentinels only where the live one did: as the
+// application on a workspace's channel, as stored anywhere else.
+func TestReplayTranscript_NamesTheSentinelsOnlyOnAWorkspacesChannel(t *testing.T) {
+	replay := func(row channelInputRow) string {
+		payload, _ := json.Marshal(row)
+		var b strings.Builder
+		for _, c := range replayTranscript([]store.Event{{Type: rowChannelInput, Payload: payload}})[0].Content {
+			b.WriteString(c.Text)
+		}
+		return b.String()
+	}
+	msg := []channelInputRowEntry{{ID: "m1", Publisher: wsspec.PublisherApp, Payload: `{}`}}
+	if got := replay(channelInputRow{Channel: "@sim/done", Stored: "_ws/ws_1/done", Messages: msg}); !strings.Contains(got, "published by the workspace's application") {
+		t.Errorf("workspace channel replayed as:\n%s", got)
+	}
+	if got := replay(channelInputRow{Channel: "app/events", Stored: "app/events", Messages: msg}); !strings.Contains(got, "published by "+wsspec.PublisherApp) {
+		t.Errorf("ordinary channel replayed as:\n%s", got)
 	}
 }
