@@ -42,7 +42,8 @@ package builtin
 // (retire; rename, move, edit). A class rename that anything rests on is refused with
 // rename_job_pending while the rename job cannot carry it through stored rows (RFC GQ Q4,
 // P5.3); one it can is applied by the update, which starts the job. Relation and concept
-// renames apply with the plan. A change the plan classes destroys or
+// renames apply with the plan. A retire with merge_into plans as a merge and is carried
+// out by the class_merge job instead (document_ontology_merge_job.go, RFC GQ P7.10). A change the plan classes destroys or
 // stales needs the plan's fingerprint (P2.4, ontologyPlanGate), passed by the caller.
 // The writes carry the caller's fingerprint and never one the accept computed, so a
 // write the caller sent none for is planned again by update_chunk's own gate.
@@ -118,6 +119,9 @@ type ChangeAcceptReport struct {
 	// Superseded are the other open proposals of the same target and op, rejected.
 	Superseded []string `json:"superseded,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
+	// Job is the class_merge job a retire with merge_into started (RFC GQ P7.10), as
+	// its first slice left it; absent for every other change.
+	Job *connector.OntologyJobStatus `json:"job,omitempty"`
 }
 
 // changeAccept is one accept, as checked: what to write and what was planned.
@@ -173,14 +177,6 @@ func (d *Document) AcceptChangeProposal(ctx context.Context, scope, chunkID, pla
 	}
 	rep = ChangeAcceptReport{Proposal: chunkID, Target: a.mark.Target, TargetName: a.mark.TargetName,
 		Kind: a.mark.Kind, Op: a.mark.Op}
-	// A retire with merge_into is a merge, which the class_merge job (RFC GQ P7.10)
-	// carries out. Until it exists the accept refuses, after the checks and before any
-	// write, rather than retiring the class and leaving its rows unmerged.
-	if a.mark.MergeInto != "" {
-		return true, rep, fmt.Errorf("%w: merge job not available yet: this proposal retires %s into %s, and merging a "+
-			"class's rows is not built; nothing was written. Leave it open, or reject it and propose a plain retire",
-			ErrChangeRenameJobPending, strconv.Quote(a.mark.TargetName), strconv.Quote(a.mark.MergeIntoName))
-	}
 	// An edit that changes nothing (a meaning equal to the entry's own) has nothing to
 	// plan; it still goes through the revision-only update below, then the proposal goes.
 	rep.Risk, rep.Complete = connector.OntologyRiskNone, true
@@ -199,7 +195,12 @@ func (d *Document) AcceptChangeProposal(ctx context.Context, scope, chunkID, pla
 		releaseWarnings = append(releaseWarnings, "No release was taken of the ontology before this change: "+err.Error())
 	}
 	// A class rename's job may finish inside the write; this accept takes the release.
-	if err := d.applyChangeAccept(withRenameReleaseByCaller(ctx), a, fp, &rep); err != nil {
+	apply := d.applyChangeAccept
+	if a.mark.MergeInto != "" {
+		// A retire with merge_into is carried out by the class_merge job (RFC GQ P7.10).
+		apply = d.applyMergeAccept
+	}
+	if err := apply(withRenameReleaseByCaller(ctx), a, fp, &rep); err != nil {
 		return true, rep, err
 	}
 	rep.Superseded, rep.Warnings = d.supersedeChangeProposals(ctx, a)
@@ -339,6 +340,10 @@ func changeInputOf(m memrank.ProposedChange) (docInput, error) {
 // refused. No changes at all is a no-op accept.
 func (d *Document) composeChangeAccept(ctx context.Context, a *changeAccept, target chunkRow) error {
 	m := a.mark
+	if m.Op == memrank.ChangeOpRetire && m.MergeInto != "" {
+		a.changes = []connector.OntologyChange{{Op: connector.OntologyPlanMerge, Entry: m.Target, Into: m.MergeInto}}
+		return nil
+	}
 	if m.Op == memrank.ChangeOpRetire {
 		a.changes = []connector.OntologyChange{{Op: connector.OntologyPlanRetire, Entry: m.Target}}
 		return nil
@@ -490,6 +495,9 @@ func (d *Document) planChangeAccept(ctx context.Context, a changeAccept, given s
 		}
 		if why, pending := renameJobPending(ch, plan.Complete); pending {
 			return fmt.Errorf("%w: %s. Reject the proposal, or retire the class and declare the new one", ErrChangeRenameJobPending, why)
+		}
+		if err := mergeJobRefusal(ch); err != nil {
+			return err
 		}
 	}
 	if r := d.ontologyPlanGate(ctx, a.key, a.mscope, "accept", a.tg.read.DocumentID, a.changes, given); r != nil {

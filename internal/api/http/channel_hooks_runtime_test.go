@@ -25,7 +25,7 @@ func putHookDef(t *testing.T, st store.Store, tenant, name string, d hooks.Def) 
 	if err != nil {
 		t.Fatalf("HookDefCreate: %v", err)
 	}
-	if err := st.HookDefSetActive(context.Background(), tenant, name, row.DefID, ""); err != nil {
+	if err := st.HookDefSetActive(context.Background(), tenant, name, row.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("HookDefSetActive: %v", err)
 	}
 }

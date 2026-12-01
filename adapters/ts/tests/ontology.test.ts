@@ -150,6 +150,20 @@ describe("planOntology", () => {
     });
   });
 
+  it("posts a merge with into and returns its class_merge job", async () => {
+    const merged = {
+      ...plan,
+      changes: [{ ...plan.changes[0]!, op: "merge", risk: "stales", job: { kind: "class_merge", steps: [], runnable: true, collisions_total: 0, scopes_not_counted: 0 } }],
+    };
+    const { client, fetchMock } = makeClient([jsonResponse(merged)]);
+    const res = await client.planOntology([{ op: "merge", entry: "c1", into: "c5" }]);
+    expect(res.changes[0]!.op).toBe("merge");
+    expect(res.changes[0]!.job?.kind).toBe("class_merge");
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({
+      changes: [{ op: "merge", entry: "c1", into: "c5" }],
+    });
+  });
+
   it("passes an admin's tenant focus as ?tenant=", async () => {
     const { client, fetchMock } = makeClient([jsonResponse(plan)]);
     await client.planOntology([{ op: "retire", entry: "c1" }], { tenant: "globex" });

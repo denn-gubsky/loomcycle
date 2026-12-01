@@ -93,6 +93,9 @@ const (
 	renameCollisionCode = "rename_identity_collision"
 
 	ontologyJobKindClassRename = "class_rename"
+	// ontologyJobKindClassMerge moves a merged class's rows to the survivor's name with
+	// the rename's steps (document_ontology_merge_job.go, RFC GQ P7.10).
+	ontologyJobKindClassMerge = "class_merge"
 
 	jobStatePending   = "pending"   // the row is written, the rename write not yet
 	jobStateRunning   = "running"   // the rename is written; rows are being moved
@@ -179,6 +182,9 @@ type ontologyJob struct {
 	Done       string
 	ScopesDone int
 	Doc        string
+	// Alias is how a class merge ended (mergeAliasWritten, mergeAliasNotWritten): "" for
+	// any other job, and until the merge's finish ran. Stored in scope_cursor.
+	Alias string
 	// Scope is the kind of scope the job is at (tenant, user, agent); not stored.
 	Scope string
 	// Remain is the rows of the scope the job is at still under an old name when the
@@ -193,7 +199,8 @@ type ontologyJob struct {
 func (j *ontologyJob) status() *connector.OntologyJobStatus {
 	return &connector.OntologyJobStatus{ID: j.ID, Kind: j.Kind, Entry: j.Entry, From: j.From, To: j.To,
 		ToTags: j.ToTags, State: j.State, Step: j.Step, Done: j.Counts, Error: j.Error, Remain: j.Remain,
-		Scope: j.Scope, ScopesDone: j.ScopesDone, ScopesTotal: j.ScopesTotal, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt}
+		Scope: j.Scope, ScopesDone: j.ScopesDone, ScopesTotal: j.ScopesTotal, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
+		Alias: j.Alias}
 }
 
 func (j *ontologyJob) unfinished() bool {
@@ -205,10 +212,19 @@ func (j *ontologyJob) unfinished() bool {
 type renameJobStart struct {
 	owner   string
 	jobID   string
+	kind    string // class_rename when ""
 	entry   string
 	oldName string
 	from    []string
 	to      string
+}
+
+// jobKind is the kind of job the start records: a class rename unless set.
+func (s *renameJobStart) jobKind() string {
+	if s.kind == "" {
+		return ontologyJobKindClassRename
+	}
+	return s.kind
 }
 
 // release lets go of the lease. Best effort: it expires on its own.
@@ -228,35 +244,13 @@ func (d *Document) classRenameGate(ctx context.Context, key sqlmem.ScopeKey, msc
 		r := errBusiness(op+": "+code+": "+why+". Nothing was changed.", next)
 		return &r
 	}
-	owner := "runtime:" + ontologyRenameLeaseName + ":" + newDocID()
-	lease, err := d.acquireDocumentLease(ctx, key, ontologyRenameLeaseName, owner, time.Now(), renameLeaseTTL)
-	if err != nil {
-		r := errFrom(op+": could not take the ontology rename lease, so nothing was changed: "+err.Error(), err)
-		return nil, &r
+	start, r := d.beginOntologyJob(ctx, key, mscope, op)
+	if r != nil {
+		return nil, r
 	}
-	if !lease.Acquired {
-		return nil, refuse(renameJobRunningCode, "another class rename is being checked or carried out right now",
-			"Try again in a minute.")
-	}
-	start := &renameJobStart{owner: owner}
 	fail := func(r *tools.Result) (*renameJobStart, *tools.Result) {
 		start.release(ctx, d, key)
 		return nil, r
-	}
-	// An unfinished job first gets a slice of its own: it may finish here.
-	if job, err := d.unfinishedOntologyJob(ctx, key); err != nil {
-		r := errFrom(op+": could not read the rename job, so nothing was changed: "+err.Error(), err)
-		return fail(&r)
-	} else if job != nil {
-		job = d.continueOntologyJob(ctx, key, mscope, job)
-		if job.unfinished() {
-			why := "the rename of " + strings.Join(quoteAll(job.From), ", ") + " to " + strconv.Quote(job.To) +
-				" is still being carried through stored rows (job " + job.ID + ", " + job.State + " at " + job.Step + ")"
-			if job.Error != "" {
-				why += ": " + job.Error
-			}
-			return fail(refuse(renameJobRunningCode, why, "Rename again once it has finished; each rename call also carries it on."))
-		}
 	}
 	plan, err := d.planOntologyAt(ctx, key, mscope, []connector.OntologyChange{ch})
 	if err != nil {
@@ -301,6 +295,45 @@ func (d *Document) classRenameGate(ctx context.Context, key sqlmem.ScopeKey, msc
 	return start, nil
 }
 
+// beginOntologyJob takes the ontology-rename lease and gives the tenant's unfinished
+// job, if any, a slice of its own first: it may finish here. A job still unfinished
+// after it refuses (rename_job_running), as does a lease another caller holds. The
+// start returned holds the lease until the caller releases it.
+func (d *Document) beginOntologyJob(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, op string) (*renameJobStart, *tools.Result) {
+	refuse := func(code, why, next string) *tools.Result {
+		r := errBusiness(op+": "+code+": "+why+". Nothing was changed.", next)
+		return &r
+	}
+	owner := "runtime:" + ontologyRenameLeaseName + ":" + newDocID()
+	lease, err := d.acquireDocumentLease(ctx, key, ontologyRenameLeaseName, owner, time.Now(), renameLeaseTTL)
+	if err != nil {
+		r := errFrom(op+": could not take the ontology rename lease, so nothing was changed: "+err.Error(), err)
+		return nil, &r
+	}
+	if !lease.Acquired {
+		return nil, refuse(renameJobRunningCode, "another class rename is being checked or carried out right now",
+			"Try again in a minute.")
+	}
+	start := &renameJobStart{owner: owner}
+	if job, err := d.unfinishedOntologyJob(ctx, key); err != nil {
+		start.release(ctx, d, key)
+		r := errFrom(op+": could not read the rename job, so nothing was changed: "+err.Error(), err)
+		return nil, &r
+	} else if job != nil {
+		job = d.continueOntologyJob(ctx, key, mscope, job)
+		if job.unfinished() {
+			start.release(ctx, d, key)
+			why := "the rename of " + strings.Join(quoteAll(job.From), ", ") + " to " + strconv.Quote(job.To) +
+				" is still being carried through stored rows (job " + job.ID + ", " + job.State + " at " + job.Step + ")"
+			if job.Error != "" {
+				why += ": " + job.Error
+			}
+			return nil, refuse(renameJobRunningCode, why, "Rename again once it has finished; each rename call also carries it on.")
+		}
+	}
+	return start, nil
+}
+
 // withRenamedFrom is body with its @renamed_from line set to old: any earlier one is
 // replaced, since a class records one former name (P5.1 reads the whole value).
 func withRenamedFrom(body, old string) string {
@@ -325,7 +358,7 @@ func (d *Document) createRenameJob(ctx context.Context, key sqlmem.ScopeKey, s *
 	now := time.Now().UnixNano()
 	return d.exec(ctx, key, `INSERT INTO ontology_jobs (id, kind, entry, from_names, to_name, state, step, scope_cursor, counts, error, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-		s.jobID, ontologyJobKindClassRename, s.entry, string(from), s.to, jobStatePending, renameSteps[0].name, (&ontologyJob{}).cursor(), "{}", now, now)
+		s.jobID, s.jobKind(), s.entry, string(from), s.to, jobStatePending, renameSteps[0].name, (&ontologyJob{}).cursor(), "{}", now, now)
 }
 
 // withRenameJob adds the rename job's state to update_chunk's answer as rename_job.

@@ -58,7 +58,7 @@ func storeActiveDef(t *testing.T, s *Server, name, defID, definition string) {
 	}); err != nil {
 		t.Fatalf("AgentDefCreate: %v", err)
 	}
-	if err := s.store.AgentDefSetActive(ctx, "", name, defID, ""); err != nil {
+	if err := s.store.AgentDefSetActive(ctx, "", name, defID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("AgentDefSetActive: %v", err)
 	}
 }

@@ -52,17 +52,18 @@ type renameCursor struct {
 	Done       string `json:"done,omitempty"`
 	ScopesDone int    `json:"scopes_done,omitempty"`
 	Doc        string `json:"doc,omitempty"`
+	Alias      string `json:"alias,omitempty"`
 }
 
 func (j *ontologyJob) cursor() string {
-	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc})
+	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc, Alias: j.Alias})
 	return string(b)
 }
 
 func (j *ontologyJob) readCursor(raw string) {
 	var c renameCursor
 	if json.Unmarshal([]byte(raw), &c) == nil {
-		j.Done, j.ScopesDone, j.Doc = c.Done, c.ScopesDone, c.Doc
+		j.Done, j.ScopesDone, j.Doc, j.Alias = c.Done, c.ScopesDone, c.Doc, c.Alias
 	}
 }
 
@@ -142,7 +143,7 @@ func (d *Document) renameScopeAt(ctx context.Context, key sqlmem.ScopeKey, mscop
 
 // startRenameJob runs the first slice of a job whose rename was just written.
 func (d *Document) startRenameJob(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, s *renameJobStart) *connector.OntologyJobStatus {
-	j := &ontologyJob{ID: s.jobID, Kind: ontologyJobKindClassRename, Entry: s.entry, From: s.from, To: s.to,
+	j := &ontologyJob{ID: s.jobID, Kind: s.jobKind(), Entry: s.entry, From: s.from, To: s.to,
 		State: jobStateRunning, Step: renameSteps[0].name, Counts: map[string]int{}}
 	if err := d.saveOntologyJob(ctx, key, j); err != nil {
 		// The rename is written and reads under both names; the next rename finds the
@@ -187,6 +188,9 @@ func pendingJobLanded(read OntologyRead, j *ontologyJob) bool {
 			}
 		}
 		return len(j.ToTags) > 0
+	}
+	if j.Kind == ontologyJobKindClassMerge {
+		return mergeJobLanded(read, j)
 	}
 	e, ok := planEntries(read)[j.Entry]
 	return ok && strings.EqualFold(e.Name, j.To)
@@ -236,9 +240,17 @@ func (d *Document) runOntologyJob(ctx context.Context, key sqlmem.ScopeKey, msco
 		j.Done, j.ScopesDone, j.Step, j.Doc = names[at], j.ScopesDone+1, j.steps()[0].name, ""
 		_ = d.saveOntologyJob(ctx, key, j)
 	}
+	if j.Kind == ontologyJobKindClassMerge {
+		// Nothing holds the merged class's name any more: its entry goes, or stays as a
+		// tombstone (document_ontology_merge_job.go).
+		j.Step, j.Scope, j.Remain = mergeFinishStep, renameTenantScope, 0
+		if err := d.finishClassMerge(ctx, key, mscope, j); err != nil {
+			return block(mergeFinishStep + ": " + err.Error())
+		}
+	}
 	j.State, j.Step, j.Scope, j.Remain = jobStateDone, "", "", 0
 	_ = d.saveOntologyJob(ctx, key, j)
-	if j.Kind == ontologyJobKindClassRename {
+	if j.Kind == ontologyJobKindClassRename || j.Kind == ontologyJobKindClassMerge {
 		// A re-tag changes no ontology content, so it has nothing to release.
 		d.renameJobRelease(ctx, key, j)
 	}

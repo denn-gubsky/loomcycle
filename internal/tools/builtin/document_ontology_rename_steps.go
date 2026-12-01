@@ -131,21 +131,31 @@ func (d *Document) rewriteMention(ctx context.Context, sc renameScope, m renameM
 	if m.kind == memrank.MentionKindInstance {
 		fields = rekeyRegistryKey(fields, from, to)
 	}
-	bumped, err := d.execCount(ctx, sc.key, `UPDATE chunks SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`,
-		time.Now().UnixNano(), m.chunkID, row.Revision)
-	if err != nil || bumped == 0 {
-		// Written by someone else meanwhile: the finish check finds the mention and the
-		// step runs again.
+	// Written by someone else meanwhile: the finish check finds the mention and the step
+	// runs again.
+	if ok, err := d.rewriteEntryBody(ctx, sc, row, m.chunkID, body, fields); err != nil || !ok {
 		return 0, err
 	}
-	if err := d.writeBody(ctx, sc.mscope, sc.key, m.chunkID, row.Type, body, fields); err != nil {
-		return 0, err
-	}
-	if err := d.recordRevision(ctx, sc.key, m.chunkID, row.Revision+1, body); err != nil {
-		return 0, err
-	}
-	d.publishChange(ctx, sc.mscope, docMemScopeID(sc.mscope, sc.key), row.DocumentID, "update_chunk", m.chunkID)
 	return 1, nil
+}
+
+// rewriteEntryBody writes an ontology chunk's new body and fields at the revision row
+// was read at, with its revision history, as an edit leaves it. false when another
+// writer moved the revision meanwhile, and nothing was written.
+func (d *Document) rewriteEntryBody(ctx context.Context, sc renameScope, row chunkRow, id, body string, fields json.RawMessage) (bool, error) {
+	bumped, err := d.execCount(ctx, sc.key, `UPDATE chunks SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`,
+		time.Now().UnixNano(), id, row.Revision)
+	if err != nil || bumped == 0 {
+		return false, err
+	}
+	if err := d.writeBody(ctx, sc.mscope, sc.key, id, row.Type, body, fields); err != nil {
+		return false, err
+	}
+	if err := d.recordRevision(ctx, sc.key, id, row.Revision+1, body); err != nil {
+		return false, err
+	}
+	d.publishChange(ctx, sc.mscope, docMemScopeID(sc.mscope, sc.key), row.DocumentID, "update_chunk", id)
+	return true, nil
 }
 
 // rekeyRegistryKey moves an instance's recorded registry_key off an old class prefix.

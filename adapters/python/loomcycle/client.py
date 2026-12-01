@@ -2180,7 +2180,9 @@ class LoomcycleClient:
         proposal, planned as the direct changes accepting it makes (an add
         proposal as op ``add``, risk ``none``), together with the rest;
         ``{"op": "unretire", "entry"}``; ``{"op": "add", "seq", "entry"}``
-        (an entry of release *seq* added back); or ``{"op": "release",
+        (an entry of release *seq* added back); ``{"op": "merge", "entry",
+        "into"}``, merging the class *entry* into the class *into* (both chunk
+        ids; its ``job`` has ``kind`` ``class_merge``); or ``{"op": "release",
         "seq"}``, the request's only change, which plans rolling the ontology
         back to release *seq* (apply it with :meth:`rollback_ontology`).
 
@@ -2220,6 +2222,7 @@ class LoomcycleClient:
                     body=c.get("body", ""),
                     id=c.get("id", ""),
                     seq=int(c.get("seq", 0)),
+                    into=c.get("into", ""),
                 )
                 for c in changes
             ],
@@ -2465,7 +2468,9 @@ class LoomcycleClient:
         Returns ``{tenant, job}``; ``job`` is ``None`` when the tenant never
         had one, else ``{id, kind, entry, from, to, to_tags, state, step,
         done, error, remaining, scope, scopes_done, scopes_total, created_at,
-        updated_at}`` (``kind`` ``class_rename`` or ``concept_retag``;
+        updated_at, alias}`` (``kind`` ``class_rename``, ``concept_retag`` or
+        ``class_merge``; ``alias`` ``written`` or ``not_written`` for a finished
+        ``class_merge``, else "";
         ``state`` ``pending``, ``running``, ``blocked``, ``done`` or
         ``abandoned``; ``done`` the rows rewritten per step; ``remaining``
         the rows still under an old name in the scope it is at; the times
@@ -4131,6 +4136,7 @@ def _ontology_job(j: "pb.OntologyJobStatus") -> Mapping[str, Any]:
         "scopes_total": j.scopes_total,
         "created_at": j.created_at,
         "updated_at": j.updated_at,
+        "alias": j.alias,
     }
 
 

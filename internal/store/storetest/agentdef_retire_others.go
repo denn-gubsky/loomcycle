@@ -45,17 +45,17 @@ func testAgentDefSetActiveRetireOthers(t *testing.T, s store.Store) {
 	mk("rto-a3", "tenant-a", false)
 	mk("rto-b1", "tenant-b", false)
 	mk("rto-s1", "", false)
-	if err := s.AgentDefSetActive(ctx, "tenant-a", name, "rto-a1", ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "tenant-a", name, "rto-a1", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "tenant-b", name, "rto-b1", ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "tenant-b", name, "rto-b1", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "", name, "rto-s1", ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", name, "rto-s1", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 
-	retired, err := s.AgentDefSetActiveRetireOthers(ctx, "tenant-a", name, "rto-a3", "promoter", false)
+	retired, err := s.AgentDefSetActiveRetireOthers(ctx, "tenant-a", name, "rto-a3", "promoter", store.DefPromoter{}, false)
 	if err != nil {
 		t.Fatalf("retire others: %v", err)
 	}
@@ -89,7 +89,7 @@ func testAgentDefSetActiveRetireOthers(t *testing.T, s store.Store) {
 	}
 
 	// Another tenant's def is refused.
-	if _, err := s.AgentDefSetActiveRetireOthers(ctx, "tenant-a", name, "rto-b1", "", false); err == nil {
+	if _, err := s.AgentDefSetActiveRetireOthers(ctx, "tenant-a", name, "rto-b1", "", store.DefPromoter{}, false); err == nil {
 		t.Error("cross-tenant retire others unexpectedly succeeded")
 	}
 
@@ -97,7 +97,7 @@ func testAgentDefSetActiveRetireOthers(t *testing.T, s store.Store) {
 	// the pointer stays where it was.
 	mk("rto-a4", "tenant-a", true)
 	mk("rto-a5", "tenant-a", false)
-	if _, err := s.AgentDefSetActiveRetireOthers(ctx, "tenant-a", name, "rto-a5", "", true); err == nil {
+	if _, err := s.AgentDefSetActiveRetireOthers(ctx, "tenant-a", name, "rto-a5", "", store.DefPromoter{}, true); err == nil {
 		t.Fatal("retire others over an operator-authored version unexpectedly succeeded")
 	}
 	if got, _ := s.AgentDefGetActive(ctx, "tenant-a", name); got.DefID != "rto-a3" {
