@@ -454,11 +454,11 @@ func TestMigrate_UpgradeFromLegacyAgentDefPlaneTenantUpserts(t *testing.T) {
 
 	// 4. AgentDefSetActive must succeed (exercises ON CONFLICT(tenant_id,
 	// name) on agent_def_active).
-	if err := s.AgentDefSetActive(ctx, "", "upgrade-agent", "def_upgrade_v1", "a_admin"); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "upgrade-agent", "def_upgrade_v1", "a_admin", store.DefPromoter{}); err != nil {
 		t.Fatalf("AgentDefSetActive on upgraded DB failed (ON CONFLICT target missing?): %v", err)
 	}
 	// A re-promote to a different def_id exercises the DO UPDATE branch.
-	if err := s.AgentDefSetActive(ctx, "", "upgrade-agent", "def_upgrade_v2", "a_admin"); err != nil {
+	if err := s.AgentDefSetActive(ctx, "", "upgrade-agent", "def_upgrade_v2", "a_admin", store.DefPromoter{}); err != nil {
 		t.Fatalf("AgentDefSetActive re-promote on upgraded DB failed: %v", err)
 	}
 
@@ -589,11 +589,11 @@ func TestMigrate_UpgradeFromLegacySkillDefPlaneTenantUpserts(t *testing.T) {
 
 	// 4. SkillDefSetActive must succeed (exercises ON CONFLICT(tenant_id,
 	// name) on skill_def_active).
-	if err := s.SkillDefSetActive(ctx, "", "upgrade-skill", "sdf_upgrade_v1", "a_admin"); err != nil {
+	if err := s.SkillDefSetActive(ctx, "", "upgrade-skill", "sdf_upgrade_v1", "a_admin", store.DefPromoter{}); err != nil {
 		t.Fatalf("SkillDefSetActive on upgraded DB failed (ON CONFLICT target missing?): %v", err)
 	}
 	// A re-promote to a different def_id exercises the DO UPDATE branch.
-	if err := s.SkillDefSetActive(ctx, "", "upgrade-skill", "sdf_upgrade_v2", "a_admin"); err != nil {
+	if err := s.SkillDefSetActive(ctx, "", "upgrade-skill", "sdf_upgrade_v2", "a_admin", store.DefPromoter{}); err != nil {
 		t.Fatalf("SkillDefSetActive re-promote on upgraded DB failed: %v", err)
 	}
 }
@@ -704,11 +704,11 @@ func TestMigrate_UpgradeFromLegacyMCPServerDefPlaneTenantUpserts(t *testing.T) {
 
 	// 4. MCPServerDefSetActive must succeed (exercises ON CONFLICT(tenant_id,
 	// name) on mcp_server_def_active).
-	if err := s.MCPServerDefSetActive(ctx, "", "upgrade-mcp", "mdf_upgrade_v1", "a_admin"); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "", "upgrade-mcp", "mdf_upgrade_v1", "a_admin", store.DefPromoter{}); err != nil {
 		t.Fatalf("MCPServerDefSetActive on upgraded DB failed (ON CONFLICT target missing?): %v", err)
 	}
 	// A re-promote to a different def_id exercises the DO UPDATE branch.
-	if err := s.MCPServerDefSetActive(ctx, "", "upgrade-mcp", "mdf_upgrade_v2", "a_admin"); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "", "upgrade-mcp", "mdf_upgrade_v2", "a_admin", store.DefPromoter{}); err != nil {
 		t.Fatalf("MCPServerDefSetActive re-promote on upgraded DB failed: %v", err)
 	}
 }
