@@ -623,6 +623,15 @@ func (s *Server) codeSessionLive(ctx context.Context, code store.OAuthCodeRow, n
 		_, ok, _ := s.passkeySessionPrincipal(ctx, row, func(string) bool { return true })
 		return ok
 	}
+	// An identity session stands only while its identity at the gate does:
+	// an external gate's unlink (on_revoke: unlink) removes the identity
+	// and keeps the user, so the user checks above still pass. Asked again
+	// after the family is written, as the session is, so a code redeemed
+	// while the unlink ran ends itself.
+	if row.CredKind == credKindIdentity {
+		_, err := s.sessionIdentityRow(ctx, row.TenantID, row.Subject, row.Gate)
+		return err == nil
+	}
 	return true
 }
 
