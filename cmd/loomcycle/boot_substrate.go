@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
@@ -276,7 +277,12 @@ func (b *boot) wireAuth() {
 	// the tenant may read, decided by the same rules (the sweeper's Document is
 	// handed this one in startBackground).
 	b.documentTool.Audience = aclResolver
-	slog.Info("authz: access control (LOOMCYCLE_ACL)", "mode", aclMode, "set_cache_ttl_seconds", cfg.Env.ACLCacheTTLSeconds, "live", cfg.Env.ACLLive)
+	// LOOMCYCLE_ACL_LIVE unset follows the mode: live for a tenant under enforce.
+	live := "on under enforce"
+	if cfg.Env.ACLLiveSet {
+		live = strconv.FormatBool(cfg.Env.ACLLive)
+	}
+	slog.Info("authz: access control (LOOMCYCLE_ACL)", "mode", aclMode, "set_cache_ttl_seconds", cfg.Env.ACLCacheTTLSeconds, "live", live)
 	// Delegated user-token mints and revocations, sign-ins, gate management
 	// and ACL denials and edits are recorded to the same sink as
 	// operator-token mutations. Not wired when there is none: the handler
