@@ -11,6 +11,14 @@ package builtin
 // place. A prune that reimplemented the delete would drift from delete_chunk, and
 // the drift would show up as orphaned edges or a body left behind in the Memory
 // plane — invisible, because nothing reads an orphan.
+//
+// THE INVARIANT EVERY DELETING SWEEPER HOLDS TO. A chunk is two writes in two stores:
+// its SQL row first, its Memory body second, and nothing serialises a sweeper against
+// the writers. So a sweeper decides from a read that is stale by the time it acts, and
+// before it deletes anything it reads the row again: the dead-link pass re-reads the
+// chunks table for every orphan candidate (document_deadlink.go), and this prune
+// re-reads each candidate's eligibility inside the transaction that deletes it. What
+// changed in between is kept (code review 2026-11-29, F-1).
 
 import (
 	"context"
@@ -49,10 +57,7 @@ func (d *Document) PruneRetiredChunks(ctx context.Context, key sqlmem.ScopeKey, 
 	// ensureSchema runs. Creating it here would provision a table for every scope
 	// the sweeper walks past, so the query is attempted and a missing-table error is
 	// reported as "nothing to prune" rather than as a fault.
-	stmt := `SELECT chunk_id FROM chunk_memory_meta
-		  WHERE (invalid_at IS NOT NULL OR expired_at IS NOT NULL)
-		    AND COALESCE(expired_at, invalid_at) < ?
-		    AND (class IS NULL OR class <> ?)`
+	stmt := `SELECT chunk_id FROM chunk_memory_meta WHERE ` + pruneEligible
 	args := []any{cutoff, EvidentialClass}
 	// RFC GQ D3: no chunk of the tenant ontology, whatever closed it — this cascade is
 	// unguarded. Its scheme documents are the ontology too (RFC GM P1.5). Not knowing
@@ -85,14 +90,28 @@ func (d *Document) PruneRetiredChunks(ctx context.Context, key sqlmem.ScopeKey, 
 		return len(ids), nil
 	}
 
-	return d.cascadeDeleteChunks(ctx, key, mscope, ids)
+	return d.cascadeDeleteChunksWhere(ctx, key, mscope, ids, pruneEligible, cutoff, EvidentialClass)
 }
+
+// pruneEligible is the sidecar condition a retired chunk is pruned on; its two
+// parameters are the cutoff and EvidentialClass.
+const pruneEligible = `(invalid_at IS NOT NULL OR expired_at IS NOT NULL)
+		    AND COALESCE(expired_at, invalid_at) < ?
+		    AND (class IS NULL OR class <> ?)`
 
 // cascadeDeleteChunks is the ONE writer of a chunk's removal, shared by the
 // retired-content prune and the whole-scope reclaim. A second implementation would
 // drift from this one, and the drift shows up as an orphaned edge or a body left
 // in the Memory plane — invisible, because nothing reads an orphan.
 func (d *Document) cascadeDeleteChunks(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, ids []string) (int, error) {
+	return d.cascadeDeleteChunksWhere(ctx, key, mscope, ids, "")
+}
+
+// cascadeDeleteChunksWhere is cascadeDeleteChunks that, when still is set, deletes a
+// chunk only if its chunk_memory_meta row still matches still (with stillArgs),
+// re-read inside the transaction that deletes it. A chunk that stopped matching since
+// the caller selected it — re-dated, made evidential — is kept, body and all.
+func (d *Document) cascadeDeleteChunksWhere(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, ids []string, still string, stillArgs ...any) (int, error) {
 	pruned := 0
 	for _, id := range ids {
 		// The chunk's document, read while its row still exists, for the change
@@ -105,7 +124,19 @@ func (d *Document) cascadeDeleteChunks(ctx context.Context, key sqlmem.ScopeKey,
 		// through leaves the chunks already pruned consistently gone, instead of
 		// rolling back work the next sweep would repeat. The operation is idempotent,
 		// so a retry costs nothing.
+		kept := false
 		if err := d.withSqlTxn(ctx, key, func(txnID string) error {
+			if still != "" {
+				res, err := d.queryTxn(ctx, txnID, `SELECT 1 FROM chunk_memory_meta WHERE chunk_id = ? AND (`+still+`)`,
+					append([]any{id}, stillArgs...)...)
+				if err != nil {
+					return err
+				}
+				if len(res.Rows) == 0 {
+					kept = true
+					return nil
+				}
+			}
 			// As delete_chunk: a relation recorded from a pruned fact ends with it.
 			if err := d.expireUnsupportedRelations(ctx, key, txnID, "", `{col} = ?`, id); err != nil {
 				return err
@@ -142,6 +173,9 @@ func (d *Document) cascadeDeleteChunks(ctx context.Context, key sqlmem.ScopeKey,
 			return nil
 		}); err != nil {
 			return pruned, err
+		}
+		if kept {
+			continue
 		}
 		// The BODY lives in the Memory k/v plane, outside the SQL transaction. Deleted
 		// AFTER the structure commits, so a failure here leaves an unreferenced body
