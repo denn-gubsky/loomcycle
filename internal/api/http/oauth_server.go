@@ -73,6 +73,10 @@ const (
 	oauthRevokeClientRetired  = "client_retired"
 	oauthRevokeUserDisabled   = "user_disabled"
 	oauthRevokeSessionEnded   = "session_ended"
+	// A gate's word ended the person's identity there (on_revoke: unlink),
+	// or the gate left the config: the sign-ins made through it go too.
+	oauthRevokeGateUnlinked = "gate_unlinked"
+	oauthRevokeGateRemoved  = "gate_removed"
 )
 
 // hashOAuthSecret is a code's or a refresh token's row key. They are 256-bit

@@ -133,6 +133,9 @@ var signInPrimitives = map[string]string{
 	"UISessionRevokeSubject":       "endSubjectCredentials",
 	"OAuthFamilyRevokeSubject":     "endSubjectAppSignIns",
 	"OAuthTokenRetireEndedSignIns": "endSubjectAppSignIns",
+	// One gate's sign-ins: an unlink at that gate, or the gate removed.
+	"OAuthFamilyRevokeSubjectGate": "endGateAppSignIns",
+	"OAuthFamilyRevokeGate":        "endRemovedGatesAppSignIns",
 	// One passkey's sessions, when that passkey is removed.
 	"UISessionRevokeCredential": "endPasskeySessions",
 }

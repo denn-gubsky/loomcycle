@@ -359,11 +359,13 @@ var intentExempt = map[string]string{
 	// signs in again or not at all. Each records oauth_revoked after the
 	// fact, or runs inside a recorded change (a disable, an erasure, a
 	// client retire, a credential change), as SECURITY.md says.
-	"app_signins.go/EndAppSignIn":             "ending one app sign-in, recorded oauth_revoked (a reduction)",
-	"oauth_clientdef.go/endClientSignIns":     "ending a retired client's sign-ins, inside the recorded retire (a reduction)",
-	"oauth_server.go/revokeAppFamily":         "ending an app sign-in, recorded oauth_revoked (a reduction)",
-	"oauth_server.go/revokeAppFamilyForReuse": "ending a replayed sign-in, recorded as the reuse alarm (a reduction)",
-	"oauth_server.go/endSubjectAppSignIns":    "ending a person's app sign-ins inside endSubjectCredentials (a reduction)",
+	"app_signins.go/EndAppSignIn":                "ending one app sign-in, recorded oauth_revoked (a reduction)",
+	"oauth_clientdef.go/endClientSignIns":        "ending a retired client's sign-ins, inside the recorded retire (a reduction)",
+	"oauth_server.go/revokeAppFamily":            "ending an app sign-in, recorded oauth_revoked (a reduction)",
+	"oauth_server.go/revokeAppFamilyForReuse":    "ending a replayed sign-in, recorded as the reuse alarm (a reduction)",
+	"oauth_server.go/endSubjectAppSignIns":       "ending a person's app sign-ins inside endSubjectCredentials (a reduction)",
+	"authgate_external.go/endGateAppSignIns":     "ending the app sign-ins of a gate identity an unlink ends, recorded auth_identity_unlinked (a reduction)",
+	"config_reload.go/endRemovedGatesAppSignIns": "ending the app sign-ins of a gate a config reload removed (a reduction)",
 	"users_tokens.go/retireDelegatedUserTokens": "retirements inside a recorded disable, delete or removal, or a credential change's or " +
 		"factor removal's teardown (endSubjectCredentials): reductions",
 	"users_tokens.go/retireUserTokensBeyond": "retirements inside a recorded mint",
@@ -375,7 +377,7 @@ var intentExempt = map[string]string{
 // records an intent (…Intent( in its body) or is exempt above with a reason;
 // an exemption whose function no longer writes is stale.
 func TestAuditIntents_EveryStoreWriteSitsBehindAnIntent(t *testing.T) {
-	writes := regexp.MustCompile(`\.store\.(UserUpdate|UserCreate|UserCreateOwner|UserCreateBudgeted|UserDelete|GroupMemberAdd|GroupMemberRemove|GroupPut|GroupCreate|GroupDelete|AclDefPut|AclDefRetire|AclBindingPut|AclBindingRetire|OperatorTokenDefCreate|OperatorTokenDefSetRetiredAt|OAuthFamilyRevoke|OAuthFamilyRevokeSubject|OAuthFamilyRevokeClient|OAuthTokenRetire|OAuthTokenRetireEndedSignIns)\(`)
+	writes := regexp.MustCompile(`\.store\.(UserUpdate|UserCreate|UserCreateOwner|UserCreateBudgeted|UserDelete|GroupMemberAdd|GroupMemberRemove|GroupPut|GroupCreate|GroupDelete|AclDefPut|AclDefRetire|AclBindingPut|AclBindingRetire|OperatorTokenDefCreate|OperatorTokenDefSetRetiredAt|OAuthFamilyRevoke|OAuthFamilyRevokeSubject|OAuthFamilyRevokeClient|OAuthFamilyRevokeSubjectGate|OAuthFamilyRevokeGate|OAuthTokenRetire|OAuthTokenRetireEndedSignIns)\(`)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

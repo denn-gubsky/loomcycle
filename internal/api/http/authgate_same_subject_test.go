@@ -3,7 +3,11 @@ package http
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-jose/go-jose/v4/jwt"
 
@@ -118,6 +122,26 @@ func TestExternalRevoke_AUserWithAnotherSignInLosesOnlyThisGate(t *testing.T) {
 	_, eb := f.assert(t, "entra", entra.sign(t, "assert", nil, asSub("abc")))
 	_, tb := f.assert(t, "teams", teams.sign(t, "assert", nil, asSub("abc")))
 	entraTok, teamsTok := eb["token"].(string), tb["token"].(string)
+	// An app sign-in made through each gate: the one through teams ends with
+	// the unlink, the one through entra stands.
+	cl, err := config.ResolveAppClient("test", "board", config.AuthClientConfig{Kind: "public",
+		RedirectURIs: []string{appTestRedirect}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.cfg().ResolvedAuth.Clients = append(f.srv.cfg().ResolvedAuth.Clients, cl)
+	now := time.Now().UTC()
+	for _, gate := range []string{"entra", "teams"} {
+		if err := f.st.OAuthFamilyCreate(ctx, store.OAuthFamilyRow{FamilyID: "fam-" + gate, ClientID: "board", TenantID: "acme",
+			Subject: "entra:abc", Gate: gate, CreatedAt: now, LastUsedAt: now, IdleExpiresAt: now.Add(time.Hour),
+			AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.OAuthRefreshCreate(ctx, store.OAuthRefreshRow{TokenHash: hashOAuthSecret("rt-" + gate),
+			FamilyID: "fam-" + gate, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if code, _ := f.post(t, "/v1/_auth/revoke", map[string]string{"gate": "teams", "request": teams.sign(t, "revoke", nil, asSub("abc"))}); code != http.StatusNoContent {
 		t.Fatalf("revoke: %d", code)
@@ -142,6 +166,26 @@ func TestExternalRevoke_AUserWithAnotherSignInLosesOnlyThisGate(t *testing.T) {
 	}
 	if ev, ok := lastAudit(f, "auth_identity_unlinked"); !ok || ev.AuthGate != "teams" || ev.AuthReason != store.RemovalReasonRevoked {
 		t.Fatalf("unlink audit = %+v (found %v)", ev, ok)
+	}
+	if fam, _ := f.st.OAuthFamilyGet(ctx, "fam-teams"); fam.RevokedAt.IsZero() || fam.RevokeReason != oauthRevokeGateUnlinked {
+		t.Fatalf("the teams app sign-in survived: %+v", fam)
+	}
+	if fam, _ := f.st.OAuthFamilyGet(ctx, "fam-entra"); !fam.RevokedAt.IsZero() {
+		t.Fatalf("the entra app sign-in was ended: %+v", fam)
+	}
+	refresh := func(rt string) int {
+		r := httptest.NewRequest(http.MethodPost, "/v1/_oauth/token", strings.NewReader(url.Values{
+			"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"board"}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		f.srv.handleOAuthToken(rec, r)
+		return rec.Code
+	}
+	if code := refresh("rt-teams"); code != http.StatusBadRequest {
+		t.Fatalf("a refresh of the teams app sign-in = %d, want 400", code)
+	}
+	if ev, ok := lastAudit(f, "oauth_token_refused"); !ok || ev.AuthGate != "teams" || ev.AuthReason != "revoked" {
+		t.Fatalf("the teams refresh was not refused as revoked: %+v (found %v)", ev, ok)
 	}
 }
 
