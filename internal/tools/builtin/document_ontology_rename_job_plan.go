@@ -10,7 +10,6 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -20,8 +19,12 @@ import (
 // planned rename and ch its counted result; read is the ontology before it.
 func (d *Document) renameJobPlan(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead, p *plannedChange,
 	ch connector.OntologyPlannedChange, complete bool, skipped int) (*connector.OntologyRenameJobPlan, error) {
-	to := strings.TrimSpace(p.in.Name)
-	job := &connector.OntologyRenameJobPlan{Kind: ontologyJobKindClassRename, ScopesNotCounted: skipped}
+	to, _ := classJobTarget(p)
+	kind := ontologyJobKindClassRename
+	if p.in.Op == connector.OntologyPlanMerge {
+		kind = ontologyJobKindClassMerge
+	}
+	job := &connector.OntologyRenameJobPlan{Kind: kind, ScopesNotCounted: skipped}
 	from := renameOwnNames(p)
 	count := func(name string) connector.OntologyPlanCount { return ch.Counts[name] }
 	tenant := renameScope{key: key, tenant: true, name: renameTenantScope}
@@ -71,8 +74,13 @@ func (d *Document) renameJobPlan(ctx context.Context, key sqlmem.ScopeKey, read 
 		job.Notes = append(job.Notes, "another rename job is unfinished ("+running.ID+", "+running.State+"); a rename carries it on first and is refused ("+
 			renameJobRunningCode+") while it stays unfinished")
 	}
+	if kind == ontologyJobKindClassMerge {
+		job.Notes = append(job.Notes, mergeJobNotes(p)...)
+	} else {
+		job.Notes = append(job.Notes,
+			"the rename writes the new name and @renamed_from "+p.entry.Name+" in one write, so the rows read as the class while the job moves them")
+	}
 	job.Notes = append(job.Notes,
-		"the rename writes the new name and @renamed_from "+p.entry.Name+" in one write, so the rows read as the class while the job moves them",
 		"the job rewrites the tenant scope, then every user and agent scope; a scope from before the document plane split is rewritten on its agent plane")
 	for _, m := range mentions {
 		job.Notes = append(job.Notes, "the ontology names the class elsewhere, and the job's first step rewrites it to the new name: "+m.what)

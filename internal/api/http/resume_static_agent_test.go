@@ -162,7 +162,7 @@ func shadowWithAgentDef(t *testing.T, st store.Store, tenant string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AgentDefSetActive(ctx, tenant, "worker", "def_"+tenant+"_worker", ""); err != nil {
+	if err := st.AgentDefSetActive(ctx, tenant, "worker", "def_"+tenant+"_worker", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 }

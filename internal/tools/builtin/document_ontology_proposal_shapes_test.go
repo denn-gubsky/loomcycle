@@ -363,25 +363,6 @@ func TestProposeChange_MergeIntoARetiredClassIsRefused(t *testing.T) {
 	}
 }
 
-// TestAcceptChange_MergeIntoIsRefusedUntilTheMergeJobExists: until the class_merge job
-// (RFC GQ P7.10) is built, accepting a retire with merge_into refuses, naming it, and
-// writes nothing: the class stays in force and the proposal stays open. A plain retire
-// of the same class still accepts.
-func TestAcceptChange_MergeIntoIsRefusedUntilTheMergeJobExists(t *testing.T) {
-	f := newAcceptFixture(t)
-	id := f.file(map[string]any{"change": "retire", "entry": "Memo", "merge_into": "Provision"})
-	_, err := f.accept(id, f.fingerprintNow())
-	if !errors.Is(err, ErrChangeRenameJobPending) || !strings.Contains(err.Error(), "merge job not available yet") {
-		t.Fatalf("accept = %v, want rename_job_pending naming the merge job", err)
-	}
-	if term := f.term("Memo"); term == nil || term.EntryStatus != "" {
-		t.Errorf("Memo was retired: %+v", term)
-	}
-	if p := f.listed(id); p == nil || p.Status != memrank.OntologyStatusProposed {
-		t.Errorf("the proposal did not stay open: %+v", p)
-	}
-}
-
 // TestProposalShapes_OnPostgres: the P7.9 shapes file and accept on the postgres tier.
 func TestProposalShapes_OnPostgres(t *testing.T) {
 	d, base := pgDocumentOrSkip(t)
@@ -411,7 +392,11 @@ func TestProposalShapes_OnPostgres(t *testing.T) {
 		t.Errorf("instance body on postgres = %q", b)
 	}
 	merge := f.file(map[string]any{"change": "retire", "entry": "Internal Policy", "merge_into": "Provision"})
-	if _, err := f.accept(merge, f.fingerprintNow()); !errors.Is(err, ErrChangeRenameJobPending) {
-		t.Errorf("merge accept on postgres = %v, want the interim refusal", err)
+	// The class_merge job carries the accept (RFC GQ P7.10, document_ontology_merge_job_test.go).
+	if rep, err := f.accept(merge, f.fingerprintNow()); err != nil || rep.Job == nil || rep.Job.State != jobStateDone {
+		t.Errorf("merge accept on postgres = %+v, %v; want the merge job done", rep.Job, err)
+	}
+	if term := f.term("Internal Policy"); term != nil {
+		t.Errorf("the merged class is still in the ontology on postgres: %+v", term)
 	}
 }

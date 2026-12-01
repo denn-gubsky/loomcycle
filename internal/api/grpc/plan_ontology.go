@@ -29,6 +29,7 @@ func (s *Server) PlanOntology(ctx context.Context, req *loomcyclepb.PlanOntology
 	for _, c := range req.GetChanges() {
 		changes = append(changes, connector.OntologyChange{
 			Op: c.GetOp(), Entry: c.GetEntry(), Name: c.GetName(), Parent: c.GetParent(), Body: c.GetBody(), ID: c.GetId(), Seq: c.GetSeq(),
+			Into: c.GetInto(),
 		})
 	}
 	// HTTP's body bound, measured on the JSON HTTP would carry: protobuf writes a

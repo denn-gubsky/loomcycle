@@ -48,6 +48,8 @@ func agentDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// v0.8.22 SkillDef substrate — mirror of agent_defs with
@@ -84,6 +86,8 @@ func agentDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// TeamDef substrate — mirror of skill_defs with the same
@@ -124,6 +128,7 @@ func agentDefsSection() schemaPlan {
 			promoter_operator_key_restricted INTEGER,
 			promoter_isolated                INTEGER,
 			promoter_acl_owner               TEXT,
+			promoter_class                   TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// A team's own webhooks, armed by running walks: one lease per
@@ -191,6 +196,8 @@ func agentDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 	}}
@@ -236,6 +243,8 @@ func serviceDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// v1.x RFC E Scheduled Agent Runs substrate — mirror of

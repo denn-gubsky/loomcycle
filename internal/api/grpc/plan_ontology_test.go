@@ -137,6 +137,30 @@ func TestPlanOntology_ProposalIDRoundTrips(t *testing.T) {
 	}
 }
 
+// TestGRPCPlanOntology_MergeCarriesInto (RFC GQ P7.10): a merge change's into reaches
+// the connector as HTTP's into does, and the class_merge job block comes back with its
+// kind.
+func TestGRPCPlanOntology_MergeCarriesInto(t *testing.T) {
+	mc := &mockConnector{planRes: connector.PlanOntologyResult{Changes: []connector.OntologyPlannedChange{
+		{Op: connector.OntologyPlanMerge, Risk: connector.OntologyRiskStales, Entry: connector.OntologyPlanEntry{ChunkID: "b1", Kind: "class"},
+			Job: &connector.OntologyRenameJobPlan{Kind: "class_merge", Runnable: true}},
+	}}}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+	resp, err := client.PlanOntology(context.Background(), &loomcyclepb.PlanOntologyRequest{
+		Changes: []*loomcyclepb.OntologyChange{{Op: connector.OntologyPlanMerge, Entry: "b1", Into: "a1"}},
+	})
+	if err != nil {
+		t.Fatalf("PlanOntology: %v", err)
+	}
+	if got := mc.planReq.Changes; len(got) != 1 || got[0] != (connector.OntologyChange{Op: connector.OntologyPlanMerge, Entry: "b1", Into: "a1"}) {
+		t.Errorf("connector got %+v, want the merge with into a1", got)
+	}
+	if c := resp.GetChanges(); len(c) != 1 || c[0].GetOp() != connector.OntologyPlanMerge || c[0].GetJob().GetKind() != "class_merge" {
+		t.Errorf("response changes = %+v, want the merge's class_merge job", c)
+	}
+}
+
 // Who may call it on this transport: an admin and a tenant operator. Its HTTP
 // route is carved out of the member path, so a member is refused here too; a
 // token limited to certain agents is refused whatever its scopes.

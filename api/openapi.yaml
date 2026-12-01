@@ -764,12 +764,13 @@ paths:
                     type: object
                     required: [op]
                     properties:
-                      op: { type: string, enum: [retire, unretire, rename, move, edit, delete, add, release, proposal] }
+                      op: { type: string, enum: [retire, unretire, rename, move, edit, delete, merge, add, release, proposal] }
                       entry: { type: string, description: "Every op but proposal and release (required): an in-force entry's chunk id (a class, relation, scheme, concept or instance); for unretire a retired one; for add a chunk id of release `seq` that is not in force now." }
                       seq: { type: integer, minimum: 1, description: "release (required, and its only field; the request's only change): roll back to this release — the plan lists the direct changes that make the ontology declare what the release declared (rename, edit, move, retire, unretire of entries in both; delete of an entry added since, or retire when something rests on it; add of an entry only in the release), each carrying `release`. Apply it with POST /v1/_ontology/rollback. add (required): the release the entry is added back from." }
                       name: { type: string, description: "rename: the new name, one line, at most 200 characters." }
                       parent: { type: string, description: "move: the new parent — the entry's section, or an entry of it that can hold it." }
                       body: { type: string, description: "edit: the new body, at most 32 KiB." }
+                      into: { type: string, description: "merge (required, with entry and nothing else): the surviving class's chunk id (RFC GQ P7.10). Both are leaf classes in force, not retired, and different; a relation or instance is refused (listed_only). The change carries job with kind class_merge: the rename job's steps toward into's name and the collisions in every scope, any of which refuses the accept. A retire proposal with merge_into plans as this change." }
                       id: { type: string, description: "proposal (required, and its only other field): an open proposal's chunk id. A change or retire proposal plans as the direct changes accepting it makes (retire; rename, edit, move), each carrying `proposal`; an add proposal plans as op `add`, risk `none`. The proposal is checked again as accepting it would be. Several proposals, with direct changes or without, are planned together: one fingerprint, the same as a plan of the direct changes." }
       responses:
         "200":
@@ -1200,7 +1201,7 @@ paths:
                 run_questions: { type: boolean, description: "accept only (refused `invalid_body` with reject): run the competency questions immediately before the accept writes and again once it returned, each with its own 20-second budget, and answer both in `questions_run`. A refused accept answers no run; a run before it that fails refuses it (503 `ontology_unavailable`) with nothing written." }
       responses:
         "200":
-          description: "The ontology's state after the action. On an accepted change proposal it carries `change_accepted` {proposal, target, target_name, kind, op, applied (retire, rename, move, edit), risk, counts, complete, superseded, warnings}; on an accepted whole scheme, `scheme_accepted`; on an accept asked with `run_questions`, `questions_run` (an OntologyQuestionsCompare)."
+          description: "The ontology's state after the action. On an accepted change proposal it carries `change_accepted` {proposal, target, target_name, kind, op, applied (retire, rename, move, edit, merge), risk, counts, complete, superseded, warnings, job (a retire with merge_into: the class_merge job as its first slice left it)}; on an accepted whole scheme, `scheme_accepted`; on an accept asked with `run_questions`, `questions_run` (an OntologyQuestionsCompare)."
           content:
             application/json:
               schema:
@@ -3438,8 +3439,8 @@ components:
       type: object
       properties:
         id: { type: string }
-        kind: { type: string, enum: [class_rename, concept_retag] }
-        entry: { type: string, description: "The renamed or moved entry's chunk id." }
+        kind: { type: string, enum: [class_rename, concept_retag, class_merge] }
+        entry: { type: string, description: "The renamed or moved entry's chunk id; for a class_merge, the merged class's." }
         from: { type: array, items: { type: string }, description: "The old names (a class rename) or the old tags (a re-tag)." }
         to: { type: string, description: "The new name; for a re-tag the new tags joined by \", \"." }
         to_tags: { type: array, items: { type: string }, description: "A re-tag's new tags, index-aligned with from." }
@@ -3453,6 +3454,7 @@ components:
         scopes_total: { type: integer, description: "The scopes the job walks; set by the status read and the resume." }
         created_at: { type: integer, description: "Unix nanoseconds; set by the status read and the resume." }
         updated_at: { type: integer, description: "Unix nanoseconds; set by the status read and the resume." }
+        alias: { type: string, enum: [written, not_written], description: "A finished class_merge (RFC GQ P7.10): written when the merged class's entry was deleted and the survivor records it as @renamed_from; not_written when the survivor already records a former name, so the merged class stays retired as a tombstone. Absent for every other job." }
     OntologyJobResult:
       type: object
       properties:
@@ -3464,7 +3466,7 @@ components:
       description: "What the ontology job a change would start would do: the class-rename job for a rename of a class something rests on (kind class_rename), the concept re-tag job for a concept rename or move or a scheme rename that moves a tag (kind concept_retag, with tag_moves); absent for every other change."
       type: object
       properties:
-        kind: { type: string, enum: [class_rename, concept_retag] }
+        kind: { type: string, enum: [class_rename, concept_retag, class_merge] }
         tag_moves:
           type: array
           description: "concept_retag: the tags the change moves, the topmost only. Every tag equal to from, or under it, becomes to with the same rest."
