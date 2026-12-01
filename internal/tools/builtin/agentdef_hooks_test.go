@@ -18,7 +18,7 @@ func seedHookDef(t *testing.T, st store.Store, ctx context.Context, name string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.HookDefSetActive(ctx, "", name, row.DefID, ""); err != nil {
+	if err := st.HookDefSetActive(ctx, "", name, row.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 }

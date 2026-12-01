@@ -103,7 +103,7 @@ func TestLibrary_AgentDefNames_AfterSeed(t *testing.T) {
 	}
 	_ = r2
 	_ = s.AgentDefSetRetired(ctx, "def_researcher_v1", true)
-	_ = s.AgentDefSetActive(ctx, "", "researcher", "def_researcher_v2", "")
+	_ = s.AgentDefSetActive(ctx, "", "researcher", "def_researcher_v2", "", store.DefPromoter{})
 	sum1, err := s.AgentDefCreate(ctx, store.AgentDefRow{
 		DefID: "def_summariser_v1", Name: "summariser", Version: 1,
 		Definition: []byte(`{"system":"sum"}`), CreatedAt: time.Now(),
@@ -112,7 +112,7 @@ func TestLibrary_AgentDefNames_AfterSeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = sum1
-	_ = s.AgentDefSetActive(ctx, "", "summariser", "def_summariser_v1", "")
+	_ = s.AgentDefSetActive(ctx, "", "summariser", "def_summariser_v1", "", store.DefPromoter{})
 
 	req := authedRequest("GET", "/v1/_agentdef/names", nil)
 	rec := httptest.NewRecorder()
@@ -161,7 +161,7 @@ func TestLibrary_SkillDefNames_AfterSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = s.SkillDefSetActive(ctx, "", "voice-applier", "sdef_voice_v1", "")
+	_ = s.SkillDefSetActive(ctx, "", "voice-applier", "sdef_voice_v1", "", store.DefPromoter{})
 
 	req := authedRequest("GET", "/v1/_skilldef/names", nil)
 	rec := httptest.NewRecorder()
@@ -194,7 +194,7 @@ func TestLibrary_MCPServerDefNames_AfterSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = s.MCPServerDefSetActive(ctx, "", "n8n-mailgun", "mdef_n8n_v1", "")
+	_ = s.MCPServerDefSetActive(ctx, "", "n8n-mailgun", "mdef_n8n_v1", "", store.DefPromoter{})
 
 	req := authedRequest("GET", "/v1/_mcpserverdef/names", nil)
 	rec := httptest.NewRecorder()

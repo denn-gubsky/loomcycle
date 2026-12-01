@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // validChannelName is a strict ident shape — same allow-set as
@@ -132,6 +133,9 @@ func (s *Server) CreateChannel(ctx context.Context, req connector.ChannelCreateR
 	// from outside it, and must hold if the grammar is ever widened.
 	if teamspec.IsChannelName(name) {
 		return connector.ChannelDescriptor{}, fmt.Errorf("create channel: the %q prefix is reserved for a team's own channels, which a team declares in its definition under local.channels", teamspec.ChannelPrefix)
+	}
+	if wsspec.IsReservedChannelName(name) {
+		return connector.ChannelDescriptor{}, fmt.Errorf("create channel: names under %q or starting %q are reserved for a workspace's own channels, which a workspace declares when it is opened", wsspec.ChannelPrefix, wsspec.RefPrefix)
 	}
 	if !validChannelName(name) {
 		return connector.ChannelDescriptor{}, fmt.Errorf("create channel: name must match [A-Za-z0-9_-]{1,128}")
