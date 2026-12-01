@@ -10,12 +10,14 @@ import (
 )
 
 // TestSelfHostedRunsOn_ForkPullRequestsStayOnGitHubHosted: a job may target the
-// self-hosted runners only through the one expression that sends a pull request from
-// a fork to ubuntu-latest and is off unless the CI_SELF_HOSTED variable is "true".
-// The self-hosted machine must never run code from outside the repository, and the
-// variable is the switch that puts every job back on GitHub-hosted runners.
+// self-hosted runners only through the one expression that is off unless the
+// CI_SELF_HOSTED variable is "true", sends a fork's pull request to ubuntu-latest,
+// and keeps pull requests (cloud-home) and main (cloud-home-main) on separate runner
+// classes, whose caches must never mix. The runners enforce the same rules
+// themselves, since a fork runs its own copy of the workflow; this keeps the
+// repository's own jobs routed where the runners will admit them.
 func TestSelfHostedRunsOn_ForkPullRequestsStayOnGitHubHosted(t *testing.T) {
-	const want = `${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}`
+	const want = `${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}`
 
 	dir := filepath.Join("..", "..", "..", ".github", "workflows")
 	files, err := filepath.Glob(filepath.Join(dir, "*.yml"))
