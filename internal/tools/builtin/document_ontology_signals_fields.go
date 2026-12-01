@@ -77,9 +77,12 @@ const (
 //   - aliases — a subject's former titles, kept when its instance is renamed.
 //   - the proposal marks and registry_key, which sit on the ontology document's own
 //     chunks (never scanned, but runtime-owned all the same).
+//   - kind, media_type, size, filename — an image's asset facts (set_asset, also
+//     reached from import_md). They stay on the chunk when it is re-typed from image
+//     to a class, so that class's scan meets them. filename is the caller's value,
+//     but the runtime picks the key.
 //
-// set_asset's fields (kind, media_type, size, filename) are left out: they sit only on
-// chunks of the reserved type image, which no class is.
+// The image's description lives in chunk_assets, not in fields, so it is not here.
 var RuntimeChunkFields = []string{
 	classifyField,
 	subjectPrincipalField,
@@ -92,6 +95,10 @@ var RuntimeChunkFields = []string{
 	schemeProposalField,
 	conceptProposalField,
 	"registry_key",
+	"kind",
+	"media_type",
+	"size",
+	"filename",
 }
 
 // runtimeChunkField reports whether name is a field the runtime keeps, case ignored.
