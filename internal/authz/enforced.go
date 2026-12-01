@@ -116,10 +116,12 @@ var enforcedPairs = map[pairKey][]Site{
 	{"team", "read"}:   {Proof("TestAuthorizeTeamOp_AsksTheWalkOpsVerbOfTheNamedTeam")},
 	{"team", "cancel"}: {Proof("TestAuthorizeTeamOp_AsksTheWalkOpsVerbOfTheNamedTeam")},
 
-	{"credential", "use"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
+	{"credential", "use"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestCrypto_AUseDenyOnTheKeysScopeOrCredentialRefusesTheOp")},
 	{"credential", "manage"}: {Proof("TestCredentialDefACL_ManageDenyRefusesRotateOfThatName")},
 
-	{"crypto", "use"}: {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
+	// The route asks the type; the Crypto tool asks the scope of each stored
+	// key it resolves (review 2026-11-29 B-3).
+	{"crypto", "use"}: {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestCrypto_AUseDenyOnTheKeysScopeOrCredentialRefusesTheOp")},
 
 	{"gateway", "use"}: {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
 
