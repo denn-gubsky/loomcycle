@@ -59,11 +59,11 @@ type pairKey struct{ typ, verb string }
 
 // enforcedPairs: every pair some site asks, and where.
 var enforcedPairs = map[pairKey][]Site{
-	{"agent", "run"}:   {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
+	{"agent", "run"}:   {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestACLGate_GroupDenyOnAgentMaskRefusesTheRun")},
 	{"agent", "read"}:  {SiteHTTPRoute, SiteMCPTool},
 	{"agent", "spawn"}: {Proof("TestACLRun_DeniedSpawnIsRefusedAtTheAgentTool")},
 
-	{"volume", "read"}:  {SiteHTTPRoute},
+	{"volume", "read"}:  {SiteHTTPRoute, Proof("TestNarrowVolumesByACL")},
 	{"volume", "write"}: {Proof("TestNarrowVolumesByACL")},
 	// A member's agent definition grants a volume only when the member may
 	// mount it (the member capability ceiling, agentdef_ceiling_member.go).
@@ -77,7 +77,7 @@ var enforcedPairs = map[pairKey][]Site{
 
 	{"mcp-tool", "invoke"}: {SiteMCPTool},
 
-	{"memory", "read"}:  {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
+	{"memory", "read"}:  {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestNarrowScopesByACL")},
 	{"memory", "write"}: {SiteHTTPRoute, SiteConnector},
 	{"sqlmem", "read"}:  {Proof("TestNarrowScopesByACL"), SiteHTTPRoute},
 	{"sqlmem", "write"}: {Proof("TestReadOnlyScopesByACL_NamesTheReadableScopesItMayNotWrite"), SiteHTTPRoute, SiteConnector},
@@ -86,14 +86,14 @@ var enforcedPairs = map[pairKey][]Site{
 	// CREATE/ALTER/DROP on a scope the policy names.
 	{"sqlmem", "define"}: {Proof("TestDefineDeniedScopesByACL_RefusesTheTenantScopeToAMember")},
 
-	{"document", "read"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
-	{"document", "write"}:   {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
+	{"document", "read"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestDocumentACL_EveryOpIsMapped")},
+	{"document", "write"}:   {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestDocumentACL_EveryOpIsMapped")},
 	{"document", "delete"}:  {Proof("TestDocumentACL_EveryOpIsMapped")},
 	{"document", "link"}:    {Proof("TestDocumentACL_EveryOpIsMapped")},
 	{"document", "propose"}: {Proof("TestDocumentACL_EveryOpIsMapped")},
 	{"document", "review"}:  {Proof("TestReviewStatement_AMemberNeedsTheReviewGrant")},
 
-	{"history", "read"}: {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool},
+	{"history", "read"}: {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestNarrowScopesByACL")},
 
 	// A member browses a colleague's scope only through an explicit allow
 	// (RFC FY P0, D1(b)).
@@ -116,7 +116,7 @@ var enforcedPairs = map[pairKey][]Site{
 	{"team", "read"}:   {Proof("TestAuthorizeTeamOp_AsksTheWalkOpsVerbOfTheNamedTeam")},
 	{"team", "cancel"}: {Proof("TestAuthorizeTeamOp_AsksTheWalkOpsVerbOfTheNamedTeam")},
 
-	{"credential", "use"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestCrypto_AUseDenyOnTheKeysScopeOrCredentialRefusesTheOp")},
+	{"credential", "use"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestCredentialDefACL_UseDenyRefusesGetAndHidesFromList"), Proof("TestCrypto_AUseDenyOnTheKeysScopeOrCredentialRefusesTheOp")},
 	{"credential", "manage"}: {Proof("TestCredentialDefACL_ManageDenyRefusesRotateOfThatName")},
 
 	// The route asks the type; the Crypto tool asks the scope of each stored
