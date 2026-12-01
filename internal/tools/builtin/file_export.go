@@ -176,6 +176,8 @@ func exportFailureOf(ctx context.Context, err error) *ExportError {
 		return &ExportError{Kind: ExportUnavailable, Message: "export: this server cannot write PDF: the typesetter (Typst) is not installed where it converts files"}
 	case errors.Is(err, convert.ErrNoWorkers):
 		return &ExportError{Kind: ExportUnavailable, Message: "export: no file conversion worker is running on this server; try again in a minute"}
+	case errors.Is(err, convert.ErrTenantQuarantined):
+		return &ExportError{Kind: ExportBusy, Message: "export: " + strings.TrimPrefix(err.Error(), "convert: ")}
 	case errors.Is(err, convert.ErrQuarantined):
 		return &ExportError{Kind: ExportUnavailable, Message: "export: this document crashed the file converter and will not be tried again here for now"}
 	case errors.Is(err, convert.ErrBusy):

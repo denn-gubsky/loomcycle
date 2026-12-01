@@ -83,6 +83,12 @@ var (
 	// not sent to another one, or one hostile file would walk the pool and
 	// kill each worker in turn (RFC GO §5.5).
 	ErrQuarantined = errors.New("convert: this file crashed the converter and will not be tried again here for now")
+	// ErrTenantQuarantined refuses every conversion of a tenant whose jobs
+	// killed a conversion worker three times within ten minutes: a new file
+	// is a new quarantine key, so the per-file quarantine alone lets one
+	// tenant keep the shared pool's workers restarting (RFC GO pool, review
+	// finding G-4). The refusal ends by itself.
+	ErrTenantQuarantined = errors.New("convert: this tenant's conversions killed a conversion worker 3 times in 10 minutes and are refused for 10 minutes")
 	// ErrNoWorkers refuses a job when no conversion worker that can run it is
 	// attached. The core never falls back to converting in its own process.
 	ErrNoWorkers = errors.New("convert: no conversion worker is attached")

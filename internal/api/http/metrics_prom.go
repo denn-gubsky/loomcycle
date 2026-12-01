@@ -774,7 +774,7 @@ func writeConversionMetrics(w io.Writer, replicaLabels string, st convert.PoolSt
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	fmt.Fprintln(w, "# HELP loomcycle_conversion_jobs_total Conversion jobs on this replica, by kind and outcome (ok, error, busy, no_worker, crashed, quarantined, retried_after_death).")
+	fmt.Fprintln(w, "# HELP loomcycle_conversion_jobs_total Conversion jobs on this replica, by kind and outcome (ok, error, busy, no_worker, crashed, quarantined, tenant_quarantined, retried_after_death).")
 	fmt.Fprintln(w, "# TYPE loomcycle_conversion_jobs_total counter")
 	for _, k := range keys {
 		kind, outcome, _ := strings.Cut(k, "/")
