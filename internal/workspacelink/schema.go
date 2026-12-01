@@ -14,6 +14,11 @@ import (
 // may carry (RFC HL §2): type, enum, required, maxLength and properties.
 // Every other keyword is refused when the schema is declared, so a contract
 // never reads as stricter than what is enforced.
+//
+// As in JSON Schema, each keyword applies only to the values it speaks of:
+// required and properties constrain an object and pass any other value,
+// and maxLength a string. A schema meaning "an object with these keys" says
+// type: object as well.
 type schema struct {
 	typ        string // "" for any
 	enum       []any  // nil for no enum; values decoded with UseNumber

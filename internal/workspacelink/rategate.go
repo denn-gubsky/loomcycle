@@ -18,6 +18,12 @@ const pruneAbove = 1024
 // refused, not counted, with how long until the window closes. Counted per
 // replica: the gate is in memory.
 //
+// It is a fixed window per key, not a sliding one: a caller that spends its
+// limit at the end of one window and again at the start of the next passes
+// up to 2×limit calls within any one minute that spans the boundary. Good
+// enough for a bound on chattiness; the run's own wake bound (the pump's) is
+// the exact one that bounds model calls.
+//
 // Safe for concurrent use. The zero value is not usable; use NewRateGate.
 type RateGate struct {
 	now func() time.Time

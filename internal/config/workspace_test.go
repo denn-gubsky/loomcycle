@@ -106,7 +106,7 @@ func TestWorkspaceConfig_RefusesWhatItCannotServe(t *testing.T) {
 		{"workspace:\n  expose:\n    open: true\n", "workspace.expose"},
 		{"workspace:\n  durable:\n    max_per_user: 1025\n", "workspace.durable.max_per_user: 1025"},
 		{"workspace:\n  durable:\n    ttl_days: 3\n", "workspace.durable"},
-		{"workspace:\n  link:\n    max_channels: 33\n", "workspace.link.max_channels: 33 is out of range (1 to 32)"},
+		{"workspace:\n  link:\n    max_channels: 33\n", "workspace.link.max_channels: 33 is out of range (0 for the default 8, or 1 to 32)"},
 		{"workspace:\n  link:\n    max_channels: -1\n", "workspace.link.max_channels: -1 is out of range"},
 		{"workspace:\n  link:\n    max_hold_s: 2592001\n", "workspace.link.max_hold_s: 2592001 is out of range (0 to 2592000"},
 		{"workspace:\n  link:\n    max_hold_s: -1\n", "workspace.link.max_hold_s: -1 is out of range"},

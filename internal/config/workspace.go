@@ -852,7 +852,7 @@ func validateWorkspaceExpose(e WorkspaceExposeConfig) error {
 // max_channels is the default; zero max_hold_s is a value (the hold off).
 func validateWorkspaceLink(l WorkspaceLinkConfig) error {
 	if c := l.MaxChannels; c < 0 || c > MaxWorkspaceLinkMaxChannels {
-		return fmt.Errorf("workspace.link.max_channels: %d is out of range (1 to %d)", c, MaxWorkspaceLinkMaxChannels)
+		return fmt.Errorf("workspace.link.max_channels: %d is out of range (0 for the default %d, or 1 to %d)", c, DefaultWorkspaceLinkMaxChannels, MaxWorkspaceLinkMaxChannels)
 	}
 	if l.MaxHoldS != nil && (*l.MaxHoldS < 0 || *l.MaxHoldS > MaxWorkspaceLinkMaxHoldS) {
 		return fmt.Errorf("workspace.link.max_hold_s: %d is out of range (0 to %d, 30 days; 0 turns the hold off)", *l.MaxHoldS, MaxWorkspaceLinkMaxHoldS)
