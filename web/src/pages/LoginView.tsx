@@ -207,39 +207,27 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
     }
     await send(answer);
   };
+  // The code is its own step: once the server asks for one, the login and
+  // password fields leave the page and the code field is the only one left.
+  // Shown together, a password manager rescanning the form read the new,
+  // focused text field as the username field of a two-step sign-in and
+  // filled the login into it. The password stays in state and goes again
+  // with the code.
+  const restart = () => {
+    setNeedOtp(false);
+    setOtp("");
+    setPw("");
+    setOffer(null);
+    setError("");
+  };
+  const fieldsOff = disabled || busy;
   return (
     <form onSubmit={submit} aria-label={gate.label}>
       <h2 className="login-gate">{gate.label}</h2>
-      <input
-        className="login-input"
-        aria-label="Login"
-        placeholder="Login"
-        autoComplete="username"
-        value={login}
-        onChange={(e) => setLogin(e.target.value)}
-        disabled={disabled || busy}
-      />
-      <input
-        className="login-input"
-        type="password"
-        aria-label="Password"
-        placeholder="Password"
-        autoComplete="current-password"
-        value={pw}
-        onChange={(e) => setPw(e.target.value)}
-        disabled={disabled || busy}
-      />
-      {needOtp && (
-        <input
-          className="login-input"
-          aria-label="Authenticator or recovery code"
-          placeholder="Code from your authenticator app, or a recovery code"
-          autoComplete="one-time-code"
-          value={otp}
-          onChange={(e) => setOtp(e.target.value)}
-          autoFocus
-          disabled={disabled || busy}
-        />
+      {needOtp ? (
+        <OtpStepFields login={login} otp={otp} onOtp={setOtp} onRestart={restart} disabled={fieldsOff} />
+      ) : (
+        <PasswordStepFields login={login} pw={pw} onLogin={setLogin} onPw={setPw} disabled={fieldsOff} />
       )}
       {error && (
         <p className="login-error" role="alert">
@@ -251,7 +239,11 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
           Confirm with your passkey
         </button>
       )}
-      <button className="login-btn" type="submit" disabled={disabled || busy || login.trim() === "" || pw === ""}>
+      <button
+        className="login-btn"
+        type="submit"
+        disabled={disabled || busy || login.trim() === "" || pw === "" || (needOtp && otp.trim() === "")}
+      >
         Sign in
       </button>
       <p className="login-hint">Forgot your password? Ask your administrator for a reset link.</p>
@@ -262,6 +254,101 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
 // PasskeyGateForm signs in with a discoverable passkey: the browser offers
 // the accounts this site has passkeys for; nothing is typed. The challenge is
 // bound to this browser and used once.
+// The fields carry the name, id and autocomplete password managers look for:
+// 1Password and Bitwarden pick a field mostly by its name and id, and
+// autocomplete="one-time-code" alone did not stop them filling the login
+// into an unnamed code field.
+
+/** The first step: the login and the password. */
+export function PasswordStepFields({
+  login,
+  pw,
+  onLogin,
+  onPw,
+  disabled,
+}: {
+  login: string;
+  pw: string;
+  onLogin: (v: string) => void;
+  onPw: (v: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <>
+      <input
+        className="login-input"
+        id="username"
+        name="username"
+        aria-label="Login"
+        placeholder="Login"
+        autoComplete="username"
+        autoCapitalize="off"
+        spellCheck={false}
+        value={login}
+        onChange={(e) => onLogin(e.target.value)}
+        disabled={disabled}
+      />
+      <input
+        className="login-input"
+        id="current-password"
+        name="password"
+        type="password"
+        aria-label="Password"
+        placeholder="Password"
+        autoComplete="current-password"
+        value={pw}
+        onChange={(e) => onPw(e.target.value)}
+        disabled={disabled}
+      />
+    </>
+  );
+}
+
+/** The second step: the one-time code alone. A hidden username field keeps
+ *  the login on the form, so a password manager knows which saved login the
+ *  code belongs to. The field is text, not numeric: a recovery code has
+ *  letters. */
+export function OtpStepFields({
+  login,
+  otp,
+  onOtp,
+  onRestart,
+  disabled,
+}: {
+  login: string;
+  otp: string;
+  onOtp: (v: string) => void;
+  onRestart: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <>
+      <input hidden readOnly name="username" autoComplete="username" value={login} />
+      <p className="login-sub">
+        Signing in as <strong>{login}</strong>.{" "}
+        <button type="button" className="login-link" onClick={onRestart} disabled={disabled}>
+          Use another account
+        </button>
+      </p>
+      <input
+        className="login-input"
+        id="one-time-code"
+        name="one-time-code"
+        aria-label="One-time code (or a recovery code)"
+        placeholder="123456"
+        autoComplete="one-time-code"
+        autoCapitalize="off"
+        spellCheck={false}
+        value={otp}
+        onChange={(e) => onOtp(e.target.value)}
+        autoFocus
+        disabled={disabled}
+      />
+      <p className="login-hint">The code from your authenticator app, or one of your recovery codes.</p>
+    </>
+  );
+}
+
 function PasskeyGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: boolean; next: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
