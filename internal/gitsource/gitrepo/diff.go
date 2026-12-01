@@ -160,6 +160,9 @@ func (r *Repo) commitSide(c *object.Commit) (side, error) {
 	// all, yet walking it is the expansion the limit exists for.
 	visited := 0
 	for {
+		if err := r.alive(); err != nil {
+			return nil, err
+		}
 		name, e, err := w.Next()
 		if errors.Is(err, io.EOF) {
 			return s, nil
@@ -190,6 +193,9 @@ func (r *Repo) indexSide() (side, error) {
 	}
 	s := side{}
 	for _, e := range idx.Entries {
+		if err := r.alive(); err != nil {
+			return nil, err
+		}
 		if e.Stage != mergedStage {
 			continue
 		}
@@ -336,6 +342,9 @@ func (r *Repo) diffSides(from, to side, specs []string, maxBytes int) (string, b
 	sort.Strings(names)
 	var out strings.Builder
 	for _, p := range names {
+		if err := r.alive(); err != nil {
+			return "", false, err
+		}
 		f, t := from[p], to[p]
 		if f != nil && t != nil && f.hash == t.hash && f.mode == t.mode {
 			continue

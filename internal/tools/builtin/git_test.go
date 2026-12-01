@@ -576,40 +576,58 @@ func TestGit_LocalOpPastItsDeadlineAnswersTimeoutAndHoldsTheLockUntilItEnds(t *t
 }
 
 // Abandoned reads keep their slot until they really end, so a caller that
-// retries a slow op cannot pile up walks: with every slot held by a stuck op
-// the next read is refused at once and starts nothing.
-func TestGit_ReadsPastTheSlotBoundAreRefusedNotStarted(t *testing.T) {
+// retries a slow op cannot pile up walks, and one tenant filling its own
+// slots with stuck ops is refused while another tenant still runs.
+func TestGit_TenantAtItsSlotBoundIsRefusedAndAnotherTenantStillRuns(t *testing.T) {
 	root := realDir(t)
 	release := make(chan struct{})
 	var started atomic.Int32
 	g := &Git{localTimeout: 30 * time.Millisecond}
-	ctx := gitCtx(root, false, tools.GitRemotePolicyValue{})
-	for i := 0; i <= gitLocalSlots; i++ {
-		mustGitOK(t, g, ctx, map[string]any{"op": "init", "repo": fmt.Sprintf("r%d", i)})
+	base := gitCtx(root, false, tools.GitRemotePolicyValue{})
+	tenantCtx := func(tn string) context.Context {
+		return tools.WithRunIdentity(base, tools.RunIdentityValue{TenantID: tn})
 	}
+	a, b := tenantCtx("tenant-a"), tenantCtx("tenant-b")
+	for i := 0; i <= gitLocalTenantSlots; i++ {
+		mustGitOK(t, g, a, map[string]any{"op": "init", "repo": fmt.Sprintf("r%d", i)})
+	}
+	mustGitOK(t, g, b, map[string]any{"op": "init", "repo": "other"})
 	g.localHook = func() { started.Add(1); <-release }
-	for i := 0; i < gitLocalSlots; i++ {
-		wantGitClass(t, g, ctx, map[string]any{"op": "status", "repo": fmt.Sprintf("r%d", i)}, "timeout")
+	for i := 0; i < gitLocalTenantSlots; i++ {
+		wantGitClass(t, g, a, map[string]any{"op": "status", "repo": fmt.Sprintf("r%d", i)}, "timeout")
 	}
 	before := runtime.NumGoroutine()
 	for i := 0; i < 50; i++ {
-		wantGitClass(t, g, ctx, map[string]any{"op": "status", "repo": fmt.Sprintf("r%d", gitLocalSlots)}, "busy")
+		wantGitClass(t, g, a, map[string]any{"op": "status", "repo": fmt.Sprintf("r%d", gitLocalTenantSlots)}, "busy")
 	}
-	if n := started.Load(); n != gitLocalSlots {
-		t.Errorf("%d ops started, want %d: a refused read must not start", n, gitLocalSlots)
+	if n := started.Load(); n != gitLocalTenantSlots {
+		t.Errorf("%d ops started, want %d: a refused read must not start", n, gitLocalTenantSlots)
 	}
 	if after := runtime.NumGoroutine(); after > before+2 {
 		t.Errorf("goroutines grew from %d to %d across 50 refused reads", before, after)
 	}
+	// Tenant A's writes count in its own bound only: refused too.
+	wantGitClass(t, g, a, map[string]any{"op": "add", "repo": fmt.Sprintf("r%d", gitLocalTenantSlots), "paths": []string{"."}}, "busy")
+	// Tenant B is not affected.
+	wantGitClass(t, g, b, map[string]any{"op": "status", "repo": "other"}, "timeout") // B's own op starts (and is stuck by the hook)
+	if n := started.Load(); n != gitLocalTenantSlots+1 {
+		t.Errorf("tenant B's op did not start: %d started", n)
+	}
 	close(release)
 	deadline := time.Now().Add(5 * time.Second)
-	for len(g.slots) != 0 {
+	for {
+		g.slots.mu.Lock()
+		reads, tenants := g.slots.reads, len(g.slots.byTenant)
+		g.slots.mu.Unlock()
+		if reads == 0 && tenants == 0 {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("slots were not freed when the abandoned ops ended")
+			t.Fatalf("slots not freed or tenant entries not dropped: reads=%d tenants=%d", reads, tenants)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	mustGitOK(t, g, ctx, map[string]any{"op": "status", "repo": "r0"})
+	mustGitOK(t, g, a, map[string]any{"op": "status", "repo": "r0"})
 }
 
 // A write is never answered "timeout" while it may still be changing the

@@ -1,7 +1,6 @@
 package gitrepo
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -39,8 +38,6 @@ type LogOptions struct {
 	Since *time.Time
 	Until *time.Time
 	All   bool
-	// Ctx, when set, stops the walk early once it ends.
-	Ctx context.Context
 }
 
 // CommitInfo is one commit.
@@ -272,10 +269,8 @@ func (r *Repo) Log(o LogOptions) ([]CommitInfo, error) {
 	err = it.ForEach(func(c *object.Commit) error {
 		// go-git's walk takes no context; this check is what lets an
 		// abandoned log end instead of walking the whole history.
-		if o.Ctx != nil {
-			if err := o.Ctx.Err(); err != nil {
-				return err
-			}
+		if err := r.alive(); err != nil {
+			return err
 		}
 		out = append(out, commitInfo(c))
 		if len(out) >= o.Max {
@@ -339,6 +334,9 @@ func (r *Repo) Branches() ([]BranchInfo, error) {
 	}
 	out := []BranchInfo{}
 	err = it.ForEach(func(ref *plumbing.Reference) error {
+		if err := r.alive(); err != nil {
+			return err
+		}
 		b := BranchInfo{Name: ref.Name().Short(), Hash: ref.Hash().String(), Current: ref.Name() == current}
 		if bc, ok := cfg.Branches[b.Name]; ok && bc.Remote != "" && bc.Merge != "" {
 			b.Upstream = bc.Remote + "/" + bc.Merge.Short()
@@ -361,6 +359,9 @@ func (r *Repo) Tags() ([]TagInfo, error) {
 	}
 	out := []TagInfo{}
 	err = it.ForEach(func(ref *plumbing.Reference) error {
+		if err := r.alive(); err != nil {
+			return err
+		}
 		t := TagInfo{Name: ref.Name().Short(), Hash: ref.Hash().String()}
 		h := ref.Hash()
 		for i := 0; i < maxTagChain; i++ {

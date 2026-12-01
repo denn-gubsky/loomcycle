@@ -97,10 +97,48 @@ type Git struct {
 	localTimeout time.Duration
 	localHook    func()
 
-	// slotsOnce makes slots: the bound on read-only local ops in flight,
-	// abandoned ones included (gitLocalSlots).
-	slotsOnce sync.Once
-	slots     chan struct{}
+	// slots bounds the local ops in flight, abandoned ones included.
+	slots gitSlots
+}
+
+// gitSlots counts the local ops in flight per tenant and, for reads, in
+// total. A tenant's entry is dropped when its count returns to zero, so the
+// map holds only tenants with an op running.
+type gitSlots struct {
+	mu       sync.Mutex
+	reads    int
+	byTenant map[string]int
+}
+
+// acquire takes a slot for tenant (the empty tenant is its own key). Every
+// op counts against the tenant's own bound; only a read also counts against
+// the global ceiling, so one tenant's writes can never use up the room other
+// tenants' reads need. It refuses at once instead of waiting.
+func (s *gitSlots) acquire(tenant string, read bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byTenant[tenant] >= gitLocalTenantSlots || read && s.reads >= gitLocalSlots {
+		return false
+	}
+	if s.byTenant == nil {
+		s.byTenant = map[string]int{}
+	}
+	s.byTenant[tenant]++
+	if read {
+		s.reads++
+	}
+	return true
+}
+
+func (s *gitSlots) release(tenant string, read bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byTenant[tenant]--; s.byTenant[tenant] <= 0 {
+		delete(s.byTenant, tenant)
+	}
+	if read {
+		s.reads--
+	}
 }
 
 // gitRepoLock is one repository's lock: a one-slot channel, so a waiter
@@ -158,10 +196,13 @@ const (
 	// gitLocalTimeout is the deadline of every other local op (status, log,
 	// diff, show, add, commit, checkout ...); see runLocal.
 	gitLocalTimeout = 2 * time.Minute
-	// gitLocalSlots bounds the read-only local ops running at once in the
-	// process, abandoned ones included: a slot is freed only when the op
-	// really ends, so a caller retrying a slow op cannot pile up walks.
-	gitLocalSlots        = 4
+	// gitLocalSlots is the global ceiling on read-only local ops running at
+	// once, abandoned ones included; gitLocalTenantSlots is one tenant's
+	// bound on its local ops, reads and writes together. A slot is freed
+	// only when the op really ends, so a caller retrying a slow op cannot
+	// pile up walks, and one tenant cannot refuse Git to the others.
+	gitLocalSlots        = 8
+	gitLocalTenantSlots  = 2
 	gitDefaultDiffBytes  = 64 << 10
 	gitMaxDiffBytes      = 1 << 20
 	gitFetchUploadBytes  = 16 << 20 // a fetch's negotiation (wants, haves)
@@ -357,39 +398,34 @@ func (g *Git) Execute(ctx context.Context, input json.RawMessage) (tools.Result,
 //
 // A read-only op runs in its own goroutine under a deadline; when the
 // deadline or the run's cancellation comes first, the caller is answered
-// "timeout" and the goroutine is abandoned. It holds one of gitLocalSlots
-// until it really ends, and when none is free a new read is refused at once
-// ("busy") rather than started, so abandoned walks are bounded at
-// gitLocalSlots per process whatever the callers retry. done (the
+// "timeout" and the goroutine is abandoned. Its walks check the same context
+// (Repo.SetContext), so most abandoned ops end soon; go-git's status and
+// merge-base are single calls and run to their end. Each op holds one of its
+// tenant's gitLocalTenantSlots (and a read one of the gitLocalSlots global
+// ones) until it really ends; when a bound is reached a new op is refused at
+// once ("busy") instead of started, so abandoned walks stay bounded whatever
+// callers retry and one tenant cannot refuse the others. done (the
 // repository's lock and volume handle) is released by the goroutine when the
 // op ends, so an abandoned op still excludes other ops on the repository.
-// log also stops its own walk when ctx ends.
 //
 // A write op (add, commit, checkout, ...) is never abandoned: answering
 // "timeout" while it still changes the worktree or refs would be a lie. It
-// runs synchronously under the same slots and answers its real outcome; its
-// bound is the repository's size, as before this change.
+// runs synchronously, counts in the tenant's bound only, and answers its real
+// outcome; its time bound is the repository's size, as before this change.
 func (g *Git) runLocal(ctx context.Context, r *gitrepo.Repo, in gitInput, done func()) tools.Result {
-	g.slotsOnce.Do(func() { g.slots = make(chan struct{}, gitLocalSlots) })
-	write := gitOps[in.Op] == gitWrite
-	if write {
+	tenant := tools.RunIdentity(ctx).TenantID
+	read := gitOps[in.Op] != gitWrite
+	if !g.slots.acquire(tenant, read) {
+		done()
+		return gitRefusal("busy", "git local ops busy: too many are running or still finishing; retry shortly")
+	}
+	if !read {
 		defer done()
-		select {
-		case g.slots <- struct{}{}:
-			defer func() { <-g.slots }()
-		case <-ctx.Done():
-			return gitRefusal("timeout", "waiting for a free Git slot")
-		}
+		defer g.slots.release(tenant, false)
 		if g.localHook != nil {
 			g.localHook()
 		}
 		return g.local(ctx, r, in)
-	}
-	select {
-	case g.slots <- struct{}{}:
-	default:
-		done()
-		return gitRefusal("busy", "git local ops busy: too many are running or still finishing; retry shortly")
 	}
 	timeout := g.localTimeout
 	if timeout <= 0 {
@@ -397,12 +433,13 @@ func (g *Git) runLocal(ctx context.Context, r *gitrepo.Repo, in gitInput, done f
 	}
 	lctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	r.SetContext(lctx)
 	out := make(chan tools.Result, 1)
 	safego.Go(ctx, "git.local", func() {
 		res := gitRefusal("git_failed", "the operation failed unexpectedly")
 		defer func() {
 			done()
-			<-g.slots
+			g.slots.release(tenant, true)
 			out <- res
 		}()
 		if g.localHook != nil {
@@ -551,7 +588,7 @@ func (g *Git) local(ctx context.Context, r *gitrepo.Repo, in gitInput) tools.Res
 		if max > gitMaxLogMax {
 			max = gitMaxLogMax
 		}
-		o := gitrepo.LogOptions{Rev: in.Rev, Max: max, All: in.All, Ctx: ctx}
+		o := gitrepo.LogOptions{Rev: in.Rev, Max: max, All: in.All}
 		if len(in.Paths) > 0 {
 			o.Path = in.Paths[0]
 		}
