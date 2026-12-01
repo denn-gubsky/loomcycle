@@ -76,3 +76,23 @@ var processMakers = map[string]map[string]bool{
 	"syscall":               {"ForkExec": true, "Exec": true, "StartProcess": true},
 	"golang.org/x/sys/unix": {"Exec": true, "ForkExec": true},
 }
+
+// hostenvPkg builds the environment of a host child process (PATH plus named
+// variables, never the core's own). A process starter builds its child's
+// environment through it, so no child inherits the core's provider keys,
+// bearer, DSN or master key by default.
+const hostenvPkg = "internal/hostenv"
+
+// processEnvExempt lists, by file, the places that make a process without
+// building its environment through hostenvPkg, with the reason. Like
+// processStarters it may only shrink: an entry whose file no longer makes a
+// process, or now uses hostenv, fails.
+var processEnvExempt = map[string]string{
+	"internal/workspace/engine/container.go":            "the container CLI, run only in the worker role, needs the worker's Docker client settings (DOCKER_HOST, DOCKER_CONFIG, a context); the worker's environment is what the operator gave the worker, and a session's commands get none of it",
+	"internal/workspace/engine/container_start.go":      "the same container CLI as container.go (pinAPI)",
+	"internal/workspace/engine/listen_owner_darwin.go":  "lsof, run with fixed arguments in the worker role to find a port's owner; it prints no environment",
+	"internal/cli/anthropic.go":                         "interactive CLI only: opens the OAuth URL in the user's own browser",
+	"internal/cli/keychain.go":                          "interactive CLI only: the user's own keychain tool, run in the user's own shell session",
+	"internal/gitsource/gitsourcetest/gitsourcetest.go": "test support only (git); no server code reaches it",
+	"internal/workspace/workspacetest/docker.go":        "test support only (docker info); no server code reaches it",
+}
