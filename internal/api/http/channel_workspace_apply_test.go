@@ -107,10 +107,11 @@ func TestRunListener_ApplyListensToTheDeclaredAppChannels(t *testing.T) {
 }
 
 // A new listen starts from the oldest message the channel still holds: what
-// the application published before the declaration reached the run is
-// delivered.
+// the application published before the declaration reached the run is still
+// ahead of the run's cursor, where a listen from now would have moved the
+// cursor past it.
 func TestRunListener_ApplyStartsFromTheOldest(t *testing.T) {
-	h, l, _, row, ctx := applyFixture(t)
+	h, l, run, row, ctx := applyFixture(t)
 	if _, _, err := h.st.ChannelPublish(ctx, store.ChannelMessage{Channel: "_ws/ws_1/progress", Scope: store.MemoryScopeTenant,
 		Payload: json.RawMessage(`{"pct":5}`), PublishedByUserID: wsspec.PublisherApp}, 1); err != nil {
 		t.Fatal(err)
@@ -118,11 +119,13 @@ func TestRunListener_ApplyStartsFromTheOldest(t *testing.T) {
 	if _, err := l.Apply(ctx, row, *row.Channels); err != nil {
 		t.Fatal(err)
 	}
-	backlog := l.backlog(ctx)
-	if len(backlog) != 1 || backlog[0].Channel.Channel != "@sim/progress" || backlog[0].Channel.Messages[0].Payload != `{"pct":5}` {
-		t.Fatalf("backlog = %+v, want the message published before the apply", backlog)
+	// The run is not registered with the steer registry, so the pump's
+	// offers are refused and never settled: the cursor moves only by the
+	// listen's own start.
+	key := store.ChannelCursorKey{Channel: "_ws/ws_1/progress", Scope: store.MemoryScopeTenant, Subscriber: store.ChannelRunSubscriber(run.ID)}
+	if c, err := h.st.ChannelCommittedCursorAs(ctx, key); err != nil || c != "" {
+		t.Fatalf("cursor = %q, %v; want none, so the earlier message is still ahead", c, err)
 	}
-	backlog[0].SettleChannel(true)
 }
 
 // A second Apply replaces the first: a dropped channel is unlistened, an
