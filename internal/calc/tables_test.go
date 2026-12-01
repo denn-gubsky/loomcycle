@@ -232,3 +232,27 @@ func TestTables_CellLimitIsCheckedBeforeBuilding(t *testing.T) {
 		t.Fatalf("list of eleven full tables: %q, %v; want list_too_long", r.Text, err)
 	}
 }
+
+func TestTables_CSVNeutralisesTextCellsThatStartAFormula(t *testing.T) {
+	// Text from data read by reference can start with a formula trigger; a
+	// spreadsheet opening the output would run it. Numbers the calculator
+	// itself produced (a negative one) must stay numbers.
+	for _, c := range []struct{ expr, want string }{
+		{`csv("a,b\n\"=1+1\",2\n\"@SUM(A1)\",-3\n\"+x\",\"-y\"")`, "a,b\n'=1+1,2\n'@SUM(A1),-3\n'+x,'-y\n"},
+		{`csv("\"=h\"\n1")`, "'=h\n1\n"},
+		{`addcol(csv("a\n1"), "n", r -> 0 - 5)`, "a,n\n1,-5\n"},
+	} {
+		r, err := Eval(context.Background(), Request{Expr: c.expr, Format: "csv"})
+		if err != nil || r.Text != c.want {
+			t.Errorf("%s as csv = %q, %v; want %q", c.expr, r.Text, err, c.want)
+		}
+	}
+}
+
+func TestNeutralise_PrefixesEveryFormulaTrigger(t *testing.T) {
+	for in, want := range map[string]string{"=a": "'=a", "+a": "'+a", "-a": "'-a", "@a": "'@a", "\ta": "'\ta", "\ra": "'\ra", "a=": "a=", "": ""} {
+		if got := neutralise(in); got != want {
+			t.Errorf("neutralise(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -262,7 +262,7 @@ func TestMigrate_UpgradedDBAdmitsASecondTenantOnEveryTenantKeyedTable(t *testing
 	}); err != nil {
 		t.Errorf("AgentDefCreate for a second tenant: %v", err)
 	}
-	if err := st.AgentDefSetActive(ctx, b, "shared", "adf_b", ""); err != nil {
+	if err := st.AgentDefSetActive(ctx, b, "shared", "adf_b", "", store.DefPromoter{}); err != nil {
 		t.Errorf("AgentDefSetActive for a second tenant: %v", err)
 	}
 	for tenant, want := range map[string]string{"": "agent_defs_1", b: "adf_b"} {

@@ -83,7 +83,7 @@ func TestRunHooks_AHookDefReferenceFires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.st.HookDefSetActive(t.Context(), "", "gate", row.DefID, ""); err != nil {
+	if err := h.st.HookDefSetActive(t.Context(), "", "gate", row.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	setAgentHooks(h.srv, "writer", hooks.EventHooks{hooks.PhaseAgentStart: {{Ref: "gate"}}}, nil)
