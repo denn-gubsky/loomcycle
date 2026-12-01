@@ -3,6 +3,7 @@ package dispatch_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -231,5 +233,23 @@ func TestDo_CarriesTheLinkFlagOnTheStart(t *testing.T) {
 			t.Errorf("Request.Link %v reached the worker as %v", link, got)
 		}
 		_ = s.Send(&workspacepb.OpFromWorker{Msg: &workspacepb.OpFromWorker_Done{Done: &workspacepb.OpDone{}}})
+	}
+}
+
+// A host worker reports the link label at attach, so a linked workspace is
+// placed on it (RFC HL §7).
+func TestPlace_AHostWorkerReportsTheLinkLabel(t *testing.T) {
+	d, target := core(t, newMemStore(), dispatch.Options{})
+	realWorker(t, target, tokAcme, "w1", worker.Options{})
+	waitAttached(t, d, acmeID("w1"))
+	var labels []string
+	for _, w := range d.Workers() {
+		labels = w.Labels
+	}
+	if !slices.Contains(labels, workspace.LinkLabel) {
+		t.Fatalf("a host worker's labels %v lack %q", labels, workspace.LinkLabel)
+	}
+	if got, err := d.Place(context.Background(), dispatch.PlaceRequest{TenantID: "acme", Labels: []string{workspace.LinkLabel}}); err != nil || len(got) != 1 {
+		t.Fatalf("place a linked workspace on it = %v, %v", got, err)
 	}
 }

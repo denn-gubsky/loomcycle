@@ -257,6 +257,12 @@ func Run(ctx context.Context, opt Options) error {
 	// label (RFC GW §5.4).
 	mech := probeMechanism(root)
 	opt.Labels = append(opt.Labels, workspace.CheckpointLabelPrefix+mech, workspace.GitLabel)
+	// A host worker gives a linked workspace's processes the link's address
+	// (RFC HL §3); a container session's relay is to come (PR 6), so a
+	// container worker is placed no linked workspace yet.
+	if opt.Engine == workspace.EngineHost {
+		opt.Labels = append(opt.Labels, workspace.LinkLabel)
+	}
 	log.Info("checkpoints are recorded by this mechanism", "mechanism", mech)
 	w := &worker{opt: opt, log: log, engine: eng, mech: mech}
 	if opt.Personal {
@@ -271,7 +277,7 @@ func Run(ctx context.Context, opt Options) error {
 	// says kernel_restarted (RFC GW §5.7). A host worker writes the drivers
 	// it carries into its root; a session image carries its own copies
 	// (Dockerfile.workspace), at a path only the session sees.
-	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log}
+	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log, EnvFor: w.linkEnv}
 	if opt.Engine == workspace.EngineContainer {
 		kopt.Drivers = &kernel.Drivers{Python: kernel.ImageDriversDir + "/python_driver.py", Node: kernel.ImageDriversDir + "/node_driver.js"}
 	}
