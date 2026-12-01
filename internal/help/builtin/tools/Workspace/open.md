@@ -59,17 +59,24 @@ workspace unchanged.
   branch; one the forge already has only where the operator allows it.
 - `base` — with `repo`: the full ref (`refs/heads/…`, `refs/tags/…`) or
   commit to start at. Default the forge's default branch.
+- `channels` — the workspace's declared channels, the messaging between you
+  and its programs (see Workspace/channels). A repeated open with
+  `channels` replaces the declaration; one without leaves it. Needs your
+  grant's `workspace.link` and the operator's `workspace.link`; not offered
+  over loomcycle's MCP server.
 
 ## Returns
 
-`{name, state, engine, root?, template?, egress?}`; `state` is `ready`;
+`{name, state, engine, root?, template?, egress?, channels?}`; `state` is `ready`;
 `root` names the root a workspace is on; `egress` lists the routes when it
 has any. A git workspace also answers `repo`, `branch`, `base` (the commit
 it started at) and `default_branch`.
 
 ## Errors
 
-- `not_granted` — `egress` names a route your grant does not; or, for a
+- `link_off` — `channels` while the operator has not turned
+  `workspace.link` on.
+- `not_granted` — `channels` without your grant's `workspace.link`; `egress` names a route your grant does not; or, for a
   durable workspace, your grant has no `durable`, or does not cover the
   engine or routes it was opened with.
 - `durable_off` — durable workspaces are off here.
