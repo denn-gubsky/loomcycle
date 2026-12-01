@@ -343,6 +343,7 @@ func captureAgentDefActive(ctx context.Context, s store.Store, out *AgentDefActi
 			DefID:             r.DefID,
 			PromotedAt:        r.PromotedAt,
 			PromotedByAgentID: r.PromotedByAgentID,
+			Promoter:          defPromoterEntry(r.Promoter),
 		})
 	}
 	return nil
@@ -390,6 +391,7 @@ func captureSkillDefActive(ctx context.Context, s store.Store, out *SkillDefActi
 			DefID:             r.DefID,
 			PromotedAt:        r.PromotedAt,
 			PromotedByAgentID: r.PromotedByAgentID,
+			Promoter:          defPromoterEntry(r.Promoter),
 		})
 	}
 	return nil
@@ -454,6 +456,7 @@ func promoterEntry(p *store.TeamDefPromoter) *TeamDefPromoterEntry {
 	return &TeamDefPromoterEntry{
 		OperatorKeyRestricted: p.OperatorKeyRestricted, Isolated: p.Isolated,
 		ACLOwner: p.ACLOwner, ACLOwnerRecorded: !p.ACLOwnerUnrecorded,
+		Class: p.Class,
 	}
 }
 
@@ -466,7 +469,25 @@ func promoterRow(e *TeamDefPromoterEntry) *store.TeamDefPromoter {
 		// An owner present is recorded whatever the flag says: dropping it
 		// would run the walks unnarrowed.
 		ACLOwner: e.ACLOwner, ACLOwnerUnrecorded: !e.ACLOwnerRecorded && e.ACLOwner == nil,
+		Class: e.Class,
 	}
+}
+
+// defPromoterEntry and defPromoterRow convert an RFC HP promoter. An
+// unrecorded one has no entry and an absent entry restores unrecorded, so a
+// round trip never turns "unknown" into "nobody" or the reverse.
+func defPromoterEntry(p store.DefPromoter) *DefPromoterEntry {
+	if !p.Recorded() {
+		return nil
+	}
+	return &DefPromoterEntry{Subject: p.Subject, Class: p.Class}
+}
+
+func defPromoterRow(e *DefPromoterEntry) store.DefPromoter {
+	if e == nil {
+		return store.DefPromoter{}
+	}
+	return store.DefPromoter{Subject: e.Subject, Class: e.Class}
 }
 
 // captureHookDefs mirrors captureTeamDefs against hook_defs.
@@ -510,6 +531,7 @@ func captureHookDefActive(ctx context.Context, s store.Store, out *HookDefActive
 			DefID:             r.DefID,
 			PromotedAt:        r.PromotedAt,
 			PromotedByAgentID: r.PromotedByAgentID,
+			Promoter:          defPromoterEntry(r.Promoter),
 		})
 	}
 	return nil
@@ -559,6 +581,7 @@ func captureMCPServerDefActive(ctx context.Context, s store.Store, out *MCPServe
 			DefID:             r.DefID,
 			PromotedAt:        r.PromotedAt,
 			PromotedByAgentID: r.PromotedByAgentID,
+			Promoter:          defPromoterEntry(r.Promoter),
 		})
 	}
 	return nil

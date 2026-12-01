@@ -152,6 +152,13 @@ func TestAgentDefCreate_WorkspaceCeiling(t *testing.T) {
 	if res := agentDefOp(t, tool, keeper, "create", "sdlc/u2", `{"history_scope":["user"],"workspace":{"ops":["read"],"durable":true,"engine":"container"}}`); res.IsError {
 		t.Fatalf("durable within the author's own grant refused: %s", res.Text)
 	}
+	// RFC HL §6: link is held to the author's own, as expose is.
+	wantRefused(t, agentDefOp(t, tool, reader, "create", "sdlc/l1", `{"history_scope":["user"],"workspace":{"ops":["read"],"link":true,"engine":"container"}}`),
+		"link by an author that may not declare workspace channels", "workspace.link")
+	linker := tools.UpdateRunPolicy(reader, func(rp *tools.RunPolicy) { rp.Workspace.Link = true })
+	if res := agentDefOp(t, tool, linker, "create", "sdlc/l2", `{"history_scope":["user"],"workspace":{"ops":["read"],"link":true,"engine":"container"}}`); res.IsError {
+		t.Fatalf("link within the author's own grant refused: %s", res.Text)
+	}
 	// RFC GW P9: connect is held to the author's own, as share is.
 	wantRefused(t, agentDefOp(t, tool, reader, "create", "sdlc/c1", `{"history_scope":["user"],"workspace":{"ops":["read"],"connect":true,"engine":"container"}}`),
 		"connect by an author that may not connect", "workspace.connect")
@@ -226,5 +233,40 @@ func TestAgentDefTool_WorkspaceToolchainsRoundTrip(t *testing.T) {
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"ws-bad","overlay":{"system_prompt":"code","workspace":{"open":true,"toolchains":["C++"]}}}`))
 	if !res.IsError {
 		t.Errorf("a malformed toolchain was stored: %s", res.Text)
+	}
+}
+
+// RFC HL §6: workspace.link survives the overlay and a fork that does not
+// send it, a create changing only it is a new version (authority, outside
+// content_sha256, so the dedup must compare it), and its content_sha256 is
+// the one the same agent has without it.
+func TestAgentDefTool_WorkspaceLinkRoundTrip(t *testing.T) {
+	tool, ctx, cleanup := agentDefFixture(t)
+	defer cleanup()
+	ctx = operatorPlane(ctx)
+	plain := &config.AgentWorkspace{Ops: []string{"exec"}, Open: true}
+	linked := &config.AgentWorkspace{Ops: []string{"exec"}, Open: true, Link: true}
+	var shas []string
+	for _, step := range []struct {
+		op, prompt, field string
+		want              *config.AgentWorkspace
+	}{
+		{"create", "code", `,"workspace":{"ops":["exec"],"open":true}`, plain},
+		{"create", "code", `,"workspace":{"ops":["exec"],"open":true,"link":true}`, linked},
+		{"fork", "code more", ``, linked},
+	} {
+		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"`+step.op+`","name":"ws-link","promote":true,"overlay":{
+			"system_prompt":"`+step.prompt+`","tools":["Read"]`+step.field+`}}`))
+		if res.IsError {
+			t.Fatalf("%s %s: %s", step.op, step.field, res.Text)
+		}
+		if got := lookupWorkspace(t, tool, "ws-link"); !reflect.DeepEqual(got, step.want) {
+			t.Errorf("after %s %s: workspace = %+v, want %+v", step.op, step.field, got, step.want)
+		}
+		sha, _ := decodeResult(t, res.Text)["content_sha256"].(string)
+		shas = append(shas, sha)
+	}
+	if shas[0] == "" || shas[0] != shas[1] {
+		t.Errorf("content_sha256 without link %q, with it %q: want the same", shas[0], shas[1])
 	}
 }

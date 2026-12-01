@@ -21,6 +21,7 @@ var claims = []struct {
 	{"CLAUDE.md", regexp.MustCompile(`latest tag v(\d+)\.(\d+)\.\d+`)},
 	{"README.md", regexp.MustCompile(`\(currently v(\d+)\.(\d+)\)`)},
 	{"SECURITY.md", regexp.MustCompile(`\| (\d+)\.(\d+)\.x \(latest minor\) \|`)},
+	{"SECURITY.md", regexp.MustCompile(`This model describes v(\d+)\.(\d+)\.\d+`)},
 }
 
 // TestDocVersionDrift_EachCurrentVersionIsTheNewestTag: a release's notes pull
