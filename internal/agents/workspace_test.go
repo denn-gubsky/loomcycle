@@ -13,8 +13,8 @@ func TestParseAgent_WorkspaceReachesTheAgent(t *testing.T) {
 		want        *AgentWorkspace
 	}{
 		{"absent", "", nil},
-		{"full", "workspace:\n  ops: [read, exec]\n  open: true\n  share: true\n  connect: true\n  durable: true\n  templates: true\n  egress: [pypi, npm]\n  engine: host\n  toolchains: [cpp, cmake]\n",
-			&AgentWorkspace{Ops: []string{"read", "exec"}, Open: true, Share: true, Connect: true, Durable: true, Templates: true, Egress: []string{"pypi", "npm"}, Engine: "host", Toolchains: []string{"cpp", "cmake"}}},
+		{"full", "workspace:\n  ops: [read, exec]\n  open: true\n  share: true\n  connect: true\n  durable: true\n  templates: true\n  link: true\n  egress: [pypi, npm]\n  engine: host\n  toolchains: [cpp, cmake]\n",
+			&AgentWorkspace{Ops: []string{"read", "exec"}, Open: true, Share: true, Connect: true, Durable: true, Templates: true, Link: true, Egress: []string{"pypi", "npm"}, Engine: "host", Toolchains: []string{"cpp", "cmake"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, err := parseAgent([]byte("---\nname: coder\ndescription: d\n" + tc.lines + "---\nbody\n"))
@@ -55,5 +55,34 @@ func TestSign_WorkspaceExcludedFromHash(t *testing.T) {
 	}
 	if Sign(a) != Sign(b) {
 		t.Error("workspace leaked into the overlay-path hash")
+	}
+}
+
+// RFC HL §6: workspace.link is authority too. An agent without it keeps the
+// content_sha256 it had before the key existed, and adding it does not move
+// the hash either, on both paths.
+func TestSign_WorkspaceLinkLeavesTheHashAlone(t *testing.T) {
+	plain := FromYAMLAgent(&Agent{Name: "x", SystemPrompt: "p", Workspace: &AgentWorkspace{Ops: []string{"exec"}, Open: true}})
+	linked := FromYAMLAgent(&Agent{Name: "x", SystemPrompt: "p", Workspace: &AgentWorkspace{Ops: []string{"exec"}, Open: true, Link: true}})
+	bare := FromYAMLAgent(&Agent{Name: "x", SystemPrompt: "p"})
+	if Sign(plain) != Sign(bare) || Sign(linked) != Sign(bare) {
+		t.Error("workspace.link moved the yaml-path hash")
+	}
+	base, err := FromOverlay([]byte(`{"system_prompt":"p"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, overlay := range []string{
+		`{"system_prompt":"p","workspace":{"ops":["exec"],"open":true}}`,
+		`{"system_prompt":"p","workspace":{"ops":["exec"],"open":true,"link":true}}`,
+		`{"system_prompt":"p","workspace":{"ops":["exec"],"open":true,"link":false}}`,
+	} {
+		d, err := FromOverlay([]byte(overlay))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if Sign(d) != Sign(base) {
+			t.Errorf("%s: hash %s, want the bare overlay's %s", overlay, Sign(d), Sign(base))
+		}
 	}
 }
