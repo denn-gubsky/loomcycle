@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,5 +189,22 @@ func TestDispatchChannelPublish_HonoursAHold(t *testing.T) {
 	}
 	if len(released) != 1 {
 		t.Errorf("released %d, want the held hook message", len(released))
+	}
+}
+
+// RFC HL §2: a hook naming a workspace's own channel publishes nothing, even
+// with no resolver wired (whose legacy path would publish to any name): a
+// row stored before the authoring check must not reach the workspace.
+func TestDispatchChannelPublish_RefusesAWorkspaceChannel(t *testing.T) {
+	sched, _, _, _, st := schedulerFixture(t, channelHookDef("_ws/ws_1/done"), time.Now().Add(time.Hour))
+	for _, ch := range []string{"_ws/ws_1/done", "_ws/ws_1/_runtime", "@sim/done"} {
+		err := sched.dispatchOneHook(context.Background(), "sched", "alice", "researcher", "",
+			scheduleHook{Kind: "channel.publish", Channel: ch}, "r_1", "a_1")
+		if err == nil || !strings.Contains(err.Error(), "a workspace's own channel") {
+			t.Errorf("%s: err = %v, want the refusal", ch, err)
+		}
+		if got := channelMessageCount(t, st, ch); got != 0 {
+			t.Errorf("%s: %d messages written", ch, got)
+		}
 	}
 }
