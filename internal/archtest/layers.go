@@ -299,6 +299,10 @@ var layers = []layer{
 			// core's dispatcher and the worker role. Above the store and the
 			// auth decision the dispatcher reads.
 			"internal/workspace",
+			// The contract a workspace's declared channels are held to (RFC
+			// HL P2): pure rules over the store's declaration, shared by the
+			// Workspace and Channel tools and the link's handler.
+			"internal/workspacelink",
 		},
 	},
 	{
