@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -217,6 +218,76 @@ func (l *runListener) Unlisten(ctx context.Context, name string) (bool, error) {
 		_ = l.appendRow(ctx, rowChannelUnlisten, map[string]string{"channel": name})
 	}
 	return was, nil
+}
+
+// Apply is tools.ChannelListener's: the run listens to what workspace ws
+// declares (RFC HL B4). The channel_listen and channel_unlisten rows it
+// writes are the ordinary ones, so a resume listens again to exactly what
+// the last Apply left, re-resolving each "@" name against the row then.
+func (l *runListener) Apply(ctx context.Context, ws store.WorkspaceRow, decl store.WorkspaceChannels) (tools.ChannelApplied, error) {
+	if l.wsRefusal != "" || l.pump == nil {
+		return tools.ChannelApplied{Off: l.wsRefusal}, nil
+	}
+	tenantID := tools.RunIdentity(ctx).TenantID
+	if ws.ID == "" || ws.Name == "" || ws.OwnerRunID != l.runID || ws.TenantID != tenantID {
+		return tools.ChannelApplied{}, errors.New("channel listen: apply a declaration only to the run's own workspace")
+	}
+	prefix := wsspec.RefPrefix + ws.Name + "/"
+	want := map[string]tools.ChannelListenRequest{}
+	add := func(name string, wake bool) {
+		want[prefix+name] = tools.ChannelListenRequest{Name: prefix + name, Stored: wsspec.StoredName(ws.ID, name),
+			TenantID: tenantID, Scope: string(store.MemoryScopeTenant), Wake: wake, From: channellisten.FromOldest}
+	}
+	for name, ch := range decl {
+		if ch.From == store.WorkspaceChannelFromApp && (ch.Listen == nil || *ch.Listen) {
+			add(name, ch.Wake)
+		}
+	}
+	// The runtime's notices exist only beside a declaration (RFC HL B14).
+	if len(decl) > 0 {
+		add(wsspec.RuntimeChannel, true)
+	}
+
+	l.mu.Lock()
+	var drop []string
+	for name, row := range l.listened {
+		if _, keep := want[name]; !keep && strings.HasPrefix(name, prefix) {
+			drop = append(drop, name)
+		}
+		// Listening again to what is listened to already, as it is, would
+		// only write another row.
+		if req, ok := want[name]; ok && row.Stored == req.Stored && row.Wake == req.Wake && row.TenantID == req.TenantID {
+			delete(want, name)
+		}
+	}
+	l.mu.Unlock()
+	sort.Strings(drop)
+	var errs []error
+	for _, name := range drop {
+		if _, err := l.Unlisten(ctx, name); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	names := make([]string, 0, len(want))
+	for name := range want {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := l.Listen(ctx, want[name]); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	var out tools.ChannelApplied
+	l.mu.Lock()
+	for name := range l.listened {
+		if strings.HasPrefix(name, prefix) {
+			out.Listening = append(out.Listening, name)
+		}
+	}
+	l.mu.Unlock()
+	sort.Strings(out.Listening)
+	return out, errors.Join(errs...)
 }
 
 // resume listens again, from the stored cursors, to what the run's

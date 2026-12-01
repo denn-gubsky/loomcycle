@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -26,6 +27,9 @@ func (f *fakeListener) Listen(_ context.Context, r tools.ChannelListenRequest) e
 	}
 	f.got = append(f.got, r)
 	return nil
+}
+func (f *fakeListener) Apply(context.Context, store.WorkspaceRow, store.WorkspaceChannels) (tools.ChannelApplied, error) {
+	return tools.ChannelApplied{}, nil
 }
 func (f *fakeListener) Unlisten(_ context.Context, name string) (bool, error) {
 	f.unlistened = append(f.unlistened, name)

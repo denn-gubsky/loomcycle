@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -17,6 +18,19 @@ func newLinkServer(t *testing.T, listen, link bool) *listenServer {
 	cfg := h.srv.cfg()
 	cfg.Workspace.Link.Enabled = link
 	return h
+}
+
+// listenerCtx is a run context ended before the test's store closes. The
+// pump's goroutine has no handle to wait on; the pause lets it see the end
+// before the store's files go, which would otherwise race TempDir's removal.
+func listenerCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+	})
+	return ctx
 }
 
 // RFC HL P2 ruling 1: the pump runs when either switch is on. With only
@@ -38,8 +52,7 @@ func TestRunListener_EitherSwitchStartsThePump(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newLinkServer(t, tc.listen, tc.link)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := listenerCtx(t)
 			sess, _ := h.st.CreateSession(ctx, "", "router", "alice")
 			run, err := h.st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a1", UserID: "alice"})
 			if err != nil {

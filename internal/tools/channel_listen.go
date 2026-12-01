@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"errors"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // ChannelListener is a top-level run's listening (RFC HL §1): the Channel
@@ -26,6 +28,37 @@ type ChannelListener interface {
 	// Unlisten stops reading the channel the run listens to as name, and
 	// reports whether it did.
 	Unlisten(ctx context.Context, name string) (bool, error)
+	// Apply makes the run listen to what its workspace ws declares (RFC HL
+	// B4): each from: app channel with its wake, unless it says listen:
+	// false, and _runtime with wake; every other "@<ws>/" channel it
+	// listened to is unlistened. A new listen starts from the oldest
+	// message. decl replaces whatever was applied before, explicit listens
+	// and unlistens of ws's channels included; nil drops them all. ws must
+	// be the calling run's own. A run that may not listen to workspace
+	// channels gets ChannelApplied.Off, not an error.
+	Apply(ctx context.Context, ws store.WorkspaceRow, decl store.WorkspaceChannels) (ChannelApplied, error)
+}
+
+// ChannelApplied is what Apply did: the workspace's channels the run now
+// listens to, as "@<ws>/<name>" in name order, or why it listens to none.
+type ChannelApplied struct {
+	Listening []string
+	// Off is why the run does not listen ("" = it does): ChannelListenOff,
+	// ChannelListenStateful or ChannelListenNotTopLevel. Such a run reads
+	// its workspace's channels with subscribe or await (RFC HL P2 ruling 4).
+	Off string
+}
+
+// ApplyWorkspaceChannels is Apply through the calling run's own listener:
+// what the Workspace tool calls when a workspace declares channels. A
+// sub-agent, a team member or a call from outside a run has none, and gets
+// Off ChannelListenNotTopLevel.
+func ApplyWorkspaceChannels(ctx context.Context, ws store.WorkspaceRow, decl store.WorkspaceChannels) (ChannelApplied, error) {
+	l := ChannelListenerOf(ctx)
+	if l == nil {
+		return ChannelApplied{Off: ChannelListenNotTopLevel}, nil
+	}
+	return l.Apply(ctx, ws, decl)
 }
 
 // ChannelListenRequest is one listen, resolved by the Channel tool: the
