@@ -181,6 +181,13 @@ func (s *Server) chargeEstimate(ctx context.Context, tenant, user string, bytes 
 	if est == 0 {
 		return 0, ""
 	}
+	return est, s.chargeEstimatedTokens(ctx, tenant, user, est)
+}
+
+// chargeEstimatedTokens counts est estimated tokens against (tenant, user)'s
+// budget and keeps them in the store's budget state, returning how they were
+// kept for the caller's log line.
+func (s *Server) chargeEstimatedTokens(ctx context.Context, tenant, user string, est int64) (kept string) {
 	s.limits.Add(tenant, user, est)
 	kept = "kept"
 	if s.store == nil {
@@ -188,7 +195,22 @@ func (s *Server) chargeEstimate(ctx context.Context, tenant, user string, bytes 
 	} else if err := s.store.UsageEstimateAdd(context.WithoutCancel(ctx), tenant, user, limits.MonthStart(time.Now()), est); err != nil {
 		kept = "not kept across a restart: " + err.Error()
 	}
-	return est, kept
+	return kept
+}
+
+// estimateCharger is a run's loop.RunOptions.ChargeEstimate: a model call of
+// the run that ended before its done event (a cancel, a mid-stream failure)
+// reported no usage, and is counted against the budget of the identity its
+// measured calls are recorded under (recordCallUsage) by the loop's estimate,
+// as an unreported gateway call is: kept across a restart, not written to the
+// ledger. ctx is the run's; the write outlives its cancel, which is often what
+// cut the call off.
+func (s *Server) estimateCharger(ctx context.Context, runID string, rid tools.RunIdentityValue) func(int64) {
+	return func(est int64) {
+		kept := s.chargeEstimatedTokens(ctx, rid.TenantID, rid.UserID, est)
+		slog.InfoContext(ctx, "run: a model call ended before its usage report — counted estimated tokens against the budget, not written to the usage ledger",
+			"run_id", runID, "tenant", rid.TenantID, "user_id", rid.UserID, "estimated_tokens", est, "persisted", kept)
+	}
 }
 
 // gatewayUsageTier is the tier a gateway call is recorded under: pinned when
