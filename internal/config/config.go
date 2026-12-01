@@ -7841,6 +7841,9 @@ func validateScheduleDelivery(name string, sr ScheduledRun) error {
 		if sr.Channel == "" {
 			return fmt.Errorf("scheduled_runs.%s: delivery=channel requires `channel`", name)
 		}
+		if err := CheckChannelTarget(sr.Channel); err != nil {
+			return fmt.Errorf("scheduled_runs.%s: %w", name, err)
+		}
 		if scheduleHasTeamFields(sr) {
 			return fmt.Errorf("scheduled_runs.%s: delivery=channel forbids `team`, `vars` and `input` (set delivery: team to start a team walk instead of publishing)", name)
 		}
@@ -7891,6 +7894,9 @@ func validateStaticWebhook(name string, w Webhook) error {
 		if w.Channel == "" {
 			return fmt.Errorf("webhooks.%s: delivery=channel requires `channel`", name)
 		}
+		if err := CheckChannelTarget(w.Channel); err != nil {
+			return fmt.Errorf("webhooks.%s: %w", name, err)
+		}
 		if w.Agent != "" {
 			return fmt.Errorf("webhooks.%s: delivery=channel forbids `agent` (set channel, not agent)", name)
 		}
@@ -7909,6 +7915,9 @@ func validateStaticWebhook(name string, w Webhook) error {
 		}
 	default:
 		return fmt.Errorf("webhooks.%s: unknown delivery %q (want spawn, channel or team)", name, w.Delivery)
+	}
+	if err := CheckOnCompleteChannels(w.OnComplete); err != nil {
+		return fmt.Errorf("webhooks.%s: %w", name, err)
 	}
 	switch strings.ToLower(strings.TrimSpace(w.Auth.Kind)) {
 	case "", "hmac", "bearer", "none":
@@ -8628,6 +8637,17 @@ func workspaceEgressWarnings(name string, a AgentDef, eg WorkspaceEgressConfig) 
 	return out
 }
 
+// workspaceLinkWarnings advises on an agent granted workspace.link while
+// the operator's workspace.link is off: every declaration it makes is
+// refused, so the grant reaches nothing. Never fatal: the operator may turn
+// the link on later.
+func workspaceLinkWarnings(name string, a AgentDef, link WorkspaceLinkConfig) []string {
+	if a.Workspace == nil || !a.Workspace.Link || link.Enabled {
+		return nil
+	}
+	return []string{fmt.Sprintf("agent %q: workspace.link is granted but workspace.link.enabled is off, so every channel declaration is refused; set workspace.link.enabled to let it declare workspace channels", name)}
+}
+
 // workspaceFromDiscovered converts a Markdown agent's workspace grant (the
 // agents package cannot import config, so it keeps its own copy of the shape).
 func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
@@ -8635,7 +8655,7 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 		return nil
 	}
 	return &AgentWorkspace{Ops: append([]string(nil), w.Ops...), Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates,
-		Roots: w.Roots, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...)}
+		Roots: w.Roots, Link: w.Link, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...)}
 }
 
 // NetPolicy is the operator's private-address policy (netguard.Policy), the

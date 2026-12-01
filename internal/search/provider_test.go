@@ -190,3 +190,32 @@ func TestKeyEnvName(t *testing.T) {
 		}
 	}
 }
+
+// A redirect must never carry the vendor key to another host: Go's client
+// strips only Authorization and Cookie, not X-Subscription-Token / X-API-KEY.
+func TestDrivers_KeyHeaderNeverFollowsARedirect(t *testing.T) {
+	var leaked string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = r.Header.Get("X-Subscription-Token") + r.Header.Get("X-API-KEY")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(target.Close)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+	for name, d := range map[string]Provider{
+		"brave":  NewBrave(WithEndpoint(origin.URL)),
+		"serper": NewSerper(WithEndpoint(origin.URL)),
+	} {
+		leaked = ""
+		_, err := d.Search(context.Background(), Query{Text: "x", MaxResults: 1}, "SECRETKEY")
+		if err == nil {
+			t.Errorf("%s: a redirect answer should be an error, got nil", name)
+		}
+		if strings.Contains(leaked, "SECRETKEY") {
+			t.Errorf("%s: the key header reached the redirect target", name)
+		}
+	}
+}
