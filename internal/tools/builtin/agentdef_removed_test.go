@@ -92,7 +92,7 @@ func putActive(t *testing.T, tool *AgentDef, ctx context.Context, name, definiti
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := tool.Store.AgentDefSetActive(ctx, "t1", name, "def_"+strings.ReplaceAll(name, "/", "_"), ""); err != nil {
+	if err := tool.Store.AgentDefSetActive(ctx, "t1", name, "def_"+strings.ReplaceAll(name, "/", "_"), "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 }

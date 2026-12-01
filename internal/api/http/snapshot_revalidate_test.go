@@ -48,7 +48,7 @@ func plantMCPDef(t *testing.T, ctx context.Context, s store.Store, id, name, url
 	if _, err := s.MCPServerDefCreate(ctx, store.MCPServerDefRow{DefID: id, TenantID: "acme", Name: name, Definition: mcpDefJSON(url)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MCPServerDefSetActive(ctx, "acme", name, id, ""); err != nil {
+	if err := s.MCPServerDefSetActive(ctx, "acme", name, id, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -168,7 +168,7 @@ func TestRestoreSnapshot_HookChannelAgentAndTeamDefsAreRevalidated(t *testing.T)
 		hook := func(id, name, def string) {
 			_, err := src.HookDefCreate(ctx, store.HookDefRow{DefID: id, TenantID: "acme", Name: name, Version: 1, Definition: json.RawMessage(def), CreatedAt: now})
 			mustOK(err)
-			mustOK(src.HookDefSetActive(ctx, "acme", name, id, ""))
+			mustOK(src.HookDefSetActive(ctx, "acme", name, id, "", store.DefPromoter{}))
 		}
 		hook("hd_gate", "gate", `{"event":"channel_publish","body":{"kind":"http","url":"https://hooks.example.com/gate"},"fail_mode":"open"}`)
 		hook("hd_host", "hosty", `{"event":"pre","body":{"kind":"http","url":"https://hooks.example.com/h","headers":{"Host":"internal"}},"fail_mode":"open"}`)

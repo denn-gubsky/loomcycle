@@ -118,7 +118,7 @@ func captureMCPDefs(t *testing.T, restoredURL string) []byte {
 		if _, err := src.MCPServerDefCreate(ctx, store.MCPServerDefRow{DefID: d.id, TenantID: "acme", Name: d.name, Definition: mcpDefJSON(d.url)}); err != nil {
 			t.Fatal(err)
 		}
-		if err := src.MCPServerDefSetActive(ctx, "acme", d.name, d.id, ""); err != nil {
+		if err := src.MCPServerDefSetActive(ctx, "acme", d.name, d.id, "", store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 		if d.retired {
@@ -142,7 +142,7 @@ func (h *mcpRefreshHarness) seedLiveTakenDef(t *testing.T, liveURL string) {
 	if _, err := h.st.MCPServerDefCreate(ctx, store.MCPServerDefRow{DefID: "mcp_dst_taken", TenantID: "acme", Name: "taken", Definition: mcpDefJSON(liveURL)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.st.MCPServerDefSetActive(ctx, "acme", "taken", "mcp_dst_taken", ""); err != nil {
+	if err := h.st.MCPServerDefSetActive(ctx, "acme", "taken", "mcp_dst_taken", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := builtin.RehydrateMCPRegistry(ctx, h.st, nil, h.reg, schedulerTestLogger(t, nil)); err != nil {

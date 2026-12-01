@@ -380,6 +380,20 @@ func columnsSection2() schemaPlan {
 		// shared cursor. The key gains the column in rebuildWidenedKeys.
 		// Mirrors postgres 0149.
 		`ALTER TABLE channel_cursors ADD COLUMN subscriber TEXT NOT NULL DEFAULT ''`,
+		// Who made each definition's active version active (RFC HP §2).
+		// NULLABLE, no DEFAULT: a pointer promoted before reads back with its
+		// holder unknown, never as "recorded, nobody". The team pointer's
+		// subject is promoter_acl_owner; it gains only the class. Mirrors
+		// postgres 0150; see sqlshared/def_promoter.go for the three states.
+		`ALTER TABLE agent_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE agent_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE skill_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE skill_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE hook_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE hook_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE mcp_server_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE mcp_server_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE teamdef_active ADD COLUMN promoter_class TEXT`,
 		// The channels a workspace declared (RFC HL P2, D5); NULL, none
 		// declared, for every row before. Mirrors postgres 0151.
 		`ALTER TABLE workspaces ADD COLUMN channels TEXT`,

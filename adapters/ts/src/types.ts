@@ -7133,6 +7133,10 @@ export interface AgentWorkspaceGrant {
    *  user's own machine, offered by their personal worker (RFC GW P13).
    *  The workspace is the user's real files, not a copy. */
   roots?: boolean;
+  /** Whether the agent may declare channels on a workspace it opens, the
+   *  link the workspace's applications message it through (RFC HL). Needs
+   *  the operator's `workspace.link.enabled`. */
+  link?: boolean;
   /** The egress routes a workspace the agent opens may reach the network
    *  through, by name (RFC GW P4), e.g. `["pypi", "pypi-files"]`. Unset =
    *  none. A sub-agent holds only the names its parent also holds. */
