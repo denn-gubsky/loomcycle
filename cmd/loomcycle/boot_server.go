@@ -90,6 +90,9 @@ func (b *boot) buildServer() {
 	if err := strictModeRefusal(bootAuthConfigured, cfg); err != nil {
 		fatal(fmt.Sprintf("auth: %v", err))
 	}
+	if err := gatesWithoutAuthRefusal(bootAuthConfigured, cfg); err != nil {
+		fatal(fmt.Sprintf("auth: %v", err))
+	}
 	slog.Info("auth: Web UI sign-in", "mode", cfg.ResolvedAuth.ModeName(), "gates", len(cfg.ResolvedAuth.LoginGates()))
 	if by := cfg.ResolvedAuth.ModeDecidedBy; by != "" {
 		slog.Info("auth: auth.mode and LOOMCYCLE_AUTH_MODE differ; the stricter of the two holds",
