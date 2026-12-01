@@ -54,6 +54,7 @@ jobs:
       bridges: ${{ steps.c.outputs.bridges }}
       landing: ${{ steps.c.outputs.landing }}
       proto: ${{ steps.c.outputs.proto }}
+      race_matrix: ${{ steps.race.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,6 +67,12 @@ jobs:
       - name: Classify the change
         id: c
         run: scripts/ci/changes.sh >> "$GITHUB_OUTPUT"
+      # How go-race splits the suite. This job runs on the same kind of runner
+      # the race jobs will (the same runs-on), so the layout fits the machine:
+      # 7 shards on GitHub-hosted runners, 3 on the self-hosted VM.
+      - name: Race suite layout
+        id: race
+        run: echo "matrix=$(scripts/ci/race-matrix.sh)" >> "$GITHUB_OUTPUT"
 
   census:
     # Census and drift tests on every pull request, whatever it changed. The
@@ -535,46 +542,19 @@ jobs:
           ! grep -q -- '--- SKIP' screenshot.log
 
   go-race:
-    # The race suite, split across runners (RFC EX Phase 1). On one 4-core
-    # runner it took ~15 min, set by internal/api/http and
-    # internal/tools/builtin: each is ~2,100 tests that run one after another,
-    # so more cores did not help and a shard of their own is still their whole
-    # length. Each is split by test name (scripts/ci/split-tests.sh deals the
-    # sorted names round-robin, so every test lands in exactly one part). The
-    # next heaviest (cmd/loomcycle, the sqlite store, snapshot) share a shard,
-    # and every other package runs in the last. Sized from the first sharded
-    # run: api/http halves ran 381s, builtin halves 291s, the rest 553s. A pull
-    # request runs only the packages its change can reach, and a shard left
-    # with none is skipped.
+    # The race suite, split across jobs (RFC EX Phase 1): 7 shards on 4-core
+    # GitHub-hosted runners, 3 on the self-hosted VM, whose slots share its
+    # cores. scripts/ci/race-matrix.sh holds both layouts and the reasons. A
+    # pull request runs only the packages its change can reach, and a shard
+    # left with none is skipped.
     name: Go race (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - shard: api/http 1/3
-            within: ./internal/api/http/
-            split: 1/3
-          - shard: api/http 2/3
-            within: ./internal/api/http/
-            split: 2/3
-          - shard: api/http 3/3
-            within: ./internal/api/http/
-            split: 3/3
-          - shard: tools/builtin 1/2
-            within: ./internal/tools/builtin/
-            split: 1/2
-          - shard: tools/builtin 2/2
-            within: ./internal/tools/builtin/
-            split: 2/2
-          - shard: cmd, store, snapshot
-            within: ./cmd/... ./internal/store/... ./internal/snapshot/...
-          - shard: rest
-            within: ./...
-            # Every package a shard above names, or it runs twice.
-            without: ./internal/api/http/ ./internal/tools/builtin/ ./cmd/... ./internal/store/... ./internal/snapshot/...
+      # scripts/ci/race-matrix.sh: the shards and why each layout is split so.
+      matrix: ${{ fromJSON(needs.changes.outputs.race_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
