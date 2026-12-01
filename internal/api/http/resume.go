@@ -1217,7 +1217,7 @@ func (s *Server) resumedIdleTimeout(run store.Run) time.Duration {
 
 // resumedIdleExtend is a resumed run's IdleExtend (RFC HI D4): a top-level
 // run's, as for a live one; a sub-run, which has no idle timeout, has none.
-func (s *Server) resumedIdleExtend(run store.Run) func(context.Context) time.Time {
+func (s *Server) resumedIdleExtend(run store.Run) func(context.Context, time.Time) time.Time {
 	if isSubRun(run) {
 		return nil
 	}
