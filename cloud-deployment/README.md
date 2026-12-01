@@ -35,7 +35,8 @@ compose network `loomnet`:
 | `tailscale` | `tailscale/tailscale` | Kernel-mode egress to the tailnet; **owns the netns loomcycle shares**. |
 | `loomcycle` | `denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION}` | The runtime (distroless) with the PinchTab MCP client binary. `network_mode: service:tailscale`. |
 | `conversion-worker` ×2 | `denngubsky/loomcycle-worker:${LOOMCYCLE_VERSION}` | Every file conversion (extraction, voice to WAV, Opus encoding), with ffmpeg and poppler, a 1 GiB memory limit, no volume. Shares the runtime's netns; attaches to `127.0.0.1:7788`. |
-| `workspace-worker` | `denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION}` | **Compose profile `workspace`**: the workspace worker on the container engine. Each workspace's commands run in a session container of their own (`denngubsky/loomcycle-workspace-browser`) on the host's Docker, through the mounted socket. Shares the runtime's netns; attaches to `127.0.0.1:7788` with a minted `workers:attach` token. See INSTALL.md → "Workspace worker". |
+| `workspace-worker` | `denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION}` | **Compose profile `workspace`**: the workspace worker on the container engine. Each workspace's commands run in a session container of their own (`denngubsky/loomcycle-workspace-browser`) on the host's Docker, through `docker-filter`. Shares the runtime's netns; attaches to `127.0.0.1:7788` with a minted `workers:attach` token. See INSTALL.md → "Workspace worker". |
+| `docker-filter` | `denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION}` | **Compose profile `workspace`**: the only holder of the host Docker socket; forwards only what the workspace worker's engine sends. Shares the runtime's netns and listens on its loopback (`127.0.0.1:2375`). Docker 25 or newer. |
 | `searxng` | `searxng/searxng` | Keyless search backend (wired via `config/loomcycle.yaml`). |
 | `landing` | Node (`./landing`, built) | Serves `cloud-web/`, proxies the public reads `/healthz` + `/v1/config` (inner links), mints `substrate:tenant` tokens behind Cloudflare Access, and — with `LOOMCYCLE_AUTH_MANAGE_TOKEN` — runs signup and team management on loomcycle's password gate. |
 | `cloudflared` | `cloudflare/cloudflared` | Outbound tunnel; routes managed in the Cloudflare dashboard (token method). |
@@ -153,10 +154,13 @@ file is kept in step with the TrueNAS deployment, which shares the Ollama host.
   secret authenticates each call.
 - **`LOOMCYCLE_HTTP_HOST_ALLOWLIST=*`** lets agents fetch any host — permissive on
   a public box. Tighten for production.
-- **The workspace worker has effective host-root via the Docker socket** — the one
-  privileged component by design; no host port, and the session containers it
-  starts hold no such right (read-only root, no capabilities, no network but the
-  runtime's egress routes).
+- **The `docker-filter` holds the Docker socket and has effective host-root over
+  what it lets through** — the one privileged component by design. The workspace
+  worker does not hold the socket: it reaches the filter on the shared netns's
+  loopback, and the filter forwards only what the worker's engine sends (its
+  session image and user, binds below its two directories) and refuses the rest.
+  No host port; the session containers hold no such right (read-only root, no
+  capabilities, no network but the runtime's egress routes). Needs Docker 25+.
 - Real secrets are authored **on the host only**; the repo ships no secret file.
 
 ## Quick start

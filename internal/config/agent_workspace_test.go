@@ -25,8 +25,8 @@ func TestLoad_WorkspaceReachesTheAgent(t *testing.T) {
 	}{
 		{"absent", "", nil},
 		{"read only", "    workspace: {ops: [read]}\n", &AgentWorkspace{Ops: []string{"read"}}},
-		{"everything", "    workspace:\n      ops: [read, write, exec]\n      open: true\n      share: true\n      templates: true\n      egress: [pypi, pypi-files]\n      engine: container\n",
-			&AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Share: true, Templates: true, Egress: []string{"pypi", "pypi-files"}, Engine: "container"}},
+		{"everything", "    workspace:\n      ops: [read, write, exec]\n      open: true\n      share: true\n      templates: true\n      link: true\n      egress: [pypi, pypi-files]\n      engine: container\n",
+			&AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Share: true, Templates: true, Link: true, Egress: []string{"pypi", "pypi-files"}, Engine: "container"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := loadYAMLString(t, workspaceYAMLHead+tc.field)
@@ -181,9 +181,9 @@ func TestWorkspaceFromDiscovered_CarriesEveryKey(t *testing.T) {
 	if mirror.NumField() != own.NumField() {
 		t.Fatalf("agents.AgentWorkspace has %d fields, config.AgentWorkspace %d: add the new key to both and to workspaceFromDiscovered", mirror.NumField(), own.NumField())
 	}
-	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
+	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
 	got := workspaceFromDiscovered(in)
-	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
+	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("workspaceFromDiscovered = %+v, want %+v", got, want)
 	}
@@ -222,6 +222,46 @@ func TestWorkspaceEgressWarnings_AdviseANameNoRouteCanHave(t *testing.T) {
 			}
 			if tc.want && (len(got) != 1 || !strings.Contains(got[0], `"crm"`) || !strings.Contains(got[0], `agent "data"`)) {
 				t.Errorf("advisories = %q, want one naming crm on agent data", got)
+			}
+			if !tc.want && len(got) != 0 {
+				t.Errorf("advisories = %q, want none", got)
+			}
+		})
+	}
+}
+
+// RFC HL §6: an agent granted workspace.link while the operator's
+// workspace.link is off declares nothing, so load advises on it; with the
+// link on, or without the grant, nothing is said.
+func TestWorkspaceLinkWarnings_AdviseAGrantWhileTheLinkIsOff(t *testing.T) {
+	agent := func(link bool) string {
+		l := ""
+		if link {
+			l = ", link: true"
+		}
+		return "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Workspace]\n    workspace: {ops: [read, exec], open: true" + l + "}\n"
+	}
+	for _, tc := range []struct {
+		name, block string
+		want        bool
+	}{
+		{"granted, link off", agent(true), true},
+		{"granted, link on", "workspace:\n  link:\n    enabled: true\n" + agent(true), false},
+		{"not granted, link off", agent(false), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadConversion(t, tc.block)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, w := range cfg.Warnings {
+				if strings.Contains(w, "workspace.link") {
+					got = append(got, w)
+				}
+			}
+			if tc.want && (len(got) != 1 || !strings.Contains(got[0], `agent "app"`) || !strings.Contains(got[0], "workspace.link.enabled is off")) {
+				t.Errorf("advisories = %q, want one naming agent app and workspace.link.enabled", got)
 			}
 			if !tc.want && len(got) != 0 {
 				t.Errorf("advisories = %q, want none", got)
