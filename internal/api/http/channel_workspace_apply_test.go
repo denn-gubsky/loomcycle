@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -423,5 +424,63 @@ func TestReplayTranscript_NamesTheSentinelsOnlyOnAWorkspacesChannel(t *testing.T
 	}
 	if got := replay(channelInputRow{Channel: "app/events", Stored: "app/events", Messages: msg}); !strings.Contains(got, "published by "+wsspec.PublisherApp) {
 		t.Errorf("ordinary channel replayed as:\n%s", got)
+	}
+}
+
+// A workspace's channels are exempt from max_per_run, so what bounds them is
+// that a run listens only to its live workspaces' channels: adding a listen
+// of one prunes those of every workspace that no longer resolves for the
+// run (gone, or not ready), with the ordinary unlisten rows. Three
+// workspaces opened, listened to and released in turn leave only the live
+// one's listens.
+func TestRunListener_AWorkspaceListenPrunesReleasedWorkspaces(t *testing.T) {
+	h, l, run, _, ctx := applyFixture(t)
+	release := []func(id string){
+		func(id string) { // its row deleted
+			if _, err := h.st.WorkspaceDelete(context.Background(), "", id); err != nil {
+				t.Fatal(err)
+			}
+		},
+		func(id string) { // its row releasing
+			if ok, err := h.st.WorkspaceSetState(context.Background(), "", id, store.WorkspaceReady, store.WorkspaceReleasing); err != nil || !ok {
+				t.Fatalf("release: %v %v", ok, err)
+			}
+		},
+		nil, // the last stays live
+	}
+	for i, rel := range release {
+		id, name := "ws_p"+strconv.Itoa(i), "job"+strconv.Itoa(i)
+		row := createSimNamed(t, h.st, run, id, name)
+		if _, err := l.Apply(ctx, row, *row.Channels); err != nil {
+			t.Fatal(err)
+		}
+		if rel != nil {
+			rel(id)
+		}
+	}
+	want := "@job2/_runtime=_ws/ws_p2/_runtime,@job2/done=_ws/ws_p2/done,@job2/progress=_ws/ws_p2/progress"
+	if got := listeningNames(l); got != want {
+		t.Fatalf("listening = %s, want only the live workspace's: %s", got, want)
+	}
+	evs, err := h.st.GetTranscript(ctx, run.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range listenRowsOf(evs) {
+		if !strings.HasPrefix(r.Channel, "@job2/") {
+			t.Errorf("the transcript still listens to %s", r.Channel)
+		}
+	}
+
+	// An explicit listen prunes too: job2 released, a listen of sim's done
+	// leaves only that.
+	if ok, err := h.st.WorkspaceSetState(context.Background(), "", "ws_p2", store.WorkspaceReady, store.WorkspaceLost); err != nil || !ok {
+		t.Fatalf("lose: %v %v", ok, err)
+	}
+	if err := l.Listen(ctx, tools.ChannelListenRequest{Name: "@sim/done", Stored: "_ws/ws_1/done", TenantID: "", Scope: "tenant", From: "oldest"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listeningNames(l); got != "@sim/done=_ws/ws_1/done" {
+		t.Fatalf("after an explicit listen: %s", got)
 	}
 }

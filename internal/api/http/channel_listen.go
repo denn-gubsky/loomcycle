@@ -192,6 +192,14 @@ func (l *runListener) Listen(ctx context.Context, req tools.ChannelListenRequest
 	if r := l.refusalFor(req.Stored); l.pump == nil || r != "" {
 		return fmt.Errorf("channel listen refused (%s)", r)
 	}
+	if id, _, ok := wsspec.Split(req.Stored); ok {
+		l.pruneWorkspaces(ctx, id)
+	}
+	return l.listen(ctx, req)
+}
+
+// listen is Listen without the refusal check and the prune.
+func (l *runListener) listen(ctx context.Context, req tools.ChannelListenRequest) error {
 	row := channelListenRow{Channel: req.Name, Stored: req.Stored, TenantID: req.TenantID, Scope: req.Scope, ScopeID: req.ScopeID, Wake: req.Wake}
 	from := channellisten.FromNow
 	if req.From == "oldest" {
@@ -244,6 +252,7 @@ func (l *runListener) Apply(ctx context.Context, ws store.WorkspaceRow, decl sto
 	if ws.ID == "" || ws.Name == "" || ws.OwnerRunID != l.runID || ws.TenantID != tenantID {
 		return tools.ChannelApplied{}, errors.New("channel listen: apply a declaration only to the run's own workspace")
 	}
+	l.pruneWorkspaces(ctx, ws.ID)
 	prefix := wsspec.RefPrefix + ws.Name + "/"
 	want := map[string]tools.ChannelListenRequest{}
 	add := func(name string, wake bool) {
@@ -286,7 +295,7 @@ func (l *runListener) Apply(ctx context.Context, ws store.WorkspaceRow, decl sto
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := l.Listen(ctx, want[name]); err != nil {
+		if err := l.listen(ctx, want[name]); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
@@ -300,6 +309,47 @@ func (l *runListener) Apply(ctx context.Context, ws store.WorkspaceRow, decl sto
 	l.mu.Unlock()
 	sort.Strings(out.Listening)
 	return out, errors.Join(errs...)
+}
+
+// pruneWorkspaces unlistens the run's listens of every workspace other than
+// keepID that no longer resolves for the run: its row gone, not ready, or
+// not the run's. A workspace's channels do not count against
+// channel_listen.max_per_run, so this is what bounds them: each listen of a
+// workspace channel first drops the dead workspaces' listens, and what is
+// left is at most workspace.max_per_run workspaces of max_channels+1
+// channels each. A store fault keeps that workspace's listens until the
+// next prune; listening to a dead channel costs reads, never a delivery.
+func (l *runListener) pruneWorkspaces(ctx context.Context, keepID string) {
+	l.mu.Lock()
+	byID := map[string][]string{}
+	for name, row := range l.listened {
+		if id, _, ok := wsspec.Split(row.Stored); ok && id != keepID {
+			byID[id] = append(byID[id], name)
+		}
+	}
+	l.mu.Unlock()
+	if len(byID) == 0 {
+		return
+	}
+	tenantID := tools.RunIdentity(ctx).TenantID
+	for id, names := range byID {
+		row, err := l.s.store.WorkspaceGet(ctx, tenantID, id)
+		var nf *store.ErrNotFound
+		switch {
+		case errors.As(err, &nf):
+		case err != nil:
+			slog.Warn("channel listen: read a workspace to prune its listens", "run_id", l.runID, "workspace", id, "err", err)
+			continue
+		case row.State == store.WorkspaceReady && row.OwnerRunID == l.runID:
+			continue
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if _, err := l.Unlisten(ctx, name); err != nil {
+				slog.Warn("channel listen: unlisten a released workspace's channel", "run_id", l.runID, "channel", name, "err", err)
+			}
+		}
+	}
 }
 
 // resume listens again, from the stored cursors, to what the run's

@@ -61,9 +61,12 @@ type Channel struct {
 
 // Bounded reports whether the channel counts against Options.MaxPerRun. A
 // workspace's own channel does not (RFC HL B5): the run listens to it
-// because the workspace declared it, and workspace.link.max_channels with
-// workspace.max_per_run bound those. It is read from the stored name, which
-// only the run's own workspace resolves to, so a caller cannot claim it.
+// because the workspace declared it. The pump does not bound those; the
+// run's listener does, by dropping a workspace's listens once it no longer
+// resolves for the run before it adds any, which leaves at most
+// workspace.max_per_run workspaces of workspace.link.max_channels+1
+// channels. It is read from the stored name, which only the run's own
+// workspace resolves to, so a caller cannot claim it.
 func (c Channel) Bounded() bool {
 	return !strings.HasPrefix(c.Stored, wsspec.ChannelPrefix)
 }
