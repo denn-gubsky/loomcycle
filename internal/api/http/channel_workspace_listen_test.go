@@ -85,3 +85,17 @@ func TestRunListener_AStatefulRunListensToNoWorkspaceChannel(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 }
+
+// A stateful run with both switches off keeps P1's refusal: the switch is
+// named first, as before workspace.link existed. With a switch on, a
+// stateful run is refused as stateful.
+func TestRunListener_AStatefulRunWithBothSwitchesOffIsListenOff(t *testing.T) {
+	off := newLinkServer(t, false, false).srv.newRunListener(context.Background(), "r1", "", "alice", true, nil)
+	if off.Refusal() != tools.ChannelListenOff || off.WorkspaceRefusal() != tools.ChannelListenOff {
+		t.Errorf("both off, stateful: refusals %q, %q; want listen_off for both", off.Refusal(), off.WorkspaceRefusal())
+	}
+	linkOnly := newLinkServer(t, false, true).srv.newRunListener(context.Background(), "r1", "", "alice", true, nil)
+	if linkOnly.Refusal() != tools.ChannelListenOff || linkOnly.WorkspaceRefusal() != tools.ChannelListenStateful || linkOnly.pump != nil {
+		t.Errorf("link only, stateful: refusals %q, %q, pump %v", linkOnly.Refusal(), linkOnly.WorkspaceRefusal(), linkOnly.pump)
+	}
+}

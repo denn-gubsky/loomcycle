@@ -95,19 +95,15 @@ type runListener struct {
 func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID string, stateful bool, emit func(providers.Event)) *runListener {
 	l := &runListener{s: s, runID: runID, tenantID: tenantID, userID: userID, emit: emit, runCtx: runCtx, listened: map[string]channelListenRow{}}
 	conf := s.cfg()
-	switch {
-	case conf == nil || s.store == nil || s.steerReg == nil:
+	if conf == nil || s.store == nil || s.steerReg == nil {
 		l.refusal, l.wsRefusal = tools.ChannelListenOff, tools.ChannelListenOff
 		return l
-	case stateful:
-		l.refusal, l.wsRefusal = tools.ChannelListenStateful, tools.ChannelListenStateful
-		return l
 	}
-	if !conf.ChannelListen.Enabled {
-		l.refusal = tools.ChannelListenOff
-	}
-	if !conf.ChannelListen.Enabled && !conf.Workspace.Link.Enabled {
-		l.wsRefusal = tools.ChannelListenOff
+	// A switch that is off is named before a stateful run, as in P1: the
+	// refusal says what an operator would have to change first.
+	l.refusal = listenRefusal(conf.ChannelListen.Enabled, stateful)
+	l.wsRefusal = listenRefusal(conf.ChannelListen.Enabled || conf.Workspace.Link.Enabled, stateful)
+	if l.wsRefusal != "" {
 		return l
 	}
 	cl := conf.ChannelListen.Resolved()
@@ -130,6 +126,18 @@ func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID 
 	})
 	safego.Go(runCtx, "channellisten.pump", func() { l.pump.Run(runCtx) })
 	return l
+}
+
+// listenRefusal is why a run may not listen under a switch: off, then a
+// stateful run, else none.
+func listenRefusal(on, stateful bool) string {
+	switch {
+	case !on:
+		return tools.ChannelListenOff
+	case stateful:
+		return tools.ChannelListenStateful
+	}
+	return ""
 }
 
 // wakeBudgetCheck refuses a wake while (tenant, user) is over a hard token
