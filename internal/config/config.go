@@ -8624,6 +8624,17 @@ func workspaceEgressWarnings(name string, a AgentDef, eg WorkspaceEgressConfig) 
 	return out
 }
 
+// workspaceLinkWarnings advises on an agent granted workspace.link while
+// the operator's workspace.link is off: every declaration it makes is
+// refused, so the grant reaches nothing. Never fatal: the operator may turn
+// the link on later.
+func workspaceLinkWarnings(name string, a AgentDef, link WorkspaceLinkConfig) []string {
+	if a.Workspace == nil || !a.Workspace.Link || link.Enabled {
+		return nil
+	}
+	return []string{fmt.Sprintf("agent %q: workspace.link is granted but workspace.link.enabled is off, so every channel declaration is refused; set workspace.link.enabled to let it declare workspace channels", name)}
+}
+
 // workspaceFromDiscovered converts a Markdown agent's workspace grant (the
 // agents package cannot import config, so it keeps its own copy of the shape).
 func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
@@ -8631,7 +8642,7 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 		return nil
 	}
 	return &AgentWorkspace{Ops: append([]string(nil), w.Ops...), Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates,
-		Roots: w.Roots, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...)}
+		Roots: w.Roots, Link: w.Link, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...)}
 }
 
 // NetPolicy is the operator's private-address policy (netguard.Policy), the
