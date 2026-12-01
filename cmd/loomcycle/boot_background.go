@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/usage"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
 // startBackground is boot phase 8, first part: the shared background
@@ -1002,6 +1003,13 @@ func (b *boot) startChannelsSweeper() {
 					slog.Error("channels sweep: run cursors", "err", err)
 				} else if n > 0 {
 					slog.Info("channels sweep: deleted the cursors of ended runs", "cursors", n)
+				}
+				// RFC HL P2: the channels of workspaces whose row is gone
+				// (a release whose drop failed, a worker's reconciliation).
+				if n, err := lifecycle.SweepOrphanChannels(ctx, storeIface, lifecycle.OrphanChannelSweepLimit); err != nil {
+					slog.Error("channels sweep: orphaned workspace channels", "err", err)
+				} else if n > 0 {
+					slog.Info("channels sweep: dropped orphaned workspace channels", "messages", n)
 				}
 				if now := time.Now(); now.Sub(lastFeedSweep) >= time.Hour {
 					lastFeedSweep = now
