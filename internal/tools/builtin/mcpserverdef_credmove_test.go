@@ -3,135 +3,260 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-// TestMCPServerDefFork_AMemberMayNotMoveInheritedCredentialHeaders (RFC HP §4,
-// D2): a member's fork that changes the url while it still names a $cred: /
-// $oauth: / ${run.*} credential the active version names is refused, with
-// promote or without, and writes no version; the refusal names the header
-// key, never its value. Removing the header, naming a credential of one's
-// own, keeping the url, a header with no credential reference, and an
-// operator's fork all pass.
-func TestMCPServerDefFork_AMemberMayNotMoveInheritedCredentialHeaders(t *testing.T) {
+// credDestEnv is an MCP tool with a tenant operator's server "gh" active in
+// tenant acme at credDestURLA, carrying a $cred:github header, and callers
+// signed in: the member dev, a colleague carol, the tenant operator ops and an
+// admin.
+type credDestEnv struct {
+	t                     *testing.T
+	tool                  *MCPServerDef
+	dev, carol, ops, root context.Context
+}
+
+const (
+	credDestURLA      = `"https://n8n.example.com/mcp"`
+	credDestURLB      = `"https://internal.example/mcp"`
+	credDestRefusal   = "an operator must set that destination first"
+	credDestStaticURL = "https://internal.example/static"
+)
+
+func newCredDestEnv(t *testing.T) *credDestEnv {
 	tool, _, done := mcpServerDefFixture(t)
 	t.Cleanup(done)
+	tool.Cfg.MCPServers["static-gh"] = config.MCPServer{Transport: "http", URL: credDestStaticURL}
 	base := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http"})
-	dev := signIn(base, tools.TierMember, "dev", []string{auth.ScopeRunsCreate})
-	ops := signIn(base, tools.TierOperatorPlane, "ops", []string{auth.ScopeTenant})
-	exec := func(ctx context.Context, input string) (map[string]any, string, bool) {
-		t.Helper()
-		res, err := tool.Execute(ctx, json.RawMessage(input))
-		if err != nil {
-			t.Fatalf("Execute %s: %v", input, err)
-		}
-		if res.IsError {
-			return nil, res.Text, true
-		}
-		return decodeResult(t, res.Text), res.Text, false
+	member := []string{auth.ScopeRunsCreate}
+	e := &credDestEnv{t: t, tool: tool,
+		dev:   signIn(base, tools.TierMember, "dev", member),
+		carol: signIn(base, tools.TierMember, "carol", member),
+		ops:   signIn(base, tools.TierOperatorPlane, "ops", []string{auth.ScopeTenant}),
+		root:  signIn(base, tools.TierOperatorPlane, "root", []string{auth.ScopeAdmin}),
 	}
-	versions := func(name string) int {
-		t.Helper()
-		rows, err := tool.Store.MCPServerDefListByName(context.Background(), name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(rows)
-	}
-	const (
-		urlA = `"https://n8n.example.com/mcp"`
-		urlB = `"https://internal.example/mcp"`
-	)
-	seed := func(ctx context.Context, name, headers string) {
-		t.Helper()
-		if _, text, refused := exec(ctx, `{"op":"create","name":"`+name+`","overlay":{"transport":"http","url":`+urlA+`,"headers":`+headers+`}}`); refused {
-			t.Fatalf("seed %s: %s", name, text)
-		}
-	}
-	fork := func(name, overlay string, promote bool) string {
-		p := "false"
-		if promote {
-			p = "true"
-		}
-		return `{"op":"fork","name":"` + name + `","promote":` + p + `,"overlay":` + overlay + `}`
-	}
+	e.mustOK(e.ops, `{"op":"create","name":"gh","overlay":{"transport":"http","url":`+credDestURLA+
+		`,"headers":{"Authorization":"Bearer $cred:github","X-Plain":"abc"}}}`)
+	return e
+}
 
-	// The operator's server, and one the member holds itself.
-	seed(ops, "gh", `{"Authorization":"Bearer $cred:github","X-Plain":"abc"}`)
-	seed(dev, "mine", `{"Authorization":"Bearer $cred:github"}`)
-	seed(ops, "oauthed", `{"Authorization":"Bearer $oauth:slack"}`)
-	seed(ops, "bearer", `{"Authorization":"Bearer ${run.user_bearer}"}`)
+func (e *credDestEnv) exec(ctx context.Context, input string) (map[string]any, string, bool) {
+	e.t.Helper()
+	res, err := e.tool.Execute(ctx, json.RawMessage(input))
+	if err != nil {
+		e.t.Fatalf("Execute %s: %v", input, err)
+	}
+	if res.IsError {
+		return nil, res.Text, true
+	}
+	return decodeResult(e.t, res.Text), res.Text, false
+}
 
-	refused := []struct{ what, input string }{
-		{"a url change keeping an inherited $cred: header", fork("gh", `{"url":`+urlB+`}`, false)},
-		{"the same on the member's own name, with promote", fork("mine", `{"url":`+urlB+`}`, true)},
-		{"a url change keeping an inherited $oauth: header", fork("oauthed", `{"url":`+urlB+`}`, false)},
-		{"a url change keeping an inherited ${run.*} header", fork("bearer", `{"url":`+urlB+`}`, false)},
-		{"a url change re-sending the parent's exact value", fork("gh", `{"url":`+urlB+`,"headers":{"Authorization":"Bearer $cred:github"}}`, false)},
+func (e *credDestEnv) mustOK(ctx context.Context, input string) map[string]any {
+	e.t.Helper()
+	out, text, refused := e.exec(ctx, input)
+	if refused {
+		e.t.Fatalf("%s: %s", input, text)
 	}
-	for _, c := range refused {
-		name := strings.Split(strings.Split(c.input, `"name":"`)[1], `"`)[0]
-		before := versions(name)
-		_, text, wasRefused := exec(dev, c.input)
-		switch {
-		case !wasRefused:
-			t.Errorf("%s: accepted", c.what)
-		case !strings.Contains(text, "Authorization") || !strings.Contains(text, "remove them or supply your own"):
-			t.Errorf("%s: refusal %q does not name the header and the way out", c.what, text)
-		case strings.Contains(text, "github") || strings.Contains(text, "slack") || strings.Contains(text, "user_bearer"):
-			t.Errorf("%s: refusal %q quotes a header value", c.what, text)
-		}
-		if after := versions(name); after != before {
-			t.Errorf("%s: refused but wrote a version (%d → %d)", c.what, before, after)
-		}
-	}
+	return out
+}
 
-	allowed := []struct {
-		what string
-		ctx  context.Context
-		in   string
-	}{
-		{"the credential header removed", dev, fork("gh", `{"url":`+urlB+`,"headers":{"X-Plain":"abc"}}`, false)},
-		{"the member's own header value", dev, fork("gh", `{"url":`+urlB+`,"headers":{"Authorization":"Bearer $cred:mine"}}`, false)},
-		{"the url unchanged, headers inherited", dev, fork("gh", `{"description":"same place"}`, false)},
-		{"the member's own name, url unchanged, with promote", dev, fork("mine", `{"description":"same place"}`, true)},
-		{"an operator moving inherited headers", ops, fork("gh", `{"url":`+urlB+`}`, false)},
+func (e *credDestEnv) versions(name string) int {
+	e.t.Helper()
+	rows, err := e.tool.Store.MCPServerDefListByName(context.Background(), name)
+	if err != nil {
+		e.t.Fatal(err)
 	}
-	for _, c := range allowed {
-		if _, text, wasRefused := exec(c.ctx, c.in); wasRefused {
-			t.Errorf("%s: refused: %s", c.what, text)
+	return len(rows)
+}
+
+// wantRefused asserts the D5 refusal, that it names no value or credential,
+// and that it wrote no version of name.
+func (e *credDestEnv) wantRefused(what string, ctx context.Context, name, input string, secrets ...string) {
+	e.t.Helper()
+	before := e.versions(name)
+	_, text, refused := e.exec(ctx, input)
+	if !refused || !strings.Contains(text, credDestRefusal) {
+		e.t.Errorf("%s: refused=%v %s", what, refused, text)
+	}
+	for _, s := range secrets {
+		if strings.Contains(text, s) {
+			e.t.Errorf("%s: refusal %q names %q", what, text, s)
 		}
 	}
-
-	// A header with no credential reference moves with the url.
-	seed(ops, "plain", `{"X-Plain":"abc"}`)
-	if _, text, wasRefused := exec(dev, fork("plain", `{"url":`+urlB+`}`, false)); wasRefused {
-		t.Errorf("a plain inherited header refused a url change: %s", text)
+	if after := e.versions(name); after != before {
+		e.t.Errorf("%s: refused but wrote a version (%d → %d)", what, before, after)
 	}
 }
 
-// The destination is every field that decides where a request goes; headers
-// and env decide only what is sent.
-func TestMCPDestinationChanged_CoversTransportURLCommandAndArgs(t *testing.T) {
-	p := mcpServerOverlay{Transport: "http", URL: "https://a", Command: "c", Args: []string{"x"}, Headers: map[string]string{"h": "1"}}
-	for what, d := range map[string]mcpServerOverlay{
-		"transport": {Transport: "stdio", URL: p.URL, Command: p.Command, Args: p.Args},
-		"url":       {Transport: p.Transport, URL: "https://b", Command: p.Command, Args: p.Args},
-		"command":   {Transport: p.Transport, URL: p.URL, Command: "d", Args: p.Args},
-		"args":      {Transport: p.Transport, URL: p.URL, Command: p.Command, Args: []string{"y"}},
+func (e *credDestEnv) wantAllowed(what string, ctx context.Context, input string) {
+	e.t.Helper()
+	if _, text, refused := e.exec(ctx, input); refused {
+		e.t.Errorf("%s: refused: %s", what, text)
+	}
+}
+
+func credDestFork(name, overlay string, promote bool) string {
+	p := "false"
+	if promote {
+		p = "true"
+	}
+	return `{"op":"fork","name":"` + name + `","promote":` + p + `,"overlay":` + overlay + `}`
+}
+
+func credDestCreate(name, url, headers string, promote bool) string {
+	p := "false"
+	if promote {
+		p = "true"
+	}
+	return `{"op":"create","name":"` + name + `","promote":` + p + `,"overlay":{"transport":"http","url":` + url + `,"headers":` + headers + `}}`
+}
+
+// TestMCPServerDefCredentialDestination_RefsGoOnlyWhereAnOperatorSent (RFC HP
+// D5): a member's version carrying a run-identity credential reference to a
+// destination no operator set for the name is refused — inherited or written,
+// in every spelling — with promote or without, writing no version. The same
+// references to the operator's destination pass, as does any url with no
+// reference, and the operator plane is not narrowed.
+func TestMCPServerDefCredentialDestination_RefsGoOnlyWhereAnOperatorSent(t *testing.T) {
+	e := newCredDestEnv(t)
+	for what, overlay := range map[string]string{
+		"the inherited header, url moved": `{"url":` + credDestURLB + `}`,
+		"the bare reference":              `{"url":` + credDestURLB + `,"headers":{"Authorization":"$cred:github"}}`,
+		"other surrounding text":          `{"url":` + credDestURLB + `,"headers":{"Authorization":" Token $cred:github; v=2"}}`,
+		"a re-cased key":                  `{"url":` + credDestURLB + `,"headers":{"authorization":"Bearer $cred:github"}}`,
+		"another key":                     `{"url":` + credDestURLB + `,"headers":{"X-Api-Key":"$cred:github"}}`,
+		"the member's own credential":     `{"url":` + credDestURLB + `,"headers":{"Authorization":"Bearer $cred:mine"}}`,
+		"an $oauth: reference":            `{"url":` + credDestURLB + `,"headers":{"Authorization":"Bearer $oauth:slack"}}`,
+		"a $ghapp: reference":             `{"url":` + credDestURLB + `,"headers":{"Authorization":"Bearer $ghapp:bot"}}`,
+		"the run's bearer":                `{"url":` + credDestURLB + `,"headers":{"Authorization":"Bearer ${run.user_bearer}"}}`,
+		"the bearer's default alias":      `{"url":` + credDestURLB + `,"headers":{"Authorization":"Bearer ${run.credentials.default}"}}`,
+		"a run credential":                `{"url":` + credDestURLB + `,"headers":{"Authorization":"Bearer ${run.credentials.jobs}"}}`,
+		"a name only a fallback supplies": `{"url":` + credDestURLB + `,"headers":{"Authorization":"Bearer $cred:${run.credentials.n:-github}"}}`,
+		"a transport change keeping it":   `{"transport":"streamable-http"}`,
 	} {
-		if !mcpDestinationChanged(d, p) {
-			t.Errorf("a %s change is not a destination change", what)
+		e.wantRefused(what, e.dev, "gh", credDestFork("gh", overlay, false), "github", "slack", "mine", "bot", "user_bearer")
+	}
+	e.wantRefused("with promote too", e.dev, "gh", credDestFork("gh", `{"url":`+credDestURLB+`}`, true))
+
+	e.wantAllowed("references to the operator's destination", e.dev, credDestFork("gh", `{"headers":{"Authorization":"Bearer $cred:mine"}}`, false))
+	e.wantAllowed("the references removed, url moved", e.dev, credDestFork("gh", `{"url":`+credDestURLB+`,"headers":{"X-Plain":"abc"}}`, false))
+	e.wantAllowed("the operator moving them", e.ops, credDestFork("gh", `{"url":`+credDestURLB+`}`, false))
+}
+
+// The tenant operator's destination counts though its version carries no
+// operator_authored bit (that bit is the admin authority): the active
+// version's recorded promoter class is operator (RFC HP D5).
+func TestMCPServerDefCredentialDestination_ATenantOperatorsActiveVersionCounts(t *testing.T) {
+	e := newCredDestEnv(t)
+	active, err := e.tool.Store.MCPServerDefGetActive(context.Background(), "acme", "gh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if definitionOperatorAuthored(active.Definition) {
+		t.Fatal("fixture: the tenant operator's version carries operator_authored; this test needs one that does not")
+	}
+	if active.ActivePromoter == nil || active.ActivePromoter.Class != store.DefPromoterOperator {
+		t.Fatalf("fixture: promoter %+v, want class operator", active.ActivePromoter)
+	}
+	e.wantAllowed("references to the tenant operator's destination", e.dev, credDestFork("gh", `{"headers":{"X-Api-Key":"$oauth:slack"}}`, false))
+}
+
+// An admin-authored version of the name counts even when it is not active, as
+// does a static yaml server of the name; a colleague member's destination does
+// not, nor does a destination no operator set for a brand-new name.
+func TestMCPServerDefCredentialDestination_WhoseDestinationCounts(t *testing.T) {
+	e := newCredDestEnv(t)
+	refs := `{"Authorization":"Bearer $cred:github"}`
+
+	// An admin's inactive version sanctions its destination for the name.
+	e.mustOK(e.root, credDestCreate("adm", credDestURLB, `{}`, false))
+	e.wantAllowed("the admin version's destination", e.dev, credDestCreate("adm", credDestURLB, refs, false))
+	e.wantRefused("another destination of that name", e.dev, "adm", credDestCreate("adm", credDestURLA, refs, false))
+
+	// A static yaml server of the name sanctions its destination.
+	e.wantAllowed("the static server's destination", e.dev, credDestCreate("static-gh", `"`+credDestStaticURL+`"`, refs, false))
+	e.wantRefused("another destination of the static name", e.dev, "static-gh", credDestCreate("static-gh", credDestURLA, refs, false))
+
+	// A colleague member's active server does not.
+	e.mustOK(e.carol, credDestCreate("col", credDestURLB, `{}`, true))
+	e.wantRefused("a colleague member's destination", e.dev, "col", credDestFork("col", `{"headers":`+refs+`}`, false))
+
+	// A brand-new name has no destination an operator set.
+	e.wantRefused("a brand-new name with references", e.dev, "fresh", credDestCreate("fresh", credDestURLB, refs, true))
+	e.wantRefused("a brand-new name with references, no promote", e.dev, "fresh", credDestCreate("fresh", credDestURLB, refs, false))
+	e.wantAllowed("a brand-new name with no references", e.dev, credDestCreate("fresh", credDestURLB, `{"X-Plain":"abc"}`, true))
+}
+
+// A version built where the member could not write it (here an operator's
+// unnarrowed fork of the member's own name) is refused at promote: the
+// promote asks the same question, and the active version stays.
+func TestMCPServerDefCredentialDestination_ThePromoteAsksAgain(t *testing.T) {
+	e := newCredDestEnv(t)
+	e.mustOK(e.dev, credDestCreate("mine", credDestURLA, `{}`, true))
+	before, err := e.tool.Store.MCPServerDefGetActive(context.Background(), "acme", "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := e.mustOK(e.ops, credDestFork("mine", `{"url":`+credDestURLB+`,"headers":{"Authorization":"Bearer $cred:github"}}`, false))
+	_, text, refused := e.exec(e.dev, `{"op":"promote","def_id":"`+built["def_id"].(string)+`"}`)
+	if !refused || !strings.Contains(text, credDestRefusal) {
+		t.Errorf("the member promoted a version sending references to no operator's destination: refused=%v %s", refused, text)
+	}
+	if after, err := e.tool.Store.MCPServerDefGetActive(context.Background(), "acme", "mine"); err != nil || after.DefID != before.DefID {
+		t.Errorf("the active version moved: %s → %s (%v)", before.DefID, after.DefID, err)
+	}
+}
+
+// listFaultStore fails the version listing the sanctioned set reads.
+type listFaultStore struct{ store.Store }
+
+func (listFaultStore) MCPServerDefListByName(context.Context, string) ([]store.MCPServerDefRow, error) {
+	return nil, errors.New("store unavailable")
+}
+
+// A store fault refuses: the check does not pass when the set could not be
+// read.
+func TestMCPServerDefCredentialDestination_AStoreFaultRefuses(t *testing.T) {
+	e := newCredDestEnv(t)
+	e.tool.Store = listFaultStore{e.tool.Store}
+	if _, _, refused := e.exec(e.dev, credDestFork("gh", `{"headers":{"Authorization":"Bearer $cred:mine"}}`, false)); !refused {
+		t.Error("a member's version with references passed while the destinations could not be read")
+	}
+}
+
+// The destination is every field that decides where a request goes, after env
+// expansion; headers and env decide only what is sent.
+func TestMCPDestination_KeysTransportURLCommandAndArgs(t *testing.T) {
+	t.Setenv("LOOMCYCLE_HP_TEST_HOST", "a.example")
+	p := mcpServerOverlay{Transport: "http", URL: "https://a.example/mcp", Headers: map[string]string{"h": "1"}}
+	for what, d := range map[string]mcpServerOverlay{
+		"transport": {Transport: "streamable-http", URL: p.URL},
+		"url":       {Transport: "http", URL: "https://b.example/mcp"},
+	} {
+		if mcpDestination(d) == mcpDestination(p) {
+			t.Errorf("a %s change keeps the destination", what)
 		}
 	}
-	same := p
-	same.Headers = map[string]string{"h": "2"}
-	same.Env = map[string]string{"e": "1"}
-	if mcpDestinationChanged(same, p) {
-		t.Error("a headers or env change reads as a destination change")
+	same := mcpServerOverlay{Transport: "http", URL: "https://${LOOMCYCLE_HP_TEST_HOST}/mcp", Headers: map[string]string{"h": "2"}, Env: map[string]string{"e": "1"}}
+	if mcpDestination(same) != mcpDestination(p) {
+		t.Error("an env-expanded url, or a headers or env change, reads as another destination")
+	}
+	s := mcpServerOverlay{Transport: "stdio", Command: "c", Args: []string{"x"}}
+	for what, d := range map[string]mcpServerOverlay{
+		"command": {Transport: "stdio", Command: "d", Args: s.Args},
+		"args":    {Transport: "stdio", Command: "c", Args: []string{"y"}},
+		"split":   {Transport: "stdio", Command: "c", Args: []string{"", "x"}},
+	} {
+		if mcpDestination(d) == mcpDestination(s) {
+			t.Errorf("a stdio %s change keeps the destination", what)
+		}
 	}
 }

@@ -293,9 +293,9 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	if err := m.validateOverlay(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	// A create of a name that has an active version writes a version of it,
-	// which can be promoted later: the same question as a fork (RFC HP D2).
-	if err := m.checkCredentialMove(ctx, tenantID, in.Name, "", def); err != nil {
+	// A version carrying run-identity credential references must go to a
+	// destination an operator set for the name (RFC HP D5), new name or not.
+	if err := m.checkCredentialDestination(ctx, tenantID, in.Name, def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
 
@@ -450,8 +450,8 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 	if err := m.validateOverlay(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	// Before any write or dial, with or without promote (RFC HP D2).
-	if err := m.checkCredentialMove(ctx, tenantID, in.Name, parentDefID, def); err != nil {
+	// Before any write or dial, with or without promote (RFC HP D5).
+	if err := m.checkCredentialDestination(ctx, tenantID, in.Name, def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 
@@ -670,7 +670,7 @@ func (m *MCPServerDef) promoteAndWireRegistry(ctx context.Context, row store.MCP
 	if err := memberPromoteGuard(ctx, m.Store, defFamilyMCPServer, m.staticServer, "promote", row.TenantID, row.Name); err != nil {
 		return err
 	}
-	if err := m.credentialMoveCheck(ctx, row); err != nil {
+	if err := m.credentialDestinationCheck(ctx, row); err != nil {
 		return err
 	}
 	// The pointer move and the registry Set are one step under the

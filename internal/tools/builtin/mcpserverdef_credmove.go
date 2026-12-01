@@ -9,157 +9,129 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	mcphttp "github.com/denn-gubsky/loomcycle/internal/tools/mcp/http"
 )
 
-// checkCredentialMove refuses a member's MCPServerDef version that sends its
-// requests somewhere other than a base version while it references a
-// credential the base references (RFC HP §4, D2).
+// checkCredentialDestination is RFC HP D5 (it supersedes D2's wording): on the
+// member plane, an MCPServerDef version that carries any run-identity
+// credential reference must send its requests to a destination an operator
+// already set for the name.
 //
-// A $cred:, $oauth: or $ghapp: header resolves per request from the RUN's
-// identity, and a ${run.*} one from the run's own caller. So a version whose
-// url points at the member's host, and which still names the credentials its
-// base names, would have every colleague's run send the colleague's own token
-// there, wherever the host allowlist admits it.
+// Why a destination and not inheritance: a colleague's run is offered every
+// dynamic MCP server of its tenant (mcp.DynamicToolsForRun, filtered by the
+// agent's tool globs), and a server's $cred:, $oauth:, $ghapp: and ${run.*}
+// references resolve from the CALLING run's identity. A member's server with
+// such references, pointed at the member's host, would collect colleagues'
+// tokens whether it inherited them or wrote them fresh.
 //
-// What closes the ways around it:
+// The sanctioned destinations of name (sanctionedDestinations) are those of
+// every live operator-authored version of it in the tenant and the shared tier,
+// of the active version when its recorded promoter class is operator (a
+// substrate:tenant operator's versions carry no operator_authored bit), and of
+// a static yaml server of that name. A version with no reference is not
+// narrowed. The set is read fresh each time, with no walk of a lineage a
+// member can shape. An empty set refuses, and so does a store fault.
 //
-//   - The question is which CREDENTIALS a header names (credentialRefNames),
-//     not its text or key: "$cred:x", " Bearer $cred:x", an X-Api-Key:
-//     $cred:x, a name only a ${run.*} fallback supplies, and the two
-//     spellings of the run's bearer all send the same secret.
-//   - The bases are versions the member cannot rewrite, never the parent
-//     alone (a two-step move would pass each step): the name's ACTIVE
-//     version in the tenant (else the shared tier's), and the nearest
-//     OPERATOR-authored version in the candidate's lineage. The second
-//     covers a name the member holds: promoting a moved version with no
-//     references would make it the active base, and the next fork could add
-//     them back at the new host. A version is matched against every base.
-//
-// Asked on fork and create (with or without promote: a stored version can be
-// promoted later) and again at every promote, so a version built some other
-// way cannot be made active by a member either. With no base there is
-// nothing a colleague's run reaches by the name yet. Removing such a header,
-// naming a credential no base names, and keeping a base's destination all
-// pass. The operator plane and runs are not narrowed, as with
-// memberPromoteGuard. The refusal names header keys only, never a value or a
-// credential name. A store fault refuses.
-func (m *MCPServerDef) checkCredentialMove(ctx context.Context, tenantID, name, parentDefID string, def mcpServerOverlay) error {
+// Asked on create and fork, with or without promote (a stored version can be
+// promoted later), and again at every promote. The operator plane and runs
+// are not narrowed, as with memberPromoteGuard. The refusal names canonical
+// header keys only, never a value or a credential name. A credential's
+// allowed_urls seal stays the second line of defence at resolution.
+func (m *MCPServerDef) checkCredentialDestination(ctx context.Context, tenantID, name string, def mcpServerOverlay) error {
 	if tools.IsOperatorPlane(ctx) || !tools.IsOffRunPlane(ctx) {
 		return nil
 	}
-	var bases []mcpServerOverlay
-	if active, ok, err := m.credentialMoveBase(ctx, tenantID, name); err != nil {
-		return err
-	} else if ok {
-		bases = append(bases, active)
-	}
-	if anc, ok, err := m.operatorAncestor(ctx, parentDefID); err != nil {
-		return err
-	} else if ok {
-		bases = append(bases, anc)
-	}
 	var keys []string
-	for _, base := range bases {
-		if !mcpDestinationChanged(def, base) {
-			continue
-		}
-		baseRefs := map[string]bool{}
-		for _, v := range base.Headers {
-			for _, n := range credentialRefNames(v) {
-				baseRefs[n] = true
-			}
-		}
-		for k, v := range def.Headers {
-			for _, n := range credentialRefNames(v) {
-				if baseRefs[n] {
-					keys = append(keys, http.CanonicalHeaderKey(k))
-					break
-				}
-			}
+	for k, v := range def.Headers {
+		if len(credentialRefNames(v)) > 0 {
+			keys = append(keys, http.CanonicalHeaderKey(k))
 		}
 	}
 	if len(keys) == 0 {
 		return nil
 	}
+	sanctioned, err := m.sanctionedDestinations(ctx, tenantID, name)
+	if err != nil {
+		return fmt.Errorf("read the destinations an operator set for %q: %w", name, err)
+	}
+	if sanctioned[mcpDestination(def)] {
+		return nil
+	}
 	sort.Strings(keys)
 	keys = slices.Compact(keys)
-	return fmt.Errorf("this version sends requests somewhere other than a version of %q you cannot rewrite, but its header(s) %s still name a credential that version names, which a colleague's run would send there; remove them or supply your own",
-		name, strings.Join(keys, ", "))
+	return fmt.Errorf("header(s) %s name a credential each run supplies, and this version sends them to a destination no operator has set for %q; an operator must set that destination first, or remove the references",
+		strings.Join(keys, ", "), name)
 }
 
-// credentialMoveCheck is checkCredentialMove for a stored definition, as the
-// promote path holds one.
-func (m *MCPServerDef) credentialMoveCheck(ctx context.Context, row store.MCPServerDefRow) error {
+// credentialDestinationCheck is checkCredentialDestination for a stored
+// version, as the promote path holds one.
+func (m *MCPServerDef) credentialDestinationCheck(ctx context.Context, row store.MCPServerDefRow) error {
 	var ov mcpServerOverlay
 	if err := json.Unmarshal(row.Definition, &ov); err != nil {
 		return fmt.Errorf("definition unmarshal: %w", err)
 	}
-	return m.checkCredentialMove(ctx, row.TenantID, row.Name, row.ParentDefID, ov)
+	return m.checkCredentialDestination(ctx, row.TenantID, row.Name, ov)
 }
 
-// maxLineageWalk bounds the ancestor walk; a lineage deeper than this is
-// judged against the active version alone.
-const maxLineageWalk = 64
-
-// operatorAncestor walks up from defID (inclusive) to the nearest version an
-// operator authored (its operator_authored bit). ok is false when the lineage
-// has none within maxLineageWalk, or defID is "". Row authorship by subject is
-// not recorded, so a version by another member is not told apart from the
-// caller's own; an operator's is.
-func (m *MCPServerDef) operatorAncestor(ctx context.Context, defID string) (mcpServerOverlay, bool, error) {
-	seen := map[string]bool{}
-	for i := 0; defID != "" && !seen[defID] && i < maxLineageWalk; i++ {
-		seen[defID] = true
-		row, err := m.Store.MCPServerDefGet(ctx, defID)
-		switch {
-		case isNotFound(err):
-			return mcpServerOverlay{}, false, nil
-		case err != nil:
-			return mcpServerOverlay{}, false, err
+// sanctionedDestinations is the set of destinations an operator set for name,
+// as seen from tenantID: every live operator-authored version of the name in
+// the tenant or the shared tier, the active version (tenant, else shared)
+// when its promoter class is operator, and a static yaml server of the name.
+func (m *MCPServerDef) sanctionedDestinations(ctx context.Context, tenantID, name string) (map[string]bool, error) {
+	out := map[string]bool{}
+	rows, err := m.Store.MCPServerDefListByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.Retired || (row.TenantID != tenantID && row.TenantID != "") {
+			continue
 		}
 		var ov mcpServerOverlay
 		if err := json.Unmarshal(row.Definition, &ov); err != nil {
-			return mcpServerOverlay{}, false, fmt.Errorf("ancestor definition unmarshal: %w", err)
+			return nil, fmt.Errorf("version %s unmarshal: %w", row.DefID, err)
 		}
 		if ov.OperatorAuthored {
-			return ov, true, nil
+			out[mcpDestination(ov)] = true
 		}
-		defID = row.ParentDefID
 	}
-	return mcpServerOverlay{}, false, nil
-}
-
-// credentialMoveBase reads the version a run of name in tenantID dials today:
-// the tenant's active version, else the shared tier's. ok is false when there
-// is none.
-func (m *MCPServerDef) credentialMoveBase(ctx context.Context, tenantID, name string) (mcpServerOverlay, bool, error) {
-	row, err := m.Store.MCPServerDefGetActive(ctx, tenantID, name)
+	active, err := m.Store.MCPServerDefGetActive(ctx, tenantID, name)
 	if isNotFound(err) && tenantID != "" {
-		row, err = m.Store.MCPServerDefGetActive(ctx, "", name)
+		active, err = m.Store.MCPServerDefGetActive(ctx, "", name)
 	}
 	switch {
 	case isNotFound(err):
-		return mcpServerOverlay{}, false, nil
 	case err != nil:
-		return mcpServerOverlay{}, false, err
+		return nil, err
+	case active.ActivePromoter != nil && active.ActivePromoter.Class == store.DefPromoterOperator:
+		var ov mcpServerOverlay
+		if err := json.Unmarshal(active.Definition, &ov); err != nil {
+			return nil, fmt.Errorf("active version unmarshal: %w", err)
+		}
+		out[mcpDestination(ov)] = true
 	}
-	var ov mcpServerOverlay
-	if err := json.Unmarshal(row.Definition, &ov); err != nil {
-		return mcpServerOverlay{}, false, fmt.Errorf("active definition unmarshal: %w", err)
+	if m.Cfg != nil {
+		if srv, ok := m.Cfg.MCPServers[name]; ok {
+			out[mcpDestination(mcpServerOverlay{Transport: srv.Transport, URL: srv.URL, Command: srv.Command, Args: srv.Args})] = true
+		}
 	}
-	return ov, true, nil
+	return out, nil
 }
 
-// mcpDestinationChanged reports whether def sends its requests somewhere other
-// than base: the transport, the url, or for stdio the command and its args.
-// Headers, env and the rest change what is sent, not where.
-func mcpDestinationChanged(def, base mcpServerOverlay) bool {
-	return def.Transport != base.Transport || def.URL != base.URL ||
-		def.Command != base.Command || !slices.Equal(def.Args, base.Args)
+// mcpDestination is where a version sends its requests, as one comparable
+// key: the transport and the url after env expansion, or for stdio the
+// command and its args. Headers, env and the rest decide what is sent, not
+// where. Exact match: another spelling of the same host is another
+// destination, which refuses rather than guesses.
+func mcpDestination(ov mcpServerOverlay) string {
+	if ov.Transport == "stdio" {
+		return "stdio\x00" + ov.Command + "\x00" + strings.Join(ov.Args, "\x00")
+	}
+	return ov.Transport + "\x00" + config.ExpandEnv(ov.URL)
 }
 
 // credentialRefNames names each credential a header value references, by
