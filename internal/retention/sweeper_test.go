@@ -166,7 +166,7 @@ func TestSweeper_KeepLastNAndActiveExclusionHonored(t *testing.T) {
 	}
 	// Promote a retired version (v3) as active AFTER retiring, so the pointer
 	// isn't cleared — the active guard must still exclude it.
-	if err := st.AgentDefSetActive(ctx, "", "agent-x", "v3", ""); err != nil {
+	if err := st.AgentDefSetActive(ctx, "", "agent-x", "v3", "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote v3: %v", err)
 	}
 
@@ -266,7 +266,7 @@ func TestSweeper_HookDefsReportedExportedAndPruned(t *testing.T) {
 	if err := st.HookDefSetRetired(ctx, "h1", true); err != nil {
 		t.Fatalf("retire h1: %v", err)
 	}
-	if err := st.HookDefSetActive(ctx, "", "guard", "h2", ""); err != nil {
+	if err := st.HookDefSetActive(ctx, "", "guard", "h2", "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote h2: %v", err)
 	}
 

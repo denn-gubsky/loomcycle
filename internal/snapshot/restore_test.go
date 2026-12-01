@@ -196,7 +196,7 @@ func TestRoundTrip_PreservesDefTenantID(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An active pointer in a non-empty tenant — the active section must carry it too.
-	if err := src.AgentDefSetActive(ctx, "acme", "a", "ad1", "agentX"); err != nil {
+	if err := src.AgentDefSetActive(ctx, "acme", "a", "ad1", "agentX", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -367,7 +367,7 @@ func TestRoundTrip_WithMCPServerDefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := src.MCPServerDefSetActive(ctx, "", def.Name, def.DefID, ""); err != nil {
+	if err := src.MCPServerDefSetActive(ctx, "", def.Name, def.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 

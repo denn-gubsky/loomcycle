@@ -71,6 +71,7 @@ func restoreAgentDefActiveSection(ctx context.Context, rs *restoreRun) error {
 				DefID:             e.DefID,
 				PromotedAt:        e.PromotedAt,
 				PromotedByAgentID: e.PromotedByAgentID,
+				Promoter:          defPromoterRow(e.Promoter),
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("agent_def_active %s: %v", e.Name, err))
@@ -143,6 +144,7 @@ func restoreSkillDefActiveSection(ctx context.Context, rs *restoreRun) error {
 				DefID:             e.DefID,
 				PromotedAt:        e.PromotedAt,
 				PromotedByAgentID: e.PromotedByAgentID,
+				Promoter:          defPromoterRow(e.Promoter),
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("skill_def_active %s: %v", e.Name, err))
@@ -295,6 +297,7 @@ func restoreHookDefActiveSection(ctx context.Context, rs *restoreRun) error {
 				DefID:             e.DefID,
 				PromotedAt:        e.PromotedAt,
 				PromotedByAgentID: e.PromotedByAgentID,
+				Promoter:          defPromoterRow(e.Promoter),
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("hook_def_active %s: %v", e.Name, err))
@@ -372,6 +375,7 @@ func restoreMCPServerDefActiveSection(ctx context.Context, rs *restoreRun) error
 				DefID:             e.DefID,
 				PromotedAt:        e.PromotedAt,
 				PromotedByAgentID: e.PromotedByAgentID,
+				Promoter:          defPromoterRow(e.Promoter),
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("mcp_server_def_active %s: %v", e.Name, err))

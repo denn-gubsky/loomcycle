@@ -25,7 +25,7 @@ func TestRoundTrip_WithHookDefs(t *testing.T) {
 	if _, err := src.HookDefCreate(ctx, store.HookDefRow{DefID: "hdf_2", Name: "gate", TenantID: "acme", ParentDefID: v1.DefID, Definition: def, ContentSHA256: "sha256:bb", Retired: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := src.HookDefSetActive(ctx, "acme", "gate", "hdf_1", ""); err != nil {
+	if err := src.HookDefSetActive(ctx, "acme", "gate", "hdf_1", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 

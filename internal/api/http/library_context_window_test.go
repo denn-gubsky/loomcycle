@@ -127,7 +127,7 @@ func TestUnifiedLibrary_Agents_ContextWindowResolvesInTheCallersTenant(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AgentDefSetActive(ctx, "acme", "shared", "def_acme_shared", ""); err != nil {
+	if err := s.AgentDefSetActive(ctx, "acme", "shared", "def_acme_shared", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 
