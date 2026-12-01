@@ -53,7 +53,7 @@ func newPinTenantHooks(t *testing.T) *pinTenantHooks {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := srv.store.HookDefSetActive(ctx, h.tenant, "gate", row.DefID, ""); err != nil {
+		if err := srv.store.HookDefSetActive(ctx, h.tenant, "gate", row.DefID, "", store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 	}

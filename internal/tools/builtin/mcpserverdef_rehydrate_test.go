@@ -28,7 +28,7 @@ func seedMCPDef(t *testing.T, s store.Store, defID, tenant, name, url string, ac
 		t.Fatal(err)
 	}
 	if active {
-		if err := s.MCPServerDefSetActive(ctx, tenant, name, defID, ""); err != nil {
+		if err := s.MCPServerDefSetActive(ctx, tenant, name, defID, "", store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 	}

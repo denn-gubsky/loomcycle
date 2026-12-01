@@ -24,7 +24,7 @@ func seedAgentVersion(t *testing.T, st store.Store, tenant, name, def string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AgentDefSetActive(ctx, tenant, name, row.DefID, ""); err != nil {
+	if err := st.AgentDefSetActive(ctx, tenant, name, row.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 }

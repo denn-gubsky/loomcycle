@@ -63,7 +63,7 @@ func TestRegisterAgent_AMemberCannotShadowADefinedAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.st.AgentDefSetActive(ctx, "acme", "linker", row.DefID, "ops"); err != nil {
+	if err := h.st.AgentDefSetActive(ctx, "acme", "linker", row.DefID, "ops", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	memberScopes, _ := auth.GrantableUserScopes("tenant")

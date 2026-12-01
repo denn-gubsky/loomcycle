@@ -2775,7 +2775,8 @@ func (s *Store) SnapshotReadAgentDefs(ctx context.Context) ([]store.AgentDefRow,
 // SnapshotReadAgentDefActive implements store.Store.
 func (s *Store) SnapshotReadAgentDefActive(ctx context.Context) ([]store.AgentDefActiveEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM agent_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -2788,13 +2789,18 @@ func (s *Store) SnapshotReadAgentDefActive(ctx context.Context) ([]store.AgentDe
 			e          store.AgentDefActiveEntry
 			promotedNs int64
 			promoter   sql.NullString
+			pSubject   sql.NullString
+			pClass     sql.NullString
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan agent_def_active: %w", err)
 		}
 		e.PromotedAt = time.Unix(0, promotedNs)
 		if promoter.Valid {
 			e.PromotedByAgentID = promoter.String
+		}
+		if e.Promoter, err = sqlshared.DefPromoterFromColumns(pSubject.Valid, pSubject.String, pClass.Valid, pClass.String); err != nil {
+			return nil, fmt.Errorf("agent_def_active %q: %w", e.Name, err)
 		}
 		out = append(out, e)
 	}
@@ -2860,7 +2866,8 @@ func (s *Store) SnapshotReadSkillDefs(ctx context.Context) ([]store.SkillDefRow,
 // SnapshotReadSkillDefActive implements store.Store.
 func (s *Store) SnapshotReadSkillDefActive(ctx context.Context) ([]store.SkillDefActiveEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM skill_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -2873,13 +2880,18 @@ func (s *Store) SnapshotReadSkillDefActive(ctx context.Context) ([]store.SkillDe
 			e          store.SkillDefActiveEntry
 			promotedNs int64
 			promoter   sql.NullString
+			pSubject   sql.NullString
+			pClass     sql.NullString
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan skill_def_active: %w", err)
 		}
 		e.PromotedAt = time.Unix(0, promotedNs)
 		if promoter.Valid {
 			e.PromotedByAgentID = promoter.String
+		}
+		if e.Promoter, err = sqlshared.DefPromoterFromColumns(pSubject.Valid, pSubject.String, pClass.Valid, pClass.String); err != nil {
+			return nil, fmt.Errorf("skill_def_active %q: %w", e.Name, err)
 		}
 		out = append(out, e)
 	}
@@ -2954,7 +2966,7 @@ func (s *Store) SnapshotReadTeamDefs(ctx context.Context) ([]store.TeamDefRow, e
 func (s *Store) SnapshotReadTeamDefActive(ctx context.Context) ([]store.TeamDefActiveEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
-		        promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner
+		        promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner, promoter_class
 		 FROM teamdef_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -2969,15 +2981,16 @@ func (s *Store) SnapshotReadTeamDefActive(ctx context.Context) ([]store.TeamDefA
 			promoter       sql.NullString
 			opKey, isolate sql.NullBool
 			aclOwner       sql.NullString
+			class          sql.NullString
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID, &opKey, &isolate, &aclOwner); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID, &opKey, &isolate, &aclOwner, &class); err != nil {
 			return nil, fmt.Errorf("scan teamdef_active: %w", err)
 		}
 		e.PromotedAt = time.Unix(0, promotedNs)
 		if promoter.Valid {
 			e.PromotedByAgentID = promoter.String
 		}
-		if e.Promoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner); err != nil {
+		if e.Promoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner, class); err != nil {
 			return nil, fmt.Errorf("team %q: %w", e.Name, err)
 		}
 		out = append(out, e)
@@ -3036,7 +3049,8 @@ func (s *Store) SnapshotReadHookDefs(ctx context.Context) ([]store.HookDefRow, e
 // SnapshotReadHookDefActive implements store.Store.
 func (s *Store) SnapshotReadHookDefActive(ctx context.Context) ([]store.HookDefActiveEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM hook_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -3049,12 +3063,17 @@ func (s *Store) SnapshotReadHookDefActive(ctx context.Context) ([]store.HookDefA
 			e          store.HookDefActiveEntry
 			promotedNs int64
 			promoter   sql.NullString
+			pSubject   sql.NullString
+			pClass     sql.NullString
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan hook_def_active: %w", err)
 		}
 		e.PromotedAt = time.Unix(0, promotedNs)
 		e.PromotedByAgentID = promoter.String
+		if e.Promoter, err = sqlshared.DefPromoterFromColumns(pSubject.Valid, pSubject.String, pClass.Valid, pClass.String); err != nil {
+			return nil, fmt.Errorf("hook_def_active %q: %w", e.Name, err)
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -3122,7 +3141,8 @@ func (s *Store) SnapshotReadMCPServerDefs(ctx context.Context) ([]store.MCPServe
 // SnapshotReadMCPServerDefActive — v0.9.x mirror.
 func (s *Store) SnapshotReadMCPServerDefActive(ctx context.Context) ([]store.MCPServerDefActiveEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM mcp_server_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -3135,13 +3155,18 @@ func (s *Store) SnapshotReadMCPServerDefActive(ctx context.Context) ([]store.MCP
 			e          store.MCPServerDefActiveEntry
 			promotedNs int64
 			promoter   sql.NullString
+			pSubject   sql.NullString
+			pClass     sql.NullString
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan mcp_server_def_active: %w", err)
 		}
 		e.PromotedAt = time.Unix(0, promotedNs)
 		if promoter.Valid {
 			e.PromotedByAgentID = promoter.String
+		}
+		if e.Promoter, err = sqlshared.DefPromoterFromColumns(pSubject.Valid, pSubject.String, pClass.Valid, pClass.String); err != nil {
+			return nil, fmt.Errorf("mcp_server_def_active %q: %w", e.Name, err)
 		}
 		out = append(out, e)
 	}
@@ -3536,9 +3561,13 @@ func (s *Store) SnapshotRestoreAgentDefActive(ctx context.Context, e store.Agent
 	if e.PromotedAt.IsZero() {
 		promotedNs = time.Now().UnixNano()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore agent_def_active: %w", err)
+	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO agent_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES (?, ?, ?, ?, ?)`,
-		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID),
+		`INSERT OR IGNORE INTO agent_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore agent_def_active: %w", err)
@@ -3587,9 +3616,13 @@ func (s *Store) SnapshotRestoreSkillDefActive(ctx context.Context, e store.Skill
 	if e.PromotedAt.IsZero() {
 		promotedNs = time.Now().UnixNano()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore skill_def_active: %w", err)
+	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO skill_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES (?, ?, ?, ?, ?)`,
-		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID),
+		`INSERT OR IGNORE INTO skill_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore skill_def_active: %w", err)
@@ -3645,11 +3678,16 @@ func (s *Store) SnapshotRestoreTeamDefActive(ctx context.Context, e store.TeamDe
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore teamdef_active: %w", err)
 	}
+	class, err := sqlshared.TeamDefPromoterClassArg(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore teamdef_active: %w", err)
+	}
 	res, err := s.db.ExecContext(ctx,
 		`INSERT OR IGNORE INTO teamdef_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id,
-		                                      promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID), opKey, isolate, aclOwner,
+		                                      promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner,
+		                                      promoter_class)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID), opKey, isolate, aclOwner, class,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore teamdef_active: %w", err)
@@ -3697,9 +3735,13 @@ func (s *Store) SnapshotRestoreHookDefActive(ctx context.Context, e store.HookDe
 	if e.PromotedAt.IsZero() {
 		promotedNs = time.Now().UnixNano()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore hook_def_active: %w", err)
+	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO hook_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES (?, ?, ?, ?, ?)`,
-		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID),
+		`INSERT OR IGNORE INTO hook_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore hook_def_active: %w", err)
@@ -3746,9 +3788,13 @@ func (s *Store) SnapshotRestoreMCPServerDefActive(ctx context.Context, e store.M
 	if e.PromotedAt.IsZero() {
 		promotedNs = time.Now().UnixNano()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore mcp_server_def_active: %w", err)
+	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO mcp_server_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES (?, ?, ?, ?, ?)`,
-		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID),
+		`INSERT OR IGNORE INTO mcp_server_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore mcp_server_def_active: %w", err)
@@ -6329,7 +6375,7 @@ func (s *Store) DeleteDefVersions(ctx context.Context, defType string, defIDs []
 // (tenantID, name). RFC N: validates the def belongs to BOTH the named
 // agent AND the supplied tenant — a def can only be promoted within its
 // own tenant.
-func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	// Validate def_id exists + matches (name, tenant) (defence-in-depth;
 	// the FK isn't enforced without foreign_keys PRAGMA).
 	var (
@@ -6349,14 +6395,20 @@ func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, pr
 	if rowTenant != tenantID {
 		return fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("agent_def_active: %w", err)
+	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
 		    def_id               = excluded.def_id,
 		    promoted_at          = excluded.promoted_at,
-		    promoted_by_agent_id = excluded.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
+		    promoted_by_agent_id = excluded.promoted_by_agent_id,
+		    promoter_subject     = excluded.promoter_subject,
+		    promoter_class       = excluded.promoter_class`,
+		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	return err
 }
@@ -6365,15 +6417,27 @@ func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, pr
 // *ErrNotFound when no pointer exists — caller falls through to
 // cfg.Agents.
 func (s *Store) AgentDefGetActive(ctx context.Context, tenantID, name string) (store.AgentDefRow, error) {
-	var defID string
-	err := s.db.QueryRowContext(ctx, `SELECT def_id FROM agent_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass sql.NullString
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT def_id, promoter_subject, promoter_class FROM agent_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if err == sql.ErrNoRows {
 		return store.AgentDefRow{}, &store.ErrNotFound{Kind: "agent_def_active", ID: name}
 	}
 	if err != nil {
 		return store.AgentDefRow{}, err
 	}
-	return s.AgentDefGet(ctx, defID)
+	promoter, err := sqlshared.DefPromoterFromColumns(promoterSubject.Valid, promoterSubject.String, promoterClass.Valid, promoterClass.String)
+	if err != nil {
+		return store.AgentDefRow{}, fmt.Errorf("agent_def_active %q: %w", name, err)
+	}
+	row, err := s.AgentDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 // AgentDefSetRetired flips the `retired` flag on one row. The row
@@ -6416,7 +6480,11 @@ func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bo
 // AgentDefSetActiveRetireOthers moves the active pointer and retires every
 // other live version of (tenantID, name) in one transaction. See the store
 // interface doc.
-func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, refuseOperatorAuthored bool) ([]string, error) {
+func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter, refuseOperatorAuthored bool) ([]string, error) {
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return nil, fmt.Errorf("agent_def_active: %w", err)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -6438,13 +6506,15 @@ func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, nam
 		return nil, fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
 		    def_id               = excluded.def_id,
 		    promoted_at          = excluded.promoted_at,
-		    promoted_by_agent_id = excluded.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
+		    promoted_by_agent_id = excluded.promoted_by_agent_id,
+		    promoter_subject     = excluded.promoter_subject,
+		    promoter_class       = excluded.promoter_class`,
+		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
 	); err != nil {
 		return nil, err
 	}
@@ -6721,7 +6791,7 @@ func (s *Store) SkillDefListNames(ctx context.Context) ([]store.SkillDefNameSumm
 // (tenantID, name). RFC N: validates the def belongs to BOTH the named
 // skill AND the supplied tenant — a def can only be promoted within its
 // own tenant.
-func (s *Store) SkillDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) SkillDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	var (
 		rowName   string
 		rowTenant string
@@ -6739,28 +6809,46 @@ func (s *Store) SkillDefSetActive(ctx context.Context, tenantID, name, defID, pr
 	if rowTenant != tenantID {
 		return fmt.Errorf("skill_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("skill_def_active: %w", err)
+	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO skill_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO skill_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
 		    def_id               = excluded.def_id,
 		    promoted_at          = excluded.promoted_at,
-		    promoted_by_agent_id = excluded.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
+		    promoted_by_agent_id = excluded.promoted_by_agent_id,
+		    promoter_subject     = excluded.promoter_subject,
+		    promoter_class       = excluded.promoter_class`,
+		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	return err
 }
 
 func (s *Store) SkillDefGetActive(ctx context.Context, tenantID, name string) (store.SkillDefRow, error) {
-	var defID string
-	err := s.db.QueryRowContext(ctx, `SELECT def_id FROM skill_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass sql.NullString
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT def_id, promoter_subject, promoter_class FROM skill_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if err == sql.ErrNoRows {
 		return store.SkillDefRow{}, &store.ErrNotFound{Kind: "skill_def_active", ID: name}
 	}
 	if err != nil {
 		return store.SkillDefRow{}, err
 	}
-	return s.SkillDefGet(ctx, defID)
+	promoter, err := sqlshared.DefPromoterFromColumns(promoterSubject.Valid, promoterSubject.String, promoterClass.Valid, promoterClass.String)
+	if err != nil {
+		return store.SkillDefRow{}, fmt.Errorf("skill_def_active %q: %w", name, err)
+	}
+	row, err := s.SkillDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 func (s *Store) SkillDefSetRetired(ctx context.Context, defID string, retired bool) error {
@@ -6978,11 +7066,12 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 			COALESCE(ad.bootstrapped_from_static, 0) AS active_from_config,
 			a.promoter_operator_key_restricted,
 			a.promoter_isolated,
-			a.promoter_acl_owner
+			a.promoter_acl_owner,
+			a.promoter_class
 		FROM teamdefs d
 		LEFT JOIN teamdef_active a ON a.name = d.name AND a.tenant_id = d.tenant_id
 		LEFT JOIN teamdefs ad      ON ad.def_id = a.def_id
-		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner
+		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class
 		ORDER BY d.tenant_id, d.name`)
 	if err != nil {
 		return nil, err
@@ -6995,8 +7084,8 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 		var updatedAt int64
 		var activeRetired, activeFromConfig int
 		var opKey, isolate sql.NullBool
-		var aclOwner sql.NullString
-		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &updatedAt, &ns.ActiveDefID, &activeRetired, &activeFromConfig, &opKey, &isolate, &aclOwner); err != nil {
+		var aclOwner, class sql.NullString
+		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &updatedAt, &ns.ActiveDefID, &activeRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class); err != nil {
 			return nil, err
 		}
 		ns.LastUpdated = time.Unix(0, updatedAt)
@@ -7005,7 +7094,7 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 			ns.ActiveSource = store.TeamDefSourceConfig
 		}
 		var err error
-		if ns.ActivePromoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner); err != nil {
+		if ns.ActivePromoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner, class); err != nil {
 			return nil, fmt.Errorf("team %q: %w", ns.Name, err)
 		}
 		out = append(out, ns)
@@ -7039,19 +7128,25 @@ func (s *Store) TeamDefSetActive(ctx context.Context, tenantID, name, defID, pro
 	if err != nil {
 		return err
 	}
+	class, err := sqlshared.TeamDefPromoterClassArg(&store.TeamDefPromoter{ACLOwner: promoter.ACLOwner, Class: promoter.Class})
+	if err != nil {
+		return fmt.Errorf("teamdef_active: %w", err)
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO teamdef_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id,
-		                            promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		                            promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner,
+		                            promoter_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
 		    def_id                           = excluded.def_id,
 		    promoted_at                      = excluded.promoted_at,
 		    promoted_by_agent_id             = excluded.promoted_by_agent_id,
 		    promoter_operator_key_restricted = excluded.promoter_operator_key_restricted,
 		    promoter_isolated                = excluded.promoter_isolated,
-		    promoter_acl_owner               = excluded.promoter_acl_owner`,
+		    promoter_acl_owner               = excluded.promoter_acl_owner,
+		    promoter_class                   = excluded.promoter_class`,
 		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
-		promoter.OperatorKeyRestricted, promoter.Isolated, aclOwner,
+		promoter.OperatorKeyRestricted, promoter.Isolated, aclOwner, class,
 	)
 	return err
 }
@@ -7068,8 +7163,9 @@ func teamDefPromoterColumns(p *store.TeamDefPromoter) (opKey, isolated any) {
 // teamDefPromoterFromColumns reads the capture back. Either bit NULL means
 // not captured — never "unrestricted": the two are written together, so a
 // half-written pair is not a state a promote produces. The owner column is
-// read only for a captured promoter (sqlshared.SetTeamDefPromoterACLOwner).
-func teamDefPromoterFromColumns(opKey, isolated sql.NullBool, aclOwner sql.NullString) (*store.TeamDefPromoter, error) {
+// read only for a captured promoter (sqlshared.SetTeamDefPromoterACLOwner),
+// and so is the RFC HP class (sqlshared.SetTeamDefPromoterClass).
+func teamDefPromoterFromColumns(opKey, isolated sql.NullBool, aclOwner, class sql.NullString) (*store.TeamDefPromoter, error) {
 	if !opKey.Valid || !isolated.Valid {
 		return nil, nil
 	}
@@ -7077,19 +7173,37 @@ func teamDefPromoterFromColumns(opKey, isolated sql.NullBool, aclOwner sql.NullS
 	if err := sqlshared.SetTeamDefPromoterACLOwner(p, aclOwner.Valid, aclOwner.String); err != nil {
 		return nil, err
 	}
+	if err := sqlshared.SetTeamDefPromoterClass(p, class.Valid, class.String); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
 func (s *Store) TeamDefGetActive(ctx context.Context, tenantID, name string) (store.TeamDefRow, error) {
-	var defID string
-	err := s.db.QueryRowContext(ctx, `SELECT def_id FROM teamdef_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID)
+	var (
+		defID           string
+		opKey, isolate  sql.NullBool
+		aclOwner, class sql.NullString
+	)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT def_id, promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner, promoter_class
+		 FROM teamdef_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID, &opKey, &isolate, &aclOwner, &class)
 	if err == sql.ErrNoRows {
 		return store.TeamDefRow{}, &store.ErrNotFound{Kind: "teamdef_active", ID: name}
 	}
 	if err != nil {
 		return store.TeamDefRow{}, err
 	}
-	return s.TeamDefGet(ctx, defID)
+	promoter, err := teamDefPromoterFromColumns(opKey, isolate, aclOwner, class)
+	if err != nil {
+		return store.TeamDefRow{}, fmt.Errorf("team %q: %w", name, err)
+	}
+	row, err := s.TeamDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = promoter
+	return row, nil
 }
 
 // TeamDefDelete hard-deletes every version of (tenantID, name) and its active
@@ -7375,7 +7489,7 @@ func (s *Store) HookDefListNames(ctx context.Context) ([]store.HookDefNameSummar
 // HookDefSetActive UPSERTs the hook_def_active pointer for (tenantID, name),
 // refusing a def whose name or tenant differs — a def can only be promoted
 // within its own tenant.
-func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	var (
 		rowName   string
 		rowTenant string
@@ -7393,28 +7507,46 @@ func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, pro
 	if rowTenant != tenantID {
 		return fmt.Errorf("hook_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("hook_def_active: %w", err)
+	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO hook_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO hook_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
 		    def_id               = excluded.def_id,
 		    promoted_at          = excluded.promoted_at,
-		    promoted_by_agent_id = excluded.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
+		    promoted_by_agent_id = excluded.promoted_by_agent_id,
+		    promoter_subject     = excluded.promoter_subject,
+		    promoter_class       = excluded.promoter_class`,
+		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	return err
 }
 
 func (s *Store) HookDefGetActive(ctx context.Context, tenantID, name string) (store.HookDefRow, error) {
-	var defID string
-	err := s.db.QueryRowContext(ctx, `SELECT def_id FROM hook_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass sql.NullString
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT def_id, promoter_subject, promoter_class FROM hook_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if err == sql.ErrNoRows {
 		return store.HookDefRow{}, &store.ErrNotFound{Kind: "hook_def_active", ID: name}
 	}
 	if err != nil {
 		return store.HookDefRow{}, err
 	}
-	return s.HookDefGet(ctx, defID)
+	promoter, err := sqlshared.DefPromoterFromColumns(promoterSubject.Valid, promoterSubject.String, promoterClass.Valid, promoterClass.String)
+	if err != nil {
+		return store.HookDefRow{}, fmt.Errorf("hook_def_active %q: %w", name, err)
+	}
+	row, err := s.HookDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 func (s *Store) HookDefSetRetired(ctx context.Context, defID string, retired bool) error {
@@ -7642,7 +7774,7 @@ func (s *Store) MCPServerDefListNames(ctx context.Context) ([]store.MCPServerDef
 // MCPServerDefSetActive UPSERTs the active pointer for (tenantID, name).
 // RFC N: validates the def belongs to BOTH the named server AND the
 // supplied tenant — a def can only be promoted within its own tenant.
-func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	var (
 		rowName   string
 		rowTenant string
@@ -7660,14 +7792,20 @@ func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID
 	if rowTenant != tenantID {
 		return fmt.Errorf("mcp_server_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("mcp_server_def_active: %w", err)
+	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO mcp_server_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES (?, ?, ?, ?, ?)
+		INSERT INTO mcp_server_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
 		    def_id               = excluded.def_id,
 		    promoted_at          = excluded.promoted_at,
-		    promoted_by_agent_id = excluded.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
+		    promoted_by_agent_id = excluded.promoted_by_agent_id,
+		    promoter_subject     = excluded.promoter_subject,
+		    promoter_class       = excluded.promoter_class`,
+		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	return err
 }
@@ -7676,15 +7814,27 @@ func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID
 // *ErrNotFound when no pointer exists. RFC N: tenantID "" = the shared/
 // operator/legacy tenant.
 func (s *Store) MCPServerDefGetActive(ctx context.Context, tenantID, name string) (store.MCPServerDefRow, error) {
-	var defID string
-	err := s.db.QueryRowContext(ctx, `SELECT def_id FROM mcp_server_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass sql.NullString
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT def_id, promoter_subject, promoter_class FROM mcp_server_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if err == sql.ErrNoRows {
 		return store.MCPServerDefRow{}, &store.ErrNotFound{Kind: "mcp_server_def_active", ID: name}
 	}
 	if err != nil {
 		return store.MCPServerDefRow{}, err
 	}
-	return s.MCPServerDefGet(ctx, defID)
+	promoter, err := sqlshared.DefPromoterFromColumns(promoterSubject.Valid, promoterSubject.String, promoterClass.Valid, promoterClass.String)
+	if err != nil {
+		return store.MCPServerDefRow{}, fmt.Errorf("mcp_server_def_active %q: %w", name, err)
+	}
+	row, err := s.MCPServerDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 func (s *Store) MCPServerDefSetRetired(ctx context.Context, defID string, retired bool) error {
