@@ -130,3 +130,36 @@ func TestOntologyTool_PlanPassesAProposalItem(t *testing.T) {
 		t.Errorf("changes items schema %v: want id, op proposal, and only op required", items)
 	}
 }
+
+// ontology op=plan takes a merge {op: merge, entry, into} (RFC GQ P7.10): its schema
+// names op merge and into, and into reaches the connector as HTTP's does.
+func TestOntologyTool_PlanPassesAMergeWithInto(t *testing.T) {
+	mc := &mockConnector{planRes: connector.PlanOntologyResult{Changes: []connector.OntologyPlannedChange{{Op: connector.OntologyPlanMerge}}}}
+	res, err := handleOntology(context.Background(), &handlerEnv{connector: mc}, json.RawMessage(`{"op":"plan","changes":[{"op":"merge","entry":"b1","into":"a1"}]}`))
+	if err != nil || res.IsError {
+		t.Fatalf("plan: %v %+v", err, res)
+	}
+	want := []connector.OntologyChange{{Op: connector.OntologyPlanMerge, Entry: "b1", Into: "a1"}}
+	if !reflect.DeepEqual(mc.planReq.Changes, want) {
+		t.Errorf("connector got %+v, want %+v", mc.planReq.Changes, want)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(ontologyToolSchema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := schema["properties"].(map[string]any)["changes"].(map[string]any)["items"].(map[string]any)
+	props, _ := items["properties"].(map[string]any)
+	ops, _ := props["op"].(map[string]any)["enum"].([]any)
+	if _, ok := props["into"]; !ok || !containsAny(ops, connector.OntologyPlanMerge) {
+		t.Errorf("changes items schema %v: want op merge and into", items)
+	}
+}
+
+func containsAny(list []any, v any) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}

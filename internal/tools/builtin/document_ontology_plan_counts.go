@@ -114,10 +114,11 @@ func (d *Document) countPlanDependents(ctx context.Context, key sqlmem.ScopeKey,
 				break
 			}
 			scratch[i] = q.counts
-			if p.in.Op == connector.OntologyPlanRename && p.entry.Kind == planKindClass {
-				// The rename job rewrites this scope too (RFC GQ P5.4): a key it would move
-				// onto one another row holds is found here, before anything is written.
-				if _, collisions[i], serr = d.renameCollisions(sctx, at, renameOwnNames(p), strings.TrimSpace(p.in.Name)); serr != nil {
+			if to, ok := classJobTarget(p); ok {
+				// The rename job (and the merge job, RFC GQ P7.10) rewrites this scope too
+				// (RFC GQ P5.4): a key it would move onto one another row holds is found
+				// here, before anything is written.
+				if _, collisions[i], serr = d.renameCollisions(sctx, at, renameOwnNames(p), to); serr != nil {
 					break
 				}
 			}

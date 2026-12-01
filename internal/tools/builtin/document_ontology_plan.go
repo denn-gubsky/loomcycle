@@ -103,6 +103,8 @@ type plannedChange struct {
 	proposal string
 	// release is the release a rollback plans toward (op release), 0 for none.
 	release int64
+	// into is a merge's surviving class (op merge, RFC GQ P7.10).
+	into planEntry
 }
 
 // planRows is the ontology's chunk tree, every status included: the main document's
@@ -283,6 +285,12 @@ func (d *Document) planChangesAt(ctx context.Context, key sqlmem.ScopeKey, mscop
 					" stored keys would collide under the new name (job.collisions), so the rename would be refused")
 			}
 		}
+		if p.in.Op == connector.OntologyPlanMerge {
+			// What the class_merge job would do: the rename's steps, to the survivor's name.
+			if ch, err = d.mergeJobBlock(ctx, key, before, p, ch, out.Complete, out.ScopesSkipped); err != nil {
+				return out, planReadErr(err)
+			}
+		}
 		if len(p.retagMoves) > 0 {
 			// The write moves concept tags: say what the concept re-tag job would do (P5.5).
 			if ch.Job, err = d.retagJobPlan(ctx, key, p, out.ScopesSkipped); err != nil {
@@ -357,13 +365,16 @@ func validatePlanChanges(changes []connector.OntologyChange) error {
 	for i, ch := range changes {
 		at := "changes[" + strconv.Itoa(i) + "]"
 		if ch.Op == connector.OntologyPlanProposal {
-			if strings.TrimSpace(ch.ID) == "" || ch.Entry != "" || ch.Name != "" || ch.Parent != "" || ch.Body != "" || ch.Seq != 0 {
+			if strings.TrimSpace(ch.ID) == "" || ch.Entry != "" || ch.Name != "" || ch.Parent != "" || ch.Body != "" || ch.Seq != 0 || ch.Into != "" {
 				return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": proposal needs id (a proposal's chunk id) and nothing else")
 			}
 			continue
 		}
 		if ch.ID != "" {
 			return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": id is for op proposal only")
+		}
+		if ch.Into != "" && ch.Op != connector.OntologyPlanMerge {
+			return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": into is for op merge only")
 		}
 		if err := validateReleaseChange(at, ch, len(changes)); err != nil {
 			return err
@@ -386,6 +397,10 @@ func validatePlanChanges(changes []connector.OntologyChange) error {
 			if strings.TrimSpace(ch.Parent) == "" {
 				return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": move needs parent (a chunk id)")
 			}
+		case connector.OntologyPlanMerge:
+			if strings.TrimSpace(ch.Into) == "" || ch.Name != "" || ch.Parent != "" || ch.Body != "" || ch.Seq != 0 {
+				return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": merge needs into (the surviving class's chunk id) and nothing else")
+			}
 		case connector.OntologyPlanEdit:
 			if strings.TrimSpace(ch.Body) == "" || len(ch.Body) > ontologyPlanMaxBody {
 				return connector.WithMessage(connector.ErrOntologyPlanInvalid,
@@ -393,7 +408,7 @@ func validatePlanChanges(changes []connector.OntologyChange) error {
 			}
 		default:
 			return connector.WithMessage(connector.ErrOntologyPlanInvalid,
-				at+": unknown op "+strconv.Quote(ch.Op)+" (retire, unretire, rename, move, edit, delete, add, proposal or release)")
+				at+": unknown op "+strconv.Quote(ch.Op)+" (retire, unretire, rename, move, edit, delete, merge, add, proposal or release)")
 		}
 	}
 	return nil
@@ -632,6 +647,10 @@ func (d *Document) resolvePlanChange(ctx context.Context, key sqlmem.ScopeKey, m
 		// One chunk at a time, as an operator clears the status (document_ontology_retired.go).
 		ov.statuses[e.ChunkID] = ""
 		p.notes = append(p.notes, "the entry is offered for new writes again; entries under it stay retired until each is unretired")
+	case connector.OntologyPlanMerge:
+		if err := resolvePlanMerge(at, p, before, rows, entries, ov); err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
@@ -917,6 +936,11 @@ var planEffects = map[string]map[string]string{
 // planEffect is what the change does to the named dependent.
 func planEffect(name string, p *plannedChange) string {
 	op := p.in.Op
+	if op == connector.OntologyPlanMerge {
+		// The merged class is retired first and its rows rewritten to the survivor's
+		// name: everything resting on it is reworked as a retirement leaves it.
+		op = connector.OntologyPlanRetire
+	}
 	if op == connector.OntologyPlanEdit {
 		// Any directive, not only @identity or a relation characteristic: what a
 		// directive changes for the rows resting on the entry (how they are read,

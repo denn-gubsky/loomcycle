@@ -299,6 +299,7 @@ export type {
   OntologyEntryChange,
   OntologyProposalChange,
   OntologyReleaseChange,
+  OntologyMergeChange,
   OntologyPlanEntry,
   OntologyPlanCount,
   OntologyPlannedChange,

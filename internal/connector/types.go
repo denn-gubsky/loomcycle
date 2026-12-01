@@ -1489,6 +1489,10 @@ const (
 	// declared, each carrying Release (RFC GQ P5.7, D8). It is the request's
 	// only change.
 	OntologyPlanRelease = "release"
+	// OntologyPlanMerge plans merging the class Entry into the class Into (RFC GQ
+	// P7.10): the class_merge job moves Entry's rows to Into's name, then Entry's
+	// entry goes, or stays retired when Into already records a former name.
+	OntologyPlanMerge = "merge"
 )
 
 // OntologyPlanMaxRequestBytes bounds one plan request on every transport, measured
@@ -1534,6 +1538,8 @@ type OntologyChange struct {
 	Body   string `json:"body,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Seq    int64  `json:"seq,omitempty"`
+	// Into is, for op merge only, the surviving class's chunk id (RFC GQ P7.10).
+	Into string `json:"into,omitempty"`
 }
 
 // PlanOntologyRequest asks what a set of changes would do to the tenant
@@ -1678,6 +1684,11 @@ type OntologyJobStatus struct {
 	ScopesTotal int   `json:"scopes_total,omitempty"`
 	CreatedAt   int64 `json:"created_at,omitempty"`
 	UpdatedAt   int64 `json:"updated_at,omitempty"`
+	// Alias is how a finished class merge (RFC GQ P7.10) ended: written (the
+	// merged class's entry went and the survivor records it as @renamed_from) or
+	// not_written (the survivor already records a former name, so the merged
+	// class stays retired as a tombstone). Absent for every other job.
+	Alias string `json:"alias,omitempty"`
 }
 
 // GetOntologyJobRequest reads a tenant's ontology job. Tenant: only an admin may

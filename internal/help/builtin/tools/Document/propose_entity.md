@@ -109,9 +109,15 @@ until an operator accepts it.
 A retire names only `entry`, and on a class it may add `merge_into`: the class
 its rows should be merged into, by chunk id or name. Both classes must be in
 force, not retired, and different, and neither may have a subclass. It is
-checked again when an operator accepts; until the merge job is built, accepting
-it is refused (`rename_job_pending`, "merge job not available yet") and nothing
-is written. The proposal is filed under the entry's section,
+checked again when an operator accepts. It plans as `{op: merge, entry, into}`,
+and accepting it (with the plan's fingerprint) retires the class, so nothing
+new may use its name, then starts the `class_merge` job: the rename job's
+steps, moving the class's rows to the survivor's name in every scope. When the
+job is done the class's entry is deleted and the survivor records it as
+`@renamed_from` (`alias: written`); a survivor that already records a former
+name keeps the merged class retired, as a tombstone (`alias: not_written`). A
+stored key that would collide under the survivor's name refuses the accept
+(`rename_identity_collision`): merge those subjects first. The proposal is filed under the entry's section,
 titled `edit: <name>` or `retire: <name>`, and the change travels as data in
 its fields (`change_proposal`), never in its text. An operator accepting one
 applies it to the entry in place, keeping its id: a retire retires the entry and
