@@ -4427,6 +4427,16 @@ button.primary:disabled {
   border-radius: 4px;
   font-size: 0.85em;
 }
+/* "Use another account" on the code step: a button that reads as a link. */
+.login-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--running);
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+}
 .login-input {
   padding: 0.6rem 0.7rem;
   border: 1px solid var(--border, #2a2f3a);

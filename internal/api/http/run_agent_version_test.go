@@ -31,7 +31,7 @@ func putAgentDef(t *testing.T, st store.Store, defID, name string, version int, 
 		t.Fatalf("AgentDefCreate %s: %v", defID, err)
 	}
 	if active {
-		if err := st.AgentDefSetActive(ctx, "", name, defID, ""); err != nil {
+		if err := st.AgentDefSetActive(ctx, "", name, defID, "", store.DefPromoter{}); err != nil {
 			t.Fatalf("AgentDefSetActive %s: %v", defID, err)
 		}
 	}

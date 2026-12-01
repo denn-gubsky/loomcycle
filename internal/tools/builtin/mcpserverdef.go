@@ -644,7 +644,7 @@ func (m *MCPServerDef) promoteAndWireRegistry(ctx context.Context, row store.MCP
 		// RFC N: promote within the def's OWN tenant. The store refuses a
 		// def whose tenant_id ≠ the passed tenant, so a caller can't point
 		// another tenant's active pointer at a def it owns.
-		if err = m.Store.MCPServerDefSetActive(ctx, row.TenantID, row.Name, row.DefID, promotedByAgentID); err != nil {
+		if err = m.Store.MCPServerDefSetActive(ctx, row.TenantID, row.Name, row.DefID, promotedByAgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return
 		}
 		// Parse the definition back into the in-memory spec for the registry.
@@ -813,7 +813,7 @@ func (m *MCPServerDef) execRediscover(ctx context.Context, in mcpServerDefInput)
 	if err != nil {
 		return errResult(fmt.Sprintf("rediscover: persist: %s", err)), nil
 	}
-	if err := m.Store.MCPServerDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+	if err := m.Store.MCPServerDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		return errResult(fmt.Sprintf("rediscover: promote: %s", err)), nil
 	}
 	return okJSON(map[string]any{

@@ -8,6 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // MCPCaller is the narrow interface the scheduler uses to fire
@@ -111,6 +112,12 @@ func (s *Scheduler) dispatchChannelPublish(ctx context.Context, scheduleName, us
 // falls back to the legacy behavior: user scope when the schedule has a
 // user_id, else global.
 func (s *Scheduler) resolvePublishTarget(ctx context.Context, tenantID, channel, userID, agentName string) (publishTarget, error) {
+	// A workspace's own channel (RFC HL §2) is refused at authoring; a row
+	// written before that check, or a resolver that is not wired (which
+	// would publish to any name), must not reach it either.
+	if wsspec.IsReservedChannelName(channel) {
+		return publishTarget{}, fmt.Errorf("channel.publish: channel %q is a workspace's own channel, which a schedule may not publish on", channel)
+	}
 	if s.chScope == nil {
 		if userID != "" {
 			return publishTarget{Scope: store.MemoryScopeUser, ScopeID: userID}, nil

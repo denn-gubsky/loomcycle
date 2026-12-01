@@ -76,6 +76,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/webui"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"go.opentelemetry.io/otel/trace"
@@ -3118,6 +3119,20 @@ func (s *Server) ChannelWriteDef(ctx context.Context, tenantID, channel string) 
 	if def, ok := s.cfg().Channels[channel]; ok {
 		// An operator's channel: its hooks are the operator's, whoever writes.
 		return channels.WriteDef{Hold: def.Hold, Hooked: def.HasHooks(), HookTenant: ""}, nil
+	}
+	// A workspace's own channel (RFC HL §2, plan B2) has no definition of
+	// its own: its bounds are the declaration's, checked before the write,
+	// and it carries no hold and no hooks. A name under the prefix that is
+	// not one is refused, as for a team's. An "@" name is an agent's
+	// reference, resolved to the stored name before anything is written.
+	if strings.HasPrefix(channel, wsspec.RefPrefix) {
+		return channels.WriteDef{}, fmt.Errorf("channel %q is a workspace reference, not a stored channel name", channel)
+	}
+	if strings.HasPrefix(channel, wsspec.ChannelPrefix) {
+		if _, _, ok := wsspec.Split(channel); !ok {
+			return channels.WriteDef{}, fmt.Errorf("channel %q is under the reserved %q prefix and names no workspace's channel", channel, wsspec.ChannelPrefix)
+		}
+		return channels.WriteDef{}, nil
 	}
 	if s.store == nil {
 		return channels.WriteDef{}, nil

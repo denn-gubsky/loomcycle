@@ -2760,7 +2760,8 @@ func (s *Store) SnapshotReadAgentDefs(ctx context.Context) ([]store.AgentDefRow,
 // SnapshotReadAgentDefActive implements store.Store.
 func (s *Store) SnapshotReadAgentDefActive(ctx context.Context) ([]store.AgentDefActiveEntry, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM agent_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -2772,12 +2773,17 @@ func (s *Store) SnapshotReadAgentDefActive(ctx context.Context) ([]store.AgentDe
 		var (
 			e        store.AgentDefActiveEntry
 			promoter *string
+			pSubject *string
+			pClass   *string
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan agent_def_active: %w", err)
 		}
 		if promoter != nil {
 			e.PromotedByAgentID = *promoter
+		}
+		if e.Promoter, err = defPromoterFromColumns(pSubject, pClass); err != nil {
+			return nil, fmt.Errorf("agent_def_active %q: %w", e.Name, err)
 		}
 		out = append(out, e)
 	}
@@ -2837,7 +2843,8 @@ func (s *Store) SnapshotReadSkillDefs(ctx context.Context) ([]store.SkillDefRow,
 // SnapshotReadSkillDefActive implements store.Store.
 func (s *Store) SnapshotReadSkillDefActive(ctx context.Context) ([]store.SkillDefActiveEntry, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM skill_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -2849,12 +2856,17 @@ func (s *Store) SnapshotReadSkillDefActive(ctx context.Context) ([]store.SkillDe
 		var (
 			e        store.SkillDefActiveEntry
 			promoter *string
+			pSubject *string
+			pClass   *string
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan skill_def_active: %w", err)
 		}
 		if promoter != nil {
 			e.PromotedByAgentID = *promoter
+		}
+		if e.Promoter, err = defPromoterFromColumns(pSubject, pClass); err != nil {
+			return nil, fmt.Errorf("skill_def_active %q: %w", e.Name, err)
 		}
 		out = append(out, e)
 	}
@@ -2921,7 +2933,7 @@ func (s *Store) SnapshotReadTeamDefs(ctx context.Context) ([]store.TeamDefRow, e
 func (s *Store) SnapshotReadTeamDefActive(ctx context.Context) ([]store.TeamDefActiveEntry, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
-		        promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner
+		        promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner, promoter_class
 		 FROM teamdef_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -2935,14 +2947,15 @@ func (s *Store) SnapshotReadTeamDefActive(ctx context.Context) ([]store.TeamDefA
 			promoter       *string
 			opKey, isolate *bool
 			aclOwner       *string
+			class          *string
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID, &opKey, &isolate, &aclOwner); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID, &opKey, &isolate, &aclOwner, &class); err != nil {
 			return nil, fmt.Errorf("scan teamdef_active: %w", err)
 		}
 		if promoter != nil {
 			e.PromotedByAgentID = *promoter
 		}
-		if e.Promoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner); err != nil {
+		if e.Promoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner, class); err != nil {
 			return nil, fmt.Errorf("team %q: %w", e.Name, err)
 		}
 		out = append(out, e)
@@ -3007,7 +3020,8 @@ func (s *Store) SnapshotReadHookDefs(ctx context.Context) ([]store.HookDefRow, e
 // SnapshotReadHookDefActive implements store.Store.
 func (s *Store) SnapshotReadHookDefActive(ctx context.Context) ([]store.HookDefActiveEntry, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM hook_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -3019,12 +3033,17 @@ func (s *Store) SnapshotReadHookDefActive(ctx context.Context) ([]store.HookDefA
 		var (
 			e        store.HookDefActiveEntry
 			promoter *string
+			pSubject *string
+			pClass   *string
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan hook_def_active: %w", err)
 		}
 		if promoter != nil {
 			e.PromotedByAgentID = *promoter
+		}
+		if e.Promoter, err = defPromoterFromColumns(pSubject, pClass); err != nil {
+			return nil, fmt.Errorf("hook_def_active %q: %w", e.Name, err)
 		}
 		out = append(out, e)
 	}
@@ -3087,7 +3106,8 @@ func (s *Store) SnapshotReadMCPServerDefs(ctx context.Context) ([]store.MCPServe
 // SnapshotReadMCPServerDefActive — v0.9.x mirror.
 func (s *Store) SnapshotReadMCPServerDefActive(ctx context.Context) ([]store.MCPServerDefActiveEntry, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id,
+		        promoter_subject, promoter_class
 		 FROM mcp_server_def_active
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
@@ -3099,12 +3119,17 @@ func (s *Store) SnapshotReadMCPServerDefActive(ctx context.Context) ([]store.MCP
 		var (
 			e        store.MCPServerDefActiveEntry
 			promoter *string
+			pSubject *string
+			pClass   *string
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &e.PromotedAt, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan mcp_server_def_active: %w", err)
 		}
 		if promoter != nil {
 			e.PromotedByAgentID = *promoter
+		}
+		if e.Promoter, err = defPromoterFromColumns(pSubject, pClass); err != nil {
+			return nil, fmt.Errorf("mcp_server_def_active %q: %w", e.Name, err)
 		}
 		out = append(out, e)
 	}
@@ -3481,10 +3506,15 @@ func (s *Store) SnapshotRestoreAgentDefActive(ctx context.Context, e store.Agent
 	if promotedAt.IsZero() {
 		promotedAt = time.Now().UTC()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore agent_def_active: %w", err)
+	}
 	tag, err := s.pool.Exec(ctx,
-		`INSERT INTO agent_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO agent_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (tenant_id, name) DO NOTHING`,
-		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID),
+		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore agent_def_active: %w", err)
@@ -3530,10 +3560,15 @@ func (s *Store) SnapshotRestoreSkillDefActive(ctx context.Context, e store.Skill
 	if promotedAt.IsZero() {
 		promotedAt = time.Now().UTC()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore skill_def_active: %w", err)
+	}
 	tag, err := s.pool.Exec(ctx,
-		`INSERT INTO skill_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO skill_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (tenant_id, name) DO NOTHING`,
-		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID),
+		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore skill_def_active: %w", err)
@@ -3586,12 +3621,17 @@ func (s *Store) SnapshotRestoreTeamDefActive(ctx context.Context, e store.TeamDe
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore teamdef_active: %w", err)
 	}
+	class, err := sqlshared.TeamDefPromoterClassArg(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore teamdef_active: %w", err)
+	}
 	tag, err := s.pool.Exec(ctx,
 		`INSERT INTO teamdef_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id,
-		                            promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		                            promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner,
+		                            promoter_class)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 ON CONFLICT (tenant_id, name) DO NOTHING`,
-		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID), opKey, isolate, aclOwner,
+		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID), opKey, isolate, aclOwner, class,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore teamdef_active: %w", err)
@@ -3636,10 +3676,15 @@ func (s *Store) SnapshotRestoreHookDefActive(ctx context.Context, e store.HookDe
 	if promotedAt.IsZero() {
 		promotedAt = time.Now().UTC()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore hook_def_active: %w", err)
+	}
 	tag, err := s.pool.Exec(ctx,
-		`INSERT INTO hook_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO hook_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (tenant_id, name) DO NOTHING`,
-		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID),
+		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore hook_def_active: %w", err)
@@ -3684,10 +3729,15 @@ func (s *Store) SnapshotRestoreMCPServerDefActive(ctx context.Context, e store.M
 	if promotedAt.IsZero() {
 		promotedAt = time.Now().UTC()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore mcp_server_def_active: %w", err)
+	}
 	tag, err := s.pool.Exec(ctx,
-		`INSERT INTO mcp_server_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO mcp_server_def_active(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (tenant_id, name) DO NOTHING`,
-		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID),
+		e.TenantID, e.Name, e.DefID, promotedAt, nullIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore mcp_server_def_active: %w", err)
@@ -7184,7 +7234,7 @@ func (s *Store) DeleteDefVersions(ctx context.Context, defType string, defIDs []
 // agent AND the supplied tenant — a def can only be promoted within its
 // own tenant, so a caller can't point another tenant's active pointer at
 // a def it owns.
-func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	var (
 		rowName   string
 		rowTenant string
@@ -7202,14 +7252,20 @@ func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, pr
 	if rowTenant != tenantID {
 		return fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("agent_def_active: %w", err)
+	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET
 		    def_id               = EXCLUDED.def_id,
 		    promoted_at          = EXCLUDED.promoted_at,
-		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID),
+		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id,
+		    promoter_subject     = EXCLUDED.promoter_subject,
+		    promoter_class       = EXCLUDED.promoter_class`,
+		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	if err != nil {
 		return fmt.Errorf("agent_def_active upsert: %w", err)
@@ -7220,15 +7276,27 @@ func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, pr
 // AgentDefGetActive returns the active row for (tenantID, name).
 // *ErrNotFound when no pointer exists.
 func (s *Store) AgentDefGetActive(ctx context.Context, tenantID, name string) (store.AgentDefRow, error) {
-	var defID string
-	err := s.pool.QueryRow(ctx, `SELECT def_id FROM agent_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass *string
+	)
+	err := s.pool.QueryRow(ctx, `SELECT def_id, promoter_subject, promoter_class FROM agent_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.AgentDefRow{}, &store.ErrNotFound{Kind: "agent_def_active", ID: name}
 	}
 	if err != nil {
 		return store.AgentDefRow{}, fmt.Errorf("agent_def_active lookup: %w", err)
 	}
-	return s.AgentDefGet(ctx, defID)
+	promoter, err := defPromoterFromColumns(promoterSubject, promoterClass)
+	if err != nil {
+		return store.AgentDefRow{}, fmt.Errorf("agent_def_active %q: %w", name, err)
+	}
+	row, err := s.AgentDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 // AgentDefSetRetired flips the retired flag and, when retiring the
@@ -7272,7 +7340,11 @@ func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bo
 // AgentDefSetActiveRetireOthers moves the active pointer and retires every
 // other live version of (tenantID, name) in one transaction. See the store
 // interface doc.
-func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, refuseOperatorAuthored bool) ([]string, error) {
+func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter, refuseOperatorAuthored bool) ([]string, error) {
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return nil, fmt.Errorf("agent_def_active: %w", err)
+	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("agent_def retire others begin: %w", err)
@@ -7294,13 +7366,15 @@ func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, nam
 		return nil, fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET
 		    def_id               = EXCLUDED.def_id,
 		    promoted_at          = EXCLUDED.promoted_at,
-		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID),
+		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id,
+		    promoter_subject     = EXCLUDED.promoter_subject,
+		    promoter_class       = EXCLUDED.promoter_class`,
+		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID), promoterSubject, promoterClass,
 	); err != nil {
 		return nil, fmt.Errorf("agent_def_active upsert: %w", err)
 	}
@@ -7550,7 +7624,7 @@ func (s *Store) SkillDefListNames(ctx context.Context) ([]store.SkillDefNameSumm
 // skill AND the supplied tenant — a def can only be promoted within its
 // own tenant, so a caller can't point another tenant's active pointer at
 // a def it owns.
-func (s *Store) SkillDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) SkillDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	var (
 		rowName   string
 		rowTenant string
@@ -7568,14 +7642,20 @@ func (s *Store) SkillDefSetActive(ctx context.Context, tenantID, name, defID, pr
 	if rowTenant != tenantID {
 		return fmt.Errorf("skill_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("skill_def_active: %w", err)
+	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO skill_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO skill_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET
 		    def_id               = EXCLUDED.def_id,
 		    promoted_at          = EXCLUDED.promoted_at,
-		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID),
+		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id,
+		    promoter_subject     = EXCLUDED.promoter_subject,
+		    promoter_class       = EXCLUDED.promoter_class`,
+		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	if err != nil {
 		return fmt.Errorf("skill_def_active upsert: %w", err)
@@ -7586,15 +7666,27 @@ func (s *Store) SkillDefSetActive(ctx context.Context, tenantID, name, defID, pr
 // SkillDefGetActive returns the active row for (tenantID, name).
 // *ErrNotFound when no pointer exists.
 func (s *Store) SkillDefGetActive(ctx context.Context, tenantID, name string) (store.SkillDefRow, error) {
-	var defID string
-	err := s.pool.QueryRow(ctx, `SELECT def_id FROM skill_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass *string
+	)
+	err := s.pool.QueryRow(ctx, `SELECT def_id, promoter_subject, promoter_class FROM skill_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.SkillDefRow{}, &store.ErrNotFound{Kind: "skill_def_active", ID: name}
 	}
 	if err != nil {
 		return store.SkillDefRow{}, fmt.Errorf("skill_def_active lookup: %w", err)
 	}
-	return s.SkillDefGet(ctx, defID)
+	promoter, err := defPromoterFromColumns(promoterSubject, promoterClass)
+	if err != nil {
+		return store.SkillDefRow{}, fmt.Errorf("skill_def_active %q: %w", name, err)
+	}
+	row, err := s.SkillDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 func (s *Store) SkillDefSetRetired(ctx context.Context, defID string, retired bool) error {
@@ -7792,11 +7884,12 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 			COALESCE(ad.bootstrapped_from_static, FALSE) AS active_from_config,
 			a.promoter_operator_key_restricted,
 			a.promoter_isolated,
-			a.promoter_acl_owner
+			a.promoter_acl_owner,
+			a.promoter_class
 		FROM teamdefs d
 		LEFT JOIN teamdef_active a ON a.name = d.name AND a.tenant_id = d.tenant_id
 		LEFT JOIN teamdefs ad      ON ad.def_id = a.def_id
-		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner
+		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class
 		ORDER BY d.tenant_id, d.name`)
 	if err != nil {
 		return nil, fmt.Errorf("team_def list names: %w", err)
@@ -7807,16 +7900,16 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 	for rows.Next() {
 		var ns store.TeamDefNameSummary
 		var opKey, isolate *bool
-		var aclOwner *string
+		var aclOwner, class *string
 		var activeFromConfig bool
-		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &ns.LastUpdated, &ns.ActiveDefID, &ns.ActiveRetired, &activeFromConfig, &opKey, &isolate, &aclOwner); err != nil {
+		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &ns.LastUpdated, &ns.ActiveDefID, &ns.ActiveRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class); err != nil {
 			return nil, err
 		}
 		if activeFromConfig && ns.TenantID == "" {
 			ns.ActiveSource = store.TeamDefSourceConfig
 		}
 		var err error
-		if ns.ActivePromoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner); err != nil {
+		if ns.ActivePromoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner, class); err != nil {
 			return nil, fmt.Errorf("team %q: %w", ns.Name, err)
 		}
 		out = append(out, ns)
@@ -7851,19 +7944,25 @@ func (s *Store) TeamDefSetActive(ctx context.Context, tenantID, name, defID, pro
 	if err != nil {
 		return err
 	}
+	class, err := sqlshared.TeamDefPromoterClassArg(&store.TeamDefPromoter{ACLOwner: promoter.ACLOwner, Class: promoter.Class})
+	if err != nil {
+		return fmt.Errorf("teamdef_active: %w", err)
+	}
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO teamdef_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id,
-		                            promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		                            promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner,
+		                            promoter_class)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET
 		    def_id                           = EXCLUDED.def_id,
 		    promoted_at                      = EXCLUDED.promoted_at,
 		    promoted_by_agent_id             = EXCLUDED.promoted_by_agent_id,
 		    promoter_operator_key_restricted = EXCLUDED.promoter_operator_key_restricted,
 		    promoter_isolated                = EXCLUDED.promoter_isolated,
-		    promoter_acl_owner               = EXCLUDED.promoter_acl_owner`,
+		    promoter_acl_owner               = EXCLUDED.promoter_acl_owner,
+		    promoter_class                   = EXCLUDED.promoter_class`,
 		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID),
-		promoter.OperatorKeyRestricted, promoter.Isolated, aclOwner,
+		promoter.OperatorKeyRestricted, promoter.Isolated, aclOwner, class,
 	)
 	if err != nil {
 		return fmt.Errorf("teamdef_active upsert: %w", err)
@@ -7883,8 +7982,9 @@ func teamDefPromoterColumns(p *store.TeamDefPromoter) (opKey, isolated *bool) {
 // teamDefPromoterFromColumns reads the capture back. Either bit NULL means
 // not captured — never "unrestricted": the two are written together, so a
 // half-written pair is not a state a promote produces. The owner column is
-// read only for a captured promoter (sqlshared.SetTeamDefPromoterACLOwner).
-func teamDefPromoterFromColumns(opKey, isolated *bool, aclOwner *string) (*store.TeamDefPromoter, error) {
+// read only for a captured promoter (sqlshared.SetTeamDefPromoterACLOwner),
+// and so is the RFC HP class (sqlshared.SetTeamDefPromoterClass).
+func teamDefPromoterFromColumns(opKey, isolated *bool, aclOwner, class *string) (*store.TeamDefPromoter, error) {
 	if opKey == nil || isolated == nil {
 		return nil, nil
 	}
@@ -7896,21 +7996,56 @@ func teamDefPromoterFromColumns(opKey, isolated *bool, aclOwner *string) (*store
 	if err := sqlshared.SetTeamDefPromoterACLOwner(p, aclOwner != nil, owner); err != nil {
 		return nil, err
 	}
+	cls := ""
+	if class != nil {
+		cls = *class
+	}
+	if err := sqlshared.SetTeamDefPromoterClass(p, class != nil, cls); err != nil {
+		return nil, err
+	}
 	return p, nil
+}
+
+// defPromoterFromColumns reads an RFC HP promoter pair (NULL = *string nil)
+// through sqlshared, so both stores decode the three states alike.
+func defPromoterFromColumns(subject, class *string) (store.DefPromoter, error) {
+	var subj, cls string
+	if subject != nil {
+		subj = *subject
+	}
+	if class != nil {
+		cls = *class
+	}
+	return sqlshared.DefPromoterFromColumns(subject != nil, subj, class != nil, cls)
 }
 
 // TeamDefGetActive returns the active row for (tenantID, name).
 // *ErrNotFound when no pointer exists.
 func (s *Store) TeamDefGetActive(ctx context.Context, tenantID, name string) (store.TeamDefRow, error) {
-	var defID string
-	err := s.pool.QueryRow(ctx, `SELECT def_id FROM teamdef_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID)
+	var (
+		defID           string
+		opKey, isolate  *bool
+		aclOwner, class *string
+	)
+	err := s.pool.QueryRow(ctx,
+		`SELECT def_id, promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner, promoter_class
+		 FROM teamdef_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID, &opKey, &isolate, &aclOwner, &class)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.TeamDefRow{}, &store.ErrNotFound{Kind: "teamdef_active", ID: name}
 	}
 	if err != nil {
 		return store.TeamDefRow{}, fmt.Errorf("teamdef_active lookup: %w", err)
 	}
-	return s.TeamDefGet(ctx, defID)
+	promoter, err := teamDefPromoterFromColumns(opKey, isolate, aclOwner, class)
+	if err != nil {
+		return store.TeamDefRow{}, fmt.Errorf("team %q: %w", name, err)
+	}
+	row, err := s.TeamDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = promoter
+	return row, nil
 }
 
 // TeamDefDelete hard-deletes every version of (tenantID, name) and its active
@@ -8166,7 +8301,7 @@ func (s *Store) HookDefListNames(ctx context.Context) ([]store.HookDefNameSummar
 // HookDefSetActive UPSERTs the hook_def_active pointer for (tenantID, name),
 // refusing a def whose name or tenant differs — a def can only be promoted
 // within its own tenant.
-func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	var (
 		rowName   string
 		rowTenant string
@@ -8184,14 +8319,20 @@ func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, pro
 	if rowTenant != tenantID {
 		return fmt.Errorf("hook_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("hook_def_active: %w", err)
+	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO hook_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO hook_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET
 		    def_id               = EXCLUDED.def_id,
 		    promoted_at          = EXCLUDED.promoted_at,
-		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID),
+		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id,
+		    promoter_subject     = EXCLUDED.promoter_subject,
+		    promoter_class       = EXCLUDED.promoter_class`,
+		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	if err != nil {
 		return fmt.Errorf("hook_def_active upsert: %w", err)
@@ -8202,15 +8343,27 @@ func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, pro
 // HookDefGetActive returns the active row for (tenantID, name).
 // *ErrNotFound when no pointer exists.
 func (s *Store) HookDefGetActive(ctx context.Context, tenantID, name string) (store.HookDefRow, error) {
-	var defID string
-	err := s.pool.QueryRow(ctx, `SELECT def_id FROM hook_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass *string
+	)
+	err := s.pool.QueryRow(ctx, `SELECT def_id, promoter_subject, promoter_class FROM hook_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.HookDefRow{}, &store.ErrNotFound{Kind: "hook_def_active", ID: name}
 	}
 	if err != nil {
 		return store.HookDefRow{}, fmt.Errorf("hook_def_active lookup: %w", err)
 	}
-	return s.HookDefGet(ctx, defID)
+	promoter, err := defPromoterFromColumns(promoterSubject, promoterClass)
+	if err != nil {
+		return store.HookDefRow{}, fmt.Errorf("hook_def_active %q: %w", name, err)
+	}
+	row, err := s.HookDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 func (s *Store) HookDefSetRetired(ctx context.Context, defID string, retired bool) error {
@@ -8421,7 +8574,7 @@ func (s *Store) MCPServerDefListNames(ctx context.Context) ([]store.MCPServerDef
 // RFC N: validates the def belongs to BOTH the named server AND the
 // supplied tenant — a def can only be promoted within its own tenant, so
 // a caller can't point another tenant's active pointer at a def it owns.
-func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error {
+func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
 	var (
 		rowName   string
 		rowTenant string
@@ -8439,14 +8592,20 @@ func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID
 	if rowTenant != tenantID {
 		return fmt.Errorf("mcp_server_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
 	}
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return fmt.Errorf("mcp_server_def_active: %w", err)
+	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO mcp_server_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO mcp_server_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (tenant_id, name) DO UPDATE SET
 		    def_id               = EXCLUDED.def_id,
 		    promoted_at          = EXCLUDED.promoted_at,
-		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id`,
-		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID),
+		    promoted_by_agent_id = EXCLUDED.promoted_by_agent_id,
+		    promoter_subject     = EXCLUDED.promoter_subject,
+		    promoter_class       = EXCLUDED.promoter_class`,
+		tenantID, name, defID, time.Now().UTC(), nullableString(promotedByAgentID), promoterSubject, promoterClass,
 	)
 	if err != nil {
 		return fmt.Errorf("mcp_server_def_active upsert: %w", err)
@@ -8458,15 +8617,27 @@ func (s *Store) MCPServerDefSetActive(ctx context.Context, tenantID, name, defID
 // *ErrNotFound when no pointer exists. RFC N: tenantID "" = the shared/
 // operator/legacy tenant.
 func (s *Store) MCPServerDefGetActive(ctx context.Context, tenantID, name string) (store.MCPServerDefRow, error) {
-	var defID string
-	err := s.pool.QueryRow(ctx, `SELECT def_id FROM mcp_server_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID)
+	var (
+		defID                          string
+		promoterSubject, promoterClass *string
+	)
+	err := s.pool.QueryRow(ctx, `SELECT def_id, promoter_subject, promoter_class FROM mcp_server_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&defID, &promoterSubject, &promoterClass)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.MCPServerDefRow{}, &store.ErrNotFound{Kind: "mcp_server_def_active", ID: name}
 	}
 	if err != nil {
 		return store.MCPServerDefRow{}, fmt.Errorf("mcp_server_def_active lookup: %w", err)
 	}
-	return s.MCPServerDefGet(ctx, defID)
+	promoter, err := defPromoterFromColumns(promoterSubject, promoterClass)
+	if err != nil {
+		return store.MCPServerDefRow{}, fmt.Errorf("mcp_server_def_active %q: %w", name, err)
+	}
+	row, err := s.MCPServerDefGet(ctx, defID)
+	if err != nil {
+		return row, err
+	}
+	row.ActivePromoter = &promoter
+	return row, nil
 }
 
 func (s *Store) MCPServerDefSetRetired(ctx context.Context, defID string, retired bool) error {
