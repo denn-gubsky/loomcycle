@@ -274,7 +274,7 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 		promote = *in.Promote
 	}
 	if promote {
-		if err := h.Store.HookDefSetActive(ctx, ident.TenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := h.Store.HookDefSetActive(ctx, ident.TenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("%s: promote: %s", op, err)), nil
 		}
 	}
@@ -441,7 +441,7 @@ func (h *HookDef) execPromote(ctx context.Context, in hookDefInput) (tools.Resul
 	if err := h.admitNoTraceHookDefChange(ctx, "promote", row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := h.Store.HookDefSetActive(ctx, row.TenantID, row.Name, row.DefID, ident.AgentID); err != nil {
+	if err := h.Store.HookDefSetActive(ctx, row.TenantID, row.Name, row.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		return errResult(fmt.Sprintf("promote: %s", err)), nil
 	}
 	return okJSON(map[string]any{"def_id": row.DefID, "name": row.Name, "promoted": true})

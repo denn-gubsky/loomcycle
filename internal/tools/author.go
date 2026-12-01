@@ -6,6 +6,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // A definition that starts runs later — a schedule, a webhook, a team walk —
@@ -66,4 +67,37 @@ func AuthorACLOwner(ctx context.Context) *authz.SubjectRef {
 		return aclres.RefOf(p)
 	}
 	return nil
+}
+
+// AuthorDefPromoter is who is making a definition's version active through
+// ctx, as the active pointer records it (RFC HP §2): the subject
+// AuthorACLOwner names, and its class.
+//
+// The class is the plane, not the token's scopes alone:
+//
+//   - no subject at all (open mode, a server-internal write, a run no set
+//     binds and no principal reaches) is DefPromoterNobody — never the
+//     operator's. This cannot tell whether auth is configured, so it does not
+//     guess authority from an absence; the guard reads nobody as held.
+//   - off-run it is the caller tier the transport stamped (IsOperatorPlane):
+//     a substrate:tenant token acting on another tenant is a member there.
+//   - in a run (or with no stamp) it is the subject's token class: a run a
+//     member started promotes as that member.
+//
+// Always recorded: a promote never leaves the class empty, which would read
+// back as "holder unknown".
+func AuthorDefPromoter(ctx context.Context) store.DefPromoter {
+	subject := AuthorACLOwner(ctx)
+	class := store.DefPromoterMember
+	switch {
+	case subject == nil:
+		class = store.DefPromoterNobody
+	case IsOperatorPlane(ctx):
+		class = store.DefPromoterOperator
+	case IsOffRunPlane(ctx):
+		// A member or an isolated member, off-run.
+	case aclres.IsOperatorClass(subject.Class):
+		class = store.DefPromoterOperator
+	}
+	return store.DefPromoter{Subject: subject, Class: class}
 }

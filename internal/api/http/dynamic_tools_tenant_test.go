@@ -76,7 +76,7 @@ func registerActiveMCPServer(t *testing.T, st store.Store, reg *loommcp.DynamicR
 	if err != nil {
 		t.Fatalf("create %s/%s: %v", tenant, name, err)
 	}
-	if err := st.MCPServerDefSetActive(ctx, tenant, name, row.DefID, ""); err != nil {
+	if err := st.MCPServerDefSetActive(ctx, tenant, name, row.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote %s/%s: %v", tenant, name, err)
 	}
 	reg.Set(loommcp.DynamicMCPServerSpec{TenantID: tenant, Name: name, Transport: "http", URL: "https://" + name + ".example/mcp"})
