@@ -281,10 +281,10 @@ func (m *Manager) unpin(ctx context.Context, r store.WorkspaceRow) error {
 	}
 	// Parked, the row names no run and no declaration, so no run reaches
 	// its channels: they go now, and the next run declares again (RFC HL
-	// P2, ruling 2).
-	if r.Channels != nil {
-		m.dropChannels(ctx, r.TenantID, r.ID)
-	}
+	// P2, ruling 2). Whatever r says of its declaration: another call of
+	// the run may have declared after r was read, and the park cleared that
+	// one too.
+	m.dropChannels(ctx, r.TenantID, r.ID)
 	if m.disp.Attached(r.WorkerID, r.TenantID, r.UserID) {
 		if err := m.park(ctx, r); err != nil {
 			m.log.Warn("cannot end what runs in a parked workspace; its next pin ends it", "workspace_id", r.ID, "err", err)
