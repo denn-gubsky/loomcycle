@@ -22,19 +22,3 @@ func TestRunRefNames_NamesTheRunCredentialsAHeaderSends(t *testing.T) {
 		}
 	}
 }
-
-// ExpandRunFallbacks writes what the request builder sends for a run with no
-// ${run.*} credential, so a reference whose name only a fallback supplies
-// becomes visible.
-func TestExpandRunFallbacks_WritesWhatTheBuilderSendsWithNoRunCredential(t *testing.T) {
-	for in, want := range map[string]string{
-		"Bearer $cred:${run.credentials.n:-github}": "Bearer $cred:github",
-		"$oauth:${run.user_bearer:-slack}":          "$oauth:slack",
-		"Bearer ${run.credentials.n}":               "Bearer ",
-		"plain $cred:x":                             "plain $cred:x",
-	} {
-		if got := ExpandRunFallbacks(in); got != want {
-			t.Errorf("ExpandRunFallbacks(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

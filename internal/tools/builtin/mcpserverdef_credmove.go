@@ -136,23 +136,23 @@ func mcpDestination(ov mcpServerOverlay) string {
 
 // credentialRefNames names each credential a header value references, by
 // syntax and name ("$cred:x", "$oauth:x", "$ghapp:x", "${run.credentials.x}",
-// "${run.user_bearer}"), read with the same patterns that resolve them. The
-// stored-credential syntaxes are read from the value as written AND as the
-// request builder writes it when the run carries no ${run.*} credential
-// (mcphttp.ExpandRunFallbacks): the builder resolves them in its own output,
-// so a name a fallback supplies is sent though the text never spells it.
+// "${run.user_bearer}"), read with the same patterns that resolve them.
+//
+// A stored-credential name that only a ${run.*} fallback supplies
+// ("$cred:${run.credentials.n:-x}", which the request builder resolves after
+// substituting) is not read as $cred:x here, and need not be: the fallback
+// lives inside a ${run.*} reference, which counts as a reference itself, and
+// D5 refuses on any reference, whatever its name.
 func credentialRefNames(v string) []string {
 	var out []string
-	for _, s := range []string{v, mcphttp.ExpandRunFallbacks(v)} {
-		for _, n := range credential.RefNames(s) {
-			out = append(out, "$cred:"+n)
-		}
-		for _, n := range credential.GHAppRefNames(s) {
-			out = append(out, "$ghapp:"+n)
-		}
-		for _, n := range credential.OAuthRefNames(s) {
-			out = append(out, "$oauth:"+n)
-		}
+	for _, n := range credential.RefNames(v) {
+		out = append(out, "$cred:"+n)
+	}
+	for _, n := range credential.GHAppRefNames(v) {
+		out = append(out, "$ghapp:"+n)
+	}
+	for _, n := range credential.OAuthRefNames(v) {
+		out = append(out, "$oauth:"+n)
 	}
 	for _, n := range mcphttp.RunRefNames(v) {
 		out = append(out, "${run."+n+"}")

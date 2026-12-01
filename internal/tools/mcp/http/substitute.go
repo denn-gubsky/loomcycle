@@ -58,18 +58,6 @@ func RunRefNames(s string) []string {
 	return out
 }
 
-// ExpandRunFallbacks returns s as the request builder writes it for a run that
-// carries no ${run.*} credential: each such reference replaced by its fallback
-// (a bare one by nothing), in the builder's order. The builder resolves
-// stored-credential references ($cred:, $oauth:, $ghapp:) in that result, so a
-// reference whose name only a fallback supplies — "$cred:${run.credentials.n:-x}"
-// — is visible here as $cred:x and nowhere in s.
-func ExpandRunFallbacks(s string) string {
-	out, _ := substituteRunVars(s, "")
-	out, _, _ = substituteCredentialRefs(out, nil)
-	return out
-}
-
 // substituteRunVars replaces ${run.user_bearer} and
 // ${run.user_bearer:-FALLBACK} tokens in s with bearer (or the
 // fallback when bearer is empty). It is a pure function — concurrent
