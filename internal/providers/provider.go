@@ -373,6 +373,16 @@ type Request struct {
 	// extends the rate-limit wait. SSE writes are fine; do not perform
 	// network IO from here.
 	OnEvent func(Event) `json:"-"`
+
+	// OnPartialUsage, when set, receives the usage a driver learns before the
+	// call ends: Anthropic's message_start input count, Gemini's per-chunk
+	// usageMetadata. It is for a call that never reaches its done event (a
+	// cancel, a mid-stream failure), which the caller then counts by estimate
+	// (internal/usageest); the done event still carries the final report and
+	// stays the only one written to the usage ledger. A driver that learns
+	// nothing until the end (OpenAI, Ollama) never calls it. Called from the
+	// driver's stream goroutine; it must not block. Never on the wire.
+	OnPartialUsage func(Usage) `json:"-"`
 }
 
 // DocumentInput is one PDF of Request.Documents. Data is the raw base64 of the
