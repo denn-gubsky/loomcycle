@@ -87,7 +87,7 @@ Tailscale **admin console → Settings → Keys → Generate auth key**: make it
 
 Find the local Ollama's tailnet IP after the stack is up (`make` step) — or from
 any tailnet device: `tailscale status | grep -i ollama-host`. You'll put it in
-`OLLAMA_BASE_URL` as a **raw IP** (e.g. `http://100.73.18.51:11434`).
+`OLLAMA_BASE_URL` as a **raw IP** (`http://<tailnet ip>:11434`).
 
 ---
 
