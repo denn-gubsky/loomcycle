@@ -588,7 +588,6 @@ func Run(t *testing.T, factory Factory) {
 		{"UserErasedTombstoneRefusesEveryWayBack", testUserErasedTombstoneRefusesEveryWayBack},
 		{"UserCreateWithErasedAtIsATombstone", testUserCreateWithErasedAtIsATombstone},
 		{"OAuthFamilyRevokeSubjectRevokesOnlyItsLiveFamilies", testOAuthFamilyRevokeSubjectRevokesOnlyItsLiveFamilies},
-		{"OAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies", testOAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies},
 		{"OAuthFamilyListReturnsOnlyTheSubjectsLiveSignIns", testOAuthFamilyListReturnsOnlyTheSubjectsLiveSignIns},
 		{"OAuthTokenRetireEndedSignInsFinishesAPartialDisable", testOAuthTokenRetireEndedSignInsFinishesAPartialDisable},
 		// RFC FA P5 device login + per-tenant gate policy.
@@ -627,7 +626,6 @@ func Run(t *testing.T, factory Factory) {
 		{"AuthDormantCandidatesUseTheNewestLoginOfAnyGate", testAuthDormantCandidatesUseTheNewestLoginOfAnyGate},
 		{"UISessionRevokeSubjectEndsOnlyThatSubjectsSessions", testUISessionRevokeSubjectEndsOnlyThatSubjectsSessions},
 		{"UISessionRevokeCredentialEndsOnlyThatCredentialsSessions", testUISessionRevokeCredentialEndsOnlyThatCredentialsSessions},
-		{"UISessionRevokeSubjectGateEndsOnlyThatGatesSessions", testUISessionRevokeSubjectGateEndsOnlyThatGatesSessions},
 		// RFC AL Path primitive — the dirent (path tree) substrate.
 		{"DirentCreateAndGet", testDirentCreateAndGet},
 		{"DirentListOneLevel", testDirentListOneLevel},
@@ -802,7 +800,7 @@ func Run(t *testing.T, factory Factory) {
 	// pool of its own and Postgres refuses past max_connections (100 by
 	// default), whatever -parallel a machine with many cores picks.
 	sem := make(chan struct{}, contractParallelism)
-	for _, tc := range append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...) {
+	for _, tc := range append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sem <- struct{}{}

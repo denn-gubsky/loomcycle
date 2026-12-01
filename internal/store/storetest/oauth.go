@@ -572,3 +572,19 @@ func testOAuthFamilyRevokeForReuseReportsTheFirstReuseOnce(t *testing.T, s store
 		}
 	}
 }
+
+// gateSignInTests are the contract tests of ending one gate's sign-ins: its
+// app sign-ins and its Web UI sessions (review 2026-11-29, A-1). Kept beside
+// Run's table so the table does not grow past its length budget.
+func gateSignInTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"OAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies", testOAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies},
+		{"UISessionRevokeSubjectGateEndsOnlyThatGatesSessions", testUISessionRevokeSubjectGateEndsOnlyThatGatesSessions},
+	}
+}
