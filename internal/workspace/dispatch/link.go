@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
@@ -111,7 +112,17 @@ func (d *Dispatcher) Link(stream workspacepb.WorkspaceService_LinkServer) error 
 	if w.protocol < workspace.LinkProtocolVersion {
 		return status.Errorf(codes.FailedPrecondition, "%s: the worker speaks workspace protocol %d; the link needs %d", workspace.ClassProtocolTooOld, w.protocol, workspace.LinkProtocolVersion)
 	}
-	ctx := stream.Context()
+	// A worker lost mid-call ends the call: a read waiting on the bus
+	// stops waiting rather than answering a stream no one reads.
+	ctx, cancel := context.WithCancel(stream.Context())
+	defer cancel()
+	safego.Go(ctx, "workspace.dispatch.link-lost", func() {
+		select {
+		case <-w.lost:
+			cancel()
+		case <-ctx.Done():
+		}
+	})
 	row, err := d.egressRow(ctx, w, start.GetWorkspaceId(), store.WorkspaceReady)
 	if err != nil {
 		return err
