@@ -4132,82 +4132,172 @@ func (d *Document) updateChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	return d.finishConceptRetag(ctx, key, mscope, retag, res, err)
 }
 
+// errChunkUpdateConflict ends update_chunk's transaction when the revision claim
+// matches no row; the caller answers it as a revision conflict.
+var errChunkUpdateConflict = errors.New("update_chunk: revision conflict")
+
+// chunkUpdateLeaseWait is how long update_chunk waits for another update of the same
+// chunk. A holder keeps the lease for one transaction and one body write.
+const chunkUpdateLeaseWait = 10 * time.Second
+
+// holdChunkUpdateLease takes the lease that serialises updates of one chunk from the
+// revision claim to the body write. It carries principalLeasePrefix, which the lease
+// op refuses, so no caller can hold it and stall the chunk's updates. The returned
+// release may be called more than once; it deletes the row, so a scope does not keep
+// one lease row per chunk ever updated.
+func (d *Document) holdChunkUpdateLease(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (func(), error) {
+	name := principalLeasePrefix + "chunk-update:" + chunkID
+	owner := randomLeaseOwner()
+	deadline := time.Now().Add(chunkUpdateLeaseWait)
+	for {
+		lease, err := d.acquireDocumentLease(ctx, key, name, owner, time.Now(), 30*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if lease.Acquired {
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					_ = d.exec(context.WithoutCancel(ctx), key, `DELETE FROM document_leases WHERE name = ? AND owner = ?`, name, owner)
+				})
+			}, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("another update of this chunk is in progress; re-read the chunk and retry")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
 // writeChunkUpdate is update_chunk's write, once every check has passed.
 func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, row chunkRow, in docInput,
 	present map[string]json.RawMessage, retype *subjectRetype, retiring bool, retireSubtree []string,
 	effValid, effInvalid *int64, hasValidAt, hasInvalidAt bool) (tools.Result, error) {
-	// Claim the update ATOMICALLY first: the guarded bump only matches if the
-	// revision is still what we read. If a concurrent writer raced us, it
-	// matches 0 rows → conflict, and we bail BEFORE clobbering the body (the
-	// fix for the silent lost-update: the read-check above is advisory; THIS is
-	// the real gate).
-	now := time.Now().UnixNano()
-	bumped, err := d.docSQL().Exec(ctx, key, d.docSQL().Rebind(`UPDATE chunks SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`), []any{now, in.ID, *in.Revision}, 0)
+	// One writer per chunk from the claim to the body write. The claim below is the
+	// gate against a stale revision, but the body lives in a different store and
+	// lands after it: without this lease a second writer that read the revision just
+	// claimed could claim the next one and write its body first, and this write's
+	// late body would then overwrite it (code review 2026-11-29, F-5).
+	release, err := d.holdChunkUpdateLease(ctx, key, in.ID)
 	if err != nil {
 		return errFrom("update_chunk: "+err.Error(), err), nil
 	}
-	if bumped.RowsAffected == 0 {
-		return errBusiness(fmt.Sprintf("update_chunk: revision conflict (revision %d was changed by a concurrent write) — re-read the chunk and retry", *in.Revision), "Call op=get_chunk for the current revision and body, then resend with that revision."), nil
-	}
-	if hasValidAt || hasInvalidAt {
-		// Metadata: the revision bump above covers it, and no chunk_revisions row is
-		// written — that log records body changes only.
-		if err := d.exec(ctx, key, `UPDATE chunks SET valid_at = ?, invalid_at = ? WHERE id = ?`,
-			int64Arg(effValid), int64Arg(effInvalid), in.ID); err != nil {
-			return errFrom("update_chunk: "+err.Error(), err), nil
-		}
-	}
-	if _, has := present["title"]; has {
-		if err := d.exec(ctx, key, `UPDATE chunks SET title = ? WHERE id = ?`, in.Title, in.ID); err != nil {
-			return errFrom("update_chunk: "+err.Error(), err), nil
-		}
-	}
-	if _, has := present["type"]; has {
-		if err := d.exec(ctx, key, `UPDATE chunks SET type = ? WHERE id = ?`, nullIfEmpty(in.Type), in.ID); err != nil {
-			return errFrom("update_chunk: "+err.Error(), err), nil
-		}
-	}
-	if _, has := present["status"]; has && retiring {
-		if err := d.retireChunks(ctx, key, in.ID, retireSubtree); err != nil {
-			return errFrom("update_chunk: "+err.Error(), err), nil
-		}
-	} else if has {
-		if err := d.exec(ctx, key, `UPDATE chunks SET status = ? WHERE id = ?`, nullIfEmpty(in.Status), in.ID); err != nil {
-			return errFrom("update_chunk: "+err.Error(), err), nil
-		}
-	}
+	defer release()
 	_, hasBody := present["body"]
 	_, hasFields := present["fields"]
-	if hasBody || hasFields {
-		// The type that will be in force AFTER this update decides the embedding
-		// policy — a chunk being turned into a mermaid diagram in the same call
-		// that sets its body must embed as a diagram, not as prose.
-		effType := row.Type
-		if _, has := present["type"]; has {
-			effType = in.Type
+	_, hasTitle := present["title"]
+	_, hasType := present["type"]
+	_, hasStatus := present["status"]
+	// The type that will be in force AFTER this update decides the embedding policy —
+	// a chunk being turned into a mermaid diagram in the same call that sets its body
+	// must embed as a diagram, not as prose.
+	effType := row.Type
+	if hasType {
+		effType = in.Type
+	}
+	var cb chunkBody
+	if (hasBody || hasFields) && (!hasBody || !hasFields) {
+		// Only one half was supplied, so the other must be preserved from the stored
+		// row. writeBody rewrites both, so a failed read here would erase the half the
+		// caller did not send — refuse instead of persisting the loss. This is the
+		// exact path that blanked a document root under the v1.33.0 tenant regression:
+		// a fields-only colour-scheme write, on a chunk whose body had become
+		// unreadable. Read before the claim, so a refused read changes nothing. When
+		// the caller supplies BOTH halves there is nothing to preserve, so no read
+		// happens and a store fault cannot block a complete write.
+		stored, rerr := d.readBody(ctx, mscope, key, in.ID)
+		if rerr != nil {
+			return errFrom("update_chunk: body: "+rerr.Error(), rerr), nil
 		}
-		var cb chunkBody
-		if !hasBody || !hasFields {
-			// Only one half was supplied, so the other must be preserved from
-			// the stored row. writeBody rewrites both, so a failed read here
-			// would erase the half the caller did not send — refuse instead of
-			// persisting the loss. This is the exact path that blanked a
-			// document root under the v1.33.0 tenant regression: a fields-only
-			// colour-scheme write, on a chunk whose body had become unreadable.
-			stored, rerr := d.readBody(ctx, mscope, key, in.ID)
-			if rerr != nil {
-				return errFrom("update_chunk: body: "+rerr.Error(), rerr), nil
+		cb = stored
+	}
+	if hasBody {
+		cb.Body = in.Body
+	}
+	if hasFields {
+		cb.Fields = in.Fields
+	}
+	// The SQL half — the claim and every row it changes — is one transaction, so a
+	// fault part-way leaves the chunk as it was. Inside it nothing may query the scope
+	// through d.query/d.exec: a SQLite scope has one connection, which the open
+	// transaction holds.
+	conflict := false
+	err = d.withSqlTxn(ctx, key, func(txnID string) error {
+		if writesForbidden(ctx) {
+			return errNoWrites
+		}
+		exec := func(stmt string, args ...any) error { return d.execTxn(ctx, txnID, stmt, args...) }
+		// Claim the update ATOMICALLY first: the guarded bump only matches if the
+		// revision is still what we read. If a concurrent writer raced us, it
+		// matches 0 rows → conflict, and we bail BEFORE clobbering the body (the
+		// fix for the silent lost-update: the read-check above is advisory; THIS is
+		// the real gate).
+		bumped, err := d.docSQL().ExecTxn(ctx, txnID, d.docSQL().Rebind(`UPDATE chunks SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`),
+			[]any{time.Now().UnixNano(), in.ID, *in.Revision}, 0)
+		if err != nil {
+			return err
+		}
+		if bumped.RowsAffected == 0 {
+			conflict = true
+			return errChunkUpdateConflict
+		}
+		if hasValidAt || hasInvalidAt {
+			// Metadata: the revision bump above covers it, and no chunk_revisions row is
+			// written — that log records body changes only.
+			if err := exec(`UPDATE chunks SET valid_at = ?, invalid_at = ? WHERE id = ?`,
+				int64Arg(effValid), int64Arg(effInvalid), in.ID); err != nil {
+				return err
 			}
-			cb = stored
 		}
-		// When the caller supplies BOTH halves there is nothing to preserve, so
-		// no read happens and a store fault cannot block a complete write.
-		if hasBody {
-			cb.Body = in.Body
+		if hasTitle {
+			if err := exec(`UPDATE chunks SET title = ? WHERE id = ?`, in.Title, in.ID); err != nil {
+				return err
+			}
 		}
-		if hasFields {
-			cb.Fields = in.Fields
+		if hasType {
+			if err := exec(`UPDATE chunks SET type = ? WHERE id = ?`, nullIfEmpty(in.Type), in.ID); err != nil {
+				return err
+			}
 		}
+		if hasStatus && retiring {
+			if err := retireChunksWith(exec, in.ID, retireSubtree); err != nil {
+				return err
+			}
+		} else if hasStatus {
+			if err := exec(`UPDATE chunks SET status = ? WHERE id = ?`, nullIfEmpty(in.Status), in.ID); err != nil {
+				return err
+			}
+		}
+		// Replace-set the chunk's tags only when `tags` was supplied — a present `[]`
+		// clears, an absent key leaves them untouched (same presence rule as above).
+		if _, has := present["tags"]; has {
+			if err := replaceChunkTagsWith(exec, in.ID, in.Tags); err != nil {
+				return fmt.Errorf("tags: %w", err)
+			}
+		}
+		// If this chunk is a document's root and its title/type/status just changed,
+		// mirror them onto the documents row (a no-op for a non-root chunk). Renaming
+		// the root chunk is how a document is renamed; its Path-tree name stays put.
+		if hasTitle || hasType || hasStatus {
+			if err := mirrorRootFacetsWith(exec, in.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if conflict {
+		return errBusiness(fmt.Sprintf("update_chunk: revision conflict (revision %d was changed by a concurrent write) — re-read the chunk and retry", *in.Revision), "Call op=get_chunk for the current revision and body, then resend with that revision."), nil
+	}
+	if err != nil {
+		return errFrom("update_chunk: "+err.Error(), err), nil
+	}
+	// The body is written last, still under the lease, so no later claim can come
+	// between the revision this update holds and the body it writes.
+	if hasBody || hasFields {
 		if err := d.writeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields); err != nil {
 			return errFrom("update_chunk: body: "+err.Error(), err), nil
 		}
@@ -4228,24 +4318,9 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 			}
 		}
 	}
-	// Replace-set the chunk's tags only when `tags` was supplied — a present `[]`
-	// clears, an absent key leaves them untouched (same presence rule as above).
-	if _, has := present["tags"]; has {
-		if err := d.replaceChunkTags(ctx, key, in.ID, in.Tags); err != nil {
-			return errFrom("update_chunk: tags: "+err.Error(), err), nil
-		}
-	}
-	// If this chunk is a document's root and its title/type/status just changed,
-	// mirror them onto the documents row (a no-op for a non-root chunk). Renaming
-	// the root chunk is how a document is renamed; its Path-tree name stays put.
-	_, hasTitle := present["title"]
-	_, hasType := present["type"]
-	_, hasStatus := present["status"]
-	if hasTitle || hasType || hasStatus {
-		if err := d.mirrorRootFacets(ctx, key, in.ID); err != nil {
-			return errFrom("update_chunk: "+err.Error(), err), nil
-		}
-	}
+	// The re-indexing below can take a while (a root rename re-embeds the whole
+	// document) and writes no revision-bound state, so it runs without the lease.
+	release()
 	if hasType && in.Type != row.Type && !hasBody && !hasFields && d.Embedder != nil {
 		// The type decides the content half of the chunk's index text (a mermaid chunk is
 		// indexed under its labels, an image under its description), so a type change
@@ -7153,7 +7228,13 @@ func (d *Document) upsertChunkOp(ctx context.Context, key sqlmem.ScopeKey, mscop
 // documents.title is NOT NULL, every listing shows it, and create_document never
 // accepts an empty one either.
 func (d *Document) mirrorRootFacets(ctx context.Context, key sqlmem.ScopeKey, chunkID string) error {
-	return d.exec(ctx, key,
+	return mirrorRootFacetsWith(func(stmt string, args ...any) error { return d.exec(ctx, key, stmt, args...) }, chunkID)
+}
+
+// mirrorRootFacetsWith is mirrorRootFacets through exec, so update_chunk can run it
+// inside its transaction.
+func mirrorRootFacetsWith(exec func(stmt string, args ...any) error, chunkID string) error {
+	return exec(
 		`UPDATE documents SET type = (SELECT type FROM chunks WHERE id = ?),
 		                      status = (SELECT status FROM chunks WHERE id = ?),
 		                      title = COALESCE((SELECT title FROM chunks WHERE id = ? AND TRIM(title) <> ''), title),
@@ -7182,15 +7263,19 @@ func sanitizeTags(tags []string) []string {
 }
 
 // replaceChunkTags makes a chunk's tag set exactly `tags` (delete-all then
-// insert). Not wrapped in a txn: chunk_tags rows are independent of the chunk row
-// and the common chunk-write path is itself non-transactional, so this matches the
-// surrounding write's atomicity.
+// insert). Not wrapped in a txn of its own: it matches the surrounding write's
+// atomicity, and update_chunk runs it inside its transaction (replaceChunkTagsWith).
 func (d *Document) replaceChunkTags(ctx context.Context, key sqlmem.ScopeKey, chunkID string, tags []string) error {
-	if err := d.exec(ctx, key, `DELETE FROM chunk_tags WHERE chunk_id = ?`, chunkID); err != nil {
+	return replaceChunkTagsWith(func(stmt string, args ...any) error { return d.exec(ctx, key, stmt, args...) }, chunkID, tags)
+}
+
+// replaceChunkTagsWith is replaceChunkTags through exec.
+func replaceChunkTagsWith(exec func(stmt string, args ...any) error, chunkID string, tags []string) error {
+	if err := exec(`DELETE FROM chunk_tags WHERE chunk_id = ?`, chunkID); err != nil {
 		return err
 	}
 	for _, t := range sanitizeTags(tags) {
-		if err := d.exec(ctx, key, `INSERT INTO chunk_tags (chunk_id, tag) VALUES (?, ?)`, chunkID, t); err != nil {
+		if err := exec(`INSERT INTO chunk_tags (chunk_id, tag) VALUES (?, ?)`, chunkID, t); err != nil {
 			return err
 		}
 	}
