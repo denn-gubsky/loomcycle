@@ -1,6 +1,11 @@
 # Dependency version updates (RFC ES #11, P5c).
 #
-# Version updates run weekly. npm, and Go over the root and its in-tree modules,
+# Version updates run monthly: each version-update pull request runs the whole
+# CI suite, and weekly batches of them filled GitHub's concurrent-job limit for
+# hours. Patches for a known vulnerability don't wait for the month: they come
+# from the security updates below, and govulncheck, npm audit and pip-audit
+# fail every pull request while one is open. npm, and Go over the root and its
+# in-tree modules,
 # are each one entry over every directory, grouped by dependency name (one PR per
 # dependency across all of them); the other ecosystems group minor and patch
 # updates per entry, majors one PR each. Security updates are
@@ -50,7 +55,7 @@ updates:
       - /internal/otel
       - /internal/providers
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 10
     commit-message:
       prefix: "chore(deps)"
@@ -92,7 +97,7 @@ updates:
       - /packages/universe
       - /cloud-deployment/landing
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 10
     commit-message:
       prefix: "chore(deps)"
@@ -132,7 +137,7 @@ updates:
   - package-ecosystem: pip
     directory: /adapters/python
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 3
     commit-message:
       prefix: "chore(deps)"
@@ -147,7 +152,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
@@ -166,7 +171,7 @@ updates:
       - /cloud-deployment/landing
       - /deploy/bridges
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
@@ -186,7 +191,7 @@ updates:
       - /deploy/truenas
       - /examples/observability/grafana-tempo
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
