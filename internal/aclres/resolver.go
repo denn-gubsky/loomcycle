@@ -338,6 +338,7 @@ func (r *Resolver) StaticBaseline(p auth.Principal) (*authz.Effective, error) {
 		ACLs:     map[string]authz.ACLVersion{base: {ACL: baselines[base]}},
 		Bindings: []authz.Binding{{ACL: base, SubjectKind: authz.SubjectTenant}},
 		Baseline: base,
+		Mode:     r.mode,
 	}
 	if runPlane {
 		in.Bindings = append(in.Bindings, authz.Binding{ACL: authz.BaselineRunPlane, SubjectKind: authz.SubjectTenant})
@@ -351,6 +352,7 @@ func (r *Resolver) compile(ctx context.Context, subj authz.Subject, version int6
 	if err != nil {
 		return nil, err
 	}
+	in.Mode = r.mode
 	return authz.Compile(in)
 }
 

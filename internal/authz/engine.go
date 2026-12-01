@@ -129,6 +129,9 @@ type Input struct {
 	// (ClosureVia). Reported, never consulted; nil when the compiler of the
 	// input did not record it.
 	Via map[string]string
+	// Mode is the deployment's rollout mode (the resolver's), kept on the
+	// set for ModeOf; "" when the compiler of the input did not say.
+	Mode Mode
 }
 
 // AppliedList is one binding that contributed to an Effective set, with the
@@ -186,6 +189,9 @@ type Effective struct {
 	// run that re-reads its caller's rules mid-run is never allowed more than
 	// it started with.
 	ceiling *Effective
+	// mode is the deployment's rollout mode the set was compiled under
+	// (Input.Mode): what ModeOf answers for a request nobody stamped.
+	mode Mode
 }
 
 // Within returns e held to ceiling: the same subject, version, bindings and
@@ -241,7 +247,7 @@ func meetOutcome(a, b Outcome) Outcome {
 // nothing and is reported in Missing: a retired list silently granting is
 // the failure this refuses.
 func Compile(in Input) (*Effective, error) {
-	e := &Effective{Subject: in.Subject, Version: in.Version, byType: map[string]*typeRules{}, baseline: in.Baseline}
+	e := &Effective{Subject: in.Subject, Version: in.Version, byType: map[string]*typeRules{}, baseline: in.Baseline, mode: in.Mode}
 	if len(in.Via) > 0 {
 		e.via = make(map[string]string, len(in.Via))
 		for g, v := range in.Via {
