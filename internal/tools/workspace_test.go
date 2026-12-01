@@ -40,6 +40,10 @@ func TestRunPolicy_WorkspaceNarrowsForAChild(t *testing.T) {
 			WorkspacePolicyValue{Read: true, Toolchains: []string{"go", "cpp", "cmake"}}},
 		{"a parent's toolchains hold for a child requiring none", WorkspacePolicyValue{Read: true, Toolchains: []string{"cpp"}}, read, WorkspacePolicyValue{Read: true, Toolchains: []string{"cpp"}}},
 		{"a child's toolchains hold", read, WorkspacePolicyValue{Read: true, Toolchains: []string{"go"}}, WorkspacePolicyValue{Read: true, Toolchains: []string{"go"}}},
+		// RFC HL §6: link (declare workspace channels) only when both may.
+		{"link needs both sides", WorkspacePolicyValue{Read: true, Open: true, Link: true}, WorkspacePolicyValue{Read: true, Open: true}, WorkspacePolicyValue{Read: true, Open: true}},
+		{"a child cannot link past its parent", WorkspacePolicyValue{Read: true, Open: true}, WorkspacePolicyValue{Read: true, Open: true, Link: true}, WorkspacePolicyValue{Read: true, Open: true}},
+		{"a child keeps link when both hold it", WorkspacePolicyValue{Read: true, Open: true, Link: true}, WorkspacePolicyValue{Open: true, Link: true}, WorkspacePolicyValue{Open: true, Link: true}},
 		{"a child keeps templates when both hold it", WorkspacePolicyValue{Read: true, Templates: true}, WorkspacePolicyValue{Read: true, Templates: true}, WorkspacePolicyValue{Read: true, Templates: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -74,6 +78,10 @@ func TestWorkspaceFor_ReadsTheBlockAndGrantRoundTrips(t *testing.T) {
 		{"open with routes", &config.AgentWorkspace{Open: true, Egress: []string{"pypi", "npm"}},
 			WorkspacePolicyValue{Open: true, Egress: []string{"pypi", "npm"}}, []string{}},
 		{"egress alone", &config.AgentWorkspace{Egress: []string{"pypi"}}, WorkspacePolicyValue{}, []string{}},
+		// RFC HL §6: link rides the block and the spawn record.
+		{"open with link", &config.AgentWorkspace{Ops: []string{"exec"}, Open: true, Link: true},
+			WorkspacePolicyValue{Exec: true, Open: true, Link: true}, []string{"exec"}},
+		{"link alone", &config.AgentWorkspace{Link: true}, WorkspacePolicyValue{}, []string{}},
 		// RFC HH §4: the toolchains every workspace it opens must have.
 		{"open with toolchains", &config.AgentWorkspace{Open: true, Toolchains: []string{"cpp", "cmake"}},
 			WorkspacePolicyValue{Open: true, Toolchains: []string{"cpp", "cmake"}}, []string{}},
