@@ -87,7 +87,7 @@ func TestUnifiedLibrary_Skills_SurfacesRetiredStatus(t *testing.T) {
 	if err := s.SkillDefSetRetired(ctx, "sk1", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SkillDefSetActive(ctx, "", "voice", "sk1", ""); err != nil {
+	if err := s.SkillDefSetActive(ctx, "", "voice", "sk1", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -197,7 +197,7 @@ func TestUnifiedLibrary_Agents_DynamicOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = s.AgentDefSetActive(ctx, "", "evaluator", "def_evaluator_v1", "")
+	_ = s.AgentDefSetActive(ctx, "", "evaluator", "def_evaluator_v1", "", store.DefPromoter{})
 
 	rec := httptest.NewRecorder()
 	srv.Mux().ServeHTTP(rec, authedRequest("GET", "/v1/_library/agents", nil))
@@ -235,7 +235,7 @@ func TestUnifiedLibrary_Agents_Both(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = s.AgentDefSetActive(ctx, "", "researcher", "def_r_v1", "")
+	_ = s.AgentDefSetActive(ctx, "", "researcher", "def_r_v1", "", store.DefPromoter{})
 
 	rec := httptest.NewRecorder()
 	srv.Mux().ServeHTTP(rec, authedRequest("GET", "/v1/_library/agents", nil))
@@ -390,7 +390,7 @@ func TestUnifiedLibrary_OldEndpoints_StillWork(t *testing.T) {
 		DefID: "def_v1", Name: "x", Version: 1,
 		Definition: []byte(`{}`), CreatedAt: time.Now(),
 	})
-	_ = s.AgentDefSetActive(ctx, "", "x", "def_v1", "")
+	_ = s.AgentDefSetActive(ctx, "", "x", "def_v1", "", store.DefPromoter{})
 
 	rec := httptest.NewRecorder()
 	srv.Mux().ServeHTTP(rec, authedRequest("GET", "/v1/_agentdef/names", nil))
@@ -466,7 +466,7 @@ func TestUnifiedLibrary_Agents_TenantIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("AgentDefCreate(%s): %v", name, err)
 		}
-		if err := s.AgentDefSetActive(ctx, tenant, name, defID, ""); err != nil {
+		if err := s.AgentDefSetActive(ctx, tenant, name, defID, "", store.DefPromoter{}); err != nil {
 			t.Fatalf("AgentDefSetActive(%s): %v", name, err)
 		}
 	}
@@ -511,7 +511,7 @@ func TestUnifiedLibrary_Agents_AdminTenantFocus(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		_ = s.AgentDefSetActive(ctx, d.tenant, d.name, d.id, "")
+		_ = s.AgentDefSetActive(ctx, d.tenant, d.name, d.id, "", store.DefPromoter{})
 	}
 
 	rec := httptest.NewRecorder()

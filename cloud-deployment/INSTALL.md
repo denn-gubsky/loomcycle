@@ -698,7 +698,7 @@ The image versions are variables in `docker-compose.yaml`:
 | Variable | Sets | Default in the compose file |
 |---|---|---|
 | `LOOMCYCLE_VERSION` | the `loomcycle-browser` tags (runtime and migration) and the `loomcycle-worker` tag | the release this directory was written for |
-| `LOOMCYCLE_WS_WORKER_VERSION` | the `loomcycle-ws-worker` tag and the `loomcycle-workspace-browser` session image | `1.171.0`, the first release that publishes the worker image |
+| `LOOMCYCLE_WS_WORKER_VERSION` | the `loomcycle-ws-worker` tag and the `loomcycle-workspace-browser` session image | the release this directory was written for (`1.177.0`; the worker image exists from `1.171.0`, the filter role from `1.175.0`) |
 | `LOOMBOARD_VERSION` | the `ghcr.io/denn-gubsky/loomboard` tag of the hosted board (`X.Y.Z`, no `v`) | the loomboard release this directory was written for |
 
 Put them in a `versions.env` file next to the compose file; the Makefile passes it
@@ -847,8 +847,18 @@ the runtime's egress routes). `config/loomcycle.yaml` turns workspaces on
 as the conversion workers. Guide: [`../docs/WORKERS.md`](../docs/WORKERS.md),
 "Workspace workers".
 
-The worker drives the host's Docker through its socket, so it is the one
-privileged component of the stack; give the host to this stack alone.
+The worker never holds the host's Docker socket. The `docker-filter` service is
+its only holder (RFC HJ): it forwards only what the worker's engine sends (its
+session image and user, binds below its two directories, its own containers and
+networks) and refuses the rest, logging each refusal. The worker reaches it
+through `DOCKER_HOST=tcp://127.0.0.1:2375`: both share the runtime's netns, so
+the filter listens on that netns's loopback, off loomnet and off the tailnet. Plain
+HTTP with no authentication: any container in that netns (the runtime, the
+conversion workers, tailscale) can reach it, and its scope check is what bounds
+them. The filter is still the one privileged component of the stack, so give the
+host to this stack alone. It needs **Docker 25 or newer** on the host, and the
+worker and the filter must run the same release (one
+`LOOMCYCLE_WS_WORKER_VERSION` sets both; 1.175.0 or later).
 
 **Turn it on, once:**
 
@@ -861,7 +871,7 @@ privileged component of the stack; give the host to this stack alone.
    ```
    Other paths go in `.env.insecure` as `WORKSPACE_DIR` and `WORKSPACE_EGRESS_DIR`
    (keep the second short: it holds Unix sockets).
-2. `DOCKER_GID` in `.env.insecure`: the group of the socket,
+2. `DOCKER_GID` in `.env.insecure`: the group of the socket, for the `docker-filter`,
    `stat -c %g /var/run/docker.sock`.
 3. Mint the worker's token, with the single scope `workers:attach`, shared across
    tenants (the container engine allows that), as the admin:
@@ -926,23 +936,22 @@ a workspace that asks for `go` or `cpp` on it. Guide:
    ```yaml
    services:
      workspace-worker-dev:
-       image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.172.0}
+       image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
        profiles: [workspace]
        command: [--role, workspace, --id, cloud-ws-dev]   # keep the id: it owns the workspaces on disk
        restart: unless-stopped
        network_mode: "service:tailscale"
-       group_add: ["${DOCKER_GID:-}"]
        environment:
+         DOCKER_HOST: tcp://127.0.0.1:2376   # docker-filter-dev, never the socket
          LOOMCYCLE_WORKER_DISPATCHER: 127.0.0.1:7788
          LOOMCYCLE_WORKER_INSECURE: "1"
          LOOMCYCLE_WORKER_TOKEN: ${WORKSPACE_WORKER_TOKEN:-}
          LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces-dev
          LOOMCYCLE_WORKSPACE_ENGINE: container
-         LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.172.0}
+         LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
          LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wsed
          LOOMCYCLE_WORKSPACE_TOOLCHAINS: python,node,go,c,cpp,cmake,make
        volumes:
-         - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
          - /srv/loomcycle/workspaces-dev:/srv/loomcycle/workspaces-dev
          - /srv/loomcycle/wsed:/srv/loomcycle/wsed
        read_only: true
@@ -953,6 +962,29 @@ a workspace that asks for `go` or `cpp` on it. Guide:
        depends_on:
          loomcycle:
            condition: service_healthy
+         docker-filter-dev:
+           condition: service_started
+     docker-filter-dev:   # the only holder of the socket for this worker; its own port
+       image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
+       profiles: [workspace]
+       command: [--role, docker-filter, --id, cloud-ws-dev]   # the worker's own id
+       restart: unless-stopped
+       network_mode: "service:tailscale"
+       group_add: ["${DOCKER_GID:-}"]
+       environment:
+         LOOMCYCLE_DOCKER_FILTER_LISTEN: 127.0.0.1:2376
+         LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces-dev
+         LOOMCYCLE_WORKSPACE_ENGINE: container
+         LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
+         LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wsed
+       volumes:
+         - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
+         - /srv/loomcycle/workspaces-dev:/srv/loomcycle/workspaces-dev:ro
+         - /srv/loomcycle/wsed:/srv/loomcycle/wsed:ro
+       read_only: true
+       cap_drop: [ALL]
+       security_opt: ["no-new-privileges:true"]
+       mem_limit: 256m
    ```
    Then `make up`. The host's Docker uses the local image and does not try to pull
    it.
@@ -999,5 +1031,5 @@ should stay on the first worker.
 | `403 {"code":"acl_denied", …}` on a request that worked before | `LOOMCYCLE_ACL=enforce` and no rule allows it, or a deny bound to the caller. The body names the rules; **Settings → Access → Simulator** shows every rule considered. Set `shadow` while you fix the list. |
 | `503 acl_unavailable` | The caller's rules could not be read (a Postgres fault). Under `enforce` the request is refused rather than admitted. |
 | A `Workspace` call or a `dev/exec` run fails: no workspace worker | The `workspace-worker` service is not running (`workspace` missing from `COMPOSE_PROFILES`), or its token is refused: `make logs S=workspace-worker` says why. `WORKSPACE_WORKER_TOKEN` must be a minted `workers:attach` token, never `LOOMCYCLE_WORKER_TOKEN`. |
-| The workspace worker exits, `permission denied` on `/var/run/docker.sock` | `DOCKER_GID` is unset or not the socket's group (`stat -c %g /var/run/docker.sock`). |
+| The `docker-filter` exits, `permission denied` on `/var/run/docker.sock` | `DOCKER_GID` is unset or not the socket's group (`stat -c %g /var/run/docker.sock`). |
 | Every `open` fails `making the workspace: … permission denied` | The workspace or egress directory is not owned by 65532, or is missing (see "Workspace worker"). |

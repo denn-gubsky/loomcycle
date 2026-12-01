@@ -412,6 +412,10 @@ type AgentDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // SkillDefsSection mirrors AgentDefsSection. v0.8.22.
@@ -452,6 +456,10 @@ type SkillDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // TeamDefsSection mirrors SkillDefsSection.
@@ -503,6 +511,15 @@ type TeamDefActiveEntry struct {
 	Promoter *TeamDefPromoterEntry `json:"promoter,omitempty"`
 }
 
+// DefPromoterEntry mirrors a recorded store.DefPromoter: who made a
+// definition's version active and the plane they made it on (RFC HP §2).
+// Only a recorded promoter has an entry, so its absence is "unknown".
+type DefPromoterEntry struct {
+	// Subject is the promoter (ids only); nil is a promote nobody made.
+	Subject *authz.SubjectRef `json:"subject,omitempty"`
+	Class   string            `json:"class"`
+}
+
 // TeamDefPromoterEntry mirrors store.TeamDefPromoter.
 type TeamDefPromoterEntry struct {
 	OperatorKeyRestricted bool `json:"operator_key_restricted"`
@@ -515,6 +532,9 @@ type TeamDefPromoterEntry struct {
 	// before the owner was recorded has neither field and restores a pointer
 	// whose owner is unknown, as the store reads one promoted before 0121.
 	ACLOwnerRecorded bool `json:"acl_owner_recorded,omitempty"`
+	// Class is the promoter's class (store.TeamDefPromoter.Class, RFC HP).
+	// "" — an older snapshot — restores a pointer whose holder is unknown.
+	Class string `json:"class,omitempty"`
 }
 
 // HookDefsSection mirrors TeamDefsSection. Additive: an older snapshot has no
@@ -553,6 +573,10 @@ type HookDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // MCPServerDefsSection mirrors SkillDefsSection. v0.9.x dynamic MCP
@@ -596,6 +620,10 @@ type MCPServerDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // ScheduleDefsSection carries every tenant's schedule defs, each with its run
