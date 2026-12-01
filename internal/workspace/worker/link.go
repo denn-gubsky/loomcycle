@@ -57,11 +57,16 @@ type linkServer struct {
 	slots chan struct{}
 }
 
-// setLinked records whether workspace id is linked, as the latest op that
-// starts a process said.
+// setLinked records whether workspace id is linked, as its latest cell said:
+// a kernel outlives the cell that started it, and EnvFor (kernelLinkEnv)
+// reads this when the kernel starts. A command and a server go by their own
+// op's flag instead. Nothing is recorded once the worker is closing.
 func (s *servers) setLinked(id string, on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	s.init()
 	if on {
 		s.linked[id] = true
@@ -88,13 +93,15 @@ func (s *servers) dropLink(id string) {
 	}
 }
 
-// linkEnv is the environment a process of workspace id starts with for its
-// link: LOOMCYCLE_LINK_URL when the workspace is linked and the engine gives
-// it an address, else nothing. An address that cannot be made leaves the
-// process without one, never without its start; the address is never
-// logged.
-func (w *worker) linkEnv(id string) []string {
-	if !w.servers.isLinked(id) || w.opt.Engine != workspace.EngineHost {
+// linkEnv is the environment a process of workspace id started by an op
+// whose OpStart.link is linked starts with: LOOMCYCLE_LINK_URL when linked
+// and the engine gives it an address, else nothing. The op's own flag, not
+// the workspace's latest: two ops built on either side of a declaration
+// change each get what their own row said. An address that cannot be made
+// leaves the process without one, never without its start; the address is
+// never logged.
+func (w *worker) linkEnv(id string, linked bool) []string {
+	if !linked || w.opt.Engine != workspace.EngineHost {
 		return nil
 	}
 	u, err := w.linkURL(id)
@@ -107,18 +114,27 @@ func (w *worker) linkEnv(id string) []string {
 	return []string{workspace.LinkURLEnv + "=" + u}
 }
 
-// linkURL is workspace id's address, made on first use.
+// kernelLinkEnv is kernel.Options.EnvFor: a kernel starts within the cell
+// that set the workspace's flag (setLinked), so the flag is that cell's.
+func (w *worker) kernelLinkEnv(id string) []string {
+	return w.linkEnv(id, w.servers.isLinked(id))
+}
+
+// errLinkClosed refuses an address once the worker is closing.
+var errLinkClosed = errors.New("the worker is closing")
+
+// linkURL is workspace id's address, made on first use. None is made once
+// the worker is closing: Close already closed every address, and one made
+// after it would serve until the process exits.
 func (w *worker) linkURL(id string) (string, error) {
 	w.servers.mu.Lock()
 	defer w.servers.mu.Unlock()
+	if w.servers.closed {
+		return "", errLinkClosed
+	}
 	w.servers.init()
 	if l := w.servers.links[id]; l != nil {
 		return l.url, nil
-	}
-	// Checked under the same lock Drop takes: a process starting while
-	// its workspace is removed makes no address that nothing would close.
-	if !w.servers.linked[id] {
-		return "", errors.New("the workspace is no longer linked")
 	}
 	l, err := w.hostLink(id)
 	if err != nil {
@@ -210,8 +226,8 @@ func (w *worker) serveLink(rw http.ResponseWriter, r *http.Request, id, path str
 	}
 	switch call {
 	case wsspec.LinkCallPublish:
-		// One byte over the largest message a channel takes, so a body at
-		// the bound is passed whole and one over it is refused here.
+		// Bounded at the largest message a channel takes: a body at the
+		// bound is passed whole, one over it is refused here with 413.
 		body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, workspace.ChunkSize))
 		if err != nil {
 			var tooBig *http.MaxBytesError

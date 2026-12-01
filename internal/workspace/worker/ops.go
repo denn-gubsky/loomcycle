@@ -251,13 +251,12 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 		out, _ := json.Marshal(workspace.StatusAnswer{Exists: exists})
 		return answer{output: out}
 	case workspace.OpExec, workspace.OpRead, workspace.OpWrite, workspace.OpEdit, workspace.OpGlob, workspace.OpGrep:
-		if start.GetOp() == workspace.OpExec {
-			w.servers.setLinked(id, start.GetLink())
-		}
-		return w.inWorkspaceOf(ctx, id, dir, start.GetOp(), start.GetArgs(), input)
+		return w.inWorkspaceOf(ctx, id, dir, start.GetOp(), start.GetArgs(), input, start.GetLink())
 	case workspace.OpRunCell, workspace.OpResetKernel:
 		dir, real, a := w.workspaceDir(id)
 		if a.class == "" && start.GetOp() == workspace.OpRunCell {
+			// A kernel outlives the cell that started it, so EnvFor reads
+			// the workspace's flag as the latest cell set it.
 			w.servers.setLinked(id, start.GetLink())
 		}
 		if a.class == "" {
@@ -272,11 +271,8 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 		return hidePaths(a, false, real, dir, w.opt.Root)
 	case workspace.OpServerStart, workspace.OpServerStop, workspace.OpServerLogs, workspace.OpAwait:
 		dir, real, a := w.workspaceDir(id)
-		if a.class == "" && start.GetOp() == workspace.OpServerStart {
-			w.servers.setLinked(id, start.GetLink())
-		}
 		if a.class == "" {
-			a = w.serverOp(ctx, id, real, start.GetOp(), start.GetArgs())
+			a = w.serverOp(ctx, id, real, start.GetOp(), start.GetArgs(), start.GetLink())
 		}
 		// A server's output is returned as it is; only a refusal's detail
 		// is the runtime's text.

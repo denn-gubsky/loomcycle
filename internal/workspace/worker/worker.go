@@ -277,7 +277,7 @@ func Run(ctx context.Context, opt Options) error {
 	// says kernel_restarted (RFC GW §5.7). A host worker writes the drivers
 	// it carries into its root; a session image carries its own copies
 	// (Dockerfile.workspace), at a path only the session sees.
-	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log, EnvFor: w.linkEnv}
+	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log, EnvFor: w.kernelLinkEnv}
 	if opt.Engine == workspace.EngineContainer {
 		kopt.Drivers = &kernel.Drivers{Python: kernel.ImageDriversDir + "/python_driver.py", Node: kernel.ImageDriversDir + "/node_driver.js"}
 	}

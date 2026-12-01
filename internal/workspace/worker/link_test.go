@@ -91,7 +91,7 @@ func newLinkRig(t *testing.T) *linkRig {
 	}
 	w := &worker{opt: Options{Token: linkWorkerToken, ID: "w1", Root: root, Engine: workspace.EngineHost, Capacity: 4, IdleStreams: 1},
 		log: slog.Default(), engine: &engine.Host{}}
-	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.linkEnv})
+	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.kernelLinkEnv})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -320,5 +320,62 @@ func TestLink_RemovalClosesTheAddress(t *testing.T) {
 	// A later unlinked exec finds nothing: the flag went with it.
 	if got := g.execOutput(t, "ws_a", false, "printenv "+workspace.LinkURLEnv+" || echo none"); got != "none" {
 		t.Errorf("after removal an exec found %q", got)
+	}
+}
+
+// A command or a server goes by its own op's flag, never the workspace's as
+// another op last set it: two ops built on either side of a declaration
+// change each get what their own row said.
+func TestLink_AProcessGoesByItsOwnOpsFlag(t *testing.T) {
+	g := newLinkRig(t)
+	g.w.servers.setLinked("ws_a", true)
+	if got := g.w.linkEnv("ws_a", false); got != nil {
+		t.Errorf("an unlinked op in a workspace a cell marked linked got %v", got)
+	}
+	g.w.servers.setLinked("ws_a", false)
+	if got := g.w.linkEnv("ws_a", true); len(got) != 1 || !strings.HasPrefix(got[0], workspace.LinkURLEnv+"=http://127.0.0.1:") {
+		t.Errorf("a linked op in a workspace no cell marked got %v", got)
+	}
+}
+
+// A linked op on a workspace that is not on the worker is refused and
+// leaves nothing behind: no flag, no address.
+func TestLink_AnOpOnAMissingWorkspaceRecordsNothing(t *testing.T) {
+	g := newLinkRig(t)
+	for _, op := range []string{workspace.OpExec, workspace.OpServerStart, workspace.OpRunCell} {
+		var args any = workspace.ExecArgs{Command: "true", TimeoutMS: 1000}
+		switch op {
+		case workspace.OpServerStart:
+			args = workspace.ServerStartArgs{Command: "sleep 1"}
+		case workspace.OpRunCell:
+			args = workspace.RunCellArgs{Kernel: kernel.Python, Code: "1", TimeoutMS: 1000, GraceMS: 1000}
+		}
+		if a := g.op(t, "ws_gone", op, true, args); a.class != workspace.ClassNotFound {
+			t.Errorf("%s on a missing workspace: %q %s", op, a.class, a.detail)
+		}
+	}
+	g.w.servers.mu.Lock()
+	defer g.w.servers.mu.Unlock()
+	if g.w.servers.linked["ws_gone"] || g.w.servers.links["ws_gone"] != nil {
+		t.Fatal("an op on a missing workspace left a link flag or address")
+	}
+}
+
+// Once the worker's servers are closed no link address is made, and no flag
+// is recorded: a late op opens no listener after shutdown.
+func TestLink_NoAddressAfterClose(t *testing.T) {
+	g := newLinkRig(t)
+	g.w.servers.Close()
+	g.w.servers.setLinked("ws_a", true)
+	if _, err := g.w.linkURL("ws_a"); err == nil {
+		t.Fatal("linkURL made an address after Close")
+	}
+	if got := g.w.linkEnv("ws_a", true); got != nil {
+		t.Fatalf("a linked process after Close got %v", got)
+	}
+	g.w.servers.mu.Lock()
+	defer g.w.servers.mu.Unlock()
+	if g.w.servers.linked != nil || g.w.servers.links != nil {
+		t.Fatalf("Close's maps were made again: linked %v links %v", g.w.servers.linked, g.w.servers.links)
 	}
 }

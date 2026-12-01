@@ -45,6 +45,8 @@ type servers struct {
 	// with the servers too.
 	linked map[string]bool
 	links  map[string]*linkServer
+	// closed is set by Close: no link address is made after it.
+	closed bool
 }
 
 type server struct {
@@ -161,6 +163,7 @@ func (s *servers) Close() {
 	s.mu.Lock()
 	all, inboxes, links := s.by, s.inboxes, s.links
 	s.by, s.next, s.inboxes, s.linked, s.links = nil, nil, nil, nil, nil
+	s.closed = true
 	s.mu.Unlock()
 	for _, m := range all {
 		stopAll(m)
@@ -249,7 +252,9 @@ func (r *ring) tail(n int) ([]byte, bool) {
 }
 
 // serverOp runs a server op in workspace id, whose real directory is real.
-func (w *worker) serverOp(ctx context.Context, id, real, op string, raw []byte) answer {
+// linked is the op's own OpStart.link: a server start gives the server the
+// link's address.
+func (w *worker) serverOp(ctx context.Context, id, real, op string, raw []byte, linked bool) answer {
 	switch op {
 	case workspace.OpServerStart:
 		var in workspace.ServerStartArgs
@@ -258,7 +263,7 @@ func (w *worker) serverOp(ctx context.Context, id, real, op string, raw []byte) 
 		}
 		// A server is a command (RFC GW P2 ruling Q2): refused while the
 		// workspace is marked full.
-		return w.commandInQuota(ctx, id, real, func() answer { return w.startServer(ctx, id, real, in) })
+		return w.commandInQuota(ctx, id, real, func() answer { return w.startServer(ctx, id, real, in, linked) })
 	case workspace.OpServerStop:
 		var in workspace.ServerStopArgs
 		if a := decodeArgs(raw, &in); a.class != "" {
@@ -312,7 +317,7 @@ func (w *worker) serverOp(ctx context.Context, id, real, op string, raw []byte) 
 // names no tail_bytes.
 const defaultLogTail = 64 << 10
 
-func (w *worker) startServer(ctx context.Context, id, real string, in workspace.ServerStartArgs) answer {
+func (w *worker) startServer(ctx context.Context, id, real string, in workspace.ServerStartArgs, linked bool) answer {
 	if strings.TrimSpace(in.Command) == "" {
 		return refuse(workspace.ClassInvalid, "start needs command")
 	}
@@ -352,7 +357,7 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 	} else if w.log != nil {
 		w.log.Warn("workspace updates unavailable for a server", "workspace_id", id, "err", err)
 	}
-	env = append(env, w.linkEnv(id)...)
+	env = append(env, w.linkEnv(id, linked)...)
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env})
 	if err != nil {
 		w.servers.remove(id, srv.info.Server)
