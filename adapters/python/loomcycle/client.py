@@ -2168,7 +2168,7 @@ class LoomcycleClient:
         }
 
     async def plan_ontology(
-        self, changes: Sequence[Mapping[str, Any]], *, tenant: str = ""
+        self, changes: Sequence[Mapping[str, Any]], *, tenant: str = "", run_questions: bool = False
     ) -> Mapping[str, Any]:
         """Say what changes to the tenant ontology's entries would do before
         any is made; writes nothing. Mirrors ``POST /v1/_ontology/plan``.
@@ -2206,6 +2206,15 @@ class LoomcycleClient:
         tenant_scope, other_scopes, by_status, sample}`` — the same shape as
         the HTTP route's JSON, with absent strings, lists and maps empty.
 
+        With *run_questions* the plan also runs the competency questions (the
+        ontology's Questions section) against the tenant scope as it stands,
+        the planned retires and deletes counted against their sources, and
+        the result adds ``questions`` ``{ran, pass, fail, unresolved,
+        not_run, complete, top_documents, backend, unavailable, issues, note,
+        questions}``, each question ``{chunk_id, question, groups, result,
+        sources, out_of_force, would_fail}``; *changes* may then be empty, a
+        plan of the ontology as it stands. Nothing is stored.
+
         For an admin or a tenant operator only; *tenant* is honored only for
         an admin token. A refusal raises the error class its gRPC code maps
         to, with the code (``invalid_body``, ``invalid_request``,
@@ -2213,6 +2222,7 @@ class LoomcycleClient:
         ``.reason``."""
         req = pb.PlanOntologyRequest(
             tenant=tenant,
+            run_questions=run_questions,
             changes=[
                 pb.OntologyChange(
                     op=c.get("op", ""),
@@ -2245,7 +2255,7 @@ class LoomcycleClient:
                 "sample": list(n.sample),
             }
 
-        return {
+        out: dict[str, Any] = {
             "tenant": resp.tenant,
             "fingerprint": resp.fingerprint,
             "content_version": resp.content_version,
@@ -2269,6 +2279,80 @@ class LoomcycleClient:
             "scopes_skipped": resp.scopes_skipped,
             "complete": resp.complete,
         }
+        if resp.HasField("questions"):
+            out["questions"] = _ontology_questions_run(resp.questions)
+        return out
+
+    async def accept_ontology_change(
+        self, chunk_id: str, *, plan_fingerprint: str = "", tenant: str = "", run_questions: bool = False
+    ) -> Mapping[str, Any]:
+        """Accept an open change or retire proposal of the tenant ontology:
+        the change it carries is applied to the entry it names through the
+        ontology's own guards. Pass *plan_fingerprint*, the fingerprint of a
+        plan of ``{"op": "proposal", "id": chunk_id}`` (:meth:`plan_ontology`),
+        when that plan classes the change ``destroys`` or ``stales``. Mirrors
+        ``POST /v1/_ontology/proposals`` (action ``accept``) over the
+        ``AcceptOntologyChange`` RPC; a proposal of another kind (an add, a
+        subject, a scheme) is refused ``not_a_change_proposal``.
+
+        Returns ``{tenant, change_accepted}``, ``change_accepted``
+        ``{proposal, target, target_name, kind, op, applied, risk, counts,
+        complete, superseded, warnings, job}``: ``applied`` what was written
+        to the entry (retire, rename, move, edit), ``superseded`` the other
+        open proposals of the same entry and op, now rejected, ``job`` the
+        class_merge job a retire with merge_into started (as
+        :meth:`get_ontology_job` shapes a job) or ``None``.
+
+        With *run_questions* the competency questions run immediately
+        before the accept writes and again once it applied, and the result
+        adds ``questions_run``, shaped as :meth:`rollback_ontology`'s. A
+        refused accept answers no run; nothing is stored.
+
+        For an admin or a tenant operator only. A refusal raises with the
+        code on ``.reason``: ``not_a_proposal``, ``not_pending``,
+        ``not_a_change_proposal``, ``plan_required`` / ``plan_stale`` (the
+        error's ``.fingerprint`` is the ontology's current one),
+        ``partially_applied`` (``.applied`` lists the writes made),
+        ``invalid_proposal``, ``entry_locked``, ``rename_job_pending``,
+        ``target_changed``, ``invalid_request``, ``forbidden``,
+        ``unavailable``."""
+        req = pb.AcceptOntologyChangeRequest(
+            tenant=tenant, chunk_id=chunk_id, plan_fingerprint=plan_fingerprint, run_questions=run_questions
+        )
+        try:
+            resp = await self._stub.AcceptOntologyChange(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            info = _error_info(e)
+            try:
+                _raise_from_grpc(e)
+            except LoomcycleError as le:
+                # What HTTP's 409 body carries beside the code rides the
+                # ErrorInfo's metadata (internal/api/grpc/ontology_accept.go).
+                meta = info[1] if info is not None else {}
+                le.fingerprint = meta.get("fingerprint", "")  # type: ignore[attr-defined]
+                le.applied = json.loads(meta["applied"]) if meta.get("applied") else []  # type: ignore[attr-defined]
+                raise
+        c = resp.change_accepted
+        out: dict[str, Any] = {
+            "tenant": resp.tenant,
+            "change_accepted": {
+                "proposal": c.proposal,
+                "target": c.target,
+                "target_name": c.target_name,
+                "kind": c.kind,
+                "op": c.op,
+                "applied": list(c.applied),
+                "risk": c.risk,
+                "counts": dict(c.counts),
+                "complete": c.complete,
+                "superseded": list(c.superseded),
+                "warnings": list(c.warnings),
+                "job": _ontology_job(c.job) if c.HasField("job") else None,
+            },
+        }
+        if resp.HasField("questions_run"):
+            out["questions_run"] = _ontology_questions_compare(resp.questions_run)
+        return out
 
     async def rollback_ontology(
         self, seq: int, plan_fingerprint: str, *, tenant: str = "", run_questions: bool = False
