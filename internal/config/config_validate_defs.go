@@ -8,6 +8,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // validateChannels checks the top-level channels block. Part of validate.
@@ -21,6 +22,11 @@ func validateChannels(c *Config) error {
 		// here would read and write a team's messages from outside it.
 		if teamspec.IsChannelName(name) {
 			return fmt.Errorf("channels.%s: the %q prefix is reserved for a team's own channels, which a team declares in its definition under local.channels", name, teamspec.ChannelPrefix)
+		}
+		// The same for a workspace's channels (RFC HL §2): stored under
+		// "_ws/", named by its agent as "@<workspace>/<name>".
+		if wsspec.IsReservedChannelName(name) {
+			return fmt.Errorf("channels.%s: names under %q or starting %q are reserved for a workspace's own channels, which a workspace declares when it is opened", name, wsspec.ChannelPrefix, wsspec.RefPrefix)
 		}
 		if !validChannelScopes[ch.Scope] {
 			return fmt.Errorf("channels.%s: unknown scope %q (want one of: agent, user, tenant, global)", name, ch.Scope)
