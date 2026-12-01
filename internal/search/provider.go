@@ -133,7 +133,17 @@ func (b base) doJSON(ctx context.Context, method, url string, headers map[string
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := b.httpClient().Do(req)
+	client := b.httpClient()
+	if len(headers) > 0 {
+		// Go strips only Authorization and Cookie on a cross-host redirect,
+		// not the vendor key headers (X-Subscription-Token, X-API-KEY). The
+		// endpoints are fixed vendor URLs that never redirect, so a 3xx is
+		// returned as-is (and reported as a non-200) rather than followed.
+		c := *client
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &c
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
