@@ -2,9 +2,11 @@
 # Prints, as key=true|false lines for $GITHUB_OUTPUT, which parts of the tree
 # a pull request changes, so a CI job whose part is untouched is skipped.
 #
-# Outside a pull request every key is true: main always runs every job. A
-# change to the workflow or to these scripts also sets every key, so a change
-# to how CI decides is proven on everything.
+# A pull request, and a push that lands one squash-merged commit on main, are
+# classified by their diff; anything else (the nightly schedule, a manual
+# dispatch, a push of several commits) sets every key (scripts/ci/selective.sh).
+# A change to the workflow or to these scripts also sets every key, so a
+# change to how CI decides is proven on everything.
 #
 # go is decided by scripts/ci/affected, not by file extension: Go tests read
 # the TS adapter, the proto, web/ and the bundles, so a change there concerns
@@ -24,7 +26,9 @@ all() {
   for k in "${keys[@]}"; do echo "$k=true"; done
 }
 
-if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
+# shellcheck source=scripts/ci/selective.sh
+. "$(dirname "$0")/selective.sh"
+if ! ci_selective; then
   all
   exit 0
 fi
