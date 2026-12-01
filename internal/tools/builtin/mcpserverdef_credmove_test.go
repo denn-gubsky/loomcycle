@@ -181,6 +181,13 @@ func TestMCPServerDefCredentialDestination_WhoseDestinationCounts(t *testing.T) 
 	e.wantAllowed("the admin version's destination", e.dev, credDestCreate("adm", credDestURLB, refs, false))
 	e.wantRefused("another destination of that name", e.dev, "adm", credDestCreate("adm", credDestURLA, refs, false))
 
+	// Another tenant's admin version of the name does not.
+	other := tools.WithCallerTier(auth.WithPrincipal(
+		tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http", TenantID: "other"}),
+		auth.Principal{TenantID: "other", Subject: "root", Scopes: []string{auth.ScopeAdmin}}), tools.TierOperatorPlane)
+	e.mustOK(other, credDestCreate("elsewhere", credDestURLB, `{}`, false))
+	e.wantRefused("another tenant's operator destination", e.dev, "elsewhere", credDestCreate("elsewhere", credDestURLB, refs, false))
+
 	// A static yaml server of the name sanctions its destination.
 	e.wantAllowed("the static server's destination", e.dev, credDestCreate("static-gh", `"`+credDestStaticURL+`"`, refs, false))
 	e.wantRefused("another destination of the static name", e.dev, "static-gh", credDestCreate("static-gh", credDestURLA, refs, false))
