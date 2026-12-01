@@ -32,6 +32,9 @@ type WorkspacePolicyValue struct {
 	// Roots lets the run open a workspace on its user's own folder, on
 	// their personal worker (RFC GW §4.5, P13).
 	Roots bool
+	// Link lets the run declare channels on a workspace it opens (RFC HL
+	// §2, §6).
+	Link bool
 	// Egress names the routes a workspace the run opens may reach the
 	// network through (RFC GW §6.3). It bounds what open records; alone it
 	// grants nothing, so Grants does not count it. Never aliased with a
@@ -68,7 +71,7 @@ func WorkspaceFor(w *config.AgentWorkspace) WorkspacePolicyValue {
 	if !w.Grants() {
 		return WorkspacePolicyValue{}
 	}
-	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains)}
+	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Link: w.Link, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains)}
 	for _, op := range w.Ops {
 		switch op {
 		case config.WorkspaceOpRead:
@@ -140,6 +143,9 @@ func NarrowWorkspace(parent, own WorkspacePolicyValue) WorkspacePolicyValue {
 		// Roots: only when both may, so no child reaches its user's
 		// folder on a grant only its parent holds (RFC GW P13).
 		Roots: parent.Roots && own.Roots,
+		// Link: only when both may, so no child declares channels that
+		// let an application wake it on a grant only its parent holds.
+		Link: parent.Link && own.Link,
 	}
 	if !out.Grants() {
 		return WorkspacePolicyValue{}
@@ -184,14 +190,14 @@ func (v WorkspacePolicyValue) Grant() *config.AgentWorkspace {
 	if !v.Grants() {
 		return nil
 	}
-	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains)}
+	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Link: v.Link, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains)}
 }
 
 // Report is the policy for Context op=self. Always present: ops [] and open
 // false is the answer "no workspace access", and egress [] no routes.
 func (v WorkspacePolicyValue) Report() map[string]any {
 	egress := append([]string{}, v.Egress...)
-	return map[string]any{"ops": v.Ops(), "open": v.Open, "share": v.Share, "expose": v.Expose, "connect": v.Connect, "durable": v.Durable, "templates": v.Templates, "roots": v.Roots, "egress": egress, "engine": v.Engine,
+	return map[string]any{"ops": v.Ops(), "open": v.Open, "share": v.Share, "expose": v.Expose, "connect": v.Connect, "durable": v.Durable, "templates": v.Templates, "roots": v.Roots, "link": v.Link, "egress": egress, "engine": v.Engine,
 		"toolchains": append([]string{}, v.Toolchains...)}
 }
 
