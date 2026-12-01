@@ -1270,6 +1270,9 @@ func validateScheduleDef(def mergedScheduleDef) error {
 		if def.Channel == "" {
 			return fmt.Errorf("delivery=channel requires channel")
 		}
+		if err := config.CheckChannelTarget(def.Channel); err != nil {
+			return err
+		}
 		if def.hasTeamFields() {
 			return fmt.Errorf("delivery=channel forbids team, vars and input (set delivery: team to start a team walk instead of publishing)")
 		}
@@ -1312,6 +1315,9 @@ func validateScheduleDef(def mergedScheduleDef) error {
 		case "channel.publish":
 			if h.Channel == "" {
 				return fmt.Errorf("on_complete[%d]: channel required for channel.publish", i)
+			}
+			if err := config.CheckChannelTarget(h.Channel); err != nil {
+				return fmt.Errorf("on_complete[%d]: %w", i, err)
 			}
 		case "mcp.call":
 			if h.Server == "" || h.Tool == "" {

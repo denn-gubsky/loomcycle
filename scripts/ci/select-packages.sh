@@ -2,12 +2,13 @@
 # Prints, space-separated, the packages a CI test step runs: those the
 # space-separated go list patterns WITHIN name, less those EXCLUDE names.
 #
-# On a pull request: only the packages whose tests can see the change
-# (scripts/ci/affected), measured from the merge commit's first parent, which
-# is the base branch as GitHub merged the pull request onto it. That needs the
-# checkout to fetch two commits (fetch-depth: 2). Anywhere else (a push to
-# main): every package the patterns name, so main always runs the full suite
-# and a test the selection cannot see still fails there.
+# On a pull request, and on a push that lands one squash-merged commit on
+# main: only the packages whose tests can see the change (scripts/ci/affected),
+# measured from HEAD^1 (scripts/ci/selective.sh says when). That needs the
+# checkout to fetch two commits (fetch-depth: 2). Anywhere else (the nightly
+# schedule, a manual dispatch): every package the patterns name, so main still
+# runs the full suite every night and a test the selection cannot see still
+# fails there.
 #
 # Both cases cover every in-tree Go module (scripts/ci/modules.sh): the
 # patterns are matched as go list matches them, but over the packages of all
@@ -26,7 +27,9 @@ exclude="${2:-}"
 bin="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/loomcycle-affected"
 go build -o "$bin" ./scripts/ci/affected
 
-if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
+# shellcheck source=scripts/ci/selective.sh
+. "$(dirname "$0")/selective.sh"
+if ! ci_selective; then
   "$bin" -all -within "$within" -exclude "$exclude" | tr '\n' ' '
   exit 0
 fi
