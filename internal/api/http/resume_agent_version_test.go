@@ -172,7 +172,7 @@ func TestResumedRun_ContinuesOnTheAgentVersionItStartedOn(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := st.AgentDefSetActive(ctx, "", "worker", "def_worker_v2", ""); err != nil {
+			if err := st.AgentDefSetActive(ctx, "", "worker", "def_worker_v2", "", store.DefPromoter{}); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -317,7 +317,7 @@ func TestResumedRun_WhoseYamlAgentWasShadowedFails(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.AgentDefSetActive(ctx, "acme", "worker", "def_acme_worker", ""); err != nil {
+	if err := f.st.AgentDefSetActive(ctx, "acme", "worker", "def_acme_worker", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	parkForResume(t, f.srv, run.ID)

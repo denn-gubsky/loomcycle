@@ -256,7 +256,7 @@ func (s *SkillDef) execCreate(ctx context.Context, policy tools.SkillPolicyValue
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.SkillDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.SkillDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -451,7 +451,7 @@ func (s *SkillDef) execFork(ctx context.Context, policy tools.SkillPolicyValue, 
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.SkillDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.SkillDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -568,7 +568,7 @@ func (s *SkillDef) execPromote(ctx context.Context, policy tools.SkillPolicyValu
 	// refuses when ident.TenantID ≠ row.TenantID, so a caller in tenant T
 	// cannot point at (or clobber) another tenant's active pointer — even
 	// though def_id is a global handle.
-	if err := s.Store.SkillDefSetActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID); err != nil {
+	if err := s.Store.SkillDefSetActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		return errResult(fmt.Sprintf("promote: %s", err)), nil
 	}
 	return okJSON(map[string]any{"def_id": row.DefID, "name": row.Name, "promoted": true})
