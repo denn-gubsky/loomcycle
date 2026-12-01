@@ -855,6 +855,9 @@ func validateWebhookDef(def mergedWebhookDef) error {
 		if def.Channel == "" {
 			return fmt.Errorf("delivery=channel requires channel (non-empty)")
 		}
+		if err := config.CheckChannelTarget(def.Channel); err != nil {
+			return err
+		}
 		if def.Agent != "" {
 			return fmt.Errorf("delivery=channel forbids agent (set channel, not agent)")
 		}
@@ -878,6 +881,9 @@ func validateWebhookDef(def mergedWebhookDef) error {
 		}
 	default:
 		return fmt.Errorf("unknown delivery %q (must be one of: spawn, channel, team)", def.Delivery)
+	}
+	if err := config.CheckOnCompleteChannels(def.OnComplete); err != nil {
+		return err
 	}
 
 	// The auth block as a delivery sees it: a provider's defaults in the
