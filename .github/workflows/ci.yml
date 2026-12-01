@@ -4,11 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Nightly: the full suite, -race shards included, on main as it stands. Every
-  # push to main already runs everything; this catches what a quiet day would
-  # not (a flake, a date or a dependency that moved) and keeps a recent green
-  # run to compare a red one against. Outside a pull request every job runs
-  # every package (scripts/ci/changes.sh, select-packages.sh).
+  # Nightly: the full suite, -race shards included, on main as it stands. A
+  # push to main runs only what its squash-merged commit can reach, like a
+  # pull request (scripts/ci/selective.sh); this run catches what that
+  # selection cannot see, and what a quiet day would not (a flake, a date or
+  # a dependency that moved), and keeps a recent green run to compare a red
+  # one against. Here and on a manual dispatch every job runs every package
+  # (scripts/ci/changes.sh, select-packages.sh).
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
@@ -20,6 +22,16 @@ on:
 # Safe to delete once Node 24 is the runner default.
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  # The commit main pointed at before this push; scripts/ci/selective.sh runs
+  # the full suite unless it is HEAD^1 (one squash merge). Empty off a push.
+  CI_PUSH_BEFORE: ${{ github.event.before }}
+
+# A newer push to the same pull request supersedes its running CI. Each run on
+# main gets its own group (the run id): a group would otherwise cancel a
+# pending main run when the next merge queues, leaving a commit unchecked.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -27,8 +39,8 @@ permissions:
 jobs:
   changes:
     # Which parts of the tree a pull request touches (RFC EX Phase 1). Every
-    # job below waits for this and is skipped when its part is untouched; on
-    # main every output is true. scripts/ci/changes.sh says how each is decided.
+    # job below waits for this and is skipped when its part is untouched; the
+    # nightly run sets every output. scripts/ci/changes.sh says how each is decided.
     name: Changes
     runs-on: ubuntu-latest
     outputs:
