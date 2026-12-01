@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // settleLog records how each channel delivery was settled, by channel name.
@@ -155,6 +157,30 @@ func TestChannelTurnContent_APayloadCannotLeaveTheFence(t *testing.T) {
 		if blk.Dialogue {
 			t.Errorf("a block of the delivery is marked as dialogue: %q", blk.Text)
 		}
+	}
+}
+
+// The trusted line names the two sentinel publishers for what they are, not
+// by their stored spelling (RFC HL B6); any other publisher is named as
+// stored.
+func TestChannelTurnContent_NamesTheSentinelPublishers(t *testing.T) {
+	for publisher, want := range map[string]string{
+		wsspec.AppPublisher:     "published by the workspace's application:",
+		wsspec.RuntimePublisher: "published by the runtime:",
+		"alice":                 "published by alice:",
+		"":                      "published by an unnamed publisher:",
+	} {
+		b := &steer.ChannelBatch{Channel: "@sim/done", Messages: []steer.ChannelItem{{ID: "m1", Publisher: publisher, Payload: "{}"}}}
+		if line := channelTurnContent(b)[1].Text; !strings.HasSuffix(line, want) {
+			t.Errorf("publisher %q: line %q, want it to end %q", publisher, line, want)
+		}
+	}
+}
+
+// wsspec cannot import channels; the runtime's sentinel is one value.
+func TestRuntimePublisher_IsTheSystemPublisher(t *testing.T) {
+	if wsspec.RuntimePublisher != channels.SystemPublisherUserID {
+		t.Fatalf("wsspec.RuntimePublisher = %q, channels.SystemPublisherUserID = %q", wsspec.RuntimePublisher, channels.SystemPublisherUserID)
 	}
 }
 

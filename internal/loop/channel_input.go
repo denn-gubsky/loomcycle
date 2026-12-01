@@ -7,6 +7,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // ChannelMessageKind is the untrusted kind a channel message the run listens
@@ -43,9 +44,18 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 // exactly as the run read it (RFC HL §1).
 func ChannelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock { return channelTurnContent(b) }
 
+// publisherOrUnknown names a message's publisher in the trusted line. The
+// two sentinels are named for what they are (RFC HL B6): the model is not
+// expected to know the store's spelling of the runtime or of a workspace's
+// application, and a bare "_workspace_app" reads like a user id.
 func publisherOrUnknown(p string) string {
-	if p == "" {
+	switch p {
+	case "":
 		return "an unnamed publisher"
+	case wsspec.AppPublisher:
+		return "the workspace's application"
+	case wsspec.RuntimePublisher:
+		return "the runtime"
 	}
 	return p
 }
