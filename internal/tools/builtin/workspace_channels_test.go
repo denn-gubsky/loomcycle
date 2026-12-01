@@ -1,0 +1,222 @@
+package builtin
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// RFC HL P2, PR 3: the Workspace tool's channels on open and op=channels.
+
+var wsLinked = tools.WorkspacePolicyValue{Read: true, Write: true, Exec: true, Open: true, Link: true}
+
+func linkFixture(t *testing.T, maxChannels int) *wsFixture {
+	t.Helper()
+	f := newWSFixture(t, lifecycle.Limits{})
+	f.tool.Link = config.WorkspaceLinkConfig{Enabled: true, MaxChannels: maxChannels}
+	return f
+}
+
+// declaredNames reads the channel names an answer reports.
+func declaredNames(t *testing.T, res tools.Result) []string {
+	t.Helper()
+	var out struct {
+		Channels map[string]store.WorkspaceChannel `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+		t.Fatalf("answer %s: %v", res.Text, err)
+	}
+	if out.Channels == nil {
+		return nil
+	}
+	names := make([]string, 0, len(out.Channels))
+	for n := range out.Channels {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+const simChannels = `{"progress":{"from":"app","max_messages":1},"done":{"from":"app","wake":true},"control":{"from":"agent"}}`
+
+func TestWorkspaceChannels_OpenDeclaresAndStatusReportsIt(t *testing.T) {
+	f := linkFixture(t, 0)
+	ctx := f.runCtx(t, "alice", "", wsLinked)
+	res := f.mustOK(t, ctx, `{"op":"open","name":"sim","channels":`+simChannels+`}`)
+	if got := declaredNames(t, res); !reflect.DeepEqual(got, []string{"control", "done", "progress"}) {
+		t.Errorf("open answered channels %v", got)
+	}
+	r := f.row(t, ctx, "sim")
+	if r.Channels == nil || len(*r.Channels) != 3 {
+		t.Fatalf("stored channels %#v", r.Channels)
+	}
+	// Defaults are written into the stored value (B1).
+	if p := (*r.Channels)["progress"]; p.MaxMessages != 1 || p.TTLSeconds == 0 || p.MaxBytes == 0 {
+		t.Errorf("progress stored as %+v, want its defaults filled", p)
+	}
+	if got := declaredNames(t, f.mustOK(t, ctx, `{"op":"status","name":"sim"}`)); !reflect.DeepEqual(got, []string{"control", "done", "progress"}) {
+		t.Errorf("status reports channels %v", got)
+	}
+	// A workspace that declared none reports none.
+	f.mustOK(t, ctx, `{"op":"open","name":"plain"}`)
+	if got := declaredNames(t, f.mustOK(t, ctx, `{"op":"status","name":"plain"}`)); got != nil {
+		t.Errorf("status of a workspace with no declaration reports %v", got)
+	}
+}
+
+// op=channels replaces the declaration and drops what it stops naming at
+// once (ruling 12); a repeated open with channels replaces it too (ruling
+// 11); {} declares none.
+func TestWorkspaceChannels_OpChannelsAndARepeatedOpenReplace(t *testing.T) {
+	f := linkFixture(t, 0)
+	ctx := f.runCtx(t, "alice", "", wsLinked)
+	f.mustOK(t, ctx, `{"op":"open","name":"sim","channels":`+simChannels+`}`)
+	id := f.row(t, ctx, "sim").ID
+	done := wsspec.StoredName(id, "done")
+	if _, _, err := f.st.ChannelPublish(context.Background(), store.ChannelMessage{TenantID: "acme", Channel: done,
+		Scope: store.MemoryScopeTenant, Payload: json.RawMessage(`{"ok":true}`)}, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	res := f.mustOK(t, ctx, `{"op":"channels","name":"sim","channels":{"progress":{"from":"app"}}}`)
+	if got := declaredNames(t, res); !reflect.DeepEqual(got, []string{"progress"}) {
+		t.Errorf("op=channels answered %v", got)
+	}
+	msgs, err := f.st.ChannelPeek(context.Background(), "acme", done, store.MemoryScopeTenant, "", "", 10)
+	if err != nil || len(msgs) != 0 {
+		t.Errorf("done after it was dropped from the declaration: %d messages, %v", len(msgs), err)
+	}
+
+	f.mustOK(t, ctx, `{"op":"open","name":"sim","channels":{"done":{"from":"app","wake":true}}}`)
+	if r := f.row(t, ctx, "sim"); r.Channels == nil || len(*r.Channels) != 1 || (*r.Channels)["done"].From != store.WorkspaceChannelFromApp {
+		t.Errorf("after a repeated open: %#v", r.Channels)
+	}
+	// An open without channels leaves the declaration alone.
+	f.mustOK(t, ctx, `{"op":"open","name":"sim"}`)
+	if r := f.row(t, ctx, "sim"); r.Channels == nil {
+		t.Error("an open without channels cleared the declaration")
+	}
+	if got := declaredNames(t, f.mustOK(t, ctx, `{"op":"channels","name":"sim","channels":{}}`)); len(got) != 0 {
+		t.Errorf("channels {} answered %v, want none", got)
+	}
+	if r := f.row(t, ctx, "sim"); r.Channels != nil {
+		t.Errorf("after channels {}: %#v, want none", r.Channels)
+	}
+}
+
+func TestWorkspaceChannels_RefusalsAndWhatTheyLeave(t *testing.T) {
+	f := linkFixture(t, 2)
+	ctx := f.runCtx(t, "alice", "", wsLinked)
+	f.mustOK(t, ctx, `{"op":"open","name":"sim"}`)
+	for _, c := range []struct{ in, class, detail string }{
+		{`{"op":"channels","name":"sim"}`, "invalid_argument", "needs channels"},
+		{`{"op":"channels","name":"sim","channels":{"_runtime":{"from":"app"}}}`, "invalid_argument", "_runtime"},
+		{`{"op":"channels","name":"sim","channels":{"done":{"from":"both"}}}`, "invalid_argument", "done"},
+		{`{"op":"channels","name":"sim","channels":{"a":{"from":"app"},"b":{"from":"app"},"c":{"from":"app"}}}`, "invalid_argument", "at most 2"},
+		{`{"op":"channels","name":"none","channels":{}}`, "not_found", ""},
+		{`{"op":"open","name":"bad","channels":{"X":{"from":"app"}}}`, "invalid_argument", "X"},
+		{`{"op":"status","name":"sim","channels":{}}`, "invalid_argument", "does not take channels"},
+	} {
+		res := f.call(t, ctx, c.in)
+		if refusalClass(res) != c.class || !strings.Contains(res.Text, c.detail) {
+			t.Errorf("%s = %s, want %s naming %q", c.in, res.Text, c.class, c.detail)
+		}
+	}
+	// _runtime is not counted against max_channels (ruling 13): two
+	// declared fit a bound of two whatever else the runtime adds.
+	f.mustOK(t, ctx, `{"op":"channels","name":"sim","channels":{"a":{"from":"app"},"b":{"from":"agent"}}}`)
+	// A refused open placed nothing.
+	if _, err := f.st.WorkspaceGetByName(context.Background(), "acme", tools.RunID(ctx), "bad"); err == nil {
+		t.Error("an open refused for its channels made a workspace")
+	}
+}
+
+// The grants: link_off while the operator's switch is off, not_granted
+// without the agent's workspace.link, both for open with channels and for
+// op=channels, and nothing is declared or opened.
+func TestWorkspaceChannels_LinkOffAndNotGranted(t *testing.T) {
+	f := newWSFixture(t, lifecycle.Limits{})
+	unlinked := f.runCtx(t, "alice", "", wsFull)
+	linked := f.runCtx(t, "alice", "", wsLinked)
+	f.mustOK(t, unlinked, `{"op":"open","name":"sim"}`)
+	f.mustOK(t, linked, `{"op":"open","name":"sim"}`)
+	for _, c := range []struct {
+		ctx   context.Context
+		class string
+	}{{linked, "link_off"}, {unlinked, "not_granted"}} {
+		for _, in := range []string{
+			`{"op":"open","name":"new","channels":{"done":{"from":"app"}}}`,
+			`{"op":"open","name":"sim","channels":{"done":{"from":"app"}}}`,
+			`{"op":"channels","name":"sim","channels":{"done":{"from":"app"}}}`,
+		} {
+			if got := refusalClass(f.call(t, c.ctx, in)); got != c.class {
+				t.Errorf("%s = %q, want %s", in, got, c.class)
+			}
+		}
+		if r := f.row(t, c.ctx, "sim"); r.Channels != nil {
+			t.Errorf("a refused declaration was written: %#v", r.Channels)
+		}
+		if _, err := f.st.WorkspaceGetByName(context.Background(), "acme", tools.RunID(c.ctx), "new"); err == nil {
+			t.Error("a refused open made a workspace")
+		}
+	}
+	// With the switch on, the grant still decides.
+	f.tool.Link = config.WorkspaceLinkConfig{Enabled: true}
+	if got := refusalClass(f.call(t, unlinked, `{"op":"channels","name":"sim","channels":{}}`)); got != "not_granted" {
+		t.Errorf("link on, no grant: %q, want not_granted", got)
+	}
+	f.mustOK(t, linked, `{"op":"channels","name":"sim","channels":{"done":{"from":"app"}}}`)
+}
+
+// Ruling 3: over the MCP server channels are refused as not_over_mcp, even
+// with a grant that would allow them, and nothing is opened.
+func TestWorkspaceChannels_RefusedOverMCP(t *testing.T) {
+	f := linkFixture(t, 0)
+	ctx := lifecycle.WithPrincipalOwner(context.Background(), lifecycle.PrincipalOwner("acme", "alice", "tok-1"))
+	ctx = tools.WithRunPolicy(ctx, tools.RunPolicy{Tools: []string{"Workspace"}, Workspace: wsLinked})
+	for _, in := range []string{
+		`{"op":"open","name":"sim","channels":{"done":{"from":"app"}}}`,
+		`{"op":"channels","name":"sim","channels":{"done":{"from":"app"}}}`,
+	} {
+		if got := refusalClass(f.call(t, ctx, in)); got != "not_over_mcp" {
+			t.Errorf("%s over MCP = %q, want not_over_mcp", in, got)
+		}
+	}
+	// Without the link grant (what a session holds) the answer is the same.
+	plain := tools.WithRunPolicy(ctx, tools.RunPolicy{Tools: []string{"Workspace"}, Workspace: wsFull})
+	if got := refusalClass(f.call(t, plain, `{"op":"open","name":"sim","channels":{}}`)); got != "not_over_mcp" {
+		t.Errorf("open with channels over MCP, no link grant = %q, want not_over_mcp", got)
+	}
+	if n, _ := f.st.WorkspaceCountActiveByTenant(context.Background(), "acme"); n != 0 {
+		t.Errorf("a refused open over MCP left %d workspaces", n)
+	}
+	// The MCP schema does not offer channels.
+	schema, ok := WorkspaceMCPSchema()
+	if !ok {
+		t.Fatal("no MCP schema")
+	}
+	if strings.Contains(string(schema), `"channels"`) {
+		t.Error("the MCP schema offers channels")
+	}
+}
+
+// Ruling 4: a sub-agent whose grant (narrowed against its parent's) holds
+// link may declare on a workspace it opens.
+func TestWorkspaceChannels_ASubAgentMayDeclare(t *testing.T) {
+	f := linkFixture(t, 0)
+	parent := f.runCtx(t, "alice", "", wsLinked)
+	child := f.runCtx(t, "alice", tools.RunID(parent), wsLinked)
+	f.mustOK(t, child, `{"op":"open","name":"sim","channels":{"done":{"from":"app","wake":true}}}`)
+	if r := f.row(t, child, "sim"); r.Channels == nil {
+		t.Error("the sub-agent's declaration was not written")
+	}
+}
