@@ -532,3 +532,42 @@ func TestGit_ACLDenyOnTheRemoteRefusesBeforeAnyRequest(t *testing.T) {
 		t.Error("a refused spelling reached the server")
 	}
 }
+
+// go-git takes no context, so a local op that walks a huge repository would
+// pin the run's tool call for as long as the walk takes. The op runs under a
+// deadline: the caller is answered with a timeout and the walk is abandoned,
+// still holding the repository's lock until it ends.
+func TestGit_LocalOpPastItsDeadlineAnswersTimeoutAndHoldsTheLockUntilItEnds(t *testing.T) {
+	root := realDir(t)
+	release := make(chan struct{})
+	g := &Git{localTimeout: 50 * time.Millisecond}
+	ctx := gitCtx(root, false, tools.GitRemotePolicyValue{})
+	mustGitOK(t, g, ctx, map[string]any{"op": "init", "repo": "svc"})
+	g.localHook = func() { <-release }
+
+	start := time.Now()
+	wantGitClass(t, g, ctx, map[string]any{"op": "status", "repo": "svc"}, "timeout")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("status took %v; the deadline did not cut it", d)
+	}
+
+	// Still running: the repository stays locked, so a second op waits for
+	// it rather than racing go-git's in-place index writes.
+	lctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	wantGitClass(t, g, lctx, map[string]any{"op": "branch_list", "repo": "svc"}, "timeout")
+
+	close(release) // the hook returns at once from now on
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, isErr, raw := runGit(t, g, ctx, map[string]any{"op": "status", "repo": "svc"})
+		if !isErr {
+			_ = out
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the lock was never released after the abandoned op ended: %s", raw)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/gitsource"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitrepo"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/rootbilly"
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/go-git/go-billy/v5"
 )
@@ -90,6 +91,11 @@ type Git struct {
 	// concurrently: two adds at once lost one of them.
 	locksMu sync.Mutex
 	locks   map[string]*gitRepoLock
+
+	// localTimeout bounds one local op (zero: gitLocalTimeout); localHook,
+	// when set, runs at the start of every local op. Both are test seams.
+	localTimeout time.Duration
+	localHook    func()
 }
 
 // gitRepoLock is one repository's lock: a one-slot channel, so a waiter
@@ -143,7 +149,10 @@ const (
 	// gitReadTimeout bounds blame, grep and notes, which walk history or a
 	// whole tree in this process. go-git's own ops take no context, so
 	// these walks are the library's and stop when it ends.
-	gitReadTimeout       = 2 * time.Minute
+	gitReadTimeout = 2 * time.Minute
+	// gitLocalTimeout is the deadline of every other local op (status, log,
+	// diff, show, add, commit, checkout ...); see runLocal.
+	gitLocalTimeout      = 2 * time.Minute
 	gitDefaultDiffBytes  = 64 << 10
 	gitMaxDiffBytes      = 1 << 20
 	gitFetchUploadBytes  = 16 << 20 // a fetch's negotiation (wants, haves)
@@ -327,11 +336,51 @@ func (g *Git) Execute(ctx context.Context, input json.RawMessage) (tools.Result,
 	if repo == nil && in.Op != "init" {
 		return res, nil
 	}
-	defer done()
 	if in.Op == "init" {
+		done()
 		return res, nil
 	}
-	return g.local(ctx, repo, in), nil
+	return g.runLocal(ctx, repo, in, done), nil
+}
+
+// runLocal runs a local op under a deadline. go-git takes no context, so the
+// op itself cannot be stopped: it runs in its own goroutine and, when the
+// deadline or the run's cancellation comes first, the caller is answered
+// "timeout" and the goroutine is abandoned. done (the repository's lock and
+// volume handle) is released by that goroutine when the op really ends, so
+// an abandoned op still excludes other ops on the repository and no handle
+// is closed under it.
+//
+// Leak bound: one goroutine per repository at a time (the lock admits one
+// op), each living for as long as its walk, which is bounded by the
+// repository's size and the byte and object limits set on the repo. An
+// abandoned change op (commit, checkout) may still finish after the caller
+// was told "timeout"; the agent checks status before retrying.
+func (g *Git) runLocal(ctx context.Context, r *gitrepo.Repo, in gitInput, done func()) tools.Result {
+	timeout := g.localTimeout
+	if timeout <= 0 {
+		timeout = gitLocalTimeout
+	}
+	lctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out := make(chan tools.Result, 1)
+	safego.Go(ctx, "git.local", func() {
+		res := gitRefusal("git_failed", "the operation failed unexpectedly")
+		defer func() {
+			done()
+			out <- res
+		}()
+		if g.localHook != nil {
+			g.localHook()
+		}
+		res = g.local(lctx, r, in)
+	})
+	select {
+	case res := <-out:
+		return res
+	case <-lctx.Done():
+		return gitRefusal("timeout", "")
+	}
 }
 
 // repoDir resolves in.Volume and in.Repo to the volume's filesystem and the
