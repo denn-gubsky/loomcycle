@@ -174,6 +174,9 @@ var layers = []layer{
 			// control, shared by every worker role. Over gRPC and safego
 			// only; the roles that use it sit in L5.
 			"internal/workerlink",
+			// A workspace's channel prefix (RFC HL P2): stdlib only, so the
+			// store's drop and the config layer's reserved names share it.
+			"internal/wsspec",
 		},
 		// RFC FE P2: the leaves internal/providers needs, as their own modules
 		// so the module that requires them can be one too (P3).
@@ -260,6 +263,9 @@ var layers = []layer{
 			"internal/a2a",
 			"internal/capabilities",
 			"internal/channelhooks",
+			// A top-level run's channel listening (RFC HL): reads the store's
+			// per-subscriber cursors and offers deliveries to the steer queue.
+			"internal/channellisten",
 			"internal/clienttools",
 			"internal/codehook",
 			"internal/connector",

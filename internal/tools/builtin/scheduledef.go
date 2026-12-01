@@ -602,6 +602,7 @@ func (s *ScheduleDef) execGet(ctx context.Context, policy tools.ScheduleDefPolic
 	if rs := s.runStateResponse(ctx, row.DefID); rs != nil {
 		out["run_state"] = rs
 	}
+	s.addOwners(ctx, []store.ScheduleDefRow{row}, []map[string]any{out})
 	return okJSON(out)
 }
 
@@ -662,13 +663,33 @@ func (s *ScheduleDef) execList(ctx context.Context, policy tools.ScheduleDefPoli
 	// a substrate:admin sees all.
 	tenantID := tools.RunIdentity(ctx).TenantID
 	out := make([]map[string]any, 0, len(rows))
+	kept := make([]store.ScheduleDefRow, 0, len(rows))
 	for _, r := range rows {
 		if !defCallerIsAdmin(ctx) && r.TenantID != tenantID {
 			continue
 		}
 		out = append(out, scheduleRowResponseMap(r))
+		kept = append(kept, r)
 	}
+	s.addOwners(ctx, kept, out)
 	return okJSONCount(map[string]any{"name": in.Name, "versions": out}, len(out))
+}
+
+// addOwners sets each response's acl_owner — the recorded owner, with
+// token_retired when the token that wrote it no longer authenticates (RFC HO
+// D7). resps[i] answers rows[i]. Read-only: firing is unchanged, a schedule
+// outlives its author's token. A failed token lookup only drops
+// token_retired.
+func (s *ScheduleDef) addOwners(ctx context.Context, rows []store.ScheduleDefRow, resps []map[string]any) {
+	owners, err := ScheduleOwners(ctx, s.Store, rows, defCallerIsAdmin(ctx), time.Now())
+	if err != nil {
+		slog.WarnContext(ctx, "scheduledef: owner token lookup failed", "err", err)
+	}
+	for i, r := range rows {
+		if o, ok := owners[r.DefID]; ok {
+			resps[i]["acl_owner"] = o
+		}
+	}
 }
 
 // ---- retire ----

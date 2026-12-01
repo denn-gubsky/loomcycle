@@ -394,6 +394,9 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE mcp_server_def_active ADD COLUMN promoter_subject TEXT`,
 		`ALTER TABLE mcp_server_def_active ADD COLUMN promoter_class TEXT`,
 		`ALTER TABLE teamdef_active ADD COLUMN promoter_class TEXT`,
+		// The channels a workspace declared (RFC HL P2, D5); NULL, none
+		// declared, for every row before. Mirrors postgres 0151.
+		`ALTER TABLE workspaces ADD COLUMN channels TEXT`,
 	}}
 }
 

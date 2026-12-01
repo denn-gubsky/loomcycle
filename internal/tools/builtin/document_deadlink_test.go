@@ -320,3 +320,51 @@ func TestDeadLink_AnOrphanPastTheFirstHundredBodiesIsCollected(t *testing.T) {
 		t.Error("the orphan's body survived — the listing never reached it")
 	}
 }
+
+// writeDuringBodyListing runs write once, just before the sweeper lists the chunk
+// bodies: the moment a concurrent writer can land a chunk the id walk has already
+// passed.
+type writeDuringBodyListing struct {
+	store.Store
+	write func()
+	done  bool
+}
+
+func (w *writeDuringBodyListing) MemoryList(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, prefix string, limit int) ([]store.MemoryEntry, bool, error) {
+	if prefix == chunkBodyKeyPrefix && !w.done {
+		w.done = true
+		w.write()
+	}
+	return w.Store.MemoryList(ctx, tenantID, scope, scopeID, prefix, limit)
+}
+
+// TestDeadLink_AChunkWrittenDuringThePassKeepsItsBody: a chunk is written row
+// first, body second, and nothing serialises the sweeper against writers. A chunk
+// created after the live-id walk but before the body listing is in no live set yet
+// has a body; the pass must re-read the chunks table before deleting it, or a live
+// chunk loses its text (code review 2026-11-29, F-1).
+func TestDeadLink_AChunkWrittenDuringThePassKeepsItsBody(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	docID := newEntityDoc(t, d, ctx)
+	key, mscope := deadLinkScope(t, d, ctx)
+	upsert(t, d, ctx, docID, "old", "old", "already here", "")
+
+	var fresh string
+	w := &writeDuringBodyListing{Store: d.Store}
+	w.write = func() { fresh = upsert(t, d, ctx, docID, "fresh", "fresh", "written mid-pass", "") }
+	d.Store = w
+
+	rep, err := d.ReconcileDeadLinks(ctx, key, mscope, false)
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if fresh == "" {
+		t.Fatal("the concurrent write never ran")
+	}
+	if rep.Bodies != 0 || rep.Units != 0 {
+		t.Errorf("a chunk written mid-pass was counted as orphaned: %+v", rep)
+	}
+	if !bodyExists(t, d, ctx, mscope, key, fresh) {
+		t.Error("the sweeper deleted the body of a live chunk written during its pass")
+	}
+}

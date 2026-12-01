@@ -1010,6 +1010,10 @@ export interface ChannelEventInfo {
   payload_preview?: string;
   dropped_oldest?: number;
   cursor?: string;
+  /** A delivery to a run listening to the channel (RFC HL), not a subscribe. */
+  listener?: boolean;
+  /** The run listens to the channel with wake: the message may start a turn. */
+  wake?: boolean;
 }
 
 /** Payload on `interruption_pending` — the run asked a human a question and is
@@ -1198,7 +1202,8 @@ export type PromptContent =
   // `kind` labels the source: untrusted, web_content, uploaded_cv,
   // qa_question, user_input, tool_output, search_result, or code (kept exactly
   // as written, fenced by a boundary derived from the text, instead of having
-  // `<` escaped); any other value is fenced as untrusted.
+  // `<` escaped). `x-<name>` (1-32 of a-z, 0-9, _ and -) keeps its label and is
+  // fenced as untrusted; any other value is fenced as untrusted.
   | { type: "untrusted-block"; kind: string; text: string }
   // Image input (RFC AT), valid only in a user segment. `data` is the
   // base64-encoded image bytes with NO "data:" prefix; there is deliberately
@@ -2534,6 +2539,78 @@ export interface OntologyRollbackReport {
 export interface ApplyOntologyRollbackResult {
   tenant: string;
   rollback: OntologyRollbackReport;
+  /** Present only with `runQuestions`: the competency questions run before
+   *  and after the rollback (RFC GQ P7.4b). */
+  questions_run?: OntologyQuestionsCompare;
+}
+
+/** One `@expect` line of a competency question, as a run resolved it. */
+export interface OntologyQuestionSource {
+  form: "key" | "work" | "path";
+  value: string;
+  /** The document it resolved to; absent, with `issue`, when it did not. */
+  document_id?: string;
+  /** Its place among the documents the search returned, 1 first; absent
+   *  when it was not returned or the question was not run. */
+  rank?: number;
+  issue?: string;
+  out_of_force?: boolean;
+}
+
+/** One competency question's run, in document order. */
+export interface OntologyQuestionResult {
+  chunk_id: string;
+  question: string;
+  /** The group headings above it, outermost first. */
+  groups?: string[];
+  result: "pass" | "fail" | "unresolved" | "not_run";
+  sources: OntologyQuestionSource[];
+  out_of_force: boolean;
+  would_fail: boolean;
+}
+
+/** A run of the tenant ontology's competency questions (RFC GQ P7.4): each
+ *  question's title searched in the tenant scope, the ontology's own
+ *  documents left out, and its sources looked for among the first
+ *  `top_documents` documents. Nothing is stored; no title is returned. */
+export interface OntologyQuestionsRun {
+  /** Questions that got a verdict: pass, fail or unresolved. */
+  ran: number;
+  pass: number;
+  fail: number;
+  unresolved: number;
+  not_run: number;
+  /** False when any question was not run. */
+  complete: boolean;
+  top_documents: number;
+  backend: string;
+  /** Why questions were not run when the reason is the server's. */
+  unavailable?: string;
+  issues: string[];
+  /** Set when a retire or delete was counted against the sources. */
+  note?: string;
+  questions: OntologyQuestionResult[];
+}
+
+/** A question that passed before an ontology write and not after it, with
+ *  its result after (`absent`: no longer in the run). */
+export interface OntologyQuestionChange {
+  chunk_id: string;
+  question: string;
+  result: "fail" | "unresolved" | "not_run" | "absent";
+}
+
+/** The competency questions run immediately before an ontology write and
+ *  again once it returned (RFC GQ P7.4b); each run counts no change. `after`
+ *  is absent, with `unavailable` saying why, when the run after the write
+ *  failed (the write stands). `note` is set when an ontology job is
+ *  unfinished once the write returned. */
+export interface OntologyQuestionsCompare {
+  before: OntologyQuestionsRun;
+  after?: OntologyQuestionsRun;
+  stopped_passing: OntologyQuestionChange[];
+  unavailable?: string;
+  note?: string;
 }
 
 /** The class-rename job a rename would start (RFC GQ P5): the rows each step
@@ -4262,6 +4339,11 @@ export type SubstrateToolInput = {
   overlay?: Record<string, unknown>;
   description?: string;
   promote?: boolean;
+  // AgentDef create / promote: after the active pointer moves, retire every
+  // other live version of the name in the caller's tenant, in the same
+  // transaction. Refused with `promote: false`. The response lists the
+  // retired def_ids as `retired_others`.
+  retire_others?: boolean;
   retired?: boolean;
   // VolumeDef create takes a flat `mode` (ro|rw); the runtime derives the
   // path, so callers never supply one.
@@ -6666,6 +6748,9 @@ export interface AgentDefRowResponse {
    *  carried identical content, so no new version was minted. Absent on a
    *  real mint. Drives {@link LoomcycleClient.ensureCodeAgent}'s `changed`. */
   deduplicated?: boolean;
+  /** The def_ids a create with `retire_others: true` retired (empty when
+   *  there were none). Absent unless `retire_others` was set. */
+  retired_others?: string[];
   /** True on a get/list row of the shared tier (a definition made with no
    *  tenant): a non-admin token may read and fork it but not retire or promote it.
    *  Absent on your own tenant's rows, and for a caller whose own tenant is the
@@ -9249,6 +9334,21 @@ export interface ScheduleListEntry {
   last_updated?: string;
   /** The yaml definition, for a static entry. */
   static_definition?: unknown;
+  /** The active version's recorded owner: whose (tenant, subject) rules
+   *  narrow each fire. `token_retired` is true when the token that wrote the
+   *  schedule no longer authenticates (retired, expired or removed); the
+   *  schedule still fires. Absent when no token was recorded, or for another
+   *  tenant's token unless you are an admin. Absent on the whole entry when
+   *  the active version records no owner. */
+  acl_owner?: ScheduleOwner;
+}
+
+/** A schedule's recorded owner, as the schedule listings report it. */
+export interface ScheduleOwner {
+  tenant_id: string;
+  subject: string;
+  token_def_id?: string;
+  token_retired?: boolean;
 }
 
 /** Response of {@link LoomcycleClient.listAllSchedules}. */

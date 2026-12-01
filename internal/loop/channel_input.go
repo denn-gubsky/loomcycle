@@ -38,6 +38,11 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 	return out
 }
 
+// ChannelTurnContent is the turn a recorded delivery is replayed as, the same
+// the live run appended: a resumed or continued conversation reads it fenced
+// exactly as the run read it (RFC HL §1).
+func ChannelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock { return channelTurnContent(b) }
+
 func publisherOrUnknown(p string) string {
 	if p == "" {
 		return "an unnamed publisher"
@@ -45,18 +50,22 @@ func publisherOrUnknown(p string) string {
 	return p
 }
 
-// takeChannel appends a channel delivery to messages as its own user turn,
-// hands it to OnChannel to be recorded, and settles it as taken. A delivery
-// the run cannot record is refused instead: without OnChannel it would be in
-// the conversation and missing from the transcript, so a resume would lose
-// it while the channel's cursor had moved past it.
+// takeChannel has OnChannel record a channel delivery, appends it to messages
+// as its own user turn, and settles it as taken. A delivery the run cannot
+// record is refused instead (no OnChannel, or the record failed): it would be
+// in the conversation and missing from the transcript, so a resume would lose
+// it while the channel's cursor had moved past it. A refused delivery stays
+// in the channel and is offered again.
 func (o *RunOptions) takeChannel(messages []providers.Message, m steer.Message) ([]providers.Message, bool) {
 	if o.OnChannel == nil || m.Channel == nil || len(m.Channel.Messages) == 0 {
 		m.SettleChannel(false)
 		return messages, false
 	}
+	if err := o.OnChannel(m); err != nil {
+		m.SettleChannel(false)
+		return messages, false
+	}
 	messages = append(messages, providers.Message{Role: "user", Content: channelTurnContent(m.Channel)})
-	o.OnChannel(m)
 	m.SettleChannel(true)
 	return messages, true
 }

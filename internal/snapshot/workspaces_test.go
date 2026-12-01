@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -368,5 +369,70 @@ func TestSnapshotWorkspaces_ToolchainsTravelAndABadListIsRestoredAsUnknown(t *te
 		if (r.Toolchains == nil) != (want == nil) || !slices.Equal(r.Toolchains, want) {
 			t.Errorf("%s restored toolchains %#v, want %#v", id, r.Toolchains, want)
 		}
+	}
+}
+
+// RFC HL P2: a workspace's channel declaration travels with its row (its
+// schema as the compact JSON the store keeps), and a row with none carries no
+// channels key at all — the shape of every snapshot before the field — and
+// restores with none.
+func TestSnapshotWorkspaces_ChannelsTravelAndAnEntryWithoutThemRestoresNone(t *testing.T) {
+	w, closeSrc := newWSSource(t)
+	defer closeSrc()
+	off := false
+	decl := &store.WorkspaceChannels{
+		"done":     {From: store.WorkspaceChannelFromApp, Wake: true, MaxMessages: 16, Schema: json.RawMessage(`{"type":"object","required":["ok"]}`)},
+		"progress": {From: store.WorkspaceChannelFromApp, Listen: &off, MaxMessages: 1, TTLSeconds: 60, MaxPerMinute: 30, MaxBytes: 2048},
+		"control":  {From: store.WorkspaceChannelFromAgent},
+	}
+	w.add(t, store.WorkspaceRow{ID: "ws_declared", Name: "declared", OwnerRunID: w.alice, Channels: decl}, store.WorkspaceReady)
+	w.add(t, store.WorkspaceRow{ID: "ws_none", Name: "none", OwnerRunID: w.alice}, store.WorkspaceReady)
+	dst, closeDst := newTestStore(t)
+	defer closeDst()
+	res, raw := restoreInto(t, w.st, dst, workspaceRestoreOptions())
+
+	var env struct {
+		Sections struct {
+			Workspaces struct {
+				Entries []map[string]json.RawMessage `json:"entries"`
+			} `json:"workspaces"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, e := range env.Sections.Workspaces.Entries {
+		_, has := e["channels"]
+		switch string(e["id"]) {
+		case `"ws_none"`:
+			seen++
+			if has {
+				t.Errorf("ws_none carries a channels key: %s", e["channels"])
+			}
+		case `"ws_declared"`:
+			seen++
+			if !has {
+				t.Error("ws_declared carries no channels key")
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("found %d of the 2 entries in the snapshot", seen)
+	}
+
+	got, ok := wsRow(t, dst, "ws_declared")
+	if !ok {
+		t.Fatalf("ws_declared not restored (warnings %v)", res.Warnings)
+	}
+	if got.Channels == nil || !reflect.DeepEqual(*got.Channels, *decl) {
+		t.Errorf("ws_declared restored channels %#v, want %#v", got.Channels, decl)
+	}
+	none, ok := wsRow(t, dst, "ws_none")
+	if !ok {
+		t.Fatalf("ws_none not restored (warnings %v)", res.Warnings)
+	}
+	if none.Channels != nil {
+		t.Errorf("ws_none restored channels %#v, want none", none.Channels)
 	}
 }

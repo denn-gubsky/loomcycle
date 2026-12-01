@@ -19,6 +19,43 @@ func RunDefPromoter(t *testing.T, factory Factory) {
 		defer cleanup()
 		testDefActivePointerRecordsItsPromoter(t, s)
 	})
+	t.Run("AgentDefSetActiveRetireOthersRecordsItsPromoter", func(t *testing.T) {
+		s, cleanup := factory(t)
+		defer cleanup()
+		testAgentDefSetActiveRetireOthersRecordsItsPromoter(t, s)
+	})
+}
+
+// testAgentDefSetActiveRetireOthersRecordsItsPromoter: a promote that also
+// retires the other versions (RFC HO D6) is a promote, so it records who
+// made the pointer active exactly as AgentDefSetActive does (RFC HP §2).
+func testAgentDefSetActiveRetireOthersRecordsItsPromoter(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const name = "promo-rto"
+	a, err := s.AgentDefCreate(ctx, mkDef("promo-rto-a", name, ""))
+	if err != nil {
+		t.Fatalf("create a: %v", err)
+	}
+	b, err := s.AgentDefCreate(ctx, mkDef("promo-rto-b", name, ""))
+	if err != nil {
+		t.Fatalf("create b: %v", err)
+	}
+	if err := s.AgentDefSetActive(ctx, "", name, a.DefID, "", store.DefPromoter{}); err != nil {
+		t.Fatalf("set active a: %v", err)
+	}
+	member := &authz.SubjectRef{TenantID: "", Subject: "dev", TokenDefID: "def_dev", Class: "member"}
+	want := store.DefPromoter{Subject: member, Class: store.DefPromoterMember}
+	if _, err := s.AgentDefSetActiveRetireOthers(ctx, "", name, b.DefID, "a_test", want, false); err != nil {
+		t.Fatalf("set active retire others: %v", err)
+	}
+	got, err := s.AgentDefGetActive(ctx, "", name)
+	if err != nil {
+		t.Fatalf("get active: %v", err)
+	}
+	if got.ActivePromoter == nil || got.ActivePromoter.Class != want.Class ||
+		got.ActivePromoter.Subject == nil || got.ActivePromoter.Subject.Subject != member.Subject {
+		t.Fatalf("promoter after retire-others = %+v, want %+v", got.ActivePromoter, want)
+	}
 }
 
 // promoterFamily is one definition family's active-pointer surface, so the

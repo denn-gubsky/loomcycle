@@ -67,6 +67,10 @@ func (s *Store) WorkspaceSetShares(ctx context.Context, tenantID, id string, fro
 	return sqlshared.WorkspaceSetShares(ctx, s.shared(), tenantID, id, from, to)
 }
 
+func (s *Store) WorkspaceSetChannels(ctx context.Context, tenantID, id string, from, to *store.WorkspaceChannels) (bool, error) {
+	return sqlshared.WorkspaceSetChannels(ctx, s.shared(), tenantID, id, from, to)
+}
+
 func (s *Store) WorkspaceListByOwnerAgent(ctx context.Context, tenantID, ownerAgentID, name string) ([]store.WorkspaceRow, error) {
 	return sqlshared.WorkspaceListByOwnerAgent(ctx, s.shared(), tenantID, ownerAgentID, name)
 }

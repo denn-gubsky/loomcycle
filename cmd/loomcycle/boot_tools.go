@@ -98,6 +98,10 @@ func (b *boot) buildToolsHTTP() *builtin.HTTP {
 	httpTool := &builtin.HTTP{
 		HostAllowlist:        staticHosts,
 		PrivateHostAllowlist: cfg.Env.HTTPPrivateHostAllowlist,
+		// The ceiling bounds a call's max_bytes / max_raw_bytes; it is not
+		// MaxResponseBytes, which would also become every call's default and
+		// WebFetch's raw read (RFC HO D1: only a call that asks reads more).
+		MaxResponseCeiling: cfg.Env.HTTPMaxResponseBytes,
 	}
 	b.staticHosts = staticHosts
 	return httpTool

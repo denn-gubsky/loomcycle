@@ -3749,6 +3749,12 @@ type ChannelStore interface {
 	// The shared subscriber is refused: it is every reader's.
 	ChannelDeleteSubscriber(ctx context.Context, subscriber string) (int, error)
 
+	// ChannelSweepRunCursors removes the cursors of listening runs
+	// (subscriber ChannelRunSubscriber) whose run has ended or no longer
+	// exists, and returns how many. A run deletes its own when it ends; this
+	// catches one that ended without doing so (a crash, a lost replica).
+	ChannelSweepRunCursors(ctx context.Context) (int, error)
+
 	// ChannelSweepExpired deletes every channel_messages row whose
 	// expires_at has passed. Returns the deleted row count for the
 	// sweeper's log line. Safe under concurrent sweepers; mirrors
@@ -3839,6 +3845,18 @@ type ChannelStore interface {
 	// non-empty scope narrows the purge to that scope's messages (one
 	// tenant's layer of a global channel, not its same-named channels).
 	ChannelPurge(ctx context.Context, tenantID, name string, scope MemoryScope) (int, error)
+
+	// ChannelDropPrefix deletes, in the tenant, every message and every
+	// subscriber's cursor (and the hook progress of a message awaiting
+	// hooks) of each channel whose name starts with prefix, in every scope
+	// stored under the tenant (a global message is stored under the shared
+	// tenant, so only a drop in that tenant reaches it): a workspace's
+	// channels at its release (RFC HL P2, B15). It refuses
+	// any prefix but one workspace's own, wsspec.IsWorkspaceChannelPrefix,
+	// and matches it as text, never as a pattern, so neither a shorter
+	// prefix nor a wildcard in the id reaches another workspace's channels.
+	// Idempotent; returns the number of messages deleted.
+	ChannelDropPrefix(ctx context.Context, tenantID, prefix string) (int, error)
 }
 
 // AgentDefStore persists the AgentDef substrate.
@@ -3921,6 +3939,23 @@ type AgentDefStore interface {
 	// pointer (un-retire does NOT auto-promote — promotion is an explicit
 	// op). Retiring a NON-active version leaves the pointer untouched.
 	AgentDefSetRetired(ctx context.Context, defID string, retired bool) error
+
+	// AgentDefSetActiveRetireOthers is AgentDefSetActive followed by the
+	// retirement of every OTHER live version of (tenantID, name), in one
+	// transaction, so no reader sees the pointer moved with the old
+	// versions still live, or the versions retired with the pointer
+	// unmoved (RFC HO D6). The same def/name/tenant checks as
+	// AgentDefSetActive apply. Only rows of tenantID are touched: another
+	// tenant's versions of the name, and the shared "" tenant's when
+	// tenantID is not "", stay as they are.
+	//
+	// refuseOperatorAuthored: when true and one of the versions to retire
+	// is operator-authored, nothing is written and the call fails — the
+	// in-transaction backstop of the rule that a member may not retire an
+	// operator's version (RFC FY Part B).
+	//
+	// Returns the def_ids it retired (empty when there were none).
+	AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter, refuseOperatorAuthored bool) ([]string, error)
 
 	// BackfillAgentDefContentSHA256 walks every agent_defs row with a
 	// NULL or empty content_sha256, calls signFn with the row's
@@ -4409,6 +4444,9 @@ type ScheduleDefStore interface {
 
 	ScheduleDefCreate(ctx context.Context, row ScheduleDefRow) (ScheduleDefRow, error)
 	ScheduleDefGet(ctx context.Context, defID string) (ScheduleDefRow, error)
+	// ScheduleDefGetMany returns the rows of defIDs, any order; an id with no
+	// row is left out. A listing reads many defs in a few queries this way.
+	ScheduleDefGetMany(ctx context.Context, defIDs []string) ([]ScheduleDefRow, error)
 	ScheduleDefGetByNameVersion(ctx context.Context, name string, version int) (ScheduleDefRow, error)
 	ScheduleDefListByName(ctx context.Context, name string) ([]ScheduleDefRow, error)
 	ScheduleDefListChildren(ctx context.Context, parentDefID string) ([]ScheduleDefRow, error)
@@ -4651,6 +4689,10 @@ type OperatorTokenStore interface {
 	// never stored; only token_hash = SHA-256(pepper‖token).
 	OperatorTokenDefCreate(ctx context.Context, row OperatorTokenDefRow) (OperatorTokenDefRow, error)
 	OperatorTokenDefGet(ctx context.Context, defID string) (OperatorTokenDefRow, error)
+	// OperatorTokenDefGetMany returns the rows of defIDs keyed by def_id; an id
+	// with no row is absent. Not tenant-filtered: the caller holds ids it read
+	// from rows it may see, and decides what of each token it may report.
+	OperatorTokenDefGetMany(ctx context.Context, defIDs []string) (map[string]OperatorTokenDefRow, error)
 	// OperatorTokenDefGetByTokenHash is the auth hot path: a single
 	// indexed lookup. Returns ErrNotFound when no row matches. Validity
 	// (retired_at vs now) is decided by the caller (the auth layer),

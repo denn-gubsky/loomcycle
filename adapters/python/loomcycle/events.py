@@ -231,6 +231,25 @@ class InterruptionInfo:
 
 
 @dataclass(frozen=True)
+class ChannelEventInfo:
+    """Structured payload on ``channel_publish`` and ``channel_delivery``
+    events: the channel, the message and a preview of its payload.
+    ``listener`` and ``wake`` mark a delivery to a run listening to the
+    channel (RFC HL). Mirrors ``providers.ChannelEventInfo`` on the Go side."""
+
+    channel: str
+    message_id: str = ""
+    scope: str = ""  # agent | user | tenant | global
+    scope_id: str = ""
+    payload_bytes: int = 0
+    payload_preview: str = ""  # the first 200 characters
+    dropped_oldest: int = 0  # channel_publish: messages trimmed on overflow
+    cursor: str = ""  # channel_delivery: the cursor after this message
+    listener: bool = False  # a delivery to a listening run
+    wake: bool = False  # the run listens to the channel with wake
+
+
+@dataclass(frozen=True)
 class TranscriptionInfo:
     """Structured payload on ``transcription`` events: one OCR or
     speech-to-text pass a File tool call made over an inbox file — the
@@ -447,6 +466,7 @@ class AgentEvent:
     transcription: Optional[TranscriptionInfo] = None
     surface: Optional[SurfaceInfo] = None
     interruption: Optional[InterruptionInfo] = None
+    channel: Optional[ChannelEventInfo] = None
     admission: Optional[AdmissionInfo] = None
     capability_inert: Optional[CapabilityInertInfo] = None
     override: Optional[OverrideInfo] = None
@@ -611,6 +631,21 @@ class AgentEvent:
                 expires_at=q.expires_at.ToJsonString() if q.HasField("expires_at") else "",
                 allow_other=q.allow_other,
             )
+        ch: Optional[ChannelEventInfo] = None
+        if ev.HasField("channel"):
+            c = ev.channel
+            ch = ChannelEventInfo(
+                channel=c.channel,
+                message_id=c.message_id,
+                scope=c.scope,
+                scope_id=c.scope_id,
+                payload_bytes=c.payload_bytes,
+                payload_preview=c.payload_preview,
+                dropped_oldest=c.dropped_oldest,
+                cursor=c.cursor,
+                listener=c.listener,
+                wake=c.wake,
+            )
         tr: Optional[TranscriptionInfo] = None
         if ev.HasField("transcription"):
             t = ev.transcription
@@ -679,6 +714,7 @@ class AgentEvent:
             transcription=tr,
             surface=sf,
             interruption=intr,
+            channel=ch,
             admission=adm,
             capability_inert=ci,
             override=ov,

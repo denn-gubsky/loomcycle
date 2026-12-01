@@ -32,6 +32,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	meminject "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -183,6 +184,10 @@ type ontologyResponse struct {
 	// ChangeAccepted says what accepting a change or retire proposal applied to the
 	// entry it names (RFC GQ P4.2); set only on that accept.
 	ChangeAccepted *builtin.ChangeAcceptReport `json:"change_accepted,omitempty"`
+	// QuestionsRun is the competency questions run before and after an accept asked
+	// with run_questions (RFC GQ P7.4b); set only on that accept. Not `questions`, which
+	// names the Questions section as declared.
+	QuestionsRun *connector.OntologyQuestionsCompare `json:"questions_run,omitempty"`
 
 	// Signals (RFC GQ P6.8) is Document op=ontology_signals for the tenant, with the
 	// names only user and agent scopes use counted rather than named

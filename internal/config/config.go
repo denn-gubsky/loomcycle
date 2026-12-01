@@ -4554,6 +4554,12 @@ type Env struct {
 	// HTTP response body alike. Sourced from LOOMCYCLE_MCP_MAX_FRAME_BYTES;
 	// default MCPMaxFrameBytesDefault.
 	MCPMaxFrameBytes int64
+	// HTTPMaxResponseBytes is the operator's ceiling on what one HTTP tool
+	// call's max_bytes (and WebFetch's max_raw_bytes, never below 2 MiB) may
+	// read (RFC HO D1). Sourced from LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES;
+	// default HTTPMaxResponseBytesDefault, at most HTTPMaxResponseBytesBound.
+	// A ceiling above the default raises no call's default cap.
+	HTTPMaxResponseBytes int64
 	// SkillsRoot points at a directory holding subdirectories of the
 	// shape `<name>/SKILL.md`. When unset, agents may not list skills
 	// (resolveSkills errors loudly to surface the misconfiguration —
@@ -6966,6 +6972,14 @@ const (
 // MCPMaxFrameBytesDefault caps one MCP response. 16 MiB was the stdio line
 // cap before it was configurable; the HTTP body had none.
 const MCPMaxFrameBytesDefault = 16 << 20
+
+// HTTPMaxResponseBytesDefault is the HTTP tools' response ceiling: the 256 KiB
+// the HTTP tool always returned. HTTPMaxResponseBytesBound is the most an
+// operator may raise it to.
+const (
+	HTTPMaxResponseBytesDefault = 256 << 10
+	HTTPMaxResponseBytesBound   = 64 << 20
+)
 
 // splitCSV trims whitespace and drops empties from a comma-separated env value.
 func splitCSV(s string) []string {

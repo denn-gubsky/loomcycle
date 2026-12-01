@@ -40,6 +40,7 @@ func applyEnvToolLimits(cfg *Config) error {
 		{"LOOMCYCLE_FILE_INBOX_MAX_BYTES", &cfg.Env.FileInboxMaxBytes, FileInboxMaxBytesDefault},
 		{"LOOMCYCLE_MCP_MAX_FRAME_BYTES", &cfg.Env.MCPMaxFrameBytes, MCPMaxFrameBytesDefault},
 		{"LOOMCYCLE_FILE_CLIENT_PUT_MAX_BYTES", &cfg.Env.FileClientPutMaxBytes, FileClientPutMaxBytesDefault},
+		{"LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES", &cfg.Env.HTTPMaxResponseBytes, HTTPMaxResponseBytesDefault},
 	} {
 		*c.dst = c.def
 		if v := strings.TrimSpace(os.Getenv(c.env)); v != "" {
@@ -49,6 +50,11 @@ func applyEnvToolLimits(cfg *Config) error {
 			}
 			*c.dst = n
 		}
+	}
+	// The HTTP tools' ceiling has a hard bound, so a typo cannot let one call
+	// read a body the size of the disk into memory (RFC HO D1).
+	if cfg.Env.HTTPMaxResponseBytes > HTTPMaxResponseBytesBound {
+		return fmt.Errorf("LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES: %d is above the %d-byte (64 MiB) bound", cfg.Env.HTTPMaxResponseBytes, int64(HTTPMaxResponseBytesBound))
 	}
 	// A client put is a kept file, so the per-file cap bounds it too.
 	cfg.Env.FileClientPutMaxBytes = min(cfg.Env.FileClientPutMaxBytes, cfg.Env.FileMaxBytes)

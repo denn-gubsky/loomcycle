@@ -110,10 +110,12 @@ type runAdmission struct {
 	loopCtx          context.Context
 	mergedContext    *config.Context
 	liveInterruption *runInterruption
-	heartbeat        func()
-	gate             tools.PauseGate
-	deregGate        func()
-	runOpts          loop.RunOptions
+	// listener is the run's channel listening (RFC HL §1).
+	listener  *runListener
+	heartbeat func()
+	gate      tools.PauseGate
+	deregGate func()
+	runOpts   loop.RunOptions
 }
 
 // deferToEnd queues f to run when RunOnce returns, as a defer written in

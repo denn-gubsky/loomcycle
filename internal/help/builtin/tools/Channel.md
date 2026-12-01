@@ -33,17 +33,21 @@ Every operation takes `op`. Fetch one operation's article, with examples, as
 | `list_channels` | your publish and subscribe allowlists | — |
 | `await` | wait until messages arrive on any / all of several channels | `channels` |
 | `broadcast` | publish one value to several channels in one call | `channels`, `value` |
+| `listen` | have the runtime bring a channel's messages into this run as turns | `channel` |
+| `unlisten` | stop listening to a channel | `channel` |
 
 ## Which channels you may use
 
 A channel must be **declared** (by the operator's config, or created at
 runtime as a channel definition) before anyone can use it. On top of that,
-your agent definition has two allowlists: `channels.publish` and
-`channels.subscribe`. A pattern ending in `/*` matches every channel under that
+your agent definition has three allowlists: `channels.publish`,
+`channels.subscribe` and `channels.listen`. A pattern ending in `/*` matches every channel under that
 prefix (`findings/*` matches `findings/alpha`, not `findings`).
 
 - `publish`, `broadcast` and `release` need the **publish** allowlist.
 - `subscribe`, `peek`, `ack` and `await` need the **subscribe** allowlist.
+- `listen` needs the **listen** allowlist, `channels.listen`: a channel there
+  can start turns of your run, so it is granted on its own.
 - Channels named `_system/...`, or declared `publisher: system`, are
   read-only for agents.
 

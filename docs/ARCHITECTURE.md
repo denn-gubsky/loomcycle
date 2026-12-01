@@ -337,6 +337,17 @@ Token accounting: usage events are accumulated across iterations into `RunResult
 
 References: `internal/loop/loop.go`, `internal/api/http/server.go makeRecordingEmit` (the SSE recorder).
 
+### Input between iterations (steering and channel deliveries)
+
+A run takes input after its start through one queue, the run's steer queue (`internal/steer`). The loop drains it at each iteration boundary (`drainSteer`), and an interactive run that has ended its turn parks on it (`parkForOperatorTurn`) until a message comes. Two kinds of message carry new input:
+
+- **An operator's message** (`POST /v1/runs/{run_id}/input`). It is stored as a `user_input` transcript row (`OnSteer`) and becomes the operator's turn. Steering crosses replicas: the coordinator routes it to the replica that owns the run.
+- **A channel delivery** (`steer.KindChannel`, RFC HL). A run that listens to a channel has a pump (`internal/channellisten`) that reads the channel under the run's own cursor (`run:<run_id>`) and pushes each batch into the queue on the run's own replica; a delivery is never routed to another replica. The loop appends the batch as a user turn in which each payload is fenced as untrusted (`channel_message` blocks, `internal/loop/channel_input.go`), and calls `RunOptions.OnChannel`, which writes a `channel_input` transcript row and the `channel_delivery` events. Only then does the loop call the message's `Settle(true)`, and the pump commits the cursor. A delivery the loop does not take is settled `false`, stays in the channel and is read again. The pump keeps at most one batch per channel in flight.
+
+While the run is parked, the pump offers only deliveries from channels the run listens to with `wake`, within `channel_listen.max_wakes_per_minute` and the run's token budget; such a delivery ends the park as an operator's message does. Messages of the other channels wait in the channel: the turn that ends the park, whatever started it, pulls them through `RunOptions.ChannelBacklog` before its first model call. While the run is working, deliveries of every listened channel are taken between iterations. The review hold and a stateful run refuse deliveries. A `channel_input` row is never shown as the operator's words: on resume `replayTranscript` rebuilds it into the same fenced turn, and the live stream and a re-attach show the `channel_delivery` events instead.
+
+References: `internal/steer/registry.go`, `internal/loop/loop.go` (`drainSteer`, `parkForOperatorTurn`), `internal/loop/channel_input.go`, `internal/channellisten/pump.go`, `internal/api/http/channel_listen.go`.
+
 ## Context-transform plugins (v0.34.0, RFC Z)
 
 A chain of fast, built-in Go transformers that sits **between the assembled agent context and the outbound LLM request**, run on every iteration at the loop's per-turn seam (`internal/loop/loop.go`, just before the provider call). Each plugin's `Transform(ctx, system, messages)` runs over a **copy** of the outbound context — the loop's canonical history and the persisted transcript are never mutated, so replay stays byte-stable. The synthetic `code-js` provider is exempt (local replay; redacting its bytes would trip replay divergence).

@@ -94,3 +94,21 @@ def test_the_interruption_payload_is_decoded():
         interrupt_id="intr_2", question="Why?"))).interruption
     assert free is not None and free.options == () and free.allow_other is False and free.expires_at == ""
     assert AgentEvent._from_proto(pb.Event(type="text", text="x")).interruption is None
+
+
+def test_every_channel_event_field_is_decoded():
+    # RFC HL: a channel frame carries its channel, message and the listener
+    # fields. Derived from the descriptor, so a field added later comes through.
+    values = {}
+    for f in pb.ChannelEventInfo.DESCRIPTOR.fields:
+        if f.type == f.TYPE_STRING:
+            values[f.name] = f.name
+        elif f.type == f.TYPE_BOOL:
+            values[f.name] = True
+        else:
+            values[f.name] = 7
+    got = AgentEvent._from_proto(pb.Event(type="channel_delivery", channel=pb.ChannelEventInfo(**values))).channel
+    assert got is not None
+    for name, want in values.items():
+        assert getattr(got, name, None) == want, f"ChannelEventInfo.{name} is not decoded"
+    assert AgentEvent._from_proto(pb.Event(type="text", text="x")).channel is None

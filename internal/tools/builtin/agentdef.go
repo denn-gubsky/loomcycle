@@ -106,6 +106,10 @@ const agentDefDescription = `Author, fork, promote, retire, and inspect agent de
 	`ordinary memory default; any other unset field is judged at its default (the operator's default volume, ` +
 	`the user's history, the question interruption kind, every skill), so set it explicitly when yours is narrower. ` +
 	`get and list also return shared definitions, marked "shared": true: you may read and fork them, but not retire or promote them. ` +
+	`A run resolves an agent name by its ACTIVE POINTER, not by the newest version: create promotes by default (fork does not), ` +
+	`creating content identical to the active version returns that version's def_id instead of a new one, and every earlier ` +
+	`version stays live (readable by def_id, forkable, promotable) until retired. Pass retire_others: true on create or promote ` +
+	`to retire every other live version of the name in your tenant in the same step. ` +
 	`Operations: create, fork, get, list, retire, promote.`
 
 const agentDefInputSchema = `{
@@ -122,6 +126,7 @@ const agentDefInputSchema = `{
     },
     "description":   {"type": "string", "description": "Free-text rationale for create/fork."},
     "promote":       {"type": "boolean", "description": "create defaults true, fork defaults false. When true, sets the active pointer for the name to the new def."},
+    "retire_others": {"type": "boolean", "description": "create / promote: after setting the active pointer, retire every other live version of the name in your tenant, in the same transaction, so the name keeps exactly one live version. Refused with promote: false. The response lists the retired def_ids as retired_others."},
     "retired":       {"type": "boolean", "description": "Required for retire — set true to retire, false to un-retire."}
   },
   "required": ["op"]
@@ -136,6 +141,10 @@ type agentDefInput struct {
 	Description string          `json:"description,omitempty"`
 	Promote     *bool           `json:"promote,omitempty"`
 	Retired     *bool           `json:"retired,omitempty"`
+	// RetireOthers — create / promote: after the active pointer moves,
+	// retire every other live version of the name in the caller's tenant,
+	// in the same transaction (RFC HO D6).
+	RetireOthers bool `json:"retire_others,omitempty"`
 	// ContentSHA256 — input for `op: verify`. Operator passes the
 	// hash they computed locally (via `loomcycle hash agent`); the
 	// tool compares against the active row's content_sha256 and
@@ -170,6 +179,19 @@ func (a *AgentDef) Execute(ctx context.Context, raw json.RawMessage) (tools.Resu
 		return row.Name, row.TenantID, err
 	}, in.DefID, in.ParentDefID)...); refused {
 		return res, nil
+	}
+	if in.RetireOthers {
+		if err := checkRetireOthers(in); err != nil {
+			return errResult(err.Error()), nil
+		}
+		// retire_others retires versions too, so it asks the retire verb of
+		// the same definition the op names.
+		if res, refused := tools.AuthorizeDefOp(ctx, "agent", "retire", defOpNames(ctx, in.Name, func(ctx context.Context, id string) (string, string, error) {
+			row, err := a.Store.AgentDefGet(ctx, id)
+			return row.Name, row.TenantID, err
+		}, in.DefID)...); refused {
+			return res, nil
+		}
 	}
 	policy := tools.PolicyOf(ctx).AgentDef
 
@@ -567,6 +589,16 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 		unhashedCapabilityFieldsMatch(active.Definition, def) {
 		resp := rowResponse(active, true)
 		resp["deduplicated"] = true
+		if in.RetireOthers {
+			if err := a.memberActivationGuard(ctx, "create", tenantID, in.Name); err != nil {
+				return errResult(err.Error()), nil
+			}
+			retired, err := a.setActive(ctx, tenantID, in.Name, active.DefID, ident.AgentID, true)
+			if err != nil {
+				return errResult(fmt.Sprintf("create: promote: %s", err)), nil
+			}
+			resp["retired_others"] = retired
+		}
 		return okJSON(resp)
 	}
 	// "Create the agent anew" is how its no-trace mode comes off, and only
@@ -610,12 +642,17 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 	if in.Promote != nil {
 		promote = *in.Promote
 	}
+	var retired []string
 	if promote {
-		if err := a.Store.AgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
+		if retired, err = a.setActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, in.RetireOthers); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
-	return okJSON(rowResponse(created, promote))
+	resp := rowResponse(created, promote)
+	if in.RetireOthers {
+		resp["retired_others"] = retired
+	}
+	return okJSON(resp)
 }
 
 // ---- fork ----
@@ -1015,10 +1052,50 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 	// refuses when ident.TenantID ≠ row.TenantID, so a caller in tenant T
 	// cannot point at (or clobber) another tenant's active pointer — even
 	// though def_id is a global handle.
-	if err := a.Store.AgentDefSetActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
+	retired, err := a.setActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID, in.RetireOthers)
+	if err != nil {
 		return errResult(fmt.Sprintf("promote: %s", err)), nil
 	}
-	return okJSON(map[string]any{"def_id": row.DefID, "name": row.Name, "promoted": true})
+	resp := map[string]any{"def_id": row.DefID, "name": row.Name, "promoted": true}
+	if in.RetireOthers {
+		resp["retired_others"] = retired
+	}
+	return okJSON(resp)
+}
+
+// checkRetireOthers refuses retire_others where it cannot mean what it says:
+// on an op that moves no pointer, and with promote:false, which would retire
+// every runnable version and leave the name with none (RFC HO D6).
+func checkRetireOthers(in agentDefInput) error {
+	switch in.Op {
+	case "create":
+		if in.Promote != nil && !*in.Promote {
+			return fmt.Errorf("create: retire_others needs the new version promoted; it cannot be used with promote: false")
+		}
+	case "promote":
+	default:
+		return fmt.Errorf("%s: retire_others is taken only by create and promote", in.Op)
+	}
+	return nil
+}
+
+// setActive moves the active pointer of (tenantID, name) to defID and, with
+// retireOthers, retires every other live version of the name in that tenant
+// in the same transaction. It returns the def_ids it retired.
+//
+// The retirement is held to the retire op's rule that a member's off-run call
+// may not retire an operator's version (RFC FY Part B): the store refuses the
+// whole call, pointer included, when one would be.
+func (a *AgentDef) setActive(ctx context.Context, tenantID, name, defID, agentID string, retireOthers bool) ([]string, error) {
+	if !retireOthers {
+		return nil, a.Store.AgentDefSetActive(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx))
+	}
+	refuseOperatorAuthored := !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx)
+	retired, err := a.Store.AgentDefSetActiveRetireOthers(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx), refuseOperatorAuthored)
+	if retired == nil && err == nil {
+		retired = []string{}
+	}
+	return retired, err
 }
 
 // execVerify answers "is the supplied content_sha256 the hash of the

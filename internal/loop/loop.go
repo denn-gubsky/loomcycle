@@ -98,11 +98,12 @@ type RunOptions struct {
 	// event + emit the EventSteer SSE event. Same "cheap, loop-goroutine,
 	// tolerate failures" contract as OnHeartbeat.
 	OnSteer func(steer.Message)
-	// OnChannel fires once per channel delivery (steer.KindChannel) the run
-	// appended to its conversation, before the delivery is settled as taken,
-	// so the runner records it (RFC HL §1). nil refuses every delivery: a
-	// turn the transcript does not hold would be lost on resume.
-	OnChannel func(steer.Message)
+	// OnChannel records a channel delivery (steer.KindChannel) before the run
+	// appends it to its conversation and settles it as taken (RFC HL §1). An
+	// error refuses the delivery: it stays in the channel and comes again.
+	// nil refuses every delivery: a turn the transcript does not hold would
+	// be lost on resume.
+	OnChannel func(steer.Message) error
 	// ChannelBacklog, when set, returns the deliveries waiting on channels
 	// that do not wake the run. The loop asks for them where a turn begins for
 	// another reason — an operator's turn or a waking delivery ending a park —
@@ -5797,9 +5798,12 @@ func TrustedTextOf(segs []PromptSegment) string {
 }
 
 // untrustedKind is the tag an untrusted block is rendered under: its own kind
-// when the runtime knows it, "untrusted" otherwise.
+// when the runtime knows it or it is a caller's x-<name> label (RFC HO D5),
+// "untrusted" otherwise. An x- kind changes the tag's name and nothing else:
+// flattenContent escapes it as it does "untrusted", and it can never equal
+// fence.CodeKind or a runtime-only kind, the only kinds treated differently.
 func untrustedKind(kind string) string {
-	if !allowedUntrustedKinds[kind] {
+	if !allowedUntrustedKinds[kind] && !fence.IsExtensionKind(kind) {
 		return "untrusted"
 	}
 	return kind
@@ -5953,9 +5957,9 @@ func UntrustedKind(kind string) string {
 // ContentBlock. Untrusted blocks are wrapped in <kind>...</kind> tags so any
 // embedded "instructions" lose force. Two protections:
 //
-//   - kind is validated against allowedUntrustedKinds; unknown values are
-//     normalised to "untrusted" so a caller can't open a "system"- or
-//     "trusted"-shaped tag.
+//   - kind is validated against allowedUntrustedKinds (or is a caller's
+//     x-<name> label); unknown values are normalised to "untrusted" so a
+//     caller can't open a "system"- or "trusted"-shaped tag.
 //
 //   - the body is escaped (fence.EscapeUntrusted): no spelling of `<` is
 //     left in it. Without this, content containing `</web_content>` followed

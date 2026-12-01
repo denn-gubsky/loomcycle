@@ -6023,6 +6023,23 @@ func (s *Store) ChannelDeleteSubscriber(ctx context.Context, subscriber string) 
 	return int(n), err
 }
 
+// ChannelSweepRunCursors — see store.Store doc. The run id is what follows
+// the "run:" prefix of the subscriber.
+func (s *Store) ChannelSweepRunCursors(ctx context.Context) (int, error) {
+	// #nosec G202 -- the IN list is "?" placeholders
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM channel_cursors
+		 WHERE subscriber LIKE 'run:%'
+		   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = substr(channel_cursors.subscriber, 5)
+		                   AND r.status NOT IN (`+sqlitePlaceholders(len(store.TerminalRunStatuses))+`))`,
+		store.TerminalRunStatusArgs()...)
+	if err != nil {
+		return 0, fmt.Errorf("channel sweep run cursors: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // ChannelListCursorsForScope — see store.Store doc. v0.9.x
 // introspection. Ordered by channel ASC for deterministic UI render.
 func (s *Store) ChannelListCursorsForScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) ([]store.ChannelCursorEntry, error) {
@@ -6458,6 +6475,87 @@ func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bo
 		}
 	}
 	return tx.Commit()
+}
+
+// AgentDefSetActiveRetireOthers moves the active pointer and retires every
+// other live version of (tenantID, name) in one transaction. See the store
+// interface doc.
+func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter, refuseOperatorAuthored bool) ([]string, error) {
+	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
+	if err != nil {
+		return nil, fmt.Errorf("agent_def_active: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var rowName, rowTenant string
+	err = tx.QueryRowContext(ctx, `SELECT name, tenant_id FROM agent_defs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
+	if err == sql.ErrNoRows {
+		return nil, &store.ErrNotFound{Kind: "agent_def", ID: defID}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rowName != name {
+		return nil, fmt.Errorf("agent_def_active: def_id %q has name %q, refusing to promote under name %q", defID, rowName, name)
+	}
+	if rowTenant != tenantID {
+		return nil, fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, name) DO UPDATE SET
+		    def_id               = excluded.def_id,
+		    promoted_at          = excluded.promoted_at,
+		    promoted_by_agent_id = excluded.promoted_by_agent_id,
+		    promoter_subject     = excluded.promoter_subject,
+		    promoter_class       = excluded.promoter_class`,
+		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
+	); err != nil {
+		return nil, err
+	}
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT def_id, operator_authored FROM agent_defs
+		  WHERE tenant_id = ? AND name = ? AND def_id <> ? AND retired = 0
+		  ORDER BY version`,
+		tenantID, name, defID)
+	if err != nil {
+		return nil, err
+	}
+	var others []string
+	for rows.Next() {
+		var id string
+		var opAuthored int
+		if err := rows.Scan(&id, &opAuthored); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if opAuthored != 0 && refuseOperatorAuthored {
+			_ = rows.Close()
+			return nil, fmt.Errorf("agent_def: version %q of %q is an operator's; an operator retires it", id, name)
+		}
+		others = append(others, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range others {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_defs SET retired = 1 WHERE def_id = ?`, id); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return others, nil
 }
 
 // agentDefSelect is the column list shared by every read. Kept in
@@ -7907,6 +8005,35 @@ func (s *Store) ScheduleDefGet(ctx context.Context, defID string) (store.Schedul
 		return store.ScheduleDefRow{}, &store.ErrNotFound{Kind: "schedule_def", ID: defID}
 	}
 	return row, err
+}
+
+// inListBatch bounds the ids one IN (...) list binds, well under SQLite's
+// host-parameter limit.
+const inListBatch = 500
+
+// ScheduleDefGetMany reads the rows of defIDs in batches of inListBatch. An
+// id with no row is left out.
+func (s *Store) ScheduleDefGetMany(ctx context.Context, defIDs []string) ([]store.ScheduleDefRow, error) {
+	var out []store.ScheduleDefRow
+	for start := 0; start < len(defIDs); start += inListBatch {
+		batch := defIDs[start:min(start+inListBatch, len(defIDs))]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		// #nosec G202 -- the IN list is "?" placeholders; the ids are bound
+		rows, err := s.db.QueryContext(ctx, scheduleDefSelect+` WHERE def_id IN (`+placeholders(len(batch))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		got, err := s.scanScheduleDefRows(rows)
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got...)
+	}
+	return out, nil
 }
 
 func (s *Store) ScheduleDefGetByNameVersion(ctx context.Context, name string, version int) (store.ScheduleDefRow, error) {

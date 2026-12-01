@@ -15,11 +15,19 @@ import (
 // number of production callers it has today, so the census below cannot pass
 // by finding nothing (a moved file, a renamed method).
 var promoterSetActive = map[string]int{
-	"AgentDefSetActive":     3,
-	"SkillDefSetActive":     3,
-	"HookDefSetActive":      2,
-	"MCPServerDefSetActive": 2,
-	"TeamDefSetActive":      4,
+	"AgentDefSetActive":             2,
+	"AgentDefSetActiveRetireOthers": 1,
+	"SkillDefSetActive":             3,
+	"HookDefSetActive":              2,
+	"MCPServerDefSetActive":         2,
+	"TeamDefSetActive":              4,
+}
+
+// promoterArgFromEnd is how far from the end of the argument list the
+// promoter sits, for the writes where it is not the last argument:
+// AgentDefSetActiveRetireOthers takes refuseOperatorAuthored after it.
+var promoterArgFromEnd = map[string]int{
+	"AgentDefSetActiveRetireOthers": 2,
 }
 
 // TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter (RFC HP
@@ -67,7 +75,11 @@ func TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter(t *testi
 					return true
 				}
 				found[sel.Sel.Name]++
-				if len(call.Args) == 0 || !isDerivedPromoter(sel.Sel.Name, call.Args[len(call.Args)-1]) {
+				back := promoterArgFromEnd[sel.Sel.Name]
+				if back == 0 {
+					back = 1
+				}
+				if len(call.Args) < back || !isDerivedPromoter(sel.Sel.Name, call.Args[len(call.Args)-back]) {
 					bad = append(bad, fset.Position(call.Pos()).String()+" "+sel.Sel.Name)
 				}
 				return true
