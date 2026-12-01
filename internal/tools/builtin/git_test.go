@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/cgi"
@@ -15,8 +16,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -569,5 +572,65 @@ func TestGit_LocalOpPastItsDeadlineAnswersTimeoutAndHoldsTheLockUntilItEnds(t *t
 			t.Fatalf("the lock was never released after the abandoned op ended: %s", raw)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Abandoned reads keep their slot until they really end, so a caller that
+// retries a slow op cannot pile up walks: with every slot held by a stuck op
+// the next read is refused at once and starts nothing.
+func TestGit_ReadsPastTheSlotBoundAreRefusedNotStarted(t *testing.T) {
+	root := realDir(t)
+	release := make(chan struct{})
+	var started atomic.Int32
+	g := &Git{localTimeout: 30 * time.Millisecond}
+	ctx := gitCtx(root, false, tools.GitRemotePolicyValue{})
+	for i := 0; i <= gitLocalSlots; i++ {
+		mustGitOK(t, g, ctx, map[string]any{"op": "init", "repo": fmt.Sprintf("r%d", i)})
+	}
+	g.localHook = func() { started.Add(1); <-release }
+	for i := 0; i < gitLocalSlots; i++ {
+		wantGitClass(t, g, ctx, map[string]any{"op": "status", "repo": fmt.Sprintf("r%d", i)}, "timeout")
+	}
+	before := runtime.NumGoroutine()
+	for i := 0; i < 50; i++ {
+		wantGitClass(t, g, ctx, map[string]any{"op": "status", "repo": fmt.Sprintf("r%d", gitLocalSlots)}, "busy")
+	}
+	if n := started.Load(); n != gitLocalSlots {
+		t.Errorf("%d ops started, want %d: a refused read must not start", n, gitLocalSlots)
+	}
+	if after := runtime.NumGoroutine(); after > before+2 {
+		t.Errorf("goroutines grew from %d to %d across 50 refused reads", before, after)
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(g.slots) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("slots were not freed when the abandoned ops ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mustGitOK(t, g, ctx, map[string]any{"op": "status", "repo": "r0"})
+}
+
+// A write is never answered "timeout" while it may still be changing the
+// repository: it runs to its end and reports the real outcome.
+func TestGit_WriteOpPastTheDeadlineReportsItsRealResult(t *testing.T) {
+	root := realDir(t)
+	g := &Git{localTimeout: 20 * time.Millisecond}
+	ctx := gitCtx(root, false, tools.GitRemotePolicyValue{})
+	mustGitOK(t, g, ctx, map[string]any{"op": "init", "repo": "svc"})
+	if err := os.WriteFile(filepath.Join(root, "svc", "a.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g.localHook = func() { time.Sleep(100 * time.Millisecond) }
+	out := mustGitOK(t, g, ctx, map[string]any{"op": "add", "repo": "svc", "paths": []string{"a.txt"}})
+	if out["ok"] != true {
+		t.Fatalf("add past the deadline: %v, want its real success", out)
+	}
+	g.localHook = nil
+	st := mustGitOK(t, g, ctx, map[string]any{"op": "status", "repo": "svc"})
+	files, _ := st["files"].([]any)
+	if len(files) != 1 {
+		t.Errorf("status after add: %v, want the staged file", st)
 	}
 }

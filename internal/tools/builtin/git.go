@@ -96,6 +96,11 @@ type Git struct {
 	// when set, runs at the start of every local op. Both are test seams.
 	localTimeout time.Duration
 	localHook    func()
+
+	// slotsOnce makes slots: the bound on read-only local ops in flight,
+	// abandoned ones included (gitLocalSlots).
+	slotsOnce sync.Once
+	slots     chan struct{}
 }
 
 // gitRepoLock is one repository's lock: a one-slot channel, so a waiter
@@ -152,7 +157,11 @@ const (
 	gitReadTimeout = 2 * time.Minute
 	// gitLocalTimeout is the deadline of every other local op (status, log,
 	// diff, show, add, commit, checkout ...); see runLocal.
-	gitLocalTimeout      = 2 * time.Minute
+	gitLocalTimeout = 2 * time.Minute
+	// gitLocalSlots bounds the read-only local ops running at once in the
+	// process, abandoned ones included: a slot is freed only when the op
+	// really ends, so a caller retrying a slow op cannot pile up walks.
+	gitLocalSlots        = 4
 	gitDefaultDiffBytes  = 64 << 10
 	gitMaxDiffBytes      = 1 << 20
 	gitFetchUploadBytes  = 16 << 20 // a fetch's negotiation (wants, haves)
@@ -343,20 +352,45 @@ func (g *Git) Execute(ctx context.Context, input json.RawMessage) (tools.Result,
 	return g.runLocal(ctx, repo, in, done), nil
 }
 
-// runLocal runs a local op under a deadline. go-git takes no context, so the
-// op itself cannot be stopped: it runs in its own goroutine and, when the
-// deadline or the run's cancellation comes first, the caller is answered
-// "timeout" and the goroutine is abandoned. done (the repository's lock and
-// volume handle) is released by that goroutine when the op really ends, so
-// an abandoned op still excludes other ops on the repository and no handle
-// is closed under it.
+// runLocal runs a local op. go-git takes no context, so an op cannot be
+// stopped from outside.
 //
-// Leak bound: one goroutine per repository at a time (the lock admits one
-// op), each living for as long as its walk, which is bounded by the
-// repository's size and the byte and object limits set on the repo. An
-// abandoned change op (commit, checkout) may still finish after the caller
-// was told "timeout"; the agent checks status before retrying.
+// A read-only op runs in its own goroutine under a deadline; when the
+// deadline or the run's cancellation comes first, the caller is answered
+// "timeout" and the goroutine is abandoned. It holds one of gitLocalSlots
+// until it really ends, and when none is free a new read is refused at once
+// ("busy") rather than started, so abandoned walks are bounded at
+// gitLocalSlots per process whatever the callers retry. done (the
+// repository's lock and volume handle) is released by the goroutine when the
+// op ends, so an abandoned op still excludes other ops on the repository.
+// log also stops its own walk when ctx ends.
+//
+// A write op (add, commit, checkout, ...) is never abandoned: answering
+// "timeout" while it still changes the worktree or refs would be a lie. It
+// runs synchronously under the same slots and answers its real outcome; its
+// bound is the repository's size, as before this change.
 func (g *Git) runLocal(ctx context.Context, r *gitrepo.Repo, in gitInput, done func()) tools.Result {
+	g.slotsOnce.Do(func() { g.slots = make(chan struct{}, gitLocalSlots) })
+	write := gitOps[in.Op] == gitWrite
+	if write {
+		defer done()
+		select {
+		case g.slots <- struct{}{}:
+			defer func() { <-g.slots }()
+		case <-ctx.Done():
+			return gitRefusal("timeout", "waiting for a free Git slot")
+		}
+		if g.localHook != nil {
+			g.localHook()
+		}
+		return g.local(ctx, r, in)
+	}
+	select {
+	case g.slots <- struct{}{}:
+	default:
+		done()
+		return gitRefusal("busy", "git local ops busy: too many are running or still finishing; retry shortly")
+	}
 	timeout := g.localTimeout
 	if timeout <= 0 {
 		timeout = gitLocalTimeout
@@ -368,6 +402,7 @@ func (g *Git) runLocal(ctx context.Context, r *gitrepo.Repo, in gitInput, done f
 		res := gitRefusal("git_failed", "the operation failed unexpectedly")
 		defer func() {
 			done()
+			<-g.slots
 			out <- res
 		}()
 		if g.localHook != nil {
@@ -516,7 +551,7 @@ func (g *Git) local(ctx context.Context, r *gitrepo.Repo, in gitInput) tools.Res
 		if max > gitMaxLogMax {
 			max = gitMaxLogMax
 		}
-		o := gitrepo.LogOptions{Rev: in.Rev, Max: max, All: in.All}
+		o := gitrepo.LogOptions{Rev: in.Rev, Max: max, All: in.All, Ctx: ctx}
 		if len(in.Paths) > 0 {
 			o.Path = in.Paths[0]
 		}

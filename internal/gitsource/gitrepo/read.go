@@ -1,6 +1,7 @@
 package gitrepo
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -38,6 +39,8 @@ type LogOptions struct {
 	Since *time.Time
 	Until *time.Time
 	All   bool
+	// Ctx, when set, stops the walk early once it ends.
+	Ctx context.Context
 }
 
 // CommitInfo is one commit.
@@ -267,6 +270,13 @@ func (r *Repo) Log(o LogOptions) ([]CommitInfo, error) {
 	defer it.Close()
 	out := []CommitInfo{}
 	err = it.ForEach(func(c *object.Commit) error {
+		// go-git's walk takes no context; this check is what lets an
+		// abandoned log end instead of walking the whole history.
+		if o.Ctx != nil {
+			if err := o.Ctx.Err(); err != nil {
+				return err
+			}
+		}
 		out = append(out, commitInfo(c))
 		if len(out) >= o.Max {
 			return storer.ErrStop
