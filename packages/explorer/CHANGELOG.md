@@ -4,6 +4,14 @@ Releases before 0.20.0 have no entry here: their notes are in the release
 commits (`git log -- packages/explorer/package.json`) and in the runtime's
 `REVISIONS.md`.
 
+## 0.20.2
+
+- Security: a Markdown image in a chunk body loads only when it is on the page's
+  own origin or is inline (`data:image/*` other than SVG, `blob:`). Any other image
+  is shown as a link and nothing is fetched, so a document can no longer make the
+  reader's browser call a remote host. A host that wants remote images allows
+  them itself (README, "Images in Markdown").
+
 ## 0.20.1
 
 - `styles.css` builds in a Next.js host. Its header comment held the text
