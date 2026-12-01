@@ -218,3 +218,26 @@ func TestStrictModeRefusal_NamesThePlaneThatAskedForStrict(t *testing.T) {
 		t.Errorf("strict from the environment: err = %v, want it to blame LOOMCYCLE_AUTH_MODE", err)
 	}
 }
+
+// A sign-in gate needs a credential: without one the server would serve
+// every route in open mode behind a login page offering the gate. A listed
+// token gate alone is no sign-in gate (it pastes a credential), and a
+// configured credential lifts the refusal.
+func TestGatesWithoutAuthRefusal_ASignInGateNeedsACredential(t *testing.T) {
+	gated := &config.Config{ResolvedAuth: config.AuthPolicy{Gates: []config.AuthGate{
+		{Name: "paste", Kind: config.AuthGateKindToken}, {Name: "people", Kind: config.AuthGateKindPassword}}}}
+	err := gatesWithoutAuthRefusal(false, gated)
+	if err == nil || !strings.Contains(err.Error(), "people") || !strings.Contains(err.Error(), "open mode") {
+		t.Errorf("a gate with no credential: err = %v, want a refusal naming the gate and open mode", err)
+	}
+	if err := gatesWithoutAuthRefusal(true, gated); err != nil {
+		t.Errorf("a gate with a credential: %v", err)
+	}
+	tokenOnly := &config.Config{ResolvedAuth: config.AuthPolicy{Gates: []config.AuthGate{{Name: "paste", Kind: config.AuthGateKindToken}}}}
+	if err := gatesWithoutAuthRefusal(false, tokenOnly); err != nil {
+		t.Errorf("a token gate only: %v", err)
+	}
+	if err := gatesWithoutAuthRefusal(false, &config.Config{}); err != nil {
+		t.Errorf("no gates: %v (open mode has its own check)", err)
+	}
+}

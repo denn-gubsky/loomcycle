@@ -141,3 +141,33 @@ func TestReloadConfig_RaisingTheAuditRequirementNeedsTheStream(t *testing.T) {
 		t.Fatalf("reload token→strict with the stream running: err=%v strict=%v", err, s.cfg().ResolvedAuth.Strict())
 	}
 }
+
+// A reload cannot add a sign-in gate to a server that authenticates nobody:
+// the login page would offer the gate in front of open mode (review
+// 2026-11-29, A-2). The same reload with a credential applies.
+func TestReloadConfig_RefusesASignInGateWithoutACredential(t *testing.T) {
+	s, _ := tokenAuthServer(t, "")
+	s.SetAuditStreamRunning(true)
+	gated := func(token string) *config.Config {
+		c := &config.Config{ResolvedAuth: config.AuthPolicy{Gates: []config.AuthGate{
+			{Name: "people", Kind: config.AuthGateKindPassword, Label: "Sign in"}}}}
+		c.Env = s.cfg().Env
+		c.Env.AuthToken = token
+		return c
+	}
+	candidate := gated("")
+	s.SetConfigReloader(func() (*config.Config, error) { return candidate, nil })
+	for _, dry := range []bool{true, false} {
+		_, err := s.ReloadConfig(context.Background(), dry)
+		if !errors.Is(err, config.ErrReloadInvalid) || !strings.Contains(err.Error(), "people") || !strings.Contains(err.Error(), "open mode") {
+			t.Fatalf("reload (dry=%v) adding a gate with no credential: err = %v, want ErrReloadInvalid naming the gate and open mode", dry, err)
+		}
+	}
+	if len(s.cfg().ResolvedAuth.Gates) != 0 {
+		t.Fatal("the refused reload added the gate")
+	}
+	candidate = gated("legacy")
+	if _, err := s.ReloadConfig(context.Background(), false); err != nil {
+		t.Fatalf("reload adding a gate with a credential: %v", err)
+	}
+}
