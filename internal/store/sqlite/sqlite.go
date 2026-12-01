@@ -5977,6 +5977,23 @@ func (s *Store) ChannelDeleteSubscriber(ctx context.Context, subscriber string) 
 	return int(n), err
 }
 
+// ChannelSweepRunCursors — see store.Store doc. The run id is what follows
+// the "run:" prefix of the subscriber.
+func (s *Store) ChannelSweepRunCursors(ctx context.Context) (int, error) {
+	// #nosec G202 -- the IN list is "?" placeholders
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM channel_cursors
+		 WHERE subscriber LIKE 'run:%'
+		   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = substr(channel_cursors.subscriber, 5)
+		                   AND r.status NOT IN (`+sqlitePlaceholders(len(store.TerminalRunStatuses))+`))`,
+		store.TerminalRunStatusArgs()...)
+	if err != nil {
+		return 0, fmt.Errorf("channel sweep run cursors: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // ChannelListCursorsForScope — see store.Store doc. v0.9.x
 // introspection. Ordered by channel ASC for deterministic UI render.
 func (s *Store) ChannelListCursorsForScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) ([]store.ChannelCursorEntry, error) {
@@ -7838,6 +7855,35 @@ func (s *Store) ScheduleDefGet(ctx context.Context, defID string) (store.Schedul
 		return store.ScheduleDefRow{}, &store.ErrNotFound{Kind: "schedule_def", ID: defID}
 	}
 	return row, err
+}
+
+// inListBatch bounds the ids one IN (...) list binds, well under SQLite's
+// host-parameter limit.
+const inListBatch = 500
+
+// ScheduleDefGetMany reads the rows of defIDs in batches of inListBatch. An
+// id with no row is left out.
+func (s *Store) ScheduleDefGetMany(ctx context.Context, defIDs []string) ([]store.ScheduleDefRow, error) {
+	var out []store.ScheduleDefRow
+	for start := 0; start < len(defIDs); start += inListBatch {
+		batch := defIDs[start:min(start+inListBatch, len(defIDs))]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		// #nosec G202 -- the IN list is "?" placeholders; the ids are bound
+		rows, err := s.db.QueryContext(ctx, scheduleDefSelect+` WHERE def_id IN (`+placeholders(len(batch))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		got, err := s.scanScheduleDefRows(rows)
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got...)
+	}
+	return out, nil
 }
 
 func (s *Store) ScheduleDefGetByNameVersion(ctx context.Context, name string, version int) (store.ScheduleDefRow, error) {

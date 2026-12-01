@@ -6861,6 +6861,22 @@ func (s *Store) ChannelDeleteSubscriber(ctx context.Context, subscriber string) 
 	return int(tag.RowsAffected()), nil
 }
 
+// ChannelSweepRunCursors — see store.Store doc. The run id is what follows
+// the "run:" prefix of the subscriber.
+func (s *Store) ChannelSweepRunCursors(ctx context.Context) (int, error) {
+	// #nosec G202 -- the IN list is $n placeholders
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM channel_cursors c
+		 WHERE c.subscriber LIKE 'run:%'
+		   AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = substring(c.subscriber from 5)
+		                   AND r.status NOT IN (`+pgPlaceholders(1, len(store.TerminalRunStatuses))+`))`,
+		store.TerminalRunStatusArgs()...)
+	if err != nil {
+		return 0, fmt.Errorf("channel sweep run cursors: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // ChannelListCursorsForScope — see store.Store doc. v0.9.x introspection.
 func (s *Store) ChannelListCursorsForScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) ([]store.ChannelCursorEntry, error) {
 	fallback := tenantID
@@ -8603,6 +8619,20 @@ func (s *Store) ScheduleDefGet(ctx context.Context, defID string) (store.Schedul
 		return store.ScheduleDefRow{}, &store.ErrNotFound{Kind: "schedule_def", ID: defID}
 	}
 	return row, err
+}
+
+// ScheduleDefGetMany reads the rows of defIDs in one query. An id with no
+// row is left out.
+func (s *Store) ScheduleDefGetMany(ctx context.Context, defIDs []string) ([]store.ScheduleDefRow, error) {
+	if len(defIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, scheduleDefSelect+` WHERE def_id = ANY($1)`, defIDs)
+	if err != nil {
+		return nil, fmt.Errorf("schedule_def get many: %w", err)
+	}
+	defer rows.Close()
+	return s.scanScheduleDefRows(rows)
 }
 
 func (s *Store) ScheduleDefGetByNameVersion(ctx context.Context, name string, version int) (store.ScheduleDefRow, error) {

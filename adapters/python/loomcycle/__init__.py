@@ -85,6 +85,7 @@ from .events import (
     FileCapturedInfo,
     SurfaceInfo,
     InterruptionInfo,
+    ChannelEventInfo,
     TranscriptionInfo,
     AdmissionInfo,
     ErrorInfo,
@@ -136,6 +137,7 @@ __all__ = [
     "FileCapturedInfo",
     "SurfaceInfo",
     "InterruptionInfo",
+    "ChannelEventInfo",
     "TranscriptionInfo",
     "AdmissionInfo",
     "ErrorInfo",
@@ -167,4 +169,4 @@ __all__ = [
     "verify_loomcycle_delivery",
 ]
 
-__version__ = "1.176.0"
+__version__ = "1.177.0"

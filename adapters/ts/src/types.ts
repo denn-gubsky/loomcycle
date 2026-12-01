@@ -1010,6 +1010,10 @@ export interface ChannelEventInfo {
   payload_preview?: string;
   dropped_oldest?: number;
   cursor?: string;
+  /** A delivery to a run listening to the channel (RFC HL), not a subscribe. */
+  listener?: boolean;
+  /** The run listens to the channel with wake: the message may start a turn. */
+  wake?: boolean;
 }
 
 /** Payload on `interruption_pending` — the run asked a human a question and is
@@ -1198,7 +1202,8 @@ export type PromptContent =
   // `kind` labels the source: untrusted, web_content, uploaded_cv,
   // qa_question, user_input, tool_output, search_result, or code (kept exactly
   // as written, fenced by a boundary derived from the text, instead of having
-  // `<` escaped); any other value is fenced as untrusted.
+  // `<` escaped). `x-<name>` (1-32 of a-z, 0-9, _ and -) keeps its label and is
+  // fenced as untrusted; any other value is fenced as untrusted.
   | { type: "untrusted-block"; kind: string; text: string }
   // Image input (RFC AT), valid only in a user segment. `data` is the
   // base64-encoded image bytes with NO "data:" prefix; there is deliberately
@@ -9346,6 +9351,21 @@ export interface ScheduleListEntry {
   last_updated?: string;
   /** The yaml definition, for a static entry. */
   static_definition?: unknown;
+  /** The active version's recorded owner: whose (tenant, subject) rules
+   *  narrow each fire. `token_retired` is true when the token that wrote the
+   *  schedule no longer authenticates (retired, expired or removed); the
+   *  schedule still fires. Absent when no token was recorded, or for another
+   *  tenant's token unless you are an admin. Absent on the whole entry when
+   *  the active version records no owner. */
+  acl_owner?: ScheduleOwner;
+}
+
+/** A schedule's recorded owner, as the schedule listings report it. */
+export interface ScheduleOwner {
+  tenant_id: string;
+  subject: string;
+  token_def_id?: string;
+  token_retired?: boolean;
 }
 
 /** Response of {@link LoomcycleClient.listAllSchedules}. */

@@ -5489,6 +5489,16 @@ func replayTranscript(events []store.Event) []providers.Message {
 			if len(userBlocks) > 0 {
 				messages = append(messages, providers.Message{Role: "user", Content: userBlocks})
 			}
+		case rowChannelInput:
+			// RFC HL §1: a delivery the run took, a user turn of its own,
+			// rebuilt fenced exactly as the live run appended it.
+			flushAssistant()
+			flushPendingTools()
+			var row channelInputRow
+			if err := json.Unmarshal(ev.Payload, &row); err != nil || len(row.Messages) == 0 {
+				continue
+			}
+			messages = append(messages, providers.Message{Role: "user", Content: loop.ChannelTurnContent(row.batch())})
 		case "text":
 			// New assistant turn starting → close any prior user(tool_result)
 			// turn that's still pending. We can't use "usage" as the boundary
@@ -5739,7 +5749,7 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 		// and adapter consumers can parse it directly. The Event field
 		// stays minimal (just the Type) for these.
 		switch ev.Type {
-		case "user_input", "system_prompt":
+		case "user_input", "system_prompt", rowChannelListen, rowChannelUnlisten, rowChannelInput:
 			te.Event = providers.Event{Type: providers.EventType(ev.Type)}
 			te.Payload = append(json.RawMessage(nil), ev.Payload...)
 		default:

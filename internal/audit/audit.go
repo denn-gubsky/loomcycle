@@ -99,6 +99,14 @@ type Event struct {
 	// RetentionUntil is when the override stops applying (set only).
 	RetentionUntil string `json:"retention_until,omitempty"`
 
+	// --- Channel listen (Action = "channel_wake", RFC HL §6) ---
+	//
+	// A channel the run listens to with wake started a turn of the parked
+	// run: a model call another party's message caused. The channel travels
+	// in TargetName as `channel:<name>`, the run's tenant in TargetTenant.
+	ChannelWakeRunID    string `json:"channel_wake_run_id,omitempty"`
+	ChannelWakeMessages int    `json:"channel_wake_messages,omitempty"`
+
 	// --- Tenant telemetry export (Action = "tenant_telemetry_set" |
 	// "tenant_telemetry_delete") ---
 	//

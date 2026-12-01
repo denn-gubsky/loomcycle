@@ -519,6 +519,16 @@ func (a *runAdmission) buildLoopCtx() {
 	// RFC BB: per-agent web-search fallback list (empty = global search_priority).
 	a.loopCtx = tools.WithSearchProviders(a.loopCtx, a.agentDef.SearchProviders)
 	a.loopCtx = tools.WithRunID(a.loopCtx, a.runID)
+	// RFC HL §1: the run's listener, which the Channel tool's listen reaches.
+	// A sub-agent inherits it with the ctx and is refused by run id.
+	a.listener = s.newRunListener(a.runCtx, a.runID, a.effectiveTenantID, a.effectiveUserID,
+		loop.StatefulMode(a.mergedContext, a.provider.Capabilities().Local, a.in.Interactive), a.emit)
+	a.loopCtx = tools.WithChannelListener(a.loopCtx, a.listener)
+	a.deferToEnd(func() {
+		if !a.handOff {
+			a.listener.stop()
+		}
+	})
 	// RFC EZ §1.2: where a definition op this run's tools ask is refused is
 	// recorded, as an off-run one is. Sub-agents inherit it with the ctx.
 	a.loopCtx = tools.WithACLRecorder(a.loopCtx, s.recordToolACLEvent)
@@ -570,6 +580,8 @@ func (a *runAdmission) buildOptions() {
 		SteerQueue:          a.steerQ,
 		OnSteer:             a.onSteer,
 		CloseSteerIfEmpty:   a.closeSteer,
+		OnChannel:           a.listener.onChannel, // RFC HL §1
+		ChannelBacklog:      a.listener.backlog,
 		IdleTimeout:         s.cfg().Env.InteractiveIdleTimeout, // top-level only: sub-agents start elsewhere, with their own lifecycle
 		IdleExtend:          s.idleExtendFor(a.runID),           // RFC HI D4: a leased page keeps the parked run
 		Effort:              a.effort,
@@ -634,6 +646,7 @@ func (a *runAdmission) launch() error {
 		done := s.startDetachedLoop(detachedLoop{
 			runID: a.runID, meta: a.meta, loopCtx: a.loopCtx, runCtx: a.runCtx, opts: a.runOpts, emit: a.emit,
 			teardown: func() {
+				a.listener.stop()
 				a.deregSteer()
 				a.deregGate()
 				s.cancelReg.Deregister(a.agentID)

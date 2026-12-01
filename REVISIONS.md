@@ -8,6 +8,50 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.177.0
+
+*`HTTP` and `WebFetch` decode a page by its declared charset, so a windows-1251 page or feed reads as text instead of U+FFFD; `WebFetch` marks a non-2xx answer with `[status N]` and can fail on it; and an operator can raise the response ceiling, which only agents that ask for more use (RFC HO). A code agent calls every Agent op as a method (`Agent.parallel_spawn(...)`), and a caller can label its own untrusted blocks `x-<name>`. AgentDef `create` and `promote` take `retire_others`, and the schedules list shows when the token that created a schedule is retired. The ontology's competency questions are read, withheld off the operator plane and can be run on a plan, an accept and a rollback (RFC GQ P7). The store side of the application link landed (RFC HL P1, PRs 1–3); nothing listens yet. A dead-link pass no longer deletes a live chunk's body.*
+
+The v1.177 line: #3108 to #3126.
+- `@loomcycle/client` moves to 1.177.0 with `retire_others` / `retired_others` on AgentDef calls and `ScheduleOwner` / `acl_owner` on the schedules list (#3121, #3124). The Python adapter moves to 1.177.0 (`python-v1.177.0`) with no API change.
+- One migration (Postgres `0149_channel_cursor_subscriber`, #3110). Proto: `run_questions` / `questions_run` on the ontology accept and rollback RPCs (#3115, #3125). Code-js ABI 1.4.0 → 1.5.0 (#3118).
+
+### Upgrade notes
+
+- **`HTTP` and `WebFetch` now decode text bodies by their declared charset (#3120).** A body that declares nothing, or declares UTF-8, comes back exactly as before. A server that declares one charset and sends another now shows garbled text, as a browser would.
+- **A non-2xx `WebFetch` result now starts with a `[status N]` line (#3120).** A 2xx result is unchanged.
+- **`LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES` below 256 KiB also lowers `HTTP`'s default cut (#3120).** Its default is 256 KiB, the old fixed cap, and a value above 64 MiB or one that does not parse stops the boot.
+- **A schedule outlives the token that created it (#3124).** Its owner is the (tenant, subject); the token is recorded for audit. Run-now fires as the owner, like a timed fire. To stop a schedule retire or pause it; to rebind it, re-create or fork it as the new principal. The schedules list and the Web UI now mark a schedule whose token is retired.
+
+### Collector runtime gaps (RFC HO)
+
+- `HTTP` and `WebFetch` decode `text/*`, XML, JSON and JavaScript bodies to UTF-8 by the `Content-Type` charset, an XML prolog's `encoding`, or an HTML `<meta charset>`. `HTTP` adds `X-Loomcycle-Decoded-From: <charset>` to its head when it decoded (#3120).
+- `WebFetch` starts a non-2xx result with `[status N]`; `fail_on_status: true` makes a 4xx or 5xx an error, which code-js sees as a catchable throw (#3120).
+- `LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES` sets the operator's ceiling (default 256 KiB, at most 64 MiB). `HTTP` takes `max_bytes` and `WebFetch` `max_raw_bytes`, each clamped to the ceiling; without them a result is unchanged (#3120).
+- code-js binds `Agent` like `Memory` and `Channel`: `Agent.parallel_spawn`, `open`, `send`, `poll`, `cancel` and `close` are methods, and `Agent.spawn` keeps its form. The code-agents guide shows both forms (#3118).
+- An untrusted block labelled `x-<name>` (`[a-z0-9_-]{1,32}`) keeps its label, so a code-js child can route blocks by kind; it is fenced exactly as `untrusted`. The guide lists the kinds a caller may write (#3118, #3126).
+- AgentDef `create` and `promote` take `retire_others: true`, which moves the active pointer and retires every other live version of the name in the tenant in one transaction; refused with `promote: false`. The help now says a run uses the name's active version, that `create` promotes and `fork` does not, and that earlier versions stay live until retired (#3121).
+- `ScheduleDef` get and list and `GET /v1/_schedules/list-all` return `acl_owner {tenant_id, subject, token_def_id, token_retired}`; an owner in another tenant shows its token status only to an admin. The scheduled-runs help explains the owner model (#3124).
+
+### Ontology (RFC GQ P7)
+
+- The ontology's `@section questions` is read, and withheld from search, related, recall, by-id reads and exports off the operator plane (P7.2, #3108).
+- `ontology_signals` adds undeclared fields and near-duplicate entries (P7.8, #3114).
+- `run_questions` runs the competency questions on a plan (P7.4, #3115), and before and after an accept or a rollback, reporting the questions that stopped passing (P7.4b, #3125).
+
+### Application link (RFC HL P1, PRs 1–3)
+
+- A channel cursor per subscriber (#3110), a channel delivery taken from the steer queue (#3111), and the agent's `channels.listen` allowlist with the operator's `channel_listen` switch (#3116). Nothing listens yet; the pump and the `listen` ops come next.
+
+### Fixes
+
+- The dead-link pass re-reads chunk rows before it deletes a body, so a chunk written while the pass runs keeps its body (#3123).
+- A writing SQL Memory `batch` refused by the `write` check answers with the flat `acl_denied` body every other route uses (#3112).
+
+### Benchmarks
+
+- RFC HC P4: `kb/walker` against `kb/search` on the escalated questions; `kb/search` stays the escalation step. Results exported to `bench/results/docs/2026-11-28-kbrag-hc/` (#3113, #3119).
+
 ## What's in v1.176.0
 
 *An application can read and write SQL Memory without starting a run, as the person whose token it holds: four routes, a `batch` that runs as one transaction, typed errors with the database's SQLSTATE, and `client.sql` in `@loomcycle/client` (RFC HN). Changing a scope's tables is a permission of its own, `define`, which a tenant member does not hold on the tenant scope. Scheme documents now carry plans, the GQ gates, proposals and releases, and a large scheme is paged (RFC GM P1.5). `kb/ontologist` gains a bootstrap mode, and the Ontology page shows its proposals with the signals they answer (RFC GQ).*

@@ -2019,6 +2019,16 @@ export interface ScheduleListEntry {
   latest_version?: number;
   last_updated?: string;
   static_definition?: unknown;
+  /** The active version's recorded owner: whose (tenant, subject) rules
+   *  narrow each fire. token_retired is true when the token that wrote the
+   *  schedule no longer authenticates; the schedule still fires (RFC HO D7).
+   *  Absent when no token was recorded or its status is not yours to see. */
+  acl_owner?: {
+    tenant_id: string;
+    subject: string;
+    token_def_id?: string;
+    token_retired?: boolean;
+  };
 }
 
 export interface ScheduleListResponse {
