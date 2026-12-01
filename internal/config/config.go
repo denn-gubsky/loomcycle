@@ -8288,6 +8288,10 @@ func validateAccess(c *Config) error {
 	if err := resolveAuth(c); err != nil {
 		return err
 	}
+	// After the principals and the gates resolve, which it counts.
+	if err := c.CheckWorkspaceLocalShared(0); err != nil {
+		return err
+	}
 	if r := c.AuditRequiredReason(0); c.Env.AuditStoreOff && r != "" {
 		return fmt.Errorf("LOOMCYCLE_AUDIT_STORE=0: the store-backed audit stream cannot be turned off "+
 			"while %s", r)

@@ -348,6 +348,7 @@ func main() {
 	b.openAndMigrateStore() // 5. store
 	// Boot-time checks that need the store belong here: after it is open and
 	// migrated, before any subsystem is wired to it.
+	b.checkLocalWorkspaceShared()
 
 	b.wireMemory() // 6. the store and credentials, into the tools
 	b.wireCredentials()

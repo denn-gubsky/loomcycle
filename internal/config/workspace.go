@@ -40,6 +40,10 @@ type WorkspaceConfig struct {
 	Mode string `yaml:"mode,omitempty"`
 	// Local configures the worker of mode local.
 	Local WorkspaceLocalConfig `yaml:"local,omitempty"`
+	// LocalShared accepts a local worker where more than one principal can
+	// sign in: every one of them then runs commands as the runtime's own
+	// user (CheckWorkspaceLocalShared).
+	LocalShared bool `yaml:"local_shared,omitempty"`
 	// MaxPerRun bounds the workspaces one run holds at once. Default 4.
 	MaxPerRun int `yaml:"max_per_run,omitempty"`
 	// MaxPerTenant bounds a tenant's workspaces across its runs; 0 is
@@ -803,4 +807,48 @@ func (e WorkspaceExposeConfig) MaxLeaseSeconds() int {
 		return DefaultWorkspaceExposeMaxLeaseS
 	}
 	return *e.MaxLeaseS
+}
+
+// SignInPrincipalsReason says why more than one principal can sign in,
+// counting storedPrincipals live minted tokens besides the configured
+// credentials: a sign-in gate (any number of users sign in through it), or
+// more than one credential — the count AuditRequiredReason uses. "" for a
+// single operator.
+func (c *Config) SignInPrincipalsReason(storedPrincipals int) string {
+	if len(c.ResolvedAuth.Gates) > 0 {
+		return "a sign-in gate is configured"
+	}
+	if n := c.ConfiguredPrincipals() + storedPrincipals; n > 1 {
+		return fmt.Sprintf("more than one principal can sign in (%d: the legacy LOOMCYCLE_AUTH_TOKEN, config principals and live operator tokens)", n)
+	}
+	return ""
+}
+
+// CheckWorkspaceLocalShared refuses a local workspace worker (mode local or
+// local+remote) where more than one principal can sign in, unless
+// workspace.local_shared says the operator accepts it. The local worker runs
+// every agent's commands as the runtime's own user, so a command can read
+// the runtime's data directory, its config and secrets files and, on Linux,
+// its environment with the provider keys: on a shared install that hands
+// every principal the reach of all. Config load calls it with no stored
+// principals; the boot calls it again with the live operator tokens the
+// store holds. local_shared with no local worker is refused: it would do
+// nothing.
+func (c *Config) CheckWorkspaceLocalShared(storedPrincipals int) error {
+	w := c.Workspace
+	if !w.LocalWorker() {
+		if w.LocalShared {
+			return fmt.Errorf("workspace.local_shared: set, but workspace.mode %q starts no local worker (want %s or %s)", w.Mode, WorkspaceModeLocal, WorkspaceModeLocalRemote)
+		}
+		return nil
+	}
+	if w.LocalShared {
+		return nil
+	}
+	if r := c.SignInPrincipalsReason(storedPrincipals); r != "" {
+		return fmt.Errorf("workspace.mode %s runs every agent's commands as the runtime's own user, who can read its keys, "+
+			"config and store, and %s: run commands on workspace workers on the container engine (workspace.mode remote), "+
+			"or set workspace.local_shared: true to accept that every principal shares that reach", w.Mode, r)
+	}
+	return nil
 }
