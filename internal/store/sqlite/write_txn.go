@@ -31,7 +31,9 @@ import (
 // writeTx is a transaction opened with BEGIN IMMEDIATE on a pinned connection. It
 // has the methods of *sql.Tx its callers use, so a call site changes only the line
 // that opens it. Commit and Rollback end it once; a later call returns
-// sql.ErrTxDone, so the usual deferred Rollback after a Commit is harmless.
+// sql.ErrTxDone and releases nothing twice, so the deferred Rollback every caller
+// registers right after beginWrite is harmless after a Commit — and is what ends
+// the transaction, frees the connection and opens the gate when the caller panics.
 type writeTx struct {
 	conn    *sql.Conn
 	done    bool
@@ -109,14 +111,18 @@ func (t *writeTx) finish() {
 }
 
 // immediateTx runs fn in a write transaction (beginWrite), committing when fn
-// returns nil and rolling back otherwise.
+// returns nil and rolling back otherwise — and when fn panics. A panic is recovered
+// higher up (safego, the HTTP server) and the process keeps running, so a
+// transaction left open would keep the whole database write-locked, the pinned
+// connection out of the pool and the write gate shut until a restart. The deferred
+// Rollback ends it on every way out; after a Commit it is a no-op.
 func (s *Store) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
 	if err := fn(tx.conn); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	return tx.Commit()

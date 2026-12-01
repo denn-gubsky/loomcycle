@@ -41,7 +41,7 @@ func TestWriteTxns_EveryReadThenWriteTransactionBeginsImmediate(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	var bad []string
-	seen := 0
+	seen, writes := 0, 0
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -56,7 +56,13 @@ func TestWriteTxns_EveryReadThenWriteTransactionBeginsImmediate(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			for _, v := range beginTxVars(fn.Body) {
+			for _, v := range callVars(fn.Body, "beginWrite") {
+				writes++
+				if !defersRollback(fn.Body, v.Name) {
+					bad = append(bad, fset.Position(v.Pos()).String()+" "+fn.Name.Name+": no deferred "+v.Name+".Rollback()")
+				}
+			}
+			for _, v := range callVars(fn.Body, "BeginTx") {
 				seen++
 				if _, ok := beginTxExempt[fn.Name.Name]; ok {
 					continue
@@ -70,14 +76,40 @@ func TestWriteTxns_EveryReadThenWriteTransactionBeginsImmediate(t *testing.T) {
 	if seen == 0 {
 		t.Fatal("the census found no BeginTx at all; it is not reading this package")
 	}
+	if writes == 0 {
+		t.Fatal("the census found no beginWrite at all; it is not reading this package")
+	}
 	sort.Strings(bad)
 	for _, b := range bad {
-		t.Errorf("%s: a transaction that reads before it writes must open with beginWrite (BEGIN IMMEDIATE)", b)
+		t.Errorf("%s: a transaction that reads before it writes must open with beginWrite (BEGIN IMMEDIATE), "+
+			"and a beginWrite must defer its Rollback so a panic cannot leave the database write-locked", b)
 	}
 }
 
-// beginTxVars is each identifier assigned the result of a .BeginTx(...) call.
-func beginTxVars(body *ast.BlockStmt) []*ast.Ident {
+// defersRollback reports whether body defers a call of v.Rollback(), directly or
+// inside a deferred closure.
+func defersRollback(body *ast.BlockStmt, v string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		d, ok := n.(*ast.DeferStmt)
+		if !ok {
+			return true
+		}
+		ast.Inspect(d, func(m ast.Node) bool {
+			if sel, ok := m.(*ast.SelectorExpr); ok && sel.Sel.Name == "Rollback" {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == v {
+					found = true
+				}
+			}
+			return true
+		})
+		return true
+	})
+	return found
+}
+
+// callVars is each identifier assigned the result of a .<method>(...) call.
+func callVars(body *ast.BlockStmt, method string) []*ast.Ident {
 	var out []*ast.Ident
 	ast.Inspect(body, func(n ast.Node) bool {
 		as, ok := n.(*ast.AssignStmt)
@@ -88,7 +120,7 @@ func beginTxVars(body *ast.BlockStmt) []*ast.Ident {
 		if !ok {
 			return true
 		}
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "BeginTx" {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == method {
 			if id, ok := as.Lhs[0].(*ast.Ident); ok {
 				out = append(out, id)
 			}
