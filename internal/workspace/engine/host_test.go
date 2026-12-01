@@ -117,3 +117,19 @@ func TestHost_ExecAddsTheRequestsEnvironment(t *testing.T) {
 		t.Errorf("env = %q, want the request's variable and none of the worker's", out)
 	}
 }
+
+// An added variable must be NAME=value and may not replace one the scrubbed
+// environment sets (PATH, HOME): such a command is refused before it runs.
+func TestHost_ExecRefusesAMalformedOrOverridingVariable(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	for _, kv := range []string{"PATH=/tmp/evil", "HOME=/tmp/evil", "LD_PRELOAD=/tmp/evil.so", "NOT A NAME=x", "NOEQUALS", "-flag=x"} {
+		_, err := (&Host{}).Exec(context.Background(), ExecRequest{Dir: dir, Command: "touch " + marker, Timeout: 5 * time.Second, Env: []string{kv}})
+		if !errors.Is(err, ErrRefused) {
+			t.Errorf("%q: err = %v, want ErrRefused", kv, err)
+		}
+		if _, serr := os.Stat(marker); serr == nil {
+			t.Fatalf("%q: the refused command ran", kv)
+		}
+	}
+}
