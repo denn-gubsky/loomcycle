@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // The transcript rows of RFC HL §1. Store-only: the live stream and a
@@ -70,8 +72,13 @@ type runListener struct {
 	s                *Server
 	runID            string
 	tenantID, userID string
+	// refusal is why the run may not listen to an ordinary channel, and
+	// wsRefusal why not to its own workspaces' channels. The pump runs
+	// when either is "" (RFC HL P2 ruling 1): with only workspace.link on,
+	// the run listens to its own "@" channels and nothing else.
 	refusal          string
-	pump             *channellisten.Pump // nil when refusal is set
+	wsRefusal        string
+	pump             *channellisten.Pump // nil when both refusals are set
 	emit             func(providers.Event)
 	mu               sync.Mutex
 	listened         map[string]channelListenRow
@@ -80,17 +87,26 @@ type runListener struct {
 	startedListening bool
 }
 
-// newRunListener makes a top-level run's listener. With channel_listen off,
-// or for a stateful run, it refuses every listen and starts no pump.
+// newRunListener makes a top-level run's listener. With both
+// channel_listen and workspace.link off, or for a stateful run, it refuses
+// every listen and starts no pump. With only workspace.link on, it listens
+// to the run's own workspace channels and refuses every other.
 func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID string, stateful bool, emit func(providers.Event)) *runListener {
 	l := &runListener{s: s, runID: runID, tenantID: tenantID, userID: userID, emit: emit, runCtx: runCtx, listened: map[string]channelListenRow{}}
 	conf := s.cfg()
 	switch {
-	case conf == nil || !conf.ChannelListen.Enabled || s.store == nil || s.steerReg == nil:
-		l.refusal = tools.ChannelListenOff
+	case conf == nil || s.store == nil || s.steerReg == nil:
+		l.refusal, l.wsRefusal = tools.ChannelListenOff, tools.ChannelListenOff
 		return l
 	case stateful:
-		l.refusal = tools.ChannelListenStateful
+		l.refusal, l.wsRefusal = tools.ChannelListenStateful, tools.ChannelListenStateful
+		return l
+	}
+	if !conf.ChannelListen.Enabled {
+		l.refusal = tools.ChannelListenOff
+	}
+	if !conf.ChannelListen.Enabled && !conf.Workspace.Link.Enabled {
+		l.wsRefusal = tools.ChannelListenOff
 		return l
 	}
 	cl := conf.ChannelListen.Resolved()
@@ -142,12 +158,26 @@ func (s *Server) recordChannelWake(runID, tenantID, channel string, n int) {
 	}
 }
 
-func (l *runListener) RunID() string   { return l.runID }
-func (l *runListener) Refusal() string { return l.refusal }
+func (l *runListener) RunID() string            { return l.runID }
+func (l *runListener) Refusal() string          { return l.refusal }
+func (l *runListener) WorkspaceRefusal() string { return l.wsRefusal }
+
+// refusalFor is why the run may not listen to the channel stored as stored.
+func (l *runListener) refusalFor(stored string) string {
+	if isWorkspaceStored(stored) {
+		return l.wsRefusal
+	}
+	return l.refusal
+}
+
+// isWorkspaceStored reports whether stored is a workspace's own channel.
+func isWorkspaceStored(stored string) bool {
+	return strings.HasPrefix(stored, wsspec.ChannelPrefix)
+}
 
 func (l *runListener) Listen(ctx context.Context, req tools.ChannelListenRequest) error {
-	if l.pump == nil {
-		return fmt.Errorf("channel listen refused (%s)", l.refusal)
+	if r := l.refusalFor(req.Stored); l.pump == nil || r != "" {
+		return fmt.Errorf("channel listen refused (%s)", r)
 	}
 	row := channelListenRow{Channel: req.Name, Stored: req.Stored, TenantID: req.TenantID, Scope: req.Scope, ScopeID: req.ScopeID, Wake: req.Wake}
 	from := channellisten.FromNow
@@ -177,7 +207,7 @@ func (l *runListener) Listen(ctx context.Context, req tools.ChannelListenRequest
 
 func (l *runListener) Unlisten(ctx context.Context, name string) (bool, error) {
 	if l.pump == nil {
-		return false, fmt.Errorf("channel listen refused (%s)", l.refusal)
+		return false, fmt.Errorf("channel listen refused (%s)", l.wsRefusal)
 	}
 	was := l.pump.Unlisten(name)
 	l.mu.Lock()
@@ -202,7 +232,11 @@ func (l *runListener) resume(ctx context.Context, rows []channelListenRow) {
 		return
 	}
 	for _, row := range rows {
-		stored, scope, scopeID, err := builtin.ResolveListen(ctx, row.Channel)
+		if r := l.refusalFor(row.Stored); r != "" {
+			slog.Warn("channel listen: a resumed run no longer listens to this channel", "run_id", l.runID, "channel", row.Channel, "reason", r)
+			continue
+		}
+		stored, scope, scopeID, err := builtin.ResolveListen(ctx, l.s.store, row.Channel)
 		if err == nil && (stored != row.Stored || string(scope) != row.Scope || scopeID != row.ScopeID || row.TenantID != tools.RunIdentity(ctx).TenantID) {
 			err = errors.New("the channel resolves to another one now")
 		}

@@ -13,9 +13,13 @@ import (
 type ChannelListener interface {
 	// RunID is the run this listener belongs to.
 	RunID() string
-	// Refusal is why this run may not listen at all ("" = it may):
-	// ChannelListenOff, ChannelListenStateful.
+	// Refusal is why this run may not listen to an ordinary channel ("" =
+	// it may): ChannelListenOff, ChannelListenStateful.
 	Refusal() string
+	// WorkspaceRefusal is why it may not listen to its own workspaces'
+	// channels ("" = it may). Either switch, channel_listen or
+	// workspace.link, lets it (RFC HL P2 ruling 1).
+	WorkspaceRefusal() string
 	// Listen starts reading a channel for the run (or changes its wake),
 	// and records it in the run's transcript so a resume listens again.
 	Listen(ctx context.Context, req ChannelListenRequest) error
@@ -45,6 +49,10 @@ const (
 	// ChannelListenStateful: a stateful run's turns are the operator's words,
 	// and a channel message is not (RFC HL P1).
 	ChannelListenStateful = "stateful"
+	// ChannelListenNotTopLevel: the caller is not a top-level run with a
+	// listener of its own (a sub-agent, a team member, a call from outside
+	// any run). It reads with subscribe or await.
+	ChannelListenNotTopLevel = "not_top_level"
 )
 
 // ErrChannelListenLimit refuses a listen past channel_listen.max_per_run.

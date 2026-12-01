@@ -11,13 +11,15 @@ import (
 
 type fakeListener struct {
 	runID, refusal string
+	wsRefusal      string
 	limit          bool
 	got            []tools.ChannelListenRequest
 	unlistened     []string
 }
 
-func (f *fakeListener) RunID() string   { return f.runID }
-func (f *fakeListener) Refusal() string { return f.refusal }
+func (f *fakeListener) RunID() string            { return f.runID }
+func (f *fakeListener) Refusal() string          { return f.refusal }
+func (f *fakeListener) WorkspaceRefusal() string { return f.wsRefusal }
 func (f *fakeListener) Listen(_ context.Context, r tools.ChannelListenRequest) error {
 	if f.limit {
 		return tools.ErrChannelListenLimit

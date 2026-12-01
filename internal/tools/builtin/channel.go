@@ -225,7 +225,7 @@ func (c *Channel) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	case "release":
 		return c.execRelease(ctx, policy, in)
 	case "list_channels":
-		return c.execListChannels(policy)
+		return c.execListChannels(ctx, policy)
 	case "await":
 		return c.execAwait(ctx, policy, in)
 	case "broadcast":
@@ -283,12 +283,21 @@ func (c *Channel) resolveChannel(ctx context.Context, policy tools.ChannelPolicy
 		return tools.ChannelDef{}, "", "", refuseChannel(errPermission, "A team's own channel is named \"./<name>\", and only that team's own agents may use one.",
 			"Channel tool: channel names under %q are reserved", teamspec.ChannelPrefix)
 	}
-	// The same for a workspace's own channels (RFC HL §2): stored under
-	// "_ws/", never addressed by that spelling. "@<workspace>/<name>" is how
-	// the workspace's own run will name them, once workspace channels are
-	// served; until then an "@" name resolves to nothing.
+	// A workspace's own channel (RFC HL §2, B3): "@<workspace>/<name>",
+	// resolved on every call from the calling run's workspace row. A name in
+	// the policy's catalog is never one (the reserved names are refused
+	// wherever a channel is defined), so the catalog is not read.
+	if strings.HasPrefix(name, wsspec.RefPrefix) {
+		def, _, err := c.resolveWorkspaceChannel(ctx, side, name)
+		if err != nil {
+			return tools.ChannelDef{}, "", "", err
+		}
+		return def, store.MemoryScopeTenant, "", nil
+	}
+	// The spelling those channels are stored under, "_ws/", is never an
+	// address: the run that opened the workspace names them by "@".
 	if wsspec.IsReservedChannelName(name) {
-		return tools.ChannelDef{}, "", "", refuseChannel(errPermission, "A workspace's own channel is named \"@<workspace>/<name>\" by the run that opened the workspace; that comes with the workspace channels feature.",
+		return tools.ChannelDef{}, "", "", refuseChannel(errPermission, "Name a workspace's own channel as \"@<workspace>/<name>\", from the run that opened the workspace.",
 			"Channel tool: channel names under %q or starting %q are reserved for a workspace's own channels", wsspec.ChannelPrefix, wsspec.RefPrefix)
 	}
 	def, ok := policy.Channels[name]
@@ -386,7 +395,7 @@ func channelAllowed(name string, allowlist []string) bool {
 }
 
 func (c *Channel) execPublish(ctx context.Context, policy tools.ChannelPolicyValue, in channelInput) (tools.Result, error) {
-	def, scope, scopeID, refusal := c.checkPublishACL(ctx, policy, in.Channel)
+	def, scope, scopeID, refusal := c.checkPublishACL(ctx, policy, in.Channel, in.Value, in.TTL)
 	if refusal != nil {
 		return channelFailure("", refusal), nil
 	}
@@ -411,7 +420,21 @@ func (c *Channel) execPublish(ctx context.Context, policy tools.ChannelPolicyVal
 // *channelRefusal; render it with channelFailure).
 // Side-effect-free — shared by publish + broadcast so both enforce the
 // identical pre-write gate.
-func (c *Channel) checkPublishACL(ctx context.Context, policy tools.ChannelPolicyValue, channel string) (tools.ChannelDef, store.MemoryScope, string, error) {
+//
+// value and ttl are the message: a workspace's from: agent channel checks
+// it against its declaration (RFC HL §2). A nil value checks only the
+// channel.
+func (c *Channel) checkPublishACL(ctx context.Context, policy tools.ChannelPolicyValue, channel string, value json.RawMessage, ttl int64) (tools.ChannelDef, store.MemoryScope, string, error) {
+	if strings.HasPrefix(channel, wsspec.RefPrefix) {
+		def, ch, err := c.resolveWorkspaceChannel(ctx, "publish", channel)
+		if err == nil && value != nil {
+			err = checkWorkspacePublish(channel, ch, value, ttl)
+		}
+		if err != nil {
+			return tools.ChannelDef{}, "", "", err
+		}
+		return def, store.MemoryScopeTenant, "", nil
+	}
 	def, scope, scopeID, err := c.resolveChannel(ctx, policy, "publish", channel)
 	if err != nil {
 		return def, scope, scopeID, err
@@ -580,7 +603,12 @@ const MaxReleaseCountForDrift = maxReleaseCount
 // error: "advance the queue" is a reasonable request even when the queue is
 // empty, and a workflow driver should not have to poll before stepping.
 func (c *Channel) execRelease(ctx context.Context, policy tools.ChannelPolicyValue, in channelInput) (tools.Result, error) {
-	def, scope, scopeID, refusal := c.checkPublishACL(ctx, policy, in.Channel)
+	if strings.HasPrefix(in.Channel, wsspec.RefPrefix) {
+		// A workspace's channel is never declared hold:, so nothing on it is
+		// ever held for a release to hand over.
+		return errBusiness("Channel tool: release refused: a workspace's channel holds nothing", "Publish on it instead."), nil
+	}
+	def, scope, scopeID, refusal := c.checkPublishACL(ctx, policy, in.Channel, nil, 0)
 	if refusal != nil {
 		return channelFailure("", refusal), nil
 	}
@@ -663,7 +691,7 @@ func (c *Channel) execBroadcast(ctx context.Context, policy tools.ChannelPolicyV
 			continue
 		}
 		seen[name] = true
-		def, scope, scopeID, refusal := c.checkPublishACL(ctx, policy, name)
+		def, scope, scopeID, refusal := c.checkPublishACL(ctx, policy, name, in.Value, in.TTL)
 		if refusal != nil {
 			return channelFailure("broadcast: ", refusal), nil
 		}
@@ -1298,7 +1326,7 @@ func (c *Channel) execPeek(ctx context.Context, policy tools.ChannelPolicyValue,
 	})
 }
 
-func (c *Channel) execListChannels(policy tools.ChannelPolicyValue) (tools.Result, error) {
+func (c *Channel) execListChannels(ctx context.Context, policy tools.ChannelPolicyValue) (tools.Result, error) {
 	out := map[string]any{
 		"publish":   policy.Publish,
 		"subscribe": policy.Subscribe,
@@ -1331,6 +1359,11 @@ func (c *Channel) execListChannels(policy tools.ChannelPolicyValue) (tools.Resul
 	if len(hooked) > 0 {
 		sort.Strings(hooked)
 		out["hooked"] = hooked
+	}
+	// RFC HL §2: the channels of the workspaces this run opened, which no
+	// allowlist names. Reported only when there are some.
+	if ws := c.workspaceChannelsOf(ctx); len(ws) > 0 {
+		out["workspace"] = ws
 	}
 	return okJSON(out)
 }
