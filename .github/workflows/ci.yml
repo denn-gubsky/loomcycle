@@ -716,11 +716,16 @@ jobs:
           POSTGRES_DB: loomcycle_test
         ports:
           - 5432:5432
+        # Data in memory: a throwaway test database needs no durability, and
+        # every commit's flush to disk is what these suites otherwise wait on
+        # (on the self-hosted VM a flushed 4 KB write takes ~6 ms on disk and
+        # ~2.5 us in memory).
         options: >-
           --health-cmd "pg_isready -U loomcycle -d loomcycle_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+          --tmpfs /var/lib/postgresql/data:rw,size=4g
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
