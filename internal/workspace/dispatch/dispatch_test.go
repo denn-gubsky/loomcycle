@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -434,9 +433,6 @@ var _ io.Reader = (*countingZeros)(nil)
 // no longer placed, its attachment ends with a refusal the worker treats as
 // permanent, and a new Op stream on the token is refused.
 func TestAttach_ATokenThatStopsHoldingDetachesTheWorker(t *testing.T) {
-	if os.Getenv("CI") != "" {
-		t.Skip("quarantined on CI: flaky, see https://github.com/denn-gubsky/loomcycle/issues/3157")
-	}
 	const tok = "tok-revocable"
 	acme := principals[tokAcme]
 	acme.TokenDefID = "def-revocable"
