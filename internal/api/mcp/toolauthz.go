@@ -508,6 +508,7 @@ var mcpToolTwins = map[string]mcpToolTwin{
 		"bind_principal": {Method: "POST", Path: "/v1/_ontology/subjects/principal"},
 		"plan":           {Method: "POST", Path: "/v1/_ontology/plan"},
 		"rollback":       {Method: "POST", Path: "/v1/_ontology/rollback"},
+		"accept":         {Method: "POST", Path: "/v1/_ontology/proposals"},
 		"releases":       {Method: "GET", Path: "/v1/_ontology/releases"},
 		"release_diff":   {Method: "GET", Path: "/v1/_ontology/releases/diff"},
 		"job":            {Method: "GET", Path: "/v1/_ontology/job"},
