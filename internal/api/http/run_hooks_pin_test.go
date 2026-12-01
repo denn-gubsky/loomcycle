@@ -102,7 +102,7 @@ func TestRunHooks_AResumedRunFiresTheHooksItStartedWith(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.st.HookDefSetActive(ctx, "acme", "gate", v2.DefID, ""); err != nil {
+	if err := h.st.HookDefSetActive(ctx, "acme", "gate", v2.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	putHookDef(t, h.st, "acme", "shared", webhookDef(hooks.PhaseRunEnd, "https://h.example/acme-shared"))

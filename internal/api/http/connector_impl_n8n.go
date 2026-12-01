@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // ListChannels returns the operator-declared channels joined with
@@ -121,6 +122,11 @@ func (s *Server) ListChannels(ctx context.Context) (connector.ListChannelsRespon
 		// A team's own channel has messages and no declaration by design: it is
 		// the team's, listed by nobody — for every caller, admin included.
 		if teamspec.IsChannelName(name) {
+			continue
+		}
+		// So is a workspace's own (RFC HL §2): declared on the workspace's
+		// row, never in a channel definition.
+		if wsspec.IsReservedChannelName(name) {
 			continue
 		}
 		if !all && st.TenantID != tenantID {
