@@ -71,8 +71,11 @@ const (
 	teardownReEnable teardownEvent = "re_enable"
 )
 
-// teardownKinds is the table: the kinds of sign-in each event ends. An event
-// missing here ends everything rather than nothing.
+// teardownKinds is the table: the kinds of sign-in each event ends. A
+// person's own credential change keeps their personal worker token (review
+// 2026-11-29 A-3, ruling R7); the events that end the account, and an
+// operator's credential removal, end it. An event missing here ends
+// everything rather than nothing.
 func teardownKinds(ev teardownEvent) subjectCredentials {
 	switch ev {
 	case teardownDisable, teardownDelete, teardownCredentialRemoval:
@@ -80,9 +83,9 @@ func teardownKinds(ev teardownEvent) subjectCredentials {
 	case teardownErasure:
 		return credAppSignIns | credDelegatedTokens | credPersonalWorkerTokens
 	case teardownPasswordReset, teardownPasswordChange:
-		return credAppSignIns | credDelegatedTokens | credPersonalWorkerTokens | credWebSessions
+		return credAppSignIns | credDelegatedTokens | credWebSessions
 	case teardownFactorRemoval:
-		return credAppSignIns | credDelegatedTokens | credPersonalWorkerTokens
+		return credAppSignIns | credDelegatedTokens
 	case teardownReEnable:
 		return credAppSignIns
 	}

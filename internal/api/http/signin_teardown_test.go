@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -324,6 +325,63 @@ func TestCredentialRemoval_EndsSignInsEvenWhenALaterStepFails(t *testing.T) {
 	assertFamilyRevoked(t, f.st, "fam-removal", "a credential removal that then failed")
 }
 
+// seedPersonalWorkerToken writes a live personal worker token of (acme,
+// subject), as the per-user mint with purpose personal_worker does.
+func seedPersonalWorkerToken(t *testing.T, st store.Store, defID, subject string) {
+	t.Helper()
+	if _, err := st.OperatorTokenDefCreate(context.Background(), store.OperatorTokenDefRow{DefID: defID, Name: "w-" + defID,
+		TenantID: "acme", Subject: subject, TokenHash: "hash-" + defID, AllowedScopes: []string{auth.ScopeWorkersAttach},
+		RestrictionsJSON: `{"worker_personal":true}`}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertTokenActive(t *testing.T, st store.Store, defID, after string, want bool) {
+	t.Helper()
+	row, err := st.OperatorTokenDefGet(context.Background(), defID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokenActive(row) != want {
+		t.Fatalf("after %s the token %s is active=%v, want %v", after, defID, tokenActive(row), want)
+	}
+}
+
+// A person's own password reset or change ends their sign-in tokens but not
+// the personal worker token an operator minted for their machine, which they
+// cannot mint again themselves (review 2026-11-29 A-3, ruling R7). A disable
+// still ends it.
+func TestPasswordResetAndChange_KeepThePersonalWorkerToken(t *testing.T) {
+	f := newGateFixture(t)
+	a := f.redeemed(t, "local", "wes@example.com", f.inviteCode(t, bAcmeOp, "local", `{}`))
+	_, subject := a.me()
+	seedPersonalWorkerToken(t, f.st, "def_pw_worker", subject)
+	code, b := f.call(t, bAcmeOp, "POST", "/v1/_users/"+subject+"/tokens", `{}`)
+	if code != http.StatusCreated {
+		t.Fatalf("mint a user token: %d %v", code, b)
+	}
+	member, _ := b["def_id"].(string)
+
+	if code, body := a.do("POST", "/v1/_auth/password", jsonBody(t, map[string]string{"current_password": goodPassword, "new_password": "the wes account passphrase two"})); code != http.StatusNoContent {
+		t.Fatalf("change: %d %v", code, body)
+	}
+	assertTokenActive(t, f.st, "def_pw_worker", "a password change", true)
+	if member != "" {
+		assertTokenActive(t, f.st, member, "a password change", false)
+	}
+
+	rst := f.resetCode(t, bAcmeOp, "local", jsonBody(t, map[string]string{"subject": subject}))
+	if code, body := f.browser(t).do("POST", "/v1/_auth/reset", jsonBody(t, map[string]string{"code": rst, "password": "a reset passphrase for wes"})); code != http.StatusOK {
+		t.Fatalf("complete the reset: %d %v", code, body)
+	}
+	assertTokenActive(t, f.st, "def_pw_worker", "a password reset", true)
+
+	if _, err := f.srv.endSubjectCredentials(context.Background(), "acme", subject, teardownDisable); err != nil {
+		t.Fatal(err)
+	}
+	assertTokenActive(t, f.st, "def_pw_worker", "a disable", false)
+}
+
 // The teardown table, cell by cell: what each event ends. A new event, or a
 // new kind of sign-in, is placed here on purpose rather than inherited by a
 // predicate (the personal worker token once fell into a credential change's
@@ -337,9 +395,9 @@ func TestTeardownKinds_EachEventEndsWhatTheTableSays(t *testing.T) {
 		teardownDelete:            app | member | worker | web,
 		teardownCredentialRemoval: app | member | worker | web,
 		teardownErasure:           app | member | worker,
-		teardownPasswordReset:     app | member | worker | web,
-		teardownPasswordChange:    app | member | worker | web,
-		teardownFactorRemoval:     app | member | worker,
+		teardownPasswordReset:     app | member | web,
+		teardownPasswordChange:    app | member | web,
+		teardownFactorRemoval:     app | member,
 		teardownReEnable:          app,
 	}
 	for ev, w := range want {
