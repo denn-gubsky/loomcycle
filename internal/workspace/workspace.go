@@ -191,7 +191,8 @@ type Stats struct {
 	// StreamsRefused counts the worker streams the core refused at a bound,
 	// by "stream/reason": stream attach, op or egress; reason over_limit (a
 	// worker's own bound), pending (streams of one grant yet to send their
-	// first frame) or paced (attaches of one grant).
+	// first frame), paced (attaches of one grant) or no_first_frame (a
+	// stream ended at its first-frame deadline).
 	StreamsRefused map[string]uint64
 }
 

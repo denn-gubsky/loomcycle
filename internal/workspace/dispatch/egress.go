@@ -78,7 +78,7 @@ func (d *Dispatcher) Egress(stream workspacepb.WorkspaceService_EgressServer) (e
 		return err
 	}
 	defer firstFrame()
-	first, err := stream.Recv()
+	first, err := recvFirst(stream.Context(), d, "egress", stream.Recv)
 	firstFrame()
 	if err != nil {
 		return err

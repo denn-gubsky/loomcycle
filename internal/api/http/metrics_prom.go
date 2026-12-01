@@ -809,7 +809,7 @@ func writeWorkspaceMetrics(w io.Writer, replicaLabels string, st workspace.Stats
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	fmt.Fprintln(w, "# HELP loomcycle_workspace_streams_refused_total Worker streams this replica refused at a bound, by stream (attach, op, egress) and reason (over_limit, pending, paced).")
+	fmt.Fprintln(w, "# HELP loomcycle_workspace_streams_refused_total Worker streams this replica refused at a bound, by stream (attach, op, egress) and reason (over_limit, pending, paced, no_first_frame).")
 	fmt.Fprintln(w, "# TYPE loomcycle_workspace_streams_refused_total counter")
 	for _, k := range keys {
 		stream, reason, _ := strings.Cut(k, "/")

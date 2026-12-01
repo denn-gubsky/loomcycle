@@ -203,3 +203,76 @@ func TestOpStreams_IdleStreamBoundsMatchTheWorkers(t *testing.T) {
 		t.Fatalf("dispatch assumes %d default and %d at most idle streams; the worker uses %d and %d", def, max, worker.DefaultIdleStreams, worker.MaxIdleStreams)
 	}
 }
+
+// A stream that never sends its first frame does not keep its grant's
+// pending place for good: it is ended at the first-frame deadline, which
+// frees the place, so silent streams cannot starve the grant's own workers.
+func TestStreams_AStreamWithoutAFirstFrameIsEndedAtItsDeadline(t *testing.T) {
+	open := map[string]func(f *fakeWorker) (func() error, error){
+		"attach": func(f *fakeWorker) (func() error, error) {
+			s, err := f.client.Attach(f.ctx)
+			if err != nil {
+				return nil, err
+			}
+			return func() error { _, err := s.Recv(); return err }, nil
+		},
+		"op": func(f *fakeWorker) (func() error, error) {
+			s, err := f.client.Op(f.ctx)
+			if err != nil {
+				return nil, err
+			}
+			return func() error { _, err := s.Recv(); return err }, nil
+		},
+		"egress": func(f *fakeWorker) (func() error, error) {
+			s, err := f.client.Egress(f.ctx)
+			if err != nil {
+				return nil, err
+			}
+			return func() error { _, err := s.Recv(); return err }, nil
+		},
+	}
+	// Attaches are paced (a burst of 20), so fewer of them fill nothing but
+	// still show the deadline; Op and Egress fill the grant's every place.
+	counts := map[string]int{"attach": 5, "op": dispatch.MaxPendingPerGrant, "egress": dispatch.MaxPendingPerGrant}
+	for kind, openOne := range open {
+		t.Run(kind, func(t *testing.T) {
+			d, target := core(t, newMemStore(), dispatch.Options{FirstFrameWait: 200 * time.Millisecond})
+			f := dialFake(t, target, tokAcme)
+			bounded(t, f)
+			n := counts[kind]
+			var ended atomic.Int64
+			for range n {
+				recv, err := openOne(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				go func() {
+					if status.Code(recv()) == codes.DeadlineExceeded {
+						ended.Add(1)
+					}
+				}()
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for ended.Load() < int64(n) {
+				if time.Now().After(deadline) {
+					t.Fatalf("%d of %d %s streams with no first frame ended at their deadline", ended.Load(), n, kind)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			waitFor(t, "the pending places to be given back", func() bool { return dispatch.PendingStreams(d) == 0 })
+			if got := d.Stats().StreamsRefused[kind+"/no_first_frame"]; got != uint64(n) {
+				t.Errorf("StreamsRefused[%s/no_first_frame] = %d, want %d", kind, got, n)
+			}
+			// The grant's places are free: one more silent stream is held
+			// (and ended at its deadline), not refused, and a worker attaches.
+			recv, err := openOne(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := recv(); status.Code(err) != codes.DeadlineExceeded {
+				t.Fatalf("a %s stream after the silent ones ended: %v, want DeadlineExceeded", kind, err)
+			}
+			f.attach("after")
+		})
+	}
+}

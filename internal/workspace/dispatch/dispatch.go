@@ -91,6 +91,10 @@ const (
 	// authenticated and not yet sent their first frame, the only state in
 	// which a stream is held before the core knows its worker.
 	maxPendingPerGrant = 256
+	// DefaultFirstFrameWait bounds how long a stream may hold its grant's
+	// pending place before its first frame. A worker sends Hello, Ready or
+	// EgressStart as soon as the stream opens.
+	DefaultFirstFrameWait = 10 * time.Second
 	// attachBurst attaches of one grant may come at once; after them, one
 	// per attachEvery. A worker attaches once per connection and retries a
 	// refused attach with backoff, so only a token used to churn attaches
@@ -152,7 +156,11 @@ type Options struct {
 	// OpDeadlineSlack is how far past an op's own timeout the core waits for
 	// its answer; zero is DefaultOpDeadlineSlack. A test seam, not a setting.
 	OpDeadlineSlack time.Duration
-	Logger          *slog.Logger
+	// FirstFrameWait is how long an Attach, Op or Egress stream may take to
+	// send its first frame; zero is DefaultFirstFrameWait. A test seam, not
+	// a setting.
+	FirstFrameWait time.Duration
+	Logger         *slog.Logger
 }
 
 // Dispatcher is the workspace worker service and the registry behind it.
@@ -263,6 +271,9 @@ func New(opt Options) *Dispatcher {
 	}
 	if opt.OpDeadlineSlack <= 0 {
 		opt.OpDeadlineSlack = DefaultOpDeadlineSlack
+	}
+	if opt.FirstFrameWait <= 0 {
+		opt.FirstFrameWait = DefaultFirstFrameWait
 	}
 	log := opt.Logger
 	if log == nil {
@@ -415,6 +426,38 @@ func (d *Dispatcher) openStream(ctx context.Context, stream string) (owner strin
 			d.mu.Unlock()
 		})
 	}, nil
+}
+
+// recvFirst receives a stream opened through openStream its first frame,
+// ending the stream when none comes within FirstFrameWait: without it a
+// stream that sends nothing keeps its grant's pending place for good, and
+// maxPendingPerGrant of them refuse every new stream of the grant's own
+// workers. The handler's deferred release gives the place back.
+func recvFirst[T any](ctx context.Context, d *Dispatcher, stream string, recv func() (T, error)) (T, error) {
+	type frame struct {
+		f   T
+		err error
+	}
+	got := make(chan frame, 1) // buffered: a receive that ends after the deadline never blocks
+	safego.Go(ctx, "workspace.dispatch.first_frame", func() {
+		f, err := recv()
+		got <- frame{f, err}
+	})
+	t := time.NewTimer(d.opt.FirstFrameWait)
+	defer t.Stop()
+	var zero T
+	select {
+	case fr := <-got:
+		return fr.f, fr.err
+	case <-t.C:
+		// Returning ends the stream, which ends the receive above.
+		d.mu.Lock()
+		d.refuseLocked(stream, "no_first_frame")
+		d.mu.Unlock()
+		return zero, status.Errorf(codes.DeadlineExceeded, "no first frame within %s", d.opt.FirstFrameWait)
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
 }
 
 // refuseLocked counts a stream refused at a bound.
@@ -573,7 +616,7 @@ func (d *Dispatcher) Attach(stream workspacepb.WorkspaceService_AttachServer) er
 		// Not a refusal for good: the worker retries with its backoff.
 		return status.Errorf(codes.ResourceExhausted, "this worker token attaches too often (%d at once, then one a second); try again later", attachBurst)
 	}
-	first, err := stream.Recv()
+	first, err := recvFirst(ctx, d, "attach", stream.Recv)
 	firstFrame()
 	if err != nil {
 		return err
@@ -937,7 +980,7 @@ func (d *Dispatcher) Op(stream workspacepb.WorkspaceService_OpServer) error {
 		return err
 	}
 	defer firstFrame()
-	first, err := stream.Recv()
+	first, err := recvFirst(stream.Context(), d, "op", stream.Recv)
 	firstFrame()
 	if err != nil {
 		return err
