@@ -1,0 +1,205 @@
+package dispatch_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
+)
+
+// probeStreams is the review's probe (G-1): what one worker token opens.
+const probeStreams = 5000
+
+// bounded gives f's streams a deadline: on a core that holds every stream,
+// opening one past the connection's stream bound waits for good.
+func bounded(t *testing.T, f *fakeWorker) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(f.ctx, 60*time.Second)
+	t.Cleanup(cancel)
+	f.ctx = ctx
+}
+
+// A worker that opens Op streams it was never asked for gets the idle streams
+// its Hello declared and a small slack; every stream past them is refused at
+// once, so the core's goroutines stay bounded however many it opens.
+func TestOpStreams_AWorkerHoldsNoMoreIdleStreamsThanItDeclared(t *testing.T) {
+	d, target := core(t, newMemStore(), dispatch.Options{})
+	f := dialFake(t, target, tokAcme)
+	bounded(t, f)
+	if _, err := f.hello(&workspacepb.Hello{WorkerId: "f1", ProtocolVersion: workspace.ProtocolVersion, Engine: workspace.EngineHost, Capacity: 4, IdleStreams: 4}); err != nil {
+		t.Fatal(err)
+	}
+	f.heartbeat(100 * time.Millisecond)
+	base := runtime.NumGoroutine()
+
+	for range probeStreams - 1 {
+		f.stream("f1")
+	}
+	// The last stream is past any bound: refused with a status that says so.
+	_, err := lastOp(t, f, &workspacepb.Ready{WorkerId: "f1"}).Recv()
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("stream %d: %v, want ResourceExhausted", probeStreams, err)
+	}
+	const bound = 4 + 8 // declared idle streams + slack
+	if n := dispatch.OpStreamsOf(d, acmeID("f1")); n > bound {
+		t.Fatalf("the core holds %d Op streams of one worker, want at most %d", n, bound)
+	}
+	// Each client stream keeps a goroutine of its own here; the core's side
+	// must not add one per stream as well (the probe saw two per stream).
+	if grew := runtime.NumGoroutine() - base; grew > probeStreams+probeStreams/5 {
+		t.Fatalf("goroutines grew by %d for %d streams", grew, probeStreams)
+	}
+	if got := d.Stats().StreamsRefused["op/over_limit"]; got < probeStreams-bound {
+		t.Fatalf("refused Op streams counted = %d, want at least %d", got, probeStreams-bound)
+	}
+}
+
+// A worker holds a bounded number of requests out at once, derived from its
+// capacity; a request past it is refused at once and nothing is sent out.
+func TestEgress_AWorkerHoldsABoundedNumberOfRequestsOut(t *testing.T) {
+	st := newMemStore(readyRow("ws_a", "acme", acmeID("w1"), "pypi"))
+	d, target := core(t, st, dispatch.Options{})
+	var live, peak atomic.Int64
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	d.SetEgress(func(ctx context.Context, _ store.WorkspaceRow, _ egress.Request) (*egress.Response, error) {
+		n := live.Add(1)
+		defer live.Add(-1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-release:
+		}
+		return nil, errors.New("upstream gone")
+	})
+	f := dialFake(t, target, tokAcme)
+	bounded(t, f)
+	f.attach("w1") // capacity 4
+	f.heartbeat(100 * time.Millisecond)
+
+	open := func(ctx context.Context) workspacepb.WorkspaceService_EgressClient {
+		s, err := f.client.Egress(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Send(&workspacepb.EgressFromWorker{Msg: &workspacepb.EgressFromWorker_Start{Start: egressStart("w1", "ws_a")}}); err != nil && !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for range probeStreams - 1 {
+		open(f.ctx)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	defer cancel()
+	_, err := open(ctx).Recv()
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("request %d: %v, want ResourceExhausted", probeStreams, err)
+	}
+	const bound = 64 // the floor of the per-worker bound
+	waitFor(t, "the held requests to settle", func() bool { return live.Load() > 0 })
+	if p := peak.Load(); p > bound {
+		t.Fatalf("the core held %d requests out of one worker at once, want at most %d", p, bound)
+	}
+	if got := d.Stats().StreamsRefused["egress/over_limit"]; got == 0 {
+		t.Fatal("no refused Egress stream was counted")
+	}
+}
+
+// A stream that authenticates and never sends its first frame is held only
+// up to a bound per token grant: past it, more are refused at once.
+func TestStreams_StreamsWithoutAFirstFrameAreBoundedPerGrant(t *testing.T) {
+	d, target := core(t, newMemStore(), dispatch.Options{})
+	f := dialFake(t, target, tokAcme)
+	bounded(t, f)
+	for range 599 {
+		// gRPC sends a stream's headers when it opens it: the core sees each
+		// stream, which then never sends a frame.
+		if _, err := f.client.Op(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := lastOp(t, f, nil).Recv()
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("the 600th stream with no first frame: %v, want ResourceExhausted", err)
+	}
+	if got := d.Stats().StreamsRefused["op/pending"]; got == 0 {
+		t.Fatal("no stream refused for want of a first frame was counted")
+	}
+}
+
+// Attaches are paced per token grant: a token that attaches over and over
+// is refused past a burst, with a status that says so.
+func TestAttach_AttachesArePacedPerGrant(t *testing.T) {
+	_, target := core(t, newMemStore(), dispatch.Options{})
+	f := dialFake(t, target, tokAcme)
+	ok, paced := 0, 0
+	for i := range 100 {
+		att, err := f.client.Attach(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := &workspacepb.Hello{WorkerId: "w" + string(rune('a'+i%26)) + string(rune('a'+i/26)), ProtocolVersion: workspace.ProtocolVersion, Engine: workspace.EngineHost, Capacity: 1}
+		if err := att.Send(&workspacepb.WorkerMessage{Msg: &workspacepb.WorkerMessage_Hello{Hello: h}}); err != nil && !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+		_, err = att.Recv()
+		switch status.Code(err) {
+		case codes.OK:
+			ok++
+		case codes.ResourceExhausted:
+			paced++
+		default:
+			t.Fatalf("attach %d: %v", i, err)
+		}
+	}
+	if ok > 25 || paced < 70 {
+		t.Fatalf("100 attaches at once: %d accepted, %d paced; want at most 25 accepted", ok, paced)
+	}
+}
+
+// lastOp opens one more Op stream, sending ready when it is not nil, under
+// a deadline of its own: a stream the core wrongly holds ends the test
+// rather than hanging it.
+func lastOp(t *testing.T, f *fakeWorker, ready *workspacepb.Ready) workspacepb.WorkspaceService_OpClient {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	t.Cleanup(cancel)
+	s, err := f.client.Op(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready != nil {
+		if err := s.Send(&workspacepb.OpFromWorker{Msg: &workspacepb.OpFromWorker_Ready{Ready: ready}}); err != nil && !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+// The dispatcher's view of a worker's idle streams follows the worker's own
+// defaults: a drift here refuses a well-behaved worker's streams.
+func TestOpStreams_IdleStreamBoundsMatchTheWorkers(t *testing.T) {
+	def, max := dispatch.WorkerIdleStreams()
+	if def != worker.DefaultIdleStreams || max != worker.MaxIdleStreams {
+		t.Fatalf("dispatch assumes %d default and %d at most idle streams; the worker uses %d and %d", def, max, worker.DefaultIdleStreams, worker.MaxIdleStreams)
+	}
+}

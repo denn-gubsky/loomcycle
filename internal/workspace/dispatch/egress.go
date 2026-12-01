@@ -73,11 +73,13 @@ var egressBodyEnded = errors.New("the worker's request stream ended before its b
 func (d *Dispatcher) Egress(stream workspacepb.WorkspaceService_EgressServer) (err error) {
 	outcome := "refused"
 	defer func() { d.count("egress", outcome) }()
-	owner, _, _, err := d.authenticate(stream.Context())
+	owner, _, _, firstFrame, err := d.openStream(stream.Context(), "egress")
 	if err != nil {
 		return err
 	}
+	defer firstFrame()
 	first, err := stream.Recv()
+	firstFrame()
 	if err != nil {
 		return err
 	}
@@ -99,10 +101,24 @@ func (d *Dispatcher) Egress(stream workspacepb.WorkspaceService_EgressServer) (e
 	// The id is built from what this stream's own token grants: a stream
 	// naming a worker another principal attached finds nothing.
 	w := d.workers[owner+"/"+start.GetWorkerId()]
-	d.mu.Unlock()
 	if w == nil {
+		d.mu.Unlock()
 		return status.Error(codes.PermissionDenied, "no worker this token grants is attached under that id")
 	}
+	// A worker's requests out are bounded by what it may hold (G-1): each
+	// held stream is a goroutine and, with a body, a second one.
+	if limit := w.egressLimit(); w.egressLive >= limit {
+		d.refuseLocked("egress", "over_limit")
+		d.mu.Unlock()
+		return status.Errorf(codes.ResourceExhausted, "the worker already has %d requests out, its bound; this one is refused", limit)
+	}
+	w.egressLive++
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		w.egressLive--
+		d.mu.Unlock()
+	}()
 	select {
 	case <-w.lost:
 		return status.Error(codes.PermissionDenied, "the worker is no longer attached")
@@ -210,6 +226,12 @@ func (d *Dispatcher) Egress(stream workspacepb.WorkspaceService_EgressServer) (e
 	}
 	outcome = "ok"
 	return stream.Send(&workspacepb.EgressToWorker{Msg: &workspacepb.EgressToWorker_Done{Done: &workspacepb.EgressDone{Error: done}}})
+}
+
+// egressLimit is the requests out w may have at once: egressPerWorkspace
+// for each workspace it may hold, within minEgress and maxEgress.
+func (w *worker) egressLimit() int {
+	return min(max(w.capacity*egressPerWorkspace, minEgress), maxEgress)
 }
 
 // checkEgressStart bounds what a start carries.

@@ -184,6 +184,11 @@ type Stats struct {
 	// OutputBytes counts the bytes workers sent the core, by op: what
 	// crossed from a worker (RFC GW D34 keeps a converted file on it).
 	OutputBytes map[string]uint64
+	// StreamsRefused counts the worker streams the core refused at a bound,
+	// by "stream/reason": stream attach, op or egress; reason over_limit (a
+	// worker's own bound), pending (streams of one grant yet to send their
+	// first frame) or paced (attaches of one grant).
+	StreamsRefused map[string]uint64
 }
 
 // StatusAnswer is a status op's output.

@@ -71,6 +71,34 @@ const (
 	maxFreeRetries = 3
 	// maxDetail bounds a worker's error_detail.
 	maxDetail = 1024
+
+	// workerDefaultIdle and workerMaxIdle are the idle Op streams a worker
+	// keeps by default and at most (worker.DefaultIdleStreams,
+	// worker.MaxIdleStreams; a test holds them equal): a Hello naming none,
+	// from an older worker, keeps the default.
+	workerDefaultIdle = 16
+	workerMaxIdle     = 32
+	// opStreamSlack is the idle Op streams a worker may hold past what it
+	// declared and the core asked for: a stream that reopens while a refill
+	// is on its way. Past it a new stream is refused (review finding G-1).
+	opStreamSlack = 8
+	// A worker's requests out held at once: egressPerWorkspace for each
+	// workspace it may hold, within minEgress and maxEgress.
+	egressPerWorkspace = 16
+	minEgress          = 64
+	maxEgress          = 512
+	// maxPendingPerGrant bounds the streams of one token grant that have
+	// authenticated and not yet sent their first frame, the only state in
+	// which a stream is held before the core knows its worker.
+	maxPendingPerGrant = 256
+	// attachBurst attaches of one grant may come at once; after them, one
+	// per attachEvery. A worker attaches once per connection and retries a
+	// refused attach with backoff, so only a token used to churn attaches
+	// (each reconciles the worker's rows against the store) meets it.
+	attachBurst = 20
+	attachEvery = time.Second
+	// maxPaced bounds the grants whose attach pace is kept.
+	maxPaced = 1024
 )
 
 // Resolver resolves a bearer to the principal it stands for, as the API's
@@ -141,6 +169,19 @@ type Dispatcher struct {
 	deaths  uint64
 	// outBytes counts the output bytes received, by op label.
 	outBytes map[string]uint64
+	// pending counts, by grant, the streams yet to send their first frame.
+	pending map[string]int
+	// refused counts the streams refused at a bound, by "stream/reason".
+	refused map[string]uint64
+	// paced is each grant's attach allowance.
+	paced map[string]*pace
+}
+
+// pace is a grant's attach allowance: tokens refill one per attachEvery up
+// to attachBurst.
+type pace struct {
+	tokens float64
+	at     time.Time
 }
 
 // worker is one attached worker, as its Hello described it.
@@ -156,6 +197,8 @@ type worker struct {
 	tools    map[string]bool
 	labels   []string
 	capacity int
+	// idleDeclared is the idle Op streams the worker said it keeps.
+	idleDeclared int
 	// ctl queues control messages for the Attach stream's one sender.
 	ctl chan *workspacepb.CoreControl
 	// lost is closed when the worker detaches.
@@ -171,6 +214,8 @@ type worker struct {
 	inFlight  int
 	diedMidOp bool // an op's stream broke before its answer
 	requested int  // streams asked for with OpenStreams, not yet arrived
+	// egressLive is the Egress streams being served.
+	egressLive int
 	// pending are the releasing rows a Remove named, awaiting Removed.
 	pending map[string]store.WorkspaceRow
 	// streams are every Op stream of the worker, idle or busy, so a detach
@@ -214,7 +259,8 @@ func New(opt Options) *Dispatcher {
 		log = slog.Default()
 	}
 	return &Dispatcher{opt: opt, log: log.With("component", "workspace-dispatcher"),
-		workers: map[string]*worker{}, ops: map[string]uint64{}}
+		workers: map[string]*worker{}, ops: map[string]uint64{},
+		pending: map[string]int{}, refused: map[string]uint64{}, paced: map[string]*pace{}}
 }
 
 // Activate gives the dispatcher the store and the way a worker's bearer is
@@ -330,6 +376,69 @@ func (d *Dispatcher) authenticate(ctx context.Context) (owner string, att auth.W
 	return owner, att, bearer, err
 }
 
+// openStream authenticates a stream of the worker service and holds it as
+// pending, one of its grant's streams yet to send a first frame, until
+// firstFrame is called (the handler defers it as well). Before its first
+// frame a stream names no worker, so no worker's bound holds it; this one
+// does. Every handler of the service opens its stream through here, which a
+// census test holds them to.
+func (d *Dispatcher) openStream(ctx context.Context, stream string) (owner string, att auth.WorkerAttach, bearer string, firstFrame func(), err error) {
+	owner, att, bearer, err = d.authenticate(ctx)
+	if err != nil {
+		return "", att, "", nil, err
+	}
+	d.mu.Lock()
+	if d.pending[owner] >= maxPendingPerGrant {
+		d.refuseLocked(stream, "pending")
+		d.mu.Unlock()
+		return "", att, "", nil, status.Errorf(codes.ResourceExhausted, "this worker token already has %d streams that sent no first frame; no more are held", maxPendingPerGrant)
+	}
+	d.pending[owner]++
+	d.mu.Unlock()
+	var once sync.Once
+	return owner, att, bearer, func() {
+		once.Do(func() {
+			d.mu.Lock()
+			if d.pending[owner]--; d.pending[owner] <= 0 {
+				delete(d.pending, owner)
+			}
+			d.mu.Unlock()
+		})
+	}, nil
+}
+
+// refuseLocked counts a stream refused at a bound.
+func (d *Dispatcher) refuseLocked(stream, reason string) { d.refused[stream+"/"+reason]++ }
+
+// attachAllowedLocked takes one attach from owner's allowance, or reports
+// that it has none left.
+func (d *Dispatcher) attachAllowedLocked(owner string, now time.Time) bool {
+	refill := func(p *pace) {
+		p.tokens = min(attachBurst, p.tokens+float64(now.Sub(p.at))/float64(attachEvery))
+		p.at = now
+	}
+	p := d.paced[owner]
+	if p == nil {
+		if len(d.paced) >= maxPaced {
+			// A full allowance is what a new grant gets anyway: dropping
+			// those keeps the map to the grants attaching now.
+			for k, q := range d.paced {
+				if refill(q); q.tokens >= attachBurst {
+					delete(d.paced, k)
+				}
+			}
+		}
+		p = &pace{tokens: attachBurst, at: now}
+		d.paced[owner] = p
+	}
+	refill(p)
+	if p.tokens < 1 {
+		return false
+	}
+	p.tokens--
+	return true
+}
+
 // authorize resolves bearer and decides whether it may attach a workspace
 // worker: at attach, on every Op stream, and again every RecheckEvery while
 // a worker stays attached.
@@ -439,11 +548,23 @@ func validDeclaredID(id string) bool {
 // heartbeating, and reconciles what it holds against the store.
 func (d *Dispatcher) Attach(stream workspacepb.WorkspaceService_AttachServer) error {
 	ctx := stream.Context()
-	owner, att, bearer, err := d.authenticate(ctx)
+	owner, att, bearer, firstFrame, err := d.openStream(ctx, "attach")
 	if err != nil {
 		return err
 	}
+	defer firstFrame()
+	d.mu.Lock()
+	allowed := d.attachAllowedLocked(owner, time.Now())
+	if !allowed {
+		d.refuseLocked("attach", "paced")
+	}
+	d.mu.Unlock()
+	if !allowed {
+		// Not a refusal for good: the worker retries with its backoff.
+		return status.Errorf(codes.ResourceExhausted, "this worker token attaches too often (%d at once, then one a second); try again later", attachBurst)
+	}
 	first, err := stream.Recv()
+	firstFrame()
 	if err != nil {
 		return err
 	}
@@ -582,6 +703,10 @@ func (d *Dispatcher) admit(owner string, att auth.WorkerAttach, h *workspacepb.H
 		capacity: min(max(int(h.GetCapacity()), 1), maxCapacity),
 		ctl:      make(chan *workspacepb.CoreControl, 16), lost: make(chan struct{}),
 		pending: map[string]store.WorkspaceRow{}, streams: map[*opStream]struct{}{},
+	}
+	w.idleDeclared = min(int(h.GetIdleStreams()), workerMaxIdle)
+	if w.idleDeclared <= 0 {
+		w.idleDeclared = workerDefaultIdle
 	}
 	for _, t := range h.GetToolchains() {
 		w.tools[t] = true
@@ -797,11 +922,13 @@ func (d *Dispatcher) detach(w *worker, died bool, gone *OpError) {
 // Op holds one idle stream of an attached worker until an op is handed to
 // it, runs that op on the stream, and ends.
 func (d *Dispatcher) Op(stream workspacepb.WorkspaceService_OpServer) error {
-	owner, _, _, err := d.authenticate(stream.Context())
+	owner, _, _, firstFrame, err := d.openStream(stream.Context(), "op")
 	if err != nil {
 		return err
 	}
+	defer firstFrame()
 	first, err := stream.Recv()
+	firstFrame()
 	if err != nil {
 		return err
 	}
@@ -826,6 +953,15 @@ func (d *Dispatcher) Op(stream workspacepb.WorkspaceService_OpServer) error {
 		d.mu.Unlock()
 		return status.Error(codes.PermissionDenied, "the worker is no longer attached")
 	default:
+	}
+	// An idle stream past what the worker declared and the core asked for
+	// is one it was never asked for: the core keeps a goroutine per stream
+	// it holds, so it holds no more (G-1). A stream an op is waiting for is
+	// always taken, and busy streams are bounded by the core's own ops.
+	if limit := w.idleDeclared + w.requested + opStreamSlack; len(w.waiters) == 0 && len(w.idle) >= limit {
+		d.refuseLocked("op", "over_limit")
+		d.mu.Unlock()
+		return status.Errorf(codes.ResourceExhausted, "the worker already holds %d idle op streams, all it declared and was asked for; this one is refused", len(w.idle))
 	}
 	s.w = w
 	w.streams[s] = struct{}{}
@@ -1195,7 +1331,10 @@ func (d *Dispatcher) Stats() workspace.Stats {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	st := workspace.Stats{Workers: len(d.workers), Ops: make(map[string]uint64, len(d.ops)), Deaths: d.deaths,
-		OutputBytes: make(map[string]uint64, len(d.outBytes))}
+		OutputBytes: make(map[string]uint64, len(d.outBytes)), StreamsRefused: make(map[string]uint64, len(d.refused))}
+	for k, v := range d.refused {
+		st.StreamsRefused[k] = v
+	}
 	for k, v := range d.ops {
 		st.Ops[k] = v
 	}
