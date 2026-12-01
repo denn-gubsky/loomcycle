@@ -100,6 +100,10 @@ const (
 	ClassOutputTooLarge = "output_too_large"
 	// ClassProtocol: the worker broke the protocol.
 	ClassProtocol = "protocol"
+	// ClassTimeout: the op outlived the deadline the core derived from its
+	// own timeout; whether it took effect is unknown. A worker's git op
+	// answers it too.
+	ClassTimeout = "timeout"
 )
 
 // ClassRepositoryNotFound is a git op's answer when the forge has no such
@@ -129,7 +133,7 @@ var KnownWorkerClasses = map[string]bool{
 	"git_failed": true, "not_a_repository": true, "already_exists": true, "invalid_argument": true, "invalid_revision": true,
 	"non_fast_forward": true, "nothing_to_commit": true, "worktree_dirty": true, "push_rejected": true, "already_up_to_date": true,
 	"unsupported_repository_feature": true, "upload_too_large": true, "invalid_request": true, "auth_failed": true,
-	ClassRepositoryNotFound: true, ClassMirrorTooLarge: true, "commit_not_found": true, "source_too_large": true, "timeout": true,
+	ClassRepositoryNotFound: true, ClassMirrorTooLarge: true, "commit_not_found": true, "source_too_large": true, ClassTimeout: true,
 	"merge_base_not_found": true, "fetch_failed": true,
 }
 

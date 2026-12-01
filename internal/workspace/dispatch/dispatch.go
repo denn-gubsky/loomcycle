@@ -99,6 +99,10 @@ const (
 	attachEvery = time.Second
 	// maxPaced bounds the grants whose attach pace is kept.
 	maxPaced = 1024
+	// DefaultOpDeadlineSlack is how far past an op's own timeout the core
+	// waits for the worker's answer before it ends the op itself (review
+	// finding G-5): the worker's kill and report of a timed-out command.
+	DefaultOpDeadlineSlack = 30 * time.Second
 )
 
 // Resolver resolves a bearer to the principal it stands for, as the API's
@@ -145,6 +149,9 @@ type Options struct {
 	// GW P13), read at every attach and recheck, so turning it off detaches
 	// every personal worker within one check. Nil is off.
 	PersonalWorkers func() bool
+	// OpDeadlineSlack is how far past an op's own timeout the core waits for
+	// its answer; zero is DefaultOpDeadlineSlack. A test seam, not a setting.
+	OpDeadlineSlack time.Duration
 	Logger          *slog.Logger
 }
 
@@ -253,6 +260,9 @@ func New(opt Options) *Dispatcher {
 	}
 	if opt.MaxOutput <= 0 {
 		opt.MaxOutput = DefaultMaxOutput
+	}
+	if opt.OpDeadlineSlack <= 0 {
+		opt.OpDeadlineSlack = DefaultOpDeadlineSlack
 	}
 	log := opt.Logger
 	if log == nil {

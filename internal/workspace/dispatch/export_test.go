@@ -14,3 +14,7 @@ func OpStreamsOf(d *Dispatcher, id string) int {
 // WorkerIdleStreams is the worker's default and largest idle stream count,
 // as the dispatcher assumes them.
 func WorkerIdleStreams() (def, max int) { return workerDefaultIdle, workerMaxIdle }
+
+// DeclaresTimeout reports whether the dispatcher derives op's deadline from
+// a timeout of its own.
+func DeclaresTimeout(op string) bool { _, ok := declaredTimeouts[op]; return ok }
