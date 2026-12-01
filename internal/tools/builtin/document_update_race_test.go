@@ -44,6 +44,18 @@ func (w *beforeBodyWrite) MemorySetProvenance(ctx context.Context, tenantID stri
 // chunk keeps; A's late body write must not overwrite it (code review 2026-11-29, F-5).
 func TestUpdateChunk_ASecondWriterOnTheNewRevisionNeverLosesItsBody(t *testing.T) {
 	d, ctx, _ := documentFixture(t)
+	assertSecondWriterKeepsItsBody(t, d, ctx)
+}
+
+// TestUpdateChunk_ASecondWriterOnTheNewRevisionNeverLosesItsBodyPostgres is the same on
+// the Postgres tier, where the transaction and the lease run on another engine.
+func TestUpdateChunk_ASecondWriterOnTheNewRevisionNeverLosesItsBodyPostgres(t *testing.T) {
+	d, ctx := pgDocumentOrSkip(t)
+	assertSecondWriterKeepsItsBody(t, d, ctx)
+}
+
+func assertSecondWriterKeepsItsBody(t *testing.T, d *Document, ctx context.Context) {
+	t.Helper()
 	out, r := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"D"}`)
 	if r.IsError {
 		t.Fatalf("create_document: %s", r.Text)
