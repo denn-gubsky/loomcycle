@@ -87,6 +87,45 @@ type WorkspaceConfig struct {
 	Push WorkspacePushConfig `yaml:"push,omitempty"`
 	// Git bounds git workspaces' mirrors (RFC GW P11).
 	Git WorkspaceGitConfig `yaml:"git,omitempty"`
+	// Link is `workspace.link`: a workspace's declared channels and the
+	// link its applications reach them through (RFC HL §2 to §5). Off
+	// unless enabled.
+	Link WorkspaceLinkConfig `yaml:"link,omitempty"`
+}
+
+// WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
+// with the link grant may declare channels on a workspace it opens, how
+// many, and how long a parked run is held for a still-running application.
+type WorkspaceLinkConfig struct {
+	// Enabled lets an agent with the link grant declare workspace channels.
+	// Off by default.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// MaxHoldS bounds how long past its last turn a parked interactive run
+	// is held while its workspace's application runs (RFC HL §5, D8b). A
+	// pointer, as expose.max_lease_s is, so the unset key (nil, the default
+	// 86400) differs from an explicit 0, which turns the hold off. Read it
+	// through MaxHoldSeconds.
+	MaxHoldS *int `yaml:"max_hold_s,omitempty"`
+	// MaxChannels bounds the channels one workspace may declare; the
+	// runtime's own _runtime channel is not counted. Default 8.
+	MaxChannels int `yaml:"max_channels,omitempty"`
+}
+
+// The workspace.link defaults and bounds.
+const (
+	DefaultWorkspaceLinkMaxHoldS    = 86400
+	MaxWorkspaceLinkMaxHoldS        = 30 * 86400
+	DefaultWorkspaceLinkMaxChannels = 8
+	MaxWorkspaceLinkMaxChannels     = 32
+)
+
+// MaxHoldSeconds is workspace.link.max_hold_s: the default when unset, and
+// 0 when the operator turned the hold off.
+func (l WorkspaceLinkConfig) MaxHoldSeconds() int {
+	if l.MaxHoldS == nil {
+		return DefaultWorkspaceLinkMaxHoldS
+	}
+	return *l.MaxHoldS
 }
 
 // WorkspaceGitConfig is `workspace.git` (RFC GW P11, the owner's ruling of
@@ -390,6 +429,13 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	if w.Durable.MaxPerUser == 0 {
 		w.Durable.MaxPerUser = DefaultWorkspaceDurableMaxPerUser
 	}
+	if w.Link.MaxHoldS == nil {
+		v := DefaultWorkspaceLinkMaxHoldS
+		w.Link.MaxHoldS = &v
+	}
+	if w.Link.MaxChannels == 0 {
+		w.Link.MaxChannels = DefaultWorkspaceLinkMaxChannels
+	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
 	}
@@ -575,6 +621,9 @@ func validateWorkspace(c *Config) error {
 	if err := validateWorkspaceExpose(w.Expose); err != nil {
 		return err
 	}
+	if err := validateWorkspaceLink(w.Link); err != nil {
+		return err
+	}
 	if v := w.MCP.IdleReleaseS; v < 0 || v > maxWorkspaceMCPSeconds {
 		return fmt.Errorf("workspace.mcp.idle_release_s: %d is out of range (1 to %d)", v, maxWorkspaceMCPSeconds)
 	}
@@ -736,6 +785,9 @@ func (w *WorkspaceConfig) UnmarshalYAML(n *yaml.Node) error {
 	if err := strictKeys(valueOf(n, "durable"), "workspace.durable", nil, reflect.TypeOf(WorkspaceDurableConfig{})); err != nil {
 		return err
 	}
+	if err := strictKeys(valueOf(n, "link"), "workspace.link", nil, reflect.TypeOf(WorkspaceLinkConfig{})); err != nil {
+		return err
+	}
 	type plain WorkspaceConfig
 	return n.Decode((*plain)(w))
 }
@@ -792,6 +844,18 @@ func validateWorkspaceExpose(e WorkspaceExposeConfig) error {
 	// 0 is a value here (leases off), so the range starts at 0.
 	if e.MaxLeaseS != nil && (*e.MaxLeaseS < 0 || *e.MaxLeaseS > maxWorkspaceExposeMaxLeaseS) {
 		return fmt.Errorf("workspace.expose.max_lease_s: %d is out of range (0 to %d; 0 turns leases off)", *e.MaxLeaseS, maxWorkspaceExposeMaxLeaseS)
+	}
+	return nil
+}
+
+// validateWorkspaceLink refuses a workspace.link bound out of range. Zero
+// max_channels is the default; zero max_hold_s is a value (the hold off).
+func validateWorkspaceLink(l WorkspaceLinkConfig) error {
+	if c := l.MaxChannels; c < 0 || c > MaxWorkspaceLinkMaxChannels {
+		return fmt.Errorf("workspace.link.max_channels: %d is out of range (1 to %d)", c, MaxWorkspaceLinkMaxChannels)
+	}
+	if l.MaxHoldS != nil && (*l.MaxHoldS < 0 || *l.MaxHoldS > MaxWorkspaceLinkMaxHoldS) {
+		return fmt.Errorf("workspace.link.max_hold_s: %d is out of range (0 to %d, 30 days; 0 turns the hold off)", *l.MaxHoldS, MaxWorkspaceLinkMaxHoldS)
 	}
 	return nil
 }

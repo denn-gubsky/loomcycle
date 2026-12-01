@@ -25,7 +25,8 @@ func TestWorkspaceConfig_AbsentIsOffAtTheDefaults(t *testing.T) {
 		MCP:      WorkspaceMCPConfig{Ops: []string{"read", "write"}, IdleReleaseS: 3600, MaxLifetimeS: 86400},
 		Expose: WorkspaceExposeConfig{MaxPerWorkspace: 2, MaxConnections: 32, IdleTimeoutS: 900, MaxIdleTimeoutS: 900, MaxLeaseS: intPtr(28800),
 			RequestsPerSecond: 20, BytesPerSecond: 8 << 20, MaxMessageBytes: 16 << 20, SocketLifetimeS: 14400},
-		Durable: WorkspaceDurableConfig{MaxPerUser: 8}}
+		Durable: WorkspaceDurableConfig{MaxPerUser: 8},
+		Link:    WorkspaceLinkConfig{MaxHoldS: intPtr(86400), MaxChannels: 8}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -41,7 +42,7 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 		"  kernel:\n    interrupt_grace_seconds: 12\n  checkpoint:\n    max_per_workspace: 3\n  template:\n    max_mb: 512\n    max_per_tenant: 5\n    max_per_user: 2\n  mcp:\n    enabled: true\n    ops: [read, exec]\n    idle_release_s: 600\n    max_lifetime_s: 7200\n"+
 		"  expose:\n    enabled: true\n    max_per_workspace: 4\n    max_connections: 8\n    idle_timeout_s: 60\n    max_idle_timeout_s: 28800\n    max_lease_s: 0\n    requests_per_second: 5\n    bytes_per_second: 1024\n"+
 		"    max_message_bytes: 4096\n    socket_lifetime_s: 600\n  durable:\n    enabled: true\n    max_per_user: 3\n"+
-		"  git:\n    mirror_max_mb: 512\n    mirror_idle_s: 60\n")
+		"  git:\n    mirror_max_mb: 512\n    mirror_idle_s: 60\n  link:\n    enabled: true\n    max_hold_s: 0\n    max_channels: 32\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,8 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 			RequestsPerSecond: 5, BytesPerSecond: 1024, MaxMessageBytes: 4096, SocketLifetimeS: 600},
 		Push:    WorkspacePushConfig{RefPrefixes: []string{"refs/heads/"}, MaxBytes: 64 << 20},
 		Git:     WorkspaceGitConfig{MirrorMaxMB: 512, MirrorIdleS: 60},
-		Durable: WorkspaceDurableConfig{Enabled: true, MaxPerUser: 3}}
+		Durable: WorkspaceDurableConfig{Enabled: true, MaxPerUser: 3},
+		Link:    WorkspaceLinkConfig{Enabled: true, MaxHoldS: intPtr(0), MaxChannels: 32}}
 	if got := cfg.Workspace.Resolved(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -104,6 +106,12 @@ func TestWorkspaceConfig_RefusesWhatItCannotServe(t *testing.T) {
 		{"workspace:\n  expose:\n    open: true\n", "workspace.expose"},
 		{"workspace:\n  durable:\n    max_per_user: 1025\n", "workspace.durable.max_per_user: 1025"},
 		{"workspace:\n  durable:\n    ttl_days: 3\n", "workspace.durable"},
+		{"workspace:\n  link:\n    max_channels: 33\n", "workspace.link.max_channels: 33 is out of range (1 to 32)"},
+		{"workspace:\n  link:\n    max_channels: -1\n", "workspace.link.max_channels: -1 is out of range"},
+		{"workspace:\n  link:\n    max_hold_s: 2592001\n", "workspace.link.max_hold_s: 2592001 is out of range (0 to 2592000"},
+		{"workspace:\n  link:\n    max_hold_s: -1\n", "workspace.link.max_hold_s: -1 is out of range"},
+		{"workspace:\n  link:\n    max_wakes: 5\n", `unknown key "max_wakes"`},
+		{"workspace:\n  link: true\n", "config.WorkspaceLinkConfig"},
 		{"workspace:\n  copy:\n    max_files: -1\n", "workspace.copy.max_files: -1 is out of range"},
 		{"workspace:\n  copy:\n    max_bytes: 17592186044417\n", "workspace.copy.max_bytes: 17592186044417 is out of range"},
 		{"workspace:\n  convert:\n    memory_limit_mb: 32\n", "workspace.convert.memory_limit_mb: 32 is out of range"},
@@ -262,6 +270,34 @@ func TestWorkspaceGitConfig_RefusesOutOfRangeAndUnknownKeys(t *testing.T) {
 	} {
 		if _, err := loadConversion(t, body); err == nil {
 			t.Errorf("accepted: %q", body)
+		}
+	}
+}
+
+// workspace.link (RFC HL §5, §7): max_hold_s unset is the default and 0 is
+// the hold off, as expose.max_lease_s is; the largest values load.
+func TestWorkspaceLinkConfig_HoldIsDefaultUnsetAndOffAtZero(t *testing.T) {
+	for _, c := range []struct {
+		block    string
+		hold     int
+		channels int
+	}{
+		{"", 86400, 8},
+		{"workspace:\n  link:\n    enabled: true\n", 86400, 8},
+		{"workspace:\n  link:\n    max_hold_s: 0\n", 0, 8},
+		{"workspace:\n  link:\n    max_hold_s: 2592000\n    max_channels: 32\n", 2592000, 32},
+		{"workspace:\n  link:\n    max_channels: 1\n", 86400, 1},
+	} {
+		cfg, err := loadConversion(t, c.block)
+		if err != nil {
+			t.Fatalf("%q: %v", c.block, err)
+		}
+		l := cfg.Workspace.Resolved().Link
+		if l.MaxHoldSeconds() != c.hold || l.MaxChannels != c.channels {
+			t.Errorf("%q: hold %d, channels %d; want %d, %d", c.block, l.MaxHoldSeconds(), l.MaxChannels, c.hold, c.channels)
+		}
+		if got := cfg.Workspace.Link.MaxHoldSeconds(); got != c.hold {
+			t.Errorf("%q: unresolved MaxHoldSeconds = %d, want %d", c.block, got, c.hold)
 		}
 	}
 }
