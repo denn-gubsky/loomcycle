@@ -129,3 +129,29 @@ func TestRunLinkedAppRunning_AWorkerThatCannotAnswerIsAnError(t *testing.T) {
 		t.Errorf("with the worker gone = %v, %v; want an error and no hold", got, err)
 	}
 }
+
+// One workspace whose worker cannot answer does not cancel the hold another
+// running application gives: the error is returned only when none runs.
+// Rows are read in name order, so the failing one is asked first.
+func TestRunLinkedAppRunning_AFailingWorkspaceDoesNotHideARunningOne(t *testing.T) {
+	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
+	o := f.run(t, "alice")
+	ctx := context.Background()
+	decl := wakeDone
+	if _, err := f.st.WorkspaceCreate(ctx, store.WorkspaceRow{ID: "ws_gone", TenantID: "acme", UserID: "alice", Name: "a-gone",
+		WorkerID: "no-such-worker", Engine: "host", OwnerKind: store.WorkspaceOwnerRun, OwnerRunID: o.RunID, RootRunID: o.RunID,
+		State: store.WorkspaceReady, Channels: &decl}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if got, err := f.m.RunLinkedAppRunning(ctx, o.RunID); err == nil || got {
+		t.Fatalf("only the failing workspace = %v, %v; want its error and no hold", got, err)
+	}
+	r := f.open(t, o, "b-job")
+	declare(t, f, r, wakeDone)
+	startServer(t, f, r, "sleep 60")
+	if got, err := f.m.RunLinkedAppRunning(ctx, o.RunID); err != nil || !got {
+		t.Errorf("a failing workspace before a running one = %v, %v; want held", got, err)
+	}
+}

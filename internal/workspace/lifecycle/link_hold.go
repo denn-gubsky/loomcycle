@@ -20,8 +20,9 @@ import (
 // server state is asked of the worker (server_logs), never remembered: the
 // core keeps no record of servers. One call per such workspace, stopping at
 // the first that runs one; a parked run asks only at its idle deadline. An
-// unknown run holds nothing. Any failure is returned, and the caller holds
-// nothing then.
+// unknown run holds nothing. A workspace whose worker cannot answer does not
+// hide another's running server: the first failure is returned only when no
+// workspace runs one, and the caller holds nothing then.
 func (m *Manager) RunLinkedAppRunning(ctx context.Context, runID string) (bool, error) {
 	if runID == "" {
 		return false, nil
@@ -38,13 +39,17 @@ func (m *Manager) RunLinkedAppRunning(ctx context.Context, runID string) (bool, 
 	if err != nil {
 		return false, err
 	}
+	var firstErr error
 	for _, r := range rows {
 		if r.OwnerKind != store.WorkspaceOwnerRun || r.State != store.WorkspaceReady || !wakesOnApp(r.Channels) {
 			continue
 		}
 		var ans workspace.ServerLogsAnswer
 		if err := m.callRow(ctx, r, workspace.OpServerLogs, workspace.ServerLogsArgs{}, &ans); err != nil {
-			return false, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		for _, s := range ans.Servers {
 			if s.Running {
@@ -52,7 +57,7 @@ func (m *Manager) RunLinkedAppRunning(ctx context.Context, runID string) (bool, 
 			}
 		}
 	}
-	return false, nil
+	return false, firstErr
 }
 
 // wakesOnApp reports whether a declaration has a channel the application
