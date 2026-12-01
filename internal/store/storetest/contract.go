@@ -627,6 +627,7 @@ func Run(t *testing.T, factory Factory) {
 		{"AuthDormantCandidatesUseTheNewestLoginOfAnyGate", testAuthDormantCandidatesUseTheNewestLoginOfAnyGate},
 		{"UISessionRevokeSubjectEndsOnlyThatSubjectsSessions", testUISessionRevokeSubjectEndsOnlyThatSubjectsSessions},
 		{"UISessionRevokeCredentialEndsOnlyThatCredentialsSessions", testUISessionRevokeCredentialEndsOnlyThatCredentialsSessions},
+		{"UISessionRevokeSubjectGateEndsOnlyThatGatesSessions", testUISessionRevokeSubjectGateEndsOnlyThatGatesSessions},
 		// RFC AL Path primitive — the dirent (path tree) substrate.
 		{"DirentCreateAndGet", testDirentCreateAndGet},
 		{"DirentListOneLevel", testDirentListOneLevel},

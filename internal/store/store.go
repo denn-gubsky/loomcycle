@@ -4765,6 +4765,11 @@ type UISessionStore interface {
 	// (a passkey's sessions when the passkey is removed) — and returns how
 	// many it ended. The subject's other sessions are left alone.
 	UISessionRevokeCredential(ctx context.Context, tenantID, subject, credKind, credRef string, at time.Time) (int, error)
+	// UISessionRevokeSubjectGate ends every live session of (tenantID,
+	// subject) signed in through gate — the person's identity there ended
+	// while another gate still vouches for them — and returns how many it
+	// ended. The subject's sessions through other gates are left alone.
+	UISessionRevokeSubjectGate(ctx context.Context, tenantID, subject, gate string, at time.Time) (int, error)
 }
 
 // OAuthStore persists app sign-ins (RFC FL): the authorization codes, the
