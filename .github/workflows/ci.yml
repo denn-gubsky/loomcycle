@@ -24,13 +24,22 @@ env:
 permissions:
   contents: read
 
+# Self-hosted runners (label cloud-home): the Go jobs (changes, census, go, fuzz,
+# go-race, go-postgres, runtime-codejs) run there when the repository variable
+# CI_SELF_HOSTED is "true", which takes them out of GitHub's concurrent-job limit.
+# Pull requests from forks always stay on GitHub-hosted runners: the self-hosted
+# machine must never run code from outside the repository. Unset the variable (or
+# set it to anything else) and every job is back on ubuntu-latest, no code change.
+# setup-go's GitHub cache is skipped there: the runners keep a persistent local
+# module and build cache. scripts/ci/workflowcheck holds the fork guard to this.
+
 jobs:
   changes:
     # Which parts of the tree a pull request touches (RFC EX Phase 1). Every
     # job below waits for this and is skipped when its part is untouched; on
     # main every output is true. scripts/ci/changes.sh says how each is decided.
     name: Changes
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}
     outputs:
       go: ${{ steps.c.outputs.go }}
       runtime: ${{ steps.c.outputs.runtime }}
@@ -49,7 +58,7 @@ jobs:
         with:
           go-version: "1.26.x"
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
       - name: Classify the change
         id: c
         run: scripts/ci/changes.sh >> "$GITHUB_OUTPUT"
@@ -61,14 +70,14 @@ jobs:
     # so one could break with its pull request green and fail only on main.
     # Picked by name and by what they open; scripts/ci/census-tests.sh says how.
     name: Census and drift
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
@@ -102,7 +111,7 @@ jobs:
     name: Go ${{ matrix.go-version }}
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -115,7 +124,7 @@ jobs:
           go-version: ${{ matrix.go-version }}
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       # Tidy, verify, vet, build and gofmt cover each in-tree Go module (RFC
       # FE): the root and every module the root go.mod replaces with a
@@ -183,7 +192,7 @@ jobs:
     name: Fuzz extractors
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -192,7 +201,7 @@ jobs:
           go-version: "1.26.x"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Fuzz each extractor
         run: |
@@ -536,7 +545,7 @@ jobs:
     name: Go race (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -574,7 +583,7 @@ jobs:
           go-version: "1.26.x"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       # A pull request tests only the packages whose tests can see its change;
       # main tests everything. The job log lists each selected package and why.
@@ -667,7 +676,7 @@ jobs:
     name: Go (Postgres ${{ matrix.title }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}
     # Three legs in parallel, each with its own Postgres container, so the
     # job takes as long as its longest leg rather than the sum of its steps.
     # Run as one, it was ~8.9 min and the slowest job in CI: store contract
@@ -718,7 +727,7 @@ jobs:
           go-version: "1.26.x"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       # Each step below tests a fixed package set. On a pull request each set is
       # narrowed to the packages the change can reach, and a step whose set is
@@ -981,7 +990,7 @@ jobs:
     name: Runtime suites (code-js)
     needs: changes
     if: needs.changes.outputs.runtime == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","cloud-home"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -990,7 +999,7 @@ jobs:
           go-version: "1.26.x"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       # The FUNCTIONAL code-js runtime suite is deterministic (synthetic
       # provider, no LLM / key / Postgres) and asserts storage state via the
