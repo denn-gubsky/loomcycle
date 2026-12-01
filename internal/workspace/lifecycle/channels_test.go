@@ -253,3 +253,60 @@ func TestSweepOrphanChannels_DropsOnlyRowlessWorkspaces(t *testing.T) {
 		}
 	}
 }
+
+// Ruling 2 holds when the row the park is given is stale: another call of
+// the run declared after it was read, the park clears that declaration,
+// and its channels go too.
+func TestRelease_ParkingDropsChannelsDeclaredAfterTheRowWasRead(t *testing.T) {
+	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
+	f.m.SetDurable(DurableLimits{Enabled: true, MaxPerUser: 8})
+	ctx := context.Background()
+	stale, err := f.m.Open(ctx, f.run(t, "alice"), OpenRequest{Name: "keep", Toolchains: []string{"python", "node"}, Lifetime: store.WorkspaceLifetimeDurable})
+	if err != nil {
+		t.Fatalf("open durable: %v", err)
+	}
+	if _, err := f.m.SetChannels(ctx, stale, *decl("done")); err != nil {
+		t.Fatal(err)
+	}
+	chans := []string{wsspec.StoredName(stale.ID, "done"), wsspec.StoredName(stale.ID, wsspec.RuntimeChannel)}
+	for _, c := range chans {
+		seedWS(t, f.st, "acme", c)
+	}
+	if err := f.m.Release(ctx, stale); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	for _, c := range chans {
+		if heldWS(t, f.st, "acme", c) {
+			t.Errorf("%s survived a park given a row read before the declaration", c)
+		}
+	}
+	if got, _ := f.st.WorkspaceGet(ctx, "acme", stale.ID); got.Channels != nil {
+		t.Errorf("the parked row keeps channels %#v", got.Channels)
+	}
+}
+
+// casLosingStore loses every declaration write, as a concurrent declaration
+// would.
+type casLosingStore struct{ store.Store }
+
+func (casLosingStore) WorkspaceSetChannels(context.Context, string, string, *store.WorkspaceChannels, *store.WorkspaceChannels) (bool, error) {
+	return false, nil
+}
+
+// An open whose declaration fails leaves the workspace open, and the error
+// says so, naming it.
+func TestOpen_AFailedDeclarationNamesTheOpenWorkspace(t *testing.T) {
+	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
+	m := New(f.h.D, casLosingStore{f.st}, Limits{MaxPerRun: 4}, nil)
+	ctx := context.Background()
+	o := f.run(t, "alice")
+	_, err := m.Open(ctx, o, OpenRequest{Name: "sim", Toolchains: []string{"python", "node"}, Channels: decl("done")})
+	var nd *ChannelsNotDeclaredError
+	if !errors.As(err, &nd) || !errors.Is(err, ErrChannelsBusy) {
+		t.Fatalf("open = %v, want a ChannelsNotDeclaredError wrapping ErrChannelsBusy", err)
+	}
+	r, gerr := m.Get(ctx, o, "sim")
+	if gerr != nil || r.State != store.WorkspaceReady || nd.ID != r.ID || nd.Name != "sim" {
+		t.Errorf("the open workspace = %+v, %v; the error named %q (%s)", r, gerr, nd.Name, nd.ID)
+	}
+}

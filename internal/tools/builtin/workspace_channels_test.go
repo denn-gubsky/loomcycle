@@ -220,3 +220,25 @@ func TestWorkspaceChannels_ASubAgentMayDeclare(t *testing.T) {
 		t.Error("the sub-agent's declaration was not written")
 	}
 }
+
+type casLosingStore struct{ store.Store }
+
+func (casLosingStore) WorkspaceSetChannels(context.Context, string, string, *store.WorkspaceChannels, *store.WorkspaceChannels) (bool, error) {
+	return false, nil
+}
+
+// An open whose declaration could not be written says the workspace is open
+// and names it, so the model declares again instead of opening again.
+func TestWorkspaceChannels_AFailedDeclarationSaysTheWorkspaceIsOpen(t *testing.T) {
+	f := linkFixture(t, 0)
+	f.tool.Manager = lifecycle.New(f.h.D, casLosingStore{f.st}, lifecycle.Limits{MaxPerRun: 4}, nil)
+	ctx := f.runCtx(t, "alice", "", wsLinked)
+	res := f.call(t, ctx, `{"op":"open","name":"sim","channels":{"done":{"from":"app"}}}`)
+	r := f.row(t, ctx, "sim")
+	if refusalClass(res) != "busy" || !strings.Contains(res.Text, `is open`) || !strings.Contains(res.Text, r.ID) || !strings.Contains(res.Text, "op=channels") {
+		t.Errorf("answer = %s, want busy saying %s (%s) is open", res.Text, r.Name, r.ID)
+	}
+	if r.State != store.WorkspaceReady || r.Channels != nil {
+		t.Errorf("the workspace = %s with channels %#v; want ready and none", r.State, r.Channels)
+	}
+}

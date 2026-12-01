@@ -389,6 +389,16 @@ func workspaceRefusal(class, detail string) tools.Result {
 	return tools.Result{Text: string(b), IsError: true}
 }
 
+// refusalParts reads back the class and detail of a workspaceRefusal.
+func refusalParts(res tools.Result) (class, detail string) {
+	var r struct {
+		Error  string `json:"error"`
+		Detail string `json:"detail"`
+	}
+	_ = json.Unmarshal([]byte(res.Text), &r)
+	return r.Error, r.Detail
+}
+
 func workspaceOK(v any) tools.Result {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -858,6 +868,13 @@ func (w *Workspace) toolchains(o lifecycle.Owner, pol tools.WorkspacePolicyValue
 
 func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifecycle.OpenRequest) tools.Result {
 	row, err := w.Manager.Open(ctx, o, req)
+	var undeclared *lifecycle.ChannelsNotDeclaredError
+	if errors.As(err, &undeclared) {
+		// The workspace is open: say so, so the model declares again with
+		// op=channels instead of opening it again blindly.
+		class, detail := refusalParts(workspaceError(undeclared.Err, req.Name))
+		return workspaceRefusal(class, fmt.Sprintf("the workspace %q (id %s) is open, but its channels were not declared (%s); declare them with op=channels, do not open it again", undeclared.Name, undeclared.ID, detail))
+	}
 	if err != nil {
 		if req.Template != nil {
 			return templateError(err)

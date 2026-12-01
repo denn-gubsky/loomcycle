@@ -325,7 +325,8 @@ var (
 // opening, the directory made, and the row moved to ready; on any failure
 // what was made is removed and the row deleted. With req.Channels the open
 // workspace's declaration is then replaced (SetChannels); when that fails
-// the workspace stays open, and a repeated open declares again.
+// the workspace stays open, and the error is a *ChannelsNotDeclaredError
+// naming it, so the caller declares again rather than opening blindly.
 func (m *Manager) Open(ctx context.Context, o Owner, req OpenRequest) (store.WorkspaceRow, error) {
 	if req.Channels != nil && o.IsPrincipal() {
 		return store.WorkspaceRow{}, ErrLinkOverMCP
@@ -334,8 +335,25 @@ func (m *Manager) Open(ctx context.Context, o Owner, req OpenRequest) (store.Wor
 	if err != nil || req.Channels == nil {
 		return r, err
 	}
-	return m.SetChannels(ctx, r, *req.Channels)
+	declared, err := m.SetChannels(ctx, r, *req.Channels)
+	if err != nil {
+		return store.WorkspaceRow{}, &ChannelsNotDeclaredError{Name: r.Name, ID: r.ID, Err: err}
+	}
+	return declared, nil
 }
+
+// ChannelsNotDeclaredError: Open opened (or found) the workspace but could
+// not write its declaration. The workspace stays open; Err says why.
+type ChannelsNotDeclaredError struct {
+	Name, ID string
+	Err      error
+}
+
+func (e *ChannelsNotDeclaredError) Error() string {
+	return fmt.Sprintf("the workspace %q (%s) is open, but its channels were not declared: %v", e.Name, e.ID, e.Err)
+}
+
+func (e *ChannelsNotDeclaredError) Unwrap() error { return e.Err }
 
 func (m *Manager) open(ctx context.Context, o Owner, req OpenRequest) (store.WorkspaceRow, error) {
 	if !ValidName(req.Name) {
