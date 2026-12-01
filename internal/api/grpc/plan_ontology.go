@@ -35,28 +35,31 @@ func (s *Server) PlanOntology(ctx context.Context, req *loomcyclepb.PlanOntology
 	// HTTP's body bound, measured on the JSON HTTP would carry: protobuf writes a
 	// quote or a newline in one byte where JSON writes two, so bounding the proto
 	// size would accept a plan HTTP and MCP refuse.
-	if n := planJSONSize(req.GetTenant(), changes); n > connector.OntologyPlanMaxRequestBytes {
+	if n := planJSONSize(req.GetTenant(), changes, req.GetRunQuestions()); n > connector.OntologyPlanMaxRequestBytes {
 		return nil, statusWithReason(codes.InvalidArgument, "invalid_body",
 			"the plan request is "+strconv.Itoa(n)+" bytes as JSON; at most "+strconv.Itoa(connector.OntologyPlanMaxRequestBytes))
 	}
-	res, err := s.connector.PlanOntology(ctx, connector.PlanOntologyRequest{Tenant: req.GetTenant(), Changes: changes})
+	res, err := s.connector.PlanOntology(ctx, connector.PlanOntologyRequest{Tenant: req.GetTenant(), Changes: changes,
+		RunQuestions: req.GetRunQuestions()})
 	if err != nil {
 		return nil, planOntologyErrToStatus(err)
 	}
 	return planOntologyToProto(res), nil
 }
 
-// planJSONSize is the length of {"changes": [...]} as compact JSON, plus the
-// tenant (HTTP carries it in the query). HTML characters are not escaped: a
+// planJSONSize is the length of {"changes": [...], "run_questions": true} as
+// compact JSON (run_questions only when set), plus the tenant (HTTP carries it in
+// the query). HTML characters are not escaped: a
 // client need not escape them, so counting \u003c for '<' would refuse a plan
 // HTTP accepts.
-func planJSONSize(tenant string, changes []connector.OntologyChange) int {
+func planJSONSize(tenant string, changes []connector.OntologyChange, runQuestions bool) int {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(struct {
-		Changes []connector.OntologyChange `json:"changes"`
-	}{changes}); err != nil {
+		Changes      []connector.OntologyChange `json:"changes"`
+		RunQuestions bool                       `json:"run_questions,omitempty"`
+	}{changes, runQuestions}); err != nil {
 		// Strings and a slice of them always encode; a failure would be a bug,
 		// and the size it cannot report is then not under the bound.
 		return math.MaxInt
@@ -75,6 +78,7 @@ func planOntologyToProto(res connector.PlanOntologyResult) *loomcyclepb.PlanOnto
 		Complete:      res.Complete,
 	}
 	out.ContentVersion = res.ContentVersion
+	out.Questions = questionsRunToProto(res.Questions)
 	for _, c := range res.Changes {
 		pc := &loomcyclepb.OntologyPlannedChange{
 			Op: c.Op, Entry: planEntryToProto(c.Entry), Risk: c.Risk, Notes: c.Notes, Proposal: c.Proposal,

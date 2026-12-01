@@ -200,6 +200,9 @@ var grpcRPCs = map[string]RPC{
 	// Rolling the ontology back to a release writes it, as POST
 	// /v1/_ontology/rollback.
 	"ApplyOntologyRollback": rpc(ScopeTenant, false, typeLevel("write", "document")),
+	// Accepting a change or retire proposal writes it, as POST
+	// /v1/_ontology/proposals.
+	"AcceptOntologyChange": rpc(ScopeTenant, false, typeLevel("write", "document")),
 	// Releases keep the ontology's text after an edit or an erasure removed
 	// it: operator-only, read documents, as GET /v1/_ontology/releases*. The
 	// rename and re-tag job's status and resume (RFC GQ P5.6) are operator-only
