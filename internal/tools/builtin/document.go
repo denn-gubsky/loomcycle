@@ -120,6 +120,9 @@ type Document struct {
 	// editions serialises the reimports of one work (see document_editions.go).
 	editions editionLocks
 
+	// proposalRuns counts the ontology proposals each run filed (document_ontology_quota.go).
+	proposalRuns proposalRunCounts
+
 	// planScopeBudget bounds an ontology plan's user and agent scope pass; zero is
 	// ontologyPlanScopeBudget. A test shortens it.
 	planScopeBudget time.Duration
@@ -1230,13 +1233,14 @@ func (d *Document) dispatch(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	case "propose_entity":
 		// RFC CA: files an INERT ontology proposal. Resolves its own tenant scope, so it
 		// is deliberately not routed through the caller's `scope` argument.
-		return d.proposeEntity(ctx, in)
+		return d.withProposalQuota(ctx, "propose_entity", proposedChunkCount(in), func() (tools.Result, error) { return d.proposeEntity(ctx, in) })
 	case "import_scheme":
 		// RFC GM P1.4: files an inert scheme proposal, resolving its own tenant scope as
-		// propose_entity does.
+		// propose_entity does. Its count is known only once the file is read, so the
+		// quota is applied inside it.
 		return d.importScheme(ctx, in)
 	case "propose_subject":
-		return d.proposeSubject(ctx, in)
+		return d.withProposalQuota(ctx, "propose_subject", 1, func() (tools.Result, error) { return d.proposeSubject(ctx, in) })
 	case "create_chunk":
 		return d.createChunk(ctx, key, mscope, in)
 	case "get_chunk":
