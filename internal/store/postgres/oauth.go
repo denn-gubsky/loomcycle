@@ -50,6 +50,14 @@ func (s *Store) OAuthFamilyRevokeSubject(ctx context.Context, tenantID, subject,
 	return sqlshared.OAuthFamilyRevokeSubject(ctx, s.shared(), tenantID, subject, reason, at)
 }
 
+func (s *Store) OAuthFamilyRevokeSubjectGate(ctx context.Context, tenantID, subject, gate, reason string, at time.Time) ([]string, error) {
+	return sqlshared.OAuthFamilyRevokeSubjectGate(ctx, s.shared(), tenantID, subject, gate, reason, at)
+}
+
+func (s *Store) OAuthFamilyRevokeGate(ctx context.Context, gate, reason string, at time.Time) ([]string, error) {
+	return sqlshared.OAuthFamilyRevokeGate(ctx, s.shared(), gate, reason, at)
+}
+
 func (s *Store) OAuthFamilyList(ctx context.Context, tenantID, subject string, now time.Time) ([]store.OAuthFamilyRow, error) {
 	return sqlshared.OAuthFamilyList(ctx, s.shared(), tenantID, subject, now)
 }
