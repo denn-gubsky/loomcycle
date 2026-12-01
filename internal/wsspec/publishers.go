@@ -13,3 +13,12 @@ const (
 	// which this leaf cannot import; a test keeps the two equal.
 	PublisherRuntime = "_system"
 )
+
+// IsReservedSubject reports whether s may not be a user's or a token's
+// subject: PublisherApp, so no principal can publish as the workspace's
+// application. PublisherRuntime is not reserved: runs started on the
+// runtime's behalf (team walks, channel hooks) carry it as their user id,
+// and the loop names it "the runtime" only on a workspace's own channel.
+func IsReservedSubject(s string) bool {
+	return s == PublisherApp
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // PrincipalDef is one config-declared principal (RFC AO). `tenant` MAY be empty
@@ -114,6 +115,9 @@ func resolvePrincipals(c *Config) error {
 		def := c.Principals[name]
 		if def.Subject == "" {
 			return fmt.Errorf("principals.%s: subject is required", name)
+		}
+		if wsspec.IsReservedSubject(def.Subject) {
+			return fmt.Errorf("principals.%s: subject %q is reserved for a workspace's application", name, def.Subject)
 		}
 		// The tenant becomes a path segment under the dynamic volume root, so it
 		// gets the charset a minted token's tenant gets: "x/.." here would alias
