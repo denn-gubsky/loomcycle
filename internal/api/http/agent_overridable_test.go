@@ -52,7 +52,7 @@ func overridableFixture(t *testing.T) (*httptest.Server, store.Store) {
 			Definition: []byte(d.body), CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.AgentDefSetActive(ctx, d.tenant, d.name, d.id, ""); err != nil {
+		if err := st.AgentDefSetActive(ctx, d.tenant, d.name, d.id, "", store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 	}
