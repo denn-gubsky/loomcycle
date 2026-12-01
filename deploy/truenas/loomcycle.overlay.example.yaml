@@ -75,9 +75,9 @@ providers:
 #
 # acls:
 #   members-no-shell:
-#     description: members may run agents but not shell commands or git pushes
+#     description: members may run agents but not workspace commands or git pushes
 #     rules:
-#       - { effect: deny, actions: [invoke], resources: ["tool:Bash"] }
+#       - { effect: deny, actions: [invoke], resources: ["tool:Workspace"] }
 #       - { effect: deny, actions: [push],   resources: ["git:*"] }
 #       - { effect: deny, actions: [write],  resources: ["volume:work"] }
 # groups:

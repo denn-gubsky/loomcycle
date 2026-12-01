@@ -114,3 +114,6 @@ bench/results/**
 # logs). Created when an agent drives a headless browser via the
 # playwright MCP tool; transient, large, and never useful in git.
 .playwright-mcp/
+
+# npm pack output (a built package is not source)
+*.tgz
