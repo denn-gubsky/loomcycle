@@ -27,7 +27,7 @@ services:
     # is not a tag bump: its image refuses a volume at /var/lib/postgresql/data
     # (it keeps data under /var/lib/postgresql/18/docker), and an existing 16
     # data directory needs pg_upgrade or a dump and restore.
-    image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     container_name: loomcycle-cluster-pg
     restart: unless-stopped
     environment:
