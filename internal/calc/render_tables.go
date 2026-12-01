@@ -148,15 +148,33 @@ func renderCSV(w *capWriter, names []string, rows func(int) []val, digits int) {
 		w.write("\n")
 	}
 	if names != nil {
-		line(len(names), func(j int) string { return fit(names[j], w.room()) })
+		line(len(names), func(j int) string { return neutralise(fit(names[j], w.room())) })
 	}
 	for i := 0; !w.over; i++ {
 		r := rows(i)
 		if r == nil {
 			break
 		}
-		line(len(r), func(j int) string { return cellText(r[j], digits, w.room()) })
+		line(len(r), func(j int) string {
+			text := cellText(r[j], digits, w.room())
+			// Only text cells: a number the calculator produced (-5) is
+			// not formula injection and must stay a number.
+			if _, isText := r[j].(string); isText {
+				return neutralise(text)
+			}
+			return text
+		})
 	}
+}
+
+// neutralise prefixes a text cell a spreadsheet would read as a formula
+// (= + - @, tab, CR) with an apostrophe, so text from data read by
+// reference cannot run when the CSV is opened.
+func neutralise(f string) string {
+	if f != "" && strings.IndexByte("=+-@\t\r", f[0]) >= 0 {
+		return "'" + f
+	}
+	return f
 }
 
 // csvField quotes a field when encoding/csv would: it holds a comma, a

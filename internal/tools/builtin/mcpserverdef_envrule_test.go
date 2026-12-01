@@ -243,7 +243,7 @@ func plantMCPServerDef(t *testing.T, tool *MCPServerDef, tenant, name, body stri
 	if err != nil {
 		t.Fatalf("plant: %v", err)
 	}
-	if err := tool.Store.MCPServerDefSetActive(context.Background(), tenant, name, row.DefID, "a_plant"); err != nil {
+	if err := tool.Store.MCPServerDefSetActive(context.Background(), tenant, name, row.DefID, "a_plant", store.DefPromoter{}); err != nil {
 		t.Fatalf("plant active: %v", err)
 	}
 	return row

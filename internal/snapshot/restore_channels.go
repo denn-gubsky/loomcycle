@@ -8,6 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/snapshot/migrations"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // channel_defs, before the messages they govern: the hook worker claims a
@@ -24,6 +25,17 @@ func restoreChannelDefsSection(ctx context.Context, rs *restoreRun) error {
 		}
 		validate := existingSectionValidator(opts, migrations.SectionChannelDefs, len(sec.Entries), result)
 		for _, e := range sec.Entries {
+			// A workspace's own channels are declared on its row, never as a
+			// channel definition (RFC HL §2); one under "_ws/" or "@" would
+			// govern another workspace's messages from outside it. Refused
+			// whether or not the section has a validator, as every author
+			// surface refuses it.
+			if wsspec.IsReservedChannelName(e.Name) {
+				result.ChannelDefsRefused++
+				result.Warnings = append(result.Warnings, fmt.Sprintf("channel_def %s: not restored: names under %q or starting %q are reserved for a workspace's own channels",
+					qualifiedName(e.TenantID, e.Name), wsspec.ChannelPrefix, wsspec.RefPrefix))
+				continue
+			}
 			if validate != nil {
 				entry, err := json.Marshal(e)
 				if err != nil {

@@ -242,12 +242,14 @@ services:
 
   # ── Workspace worker on the container engine (RFC GW; docs/WORKERS.md) ──
   # Agents run commands in workspaces here: each workspace's commands run in a
-  # session container of its own on the HOST Docker daemon (the mounted socket),
-  # with a read-only root, no capabilities and no network but the runtime's
-  # egress routes, which reach the network only through the runtime. The worker
-  # is the one privileged component (it controls host Docker); the sessions hold
-  # no such right. Like the conversion workers it shares the runtime's netns and
-  # dials the worker endpoint on the loopback.
+  # session container of its own on the HOST Docker daemon, with a read-only
+  # root, no capabilities and no network but the runtime's egress routes,
+  # which reach the network only through the runtime. The worker never holds
+  # the daemon's socket: it reaches the daemon only through docker-filter
+  # below (RFC HJ), which lets through only what this worker's engine sends.
+  # Like the conversion workers the worker shares the runtime's netns and
+  # dials the worker endpoint on the loopback. Needs Docker 25 or newer, and
+  # the worker and the filter on the same release.
   #
   # Its token is a minted operator token with the single scope workers:attach,
   # shared across tenants (the container engine allows that), so it can only be
@@ -256,12 +258,11 @@ services:
   # (INSTALL.md → "Workspace worker"). Its image is published with each MINOR
   # release from 1.171.0: on a patch tag keep it on the minor's x.y.0.
   workspace-worker:
-    image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.172.0}
+    image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
     profiles: [workspace]
     command: [--role, workspace, --id, cloud-ws1]   # keep the id: it owns the workspaces on disk
     restart: unless-stopped
     network_mode: "service:tailscale"
-    group_add: ["${DOCKER_GID:-}"]   # .env.insecure: stat -c %g /var/run/docker.sock
     environment:
       LOOMCYCLE_WORKER_DISPATCHER: 127.0.0.1:7788
       LOOMCYCLE_WORKER_INSECURE: "1"   # the loopback of the shared netns
@@ -269,10 +270,10 @@ services:
       LOOMCYCLE_WORKER_TOKEN: ${WORKSPACE_WORKER_TOKEN:-}
       LOOMCYCLE_WORKSPACE_ROOT: ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}
       LOOMCYCLE_WORKSPACE_ENGINE: container
-      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.172.0}
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
+      DOCKER_HOST: tcp://127.0.0.1:2375   # the filter, never the socket itself
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
       # The same paths inside and out, so the host daemon finds what the worker names.
       - ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}:${WORKSPACE_DIR:-/srv/loomcycle/workspaces}
       - ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}:${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
@@ -284,6 +285,42 @@ services:
     depends_on:
       loomcycle:
         condition: service_healthy
+      docker-filter:
+        condition: service_started
+
+  # ── Docker filter (RFC HJ, docs/WORKERS.md) ──
+  # The ONE holder of the host Docker socket — PRIVILEGED. It forwards only what
+  # workspace-worker's engine sends (its session image and user, binds below its
+  # two directories, its own containers and networks) and refuses the rest,
+  # logging each refusal. Plain HTTP with no auth, so it listens on the
+  # LOOPBACK of the shared netns (127.0.0.1:2375): no published port, not on
+  # loomnet, not on the tailnet. The worker must share the runtime's netns here
+  # (the runtime's worker endpoint is loopback-only, by design), so the filter
+  # shares it too; every container in that netns (the runtime, the conversion
+  # workers, tailscale) can reach it, and the filter's own scope check is what
+  # bounds them. It carries the worker's settings, not its token.
+  docker-filter:
+    image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}   # the worker's release
+    profiles: [workspace]
+    command: [--role, docker-filter, --id, cloud-ws1]   # the worker's own id
+    restart: unless-stopped
+    network_mode: "service:tailscale"
+    group_add: ["${DOCKER_GID:-}"]   # .env.insecure: stat -c %g /var/run/docker.sock
+    environment:
+      LOOMCYCLE_DOCKER_FILTER_LISTEN: 127.0.0.1:2375
+      LOOMCYCLE_WORKSPACE_ROOT: ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}
+      LOOMCYCLE_WORKSPACE_ENGINE: container
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
+      LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
+      # Read-only, at the same paths: it checks each bind source here.
+      - ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}:${WORKSPACE_DIR:-/srv/loomcycle/workspaces}:ro
+      - ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}:${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
 
   searxng:
     image: searxng/searxng:2026.11.9-57ff753ad@sha256:287af61f1a13e86d02974fcde91a3413a9945788de38b61ffbc491d81a19bcc2

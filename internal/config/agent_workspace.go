@@ -25,8 +25,8 @@ import (
 // Authority, not content: not part of content_sha256.
 //
 // Only the keys built so far exist (P1's, P8's share, P4's egress, P9's
-// expose, P6's templates, P12's durable, P13's roots and RFC HH's
-// toolchains). A key a later phase adds is refused as unknown, in yaml and
+// expose, P6's templates, P12's durable, P13's roots, RFC HH's toolchains
+// and RFC HL's link). A key a later phase adds is refused as unknown, in yaml and
 // in JSON, so no stored grant can name something that does nothing yet.
 type AgentWorkspace struct {
 	// Ops is a subset of read, write and exec.
@@ -58,6 +58,11 @@ type AgentWorkspace struct {
 	// §4.5, P13, owner ruling Q1). Such a workspace is the user's real
 	// files, not a copy, so it is a grant of its own beside open.
 	Roots bool `json:"roots,omitempty" yaml:"roots,omitempty"`
+	// Link lets the agent declare channels on a workspace it opens, the
+	// link its applications message it through (RFC HL §2, §6). It needs
+	// workspace.link on. The application gets messaging only, and what
+	// reaches the run is fenced and bounded by the declaration.
+	Link bool `json:"link,omitempty" yaml:"link,omitempty"`
 	// Egress names the routes (workspace.egress.routes, or a tenant's) a
 	// workspace this agent opens may reach the network through (RFC GW
 	// §6.3). A sub-agent holds only the names both it and its parent list.
