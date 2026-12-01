@@ -252,6 +252,7 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	c.Warnings = append(c.Warnings, gitRemoteWarnings(name, agent, c.Env, c.bundledGitRemote[name])...)
 	c.Warnings = append(c.Warnings, c.workspaceGrantWarnings(name, agent)...)
 	c.Warnings = append(c.Warnings, workspaceEgressWarnings(name, agent, c.Workspace.Egress)...)
+	c.Warnings = append(c.Warnings, workspaceLinkWarnings(name, agent, c.Workspace.Link)...)
 	if !c.Decision.Configured() {
 		for _, tool := range agent.Tools {
 			if tool == "Decision" {

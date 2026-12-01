@@ -236,6 +236,7 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 	rt := goja.New()
 	rt.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
 	hardenSandbox(rt, seed, anchorMs)
+	InstallLimits(rt, agentLimitsProgram)
 
 	state := &replayState{rt: rt, recorded: recorded}
 	buildBindFunc(allowed)(rt, state.emit)
