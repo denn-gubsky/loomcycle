@@ -879,7 +879,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 		promote = *in.Promote
 	}
 	if promote {
-		if err := a.Store.AgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := a.Store.AgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -1088,10 +1088,10 @@ func checkRetireOthers(in agentDefInput) error {
 // whole call, pointer included, when one would be.
 func (a *AgentDef) setActive(ctx context.Context, tenantID, name, defID, agentID string, retireOthers bool) ([]string, error) {
 	if !retireOthers {
-		return nil, a.Store.AgentDefSetActive(ctx, tenantID, name, defID, agentID)
+		return nil, a.Store.AgentDefSetActive(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx))
 	}
 	refuseOperatorAuthored := !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx)
-	retired, err := a.Store.AgentDefSetActiveRetireOthers(ctx, tenantID, name, defID, agentID, refuseOperatorAuthored)
+	retired, err := a.Store.AgentDefSetActiveRetireOthers(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx), refuseOperatorAuthored)
 	if retired == nil && err == nil {
 		retired = []string{}
 	}

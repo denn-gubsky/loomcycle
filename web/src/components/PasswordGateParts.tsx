@@ -30,6 +30,8 @@ export function TotpEnrolBlock({
       </code>
       <input
         className="login-input"
+        id="one-time-code"
+        name="one-time-code"
         inputMode="numeric"
         autoComplete="one-time-code"
         aria-label="Authenticator code"
@@ -149,6 +151,7 @@ export function NewPasswordFields({
       <input
         className="login-input"
         type="password"
+        name="new-password"
         autoComplete="new-password"
         aria-label="New password"
         placeholder={`New password (at least ${min} characters)`}
@@ -159,6 +162,7 @@ export function NewPasswordFields({
       <input
         className="login-input"
         type="password"
+        name="new-password-confirm"
         autoComplete="new-password"
         aria-label="Repeat the new password"
         placeholder="Repeat the new password"

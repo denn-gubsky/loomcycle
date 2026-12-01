@@ -19,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // ChannelMaxValueBytes is the cap the server puts on one channel message, on
@@ -281,6 +282,14 @@ func (c *Channel) resolveChannel(ctx context.Context, policy tools.ChannelPolicy
 	if teamspec.IsChannelName(name) {
 		return tools.ChannelDef{}, "", "", refuseChannel(errPermission, "A team's own channel is named \"./<name>\", and only that team's own agents may use one.",
 			"Channel tool: channel names under %q are reserved", teamspec.ChannelPrefix)
+	}
+	// The same for a workspace's own channels (RFC HL §2): stored under
+	// "_ws/", never addressed by that spelling. "@<workspace>/<name>" is how
+	// the workspace's own run will name them, once workspace channels are
+	// served; until then an "@" name resolves to nothing.
+	if wsspec.IsReservedChannelName(name) {
+		return tools.ChannelDef{}, "", "", refuseChannel(errPermission, "A workspace's own channel is named \"@<workspace>/<name>\" by the run that opened the workspace; that comes with the workspace channels feature.",
+			"Channel tool: channel names under %q or starting %q are reserved for a workspace's own channels", wsspec.ChannelPrefix, wsspec.RefPrefix)
 	}
 	def, ok := policy.Channels[name]
 	if !ok {

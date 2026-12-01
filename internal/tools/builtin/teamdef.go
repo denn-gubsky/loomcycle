@@ -1028,13 +1028,16 @@ func (t *TeamDef) execPromote(ctx context.Context, in teamDefInput) (tools.Resul
 //
 // It also names whose access-control set (RFC EY) binds those walks — the
 // promoter, read as a schedule's or webhook's author is (AuthorACLOwner) — so
-// the sweep can compile that set again at each walk.
+// the sweep can compile that set again at each walk — and that promoter's
+// class (RFC HP §2), so the name's holder is read from the same record.
 func (t *TeamDef) promoter(ctx context.Context) store.TeamDefPromoter {
 	gateOn := t.OperatorKeyGate != nil && t.OperatorKeyGate()
+	holder := tools.AuthorDefPromoter(ctx)
 	return store.TeamDefPromoter{
 		OperatorKeyRestricted: tools.AuthorOperatorKeyRestricted(ctx, gateOn),
 		Isolated:              tools.AuthorIsolated(ctx),
-		ACLOwner:              tools.AuthorACLOwner(ctx),
+		ACLOwner:              holder.Subject,
+		Class:                 holder.Class,
 	}
 }
 
