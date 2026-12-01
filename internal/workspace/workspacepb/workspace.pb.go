@@ -997,7 +997,11 @@ type OpStart struct {
 	// The op's arguments as a JSON object; empty for none.
 	Args []byte `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
 	// Whether input chunks follow; InputEnd ends them.
-	HasInput      bool `protobuf:"varint,4,opt,name=has_input,json=hasInput,proto3" json:"has_input,omitempty"`
+	HasInput bool `protobuf:"varint,4,opt,name=has_input,json=hasInput,proto3" json:"has_input,omitempty"`
+	// Whether the workspace declares channels (RFC HL §3): set by the core
+	// from the workspace's row on exec, server_start and run_cell, and only
+	// then. The processes such an op starts are given the link's address.
+	Link          bool `protobuf:"varint,5,opt,name=link,proto3" json:"link,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1056,6 +1060,13 @@ func (x *OpStart) GetArgs() []byte {
 func (x *OpStart) GetHasInput() bool {
 	if x != nil {
 		return x.HasInput
+	}
+	return false
+}
+
+func (x *OpStart) GetLink() bool {
+	if x != nil {
+		return x.Link
 	}
 	return false
 }
@@ -1579,6 +1590,181 @@ func (x *EgressDone) GetError() string {
 	return ""
 }
 
+// LinkStart is one call of a workspace's application on its link (RFC HL
+// §3). It names the workspace and one of its declared channels, never a
+// stored channel name, a tenant or a run: the core maps the name onto the
+// workspace's own channel itself.
+type LinkStart struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkerId    string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	WorkspaceId string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	// publish, read, ack or channels (and those later phases add).
+	Call string `protobuf:"bytes,3,opt,name=call,proto3" json:"call,omitempty"`
+	// The declared channel's name; empty for channels.
+	Channel string `protobuf:"bytes,4,opt,name=channel,proto3" json:"channel,omitempty"`
+	// publish: the message, JSON of at most 64 KB.
+	Body []byte `protobuf:"bytes,5,opt,name=body,proto3" json:"body,omitempty"`
+	// read: how long to wait for a message, in milliseconds.
+	WaitMs uint32 `protobuf:"varint,6,opt,name=wait_ms,json=waitMs,proto3" json:"wait_ms,omitempty"`
+	// read: the most messages to answer.
+	Limit uint32 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
+	// read: read after this cursor instead of the committed one; ack: the
+	// cursor to commit.
+	Cursor        string `protobuf:"bytes,8,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkStart) Reset() {
+	*x = LinkStart{}
+	mi := &file_workspace_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkStart) ProtoMessage() {}
+
+func (x *LinkStart) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkStart.ProtoReflect.Descriptor instead.
+func (*LinkStart) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *LinkStart) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *LinkStart) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *LinkStart) GetCall() string {
+	if x != nil {
+		return x.Call
+	}
+	return ""
+}
+
+func (x *LinkStart) GetChannel() string {
+	if x != nil {
+		return x.Channel
+	}
+	return ""
+}
+
+func (x *LinkStart) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *LinkStart) GetWaitMs() uint32 {
+	if x != nil {
+		return x.WaitMs
+	}
+	return 0
+}
+
+func (x *LinkStart) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *LinkStart) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+// LinkAnswer is the call's answer, as the application's HTTP answer: a
+// status and a JSON body. A refusal is answered here too.
+type LinkAnswer struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Status int32                  `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
+	Body   []byte                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+	// Set with 429: the seconds until the bound that refused it lets a call
+	// through again.
+	RetryAfterS   uint32 `protobuf:"varint,3,opt,name=retry_after_s,json=retryAfterS,proto3" json:"retry_after_s,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkAnswer) Reset() {
+	*x = LinkAnswer{}
+	mi := &file_workspace_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkAnswer) ProtoMessage() {}
+
+func (x *LinkAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkAnswer.ProtoReflect.Descriptor instead.
+func (*LinkAnswer) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *LinkAnswer) GetStatus() int32 {
+	if x != nil {
+		return x.Status
+	}
+	return 0
+}
+
+func (x *LinkAnswer) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *LinkAnswer) GetRetryAfterS() uint32 {
+	if x != nil {
+		return x.RetryAfterS
+	}
+	return 0
+}
+
 var File_workspace_proto protoreflect.FileDescriptor
 
 const file_workspace_proto_rawDesc = "" +
@@ -1635,12 +1821,13 @@ const file_workspace_proto_rawDesc = "" +
 	"\x05start\x18\x01 \x01(\v2\x1f.loomcycle.workspace.v1.OpStartH\x00R\x05start\x125\n" +
 	"\x05input\x18\x02 \x01(\v2\x1d.loomcycle.workspace.v1.ChunkH\x00R\x05input\x12?\n" +
 	"\tinput_end\x18\x03 \x01(\v2 .loomcycle.workspace.v1.InputEndH\x00R\binputEndB\x05\n" +
-	"\x03msg\"m\n" +
+	"\x03msg\"\x81\x01\n" +
 	"\aOpStart\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x12\n" +
 	"\x04args\x18\x03 \x01(\fR\x04args\x12\x1b\n" +
-	"\thas_input\x18\x04 \x01(\bR\bhasInput\"\n" +
+	"\thas_input\x18\x04 \x01(\bR\bhasInput\x12\x12\n" +
+	"\x04link\x18\x05 \x01(\bR\x04link\"\n" +
 	"\n" +
 	"\bInputEnd\"\xca\x01\n" +
 	"\x10EgressFromWorker\x12;\n" +
@@ -1674,17 +1861,32 @@ const file_workspace_proto_rawDesc = "" +
 	"\aheaders\x18\x02 \x03(\v2\x1e.loomcycle.workspace.v1.HeaderR\aheaders\"\"\n" +
 	"\n" +
 	"EgressDone\x12\x14\n" +
-	"\x05error\x18\x01 \x01(\tR\x05error*\x9d\x01\n" +
+	"\x05error\x18\x01 \x01(\tR\x05error\"\xd4\x01\n" +
+	"\tLinkStart\x12\x1b\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x12\n" +
+	"\x04call\x18\x03 \x01(\tR\x04call\x12\x18\n" +
+	"\achannel\x18\x04 \x01(\tR\achannel\x12\x12\n" +
+	"\x04body\x18\x05 \x01(\fR\x04body\x12\x17\n" +
+	"\await_ms\x18\x06 \x01(\rR\x06waitMs\x12\x14\n" +
+	"\x05limit\x18\a \x01(\rR\x05limit\x12\x16\n" +
+	"\x06cursor\x18\b \x01(\tR\x06cursor\"\\\n" +
+	"\n" +
+	"LinkAnswer\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\x05R\x06status\x12\x12\n" +
+	"\x04body\x18\x02 \x01(\fR\x04body\x12\"\n" +
+	"\rretry_after_s\x18\x03 \x01(\rR\vretryAfterS*\x9d\x01\n" +
 	"\bGitShape\x12\x19\n" +
 	"\x15GIT_SHAPE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aGIT_SHAPE_ADVERTISE_UPLOAD\x10\x01\x12\x1f\n" +
 	"\x1bGIT_SHAPE_ADVERTISE_RECEIVE\x10\x02\x12\x19\n" +
 	"\x15GIT_SHAPE_UPLOAD_PACK\x10\x03\x12\x1a\n" +
-	"\x16GIT_SHAPE_RECEIVE_PACK\x10\x042\xa0\x02\n" +
+	"\x16GIT_SHAPE_RECEIVE_PACK\x10\x042\xf3\x02\n" +
 	"\x10WorkspaceService\x12X\n" +
 	"\x06Attach\x12%.loomcycle.workspace.v1.WorkerMessage\x1a#.loomcycle.workspace.v1.CoreControl(\x010\x01\x12R\n" +
 	"\x02Op\x12$.loomcycle.workspace.v1.OpFromWorker\x1a\".loomcycle.workspace.v1.OpToWorker(\x010\x01\x12^\n" +
-	"\x06Egress\x12(.loomcycle.workspace.v1.EgressFromWorker\x1a&.loomcycle.workspace.v1.EgressToWorker(\x010\x01BMZKgithub.com/denn-gubsky/loomcycle/internal/workspace/workspacepb;workspacepbb\x06proto3"
+	"\x06Egress\x12(.loomcycle.workspace.v1.EgressFromWorker\x1a&.loomcycle.workspace.v1.EgressToWorker(\x010\x01\x12Q\n" +
+	"\x04Link\x12!.loomcycle.workspace.v1.LinkStart\x1a\".loomcycle.workspace.v1.LinkAnswer(\x010\x01BMZKgithub.com/denn-gubsky/loomcycle/internal/workspace/workspacepb;workspacepbb\x06proto3"
 
 var (
 	file_workspace_proto_rawDescOnce sync.Once
@@ -1699,7 +1901,7 @@ func file_workspace_proto_rawDescGZIP() []byte {
 }
 
 var file_workspace_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_workspace_proto_goTypes = []any{
 	(GitShape)(0),            // 0: loomcycle.workspace.v1.GitShape
 	(*WorkerMessage)(nil),    // 1: loomcycle.workspace.v1.WorkerMessage
@@ -1723,6 +1925,8 @@ var file_workspace_proto_goTypes = []any{
 	(*EgressToWorker)(nil),   // 19: loomcycle.workspace.v1.EgressToWorker
 	(*EgressHead)(nil),       // 20: loomcycle.workspace.v1.EgressHead
 	(*EgressDone)(nil),       // 21: loomcycle.workspace.v1.EgressDone
+	(*LinkStart)(nil),        // 22: loomcycle.workspace.v1.LinkStart
+	(*LinkAnswer)(nil),       // 23: loomcycle.workspace.v1.LinkAnswer
 }
 var file_workspace_proto_depIdxs = []int32{
 	2,  // 0: loomcycle.workspace.v1.WorkerMessage.hello:type_name -> loomcycle.workspace.v1.Hello
@@ -1749,11 +1953,13 @@ var file_workspace_proto_depIdxs = []int32{
 	1,  // 21: loomcycle.workspace.v1.WorkspaceService.Attach:input_type -> loomcycle.workspace.v1.WorkerMessage
 	9,  // 22: loomcycle.workspace.v1.WorkspaceService.Op:input_type -> loomcycle.workspace.v1.OpFromWorker
 	16, // 23: loomcycle.workspace.v1.WorkspaceService.Egress:input_type -> loomcycle.workspace.v1.EgressFromWorker
-	5,  // 24: loomcycle.workspace.v1.WorkspaceService.Attach:output_type -> loomcycle.workspace.v1.CoreControl
-	13, // 25: loomcycle.workspace.v1.WorkspaceService.Op:output_type -> loomcycle.workspace.v1.OpToWorker
-	19, // 26: loomcycle.workspace.v1.WorkspaceService.Egress:output_type -> loomcycle.workspace.v1.EgressToWorker
-	24, // [24:27] is the sub-list for method output_type
-	21, // [21:24] is the sub-list for method input_type
+	22, // 24: loomcycle.workspace.v1.WorkspaceService.Link:input_type -> loomcycle.workspace.v1.LinkStart
+	5,  // 25: loomcycle.workspace.v1.WorkspaceService.Attach:output_type -> loomcycle.workspace.v1.CoreControl
+	13, // 26: loomcycle.workspace.v1.WorkspaceService.Op:output_type -> loomcycle.workspace.v1.OpToWorker
+	19, // 27: loomcycle.workspace.v1.WorkspaceService.Egress:output_type -> loomcycle.workspace.v1.EgressToWorker
+	23, // 28: loomcycle.workspace.v1.WorkspaceService.Link:output_type -> loomcycle.workspace.v1.LinkAnswer
+	25, // [25:29] is the sub-list for method output_type
+	21, // [21:25] is the sub-list for method input_type
 	21, // [21:21] is the sub-list for extension type_name
 	21, // [21:21] is the sub-list for extension extendee
 	0,  // [0:21] is the sub-list for field type_name
@@ -1800,7 +2006,7 @@ func file_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workspace_proto_rawDesc), len(file_workspace_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

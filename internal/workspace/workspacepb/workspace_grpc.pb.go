@@ -37,6 +37,7 @@ const (
 	WorkspaceService_Attach_FullMethodName = "/loomcycle.workspace.v1.WorkspaceService/Attach"
 	WorkspaceService_Op_FullMethodName     = "/loomcycle.workspace.v1.WorkspaceService/Op"
 	WorkspaceService_Egress_FullMethodName = "/loomcycle.workspace.v1.WorkspaceService/Egress"
+	WorkspaceService_Link_FullMethodName   = "/loomcycle.workspace.v1.WorkspaceService/Link"
 )
 
 // WorkspaceServiceClient is the client API for WorkspaceService service.
@@ -57,6 +58,13 @@ type WorkspaceServiceClient interface {
 	// attached the worker id it names, for a ready workspace on that worker,
 	// and decides from the workspace's row which routes it may use.
 	Egress(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[EgressFromWorker, EgressToWorker], error)
+	// Link is one call a linked workspace's application makes on its
+	// workspace's channels (RFC HL §3), opened by the worker: one LinkStart,
+	// answered by one LinkAnswer. The core accepts it only as it accepts
+	// Egress: from the principal that attached the worker id it names, for a
+	// ready workspace on that worker. What the call may do is decided from
+	// the workspace's row, its channel declaration above all.
+	Link(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LinkStart, LinkAnswer], error)
 }
 
 type workspaceServiceClient struct {
@@ -106,6 +114,19 @@ func (c *workspaceServiceClient) Egress(ctx context.Context, opts ...grpc.CallOp
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkspaceService_EgressClient = grpc.BidiStreamingClient[EgressFromWorker, EgressToWorker]
 
+func (c *workspaceServiceClient) Link(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LinkStart, LinkAnswer], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkspaceService_ServiceDesc.Streams[3], WorkspaceService_Link_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[LinkStart, LinkAnswer]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkspaceService_LinkClient = grpc.BidiStreamingClient[LinkStart, LinkAnswer]
+
 // WorkspaceServiceServer is the server API for WorkspaceService service.
 // All implementations must embed UnimplementedWorkspaceServiceServer
 // for forward compatibility.
@@ -124,6 +145,13 @@ type WorkspaceServiceServer interface {
 	// attached the worker id it names, for a ready workspace on that worker,
 	// and decides from the workspace's row which routes it may use.
 	Egress(grpc.BidiStreamingServer[EgressFromWorker, EgressToWorker]) error
+	// Link is one call a linked workspace's application makes on its
+	// workspace's channels (RFC HL §3), opened by the worker: one LinkStart,
+	// answered by one LinkAnswer. The core accepts it only as it accepts
+	// Egress: from the principal that attached the worker id it names, for a
+	// ready workspace on that worker. What the call may do is decided from
+	// the workspace's row, its channel declaration above all.
+	Link(grpc.BidiStreamingServer[LinkStart, LinkAnswer]) error
 	mustEmbedUnimplementedWorkspaceServiceServer()
 }
 
@@ -142,6 +170,9 @@ func (UnimplementedWorkspaceServiceServer) Op(grpc.BidiStreamingServer[OpFromWor
 }
 func (UnimplementedWorkspaceServiceServer) Egress(grpc.BidiStreamingServer[EgressFromWorker, EgressToWorker]) error {
 	return status.Error(codes.Unimplemented, "method Egress not implemented")
+}
+func (UnimplementedWorkspaceServiceServer) Link(grpc.BidiStreamingServer[LinkStart, LinkAnswer]) error {
+	return status.Error(codes.Unimplemented, "method Link not implemented")
 }
 func (UnimplementedWorkspaceServiceServer) mustEmbedUnimplementedWorkspaceServiceServer() {}
 func (UnimplementedWorkspaceServiceServer) testEmbeddedByValue()                          {}
@@ -185,6 +216,13 @@ func _WorkspaceService_Egress_Handler(srv interface{}, stream grpc.ServerStream)
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkspaceService_EgressServer = grpc.BidiStreamingServer[EgressFromWorker, EgressToWorker]
 
+func _WorkspaceService_Link_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(WorkspaceServiceServer).Link(&grpc.GenericServerStream[LinkStart, LinkAnswer]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkspaceService_LinkServer = grpc.BidiStreamingServer[LinkStart, LinkAnswer]
+
 // WorkspaceService_ServiceDesc is the grpc.ServiceDesc for WorkspaceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -208,6 +246,12 @@ var WorkspaceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Egress",
 			Handler:       _WorkspaceService_Egress_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "Link",
+			Handler:       _WorkspaceService_Link_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
 		},

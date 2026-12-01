@@ -84,7 +84,7 @@ func (d *Dispatcher) Stream(ctx context.Context, workerID string, req Request, i
 func (d *Dispatcher) serveStream(ctx context.Context, stream workspacepb.WorkspaceService_OpServer, w *worker, o *op) result {
 	req, sio := o.req, o.stream
 	if err := stream.Send(&workspacepb.OpToWorker{Msg: &workspacepb.OpToWorker_Start{Start: &workspacepb.OpStart{
-		WorkspaceId: req.WorkspaceID, Op: req.Op, Args: req.Args, HasInput: sio.in != nil,
+		WorkspaceId: req.WorkspaceID, Op: req.Op, Args: req.Args, HasInput: sio.in != nil, Link: req.Link,
 	}}}); err != nil {
 		return result{err: ErrWorkerLost}
 	}

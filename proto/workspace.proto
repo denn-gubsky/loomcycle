@@ -33,6 +33,13 @@ service WorkspaceService {
   // attached the worker id it names, for a ready workspace on that worker,
   // and decides from the workspace's row which routes it may use.
   rpc Egress(stream EgressFromWorker) returns (stream EgressToWorker);
+  // Link is one call a linked workspace's application makes on its
+  // workspace's channels (RFC HL §3), opened by the worker: one LinkStart,
+  // answered by one LinkAnswer. The core accepts it only as it accepts
+  // Egress: from the principal that attached the worker id it names, for a
+  // ready workspace on that worker. What the call may do is decided from
+  // the workspace's row, its channel declaration above all.
+  rpc Link(stream LinkStart) returns (stream LinkAnswer);
 }
 
 // ---- Attach ----
@@ -150,6 +157,10 @@ message OpStart {
   bytes args = 3;
   // Whether input chunks follow; InputEnd ends them.
   bool has_input = 4;
+  // Whether the workspace declares channels (RFC HL §3): set by the core
+  // from the workspace's row on exec, server_start and run_cell, and only
+  // then. The processes such an op starts are given the link's address.
+  bool link = 5;
 }
 
 message InputEnd {}
@@ -233,4 +244,38 @@ message EgressHead {
 // failing midway), never a URL or a credential.
 message EgressDone {
   string error = 1;
+}
+
+// ---- Link ----
+
+// LinkStart is one call of a workspace's application on its link (RFC HL
+// §3). It names the workspace and one of its declared channels, never a
+// stored channel name, a tenant or a run: the core maps the name onto the
+// workspace's own channel itself.
+message LinkStart {
+  string worker_id = 1;
+  string workspace_id = 2;
+  // publish, read, ack or channels (and those later phases add).
+  string call = 3;
+  // The declared channel's name; empty for channels.
+  string channel = 4;
+  // publish: the message, JSON of at most 64 KB.
+  bytes body = 5;
+  // read: how long to wait for a message, in milliseconds.
+  uint32 wait_ms = 6;
+  // read: the most messages to answer.
+  uint32 limit = 7;
+  // read: read after this cursor instead of the committed one; ack: the
+  // cursor to commit.
+  string cursor = 8;
+}
+
+// LinkAnswer is the call's answer, as the application's HTTP answer: a
+// status and a JSON body. A refusal is answered here too.
+message LinkAnswer {
+  int32 status = 1;
+  bytes body = 2;
+  // Set with 429: the seconds until the bound that refused it lets a call
+  // through again.
+  uint32 retry_after_s = 3;
 }

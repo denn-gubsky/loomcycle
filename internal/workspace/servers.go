@@ -110,6 +110,11 @@ const OpAwait = "await"
 // address in.
 const UpdateURLEnv = "LOOMCYCLE_UPDATE_URL"
 
+// LinkURLEnv names the variable a linked workspace's processes find their
+// link's address in (RFC HL §3): its commands, servers and kernels, and only
+// those of a workspace that declares channels.
+const LinkURLEnv = "LOOMCYCLE_LINK_URL"
+
 // Bounds on a workspace's updates: a server cannot flood the run.
 const (
 	// MaxUpdates is how many updates wait for await at once; a post past
