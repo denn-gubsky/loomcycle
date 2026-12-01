@@ -87,7 +87,7 @@ type teardownBeforeCreate struct {
 
 func (w *teardownBeforeCreate) teardown(ctx context.Context) {
 	if w.once.CompareAndSwap(false, true) {
-		if _, err := w.s.endSubjectCredentials(ctx, "acme", w.subject, credAll); err != nil {
+		if _, err := w.s.endSubjectCredentials(ctx, "acme", w.subject, teardownDisable); err != nil {
 			panic(err)
 		}
 	}

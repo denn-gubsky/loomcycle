@@ -128,9 +128,9 @@ func TestPasswordChange_EndsAppSignInsAndTokensButKeepsThisBrowser(t *testing.T)
 // signInPrimitives are the calls that end one kind of sign-in, and the only
 // functions allowed to make each: everything else asks endSubjectCredentials.
 var signInPrimitives = map[string]string{
-	"endSubjectAppSignIns":         "endSubjectCredentials",
-	"retireDelegatedUserTokens":    "endSubjectCredentials",
-	"UISessionRevokeSubject":       "endSubjectCredentials",
+	"endSubjectAppSignIns":         "endSubjectCredentialsOf",
+	"retireDelegatedUserTokens":    "endSubjectCredentialsOf",
+	"UISessionRevokeSubject":       "endSubjectCredentialsOf",
 	"OAuthFamilyRevokeSubject":     "endSubjectAppSignIns",
 	"OAuthTokenRetireEndedSignIns": "endSubjectAppSignIns",
 	// One passkey's sessions, when that passkey is removed.
@@ -322,4 +322,104 @@ func TestCredentialRemoval_EndsSignInsEvenWhenALaterStepFails(t *testing.T) {
 		t.Fatalf("precondition: the injected fault did not fail the request: %d %v", code, body)
 	}
 	assertFamilyRevoked(t, f.st, "fam-removal", "a credential removal that then failed")
+}
+
+// The teardown table, cell by cell: what each event ends. A new event, or a
+// new kind of sign-in, is placed here on purpose rather than inherited by a
+// predicate (the personal worker token once fell into a credential change's
+// set because it counts as the person's token, review 2026-11-29 A-3).
+func TestTeardownKinds_EachEventEndsWhatTheTableSays(t *testing.T) {
+	const (
+		app, member, worker, web = credAppSignIns, credDelegatedTokens, credPersonalWorkerTokens, credWebSessions
+	)
+	want := map[teardownEvent]subjectCredentials{
+		teardownDisable:           app | member | worker | web,
+		teardownDelete:            app | member | worker | web,
+		teardownCredentialRemoval: app | member | worker | web,
+		teardownErasure:           app | member | worker,
+		teardownPasswordReset:     app | member | worker | web,
+		teardownPasswordChange:    app | member | worker | web,
+		teardownFactorRemoval:     app | member | worker,
+		teardownReEnable:          app,
+	}
+	for ev, w := range want {
+		if got := teardownKinds(ev); got != w {
+			t.Errorf("teardownKinds(%s) = %04b, want %04b", ev, got, w)
+		}
+	}
+	// Every event the package declares is in the table above.
+	f, err := parser.ParseFile(token.NewFileSet(), "signin_teardown.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := 0
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, sp := range g.Specs {
+			vs := sp.(*ast.ValueSpec)
+			if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "teardownEvent" {
+				continue
+			}
+			for _, v := range vs.Values {
+				lit, ok := v.(*ast.BasicLit)
+				if !ok {
+					t.Fatalf("a teardownEvent constant is not a string literal: %T", v)
+				}
+				declared++
+				ev := teardownEvent(strings.Trim(lit.Value, "\""))
+				if _, ok := want[ev]; !ok {
+					t.Errorf("event %q is declared but not in the table this test pins", ev)
+				}
+			}
+		}
+	}
+	if declared != len(want) {
+		t.Errorf("found %d declared events, the table pins %d", declared, len(want))
+	}
+}
+
+// Every teardown names its event by one of the declared constants, never a
+// string: an untyped string would compile and fall to teardownKinds' default.
+func TestSignInTeardown_EveryCallNamesADeclaredEvent(t *testing.T) {
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "endSubjectCredentials" && sel.Sel.Name != "endSubjectCredentialsOf") || len(call.Args) < 4 {
+				return true
+			}
+			found++
+			// endSubjectCredentials hands its own event on.
+			if id, ok := call.Args[3].(*ast.Ident); ok && name == "signin_teardown.go" && id.Name == "ev" {
+				return true
+			}
+			if id, ok := call.Args[3].(*ast.Ident); !ok || !strings.HasPrefix(id.Name, "teardown") {
+				t.Errorf("%s: %s is not given a declared teardown event", fset.Position(call.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	if found < 10 {
+		t.Errorf("found %d teardown calls; the census is not reading the callers", found)
+	}
 }

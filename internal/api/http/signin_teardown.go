@@ -11,11 +11,12 @@ import (
 
 // subjectCredentials names the kinds of sign-in a person can hold besides the
 // credential itself. Every place that ends a person's access — disable,
-// erasure, delete, a password reset or change — asks endSubjectCredentials
-// for the kinds it ends, so a new kind of sign-in is added in one place
-// rather than in each of them (the drift that once left app sign-ins live
-// after a reset). TestSignInTeardown_EveryCallerGoesThroughTheHelper holds
-// every caller to it.
+// erasure, delete, a password reset or change — names its teardownEvent to
+// endSubjectCredentials, and teardownKinds decides which kinds that event
+// ends, so a new kind of sign-in is placed against every event in one place
+// rather than in each caller (the drift that once left app sign-ins live after
+// a reset). TestSignInTeardown_EveryCallerGoesThroughTheHelper holds every
+// caller to it.
 type subjectCredentials uint8
 
 const (
@@ -23,26 +24,88 @@ const (
 	// tokens issued through them.
 	credAppSignIns subjectCredentials = 1 << iota
 	// credDelegatedTokens: the person's delegated member tokens — hand
-	// minted, gate issued and device-login tokens alike (all are member-scope
+	// minted, gate issued and device-login tokens alike (the member-scope
 	// rows retireDelegatedUserTokens retires).
 	credDelegatedTokens
+	// credPersonalWorkerTokens: the personal worker token an operator
+	// minted for the person's machine (RFC GW P13). A kind of its own: the
+	// person cannot mint it again, so only the events that end the person's
+	// account end it.
+	credPersonalWorkerTokens
 	// credWebSessions: every Web UI session. An approved device code that
 	// has not been redeemed is bound to the approving session, so it ends
 	// with it.
 	credWebSessions
 
-	credAll = credAppSignIns | credDelegatedTokens | credWebSessions
+	credAll = credAppSignIns | credDelegatedTokens | credPersonalWorkerTokens | credWebSessions
 )
 
-// endSubjectCredentials ends the kinds of sign-in in set for (tenant,
-// subject) and returns the delegated tokens it retired (each recorded in the
-// token audit trail).
+// teardownEvent is why a person's sign-ins end. Each caller of
+// endSubjectCredentials names one; teardownKinds is the one table of what each
+// ends.
+type teardownEvent string
+
+const (
+	// teardownDisable: the user is disabled — by an operator, a gate's or a
+	// provisioner's removal, or the removal policy.
+	teardownDisable teardownEvent = "disable"
+	// teardownDelete: an operator deletes the user.
+	teardownDelete teardownEvent = "delete"
+	// teardownErasure: the subject is erased. Its Web UI sessions go with
+	// the account's rows (UserErase), so they are not ended here.
+	teardownErasure teardownEvent = "erasure"
+	// teardownCredentialRemoval: an operator removes the person's sign-in
+	// credentials, because they may be lost or known to someone else.
+	teardownCredentialRemoval teardownEvent = "credential_removal"
+	// teardownPasswordReset and teardownPasswordChange: the person sets a
+	// new password, through a reset link or signed in.
+	teardownPasswordReset  teardownEvent = "password_reset"
+	teardownPasswordChange teardownEvent = "password_change"
+	// teardownFactorRemoval: the person removes a second factor (a passkey,
+	// an authenticator app). Web UI sessions are left to their binding: one
+	// made with a removed passkey ends on its next request, and the browser
+	// that removed the factor stays signed in.
+	teardownFactorRemoval teardownEvent = "factor_removal"
+	// teardownReEnable: a user leaves the disabled state. An app sign-in
+	// live now raced the disable and must not be revived.
+	teardownReEnable teardownEvent = "re_enable"
+)
+
+// teardownKinds is the table: the kinds of sign-in each event ends. An event
+// missing here ends everything rather than nothing.
+func teardownKinds(ev teardownEvent) subjectCredentials {
+	switch ev {
+	case teardownDisable, teardownDelete, teardownCredentialRemoval:
+		return credAll
+	case teardownErasure:
+		return credAppSignIns | credDelegatedTokens | credPersonalWorkerTokens
+	case teardownPasswordReset, teardownPasswordChange:
+		return credAppSignIns | credDelegatedTokens | credPersonalWorkerTokens | credWebSessions
+	case teardownFactorRemoval:
+		return credAppSignIns | credDelegatedTokens | credPersonalWorkerTokens
+	case teardownReEnable:
+		return credAppSignIns
+	}
+	return credAll
+}
+
+// endSubjectCredentials ends the kinds of sign-in ev ends for (tenant,
+// subject) and returns the tokens it retired (each recorded in the token
+// audit trail).
+func (s *Server) endSubjectCredentials(ctx context.Context, tenant, subject string, ev teardownEvent) ([]store.OperatorTokenDefRow, error) {
+	return s.endSubjectCredentialsOf(ctx, tenant, subject, ev, credAll)
+}
+
+// endSubjectCredentialsOf is endSubjectCredentials held to the kinds in only:
+// an erasure ends its app sign-ins and its tokens at two different steps.
 //
 // App sign-ins go before the other tokens: endSubjectAppSignIns says why.
 // Each kind is ended whatever the one before answered, so a fault in one
 // leaves no other way in working; the errors are reported together, each
 // wrapped with the kind it came from.
-func (s *Server) endSubjectCredentials(ctx context.Context, tenant, subject string, set subjectCredentials) ([]store.OperatorTokenDefRow, error) {
+func (s *Server) endSubjectCredentialsOf(ctx context.Context, tenant, subject string, ev teardownEvent, only subjectCredentials) ([]store.OperatorTokenDefRow, error) {
+	set := teardownKinds(ev) & only
+	members, personal := set&credDelegatedTokens != 0, set&credPersonalWorkerTokens != 0
 	var errs []error
 	if set&credAppSignIns != 0 {
 		if err := s.endSubjectAppSignIns(ctx, tenant, subject); err != nil {
@@ -50,9 +113,9 @@ func (s *Server) endSubjectCredentials(ctx context.Context, tenant, subject stri
 		}
 	}
 	var retired []store.OperatorTokenDefRow
-	if set&credDelegatedTokens != 0 {
+	if members || personal {
 		var err error
-		retired, err = s.retireDelegatedUserTokens(ctx, tenant, subject)
+		retired, err = s.retireDelegatedUserTokens(ctx, tenant, subject, members, personal)
 		for _, row := range retired {
 			s.recordTokenAudit(ctx, "retire", row)
 		}
@@ -75,8 +138,8 @@ func (s *Server) endSubjectCredentials(ctx context.Context, tenant, subject stri
 				errs = append(errs, fmt.Errorf("%w: %w", errEndAppSignIns, err))
 			}
 		}
-		if set&credDelegatedTokens != 0 {
-			again, err := s.retireDelegatedUserTokens(ctx, tenant, subject)
+		if members || personal {
+			again, err := s.retireDelegatedUserTokens(ctx, tenant, subject, members, personal)
 			for _, row := range again {
 				s.recordTokenAudit(ctx, "retire", row)
 			}
