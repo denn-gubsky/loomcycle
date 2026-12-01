@@ -112,3 +112,40 @@ func TestStreams_StreamsWithoutAFirstFrameAreBounded(t *testing.T) {
 		})
 	}
 }
+
+// A stream that never sends its first frame does not keep its place among
+// the pending ones for good: it is ended at the first-frame deadline, which
+// frees its place, so a stalled set of streams cannot starve the endpoint
+// of new workers.
+func TestStreams_AStreamWithoutAFirstFrameIsEndedAtItsDeadline(t *testing.T) {
+	d, target := pool(t, dispatch.Options{FirstFrameWait: 200 * time.Millisecond})
+	client := workerpb.NewWorkerServiceClient(dial(t, target))
+	n := dispatch.MaxPendingStreams
+	var ended atomic.Int64
+	for range n {
+		ctx, cancel := context.WithCancel(outgoing(context.Background(), token, ""))
+		t.Cleanup(cancel)
+		st, err := client.Work(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			if _, err := st.Recv(); status.Code(err) == codes.DeadlineExceeded {
+				ended.Add(1)
+			}
+		}()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for ended.Load() < int64(n) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d streams with no first frame ended at their deadline", ended.Load(), n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Their places are free: a worker attaches and its slot is held.
+	attachFake(t, target, "after", wire.ProtocolVersion).openSlot(t)
+	waitIdle(t, d, 1)
+	if got := d.Stats().StreamsRefused["work/no_first_frame"]; got != uint64(n) {
+		t.Errorf("StreamsRefused[work/no_first_frame] = %d, want %d", got, n)
+	}
+}
