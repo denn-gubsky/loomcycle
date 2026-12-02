@@ -400,6 +400,10 @@ type stubQuotaGate struct {
 	// TryAcquire returns false+nil for that user regardless of tenant.
 	atCapFor map[string]bool
 	releases int
+	// failReleases makes the next n Release calls fail; releaseFailures
+	// counts the ones that did.
+	failReleases    int
+	releaseFailures int
 }
 
 func newStubQuotaGate() *stubQuotaGate {
@@ -420,14 +424,20 @@ func (g *stubQuotaGate) TryAcquire(_ context.Context, tenantID, userID string, _
 	return true, nil
 }
 
-func (g *stubQuotaGate) Release(_ context.Context, tenantID, userID string) {
+func (g *stubQuotaGate) Release(_ context.Context, tenantID, userID string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.failReleases > 0 {
+		g.failReleases--
+		g.releaseFailures++
+		return errors.New("stub: simulated release failure")
+	}
 	k := userKey{tenant: tenantID, user: userID}
 	if g.counts[k] > 0 {
 		g.counts[k]--
 	}
 	g.releases++
+	return nil
 }
 
 func (g *stubQuotaGate) Snapshot(_ context.Context) ([]UserCount, error) {
@@ -792,4 +802,34 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 	}
 	t.Fatal("condition not met within 2s")
+}
+
+// TestSemaphore_ClusterReleaseRetriesAFailedRelease: a release the DB refused
+// used to be logged and dropped, leaving the cluster-wide count one too high
+// for good (H-1). It is tried again until it lands.
+func TestSemaphore_ClusterReleaseRetriesAFailedRelease(t *testing.T) {
+	gate := newStubQuotaGate()
+	gate.failReleases = 2
+	s := New(10, 10, time.Second).WithPerUserCap(3).WithUserQuotaStore(gate)
+	release, err := s.AcquireForUser(context.Background(), "", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		gate.mu.Lock()
+		held, failures := gate.counts[userKey{user: "alice"}], gate.releaseFailures
+		gate.mu.Unlock()
+		if held == 0 {
+			if failures != 2 {
+				t.Errorf("release failures = %d, want 2 before the one that landed", failures)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("alice still holds %d slot(s) after two failed releases; the release was not retried", held)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
