@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AccessConsoleFrame } from "./AccessConsole";
+import { AccessTitle } from "./AccessConsole";
 import { RuleEditor } from "./RuleEditor";
 import { PolicyEditor, PolicyTree, policyRows } from "./PoliciesTab";
-import { BindingTable } from "./BindingsTab";
+import { BindingDetail, BindingTree, groupBindings } from "./BindingsTab";
 import { EffectiveMembers, GroupDetail, MembershipTree, groupSection, memberCounts } from "./GroupsTab";
 import { DraftAnswer, SavedAnswer } from "./SimulatorTab";
 import { emptyRuleDraft, slotsFromRules, type AclCatalog } from "../../lib/aclRules";
@@ -27,15 +27,13 @@ const catalog: AclCatalog = {
 const noop = () => {};
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
-describe("AccessConsoleFrame", () => {
-  it("shows the section's title, the mode with its sentence and the tenant it acts in", () => {
-    const out = html(createElement(AccessConsoleFrame, { mode: "shadow", tenantLabel: "acme", tab: "policies" }));
-    expect(out).toContain("<h2>Access · Policies</h2>");
+describe("AccessTitle", () => {
+  it("shows the tenant the page acts in and the mode, with the mode's sentence on hover", () => {
+    const out = html(createElement(AccessTitle, { mode: "shadow", tenantLabel: "acme" }));
+    expect(out).toContain("tenant <code>acme</code>");
     expect(out).toContain("mode <code>shadow</code>");
     expect(out).toContain("every disagreement is logged and audited");
-    expect(out).toContain("tenant: <code>acme</code>");
-    // The sections are pages in the left nav now, not a tab strip here.
-    expect(out).not.toContain("settings-tab");
+    expect(html(createElement(AccessTitle, { tenantLabel: "" }))).toContain("<code>(shared)</code>");
   });
 });
 
@@ -133,25 +131,44 @@ describe("PolicyList and PolicyEditor", () => {
   });
 });
 
-describe("BindingTable", () => {
+describe("bindings", () => {
   const b = (over: Partial<AclBinding>): AclBinding => ({ binding_id: "1", acl: "l", subject_kind: "user", subject_id: "alice", created_at: "", ...over });
+  const now = Date.parse("2026-10-23T12:00:00Z");
 
-  it("shows never for no expiry, marks an expired binding, and names a tenant-wide one", () => {
-    const now = Date.parse("2026-10-23T12:00:00Z");
-    const out = html(
-      createElement(BindingTable, {
-        now,
-        onRetire: noop,
-        bindings: [b({}), b({ binding_id: "2", expires_at: "2026-10-01T00:00:00Z" }), b({ binding_id: "3", subject_kind: "tenant", subject_id: undefined })],
-      }),
-    );
-    expect(out).toContain(">never<");
-    expect(out).toContain(">expired<");
-    expect(out).toContain("whole tenant");
+  it("shows never for no expiry, an expired binding as expired, and names a tenant-wide one", () => {
+    const one = (x: AclBinding) => html(createElement(BindingDetail, { b: x, now, onSelectList: noop, onRemove: noop }));
+    expect(one(b({}))).toContain(">never<");
+    expect(one(b({}))).toContain(">Remove</button>");
+    expect(one(b({ expires_at: "2026-10-01T00:00:00Z" }))).toContain(">expired<");
+    expect(one(b({ subject_kind: "tenant", subject_id: undefined }))).toContain("whole tenant");
   });
 
-  it("has an empty state instead of an empty table", () => {
-    expect(html(createElement(BindingTable, { bindings: [], onRetire: noop }))).toContain("no bindings yet");
+  it("groups bindings under their list, by subject kind, and filters on list or subject", () => {
+    const rows = [
+      b({ binding_id: "1", acl: "zeta", subject_kind: "group", subject_id: "support" }),
+      b({ binding_id: "2", acl: "alpha", subject_kind: "tenant", subject_id: undefined }),
+      b({ binding_id: "3", acl: "alpha", subject_kind: "user", subject_id: "bob" }),
+    ];
+    const g = groupBindings(rows, "");
+    expect(g.map((x) => x.acl)).toEqual(["alpha", "zeta"]);
+    expect(g[0]!.rows.map((x) => x.subject_kind)).toEqual(["user", "tenant"]);
+    expect(groupBindings(rows, "SUPP").map((x) => x.acl)).toEqual(["zeta"]);
+  });
+
+  it("marks an expired binding in the list", () => {
+    const out = html(
+      createElement(BindingTree, {
+        grouped: groupBindings([b({ expires_at: "2026-10-01T00:00:00Z" })], ""),
+        filtering: false,
+        closed: new Set<string>(),
+        onToggle: noop,
+        selection: null,
+        onSelect: noop,
+        now,
+      }),
+    );
+    expect(out).toContain(">expired<");
+    expect(out).toContain(">alice<");
   });
 });
 

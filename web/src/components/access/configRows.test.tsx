@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { PolicyEditor, policyRows } from "./PoliciesTab";
-import { BindingTable, bindingKey } from "./BindingsTab";
+import { BindingDetail, bindingKey } from "./BindingsTab";
 import { GroupDetail, loadMembersIndex } from "./GroupsTab";
 import { slotsFromRules, type AclCatalog } from "../../lib/aclRules";
 import type { AclBinding, AclDefRow, GroupRow } from "../../api";
@@ -110,9 +110,10 @@ describe("config-declared bindings", () => {
   });
 
   it("offers no remove on a config binding, and marks it", () => {
-    const out = html(createElement(BindingTable, { bindings: [stored, a, b], onRetire: noop }));
-    expect(out.match(/config · read-only/g)?.length).toBe(2);
-    expect(out.match(/>remove<\/button>/g)?.length).toBe(1);
-    expect(out).toContain(">never<");
+    const one = (x: AclBinding) => html(createElement(BindingDetail, { b: x, onSelectList: noop, onRemove: noop }));
+    expect(one(stored)).toContain(">Remove</button>");
+    expect(one(a)).not.toContain(">Remove</button>");
+    expect(one(a)).toContain("config · read-only");
+    expect(one(b)).toContain(">never<");
   });
 });
