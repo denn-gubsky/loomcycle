@@ -85,13 +85,6 @@ func (b *boot) startConversion() *dispatch.Dispatcher {
 	// to every service.
 	srv := b.workerServer()
 	d.Register(srv)
-	serve := func(l net.Listener) {
-		safego.Go(context.Background(), "conversion.dispatcher", func() {
-			if err := srv.Serve(l); err != nil {
-				slog.Warn("conversion dispatcher stopped", "err", err, "addr", l.Addr().String())
-			}
-		})
-	}
 	// closers end the listeners after the server stops; stopChildren runs
 	// before it, so no child is mid-job when its streams end.
 	var (
@@ -99,7 +92,18 @@ func (b *boot) startConversion() *dispatch.Dispatcher {
 		stopChildren = func() {}
 	)
 	if cv.LocalWorkers() {
-		serve(localL)
+		// The private socket has a server of its own, so the dispatcher
+		// knows a stream from it by the server that serves it, never by
+		// what the worker sends: the runtime's own children attach
+		// unpaced. Same windows as the shared endpoint's server.
+		localSrv := grpc.NewServer(workerlink.ServerOptions()...)
+		d.RegisterLocal(localSrv)
+		safego.Go(context.Background(), "conversion.dispatcher.local", func() {
+			if err := localSrv.Serve(localL); err != nil {
+				slog.Warn("conversion dispatcher stopped", "err", err, "addr", localL.Addr().String())
+			}
+		})
+		closers = append(closers, localSrv.Stop)
 		sup := local.Start(local.Options{
 			Binary: bin, Socket: socket, Token: token,
 			Workers: cv.Local.Workers, MemoryLimitMB: cv.Local.MemoryLimitMB,

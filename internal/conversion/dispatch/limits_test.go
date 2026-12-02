@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/conversion/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/conversion/wire"
 	"github.com/denn-gubsky/loomcycle/internal/conversion/workerpb"
+	"github.com/denn-gubsky/loomcycle/internal/workerlink"
 )
 
 // A worker that declared one slot and opens hundreds of Work streams has the
@@ -265,5 +268,49 @@ func TestAttach_AWorkerThatDetachesFreesItsPlace(t *testing.T) {
 	}
 	if got := d.Stats().StreamsRefused["attach/paced"]; got != 0 {
 		t.Errorf("StreamsRefused[attach/paced] = %d, want 0", got)
+	}
+}
+
+// localPool serves d's service for its local children on a socket of its
+// own, as the runtime serves its private socket, and returns its address.
+func localPool(t *testing.T, d *dispatch.Dispatcher) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "w.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer(workerlink.ServerOptions()...)
+	d.RegisterLocal(srv)
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(srv.Stop)
+	return "unix://" + sock
+}
+
+// The runtime's own children attach on its private socket, so their
+// attaches are not paced: a local pool of any size the configuration allows
+// fills at once, even when attaches from the network have spent the pace.
+// The network's attaches still are paced.
+func TestAttach_LocalAttachesAreNotPaced(t *testing.T) {
+	d, target := pool(t, dispatch.Options{})
+	remote := dial(t, target)
+	paced := false
+	for i := range dispatch.AttachBurst + 5 {
+		if code, _ := attachHeld(t, remote, fmt.Sprintf("r%d", i)); code == codes.ResourceExhausted {
+			paced = true
+			break
+		}
+	}
+	if !paced {
+		t.Fatal("the network's attaches were never paced")
+	}
+	local := dial(t, localPool(t, d))
+	for i := range dispatch.AttachBurst + 5 {
+		if code, _ := attachHeld(t, local, fmt.Sprintf("l%d", i)); code != codes.OK {
+			t.Fatalf("local attach %d with the pace spent: %v, want OK", i, code)
+		}
+	}
+	if code, _ := attachHeld(t, remote, "r-after"); code != codes.ResourceExhausted {
+		t.Fatalf("a network attach after the local ones: %v, want ResourceExhausted", code)
 	}
 }

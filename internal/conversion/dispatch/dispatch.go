@@ -80,8 +80,9 @@ const (
 	// attachEvery, as on the workspace endpoint, where they are paced per
 	// token grant. Here the one token is the grant, so the pace is the
 	// endpoint's. A worker attaches once per connection and retries a
-	// refused attach after its backoff, so a pool starting together meets
-	// the pace only past the burst, and then waits a second per worker.
+	// refused attach after its backoff, so a remote pool starting together
+	// meets the pace only past the burst, and then waits a second per
+	// worker. The runtime's own children are not paced (RegisterLocal).
 	attachBurst = 20
 	attachEvery = time.Second
 )
@@ -239,6 +240,52 @@ func (d *Dispatcher) Register(srv grpc.ServiceRegistrar) {
 	workerpb.RegisterWorkerServiceServer(srv, d)
 }
 
+// RegisterLocal adds the conversion worker service to srv, the server of the
+// runtime's private socket its own children attach to (conversion.mode
+// local). Their attaches are not paced: the runtime starts them itself, and
+// a pool of more children than the burst would otherwise fill one a second.
+// The bound on attached workers holds for them as for any.
+func (d *Dispatcher) RegisterLocal(srv grpc.ServiceRegistrar) {
+	workerpb.RegisterWorkerServiceServer(srv, localService{d: d})
+}
+
+// localKey marks the context of a stream the private socket serves. Only
+// localService sets it, and only RegisterLocal registers localService, so a
+// stream from the network endpoint can never carry it, whatever the worker
+// sends.
+type localKey struct{}
+
+func isLocal(ctx context.Context) bool { return ctx.Value(localKey{}) != nil }
+
+// localService is the conversion worker service on the private socket: the
+// dispatcher's own, each stream's context marked as local.
+type localService struct {
+	workerpb.UnimplementedWorkerServiceServer
+	d *Dispatcher
+}
+
+func (l localService) Attach(s workerpb.WorkerService_AttachServer) error {
+	return l.d.Attach(localAttach{s, context.WithValue(s.Context(), localKey{}, true)})
+}
+
+func (l localService) Work(s workerpb.WorkerService_WorkServer) error {
+	return l.d.Work(localWork{s, context.WithValue(s.Context(), localKey{}, true)})
+}
+
+type localAttach struct {
+	workerpb.WorkerService_AttachServer
+	ctx context.Context
+}
+
+func (s localAttach) Context() context.Context { return s.ctx }
+
+type localWork struct {
+	workerpb.WorkerService_WorkServer
+	ctx context.Context
+}
+
+func (s localWork) Context() context.Context { return s.ctx }
+
 // Serve serves the conversion worker service alone on l, on a server of its
 // own built as the runtime builds the endpoint's, until Stop: an endpoint for
 // tests and harnesses that need nothing else on it.
@@ -345,13 +392,16 @@ func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
 		return err
 	}
 	// Paced after the first frame: before it the pending bound holds the
-	// stream, and an attach that never says hello admits nothing.
-	d.mu.Lock()
-	allowed := d.attachAllowedLocked(time.Now())
-	if !allowed {
-		d.refuseLocked("attach", "paced")
+	// stream, and an attach that never says hello admits nothing. The
+	// runtime's own children (the private socket) are not paced.
+	allowed := true
+	if !isLocal(stream.Context()) {
+		d.mu.Lock()
+		if allowed = d.attachAllowedLocked(time.Now()); !allowed {
+			d.refuseLocked("attach", "paced")
+		}
+		d.mu.Unlock()
 	}
-	d.mu.Unlock()
 	if !allowed {
 		// Not a refusal for good: the worker retries after its backoff.
 		return status.Errorf(codes.ResourceExhausted, "workers attach too often (%d at once, then one a second); try again later", attachBurst)
