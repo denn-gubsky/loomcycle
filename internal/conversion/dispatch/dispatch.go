@@ -67,6 +67,23 @@ const (
 	// in which a stream is held before the core knows its worker. Every
 	// worker presents the one token, so the bound is the endpoint's.
 	maxPendingStreams = 256
+	// DefaultMaxWorkers bounds the workers attached at once. Every worker
+	// presents the one token, so without it the token could attach any number
+	// of distinct workers, each holding its slots plus workStreamSlack Work
+	// streams. The pool has no configured size for remote workers; twice the
+	// largest local pool conversion.local.workers admits (64) leaves room for
+	// a full local pool, as many remote workers, and workers attaching again
+	// while their old stream is yet to end. At most 128 x (64 + 8) Work
+	// streams then.
+	DefaultMaxWorkers = 128
+	// attachBurst attaches may come at once; after them, one per
+	// attachEvery, as on the workspace endpoint, where they are paced per
+	// token grant. Here the one token is the grant, so the pace is the
+	// endpoint's. A worker attaches once per connection and retries a
+	// refused attach after its backoff, so a pool starting together meets
+	// the pace only past the burst, and then waits a second per worker.
+	attachBurst = 20
+	attachEvery = time.Second
 )
 
 // Options configure a Dispatcher.
@@ -105,6 +122,9 @@ type Options struct {
 	// its first frame; zero is DefaultFirstFrameWait. A test seam, not a
 	// setting.
 	FirstFrameWait time.Duration
+	// MaxWorkers is how many workers may be attached at once; zero is
+	// DefaultMaxWorkers. A test seam, not a setting.
+	MaxWorkers int
 }
 
 // Dispatcher is the worker endpoint and the pool behind it.
@@ -136,6 +156,12 @@ type streamBounds struct {
 	// refused counts the streams refused at a bound, by "<stream>/<reason>";
 	// nil until one is.
 	refused map[string]uint64
+	// paced is the endpoint's attach allowance: tokens refill one per
+	// attachEvery up to attachBurst.
+	paced struct {
+		tokens float64
+		at     time.Time
+	}
 }
 
 type worker struct {
@@ -193,12 +219,17 @@ func New(opt Options) *Dispatcher {
 	if opt.FirstFrameWait <= 0 {
 		opt.FirstFrameWait = DefaultFirstFrameWait
 	}
+	if opt.MaxWorkers <= 0 {
+		opt.MaxWorkers = DefaultMaxWorkers
+	}
 	log := opt.Logger
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Dispatcher{opt: opt, log: log.With("component", "conversion-dispatcher"),
+	d := &Dispatcher{opt: opt, log: log.With("component", "conversion-dispatcher"),
 		workers: map[string]*worker{}, quarantine: map[string]time.Time{}, outcomes: map[string]uint64{}}
+	d.streams.paced.tokens, d.streams.paced.at = attachBurst, time.Now()
+	return d
 }
 
 // Register adds the conversion worker service to srv. The runtime builds the
@@ -313,6 +344,18 @@ func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
 	if err != nil {
 		return err
 	}
+	// Paced after the first frame: before it the pending bound holds the
+	// stream, and an attach that never says hello admits nothing.
+	d.mu.Lock()
+	allowed := d.attachAllowedLocked(time.Now())
+	if !allowed {
+		d.refuseLocked("attach", "paced")
+	}
+	d.mu.Unlock()
+	if !allowed {
+		// Not a refusal for good: the worker retries after its backoff.
+		return status.Errorf(codes.ResourceExhausted, "workers attach too often (%d at once, then one a second); try again later", attachBurst)
+	}
 	hello := first.GetHello()
 	if hello == nil {
 		return status.Error(codes.InvalidArgument, "the first Attach frame must be Hello")
@@ -335,6 +378,13 @@ func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
 	if _, dup := d.workers[id]; dup {
 		d.mu.Unlock()
 		return status.Errorf(codes.AlreadyExists, "a worker named %q is already attached", id)
+	}
+	if len(d.workers) >= d.opt.MaxWorkers {
+		d.refuseLocked("attach", "over_workers")
+		d.mu.Unlock()
+		// The worker retries after its backoff, and gets in once another
+		// one has detached.
+		return status.Errorf(codes.ResourceExhausted, "%d conversion workers are attached already; no more are held", d.opt.MaxWorkers)
 	}
 	d.workers[id] = w
 	d.mu.Unlock()
@@ -496,6 +546,19 @@ func (d *Dispatcher) offerLocked(s *slot) {
 		}
 	}
 	d.idle = append(d.idle, s)
+}
+
+// attachAllowedLocked takes one attach from the endpoint's allowance, or
+// reports that it has none left.
+func (d *Dispatcher) attachAllowedLocked(now time.Time) bool {
+	p := &d.streams.paced
+	p.tokens = min(attachBurst, p.tokens+float64(now.Sub(p.at))/float64(attachEvery))
+	p.at = now
+	if p.tokens < 1 {
+		return false
+	}
+	p.tokens--
+	return true
 }
 
 // refuseLocked counts a stream refused at a bound.

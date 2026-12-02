@@ -2,11 +2,15 @@ package dispatch_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -147,5 +151,119 @@ func TestStreams_AStreamWithoutAFirstFrameIsEndedAtItsDeadline(t *testing.T) {
 	waitIdle(t, d, 1)
 	if got := d.Stats().StreamsRefused["work/no_first_frame"]; got != uint64(n) {
 		t.Errorf("StreamsRefused[work/no_first_frame] = %d, want %d", got, n)
+	}
+}
+
+// attachHeld attaches a worker named id on conn and returns the status the
+// dispatcher answered with and a detach that ends the worker's stream.
+func attachHeld(t *testing.T, conn *grpc.ClientConn, id string) (codes.Code, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(outgoing(context.Background(), token, id))
+	t.Cleanup(cancel)
+	st, err := workerpb.NewWorkerServiceClient(conn).Attach(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Send(&workerpb.WorkerStatus{Msg: &workerpb.WorkerStatus_Hello{Hello: &workerpb.Hello{
+		WorkerId: id, ProtocolVersion: wire.ProtocolVersion, Labels: []string{wire.LabelExtract}, Slots: 1,
+	}}}); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	_, err = st.Recv()
+	return status.Code(err), cancel
+}
+
+// waitWorkers waits until n workers are attached.
+func waitWorkers(t *testing.T, d *dispatch.Dispatcher, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for d.Stats().Workers != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d workers attached, want %d", d.Stats().Workers, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// The one worker token cannot attach any number of distinct workers, each
+// with its slots and their streams: past the endpoint's bound an attach is
+// refused with ResourceExhausted and counted.
+func TestAttach_DistinctWorkersPastTheBoundAreRefused(t *testing.T) {
+	const bound = 3
+	d, target := pool(t, dispatch.Options{MaxWorkers: bound})
+	conn := dial(t, target)
+	for i := range bound {
+		if code, _ := attachHeld(t, conn, fmt.Sprintf("w%d", i)); code != codes.OK {
+			t.Fatalf("worker %d of %d: %v, want OK", i+1, bound, code)
+		}
+	}
+	if code, _ := attachHeld(t, conn, "one-too-many"); code != codes.ResourceExhausted {
+		t.Fatalf("worker %d with %d attached: %v, want ResourceExhausted", bound+1, bound, code)
+	}
+	st := d.Stats()
+	if st.Workers != bound {
+		t.Errorf("%d workers attached, want %d", st.Workers, bound)
+	}
+	if got := st.StreamsRefused["attach/over_workers"]; got != 1 {
+		t.Errorf("StreamsRefused[attach/over_workers] = %d, want 1", got)
+	}
+}
+
+// Attaches are paced: a token that attaches distinct workers over and over
+// is refused past a burst, with ResourceExhausted, which a worker retries
+// after its backoff.
+func TestAttach_AttachesArePaced(t *testing.T) {
+	d, target := pool(t, dispatch.Options{})
+	conn := dial(t, target)
+	ok, paced := 0, 0
+	for i := range 100 {
+		switch code, _ := attachHeld(t, conn, fmt.Sprintf("w%d", i)); code {
+		case codes.OK:
+			ok++
+		case codes.ResourceExhausted:
+			paced++
+		default:
+			t.Fatalf("attach %d: %v", i, code)
+		}
+	}
+	// The burst, plus what refilled while the test ran.
+	if ok > dispatch.AttachBurst+5 || paced < 70 {
+		t.Fatalf("100 attaches at once: %d accepted, %d paced; want at most %d accepted", ok, paced, dispatch.AttachBurst+5)
+	}
+	if got := d.Stats().StreamsRefused["attach/paced"]; got != uint64(paced) {
+		t.Errorf("StreamsRefused[attach/paced] = %d, want %d", got, paced)
+	}
+}
+
+// A worker that drops and attaches again is not locked out by either bound:
+// its detach frees its place, and an attach again soon after is within the
+// burst. A worker past the bound gets in once another one has left.
+func TestAttach_AWorkerThatDetachesFreesItsPlace(t *testing.T) {
+	d, target := pool(t, dispatch.Options{MaxWorkers: 2})
+	conn := dial(t, target)
+	if code, _ := attachHeld(t, conn, "a"); code != codes.OK {
+		t.Fatalf("a: %v", code)
+	}
+	code, detachB := attachHeld(t, conn, "b")
+	if code != codes.OK {
+		t.Fatalf("b: %v", code)
+	}
+	// b drops and comes back, as a worker whose connection broke does.
+	detachB()
+	waitWorkers(t, d, 1)
+	code, detachB = attachHeld(t, conn, "b")
+	if code != codes.OK {
+		t.Fatalf("b attaching again after its detach: %v, want OK", code)
+	}
+	if code, _ := attachHeld(t, conn, "c"); code != codes.ResourceExhausted {
+		t.Fatalf("c with a and b attached: %v, want ResourceExhausted", code)
+	}
+	detachB()
+	waitWorkers(t, d, 1)
+	if code, _ := attachHeld(t, conn, "c"); code != codes.OK {
+		t.Fatalf("c after b left: %v, want OK", code)
+	}
+	if got := d.Stats().StreamsRefused["attach/paced"]; got != 0 {
+		t.Errorf("StreamsRefused[attach/paced] = %d, want 0", got)
 	}
 }

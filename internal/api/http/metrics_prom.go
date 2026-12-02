@@ -788,7 +788,7 @@ func writeConversionMetrics(w io.Writer, replicaLabels string, st convert.PoolSt
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	fmt.Fprintln(w, "# HELP loomcycle_conversion_streams_refused_total Conversion worker streams this replica refused at a bound, by stream (attach, work) and reason (over_limit, pending, no_first_frame).")
+	fmt.Fprintln(w, "# HELP loomcycle_conversion_streams_refused_total Conversion worker streams this replica refused at a bound, by stream (attach, work) and reason (over_limit, pending, no_first_frame, paced, over_workers).")
 	fmt.Fprintln(w, "# TYPE loomcycle_conversion_streams_refused_total counter")
 	for _, k := range keys {
 		stream, reason, _ := strings.Cut(k, "/")
