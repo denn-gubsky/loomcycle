@@ -11,29 +11,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
-// immediateTx runs fn in an IMMEDIATE transaction on a pinned connection (the
-// write lock taken at BEGIN, as MemoryIncrement does), so a read-then-write
-// in fn cannot interleave with another writer.
-func (s *Store) immediateTx(ctx context.Context, fn func(conn *sql.Conn) error) error {
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	if err := fn(conn); err != nil {
-		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		return err
-	}
-	return nil
-}
-
 // userStatusRead is the status column as the re-enabling writes read it: a
 // tombstone (erased_at set) reads "erased", never "disabled", so nothing that
 // re-enables a disabled user can re-enable an erased one. The word is never

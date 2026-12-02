@@ -121,7 +121,7 @@ func (s *Store) startRun(ctx context.Context, runID string, identity store.RunId
 }
 
 func (s *Store) DeleteConfiguredRun(ctx context.Context, runID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -147,7 +147,7 @@ func (s *Store) DeleteConfiguredRun(ctx context.Context, runID string) error {
 // session, the session. The status guard is repeated in the DELETE so a start
 // that won the race between the caller's read and this statement is never
 // deleted out from under a running loop.
-func deleteDraftTx(ctx context.Context, tx *sql.Tx, runID, sessionID string) error {
+func deleteDraftTx(ctx context.Context, tx sqlTxLike, runID, sessionID string) error {
 	// Events first, as DeleteSessionCascade orders them: they reference the
 	// run. Inside the transaction, so a guard that fails below rolls this back.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE run_id = ?`, runID); err != nil {
