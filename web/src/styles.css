@@ -4035,9 +4035,6 @@ button.primary:disabled {
   cursor: not-allowed;
 }
 
-.schedule-detail-danger {
-  color: var(--failed) !important;
-}
 
 .schedule-hooks {
   list-style: none;
@@ -5804,17 +5801,6 @@ a.login-btn {
 .paths-detail-actions button:hover {
   border-color: var(--accent);
 }
-.paths-detail-actions button.danger,
-.modal-buttons button.danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-.modal-buttons button.danger {
-  background: var(--danger);
-  color: white;
-  border-radius: 4px;
-  padding: 8px 16px;
-}
 .paths-readonly,
 .paths-note {
   font-size: var(--lc-text-sm, 13px);
@@ -6774,10 +6760,10 @@ h6.doc-chunk-title {
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
- * The ontology console (/ontology): the Documents page's two panes — sections and
- * entries on the left, the selected entry or section on the right — on the
- * explorer's .etree-* / .pane-* rows, so the console reads like Documents and
- * Memory. The page fills the content area; the panes scroll, not the page.
+ * The two-pane consoles (Ontology, Review; components/console): the Documents
+ * page's two panes — a tree on the left, the selected item on the right — on the
+ * explorer's .etree-* / .pane-* rows, so they read like Documents and Memory. The
+ * page fills the content area; the panes scroll, not the page.
  * ─────────────────────────────────────────────────────────────────────────── */
 .settings-view.settings-view-fill {
   max-width: none;
@@ -6792,7 +6778,7 @@ h6.doc-chunk-title {
   flex-direction: column;
   min-height: 0;
 }
-.onto-page {
+.console-page {
   /* The explorer's type scale, which its rows and counts read. */
   --ex-text-meta: var(--lc-text-xs);
   --ex-text-ui: var(--lc-text-sm);
@@ -6803,27 +6789,27 @@ h6.doc-chunk-title {
   min-height: 0;
   font-size: var(--lc-text-sm);
 }
-.onto-page :is(button, input, select) {
+.console-page :is(button, input, select) {
   font: inherit;
 }
-.onto-title {
+.console-title {
   display: flex;
   align-items: baseline;
   gap: var(--lc-space-2);
   flex-wrap: wrap;
 }
-.onto-title h2 {
+.console-title h2 {
   margin: 0;
   font-size: var(--lc-text-lg);
 }
-.onto-notice {
+.console-notice {
   margin: 0;
 }
-.onto-split {
+.console-split {
   flex: 1;
   min-height: 0;
 }
-.onto-pane {
+.console-pane {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -6834,7 +6820,7 @@ h6.doc-chunk-title {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
-.onto-split > .onto-rail {
+.console-split > .console-rail {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-soft);
@@ -6843,7 +6829,7 @@ h6.doc-chunk-title {
 
 /* The tree pane's toolbar wraps rather than clips: a narrow pane puts the actions on a
    second line instead of cutting them off. */
-.onto-toolbar {
+.console-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -6851,14 +6837,49 @@ h6.doc-chunk-title {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
-.onto-toolbar-actions {
+.console-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-left: auto;
   flex-shrink: 0;
 }
-.onto-badge {
+/* A toolbar's segmented switch (scope, view), as the Documents page's scope. */
+.console-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.console-segmented button {
+  padding: 3px 8px;
+  border: none;
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
+}
+.console-segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.console-segmented button:hover {
+  color: var(--fg);
+}
+.console-segmented button.active {
+  background: var(--bg-soft);
+  color: var(--fg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.console-segmented button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.console-btn.active {
+  border-color: var(--accent);
+}
+.console-badge {
   flex-shrink: 0;
   padding: 1px 8px;
   border: 1px solid var(--border);
@@ -6866,16 +6887,16 @@ h6.doc-chunk-title {
   font-size: var(--lc-text-xs);
   white-space: nowrap;
 }
-.onto-badge-on {
+.console-badge-on {
   border-color: var(--accent);
   color: var(--accent);
 }
-.onto-badge-off {
+.console-badge-off {
   border-color: var(--lc-running);
   color: var(--lc-running);
 }
-.onto-btn,
-.onto-detail-actions button {
+.console-btn,
+.console-detail-actions button {
   display: inline-flex;
   align-items: center;
   height: 26px;
@@ -6889,43 +6910,39 @@ h6.doc-chunk-title {
   white-space: nowrap;
   cursor: pointer;
 }
-.onto-btn:hover,
-.onto-detail-actions button:hover:not(:disabled) {
+.console-btn:hover,
+.console-detail-actions button:hover:not(:disabled) {
   border-color: var(--accent);
 }
-.onto-btn:disabled,
-.onto-detail-actions button:disabled {
+.console-btn:disabled,
+.console-detail-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.onto-icon-btn {
+.console-icon-btn {
   justify-content: center;
   width: 28px;
   padding: 0;
 }
 /* Accept and Confirm are the one primary action where they appear: a fixed light amber
    with dark text, readable in both themes, as the document viewer's Edit. */
-.onto-btn.onto-primary,
-.onto-detail-actions button.onto-primary {
+.console-btn.console-primary,
+.console-detail-actions button.console-primary {
   background: #f8c58c;
   border-color: #eeac62;
   color: #3d2408;
 }
-.onto-detail-actions button.onto-danger:hover:not(:disabled) {
-  border-color: var(--lc-danger);
-  color: var(--lc-danger);
-}
-.onto-btn:focus-visible,
-.onto-detail-actions button:focus-visible,
-.onto-crumbs button:focus-visible,
-.onto-menu-list a:focus-visible {
+.console-btn:focus-visible,
+.console-detail-actions button:focus-visible,
+.console-crumbs button:focus-visible,
+.console-menu-list a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.onto-menu {
+.console-menu {
   position: relative;
 }
-.onto-menu-list {
+.console-menu-list {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
@@ -6939,29 +6956,29 @@ h6.doc-chunk-title {
   border-radius: 4px;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
 }
-.onto-menu-list a {
+.console-menu-list a {
   padding: 5px 10px;
   border-radius: 3px;
   color: var(--fg);
   text-decoration: none;
   white-space: nowrap;
 }
-.onto-menu-list a:hover {
+.console-menu-list a:hover {
   background: var(--bg-soft);
   color: var(--accent);
 }
-.onto-find {
+.console-find {
   display: flex;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
 }
-.onto-find input {
+.console-find input {
   flex: 1;
   min-width: 0;
   height: 26px;
   padding: 2px 8px;
 }
-.onto-tree-box {
+.console-tree-box {
   flex: 1;
   overflow: auto;
   min-height: 0;
@@ -6979,16 +6996,16 @@ h6.doc-chunk-title {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.onto-mark {
+.console-mark {
   font-size: var(--lc-text-xs);
   font-weight: 400;
   color: var(--fg-soft);
   white-space: nowrap;
 }
-.onto-mark-warn {
+.console-mark-warn {
   color: var(--lc-running);
 }
-.onto-warn-mark {
+.console-warn-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7000,7 +7017,7 @@ h6.doc-chunk-title {
   font-size: 10px;
   font-weight: 700;
 }
-.onto-tree-note {
+.console-tree-note {
   margin: 0;
   padding: 2px 8px 2px 42px;
   color: var(--fg-soft);
@@ -7009,13 +7026,13 @@ h6.doc-chunk-title {
 }
 
 /* The detail pane: one header line (breadcrumb, then the entry's actions), a body. */
-.onto-detail {
+.console-detail {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-.onto-detail-header {
+.console-detail-header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -7024,12 +7041,12 @@ h6.doc-chunk-title {
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
 }
-.onto-crumbs {
+.console-crumbs {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
 }
-.onto-crumbs ol {
+.console-crumbs ol {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -7039,7 +7056,7 @@ h6.doc-chunk-title {
   white-space: nowrap;
 }
 /* The path gives way before the current item does. */
-.onto-crumbs li {
+.console-crumbs li {
   display: flex;
   align-items: center;
   flex: 0 3 auto;
@@ -7047,35 +7064,35 @@ h6.doc-chunk-title {
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
 }
-.onto-crumbs li + li::before {
+.console-crumbs li + li::before {
   content: "›";
   margin: 0 6px;
   color: var(--fg-soft);
 }
-.onto-crumbs li > * {
+.console-crumbs li > * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.onto-crumbs li.current {
+.console-crumbs li.current {
   flex-shrink: 1;
   color: var(--fg);
   font-size: var(--lc-text-base);
   font-weight: 600;
 }
-.onto-crumbs button {
+.console-crumbs button {
   padding: 0;
   border: none;
   background: none;
   color: inherit;
   cursor: pointer;
 }
-.onto-crumbs button:hover {
+.console-crumbs button:hover {
   color: var(--accent);
   text-decoration: underline;
 }
-.onto-detail-actions {
+.console-detail-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -7083,30 +7100,30 @@ h6.doc-chunk-title {
   margin-left: auto;
   flex: none;
 }
-.onto-detail-body {
+.console-detail-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 12px 14px;
 }
-.onto-detail-body > * + * {
+.console-detail-body > * + * {
   margin-top: var(--lc-space-2);
 }
-.onto-meta-grid {
+.console-meta-grid {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 4px 16px;
   margin: 0;
 }
-.onto-meta-grid > div {
+.console-meta-grid > div {
   display: contents;
 }
-.onto-meta-grid dt {
+.console-meta-grid dt {
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
   align-self: baseline;
 }
-.onto-meta-grid dd {
+.console-meta-grid dd {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -7119,7 +7136,7 @@ h6.doc-chunk-title {
   margin: 0;
   line-height: 1.5;
 }
-.onto-section-label {
+.console-section-label {
   color: var(--fg-soft);
   font-size: 11px;
   font-weight: 600;
@@ -7131,19 +7148,6 @@ h6.doc-chunk-title {
   border-top: 1px solid var(--border);
 }
 
-/* The one irreversible control in the console. Weighted so it cannot be mistaken for
-   the ordinary buttons beside it, and DISABLED by default — it only lifts once a report
-   for this exact subject has been read and the identifier typed back. */
-.danger-btn {
-  background: var(--lc-danger);
-  border-color: var(--lc-danger);
-  color: #fff;
-}
-.danger-btn:disabled {
-  background: transparent;
-  border-color: var(--lc-rule);
-  color: var(--lc-text-faint);
-}
 
 /* Memory search (Settings → Memory). Hits are looser than facts — a note has no span
    and no verdict — so the row is lighter than a fact card and does not pretend to the
@@ -7427,12 +7431,6 @@ h6.doc-chunk-title {
 }
 .ghost-btn:hover:not(:disabled) {
   border-color: var(--lc-accent);
-}
-.ghost-btn.danger {
-  color: var(--lc-failed);
-}
-.ghost-btn.danger:hover:not(:disabled) {
-  border-color: var(--lc-failed);
 }
 .primary-btn:disabled,
 .ghost-btn:disabled {
@@ -9614,106 +9612,165 @@ button.doc-ref-target.external {
 }
 
 /* ---- Review (RFC FS P1): the statement review queue ---- */
+/* The page is the two-pane console (components/console); these are its own parts.
+   It fills the content area like the Ontology page. */
+.review-page {
+  height: 100%;
+}
+/* The full filter form, folded under the toolbar until asked for: a compact grid
+   that wraps to the pane's width. */
+.review-filter-panel {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  max-height: 50%;
+  overflow: auto;
+}
 .review-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-1);
-  align-items: flex-end;
-  margin-bottom: var(--lc-space-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px 8px;
+  align-items: end;
 }
 .review-filter {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   font-size: var(--lc-text-xs);
   color: var(--lc-text-muted);
 }
 .review-filter input,
 .review-filter select {
-  min-width: 12ch;
-  max-width: 22ch;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 6px;
 }
 .review-filter-buttons {
   display: flex;
-  gap: var(--lc-space-1);
+  gap: 6px;
 }
-.review-toolbar {
+/* The active server filters, one chip each, so the list never hides what it shows. */
+.review-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.review-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 4px 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: var(--lc-text-xs);
+  overflow-wrap: anywhere;
+}
+.review-chip-label {
+  color: var(--fg-soft);
+}
+.review-chip button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.review-chip button:hover,
+.review-chip button:focus-visible {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+/* The count and the all-matching rulings: small, under the toolbar. */
+.review-result {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--lc-space-1);
-  padding: var(--lc-space-1) 0;
-  border-top: 1px solid var(--lc-rule);
-  border-bottom: 1px solid var(--lc-rule);
-  margin-bottom: var(--lc-space-2);
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
 }
-.review-toolbar-sep {
-  width: 1px;
-  align-self: stretch;
-  background: var(--lc-rule);
+.review-result > [role="status"] {
+  margin-right: auto;
+  font-size: var(--lc-text-xs);
 }
-.review-page button.danger {
-  color: var(--lc-danger);
-  border-color: var(--lc-danger);
+.review-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: var(--lc-text-xs);
+  text-align: left;
+  cursor: pointer;
 }
-/* The ruling dialog renders inside .review-page, so the outline rule above
-   (same specificity, later in the file) turned the modal's filled red button's
-   text red too: red on red. Keep the modal's filled look. */
-.review-modal .modal-buttons button.danger {
-  background: var(--lc-danger);
-  border-color: var(--lc-danger);
-  color: white;
+.review-link:hover {
+  text-decoration: underline;
+}
+.review-empty {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--fg-soft);
+  font-style: italic;
+}
+.review-more {
+  padding: 1px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.review-more:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* A group row is the tree's top level. */
+.review-group-row > .etree-row {
+  font-weight: 600;
+}
+.review-group-row > .etree-row code,
+.review-row code {
+  font-size: var(--lc-text-xs);
+}
+.review-row > .etree-row {
+  font-weight: 400;
+}
+/* The row the keys act on: an edge mark, apart from the selected (shown) row. */
+.review-row.focused > .etree-row {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.review-row .etree-icon input {
+  margin: 0;
+}
+.review-arrow {
+  color: var(--fg-soft);
+}
+.review-evidence {
+  outline: none;
+}
+.review-evidence:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.review-evidence ul {
+  margin: 0;
+  padding-left: var(--lc-space-2);
+}
+.review-evidence li + li {
+  margin-top: 4px;
+}
+.review-overview > section + section {
+  margin-top: var(--lc-space-3);
 }
 .review-modal .modal-buttons {
   margin-top: var(--lc-space-2);
-}
-.review-page button[aria-pressed="true"] {
-  border-color: var(--lc-accent);
-  color: var(--lc-accent);
-}
-.review-group {
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  margin-bottom: var(--lc-space-1);
-  padding: var(--lc-space-1);
-}
-.review-group-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--lc-space-1);
-}
-.review-group-toggle {
-  background: none;
-  border: none;
-  color: var(--lc-text);
-  cursor: pointer;
-  text-align: left;
-  padding: 0;
-  flex: 1 1 auto;
-  font-size: var(--lc-text-sm);
-}
-.review-group-count {
-  font-family: var(--lc-font-mono);
-  font-size: var(--lc-text-sm);
-  color: var(--lc-text-muted);
-}
-.review-table td {
-  vertical-align: top;
-}
-.review-row {
-  cursor: default;
-}
-.review-row.selected {
-  background: var(--lc-surface-2);
-}
-.review-row.focused {
-  box-shadow: inset 3px 0 0 var(--lc-accent);
-  background: var(--lc-surface-3);
-}
-.review-end {
-  max-width: 24ch;
-  overflow-wrap: anywhere;
 }
 .review-method {
   font-family: var(--lc-font-mono);
@@ -9744,11 +9801,6 @@ button.doc-ref-target.external {
 .review-audit.overturned {
   color: var(--lc-failed);
 }
-.review-audit-actions {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: 6px;
-}
 .review-audit-chip {
   margin: 8px 0;
 }
@@ -9762,11 +9814,6 @@ button.doc-ref-target.external {
   font-size: var(--lc-text-xs);
   color: var(--lc-text-muted);
   margin-top: 2px;
-}
-.review-evidence ul {
-  margin: 0;
-  padding-left: var(--lc-space-2);
-  font-size: var(--lc-text-xs);
 }
 .review-stale {
   color: var(--lc-running);
@@ -10658,4 +10705,82 @@ button.doc-ref-target.external {
   .splitter > .splitter-handle::before {
     transition: none;
   }
+}
+
+/* ---- Danger buttons: one look across the Web UI -----------------------------
+ * A destructive action in a toolbar, a header or a row is QUIET: danger-coloured
+ * text on a soft danger border and tint, in the shape of the buttons beside it. Only
+ * the final confirm inside a dialog is FILLED, so the click that cannot be taken back
+ * is the one that looks it. Last in the sheet on purpose: it must win over the colour
+ * a context gives its ordinary buttons (.console-detail-actions button and kin), at
+ * the same specificity.
+ * ────────────────────────────────────────────────────────────────────────────── */
+/* The shape, for a danger button that has none of its own (the console's size).
+   :where() keeps it at zero specificity, so a context that shapes its buttons
+   (.ghost-btn, .modal-buttons button, a toolbar) keeps its shape. */
+:where(button.danger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid;
+  border-radius: var(--lc-radius-sm);
+  font: inherit;
+  font-size: var(--lc-text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.danger,
+.ghost-btn.danger {
+  color: var(--lc-danger);
+  border-color: color-mix(in srgb, var(--lc-danger) 55%, transparent);
+  background: color-mix(in srgb, var(--lc-danger) 8%, transparent);
+}
+button.danger:hover:not(:disabled),
+.ghost-btn.danger:hover:not(:disabled) {
+  border-color: var(--lc-danger);
+  background: color-mix(in srgb, var(--lc-danger) 16%, transparent);
+}
+button.danger:focus-visible {
+  outline: 2px solid var(--lc-danger);
+  outline-offset: 1px;
+}
+button.danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* The final confirm in a dialog: filled. */
+.modal-buttons button.danger {
+  background: var(--lc-danger);
+  border-color: var(--lc-danger);
+  color: #fff;
+}
+.modal-buttons button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-danger) 85%, #000);
+  border-color: color-mix(in srgb, var(--lc-danger) 85%, #000);
+}
+/* The erasure page's execute: the one irreversible control in the console. Filled
+   so it cannot be mistaken for the ordinary buttons beside it, and DISABLED by
+   default — it only lifts once a report for this exact subject has been read and
+   the identifier typed back — so its disabled look must read as off, not as red. */
+.danger-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--lc-danger);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-danger);
+  color: #fff;
+  font: inherit;
+  font-size: var(--lc-text-sm);
+  cursor: pointer;
+}
+.danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-danger) 85%, #000);
+}
+.danger-btn:disabled {
+  background: transparent;
+  border-color: var(--lc-rule);
+  color: var(--lc-text-faint);
+  cursor: not-allowed;
 }

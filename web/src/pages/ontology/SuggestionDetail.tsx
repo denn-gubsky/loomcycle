@@ -2,7 +2,7 @@ import type { OntologyProposal, OntologySignals } from "../../api";
 import { proposedChangeText } from "../../lib/ontologyProposedChange";
 import { proposalKind } from "./proposalKind";
 import { EntryProposalDetail, ProposedSchemeDetail } from "./SuggestionParts";
-import { DetailHeader, MetaGrid } from "./tree";
+import { DetailHeader, MetaGrid } from "../../components/console/parts";
 
 // SuggestionDetail is one pending suggestion in the detail pane: accept and reject in
 // the header, then the evidence, so the operator judges a case and not a name. A
@@ -25,13 +25,13 @@ export default function SuggestionDetail({
   onReject: () => void;
 }) {
   return (
-    <div className="onto-detail">
+    <div className="console-detail">
       <DetailHeader
         crumbs={[{ label: "suggestions", onClick: onSelectSection }, { label: p.name }]}
         actions={
           decides ? (
             <>
-              <button type="button" className="onto-primary" disabled={busy} onClick={onAccept}>
+              <button type="button" className="console-primary" disabled={busy} onClick={onAccept}>
                 accept
               </button>
               <button type="button" disabled={busy} onClick={onReject}>
@@ -41,7 +41,7 @@ export default function SuggestionDetail({
           ) : undefined
         }
       />
-      <div className="onto-detail-body">
+      <div className="console-detail-body">
         <MetaGrid
           rows={[
             ["would become", proposalKind(p)],

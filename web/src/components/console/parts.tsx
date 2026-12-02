@@ -1,8 +1,9 @@
 import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
-// The ontology console's tree row, pane rail and detail header — the same parts the
-// Documents page (@loomcycle/explorer) and the Memory page draw, on the explorer's
-// global .etree-* / .pane-* classes, so the three consoles read as one.
+// The two-pane consoles' shared parts (Ontology, Review): tree row, keyboard, pane
+// rail, detail header and meta grid — the same parts the Documents page
+// (@loomcycle/explorer) and the Memory page draw, on the explorer's global .etree-* /
+// .pane-* classes, so every console reads as one.
 
 export interface TreeItemProps {
   depth: number;
@@ -13,6 +14,8 @@ export interface TreeItemProps {
   onSelect: () => void;
   // tabbable: this row is the tree's one tab stop.
   tabbable: boolean;
+  // icon fills the row's 16px icon column (a Review row's checkbox); absent → empty.
+  icon?: ReactNode;
   name: ReactNode;
   title?: string;
   marks?: ReactNode;
@@ -32,6 +35,7 @@ export function TreeItem({
   selected,
   onSelect,
   tabbable,
+  icon,
   name,
   title,
   marks,
@@ -73,7 +77,9 @@ export function TreeItem({
             </svg>
           )}
         </button>
-        <span className="etree-icon" aria-hidden="true" />
+        <span className="etree-icon" aria-hidden={icon ? undefined : true}>
+          {icon}
+        </span>
         <span className="etree-name">{name}</span>
         {marks}
         {count}
@@ -181,7 +187,7 @@ export function CollapseButton({ label, onClick }: { label: string; onClick: () 
 // PaneRail is the collapsed left pane: one button that opens it again.
 export function PaneRail({ label, onExpand }: { label: string; onExpand: () => void }) {
   return (
-    <div className="pane-rail onto-rail">
+    <div className="pane-rail console-rail">
       <button
         type="button"
         className="pane-rail-button"
@@ -227,8 +233,8 @@ export interface Crumb {
 // breadcrumb, then the entry's actions on the right.
 export function DetailHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: ReactNode }) {
   return (
-    <div className="onto-detail-header">
-      <nav className="onto-crumbs" aria-label="Breadcrumb">
+    <div className="console-detail-header">
+      <nav className="console-crumbs" aria-label="Breadcrumb">
         <ol>
           {crumbs.map((c, i) => {
             const last = i === crumbs.length - 1;
@@ -248,7 +254,7 @@ export function DetailHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: R
           })}
         </ol>
       </nav>
-      {actions && <div className="onto-detail-actions">{actions}</div>}
+      {actions && <div className="console-detail-actions">{actions}</div>}
     </div>
   );
 }
@@ -258,7 +264,7 @@ export function MetaGrid({ rows }: { rows: [string, ReactNode | null | undefined
   const shown = rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "");
   if (shown.length === 0) return null;
   return (
-    <dl className="onto-meta-grid">
+    <dl className="console-meta-grid">
       {shown.map(([k, v]) => (
         <div key={k}>
           <dt>{k}</dt>
