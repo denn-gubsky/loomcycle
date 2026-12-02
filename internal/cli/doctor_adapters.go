@@ -95,6 +95,8 @@ func (r *realConfig) Workspaces() DoctorWorkspaces {
 	if ws.LocalWorker() {
 		out.LocalTenant, out.LocalTenantWhy = r.cfg.WorkspaceLocalTenant()
 		out.LocalRoot = r.cfg.WorkspaceLocalRoot()
+		out.LocalShared = ws.LocalShared
+		out.SharedReason = r.cfg.SignInPrincipalsReason(0)
 	}
 	if ws.RemoteWorkers() {
 		out.Endpoint = r.cfg.ResolvedWorkerEndpoint().Listen

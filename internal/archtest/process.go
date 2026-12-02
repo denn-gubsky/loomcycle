@@ -32,7 +32,7 @@ type processStarter struct {
 var processStarters = []processStarter{
 	{pkg: "internal/conversion/local", reason: "the local worker supervisor: starts the core's own binary as conversion and workspace workers"},
 	{pkg: "internal/tools/mcp/stdio", reason: "operator-configured stdio MCP servers (RFC GW D12)"},
-	{pkg: "internal/transcribe/helper", reason: "operator-configured conversion and transcription helper programs (ffmpeg, pdftoppm, typst, diagram tools)"},
+	{pkg: "internal/transcribe/helper", reason: "operator-configured conversion and transcription helper programs (ffmpeg, pdftoppm, typst, diagram tools); they run in the core only under an explicit conversion.mode: inprocess, and otherwise in the conversion workers (local is the default on every OS)"},
 	{pkg: "internal/workspace/engine", reason: "the workspace engines, which run only in the worker role (see workerRole)"},
 	{pkg: "internal/cli", reason: "interactive CLI commands, never the server: the OAuth browser open and the keychain tools"},
 	{pkg: "internal/gitsource/gitsourcetest", reason: "test support (git)", testSupport: true},

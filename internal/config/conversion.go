@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"reflect"
-	"runtime"
 
 	"gopkg.in/yaml.v3"
 )
@@ -12,12 +11,13 @@ import (
 // Conversion modes (RFC GO §5.7).
 const (
 	// ConversionInProcess converts files in the runtime's own process, as it
-	// always has. The default off Linux.
+	// did before workers existed. Only an explicit choice.
 	ConversionInProcess = "inprocess"
 	// ConversionLocal starts conversion workers as children of the runtime
 	// and sends every conversion to them, so a file that exhausts memory
-	// kills a worker rather than the runtime. The default on Linux (RFC GO
-	// D2), where the children's OOM score makes the kernel pick them first.
+	// kills a worker rather than the runtime. The default on every OS; on
+	// Linux the children's OOM score also makes the kernel pick them first
+	// (RFC GO D2).
 	ConversionLocal = "local"
 	// ConversionRemote listens for workers that run as their own containers
 	// on conversion.listen, and sends every conversion to them.
@@ -31,7 +31,8 @@ const (
 // (RFC GO). Policy and tuning, so yaml only (RFC GN). Resolved fills its
 // defaults.
 type ConversionConfig struct {
-	// Mode is inprocess (default), local, remote or local+remote.
+	// Mode is local (the default on every OS), inprocess, remote or
+	// local+remote.
 	Mode string `yaml:"mode,omitempty"`
 	// Listen, TLS and Insecure are worker_endpoint's listen, tls and
 	// insecure written the older way, read only in modes remote and
@@ -69,21 +70,21 @@ const (
 	minConversionLocalMemoryMB      = 128
 )
 
-// DefaultConversionMode is the mode a config that writes none runs in on
-// goos: local on Linux, where a child's raised OOM score makes the kernel
-// kill a worker before the runtime; inprocess elsewhere, where nothing
-// steers the kernel's choice and a child would only add processes.
-func DefaultConversionMode(goos string) string {
-	if goos == "linux" {
-		return ConversionLocal
-	}
-	return ConversionInProcess
+// DefaultConversionMode is the mode a config that writes none runs in, on
+// every OS: local, so a parser crash or a heap blow-up on a hostile
+// file kills a child, not the runtime, and the helper programs (pdftoppm,
+// ffmpeg, Typst, the diagram and DjVu tools) run in the children rather
+// than under the runtime. Off Linux nothing raises the children's OOM
+// score, but a crash still stays in the child. inprocess is only ever an
+// explicit choice (ruling R3 of the 2026-11-29 re-grade).
+func DefaultConversionMode() string {
+	return ConversionLocal
 }
 
 // Resolved is the block with its defaults filled in.
 func (c ConversionConfig) Resolved() ConversionConfig {
 	if c.Mode == "" {
-		c.Mode = DefaultConversionMode(runtime.GOOS)
+		c.Mode = DefaultConversionMode()
 	}
 	if c.QueueWaitS == 0 {
 		c.QueueWaitS = DefaultConversionQueueWaitS
