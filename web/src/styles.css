@@ -2048,38 +2048,6 @@ textarea::placeholder {
 
 /* v0.10.4 — per-row mutation buttons in LineageTree + the page-level
  * "+ New" CTA in LineagePanel's right-pane header. */
-.lineage-row-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.lineage-row-action {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--fg-soft);
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  font-family: inherit;
-  transition: color 0.1s, border-color 0.1s, background-color 0.1s;
-}
-.lineage-row-action:hover {
-  color: var(--fg);
-  border-color: var(--accent);
-  background: rgba(91, 157, 255, 0.08);
-}
-.lineage-row-action-danger:hover {
-  color: var(--failed);
-  border-color: var(--failed);
-  background: rgba(255, 93, 104, 0.08);
-}
-.lineage-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
 
 /* Top-level `.primary` (accent
  * background + white text + rounded corners). The class is also used
@@ -2108,9 +2076,6 @@ button.primary:disabled {
 }
 /* The Library "+ New" CTA. Inherits the primary button styling above;
  * `.lineage-create-cta` is just a marker for any future per-CTA tweaks. */
-.lineage-create-cta {
-  font-size: 12px;
-}
 
 /* v0.8.17 PauseControls — topbar runtime quiesce pill + actions. */
 .pause-controls {
@@ -2913,122 +2878,6 @@ button.primary:disabled {
 /* LineagePanel left pane: fixed filter/type/sort/hide-retired toolbar over a
    scrolling entry list (mirrors packages/library/src/styles.css; the embedded
    UI uses this sheet, not the package's scoped one). */
-.lineage-left {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.lineage-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-soft);
-}
-.lineage-toolbar-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.lineage-filter-text {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 5px 8px;
-  font-size: 12px;
-  font-family: var(--mono);
-  background: var(--bg);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.lineage-toolbar-select {
-  padding: 4px 6px;
-  font-size: 12px;
-  background: var(--bg);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.lineage-toolbar-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--fg-soft);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.lineage-list-empty {
-  padding: 16px 14px;
-  font-size: 12px;
-  color: var(--fg-soft);
-}
-.lineage-name-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  height: 100%;
-}
-.lineage-left .lineage-name-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-.lineage-name-row {
-  border-bottom: 1px solid var(--border);
-}
-.lineage-name-row.lineage-name-selected {
-  background: rgba(91, 157, 255, 0.12);
-}
-.lineage-name-button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  padding: 10px 14px;
-  cursor: pointer;
-}
-.lineage-name-button:hover {
-  background: var(--bg-soft);
-}
-.lineage-name-label {
-  font-weight: 500;
-  font-family: var(--mono);
-  font-size: 13px;
-}
-.lineage-name-versions {
-  font-size: 11px;
-  color: var(--fg-soft);
-}
-.lineage-right {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow-y: auto;
-  padding: 12px 16px;
-}
-.lineage-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.lineage-header h3 {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 16px;
-}
 /* An agent's starting context window — the list chip and the detail header.
    Neutral: it is a fact about the agent, not a status. */
 .def-chip-ctx {
@@ -3036,118 +2885,10 @@ button.primary:disabled {
   color: var(--fg-soft, #9aa);
   border: 1px solid var(--border, #2a2a32);
 }
-.lineage-header-ctx {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--fg-soft, #9aa);
-}
 
 /* ---- LineageTree: indented <ul> rows ---- */
-.lineage-tree,
-.lineage-tree ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.lineage-row {
-  margin: 0;
-}
-.lineage-row-line {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px;
-}
-.lineage-row-line[role="button"] {
-  cursor: pointer;
-  border-radius: 3px;
-}
-.lineage-row-line[role="button"]:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-.lineage-row-line[role="button"]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.lineage-row.lineage-row-selected > .lineage-row-line {
-  background: rgba(91, 157, 255, 0.18);
-  border-radius: 3px;
-}
-.lineage-caret {
-  background: transparent;
-  border: 0;
-  color: var(--fg-soft);
-  cursor: pointer;
-  width: 16px;
-  font-family: var(--mono);
-  font-size: 11px;
-}
-.lineage-caret:hover {
-  color: var(--fg);
-}
-.lineage-caret-empty {
-  cursor: default;
-  user-select: none;
-}
-.lineage-row-button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  padding: 2px 4px;
-  font-size: 13px;
-}
-.lineage-row-content {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  flex: 1;
-  min-width: 0;
-}
-.lineage-content-indicator {
-  font-size: 10px;
-  color: var(--fg-soft);
-  font-family: var(--mono);
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  user-select: none;
-}
-.lineage-row-line[role="button"]:hover .lineage-content-indicator,
-.lineage-row-line[role="button"][aria-expanded="true"] .lineage-content-indicator {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-.lineage-version {
-  font-family: var(--mono);
-  font-weight: 500;
-}
-.lineage-defid {
-  font-size: 11px;
-  color: var(--fg-soft);
-  margin-left: 4px;
-}
 
 /* ---- Lineage detail (version body) ---- */
-.lineage-detail {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.lineage-detail-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  margin-bottom: 12px;
-}
-.lineage-detail-meta {
-  color: var(--fg-soft);
-}
 .def-body {
   display: flex;
   flex-direction: column;
@@ -3264,25 +3005,11 @@ button.primary:disabled {
   border: 1px solid var(--accent, #56c596);
   font-weight: 600;
 }
-.lineage-name-chips {
-  display: inline-flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-left: 6px;
-}
 
 /* v0.9.x Library v2 inline content expansion — the whole row is
    clickable to toggle content. The .lineage-content-indicator is a
    visual chevron (▸/▾) at the row-end; the row-line itself is the
    click target. Independent of the parent/child tree caret. */
-.lineage-row-detail {
-  padding-top: 8px;
-  padding-bottom: 8px;
-  padding-right: 8px;
-  border-left: 2px solid var(--accent);
-  margin-left: 8px;
-  margin-bottom: 6px;
-}
 
 /* MCP discovered_tools per-tool expansion — pill that opens to show
    description + JSON schema beneath. */
@@ -10449,4 +10176,82 @@ button.danger:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Library (@loomcycle/library): the left pane, a folder row, the detail's summary
+   and shown-version lines, the definition, and the versions list. */
+.lib-left {
+  min-height: 0;
+}
+.lib-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs, 11px);
+  white-space: nowrap;
+}
+.lib-folder > .etree-row > .etree-name {
+  color: var(--fg-soft);
+}
+.lib-help {
+  color: var(--fg-soft);
+}
+.lib-summary,
+.lib-shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lib-shown-version {
+  font-weight: 600;
+}
+.lib-definition {
+  min-width: 0;
+}
+.lib-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lib-version {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lib-version:hover {
+  background: var(--bg);
+}
+.lib-version.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.lib-version.retired .lib-version-n {
+  color: var(--fg-soft);
+  text-decoration: line-through;
+}
+.lib-version-branch {
+  color: var(--fg-soft);
+}
+.lib-version-n {
+  min-width: 3.5ch;
+  font-weight: 600;
+}
+.lib-version-id,
+.lib-version-when {
+  color: var(--fg-soft);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+}
+.lib-version-when {
+  margin-left: auto;
 }

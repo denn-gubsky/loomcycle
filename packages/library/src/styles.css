@@ -34,6 +34,15 @@
 
   --border: #2a2e3a;
   --accent: #56c596;
+  /* Type scale, spacing and tree tokens the console rules below read, so they
+     resolve without the Web UI's tokens.css. */
+  --lc-text-xs: 12px;
+  --lc-text-sm: 13px;
+  --lc-text-base: 14px;
+  --lc-space-2: 16px;
+  --lc-running: var(--running);
+  --ex-text-meta: var(--lc-text-xs);
+  --etree-indent: 16px;
   --running: #f0a040;
   --completed: #4ec9b0;
   --failed: #ff5d68;
@@ -406,38 +415,6 @@
 /* ============================================================
    Lineage per-row + header actions, primary CTA
    ============================================================ */
-.loomcycle-library .lineage-row-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.loomcycle-library .lineage-row-action {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--fg-soft);
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  font-family: inherit;
-  transition: color 0.1s, border-color 0.1s, background-color 0.1s;
-}
-.loomcycle-library .lineage-row-action:hover {
-  color: var(--fg);
-  border-color: var(--accent);
-  background: rgba(86, 197, 150, 0.08);
-}
-.loomcycle-library .lineage-row-action-danger:hover {
-  color: var(--failed);
-  border-color: var(--failed);
-  background: rgba(255, 93, 104, 0.08);
-}
-.loomcycle-library .lineage-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
 .loomcycle-library button.primary {
   background: var(--accent);
   color: white;
@@ -456,9 +433,6 @@
 .loomcycle-library button.primary:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-.loomcycle-library .lineage-create-cta {
-  font-size: 12px;
 }
 
 /* ============================================================
@@ -580,124 +554,8 @@
 /* The left pane is a flex column: a fixed toolbar (filter / type / sort /
    hide-retired) over a scrolling entry list. min-height:0 lets the list — not
    the pane — own the overflow. */
-.loomcycle-library .lineage-left {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.loomcycle-library .lineage-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-soft);
-}
-.loomcycle-library .lineage-toolbar-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.loomcycle-library .lineage-filter-text {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 5px 8px;
-  font-size: 12px;
-  font-family: var(--mono);
-  background: var(--bg-input);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.loomcycle-library .lineage-toolbar-select {
-  padding: 4px 6px;
-  font-size: 12px;
-  background: var(--bg-input);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.loomcycle-library .lineage-toolbar-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--fg-soft);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.loomcycle-library .lineage-list-empty {
-  padding: 16px 14px;
-  font-size: 12px;
-  color: var(--fg-soft);
-}
-.loomcycle-library .lineage-name-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  height: 100%;
-}
 /* Inside the flex left-pane, the list flexes to fill the space below the
    toolbar and owns the scroll (overriding the standalone height:100%). */
-.loomcycle-library .lineage-left .lineage-name-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-.loomcycle-library .lineage-name-row {
-  border-bottom: 1px solid var(--border);
-}
-.loomcycle-library .lineage-name-row.lineage-name-selected {
-  background: rgba(86, 197, 150, 0.12);
-}
-.loomcycle-library .lineage-name-button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  padding: 10px 14px;
-  cursor: pointer;
-}
-.loomcycle-library .lineage-name-button:hover {
-  background: var(--bg-soft);
-}
-.loomcycle-library .lineage-name-label {
-  font-weight: 500;
-  font-family: var(--mono);
-  font-size: 13px;
-}
-.loomcycle-library .lineage-name-versions {
-  font-size: 11px;
-  color: var(--fg-soft);
-}
-.loomcycle-library .lineage-right {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow-y: auto;
-  padding: 12px 16px;
-}
-.loomcycle-library .lineage-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.loomcycle-library .lineage-header h3 {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 16px;
-}
 /* An agent's starting context window — the list chip and the detail header.
    Neutral: it is a fact about the agent, not a status. */
 .loomcycle-library .def-chip-ctx {
@@ -705,76 +563,8 @@
   color: var(--fg-soft, #9aa);
   border: 1px solid var(--border, #2a2a32);
 }
-.loomcycle-library .lineage-header-ctx {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--fg-soft, #9aa);
-}
 
 /* ---- LineageTree: indented <ul> rows ---- */
-.loomcycle-library .lineage-tree,
-.loomcycle-library .lineage-tree ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.loomcycle-library .lineage-row {
-  margin: 0;
-}
-.loomcycle-library .lineage-row-line {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px;
-}
-.loomcycle-library .lineage-row-line[role="button"] {
-  cursor: pointer;
-  border-radius: 3px;
-}
-.loomcycle-library .lineage-row-line[role="button"]:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-.loomcycle-library .lineage-row-line[role="button"]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.loomcycle-library .lineage-row.lineage-row-selected > .lineage-row-line {
-  background: rgba(86, 197, 150, 0.18);
-  border-radius: 3px;
-}
-.loomcycle-library .lineage-caret {
-  background: transparent;
-  border: 0;
-  color: var(--fg-soft);
-  cursor: pointer;
-  width: 16px;
-  font-family: var(--mono);
-  font-size: 11px;
-}
-.loomcycle-library .lineage-caret:hover {
-  color: var(--fg);
-}
-.loomcycle-library .lineage-caret-empty {
-  cursor: default;
-  user-select: none;
-}
-.loomcycle-library .lineage-row-content {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  flex: 1;
-  min-width: 0;
-}
-.loomcycle-library .lineage-content-indicator {
-  font-size: 10px;
-  color: var(--fg-soft);
-  font-family: var(--mono);
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  user-select: none;
-}
 .loomcycle-library .lineage-row-line[role="button"]:hover .lineage-content-indicator,
 .loomcycle-library
   .lineage-row-line[role="button"][aria-expanded="true"]
@@ -782,27 +572,8 @@
   color: var(--accent);
   border-color: var(--accent);
 }
-.loomcycle-library .lineage-version {
-  font-family: var(--mono);
-  font-weight: 500;
-}
-.loomcycle-library .lineage-defid {
-  font-size: 11px;
-  color: var(--fg-soft);
-  margin-left: 4px;
-}
 
 /* ---- Lineage detail (version body) ---- */
-.loomcycle-library .lineage-detail-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  margin-bottom: 12px;
-}
-.loomcycle-library .lineage-detail-meta {
-  color: var(--fg-soft);
-}
 .loomcycle-library .def-body {
   display: flex;
   flex-direction: column;
@@ -911,22 +682,8 @@
   border: 1px solid var(--accent);
   font-weight: 600;
 }
-.loomcycle-library .lineage-name-chips {
-  display: inline-flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-left: 6px;
-}
 
 /* Inline content expansion — the whole row is clickable to toggle content. */
-.loomcycle-library .lineage-row-detail {
-  padding-top: 8px;
-  padding-bottom: 8px;
-  padding-right: 8px;
-  border-left: 2px solid var(--accent);
-  margin-left: 8px;
-  margin-bottom: 6px;
-}
 
 /* MCP discovered_tools per-tool expansion. */
 .loomcycle-library .def-tool-list {
@@ -1064,4 +821,488 @@
 .loomcycle-library .import-result-pending {
   color: var(--fg-soft);
   font-weight: 700;
+}
+
+/* ---- The console parts (tree rows, detail header, meta grid), scoped copies of
+   the loomcycle Web UI's rules so the Library looks the same in an external host.
+   Inside the Web UI its global sheet styles the same class names. ---- */
+.loomcycle-library .etree {
+  --etree-indent: 16px;
+}
+.loomcycle-library .etree,
+.loomcycle-library .etree-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.loomcycle-library .etree-node {
+  margin: 0;
+  outline: none;
+}
+.loomcycle-library .etree-row {
+  /* Defaults; a row sets its own depth and tint inline. */
+  --etree-depth: 0;
+  --etree-tint: transparent;
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 calc(4px + var(--etree-depth) * var(--etree-indent));
+  border-radius: 4px;
+  color: var(--fg);
+  font-size: var(--lc-text-sm, 13px);
+  cursor: pointer;
+  user-select: none;
+  /* A coloured row's wash: --etree-tint is the only thing its inline style
+     sets, so the hover and selected layers below always show. */
+  background-image: linear-gradient(to right, var(--etree-tint), transparent 75%);
+}
+.loomcycle-library .etree-row:hover {
+  background-color: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.loomcycle-library .etree-node[aria-selected="true"] > .etree-row {
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  font-weight: 600;
+}
+.loomcycle-library .etree-node:focus-visible > .etree-row {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.loomcycle-library .etree-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.loomcycle-library .etree-caret svg {
+  transition: transform 0.1s ease;
+}
+.loomcycle-library .etree-caret[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.loomcycle-library .etree-caret:disabled {
+  cursor: inherit;
+}
+.loomcycle-library .etree-caret:hover:not(:disabled) {
+  color: var(--accent);
+}
+.loomcycle-library .etree-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--fg-soft);
+}
+.loomcycle-library .etree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loomcycle-library .etree-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  font-weight: 400;
+}
+.loomcycle-library .etree-mark-type {
+  font-size: var(--lc-text-xs, 12px);
+  color: var(--fg-soft);
+  /* The type's name, cut to a fixed width so a long one cannot crowd the row's
+     name out; the full label is in its title. */
+  max-width: 10ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loomcycle-library .etree-mark-status {
+  --etree-dot: var(--fg-muted);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--etree-dot);
+}
+.loomcycle-library .etree-mark-link {
+  display: inline-flex;
+  color: var(--fg-soft);
+}
+.loomcycle-library .etree-mark-link svg {
+  width: 12px;
+  height: 12px;
+}
+.loomcycle-library .console-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.loomcycle-library .console-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.loomcycle-library .console-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.loomcycle-library .console-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.loomcycle-library .console-segmented button {
+  padding: 3px 8px;
+  border: none;
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
+}
+.loomcycle-library .console-segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.loomcycle-library .console-segmented button:hover {
+  color: var(--fg);
+}
+.loomcycle-library .console-segmented button.active {
+  background: var(--bg-soft);
+  color: var(--fg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.loomcycle-library .console-segmented button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.loomcycle-library .console-btn.active {
+  border-color: var(--accent);
+}
+.loomcycle-library .console-btn,
+.loomcycle-library .console-detail-actions button {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--lc-text-xs);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.loomcycle-library .console-btn:hover,
+.loomcycle-library .console-detail-actions button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.loomcycle-library .console-btn:disabled,
+.loomcycle-library .console-detail-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.loomcycle-library .console-icon-btn {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+}
+.loomcycle-library .console-btn.console-primary,
+.loomcycle-library .console-detail-actions button.console-primary {
+  background: #f8c58c;
+  border-color: #eeac62;
+  color: #3d2408;
+}
+.loomcycle-library .console-find {
+  display: flex;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.loomcycle-library .console-find input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+}
+.loomcycle-library .console-tree-box {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 6px;
+}
+.loomcycle-library .console-mark {
+  font-size: var(--lc-text-xs);
+  font-weight: 400;
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+.loomcycle-library .console-mark-warn {
+  color: var(--lc-running);
+}
+.loomcycle-library .console-tree-note {
+  margin: 0;
+  padding: 2px 8px 2px 42px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  font-style: italic;
+}
+.loomcycle-library .console-detail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.loomcycle-library .console-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 0;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.loomcycle-library .console-crumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.loomcycle-library .console-crumbs ol {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  white-space: nowrap;
+}
+.loomcycle-library .console-crumbs li {
+  display: flex;
+  align-items: center;
+  flex: 0 3 auto;
+  min-width: 0;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.loomcycle-library .console-crumbs li + li::before {
+  content: "›";
+  margin: 0 6px;
+  color: var(--fg-soft);
+}
+.loomcycle-library .console-crumbs li > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loomcycle-library .console-crumbs li.current {
+  flex-shrink: 1;
+  color: var(--fg);
+  font-size: var(--lc-text-base);
+  font-weight: 600;
+}
+.loomcycle-library .console-crumbs button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.loomcycle-library .console-crumbs button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.loomcycle-library .console-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+.loomcycle-library .console-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+}
+.loomcycle-library .console-detail-body > * + * {
+  margin-top: var(--lc-space-2);
+}
+.loomcycle-library .console-meta-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.loomcycle-library .console-meta-grid > div {
+  display: contents;
+}
+.loomcycle-library .console-meta-grid dt {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  align-self: baseline;
+}
+.loomcycle-library .console-meta-grid dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.loomcycle-library .console-section-label {
+  color: var(--fg-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.loomcycle-library .etree-row.search-hit {
+  box-shadow: inset 2px 0 0 var(--running);
+}
+.loomcycle-library .etree-row.search-current {
+  outline: 1px solid var(--running);
+  outline-offset: -1px;
+}
+.loomcycle-library .etree-row.filter-match {
+  box-shadow: inset 2px 0 0 var(--running);
+}
+.loomcycle-library .etree-row.filter-kept .etree-name,
+.loomcycle-library .etree-row.filter-kept .etree-icon {
+  color: var(--fg-soft);
+}
+.loomcycle-library .etree-row.filter-kept .etree-name {
+  font-style: italic;
+}
+.loomcycle-library .etree-count {
+  margin-left: 6px;
+  color: var(--fg-soft);
+  font-size: var(--ex-text-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.loomcycle-library .etree-count.capped {
+  letter-spacing: 0.01em;
+  opacity: 0.85;
+}
+.loomcycle-library .etree-count:empty {
+  display: none;
+}
+.loomcycle-library .etree-icon > .sched-dot {
+  margin: 4px;
+}
+.loomcycle-library .console-detail-actions button > svg {
+  vertical-align: -2px;
+  margin-right: 3px;
+}
+.loomcycle-library .console-detail-body > .acl-answer {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.loomcycle-library .console-detail-body.token-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.loomcycle-library .etree-icon > .routing-dot {
+  margin: 4px;
+}
+
+/* ---- Library layout ---- */
+.loomcycle-library .lib-left {
+  min-height: 0;
+}
+.loomcycle-library .lib-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs, 11px);
+  white-space: nowrap;
+}
+.loomcycle-library .lib-folder > .etree-row > .etree-name {
+  color: var(--fg-soft);
+}
+.loomcycle-library .lib-help {
+  color: var(--fg-soft);
+}
+.loomcycle-library .lib-summary,
+.loomcycle-library .lib-shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.loomcycle-library .lib-shown-version {
+  font-weight: 600;
+}
+.loomcycle-library .lib-definition {
+  min-width: 0;
+}
+.loomcycle-library .lib-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.loomcycle-library .lib-version {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.loomcycle-library .lib-version:hover {
+  background: var(--bg);
+}
+.loomcycle-library .lib-version.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.loomcycle-library .lib-version.retired .lib-version-n {
+  color: var(--fg-soft);
+  text-decoration: line-through;
+}
+.loomcycle-library .lib-version-branch {
+  color: var(--fg-soft);
+}
+.loomcycle-library .lib-version-n {
+  min-width: 3.5ch;
+  font-weight: 600;
+}
+.loomcycle-library .lib-version-id,
+.loomcycle-library .lib-version-when {
+  color: var(--fg-soft);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+}
+.loomcycle-library .lib-version-when {
+  margin-left: auto;
 }

@@ -20,7 +20,7 @@ import { ErrorFormatterProvider, useErrorText, type ErrorFormatter } from "./lib
 
 // Library is the embeddable Introspection surface — three sub-tabs over the
 // AgentDef / SkillDef / MCPServerDef substrates. Each sub-tab uses the shared
-// LineagePanel (list-left + lineage-right) with a substrate-specific definition
+// LineagePanel (a name tree left, the entry and its versions right) with a substrate-specific definition
 // renderer. It surfaces yaml-only entries alongside substrate rows: STATIC /
 // DYNAMIC source chips at the name level; static-only entries appear as a
 // synthetic v0 row inside the lineage tree.
