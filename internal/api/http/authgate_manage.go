@@ -989,7 +989,7 @@ func (s *Server) handleAuthgateDeleteCredentials(w http.ResponseWriter, r *http.
 	// someone else: what was signed in with them ends too — whatever the
 	// removal answered, since a fault part-way may already have removed the
 	// password.
-	_, endErr := s.endSubjectCredentials(ctx, tenant, subject, credAll)
+	_, endErr := s.endSubjectCredentials(ctx, tenant, subject, teardownCredentialRemoval)
 	if err = errors.Join(err, endErr); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return

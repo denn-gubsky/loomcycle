@@ -41,7 +41,7 @@ func TestRetireDelegatedUserTokens_FlushesTheCacheWhenItFaultsPartWay(t *testing
 	}
 	s.store = &failSecondRetire{Store: st}
 
-	retired, err := s.retireDelegatedUserTokens(ctx, "acme", "alice")
+	retired, err := s.retireDelegatedUserTokens(ctx, "acme", "alice", true, true)
 	if err == nil || len(retired) != 1 {
 		t.Fatalf("retire = (%d rows, %v), want one retired and the fault", len(retired), err)
 	}
