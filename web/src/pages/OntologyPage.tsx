@@ -25,7 +25,7 @@ import EntryDetail, { type EntryActions } from "./ontology/EntryDetail";
 import OntologyJobPanel from "./ontology/JobPanel";
 import SectionView from "./ontology/SectionView";
 import SuggestionDetail from "./ontology/SuggestionDetail";
-import { CollapseButton, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "./ontology/tree";
+import { CollapseButton, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 
 // The ontology page (/ontology): the tenant ontology's confirm gate and the layered
 // result, as a two-pane console like the Documents and Memory pages — the sections and
@@ -214,10 +214,10 @@ export default function OntologySection() {
     });
 
   const tree = state && (
-    <div className="onto-pane">
-      <div className="onto-toolbar">
+    <div className="console-pane">
+      <div className="console-toolbar">
         <span
-          className={`onto-badge ${state.confirmed ? "onto-badge-on" : "onto-badge-off"}`}
+          className={`console-badge ${state.confirmed ? "console-badge-on" : "console-badge-off"}`}
           role="status"
           title={
             (state.confirmed ? "Confirmed — in force" : "Draft — NOT in force") +
@@ -231,26 +231,26 @@ export default function OntologySection() {
             ? `${state.ontology_version ? `v${state.ontology_version} ` : ""}in force`
             : "draft — not in force"}
         </span>
-        <div className="onto-toolbar-actions">
+        <div className="console-toolbar-actions">
           {/* THE EDIT AFFORDANCE: a labelled action that lands ON the document.
               ?scope=tenant is load-bearing (ontologyEditHref). Falls back to the
               Paths browser only when there is no id to address. */}
           {state.document_id ? (
-            <Link className="onto-btn" to={ontologyEditHref(state.document_id)} title={`${path} (tenant scope)`}>
+            <Link className="console-btn" to={ontologyEditHref(state.document_id)} title={`${path} (tenant scope)`}>
               {decides ? "Edit ontology" : "View ontology"}
             </Link>
           ) : (
-            <Link className="onto-btn" to="/documents" title={`${path} (tenant scope)`}>
+            <Link className="console-btn" to="/documents" title={`${path} (tenant scope)`}>
               {path}
             </Link>
           )}
           {decides &&
             (state.confirmed ? (
-              <button type="button" className="onto-btn" onClick={() => void flip("draft")} disabled={busy}>
+              <button type="button" className="console-btn" onClick={() => void flip("draft")} disabled={busy}>
                 Revert to draft
               </button>
             ) : (
-              <button type="button" className="onto-btn onto-primary" onClick={() => void flip("confirmed")} disabled={busy}>
+              <button type="button" className="console-btn console-primary" onClick={() => void flip("confirmed")} disabled={busy}>
                 Confirm
               </button>
             ))}
@@ -258,7 +258,7 @@ export default function OntologySection() {
           <CollapseButton label="ontology tree" onClick={() => setTreeHidden(true)} />
         </div>
       </div>
-      <div className="onto-find" role="search">
+      <div className="console-find" role="search">
         <input
           type="search"
           // Health and releases list no entries; their report is in the detail pane.
@@ -271,7 +271,7 @@ export default function OntologySection() {
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
-      <div className="onto-tree-box">
+      <div className="console-tree-box">
         <ul className="etree" role="tree" aria-label="Ontology" onKeyDown={treeKeyDown}>
           {tabs.map((t) => {
             const current = t.id === section;
@@ -296,7 +296,7 @@ export default function OntologySection() {
                 name={t.label}
                 marks={
                   t.warn ? (
-                    <span className="onto-warn-mark" role="img" aria-label="needs attention" title="needs attention">
+                    <span className="console-warn-mark" role="img" aria-label="needs attention" title="needs attention">
                       !
                     </span>
                   ) : undefined
@@ -313,7 +313,7 @@ export default function OntologySection() {
                   ? shown.length > 0
                     ? renderEntries(shown, 1)
                     : [
-                        <li key="none" role="none" className="onto-tree-note">
+                        <li key="none" role="none" className="console-tree-note">
                           {filter.trim() ? "nothing matches the filter" : "none"}
                         </li>,
                       ]
@@ -323,7 +323,7 @@ export default function OntologySection() {
           })}
         </ul>
         {filter.trim() !== "" && (
-          <p className="onto-tree-note" role="status">
+          <p className="console-tree-note" role="status">
             {countEntries(shown)} of {countEntries(entries)} shown
           </p>
         )}
@@ -381,8 +381,8 @@ export default function OntologySection() {
   }
 
   return (
-    <div className="onto-page">
-      <div className="onto-title">
+    <div className="console-page">
+      <div className="console-title">
         <h2>Ontology</h2>
         <span className="settings-muted">{path} (tenant scope)</span>
       </div>
@@ -399,12 +399,12 @@ export default function OntologySection() {
       {state?.provisioned && (
         <>
           {(state.notes ?? []).map((n) => (
-            <p className="settings-help onto-notice" key={n}>
+            <p className="settings-help console-notice" key={n}>
               {n}
             </p>
           ))}
           {oddStatus && (
-            <p className="settings-help onto-notice">
+            <p className="settings-help console-notice">
               The document&rsquo;s status reads <code>{state.status}</code>, which is neither{" "}
               <code>draft</code> nor <code>confirmed</code> — the tenant layer is treated as draft. Use
               the toolbar&rsquo;s button rather than editing the status by hand; only the exact word
@@ -415,7 +415,7 @@ export default function OntologySection() {
               mounts again and reads it. */}
           {decides && <OntologyJobPanel key={jobRead} />}
           <Splitter
-            className="onto-split"
+            className="console-split"
             defaultLeftWidth={340}
             minLeftWidth={260}
             minRightWidth={380}
@@ -425,7 +425,7 @@ export default function OntologySection() {
             leftRail={<PaneRail label="ontology tree" onExpand={() => setTreeHidden(false)} />}
           >
             {tree}
-            <div className="onto-pane">{detail}</div>
+            <div className="console-pane">{detail}</div>
           </Splitter>
         </>
       )}
@@ -440,12 +440,12 @@ function EntryMarks({ entry }: { entry: OntologyEntry }) {
   return (
     <span className="etree-marks">
       {entry.marks.map((m) => (
-        <span key={m} className={`onto-mark${m === "retired" || m === "not in force" ? " onto-mark-warn" : ""}`}>
+        <span key={m} className={`console-mark${m === "retired" || m === "not in force" ? " console-mark-warn" : ""}`}>
           {m}
         </span>
       ))}
       {entry.warn && (
-        <span className="onto-warn-mark" role="img" aria-label={`warning: ${entry.warn}`} title={entry.warn}>
+        <span className="console-warn-mark" role="img" aria-label={`warning: ${entry.warn}`} title={entry.warn}>
           !
         </span>
       )}
@@ -468,10 +468,10 @@ function MoreMenu({ pickedUser }: { pickedUser: string }) {
     return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
   return (
-    <div className="onto-menu" ref={ref}>
+    <div className="console-menu" ref={ref}>
       <button
         type="button"
-        className="onto-btn onto-icon-btn"
+        className="console-btn console-icon-btn"
         aria-label="More"
         title="Curation runs"
         aria-haspopup="menu"
@@ -483,7 +483,7 @@ function MoreMenu({ pickedUser }: { pickedUser: string }) {
         ⋯
       </button>
       {open && (
-        <div className="onto-menu-list" role="menu" id={id} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+        <div className="console-menu-list" role="menu" id={id} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
           <Link role="menuitem" to={ontologistRunHref(pickedUser)} onClick={() => setOpen(false)}>
             Review suggestions →
           </Link>

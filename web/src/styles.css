@@ -6774,10 +6774,10 @@ h6.doc-chunk-title {
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
- * The ontology console (/ontology): the Documents page's two panes — sections and
- * entries on the left, the selected entry or section on the right — on the
- * explorer's .etree-* / .pane-* rows, so the console reads like Documents and
- * Memory. The page fills the content area; the panes scroll, not the page.
+ * The two-pane consoles (Ontology, Review; components/console): the Documents
+ * page's two panes — a tree on the left, the selected item on the right — on the
+ * explorer's .etree-* / .pane-* rows, so they read like Documents and Memory. The
+ * page fills the content area; the panes scroll, not the page.
  * ─────────────────────────────────────────────────────────────────────────── */
 .settings-view.settings-view-fill {
   max-width: none;
@@ -6792,7 +6792,7 @@ h6.doc-chunk-title {
   flex-direction: column;
   min-height: 0;
 }
-.onto-page {
+.console-page {
   /* The explorer's type scale, which its rows and counts read. */
   --ex-text-meta: var(--lc-text-xs);
   --ex-text-ui: var(--lc-text-sm);
@@ -6803,27 +6803,27 @@ h6.doc-chunk-title {
   min-height: 0;
   font-size: var(--lc-text-sm);
 }
-.onto-page :is(button, input, select) {
+.console-page :is(button, input, select) {
   font: inherit;
 }
-.onto-title {
+.console-title {
   display: flex;
   align-items: baseline;
   gap: var(--lc-space-2);
   flex-wrap: wrap;
 }
-.onto-title h2 {
+.console-title h2 {
   margin: 0;
   font-size: var(--lc-text-lg);
 }
-.onto-notice {
+.console-notice {
   margin: 0;
 }
-.onto-split {
+.console-split {
   flex: 1;
   min-height: 0;
 }
-.onto-pane {
+.console-pane {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -6834,7 +6834,7 @@ h6.doc-chunk-title {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
-.onto-split > .onto-rail {
+.console-split > .console-rail {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-soft);
@@ -6843,7 +6843,7 @@ h6.doc-chunk-title {
 
 /* The tree pane's toolbar wraps rather than clips: a narrow pane puts the actions on a
    second line instead of cutting them off. */
-.onto-toolbar {
+.console-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -6851,14 +6851,14 @@ h6.doc-chunk-title {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
 }
-.onto-toolbar-actions {
+.console-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-left: auto;
   flex-shrink: 0;
 }
-.onto-badge {
+.console-badge {
   flex-shrink: 0;
   padding: 1px 8px;
   border: 1px solid var(--border);
@@ -6866,16 +6866,16 @@ h6.doc-chunk-title {
   font-size: var(--lc-text-xs);
   white-space: nowrap;
 }
-.onto-badge-on {
+.console-badge-on {
   border-color: var(--accent);
   color: var(--accent);
 }
-.onto-badge-off {
+.console-badge-off {
   border-color: var(--lc-running);
   color: var(--lc-running);
 }
-.onto-btn,
-.onto-detail-actions button {
+.console-btn,
+.console-detail-actions button {
   display: inline-flex;
   align-items: center;
   height: 26px;
@@ -6889,43 +6889,43 @@ h6.doc-chunk-title {
   white-space: nowrap;
   cursor: pointer;
 }
-.onto-btn:hover,
-.onto-detail-actions button:hover:not(:disabled) {
+.console-btn:hover,
+.console-detail-actions button:hover:not(:disabled) {
   border-color: var(--accent);
 }
-.onto-btn:disabled,
-.onto-detail-actions button:disabled {
+.console-btn:disabled,
+.console-detail-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.onto-icon-btn {
+.console-icon-btn {
   justify-content: center;
   width: 28px;
   padding: 0;
 }
 /* Accept and Confirm are the one primary action where they appear: a fixed light amber
    with dark text, readable in both themes, as the document viewer's Edit. */
-.onto-btn.onto-primary,
-.onto-detail-actions button.onto-primary {
+.console-btn.console-primary,
+.console-detail-actions button.console-primary {
   background: #f8c58c;
   border-color: #eeac62;
   color: #3d2408;
 }
-.onto-detail-actions button.onto-danger:hover:not(:disabled) {
+.console-detail-actions button.console-danger:hover:not(:disabled) {
   border-color: var(--lc-danger);
   color: var(--lc-danger);
 }
-.onto-btn:focus-visible,
-.onto-detail-actions button:focus-visible,
-.onto-crumbs button:focus-visible,
-.onto-menu-list a:focus-visible {
+.console-btn:focus-visible,
+.console-detail-actions button:focus-visible,
+.console-crumbs button:focus-visible,
+.console-menu-list a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.onto-menu {
+.console-menu {
   position: relative;
 }
-.onto-menu-list {
+.console-menu-list {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
@@ -6939,29 +6939,29 @@ h6.doc-chunk-title {
   border-radius: 4px;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
 }
-.onto-menu-list a {
+.console-menu-list a {
   padding: 5px 10px;
   border-radius: 3px;
   color: var(--fg);
   text-decoration: none;
   white-space: nowrap;
 }
-.onto-menu-list a:hover {
+.console-menu-list a:hover {
   background: var(--bg-soft);
   color: var(--accent);
 }
-.onto-find {
+.console-find {
   display: flex;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
 }
-.onto-find input {
+.console-find input {
   flex: 1;
   min-width: 0;
   height: 26px;
   padding: 2px 8px;
 }
-.onto-tree-box {
+.console-tree-box {
   flex: 1;
   overflow: auto;
   min-height: 0;
@@ -6979,16 +6979,16 @@ h6.doc-chunk-title {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.onto-mark {
+.console-mark {
   font-size: var(--lc-text-xs);
   font-weight: 400;
   color: var(--fg-soft);
   white-space: nowrap;
 }
-.onto-mark-warn {
+.console-mark-warn {
   color: var(--lc-running);
 }
-.onto-warn-mark {
+.console-warn-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7000,7 +7000,7 @@ h6.doc-chunk-title {
   font-size: 10px;
   font-weight: 700;
 }
-.onto-tree-note {
+.console-tree-note {
   margin: 0;
   padding: 2px 8px 2px 42px;
   color: var(--fg-soft);
@@ -7009,13 +7009,13 @@ h6.doc-chunk-title {
 }
 
 /* The detail pane: one header line (breadcrumb, then the entry's actions), a body. */
-.onto-detail {
+.console-detail {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-.onto-detail-header {
+.console-detail-header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -7024,12 +7024,12 @@ h6.doc-chunk-title {
   padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
 }
-.onto-crumbs {
+.console-crumbs {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
 }
-.onto-crumbs ol {
+.console-crumbs ol {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -7039,7 +7039,7 @@ h6.doc-chunk-title {
   white-space: nowrap;
 }
 /* The path gives way before the current item does. */
-.onto-crumbs li {
+.console-crumbs li {
   display: flex;
   align-items: center;
   flex: 0 3 auto;
@@ -7047,35 +7047,35 @@ h6.doc-chunk-title {
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
 }
-.onto-crumbs li + li::before {
+.console-crumbs li + li::before {
   content: "›";
   margin: 0 6px;
   color: var(--fg-soft);
 }
-.onto-crumbs li > * {
+.console-crumbs li > * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.onto-crumbs li.current {
+.console-crumbs li.current {
   flex-shrink: 1;
   color: var(--fg);
   font-size: var(--lc-text-base);
   font-weight: 600;
 }
-.onto-crumbs button {
+.console-crumbs button {
   padding: 0;
   border: none;
   background: none;
   color: inherit;
   cursor: pointer;
 }
-.onto-crumbs button:hover {
+.console-crumbs button:hover {
   color: var(--accent);
   text-decoration: underline;
 }
-.onto-detail-actions {
+.console-detail-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -7083,30 +7083,30 @@ h6.doc-chunk-title {
   margin-left: auto;
   flex: none;
 }
-.onto-detail-body {
+.console-detail-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 12px 14px;
 }
-.onto-detail-body > * + * {
+.console-detail-body > * + * {
   margin-top: var(--lc-space-2);
 }
-.onto-meta-grid {
+.console-meta-grid {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 4px 16px;
   margin: 0;
 }
-.onto-meta-grid > div {
+.console-meta-grid > div {
   display: contents;
 }
-.onto-meta-grid dt {
+.console-meta-grid dt {
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
   align-self: baseline;
 }
-.onto-meta-grid dd {
+.console-meta-grid dd {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -7119,7 +7119,7 @@ h6.doc-chunk-title {
   margin: 0;
   line-height: 1.5;
 }
-.onto-section-label {
+.console-section-label {
   color: var(--fg-soft);
   font-size: 11px;
   font-weight: 600;

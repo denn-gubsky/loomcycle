@@ -7,7 +7,7 @@ import {
   typedFieldLabel,
 } from "../../lib/ontologySections";
 import { classWarnings, type OntologyEntry } from "./entries";
-import { DetailHeader, MetaGrid, type Crumb } from "./tree";
+import { DetailHeader, MetaGrid, type Crumb } from "../../components/console/parts";
 
 // EntryActions are the operator's retire, delete and adopt of one ontology entry (RFC
 // GQ P2.2). Absent for a caller who may not change the ontology (a member).
@@ -69,7 +69,7 @@ export default function EntryDetail({
       <button
         key="delete"
         type="button"
-        className="onto-danger"
+        className="console-danger"
         disabled={actions.busy}
         onClick={() => actions.remove(chunkId, entry.name)}
         title={`Delete "${entry.name}" — refused while anything uses it`}
@@ -112,9 +112,9 @@ export default function EntryDetail({
     );
   }
   return (
-    <div className="onto-detail" aria-label={`${entry.kind} ${entry.name}`}>
+    <div className="console-detail" aria-label={`${entry.kind} ${entry.name}`}>
       <DetailHeader crumbs={crumbs} actions={buttons.length ? buttons : undefined} />
-      <div className="onto-detail-body">
+      <div className="console-detail-body">
         <EntryBody entry={entry} />
       </div>
     </div>
@@ -298,7 +298,7 @@ function EntryBody({ entry }: { entry: OntologyEntry }) {
         <Warnings items={g.issue ? [`disabled: ${g.issue}`] : []} />
         {rules.length > 0 && (
           <>
-            <div className="onto-section-label">rules</div>
+            <div className="console-section-label">rules</div>
             <pre className="ontology-evidence ontology-rules">{rules.join("\n")}</pre>
           </>
         )}
