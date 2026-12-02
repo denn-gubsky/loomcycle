@@ -403,6 +403,10 @@ func (s *Scheduler) fireOne(ctx context.Context, row store.ScheduleDueRow, now t
 	// A fire has no client by nature: a source_cidr condition has no address
 	// to match, for a deny or an allow (RFC FY Part E).
 	ctx = authz.WithNoClient(ctx)
+	// No principal on a fire: compat, stamped as every surface stamps its
+	// requests. A def's owner, when it has one, is compiled on the run side
+	// and stamps that tenant's mode over this (triggerOwnerCtx).
+	ctx = authz.WithMode(ctx, authz.ModeCompat)
 	def, err := unmarshalDef(row.Definition)
 	if err != nil {
 		// No cron to compute the next slot from: park this one an hour out

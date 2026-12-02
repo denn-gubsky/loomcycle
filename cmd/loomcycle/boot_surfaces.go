@@ -8,6 +8,7 @@ import (
 
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
@@ -56,7 +57,11 @@ func (b *boot) startMCPSurfaces() {
 			// runs in flight — which would end a parked run cancelled
 			// instead of resumed. The loop ends on stdin's EOF, or with the
 			// process.
-			if err := mcpSrv.Serve(context.WithoutCancel(bgCtx), os.Stdin, os.Stdout); err != nil {
+			// The stdio peer is the local operator and carries no principal,
+			// so no set: its questions are decided as compat, stamped as the
+			// HTTP surfaces stamp theirs.
+			stdioCtx := authz.WithMode(context.WithoutCancel(bgCtx), authz.ModeCompat)
+			if err := mcpSrv.Serve(stdioCtx, os.Stdin, os.Stdout); err != nil {
 				slog.Error("mcp: serve ended", "err", err)
 			} else {
 				slog.Info("mcp: stdio closed; HTTP listener continues")

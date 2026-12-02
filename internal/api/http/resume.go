@@ -2192,7 +2192,9 @@ func toolResultText(m providers.Message) string {
 // fresh request would start (recordedCallerACL).
 func (s *Server) resumedACL(ctx context.Context, run store.Run, runCfg runConfigRecord) (context.Context, *authz.Effective, error) {
 	if runCfg.ACLOrigin == nil {
-		return ctx, nil, nil
+		// No recorded caller, no set: decided as compat, the mode such a run
+		// always resumed under, stamped so no question reaches ModeOf's floor.
+		return authz.WithMode(ctx, authz.ModeCompat), nil, nil
 	}
 	ctx, eff, err := s.recordedCallerACL(ctx, runCfg.ACLOrigin, run.Agent)
 	if err != nil {

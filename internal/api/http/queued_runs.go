@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
@@ -561,7 +562,9 @@ func (s *Server) queuedRunCtx(q store.QueuedRun, agent string) (context.Context,
 	ctx := lcotel.WithRunTrigger(context.Background(), lcotel.TriggerResume)
 	var rec queuedRecord
 	if json.Unmarshal(q.Input, &rec) != nil || rec.ACLOrigin == nil {
-		return ctx, nil
+		// No recorded caller, no set: compat, as such a run always started,
+		// stamped so no question reaches ModeOf's floor.
+		return authz.WithMode(ctx, authz.ModeCompat), nil
 	}
 	ctx, eff, err := s.recordedCallerACL(ctx, rec.ACLOrigin, agent)
 	if err != nil {
