@@ -33,6 +33,17 @@ if [ "${1:-}" = "--export" ]; then
 fi
 
 want=$(jq -S "$norm" "$file")
+
+# The API hides bypass_actors (returns null) from a token that cannot
+# administer the ruleset, and the workflow's GITHUB_TOKEN cannot. Comparing
+# null against the file would report drift on every run, so that field is
+# left out then, and the log says it went unchecked; an admin token (`gh`
+# signed in as the owner) checks it.
+if [ "$(jq '.bypass_actors == null' <<<"$live")" = "true" ]; then
+  echo "note: this token cannot read bypass_actors; they are not compared (run with an admin token to check them)" >&2
+  live=$(jq -S 'del(.bypass_actors)' <<<"$live")
+  want=$(jq -S 'del(.bypass_actors)' <<<"$want")
+fi
 if [ "$live" != "$want" ]; then
   echo "ruleset drift: live $name differs from .github/rulesets/main-protect.json" >&2
   diff <(echo "$want") <(echo "$live") >&2 || true
