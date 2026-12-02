@@ -85,22 +85,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <Route path="library/skills" element={<LibraryView />} />
           <Route path="library/mcp-servers" element={<LibraryView />} />
           <Route path="library/hooks" element={<LibraryView />} />
-          <Route path="integrations" element={<IntegrationsView />}>
-            <Route
-              index
-              element={<Navigate to="/integrations/webhooks" replace />}
-            />
-          </Route>
-          <Route path="integrations/webhooks" element={<IntegrationsView />} />
-          <Route
-            path="integrations/a2a-server-cards"
-            element={<IntegrationsView />}
-          />
-          <Route path="integrations/a2a-agents" element={<IntegrationsView />} />
-          <Route
-            path="integrations/memory-backends"
-            element={<IntegrationsView />}
-          />
+          {/* One route for /integrations and /integrations/<family>, so moving between
+              them keeps the page (and its selection) mounted. */}
+          <Route path="integrations/*" element={<IntegrationsView />} />
           <Route path="volumes" element={<VolumesView />}>
             <Route index element={<Navigate to="/volumes/persistent" replace />} />
           </Route>
