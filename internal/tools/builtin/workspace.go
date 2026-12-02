@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -955,9 +956,19 @@ func (w *Workspace) declared(ctx context.Context, row store.WorkspaceRow, out ma
 	}
 	out["listening"] = listening
 	if err != nil {
-		out["listening_error"] = err.Error()
+		// The error may carry the store's or the driver's text: logged in
+		// full, never put in the transcript. The listen bound's refusal is
+		// the model's to act on, so its own text is kept.
+		slog.WarnContext(ctx, "workspace: listen to a declared channel", "run_id", tools.RunID(ctx), "workspace", row.ID, "err", err)
+		out["listening_error"] = workspaceListenFailed
+		if errors.Is(err, tools.ErrChannelListenLimit) {
+			out["listening_error"] = tools.ErrChannelListenLimit.Error()
+		}
 	}
 }
+
+// workspaceListenFailed is what the model is told of a listen that failed.
+const workspaceListenFailed = "some channels could not be listened to; read them with subscribe or await"
 
 // withChannels names a workspace's declared channels in an answer, by their
 // names within it (@<workspace>/<name> in the Channel tool), when it has any.
