@@ -491,7 +491,9 @@ function MintForm({
                 />
               </label>
               <label>
-                subject <span className="optional">(optional)</span>
+                <span>
+                  subject <span className="optional">(optional)</span>
+                </span>
                 <input
                   type="text"
                   value={subject}
@@ -521,7 +523,7 @@ function MintForm({
                 </label>
               ))}
               {scopes.includes(WORKER_SHARED_SCOPE) && (
-                <label className="scope-check">
+                <label className="scope-check scope-check-wide">
                   <input
                     type="checkbox"
                     checked={workerShared}
