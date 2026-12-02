@@ -7561,30 +7561,24 @@ h6.doc-chunk-title {
 }
 
 /* --- RFC AV: usage / cost report (UsageView) --- */
+/* The Usage dashboard keeps one wide column (its charts want the width), in the
+   consoles' look: their title line, underline tabs, a compact toolbar, and
+   cards with the panes' radius. .content already pads the page. */
 .usage-view {
-  padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  overflow: auto;
-}
-.usage-header h1 {
-  margin: 0;
-}
-.usage-sub {
-  margin: 4px 0 0;
-  color: var(--fg-soft);
-  font-size: 13px;
+  gap: 12px;
+  font-size: var(--lc-text-sm);
 }
 .usage-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px 24px;
+  gap: 8px 16px;
   align-items: flex-end;
-  padding: 12px 14px;
+  padding: 8px 12px;
   background: var(--bg-soft);
   border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
+  border-radius: 6px;
 }
 .usage-ctl-label {
   color: var(--fg-soft);
@@ -7710,9 +7704,8 @@ h6.doc-chunk-title {
   color: var(--fg);
 }
 .usage-tab.is-active {
-  color: var(--fg);
+  color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 .usage-filterbar {
   align-items: flex-end;
@@ -7794,7 +7787,7 @@ h6.doc-chunk-title {
 .usage-card {
   background: var(--bg-soft);
   border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
+  border-radius: 6px;
   padding: 12px 14px;
   min-width: 0;
 }

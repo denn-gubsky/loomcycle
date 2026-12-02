@@ -358,12 +358,12 @@ export default function UsageDashboard() {
 
   return (
     <div className="usage-view usage-dashboard">
-      <div className="usage-header">
-        <h1>usage</h1>
-        <p className="usage-sub">
-          What every model call cost, by {noun}. Periods are UTC; click a slice, a legend entry or a row to narrow every
-          tab.
-        </p>
+      <div className="console-title">
+        <h2>Usage</h2>
+        <span className="settings-muted">
+          what every model call cost, by {noun} · periods are UTC · click a slice, a legend entry or a row to narrow
+          every tab
+        </span>
       </div>
 
       <nav className="usage-tabs" aria-label="usage reports">
@@ -460,11 +460,18 @@ export default function UsageDashboard() {
           compare with the previous period
         </label>
         <div className="usage-filterbar-actions">
-          <button type="button" className="ghost-btn" onClick={() => setTick((t) => t + 1)} disabled={loading}>
-            {loading ? "loading…" : "refresh"}
+          <button
+            type="button"
+            className="console-btn console-icon-btn"
+            onClick={() => setTick((t) => t + 1)}
+            disabled={loading}
+            title={loading ? "Loading…" : "Reload the report"}
+            aria-label="Reload the report"
+          >
+            {loading ? "…" : "↻"}
           </button>
-          <button type="button" className="ghost-btn" onClick={exportCSV} disabled={tableRows.length === 0}>
-            export CSV
+          <button type="button" className="console-btn" onClick={exportCSV} disabled={tableRows.length === 0}>
+            Export CSV
           </button>
         </div>
         {chips.length > 0 && (
