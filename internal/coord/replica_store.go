@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,33 +37,82 @@ func NewReplicaStore(pool *pgxpool.Pool) *ReplicaStore {
 	return &ReplicaStore{pool: pool}
 }
 
-// UpsertReplica is the heartbeat write — INSERT on first call, UPDATE
-// every subsequent. Bumps last_heartbeat_at to now() on every call.
-// hostname + version are only persisted on the INSERT row; subsequent
-// upserts leave them unchanged (a replica's hostname/version doesn't
-// change between restarts; UPDATE would also overwrite if we wanted).
-func (s *ReplicaStore) UpsertReplica(ctx context.Context, id, hostname, version string) error {
-	if id == "" {
-		return errors.New("replica id is empty")
+// ErrReplicaTakenOver is Beat's answer when the replica id's row carries
+// another process's boot nonce: a later process claimed the same id, so this
+// one is no longer its owner.
+var ErrReplicaTakenOver = errors.New("replica id claimed by another process")
+
+// Claim registers this process as the replica's current incarnation: it
+// writes the row with this process's boot nonce, hostname and version, and
+// restarts started_at. It reports whether a row was already there carrying a
+// different nonce (or none — a row an older binary wrote): an earlier process
+// under the same id, which did not shut down cleanly (a clean stop deletes
+// the row). Read and write are one transaction, so two processes claiming one
+// id at once see each other.
+func (s *ReplicaStore) Claim(ctx context.Context, id, hostname, version, nonce string) (previous bool, err error) {
+	if id == "" || nonce == "" {
+		return false, errors.New("replica id and boot nonce are required")
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO replicas (id, hostname, version, started_at, last_heartbeat_at)
-		VALUES ($1, $2, $3, now(), now())
-		ON CONFLICT (id) DO UPDATE SET last_heartbeat_at = now()
-	`, id, hostname, version)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("upsert replica %s: %w", id, err)
+		return false, fmt.Errorf("claim replica %s: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var held *string
+	switch err := tx.QueryRow(ctx, `SELECT boot_nonce FROM replicas WHERE id = $1 FOR UPDATE`, id).Scan(&held); {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return false, fmt.Errorf("claim replica %s: %w", id, err)
+	default:
+		previous = held == nil || *held != nonce
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO replicas (id, hostname, version, started_at, last_heartbeat_at, boot_nonce)
+		VALUES ($1, $2, $3, now(), now(), $4)
+		ON CONFLICT (id) DO UPDATE SET
+		  hostname = EXCLUDED.hostname, version = EXCLUDED.version,
+		  started_at = now(), last_heartbeat_at = now(), boot_nonce = EXCLUDED.boot_nonce
+	`, id, hostname, version, nonce); err != nil {
+		return false, fmt.Errorf("claim replica %s: %w", id, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("claim replica %s: %w", id, err)
+	}
+	return previous, nil
+}
+
+// Beat is the periodic heartbeat write of the incarnation holding nonce. It
+// bumps last_heartbeat_at, and re-inserts the row when it is gone (the
+// replicas sweeper may delete a row whose heartbeats were late). When the row
+// carries another nonce it writes nothing and returns ErrReplicaTakenOver:
+// the newer claim keeps the id.
+func (s *ReplicaStore) Beat(ctx context.Context, id, hostname, version, nonce string) error {
+	if id == "" || nonce == "" {
+		return errors.New("replica id and boot nonce are required")
+	}
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO replicas (id, hostname, version, started_at, last_heartbeat_at, boot_nonce)
+		VALUES ($1, $2, $3, now(), now(), $4)
+		ON CONFLICT (id) DO UPDATE SET last_heartbeat_at = now()
+		  WHERE replicas.boot_nonce = EXCLUDED.boot_nonce
+	`, id, hostname, version, nonce)
+	if err != nil {
+		return fmt.Errorf("heartbeat replica %s: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrReplicaTakenOver
 	}
 	return nil
 }
 
-// DeleteReplica removes a replica's row. Called on graceful shutdown;
-// also exposed for the Phase 5 replicas TTL sweeper to reap stale rows.
-func (s *ReplicaStore) DeleteReplica(ctx context.Context, id string) error {
+// DeleteReplica removes the row of the incarnation holding nonce. Called on
+// graceful shutdown; a row a later process claimed under the same id is left
+// in place.
+func (s *ReplicaStore) DeleteReplica(ctx context.Context, id, nonce string) error {
 	if id == "" {
 		return errors.New("replica id is empty")
 	}
-	_, err := s.pool.Exec(ctx, `DELETE FROM replicas WHERE id = $1`, id)
+	_, err := s.pool.Exec(ctx, `DELETE FROM replicas WHERE id = $1 AND boot_nonce = $2`, id, nonce)
 	if err != nil {
 		return fmt.Errorf("delete replica %s: %w", id, err)
 	}
@@ -126,6 +177,10 @@ type HeartbeatConfig struct {
 	Hostname  string
 	Version   string
 
+	// Nonce names this process's incarnation of ReplicaID (the row's
+	// boot_nonce). Random per process; NewHeartbeat makes one when empty.
+	Nonce string
+
 	// Interval between heartbeats. Default 30s. The Phase 5 replicas
 	// sweeper marks rows stale at ~2× this interval, so shortening it
 	// here also shortens dead-replica detection latency.
@@ -143,10 +198,18 @@ const (
 )
 
 // Heartbeat is the background goroutine that keeps this replica's row
-// current. Owns the upsert tick and the shutdown DELETE.
+// current. Owns the boot claim, the upsert tick and the shutdown DELETE.
 type Heartbeat struct {
 	store *ReplicaStore
 	cfg   HeartbeatConfig
+	// claimed: this process has claimed the id (Claim, or Run's first beat).
+	// Read and written only by Claim before Run starts, then by Run's
+	// goroutine; superviseLoop restarts Run on the same goroutine's successor
+	// after it returned, so the two never overlap.
+	claimed bool
+	// takenOver: the last beat found another process's nonce; logged once
+	// per change so a misconfigured pair does not flood the log.
+	takenOver bool
 }
 
 func NewHeartbeat(store *ReplicaStore, cfg HeartbeatConfig) *Heartbeat {
@@ -156,22 +219,94 @@ func NewHeartbeat(store *ReplicaStore, cfg HeartbeatConfig) *Heartbeat {
 	if cfg.ShutdownTimeout == 0 {
 		cfg.ShutdownTimeout = defaultShutdownTimeout
 	}
+	if cfg.Nonce == "" {
+		cfg.Nonce = newBootNonce()
+	}
 	return &Heartbeat{store: store, cfg: cfg}
 }
 
-// Run blocks until ctx is cancelled. Upserts immediately, then every
-// cfg.Interval. On ctx.Done, issues a final DELETE with its own
-// cfg.ShutdownTimeout context (the parent ctx is cancelled by then).
-//
-// A failed UPSERT logs a warning and continues — a stale row will be
-// reaped by the Phase 5 sweeper. A failed final DELETE logs but does
-// not propagate; the row will likewise age out via the sweeper.
-func (h *Heartbeat) Run(ctx context.Context) {
-	// First upsert: synchronous, before the ticker starts. Ensures the
-	// row is visible in /healthz immediately on boot.
-	if err := h.store.UpsertReplica(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version); err != nil {
-		slog.Warn("coord: initial replica upsert failed", "err", err)
+// newBootNonce is 16 random bytes in hex. A read failure from crypto/rand
+// falls back to the clock: the nonce only has to differ from the last
+// process's, never to be secret.
+func newBootNonce() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("t%x", time.Now().UnixNano())
 	}
+	return hex.EncodeToString(b)
+}
+
+// Claim takes the replica id for this process at boot, and reaps what an
+// earlier process under the same id left behind: a replica OOM-killed and
+// restarted by its supervisor inside the stale window keeps a fresh row, so
+// the replicas sweeper never reaps it, and its runs' per-user slots stayed
+// counted (H-1 of the 2026-11-29 review). Its running runs started before
+// startedBefore (this process's start) are failed as 'owner replica died' and
+// their slots given back, as the sweeper does for a dead replica.
+//
+// It must run before this process starts, resumes or re-queues any run: a
+// paused run is left for the resume pass, and a queued one for the queue
+// restart, but a run this process had already resumed would read as the
+// earlier process's. Boot calls it synchronously, ahead of both. A no-trace
+// run is left too: FailLostNoTraceRuns ends it with its own reason and
+// releases its keys; the slot recount gives its slot back.
+func (h *Heartbeat) Claim(ctx context.Context, startedBefore time.Time) error {
+	previous, err := h.store.Claim(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
+	if err != nil {
+		return err
+	}
+	h.claimed = true
+	if !previous {
+		return nil
+	}
+	slog.Warn("coord: replica id was held by an earlier process that did not stop cleanly; reaping its runs and per-user slots", "replica", h.cfg.ReplicaID)
+	sw := NewReplicasSweeper(h.store.pool, ReplicasSweeperConfig{})
+	return sw.reapIncarnation(ctx, h.cfg.ReplicaID, startedBefore)
+}
+
+// beat is one heartbeat write. A process whose boot Claim failed claims at
+// its first beat instead, without the reap: by then it may have resumed runs
+// of its own that the reap would take for the earlier process's. Those are
+// left to the run-heartbeat sweeper and the slot recount.
+func (h *Heartbeat) beat(ctx context.Context) {
+	if !h.claimed {
+		previous, err := h.store.Claim(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
+		if err != nil {
+			slog.Warn("coord: replica claim failed (will retry)", "replica", h.cfg.ReplicaID, "err", err, "retry_in", h.cfg.Interval.String())
+			return
+		}
+		h.claimed = true
+		if previous {
+			slog.Warn("coord: replica id claimed late from an earlier process; its runs are left to the heartbeat sweeper and its slots to the recount", "replica", h.cfg.ReplicaID)
+		}
+		return
+	}
+	err := h.store.Beat(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
+	switch {
+	case errors.Is(err, ErrReplicaTakenOver):
+		if !h.takenOver {
+			slog.Error("coord: another process claimed this replica id; two processes must not share LOOMCYCLE_REPLICA_ID", "replica", h.cfg.ReplicaID)
+		}
+		h.takenOver = true
+	case err != nil:
+		slog.Warn("coord: replica upsert failed (will retry)", "err", err, "retry_in", h.cfg.Interval.String())
+	default:
+		h.takenOver = false
+	}
+}
+
+// Run blocks until ctx is cancelled. Beats immediately, then every
+// cfg.Interval. On ctx.Done, issues a final DELETE of this incarnation's row
+// with its own cfg.ShutdownTimeout context (the parent ctx is cancelled by
+// then).
+//
+// A failed beat logs a warning and continues — a stale row will be reaped by
+// the Phase 5 sweeper. A failed final DELETE logs but does not propagate; the
+// row will likewise age out via the sweeper.
+func (h *Heartbeat) Run(ctx context.Context) {
+	// First beat: synchronous, before the ticker starts. Ensures the row is
+	// visible in /healthz immediately on boot.
+	h.beat(ctx)
 	t := time.NewTicker(h.cfg.Interval)
 	defer t.Stop()
 	for {
@@ -180,15 +315,13 @@ func (h *Heartbeat) Run(ctx context.Context) {
 			// Fresh context so the cancellation doesn't immediately
 			// kill the DELETE.
 			shutCtx, cancel := context.WithTimeout(context.Background(), h.cfg.ShutdownTimeout)
-			if err := h.store.DeleteReplica(shutCtx, h.cfg.ReplicaID); err != nil {
+			if err := h.store.DeleteReplica(shutCtx, h.cfg.ReplicaID, h.cfg.Nonce); err != nil {
 				slog.Warn("coord: shutdown DELETE for replica failed", "replica", h.cfg.ReplicaID, "err", err)
 			}
 			cancel()
 			return
 		case <-t.C:
-			if err := h.store.UpsertReplica(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version); err != nil {
-				slog.Warn("coord: replica upsert failed (will retry)", "err", err, "retry_in", h.cfg.Interval.String())
-			}
+			h.beat(ctx)
 		}
 	}
 }
