@@ -33,11 +33,6 @@ const (
 	MaxLinkCursorLen = 128
 )
 
-// PublisherApp is the publisher a message an application published on its
-// link is recorded as. It never matches a real user id: the underscore
-// prefix is reserved, as the system publisher's is.
-const PublisherApp = "_workspace_app"
-
 // LinkSubscriber is the cursor's subscriber a workspace's applications read
 // its from: agent channels under (RFC HL §1.1, plan B9): one per workspace,
 // shared by every process in it, apart from the agent's own reads.
