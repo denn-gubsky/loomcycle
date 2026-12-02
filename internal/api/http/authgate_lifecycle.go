@@ -95,7 +95,7 @@ func (s *Server) startRemovalWith(ctx context.Context, policy lifecycle.Policy, 
 		}
 		return fmt.Errorf("record removal: %w", err)
 	}
-	if _, err := s.endSubjectCredentials(ctx, tenant, subject, credAll); err != nil {
+	if _, err := s.endSubjectCredentials(ctx, tenant, subject, teardownDisable); err != nil {
 		return err
 	}
 	if started || u.Status != "disabled" {

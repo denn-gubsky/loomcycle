@@ -981,12 +981,12 @@ func aclListLookupFault(ctx context.Context, tenant, name string, err error) *ac
 	return &r
 }
 
-// ReportACLShadows warns once for every live stored list that shadows
-// another list of the same name, and returns how many it found: a tenant's
-// or a shared-tenant row over a config-declared list, and a tenant's row
-// over a live shared-tenant list. Resolution keeps the nearer list first for
-// now (RFC FY D4), so this is how an operator learns a guardrail it declared
-// does not reach a tenant, and renames the list. Run at boot and on an acls
+// ReportACLShadows warns once for every live stored list that shares its
+// name with another list, and returns how many it found: a tenant's or a
+// shared-tenant row named like a config-declared list (the config list
+// resolves first, so the stored one applies nowhere — review 2026-11-29 M1),
+// and a tenant's row over a live shared-tenant list (the tenant's resolves
+// first, RFC FY D4), so the operator renames one of them. Run at boot and on an acls
 // reload; it reads every tenant's lists.
 func (s *Server) ReportACLShadows(ctx context.Context, log *slog.Logger) int {
 	if s.store == nil {
@@ -1013,7 +1013,7 @@ func (s *Server) ReportACLShadows(ctx context.Context, log *slog.Logger) int {
 			continue
 		}
 		if _, ok := declared[def.Name]; ok {
-			log.Warn("authz: a stored list shadows the config-declared list of the same name; bindings resolve to the stored one",
+			log.Warn("authz: a stored list has the name of a config-declared list, which bindings resolve to instead; the stored one applies nowhere until renamed",
 				"tenant", def.TenantID, "name", def.Name)
 			n++
 			continue
@@ -1369,9 +1369,11 @@ func (s *Server) aclBindingTargetCheck(ctx context.Context, tenant string, req b
 
 // aclBindingNameAmbiguous refuses a binding in tenant to a name that tenant
 // holds as a live list of its own AND a config-declared or shared-tenant
-// list holds too. The binding would resolve to the tenant's list (RFC FY
-// D4), so an admin binding a shared or config guardrail into a tenant that
-// pre-created a list of the name would bind the tenant's own rules instead:
+// list holds too. Against a shared list the binding would resolve to the
+// tenant's (RFC FY D4), so an admin binding a shared guardrail into a tenant
+// that pre-created a list of the name would bind the tenant's own rules
+// instead; against a config list it would resolve to the config's (review
+// 2026-11-29 M1), so the tenant's binding would not mean its own list:
 // create refuses the name in the other order (acl_name_reserved), this
 // refuses it in this one. The way out is renaming one of the lists.
 func (s *Server) aclBindingNameAmbiguous(ctx context.Context, tenant, name string) *aclReply {
@@ -1400,7 +1402,7 @@ func (s *Server) aclBindingNameAmbiguous(ctx context.Context, tenant, name strin
 	if other == "" {
 		return nil
 	}
-	r := aclFail(http.StatusConflict, "acl_name_shadowed", fmt.Sprintf("list name %q is ambiguous here: this tenant has its own list of that name and %s, and a binding would resolve to this tenant's; rename one of them", name, other))
+	r := aclFail(http.StatusConflict, "acl_name_shadowed", fmt.Sprintf("list name %q is ambiguous here: this tenant has its own list of that name and %s; rename one of them", name, other))
 	return &r
 }
 
@@ -1731,57 +1733,18 @@ func (s *Server) authzExplain(ctx context.Context, focus string, req authzEvalua
 	return aclOK(out)
 }
 
-// aclShadowNote names an applied list whose stored row shadows the
-// config-declared list of the same name, and the tenant that row is in
-// ("" for the shared tenant).
-type aclShadowNote struct {
-	ACL            string `json:"acl"`
-	StoredInTenant string `json:"stored_in_tenant"`
-	Shadows        string `json:"shadows"`
-}
-
 // explainLocks adds to an explain answer what the rule trace cannot show:
-// "shadowed_lists", the applied lists a stored row resolves in place of the
-// config-declared one (RFC FY D4 keeps that order for now), and, when the
-// resource is one group, "governed_by": the lists whose retire question
-// guards leaving or deleting it (aclGroupLists). A binding is not a
+// when the resource is one group, "governed_by": the lists whose retire
+// question guards leaving or deleting it (aclGroupLists). A binding is not a
 // resource a request can name, so it has no such entry; the list it names
-// is the one that governs it. Both are best-effort: a store fault leaves
-// the entry out, never the decision. The caller has passed the list-read
+// is the one that governs it. Best-effort: a store fault leaves the entry
+// out, never the decision. ("shadowed_lists", the stored rows that resolved
+// in place of a config-declared list, is gone: a config list now resolves
+// first, review 2026-11-29 M1.) The caller has passed the list-read
 // gate. subjectTenant is where the explained set's lists resolve; focus is
 // the tenant the request addresses (an admin's ?tenant=), which holds the
 // group — the legacy admin's own set is in "default" whatever it focuses.
-func (s *Server) explainLocks(ctx context.Context, subjectTenant, focus string, applied []authz.Binding, res authz.Resource, out map[string]any) {
-	if static := s.aclStatic(); static != nil {
-		var notes []aclShadowNote
-		seen := map[string]bool{}
-		for _, b := range applied {
-			if _, declared := static.ACLs[b.ACL]; !declared || seen[b.ACL] {
-				continue
-			}
-			seen[b.ACL] = true
-			// The resolver's order (aclres storedACL): the tenant's row,
-			// then the shared tenant's.
-			order := []string{subjectTenant}
-			if subjectTenant != "" {
-				order = append(order, "")
-			}
-			for _, t := range order {
-				live, err := s.aclLiveList(ctx, t, b.ACL)
-				if err != nil {
-					slog.WarnContext(ctx, "authz: explain could not check a list for shadowing", "tenant", t, "name", b.ACL, "err", err)
-					break
-				}
-				if live {
-					notes = append(notes, aclShadowNote{ACL: b.ACL, StoredInTenant: t, Shadows: aclres.SourceConfig})
-					break
-				}
-			}
-		}
-		if len(notes) > 0 {
-			out["shadowed_lists"] = notes
-		}
-	}
+func (s *Server) explainLocks(ctx context.Context, _, focus string, _ []authz.Binding, res authz.Resource, out map[string]any) {
 	group, isGroup := strings.CutPrefix(res.Name, "group:")
 	if res.Type != "principal" || !isGroup || group == "" || strings.Contains(group, "*") {
 		return

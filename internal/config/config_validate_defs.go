@@ -68,7 +68,29 @@ func validateChannels(c *Config) error {
 
 // validateMCPServers checks the static MCP servers. Part of validate.
 func validateMCPServers(c *Config) error {
+	var credentialEnvs map[string]bool
 	for name, srv := range c.MCPServers {
+		if len(srv.PassEnv) > 0 {
+			if srv.Transport != "stdio" {
+				return fmt.Errorf("mcp_servers.%s: pass_env applies only to a stdio server, which is a child process", name)
+			}
+			if credentialEnvs == nil {
+				credentialEnvs = c.CredentialEnvNames()
+				// loomcycle's own AWS secrets, while a provider signs with
+				// them (as validateAWSSecretAllowlists).
+				for _, pc := range c.Providers {
+					if pc.Auth != nil {
+						for _, n := range awsSecretEnvNames {
+							credentialEnvs[n] = true
+						}
+						break
+					}
+				}
+			}
+			if err := ValidatePassEnv(srv.PassEnv, credentialEnvs); err != nil {
+				return fmt.Errorf("mcp_servers.%s: %w", name, err)
+			}
+		}
 		switch srv.Transport {
 		case "stdio":
 			if srv.Command == "" {

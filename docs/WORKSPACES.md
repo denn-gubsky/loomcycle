@@ -145,6 +145,8 @@ The runtime starts `loomcycle worker --role workspace` as its child on a Unix so
 
 **It runs every command as the runtime's own user, with no isolation.** The child's environment is scrubbed and a command sees only `PATH`, but it runs as the same user: it can read the runtime's data directory and database, its config and secrets files, and on Linux the runtime's environment through `/proc`, provider keys included. The boot log says so, and so does `loomcycle doctor`. Use local mode only where you trust every agent that may use it.
 
+**Local mode is for one principal.** Where more than one principal can sign in — a sign-in gate is configured, or there is more than one credential (the legacy `LOOMCYCLE_AUTH_TOKEN`, each config principal whose token is set, and the live operator tokens in the store, which the boot counts after config load) — config load and the boot refuse it, naming the reason, because every principal would share the runtime user's reach. Set `workspace.local_shared: true` to accept that; `loomcycle doctor` then reports who shares it. On a shared install run commands on `container`-engine workers instead (`mode: remote`).
+
 The local worker serves **one tenant**. With `workspace.local.tenant` unset it serves the tenant a run on this install carries when its request names none, worked out at boot (the boot log and `loomcycle doctor` name it and say why):
 
 - **Open mode** (no `LOOMCYCLE_AUTH_TOKEN`, no config principals): a run keeps the `tenant_id` its request names, and one that names none has the empty tenant. The local worker serves the empty tenant, so a run needs no `tenant_id` at all. Only the local worker ever serves the empty tenant; a network worker never does.

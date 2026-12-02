@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -209,6 +210,35 @@ func TestOntologySignals_ReservedFieldIsNotListed(t *testing.T) {
 			t.Errorf("Invoice = %+v, want currency alone on 6 chunks", c)
 		}
 		for _, name := range []string{"classification", "principal", "provenance", "merged_into", "_remote", "aliases"} {
+			if !runtimeChunkField(name) {
+				t.Errorf("%s is not a runtime field", name)
+			}
+		}
+	})
+}
+
+// TestOntologySignals_ImageAssetFieldsAreNotListed — the fields set_asset writes on
+// a chunk (kind, media_type, size, filename) are the runtime's, so a class whose
+// chunks carry them, here through an image re-typed to the class, is not asked to
+// declare them; a field beside them still is.
+func TestOntologySignals_ImageAssetFieldsAreNotListed(t *testing.T) {
+	fieldsOnBothTiers(t, func(t *testing.T, f *signalsFixture) {
+		png := base64.StdEncoding.EncodeToString([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x01})
+		for _, doc := range []string{f.plainDoc(), f.plainDoc()} {
+			for _, id := range f.typed(doc, "Invoice", 3, map[string]any{"currency": "c"}) {
+				f.exec(f.op, map[string]any{"op": "set_asset", "scope": "tenant", "id": id,
+					"media_type": "image/png", "data": png, "filename": "scan.png"})
+				got := f.exec(f.op, map[string]any{"op": "get_chunk", "scope": "tenant", "id": id})
+				f.exec(f.op, map[string]any{"op": "update_chunk", "scope": "tenant", "id": id,
+					"type": "Invoice", "revision": got["revision"]})
+			}
+		}
+		s, _ := f.maintain(signalUndeclaredFields)
+		c := f.fieldClass(s, "Invoice")
+		if c == nil || len(c.Fields) != 1 || c.Fields[0].Name != "currency" || c.Fields[0].Chunks != 6 {
+			t.Errorf("Invoice = %+v, want currency alone on 6 chunks", c)
+		}
+		for _, name := range []string{"kind", "media_type", "size", "filename"} {
 			if !runtimeChunkField(name) {
 				t.Errorf("%s is not a runtime field", name)
 			}

@@ -20,11 +20,22 @@ func WithMode(ctx context.Context, m Mode) context.Context {
 	return context.WithValue(ctx, ctxKeyMode{}, m)
 }
 
-// ModeFrom returns the stamped mode; compat when none is stamped (a path
-// nobody wired the resolver into decides as it did before RFC EY).
-func ModeFrom(ctx context.Context) Mode {
+// ModeFrom returns the mode a request is evaluated under when no compiled set
+// is at hand: the stamped one, else ModeOf's fallback.
+func ModeFrom(ctx context.Context) Mode { return ModeOf(ctx, nil) }
+
+// ModeOf returns the mode a request is evaluated under: the one its surface
+// stamped, else the deployment's mode the set eff was compiled under (the
+// resolver records it), else compat. An unstamped ctx used to read as compat
+// even on an enforce deployment, so a path that forgot to stamp dropped
+// enforce without a sound (review 2026-11-29, B-5). Every surface stamps
+// today; this is the floor for one that does not.
+func ModeOf(ctx context.Context, eff *Effective) Mode {
 	if m, ok := ctx.Value(ctxKeyMode{}).(Mode); ok && m != "" {
 		return m
+	}
+	if eff != nil && eff.mode != "" {
+		return eff.mode
 	}
 	return ModeCompat
 }
@@ -149,7 +160,7 @@ func EvaluateScope(ctx context.Context, eff *Effective, action string, res Resou
 }
 
 func evaluate(ctx context.Context, eff *Effective, action string, res Resource, legacyAllowed bool, decide func(*Effective, Request) Decision) GateResult {
-	mode := ModeFrom(ctx)
+	mode := ModeOf(ctx, eff)
 	if eff == nil {
 		if mode == ModeEnforce {
 			return GateResult{Unavailable: true}

@@ -854,7 +854,7 @@ func (s *Server) endAppSignInsBeforeReEnable(ctx context.Context, tenant, subjec
 	if err != nil || u.Status != "disabled" {
 		return nil // a missing user is the handler's to report
 	}
-	_, err = s.endSubjectCredentials(ctx, tenant, subject, credAppSignIns)
+	_, err = s.endSubjectCredentials(ctx, tenant, subject, teardownReEnable)
 	return err
 }
 

@@ -124,7 +124,7 @@ func TestUserDisable_RetiresThePersonalWorkerToken(t *testing.T) {
 	if err != nil || !slices.ContainsFunc(revocable, func(r store.OperatorTokenDefRow) bool { return r.DefID == worker.DefID }) {
 		t.Errorf("erasure's revocable tokens leave out the worker token: %v", err)
 	}
-	if _, err := s.retireDelegatedUserTokens(ctx, "acme", "alice"); err != nil {
+	if _, err := s.retireDelegatedUserTokens(ctx, "acme", "alice", true, true); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.OperatorTokenDefGet(ctx, worker.DefID)

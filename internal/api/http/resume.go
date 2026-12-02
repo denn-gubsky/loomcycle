@@ -1215,13 +1215,14 @@ func (s *Server) resumedIdleTimeout(run store.Run) time.Duration {
 	return s.cfg().Env.InteractiveIdleTimeout
 }
 
-// resumedIdleExtend is a resumed run's IdleExtend (RFC HI D4): a top-level
-// run's, as for a live one; a sub-run, which has no idle timeout, has none.
-func (s *Server) resumedIdleExtend(run store.Run) func(context.Context) time.Time {
+// resumedIdleExtend is a resumed run's IdleExtend (RFC HI D4, RFC HL B16): a
+// top-level run's, as for a live one; a sub-run, which has no idle timeout,
+// has none.
+func (s *Server) resumedIdleExtend(run store.Run, stateful bool) func(context.Context, time.Time) time.Time {
 	if isSubRun(run) {
 		return nil
 	}
-	return s.idleExtendFor(run.ID)
+	return laterIdleExtend(s.idleExtendFor(run.ID), s.workspaceHoldFor(run.ID, stateful))
 }
 
 // isSubRun reports whether a row is a spawned child. Every sub-run row carries

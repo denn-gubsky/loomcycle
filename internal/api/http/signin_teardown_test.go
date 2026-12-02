@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -128,9 +129,9 @@ func TestPasswordChange_EndsAppSignInsAndTokensButKeepsThisBrowser(t *testing.T)
 // signInPrimitives are the calls that end one kind of sign-in, and the only
 // functions allowed to make each: everything else asks endSubjectCredentials.
 var signInPrimitives = map[string]string{
-	"endSubjectAppSignIns":         "endSubjectCredentials",
-	"retireDelegatedUserTokens":    "endSubjectCredentials",
-	"UISessionRevokeSubject":       "endSubjectCredentials",
+	"endSubjectAppSignIns":         "endSubjectCredentialsOf",
+	"retireDelegatedUserTokens":    "endSubjectCredentialsOf",
+	"UISessionRevokeSubject":       "endSubjectCredentialsOf",
 	"OAuthFamilyRevokeSubject":     "endSubjectAppSignIns",
 	"OAuthTokenRetireEndedSignIns": "endSubjectAppSignIns",
 	// One passkey's sessions, when that passkey is removed.
@@ -322,4 +323,161 @@ func TestCredentialRemoval_EndsSignInsEvenWhenALaterStepFails(t *testing.T) {
 		t.Fatalf("precondition: the injected fault did not fail the request: %d %v", code, body)
 	}
 	assertFamilyRevoked(t, f.st, "fam-removal", "a credential removal that then failed")
+}
+
+// seedPersonalWorkerToken writes a live personal worker token of (acme,
+// subject), as the per-user mint with purpose personal_worker does.
+func seedPersonalWorkerToken(t *testing.T, st store.Store, defID, subject string) {
+	t.Helper()
+	if _, err := st.OperatorTokenDefCreate(context.Background(), store.OperatorTokenDefRow{DefID: defID, Name: "w-" + defID,
+		TenantID: "acme", Subject: subject, TokenHash: "hash-" + defID, AllowedScopes: []string{auth.ScopeWorkersAttach},
+		RestrictionsJSON: `{"worker_personal":true}`}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertTokenActive(t *testing.T, st store.Store, defID, after string, want bool) {
+	t.Helper()
+	row, err := st.OperatorTokenDefGet(context.Background(), defID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokenActive(row) != want {
+		t.Fatalf("after %s the token %s is active=%v, want %v", after, defID, tokenActive(row), want)
+	}
+}
+
+// A person's own password reset or change ends their sign-in tokens but not
+// the personal worker token an operator minted for their machine, which they
+// cannot mint again themselves (review 2026-11-29 A-3, ruling R7). A disable
+// still ends it.
+func TestPasswordResetAndChange_KeepThePersonalWorkerToken(t *testing.T) {
+	f := newGateFixture(t)
+	a := f.redeemed(t, "local", "wes@example.com", f.inviteCode(t, bAcmeOp, "local", `{}`))
+	_, subject := a.me()
+	seedPersonalWorkerToken(t, f.st, "def_pw_worker", subject)
+	code, b := f.call(t, bAcmeOp, "POST", "/v1/_users/"+subject+"/tokens", `{}`)
+	if code != http.StatusCreated {
+		t.Fatalf("mint a user token: %d %v", code, b)
+	}
+	member, _ := b["def_id"].(string)
+
+	if code, body := a.do("POST", "/v1/_auth/password", jsonBody(t, map[string]string{"current_password": goodPassword, "new_password": "the wes account passphrase two"})); code != http.StatusNoContent {
+		t.Fatalf("change: %d %v", code, body)
+	}
+	assertTokenActive(t, f.st, "def_pw_worker", "a password change", true)
+	if member != "" {
+		assertTokenActive(t, f.st, member, "a password change", false)
+	}
+
+	rst := f.resetCode(t, bAcmeOp, "local", jsonBody(t, map[string]string{"subject": subject}))
+	if code, body := f.browser(t).do("POST", "/v1/_auth/reset", jsonBody(t, map[string]string{"code": rst, "password": "a reset passphrase for wes"})); code != http.StatusOK {
+		t.Fatalf("complete the reset: %d %v", code, body)
+	}
+	assertTokenActive(t, f.st, "def_pw_worker", "a password reset", true)
+
+	if _, err := f.srv.endSubjectCredentials(context.Background(), "acme", subject, teardownDisable); err != nil {
+		t.Fatal(err)
+	}
+	assertTokenActive(t, f.st, "def_pw_worker", "a disable", false)
+}
+
+// The teardown table, cell by cell: what each event ends. A new event, or a
+// new kind of sign-in, is placed here on purpose rather than inherited by a
+// predicate (the personal worker token once fell into a credential change's
+// set because it counts as the person's token, review 2026-11-29 A-3).
+func TestTeardownKinds_EachEventEndsWhatTheTableSays(t *testing.T) {
+	const (
+		app, member, worker, web = credAppSignIns, credDelegatedTokens, credPersonalWorkerTokens, credWebSessions
+	)
+	want := map[teardownEvent]subjectCredentials{
+		teardownDisable:           app | member | worker | web,
+		teardownDelete:            app | member | worker | web,
+		teardownCredentialRemoval: app | member | worker | web,
+		teardownErasure:           app | member | worker,
+		teardownPasswordReset:     app | member | web,
+		teardownPasswordChange:    app | member | web,
+		teardownFactorRemoval:     app | member,
+		teardownReEnable:          app,
+	}
+	for ev, w := range want {
+		if got := teardownKinds(ev); got != w {
+			t.Errorf("teardownKinds(%s) = %04b, want %04b", ev, got, w)
+		}
+	}
+	// Every event the package declares is in the table above.
+	f, err := parser.ParseFile(token.NewFileSet(), "signin_teardown.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := 0
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, sp := range g.Specs {
+			vs := sp.(*ast.ValueSpec)
+			if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "teardownEvent" {
+				continue
+			}
+			for _, v := range vs.Values {
+				lit, ok := v.(*ast.BasicLit)
+				if !ok {
+					t.Fatalf("a teardownEvent constant is not a string literal: %T", v)
+				}
+				declared++
+				ev := teardownEvent(strings.Trim(lit.Value, "\""))
+				if _, ok := want[ev]; !ok {
+					t.Errorf("event %q is declared but not in the table this test pins", ev)
+				}
+			}
+		}
+	}
+	if declared != len(want) {
+		t.Errorf("found %d declared events, the table pins %d", declared, len(want))
+	}
+}
+
+// Every teardown names its event by one of the declared constants, never a
+// string: an untyped string would compile and fall to teardownKinds' default.
+func TestSignInTeardown_EveryCallNamesADeclaredEvent(t *testing.T) {
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "endSubjectCredentials" && sel.Sel.Name != "endSubjectCredentialsOf") || len(call.Args) < 4 {
+				return true
+			}
+			found++
+			// endSubjectCredentials hands its own event on.
+			if id, ok := call.Args[3].(*ast.Ident); ok && name == "signin_teardown.go" && id.Name == "ev" {
+				return true
+			}
+			if id, ok := call.Args[3].(*ast.Ident); !ok || !strings.HasPrefix(id.Name, "teardown") {
+				t.Errorf("%s: %s is not given a declared teardown event", fset.Position(call.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	if found < 10 {
+		t.Errorf("found %d teardown calls; the census is not reading the callers", found)
+	}
 }

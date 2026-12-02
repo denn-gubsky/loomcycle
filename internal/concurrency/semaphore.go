@@ -96,7 +96,9 @@ type userQuotaGate interface {
 	// CountAdmitted counts a run that was admitted before, whatever the cap:
 	// a resumed run (WaitForUser).
 	CountAdmitted(ctx context.Context, tenantID, userID string) error
-	Release(ctx context.Context, tenantID, userID string)
+	// Release gives one slot back. An error means it was not given back:
+	// the caller retries (releaseInBackground).
+	Release(ctx context.Context, tenantID, userID string) error
 	// Snapshot is every user with a run held, as (tenant, user) pairs.
 	Snapshot(ctx context.Context) ([]UserCount, error)
 }
@@ -580,7 +582,9 @@ func (s *Semaphore) ReleaseUserSlot(ctx context.Context, tenantID, userID string
 	if qs == nil || userID == "" {
 		return
 	}
-	qs.Release(ctx, tenantID, userID)
+	if err := qs.Release(ctx, tenantID, userID); err != nil {
+		slog.Error("concurrency: giving back a resumed run's per-user slot failed; the sweeper's recount restores it", "tenant", tenantID, "user", userID, "err", err)
+	}
 }
 
 // releaseInBackground decouples the caller from a slow DB Release.
@@ -590,13 +594,40 @@ func (s *Semaphore) ReleaseUserSlot(ctx context.Context, tenantID, userID string
 // its own bounded context so a permanently-down DB can't leak
 // goroutines indefinitely. It returns at once; the Release runs in its own
 // goroutine.
+//
+// A failed Release is tried again with a doubling delay, releaseAttempts
+// times in all (about 16 s of waiting): a slot whose release was dropped
+// after one try stayed counted for good, and at the cap kept its user out on
+// every replica (H-1 of the 2026-11-29 review). After the last attempt the
+// replicas sweeper's recount gives it back (coord reconcileQuotas).
 func releaseInBackground(qs userQuotaGate, key userKey) {
 	safego.Go(context.Background(), "concurrency.quota_release", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		qs.Release(ctx, key.tenant, key.user)
+		delay := releaseFirstRetry
+		for attempt := 1; ; attempt++ {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := qs.Release(ctx, key.tenant, key.user)
+			cancel()
+			if err == nil {
+				return
+			}
+			if attempt == releaseAttempts {
+				slog.Error("concurrency: per-user slot release failed; the sweeper's recount restores it", "tenant", key.tenant, "user", key.user, "attempts", attempt, "err", err)
+				return
+			}
+			slog.Warn("concurrency: per-user slot release failed; retrying", "tenant", key.tenant, "user", key.user, "attempt", attempt, "retry_in", delay, "err", err)
+			time.Sleep(delay)
+			delay *= 2
+		}
 	})
 }
+
+// releaseAttempts and releaseFirstRetry bound releaseInBackground's retry:
+// 250 ms doubling, six attempts. The whole budget stays well inside the
+// recount's grace, so a release still being retried is never recounted too.
+const (
+	releaseAttempts   = 6
+	releaseFirstRetry = 250 * time.Millisecond
+)
 
 // Stats returns a snapshot for /metrics or admin views. The PerUser
 // map is a defensive copy — callers can iterate without holding s.mu.

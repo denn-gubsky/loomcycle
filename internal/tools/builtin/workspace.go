@@ -19,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 )
 
 // Workspace is the agent's way into workspaces (RFC GW): directories on a
@@ -57,6 +58,9 @@ type Workspace struct {
 	// GitAuthorName and GitAuthorEmail sign a git workspace's git_commit
 	// (LOOMCYCLE_GIT_AUTHOR_NAME / _EMAIL); empty: the agent's name.
 	GitAuthorName, GitAuthorEmail string
+	// Link is workspace.link, resolved (RFC HL P2): whether a workspace may
+	// declare channels, and how many. Off unless enabled.
+	Link config.WorkspaceLinkConfig
 }
 
 func (w *Workspace) Name() string { return "Workspace" }
@@ -68,6 +72,7 @@ func (w *Workspace) Description() string {
 		"run_cell (`code`, optional `kernel` python|node, `timeout_s`) runs code in an interpreter that keeps its variables between cells, reset_kernel starts it clean. " +
 		"view (`path`) shows you a PNG, JPEG, GIF or WebP from the workspace as a picture, e.g. a chart you drew. " +
 		"start (`command`, optional `cwd`, `port`) runs a command that keeps running after the call, a server, and returns its id; stop (`server`) ends it; logs (`server`) reads its latest output, or without server lists the servers; request (`port`, `method`, `path`, optional `headers`, `body`) sends one HTTP request to a port a running server of the workspace declared and returns its status, headers and body (cut at 1 MiB); screenshot (`port`, optional `path`, `width`, `height`) loads that port's page (default /) in a headless browser in the workspace and shows you the picture, on a worker whose sessions carry the browser; expose (`port`, optional `title`, `kind` page|panel, `idle_timeout_s`) publishes that port to your user as a page in their chat and returns its base_path, unexpose (`port`) withdraws it; await (optional `timeout_s`) returns the next update your application posted to the address its servers find in LOOMCYCLE_UPDATE_URL (what the person did in the page), or timed_out. " +
+		"With your workspace.link grant, open's `channels` declares the workspace's channels, the messaging between you and its programs (name to {from: app|agent, wake?, listen?, bounds, schema?}); channels (`name`, `channels`) replaces that declaration, dropping the channels it no longer names with their messages; status shows it. " +
 		"git_status, git_diff (optional `path`, `staged`, `rev`), git_log (optional `rev`, `max`) read a git workspace's repository; git_commit (`message`, optional `paths`, `all`), git_branch (optional `create`, `from`; without create lists them) and git_checkout (`branch`, or `rev` detached) change it; or use git in exec. " +
 		"git_fetch (`name`) brings a git workspace's forge branches in as origin/*; git_pull also fast-forwards the current branch to its origin/ twin (when it has diverged, merge or rebase with exec); git_push (optional `force`) pushes your own branch, and only it, to the forge (needs your git_remote push). " +
 		"share (`name`, `with`: another run of your user by its agent id, `access`: read or read_write, optional `connect`: also its exposed pages) and unshare (`name`, `with`). " +
@@ -83,12 +88,13 @@ func (w *Workspace) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":               {"type": "string", "enum": ["open","release","list","status","toolchains","exec","read","write","edit","glob","grep","share","unshare","run_cell","reset_kernel","view","start","stop","logs","request","await","expose","unexpose","screenshot","checkpoint","checkpoints","restore","delete_checkpoint","fork","save_template","delete_template","templates","git_fetch","git_pull","git_push","git_status","git_diff","git_log","git_commit","git_branch","git_checkout"]},
+			"op":               {"type": "string", "enum": ["open","release","list","status","toolchains","exec","read","write","edit","glob","grep","share","unshare","run_cell","reset_kernel","view","start","stop","logs","request","await","channels","expose","unexpose","screenshot","checkpoint","checkpoints","restore","delete_checkpoint","fork","save_template","delete_template","templates","git_fetch","git_pull","git_push","git_status","git_diff","git_log","git_commit","git_branch","git_checkout"]},
 			"name":             {"type": "string", "description": "The workspace's name, your label for it within this run: 1-64 letters, digits, '.', '-', '_'. Every op but list takes it. A workspace shared with you: <name>@<owner agent id> (read, write, edit, glob, grep only)."},
 			"with":             {"type": "string", "description": "share/unshare: the agent id of the run to share with: your parent, a child, a sibling or another run of your user."},
 			"access":           {"type": "string", "enum": ["read","read_write"], "description": "share: read (read, glob, grep and copying files out) or read_write (also writing files in). Never commands."},
 			"lifetime":         {"type": "string", "enum": ["ephemeral","durable"], "description": "open: ephemeral (default, gone when your run ends) or durable (kept under your user and this name for your next run; needs workspace.durable)."},
 			"root":             {"type": "string", "description": "open: a folder of your user's own machine, by the name their personal worker offers it under; the workspace IS that folder, the user's real files (needs workspace.roots; not with template, toolchain or lifetime durable). Checkpoints, fork, templates and shares are refused on it, and release leaves the folder."},
+			"channels":         {"type": "object", "description": "open, channels: the workspace's declared channels, the messaging between you and the programs you run in it: channel name (1-32 of a-z 0-9 _ -) to {from: app|agent, wake?, listen?, max_messages?, ttl_s?, max_per_minute?, max_bytes?, schema?}. Replaces the declaration; {} declares none. Needs workspace.link."},
 			"discard":          {"type": "boolean", "description": "release: delete a durable workspace, files and all, instead of keeping it (default false)."},
 			"connect":          {"type": "boolean", "description": "share: also let the peer send requests to the ports you exposed (needs your workspace.connect grant; default false)."},
 			"toolchain":        {"type": "string", "description": "open: a toolchain the worker must carry, e.g. python, node, go, cpp (op toolchains lists those on offer). Omit it and toolchains for a general workspace, on a worker with python and node."},
@@ -156,7 +162,7 @@ func (w *Workspace) InputSchema() json.RawMessage {
 // another op takes is refused, as a misspelt one is: silently dropping it
 // would do something the caller did not ask for.
 var workspaceOpArgs = map[string][]string{
-	"open":         {"name", "toolchain", "toolchains", "egress", "template", "lifetime", "root", "repo", "branch", "base", "credential"},
+	"open":         {"name", "toolchain", "toolchains", "egress", "template", "lifetime", "root", "repo", "branch", "base", "credential", "channels"},
 	"release":      {"name", "discard"},
 	"list":         {},
 	"status":       {"name"},
@@ -188,6 +194,8 @@ var workspaceOpArgs = map[string][]string{
 	"request": {"name", "port", "method", "path", "headers", "body"},
 	// RFC GW §5.3: the next update the workspace's application posted.
 	"await": {"name", "timeout_s"},
+	// RFC HL §2: replace the declaration of the run's own workspace.
+	"channels": {"name", "channels"},
 	// RFC GW §5.3: publish a port to the run's user, and withdraw it.
 	"expose":   {"name", "port", "title", "kind", "idle_timeout_s"},
 	"unexpose": {"name", "port"},
@@ -263,6 +271,9 @@ var workspaceOpGrant = map[string]string{
 	// expose puts model-written active content in front of a person: its
 	// own grant (RFC GW §7). Withdrawing it needs the same.
 	"expose": "expose", "unexpose": "expose",
+	// Declaring channels needs workspace.link (RFC HL §7, B17); so does open
+	// with channels, checked beside open's own grant.
+	"channels": "link",
 	// A screenshot loads a server's page (RFC GW §5.8: grant connect), and
 	// the page's scripts run in the session, reaching what a command there
 	// reaches, as the owner's request does (exec, D-P9-20): so both, never
@@ -362,6 +373,10 @@ type workspaceInput struct {
 	// Width and Height are screenshot's viewport; zero is the default.
 	Width  int `json:"width"`
 	Height int `json:"height"`
+	// Channels is open's and op=channels's declaration (RFC HL §2), parsed
+	// by workspacelink.ParseDeclaration: empty when absent (open keeps the
+	// declaration), and the literal null or {} declares none.
+	Channels json.RawMessage `json:"channels"`
 }
 
 // workspaceRefusal is a failure the model sees: a class and a detail.
@@ -372,6 +387,16 @@ func workspaceRefusal(class, detail string) tools.Result {
 	}
 	b, _ := json.Marshal(out)
 	return tools.Result{Text: string(b), IsError: true}
+}
+
+// refusalParts reads back the class and detail of a workspaceRefusal.
+func refusalParts(res tools.Result) (class, detail string) {
+	var r struct {
+		Error  string `json:"error"`
+		Detail string `json:"detail"`
+	}
+	_ = json.Unmarshal([]byte(res.Text), &r)
+	return r.Error, r.Detail
 }
 
 func workspaceOK(v any) tools.Result {
@@ -399,6 +424,13 @@ func (w *Workspace) Execute(ctx context.Context, input json.RawMessage) (tools.R
 }
 
 func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Result, error) {
+	declares := in.Op == "channels" || len(in.Channels) > 0
+	// Over the MCP server a workspace declares no channels (RFC HL P2,
+	// ruling 3): said before the grant, which a session never holds, so the
+	// refusal names the reason.
+	if _, mcp := lifecycle.PrincipalOwnerFrom(ctx); declares && mcp && tools.RunID(ctx) == "" {
+		return workspaceRefusal("not_over_mcp", "channels are declared inside a run; over the MCP server a workspace has none"), nil
+	}
 	// 1. The grant.
 	pol := tools.PolicyOf(ctx).Workspace
 	granted := false
@@ -425,11 +457,21 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 		granted = pol.Templates
 	case "open_or_templates":
 		granted = pol.Open || pol.Templates
+	case "link":
+		granted = pol.Link
 	default:
 		granted = pol.Allows(need)
 	}
 	if !granted {
 		return workspaceRefusal("not_granted", fmt.Sprintf("this agent's workspace grant does not allow %s", in.Op)), nil
+	}
+	if declares {
+		if !pol.Link {
+			return workspaceRefusal("not_granted", "this agent's workspace grant does not allow declaring channels (workspace.link)"), nil
+		}
+		if !w.Link.Enabled {
+			return workspaceRefusal("link_off", "this runtime does not let workspaces declare channels (workspace.link.enabled is off)"), nil
+		}
 	}
 	switch in.Lifetime {
 	case "", store.WorkspaceLifetimeEphemeral:
@@ -528,6 +570,7 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 		out := map[string]any{"name": row.Name, "state": string(row.State), "engine": row.Engine}
 		withRoot(out, row.Root)
 		withEgress(out, row.Egress)
+		withChannels(out, row.Channels)
 		if row.State == store.WorkspaceReady {
 			exists, err := w.Manager.Status(ctx, row)
 			if err != nil {
@@ -560,6 +603,8 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 		return w.request(ctx, row, in), nil
 	case "await":
 		return w.await(ctx, row, in), nil
+	case "channels":
+		return w.setChannels(ctx, row, in), nil
 	case "expose", "unexpose":
 		return w.exposeOp(ctx, owner, in), nil
 	case "screenshot":
@@ -615,7 +660,7 @@ func workspaceError(err error, name string) tools.Result {
 		return workspaceRefusal("not_granted", err.Error())
 	case errors.Is(err, lifecycle.ErrDurableNoUser), errors.Is(err, lifecycle.ErrDurableTemplate):
 		return workspaceRefusal("invalid_argument", err.Error())
-	case errors.Is(err, lifecycle.ErrDurableOverMCP), errors.Is(err, lifecycle.ErrRootOverMCP):
+	case errors.Is(err, lifecycle.ErrDurableOverMCP), errors.Is(err, lifecycle.ErrRootOverMCP), errors.Is(err, lifecycle.ErrLinkOverMCP):
 		return workspaceRefusal("not_over_mcp", err.Error())
 	case errors.Is(err, lifecycle.ErrRootRefused):
 		return workspaceRefusal(workspace.ClassNotOnRoot, err.Error())
@@ -637,7 +682,7 @@ func workspaceError(err error, name string) tools.Result {
 		return workspaceRefusal("invalid_share_target", err.Error())
 	case errors.Is(err, lifecycle.ErrShareLimit):
 		return workspaceRefusal("limit", err.Error())
-	case errors.Is(err, lifecycle.ErrShareBusy):
+	case errors.Is(err, lifecycle.ErrShareBusy), errors.Is(err, lifecycle.ErrChannelsBusy):
 		return workspaceRefusal("busy", err.Error())
 	case errors.Is(err, lifecycle.ErrGitAccess):
 		return workspaceRefusal("git_access_denied", err.Error())
@@ -676,6 +721,15 @@ func (w *Workspace) open(ctx context.Context, o lifecycle.Owner, pol tools.Works
 		return refusal
 	}
 	req := lifecycle.OpenRequest{Name: in.Name, Engine: pol.Engine, Egress: routes, Lifetime: in.Lifetime, Root: in.Root}
+	if len(in.Channels) > 0 {
+		// Checked before anything is placed; the lifecycle writes it once
+		// the workspace is open (a repeated open replaces it, ruling 11).
+		decl, refusal, ok := w.parseChannels(in.Channels)
+		if !ok {
+			return refusal
+		}
+		req.Channels = &decl
+	}
 	// A root is the user's own folder as it is; a git workspace is a clone
 	// the runtime makes (RFC GW P11). One workspace is never both.
 	if in.Root != "" && in.Repo != "" {
@@ -814,6 +868,13 @@ func (w *Workspace) toolchains(o lifecycle.Owner, pol tools.WorkspacePolicyValue
 
 func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifecycle.OpenRequest) tools.Result {
 	row, err := w.Manager.Open(ctx, o, req)
+	var undeclared *lifecycle.ChannelsNotDeclaredError
+	if errors.As(err, &undeclared) {
+		// The workspace is open: say so, so the model declares again with
+		// op=channels instead of opening it again blindly.
+		class, detail := refusalParts(workspaceError(undeclared.Err, req.Name))
+		return workspaceRefusal(class, fmt.Sprintf("the workspace %q (id %s) is open, but its channels were not declared (%s); declare them with op=channels, do not open it again", undeclared.Name, undeclared.ID, detail))
+	}
 	if err != nil {
 		if req.Template != nil {
 			return templateError(err)
@@ -827,7 +888,60 @@ func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifec
 	}
 	withGit(out, row.Git)
 	withEgress(out, row.Egress)
+	if req.Channels != nil {
+		w.declared(ctx, row, out)
+	}
 	return workspaceOK(out)
+}
+
+// parseChannels reads a declaration (RFC HL §2) under workspace.link's
+// bound on how many channels a workspace declares.
+func (w *Workspace) parseChannels(raw json.RawMessage) (store.WorkspaceChannels, tools.Result, bool) {
+	most := w.Link.MaxChannels
+	if most <= 0 {
+		most = config.DefaultWorkspaceLinkMaxChannels
+	}
+	decl, err := workspacelink.ParseDeclaration(raw, most)
+	if err != nil {
+		return nil, workspaceRefusal("invalid_argument", err.Error()), false
+	}
+	return decl, tools.Result{}, true
+}
+
+// setChannels is op=channels: the run's own workspace's declaration
+// replaced (RFC HL §2). A channel it stops naming is dropped at once,
+// messages and cursors (ruling 12).
+func (w *Workspace) setChannels(ctx context.Context, row store.WorkspaceRow, in workspaceInput) tools.Result {
+	if len(in.Channels) == 0 {
+		return workspaceRefusal("invalid_argument", "channels needs channels: the whole new declaration, or {} for none")
+	}
+	decl, refusal, ok := w.parseChannels(in.Channels)
+	if !ok {
+		return refusal
+	}
+	row, err := w.Manager.SetChannels(ctx, row, decl)
+	if err != nil {
+		return workspaceError(err, in.Name)
+	}
+	out := map[string]any{"name": row.Name}
+	w.declared(ctx, row, out)
+	return workspaceOK(out)
+}
+
+// declared answers a declaration just written, by open or op=channels:
+// the one place both pass after a successful write. The run's listening
+// follows the declaration from here (RFC HL P2, PR 4).
+func (w *Workspace) declared(_ context.Context, row store.WorkspaceRow, out map[string]any) {
+	out["channels"] = map[string]store.WorkspaceChannel{}
+	withChannels(out, row.Channels)
+}
+
+// withChannels names a workspace's declared channels in an answer, by their
+// names within it (@<workspace>/<name> in the Channel tool), when it has any.
+func withChannels(out map[string]any, ch *store.WorkspaceChannels) {
+	if ch != nil {
+		out["channels"] = *ch
+	}
 }
 
 // withRoot names the root a workspace is on (RFC GW P13), by its name only:

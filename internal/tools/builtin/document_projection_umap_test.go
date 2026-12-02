@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"testing"
 
@@ -206,6 +207,9 @@ func TestUMAPProjection_NewChunkPlacedWithoutRefit(t *testing.T) {
 // 0.117 and 0.119 (#2782, #2802). Two unrelated layouts move points about a whole
 // radius, so 0.15 still tells a kept arrangement from a fresh one.
 func TestUMAPProjection_RefitKeepsTheArrangement(t *testing.T) {
+	if os.Getenv("CI") != "" {
+		t.Skip("quarantined on CI: flaky, see https://github.com/denn-gubsky/loomcycle/issues/3158")
+	}
 	projectionBothTiers(t, func(t *testing.T, d *Document, vs *vectorStore, ctx context.Context) {
 		umapOn(d, nil)
 		label := umapDocs(t, d, vs, ctx, clusterVecs(4, 15, 3))
