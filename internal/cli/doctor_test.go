@@ -687,3 +687,28 @@ func TestDoctor_ReportsTheWorkspaceModeAndInertGrants(t *testing.T) {
 		})
 	}
 }
+
+// doctor opens no database, so on a Postgres store with several principals it
+// WARNs to check the SQL Memory temp_file_limit grant; a single-principal or
+// SQLite install is not nagged.
+func TestDoctor_MultiPrincipalPostgresWarnsAboutTheTempFileLimitGrant(t *testing.T) {
+	run := func(stub *stubConfig) string {
+		withTempHome(t)
+		withStubLoader(t, stub)
+		withEnv(t, "LOOMCYCLE_AUTH_TOKEN", "")
+		configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")
+		_ = os.MkdirAll(configDir, 0o755)
+		_ = os.WriteFile(filepath.Join(configDir, "loomcycle.yaml"), []byte("p"), 0o644)
+		var stdout, stderr bytes.Buffer
+		RunDoctor(nil, &stdout, &stderr)
+		return stdout.String()
+	}
+	out := run(&stubConfig{listen: freePort(t), backend: "postgres", pgDSN: "postgres://u:p@h/db", principals: 2, loginable: 2})
+	if !strings.Contains(out, "[WARN]  SQL Memory temp_file_limit") {
+		t.Errorf("multi-principal postgres: want the temp_file_limit WARN:\n%s", out)
+	}
+	out = run(&stubConfig{listen: freePort(t), backend: "postgres", pgDSN: "postgres://u:p@h/db", principals: 1, loginable: 1})
+	if strings.Contains(out, "temp_file_limit") {
+		t.Errorf("single principal: no temp_file_limit WARN expected:\n%s", out)
+	}
+}
