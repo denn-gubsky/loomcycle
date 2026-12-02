@@ -5,7 +5,7 @@
 
 import { sentAtOf, type ConversationRouter, type FileIn, type Identified, type MessageOptions } from "@loomcycle/bridge-core";
 
-import { audioFileOf, FILE_DOWNLOAD_INFO, filesOf, type TeamsAttachment } from "./voice.js";
+import { audioFileOf, FILE_DOWNLOAD_INFO, filesOf, type TeamsAttachment, type TeamsSender } from "./voice.js";
 
 /** The subset of a message activity this module reads. */
 export interface MessageFields {
@@ -13,6 +13,8 @@ export interface MessageFields {
   /** When Teams says the activity was sent: a Date from the SDK's types, an
    *  ISO string on the wire. */
   timestamp?: Date | string;
+  /** The sender, for the check that a file link is in their own OneDrive. */
+  sender?: TeamsSender;
 }
 
 /** seenOf is an activity's date for the router, from its timestamp: what
@@ -53,8 +55,8 @@ export async function routeMessage<TRef>(
   filesOn = false,
   graphFiles: readonly FileIn[] = [],
 ): Promise<void> {
-  const audio = voiceOn && id.ok && id.scope === "personal" ? audioFileOf(activity.attachments) : undefined;
-  const files = filesOn && id.ok ? [...filesOf(activity.attachments, voiceOn), ...graphFiles] : [];
+  const audio = voiceOn && id.ok && id.scope === "personal" ? audioFileOf(activity.attachments, activity.sender) : undefined;
+  const files = filesOn && id.ok ? [...filesOf(activity.attachments, voiceOn, activity.sender), ...graphFiles] : [];
   const seen = seenOf(activity);
   if (audio) await router.onVoice(id, ref, audio, seen);
   if (files.length > 0) {

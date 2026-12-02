@@ -3910,8 +3910,21 @@ Stream timeouts, the Ollama `num_gpu` and hosted `num_ctx`, and the code-agent b
 | Variable | Default | Effect |
 |---|---|---|
 | `LOOMCYCLE_MCP_ALLOW_PRIVILEGED_TOOLS` | off | `1` lets agents registered through MCP `register_agent` keep Write, Edit and Workspace; otherwise those tools are stripped. |
-| `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO` | off | `1` lets an `MCPServerDef` created at run time use `transport: stdio`, which runs a local command. Static yaml `mcp_servers:` are unaffected. |
+| `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO` | off | `1` lets an `MCPServerDef` created at run time use `transport: stdio`. That is host command execution: the definition's command runs on the core's host as the loomcycle user, for whoever may write MCP server definitions. Such a server starts from `PATH` and its own `env:` (below). Static yaml `mcp_servers:` are unaffected. |
 | `LOOMCYCLE_MCP_RECIPES_ROOT` | unset | Directory overlay of MCP server recipes for the `loomcycle mcp-registry` and `loomcycle import --emit-recipes` commands. |
+
+**A stdio server's environment.** A stdio MCP server does not inherit loomcycle's environment, which holds the provider keys, `LOOMCYCLE_AUTH_TOKEN`, the database DSN and `LOOMCYCLE_SECRET_KEY`. It starts from `PATH`, then the host variables its `pass_env` list names, then its own `env:` entries, which win over a `pass_env` name of the same name. Name in `pass_env` what the server needs from the host, such as its own token or a proxy setting:
+
+```yaml
+mcp_servers:
+  github:
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-github"]
+    pass_env: [GITHUB_PERSONAL_ACCESS_TOKEN, HTTPS_PROXY]
+```
+
+Config load refuses a `pass_env` name that is one of loomcycle's own secrets (`LOOMCYCLE_SECRET_KEY`, `LOOMCYCLE_AUTH_TOKEN`, the DSNs, a principal's `token_env`, any `LOOMCYCLE_` name ending in a secret suffix such as `_TOKEN` or `_KEY`), an OTLP collector-header variable, a provider or tool key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BRAVE_API_KEY`, …), or a variable the config itself names as a credential source (any `*_env` setting, such as a provider's `api_key_env`, and the AWS secrets while a provider signs with them). It refuses `pass_env` on an http server too. An `MCPServerDef` created at run time has no `pass_env`: it starts from `PATH` and its `env:`. Up to v1.177 a stdio server inherited the core's whole environment except `OTEL_*`; a server that relied on an inherited variable now needs it named in `pass_env`.
 
 ### Triggers and background work
 
@@ -4542,11 +4555,11 @@ The audit stream's retention is separate and stays in the environment (`LOOMCYCL
 
 File conversion is the one kind of work whose memory is set by what someone put in a file. One Office document at every extraction cap can take about 700 MiB. Inside the runtime's own process, a file that exhausts memory takes every run on the replica with it. `conversion.mode: local` moves every conversion into **conversion workers**: child processes of the same binary that the runtime starts, supervises and restarts (RFC GO).
 
-**The default is `local` on Linux and `inprocess` everywhere else.** On Linux a child's raised OOM score makes the kernel kill a worker before the runtime; elsewhere nothing steers that choice. Write `mode: inprocess` to keep conversions in the runtime on Linux. When the default cannot start its children (no writable temp directory for the socket, for one), the runtime logs a warning and converts in process; a mode written in the config that cannot start stops the boot instead. A runtime image without ffmpeg or pdftoppm (the distroless one) has none for its children either: recordings, encoded speech and OCR page rendering then need `remote` workers from the `loomcycle-worker` image.
+**The default is `local` on every OS.** A parser crash or a heap blow-up on a hostile file then kills a child, not the runtime, and the helper programs (pdftoppm, ffmpeg, the speech encoder, Typst, the diagram and DjVu tools) run in the children too. On Linux a child's raised OOM score also makes the kernel kill a worker before the runtime; elsewhere nothing steers the kernel's choice under host memory pressure. `mode: inprocess` keeps conversions and the helpers in the runtime, and is only ever your explicit choice. Local workers that cannot start (no writable temp directory for the socket, for one) stop the boot, whether the mode is written or the default; write `mode: inprocess` to run without them. Up to v1.177 the default was `inprocess` off Linux, and a default that could not start fell back to it. A runtime image without ffmpeg or pdftoppm (the distroless one) has none for its children either: recordings, encoded speech and OCR page rendering then need `remote` workers from the `loomcycle-worker` image.
 
 ```yaml
 conversion:
-  mode: local              # local (default on Linux) | inprocess (default elsewhere) | remote | local+remote
+  mode: local              # local (default) | inprocess | remote | local+remote
   queue_wait_s: 60         # how long a conversion waits for a free worker before a busy answer
   quarantine_ttl_s: 3600   # how long a file that killed a worker is refused
   local:
@@ -4736,6 +4749,21 @@ The docker filter (`loomcycle worker --role docker-filter --id <the workspace wo
 | `LOOMCYCLE_DOCKER_FILTER_SESSION_USER` | `65532:65532` | The uid:gid the worker runs its sessions as (its own; the default is the `loomcycle-ws-worker` image's user). A create naming another user is refused. |
 
 `/metrics` adds `loomcycle_workspace_workers`, `loomcycle_workspace_ops_total{op,outcome}` (outcome `ok`, `cancelled` or an error class such as `worker_lost`) and `loomcycle_workspace_worker_deaths_total`.
+
+#### A local worker on a shared install (`workspace.local_shared`)
+
+A local worker (`workspace.mode: local` or `local+remote`) runs every principal's commands as the runtime's own user, so on an install where more than one principal can sign in it hands each of them the runtime's keys, config and store. Config load refuses it there, naming the reason, and the boot checks again after opening the store:
+
+- a sign-in gate is configured (any number of users sign in through it), or
+- there is more than one credential: the legacy `LOOMCYCLE_AUTH_TOKEN`, each config principal whose token is set, and the live operator tokens in the store, which only the boot can count.
+
+`workspace.local_shared: true` accepts it: every principal then shares the runtime user's reach, and `loomcycle doctor` says so and names the reason. `local_shared` with a mode that starts no local worker is refused. On a shared install run commands on `container`-engine workers instead (`mode: remote`). A token minted at run time is counted at the next boot.
+
+```yaml
+workspace:
+  mode: local
+  local_shared: true       # accept a local worker where more than one principal can sign in
+```
 
 #### Pages a client keeps and frames (RFC HI)
 

@@ -4106,9 +4106,13 @@ type MCPServer struct {
 	Command   string            `yaml:"command"` // stdio
 	Args      []string          `yaml:"args"`    // stdio
 	Env       map[string]string `yaml:"env"`     // stdio
-	URL       string            `yaml:"url"`     // http
-	Headers   map[string]string `yaml:"headers"` // http
-	PoolSize  int               `yaml:"pool_size"`
+	// PassEnv names the host variables a stdio server gets from loomcycle's
+	// own environment. A server otherwise starts from PATH plus its env:
+	// entries (see ValidatePassEnv for the names it may never pass).
+	PassEnv  []string          `yaml:"pass_env"` // stdio
+	URL      string            `yaml:"url"`      // http
+	Headers  map[string]string `yaml:"headers"`  // http
+	PoolSize int               `yaml:"pool_size"`
 	// Tools narrows which of the server's discovered tools are
 	// exposed to agents. Empty (default) = expose every tool the server
 	// advertises via tools/list. Use this to opt out of expensive or
@@ -8295,6 +8299,10 @@ func validateAccess(c *Config) error {
 	}
 	// RFC FA: the auth mode, session lifetimes and login gates.
 	if err := resolveAuth(c); err != nil {
+		return err
+	}
+	// After the principals and the gates resolve, which it counts.
+	if err := c.CheckWorkspaceLocalShared(0); err != nil {
 		return err
 	}
 	if r := c.AuditRequiredReason(0); c.Env.AuditStoreOff && r != "" {

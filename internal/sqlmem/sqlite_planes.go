@@ -335,6 +335,11 @@ func (b *sqliteBackend) quarantineLeftovers(ctx context.Context, conn *sql.Conn,
 	}
 	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
 	qpath := strings.TrimSuffix(agentPath, scopeFileSuffix) + quarantineInfix + stamp + scopeFileSuffix
+	// Created 0600 before ATTACH, which would create it under the umask and
+	// leave a window until the chmod below.
+	if err := createPrivateFile(qpath); err != nil {
+		return fmt.Errorf("sqlmem: quarantine leftover document tables: %w", err)
+	}
 	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS `+quarantineAttachName, qpath); err != nil {
 		return fmt.Errorf("sqlmem: quarantine leftover document tables: %w", err)
 	}
@@ -362,6 +367,16 @@ func (b *sqliteBackend) quarantineLeftovers(ctx context.Context, conn *sql.Conn,
 	slog.Error("sqlmem: QUARANTINED rows found under document table names in the agent file of a scope whose documents already moved out; they were NOT merged into the document file. An older release run on this data, or a write past the Memory SQL guard, put them there. Find the file with `find <sqlmem root> -name '*.leftover-<quarantine_stamp>.db'`, inspect it (docs/SQL_MEMORY.md) and merge by hand only what you trust",
 		"quarantine_stamp", stamp, "rows_by_table", counts)
 	return nil
+}
+
+// createPrivateFile creates an empty file at path with mode 0600, failing when
+// it exists. SQLite opens an existing empty file as a new database.
+func createPrivateFile(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- path is built from the scope's own file path
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // quarantineAttachName is the schema a quarantine file is attached under, on the

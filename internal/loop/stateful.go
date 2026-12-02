@@ -105,9 +105,9 @@ func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, e
 		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn}})
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
-	deadline := opts.idleDeadline()
+	since, deadline := time.Now(), opts.idleDeadline()
 	for {
-		m, end := parkForInput(ctx, opts, deadline, pp)
+		m, end := parkForInput(ctx, opts, since, deadline, pp)
 		switch end {
 		case parkGone:
 			return "", false

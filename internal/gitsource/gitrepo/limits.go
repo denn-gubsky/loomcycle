@@ -38,6 +38,19 @@ const (
 // default.
 func (r *Repo) SetLimits(l Limits) { r.limits = l }
 
+// SetContext makes the read walks (log, tree and index reads behind diff and
+// show, branch and tag lists) stop with the context's error once it ends. go-git
+// itself takes no context, so this is what lets an abandoned read end.
+func (r *Repo) SetContext(ctx context.Context) { r.ctx = ctx }
+
+// alive is the context's error once it has ended, else nil.
+func (r *Repo) alive() error {
+	if r.ctx == nil {
+		return nil
+	}
+	return r.ctx.Err()
+}
+
 func (r *Repo) maxFiles() int {
 	if r.limits.MaxFiles > 0 {
 		return r.limits.MaxFiles

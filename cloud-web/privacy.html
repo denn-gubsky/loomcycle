@@ -77,7 +77,7 @@ footer .meta { margin-left: auto; }
     <span class="kicker">Privacy</span>
     <h1>What loomcycle.cloud keeps, and who sees it</h1>
     <p>loomcycle.cloud is a shared preview of the loomcycle runtime. Everyone who is approved works in one shared workspace. This page says what that means for your data.</p>
-    <p>Last updated 7 November 2026.</p>
+    <p>Last updated 1 December 2026.</p>
   </section>
 
   <hr class="rule" />
@@ -115,6 +115,7 @@ footer .meta { margin-left: auto; }
           <li>Sign-in records: when you signed in, how, and from which network address.</li>
           <li>An audit trail of account actions, such as invites, approvals, sign-ins and erasures.</li>
           <li>Your conversations, what your agents remember for you, and usage records of the model calls they made.</li>
+          <li>If you send voice messages through the Telegram bot (when the operator has switched voice on): the text transcribed from a recording, which is kept as part of your conversation like any message you type. The recording itself is not added to your conversation.</li>
         </ul>
       </div>
     </div>
@@ -149,6 +150,7 @@ footer .meta { margin-left: auto; }
         <p>You sign in to this website with your Google account, through Cloudflare Access. The website and the app are served through Cloudflare.</p>
         <p>Model calls go to the providers configured for the instance: a model server the operator runs, and the hosted providers DeepSeek, Google Gemini, OpenAI, Anthropic and Ollama's hosted models. Which one answers a conversation depends on the model its agent asks for and on which providers are available, so your messages, and the documents an agent reads for you, can reach any of them.</p>
         <p>Memory consolidation, the knowledge-base passes over the workspace's documents, embeddings, document classification and text recognition in images use only the operator's own model server.</p>
+        <p>Voice messages, when the operator has switched them on for the Telegram bot: the recording is converted on the instance and sent to the speech-to-text engine the operator configured, which returns the text; a spoken reply is made the same way by a text-to-speech engine. Those engines are the operator's choice; if one is a hosted service, the audio or the text reaches that service. Text recognition in images and scanned documents works the same way, through a model the operator configured.</p>
         <p>When an agent searches the web, the query goes through a search service the instance runs, which forwards it to public search engines.</p>
         <p>If you talk to the workspace's agent through its Telegram bot, your messages also pass through Telegram, and the bot keeps which Telegram chat belongs to which conversation.</p>
         <p>This website loads its typeface from Google Fonts, and remembers your display preferences in your browser.</p>

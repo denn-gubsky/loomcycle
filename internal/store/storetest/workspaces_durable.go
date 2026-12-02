@@ -65,6 +65,7 @@ func testWorkspacePinAndUnpinAreCompareAndSet(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	d := mkDurable("ws_d", "acme", "alice", "run-1", "work")
 	d.Shares = []store.WorkspaceShare{{RunID: "run-peer", AgentID: "ag_peer", Access: store.WorkspaceShareRead}}
+	d.Channels = sampleWorkspaceChannels()
 	createWorkspace(t, s, d)
 	createWorkspace(t, s, mkWorkspace("ws_e", "acme", "run-1", "tmp", "w1"))
 
@@ -87,6 +88,11 @@ func testWorkspacePinAndUnpinAreCompareAndSet(t *testing.T, s store.Store) {
 	key := store.WorkspaceParkedKey("ws_d")
 	if p.OwnerKind != store.WorkspaceOwnerParked || p.OwnerRunID != key || p.OwnerAgentID != "" || p.RootRunID != "" || len(p.Shares) != 0 {
 		t.Errorf("parked row = kind %q run %q agent %q root %q shares %v", p.OwnerKind, p.OwnerRunID, p.OwnerAgentID, p.RootRunID, p.Shares)
+	}
+	// RFC HL P2, ruling 2: the declaration goes at park; the next run
+	// declares again.
+	if p.Channels != nil {
+		t.Errorf("parked row keeps channels %#v", p.Channels)
 	}
 	if ok, err := s.WorkspaceUnpin(ctx, "acme", "ws_d", "run-1"); err != nil || ok {
 		t.Errorf("a second unpin: %v, %v", ok, err)

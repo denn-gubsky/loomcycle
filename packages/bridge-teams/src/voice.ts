@@ -39,7 +39,24 @@ export const DEFAULT_FILE_HOSTS = [".sharepoint.com"];
 export interface TeamsAudioRef {
   url: string;
   name?: string;
+  /** Who sent the activity the link came in: what the sender's-own-drive
+   *  check needs before the bot's file token goes with the link. */
+  sender?: TeamsSender;
 }
+
+/** The sender of an activity, from fields the Bot Connector signed. */
+export interface TeamsSender {
+  /** The sender's Entra object id. */
+  userId?: string;
+  /** The Entra tenant of the conversation. */
+  tenantId?: string;
+  /** The sender's Bot Framework user id (`29:…`). */
+  botUserId?: string;
+}
+
+/** SenderDriveCheck says whether a SharePoint link names a file in the
+ *  sender's own OneDrive. It may throw; a throw is a refusal. */
+export type SenderDriveCheck = (link: string, sender: TeamsSender | undefined, signal: AbortSignal) => Promise<boolean>;
 
 /** The subset of a Teams attachment this module reads. */
 export interface TeamsAttachment {
@@ -51,14 +68,14 @@ export interface TeamsAttachment {
 /** audioFileOf is the first attached audio file an activity carries, or
  *  undefined. Teams gives no size or length up front, so the byte cap is
  *  applied while reading. */
-export function audioFileOf(attachments: readonly TeamsAttachment[] | undefined): VoiceIn | undefined {
+export function audioFileOf(attachments: readonly TeamsAttachment[] | undefined, sender?: TeamsSender): VoiceIn | undefined {
   for (const a of attachments ?? []) {
     if (a.contentType !== FILE_DOWNLOAD_INFO || !a.content || typeof a.content !== "object") continue;
     const c = a.content as { downloadUrl?: unknown; fileType?: unknown };
     if (typeof c.downloadUrl !== "string" || !c.downloadUrl || typeof c.fileType !== "string") continue;
     const mime = AUDIO_FILE_TYPES[c.fileType.trim().toLowerCase().replace(/^\./, "")];
     if (!mime) continue;
-    const ref: TeamsAudioRef = { url: c.downloadUrl, ...(a.name ? { name: a.name } : {}) };
+    const ref: TeamsAudioRef = { url: c.downloadUrl, ...(a.name ? { name: a.name } : {}), ...(sender ? { sender } : {}) };
     return { kind: "audio_file", ref, mime };
   }
   return undefined;
@@ -72,7 +89,7 @@ export type TeamsFileRef = TeamsAudioRef;
  *  is left out here; with voice off it is an ordinary file, taken when its
  *  type is in BRIDGE_FILES_TYPES (decision D4). Teams gives no size up
  *  front, so the byte cap is applied while reading. */
-export function filesOf(attachments: readonly TeamsAttachment[] | undefined, voiceOn: boolean): FileIn[] {
+export function filesOf(attachments: readonly TeamsAttachment[] | undefined, voiceOn: boolean, sender?: TeamsSender): FileIn[] {
   const out: FileIn[] = [];
   for (const a of attachments ?? []) {
     if (a.contentType !== FILE_DOWNLOAD_INFO || !a.content || typeof a.content !== "object") continue;
@@ -80,7 +97,7 @@ export function filesOf(attachments: readonly TeamsAttachment[] | undefined, voi
     if (typeof c.downloadUrl !== "string" || !c.downloadUrl) continue;
     const fileType = typeof c.fileType === "string" ? c.fileType : undefined;
     if (voiceOn && fileType && AUDIO_FILE_TYPES[fileType.trim().toLowerCase().replace(/^\./, "")]) continue;
-    const ref: TeamsFileRef = { url: c.downloadUrl, ...(a.name ? { name: a.name } : {}) };
+    const ref: TeamsFileRef = { url: c.downloadUrl, ...(a.name ? { name: a.name } : {}), ...(sender ? { sender } : {}) };
     out.push({ ref, ...(a.name ? { name: a.name } : {}), ...(fileType ? { type: fileType } : {}) });
   }
   return out;
@@ -115,6 +132,9 @@ export interface TeamsVoicePortOptions<TRef> {
   /** The bot's file token, for a link without tempauth (RFC HF). Without
    *  one such a link is refused. */
   token?: FileTokenSource;
+  /** Checks a link without tempauth is in the sender's own OneDrive before
+   *  the token goes with it. Without one such a link is refused. */
+  senderDrive?: SenderDriveCheck;
   /** The "listening" indicator: Teams' typing activity. */
   typing?: (ref: TRef) => Promise<void>;
   /** Where a refused download is logged, with its reason and host, so an
@@ -134,7 +154,7 @@ export function teamsVoicePort<TRef>(opts: TeamsVoicePortOptions<TRef>): VoicePo
       const ref = v.ref as TeamsAudioRef;
       let bytes: Uint8Array;
       try {
-        bytes = await download(doFetch, ref.url, opts.hosts, maxBytes, signal, opts.token);
+        bytes = await download(doFetch, ref.url, opts.hosts, maxBytes, signal, opts.token, opts.senderDrive, ref.sender);
       } catch (err) {
         if (err instanceof TeamsFileError) opts.log?.warn("teams file download refused", { reason: err.reason, ...err.detail });
         throw err;
@@ -151,6 +171,9 @@ export interface TeamsFilePortOptions {
   fetch?: typeof fetch;
   /** The bot's file token, for a link without tempauth (RFC HF). */
   token?: FileTokenSource;
+  /** Checks a link without tempauth is in the sender's own OneDrive before
+   *  the token goes with it. Without one such a link is refused. */
+  senderDrive?: SenderDriveCheck;
   /** Where a refused download is logged, with its reason and host. */
   log?: Logger;
 }
@@ -166,7 +189,7 @@ export function teamsFilePort(opts: TeamsFilePortOptions): FilePort {
     async download(f, maxBytes, signal) {
       const ref = f.ref as TeamsFileRef;
       try {
-        return { bytes: await download(doFetch, ref.url, opts.hosts, maxBytes, signal, opts.token) };
+        return { bytes: await download(doFetch, ref.url, opts.hosts, maxBytes, signal, opts.token, opts.senderDrive, ref.sender) };
       } catch (err) {
         if (err instanceof TeamsFileError) opts.log?.warn("teams file download refused", { reason: err.reason, ...err.detail });
         throw err;
@@ -193,8 +216,8 @@ export function hasTempauth(url: URL): boolean {
  *  meant to hold only the File.ReadSelected.User RSC permission (files people
  *  shared with the bot) and no SharePoint application role; this check keeps
  *  the token off team sites whatever the app holds. It does not tell whose
- *  OneDrive the URL names: that is the sender's-own-drive check RFC HF P1 makes
- *  for Graph app mode, a follow-up for this path. */
+ *  OneDrive the URL names: the senderDrive check does, through Graph, before
+ *  the token is sent. */
 export function isPersonalSite(url: URL): boolean {
   const first = url.hostname.toLowerCase().split(".")[0] ?? "";
   return first.length > "-my".length && first.endsWith("-my") && url.pathname.toLowerCase().startsWith("/personal/");
@@ -214,6 +237,8 @@ async function download(
   maxBytes: number,
   signal: AbortSignal,
   token: FileTokenSource | undefined,
+  senderDrive: SenderDriveCheck | undefined,
+  sender: TeamsSender | undefined,
 ): Promise<Uint8Array> {
   let fetchVia = doFetch;
   let url: URL | undefined;
@@ -225,6 +250,18 @@ async function download(
   if (url && !hasTempauth(url)) {
     if (!hostAllowed(url, hosts) || !isPersonalSite(url)) throw new TeamsFileError("host", { host: url.hostname });
     if (!token) throw new TeamsFileError("token", { cause: "none" });
+    // The file token reaches whatever SharePoint the bot's app may read, so a
+    // link is checked to be in the sender's OWN drive first: otherwise anyone
+    // who can send a crafted downloadUrl makes the bot fetch a file that is
+    // not theirs (a confused deputy). With no way to check, no token is sent.
+    if (!senderDrive) throw new TeamsFileError("token", { cause: "sender_drive_unchecked" });
+    let own = false;
+    try {
+      own = await senderDrive(link, sender, signal);
+    } catch {
+      own = false;
+    }
+    if (!own) throw new TeamsFileError("token", { cause: "not_sender_drive" });
     let bearer: string;
     try {
       bearer = await token(`https://${url.host}/.default`);
