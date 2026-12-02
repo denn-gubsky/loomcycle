@@ -8,6 +8,7 @@ import {
   ontologyHealthFindings,
   ontologyTabs,
   pickOntologyTab,
+  suggestionsTab,
   relationSummary,
   typedFieldLabel,
 } from "./ontologySections";
@@ -252,5 +253,21 @@ describe("pickOntologyTab", () => {
     expect(pickOntologyTab(null, tabs)).toBe("classes");
     expect(pickOntologyTab("schemes", tabs)).toBe("classes");
     expect(pickOntologyTab("nonsense", tabs)).toBe("classes");
+  });
+});
+
+describe("suggestions as the first section", () => {
+  const withPending = [...suggestionsTab(3), ...ontologyTabs(flat({ relations: [] }))];
+  it("is listed only while suggestions are pending", () => {
+    expect(suggestionsTab(0)).toEqual([]);
+    expect(suggestionsTab(3)).toEqual([{ id: "suggestions", label: "suggestions", count: 3, warn: false }]);
+  });
+  it("opens on suggestions when pending and the URL names no section", () => {
+    expect(pickOntologyTab(null, withPending)).toBe("suggestions");
+    expect(pickOntologyTab("nonsense", withPending)).toBe("suggestions");
+  });
+  it("still opens the section the URL names", () => {
+    expect(pickOntologyTab("relations", withPending)).toBe("relations");
+    expect(pickOntologyTab("classes", withPending)).toBe("classes");
   });
 });
