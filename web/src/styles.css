@@ -3873,115 +3873,12 @@ a.login-btn {
 }
 
 /* ---- Run view (v0.24.0 manual run launcher) ---- */
-.run-view {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-  /* .content (the page scroller) is NOT a flex container, so flex:1 here is
-     inert. Fill .content's already-viewport-bounded height explicitly so the
-     transcript pane below can cap to the window and scroll internally instead
-     of growing the page forever. */
-  height: 100%;
-}
-.run-view h2 {
-  margin: 0 0 12px;
-}
-.run-view-body {
-  display: flex;
-  gap: 16px;
-  flex: 1;
-  min-height: 0;
-}
-.run-view-form-col {
-  width: 380px;
-  flex: 0 0 380px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.run-view-pane-col {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-}
 
 /* Collapse toggle inside the expanded left column (top-right). */
-.run-col-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-}
-.run-col-toggle {
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg-soft);
-  border-radius: var(--lc-radius-sm, 6px);
-  cursor: pointer;
-  padding: 1px 9px;
-  font-size: 15px;
-  line-height: 1.4;
-}
-.run-col-toggle:hover {
-  background: var(--bg-soft);
-  color: var(--fg);
-}
 
 /* Collapsed left column: a thin vertical strip showing the running-interactive
    count + an expand affordance, so the live terminal gets the full width. */
-.run-view-form-col-collapsed {
-  flex: 0 0 38px;
-  width: 38px;
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  cursor: pointer;
-  color: var(--fg-soft);
-}
-.run-view-form-col-collapsed:hover {
-  background: var(--bg-soft);
-  color: var(--fg);
-}
-.run-col-toggle-icon {
-  font-size: 16px;
-  line-height: 1;
-}
-.run-col-collapsed-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 11px;
-  font-size: 12px;
-  font-weight: 600;
-  background: rgba(86, 197, 150, 0.15);
-  color: var(--accent, #56c596);
-  border: 1px solid var(--accent, #56c596);
-}
 /* Zero running sessions: mute the badge so it doesn't read as a live count. */
-.run-col-collapsed-badge[data-empty="1"] {
-  background: transparent;
-  color: var(--fg-soft);
-  border-color: var(--border);
-}
-.run-col-collapsed-vtext {
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--fg-soft);
-}
 
 /* Interactive-sessions switcher — a collapsible list at the top of the run
    page's left column. Lets the operator switch between / re-open running
@@ -4125,6 +4022,9 @@ a.login-btn {
   padding: 4px 0;
 }
 .run-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 12px;
 }
 .live-run-pane {
@@ -4477,30 +4377,6 @@ a.login-btn {
 }
 
 /* run mode tabs */
-.run-view-head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 12px;
-}
-.run-tabs {
-  display: flex;
-  gap: 4px;
-}
-.run-tab {
-  background: transparent;
-  border: 1px solid var(--border, #2a2a32);
-  color: var(--fg-soft);
-  padding: 4px 12px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-}
-.run-tab-active {
-  color: var(--fg);
-  border-color: var(--accent);
-  background: rgba(120, 160, 255, 0.1);
-}
 
 /* fan-out */
 .fanout-tab {
@@ -10406,4 +10282,25 @@ button.danger:disabled {
   background: transparent;
   color: var(--accent);
   border: 1px solid var(--accent);
+}
+
+/* New run (/run): the form column and the live terminal as console panes; the
+   fan-out grid and the orchestrator tree in one full-width pane. */
+.run-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.run-form-body > * + * {
+  margin-top: 0;
+}
+.run-live-pane > .live-run-pane {
+  border: none;
+  border-radius: 0;
+}
+.run-mode-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
 }
