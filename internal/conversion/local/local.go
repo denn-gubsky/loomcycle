@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"github.com/denn-gubsky/loomcycle/internal/hostenv"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
 	"net"
@@ -40,9 +41,10 @@ const (
 	maxSocketPath = 100
 )
 
-// passEnv are the host variables a child keeps: what a process needs to find
-// programs and a temp directory, and nothing that configures the core.
-var passEnv = []string{"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "LANG", "LC_ALL", "TZ"}
+// passEnv are the host variables a child keeps besides PATH (which hostenv
+// always passes): what a process needs to find a home and a temp directory,
+// and nothing that configures the core.
+var passEnv = []string{"HOME", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "LANG", "LC_ALL", "TZ"}
 
 // Options configure the children.
 type Options struct {
@@ -246,12 +248,7 @@ func childArgs(opt Options, n int) []string {
 }
 
 func childEnv(opt Options) []string {
-	var env []string
-	for _, k := range passEnv {
-		if v, ok := os.LookupEnv(k); ok {
-			env = append(env, k+"="+v)
-		}
-	}
+	env := hostenv.Scrubbed(passEnv)
 	env = append(env, "LOOMCYCLE_WORKER_TOKEN="+opt.Token, "LOOMCYCLE_WORKER_SLOTS=1")
 	for _, kv := range [][2]string{
 		{"LOOMCYCLE_WORKER_RASTERIZE_COMMAND", opt.Rasterize},

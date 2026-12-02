@@ -28,6 +28,16 @@ describe("redactActivity", () => {
     });
   });
 
+  it("drops the query of a URL inside a text or HTML value too", () => {
+    const html = `<a href="${LINK}">open</a> and ${LINK}.`;
+    const out = redactActivity({ text: `see ${LINK}`, content: html }) as { text: string; content: string };
+    expect(JSON.stringify(out)).not.toMatch(/secret-tempauth|UniqueId/);
+    expect(out.text).toBe("see https://contoso-my.sharepoint.com/personal/alice/_layouts/15/download.aspx?[redacted]");
+    expect(out.content).toBe(
+      '<a href="https://contoso-my.sharepoint.com/personal/alice/_layouts/15/download.aspx?[redacted]">open</a> and https://contoso-my.sharepoint.com/personal/alice/_layouts/15/download.aspx?[redacted].',
+    );
+  });
+
   it("replaces a field named like a credential, at any depth", () => {
     const out = JSON.stringify(redactActivity({ a: [{ b: { accessToken: "t-1", clientSecret: "s-1", Authorization: "Bearer x", tempauth: "q" } }] }));
     expect(out).not.toMatch(/t-1|s-1|Bearer x|"q"/);

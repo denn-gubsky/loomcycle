@@ -302,7 +302,8 @@ type WorkspaceStore interface {
 	// workspace of that name.
 	WorkspacePin(ctx context.Context, tenantID, id, fromOwnerRunID string, to WorkspaceOwner) (bool, error)
 	// WorkspaceUnpin parks a durable row pinned to fromRunID: owner kind
-	// parked, the parked key, no agent, no root and no shares. False when
+	// parked, the parked key, no agent, no root, no shares and no channel
+	// declaration (RFC HL P2, ruling 2: the next run declares again). False when
 	// the row moved first, or is not a pinned durable row of the tenant.
 	WorkspaceUnpin(ctx context.Context, tenantID, id, fromRunID string) (bool, error)
 	// WorkspaceCountDurableByUser counts the tenant's durable rows of user,
