@@ -36,6 +36,9 @@ var envCensusExempt = map[string]string{
 	// The container engine's tests share a helper outside _test.go files
 	// (internal/workspace/workspacetest); CI sets it so a skip there fails.
 	"LOOMCYCLE_REQUIRE_DOCKER": "test harness switch, not a runtime setting",
+	// authztest.Main points it at the file ModeOf records an unstamped
+	// evaluation in; read only inside a test binary (testing.Testing).
+	"LOOMCYCLE_TEST_AUTHZ_UNSTAMPED_LOG": "test harness switch, not a runtime setting",
 }
 
 // envNameLiteral is a whole string literal that is a LOOMCYCLE_* name. A name
