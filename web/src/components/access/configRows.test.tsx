@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PolicyEditor, PolicyList } from "./PoliciesTab";
+import { PolicyEditor, policyRows } from "./PoliciesTab";
 import { BindingTable, bindingKey } from "./BindingsTab";
 import { GroupDetail, loadMembersIndex } from "./GroupsTab";
 import { slotsFromRules, type AclCatalog } from "../../lib/aclRules";
@@ -33,14 +33,11 @@ describe("config-declared rule lists", () => {
   };
   const fromConfig: AclDefRow = { name: "yaml-list", rules, source: "config" };
 
-  it("lists a config list beside a stored one, marked read-only, with no version", () => {
-    const out = html(createElement(PolicyList, { rows: [stored, fromConfig], builtin: [], onOpen: noop, onOpenBuiltin: noop }));
-    expect(out).toContain("<code>yaml-list</code>");
-    expect(out).toContain("config · read-only");
-    expect(out).toContain(">v2<");
-    // The stored list is live, the config one is not given a stored status.
-    expect(out.match(/config · read-only/g)?.length).toBe(1);
-    expect(out).toContain(">live<");
+  it("sorts a config list into its own section, beside a stored one with its version", () => {
+    const sections = policyRows([stored, fromConfig], [], "");
+    expect(sections.stored.map((r) => [r.name, r.version, r.retired])).toEqual([["no-shell", 2, false]]);
+    expect(sections.config.map((r) => r.name)).toEqual(["yaml-list"]);
+    expect(policyRows([stored, fromConfig], [], "yaml").stored).toEqual([]);
   });
 
   it("opens a config list read-only: no save, no retire, but simulate unsaved still works", () => {
@@ -55,9 +52,9 @@ describe("config-declared rule lists", () => {
       }),
     );
     expect(out).toContain("config · read-only");
-    expect(out).not.toContain(">save</button>");
-    expect(out).not.toContain(">retire</button>");
-    expect(out).toContain("simulate unsaved");
+    expect(out).not.toContain(">Save</button>");
+    expect(out).not.toContain(">Retire</button>");
+    expect(out).toContain("Simulate unsaved");
     expect(out).toMatch(/<fieldset class="acl-rule acl-rule-deny" disabled="">/);
   });
 });

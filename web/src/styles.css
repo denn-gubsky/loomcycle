@@ -8861,7 +8861,6 @@ button.doc-ref-target.external {
 }
 .acl-toolbar,
 .acl-form-row,
-.acl-editor-actions,
 .acl-text-tools {
   display: flex;
   flex-wrap: wrap;
@@ -8879,22 +8878,8 @@ button.doc-ref-target.external {
   font-size: var(--lc-text-sm);
   color: var(--lc-text-muted);
 }
-.acl-link {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--lc-link);
-  cursor: pointer;
-  font: inherit;
-}
-.acl-link:hover {
-  text-decoration: underline;
-}
 .acl-table td {
   vertical-align: top;
-}
-.acl-row-selected td {
-  background: var(--lc-accent-soft);
 }
 .acl-row-builtin td {
   color: var(--lc-text-muted);
@@ -8925,7 +8910,6 @@ button.doc-ref-target.external {
   vertical-align: middle;
 }
 .acl-panel,
-.acl-editor,
 .acl-answer {
   border: 1px solid var(--lc-rule);
   border-radius: var(--lc-radius);
@@ -8933,8 +8917,7 @@ button.doc-ref-target.external {
   padding: var(--lc-space-2);
   margin-top: var(--lc-space-1);
 }
-.acl-panel h3,
-.acl-editor h3 {
+.acl-panel h3 {
   margin: 0 0 var(--lc-space-1);
   font-size: var(--lc-text-md);
 }
@@ -8964,18 +8947,6 @@ button.doc-ref-target.external {
 }
 .acl-tree li {
   padding: 2px 0;
-}
-.acl-editor-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--lc-space-1);
-}
-.acl-editor-head h3 {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
 }
 .acl-rule {
   border: 1px solid var(--lc-rule);
@@ -10539,4 +10510,19 @@ button.danger:disabled {
 }
 .users-subject {
   font-family: var(--lc-font-mono);
+}
+
+/* Policies (/access/policies): the editor's marks line under the header. */
+.acl-editor-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.acl-editor-marks:empty {
+  display: none;
+}
+.console-detail-actions button > svg {
+  vertical-align: -2px;
+  margin-right: 3px;
 }
