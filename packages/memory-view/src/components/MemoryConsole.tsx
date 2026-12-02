@@ -47,10 +47,24 @@ const LIST_LIMIT = 1000;
 // Go's router just needs a non-empty {scope_id}.
 const TENANT_SCOPE_ID = "-";
 
-export default function MemoryConsole() {
+// EntriesTarget is a key another tab asks the console to show ("open in
+// Entries"). `gone` says the key is known to be deleted, so the console opens
+// its folder and says so instead of reading it.
+export interface EntriesTarget {
+  scope: string;
+  scopeId: string;
+  key: string;
+  gone?: boolean;
+}
+
+export default function MemoryConsole({ target }: { target?: EntriesTarget } = {}) {
   const data = useMemoryData();
   const [scopes, setScopes] = useState<MemoryScopeKind[]>([]);
-  const [scope, setScope] = useState<string>("");
+  const [scope, setScope] = useState<string>(target?.scope ?? "");
+  // Applied once the scope it names has been set up (the scope effect below
+  // resets the tree, which would otherwise undo it).
+  const pending = useRef<EntriesTarget | null>(target ?? null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [scopeIDs, setScopeIDs] = useState<MemoryScopeIDSummary[]>([]);
   const [filterInput, setFilterInput] = useState("");
   const [filter, setFilter] = useState("");
@@ -129,7 +143,39 @@ export default function MemoryConsole() {
       setExpanded(new Set());
       setSelection(null);
     }
+    const t = pending.current;
+    if (t && t.scope === scope) {
+      pending.current = null;
+      void openTarget(t);
+    }
+    // openTarget only reads `data`, which a scope change does not touch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
+
+  // openTarget selects a key named by another tab, opening the folders down to
+  // it. The tree may not list it (a later page of a large group), so the entry
+  // is read directly for the detail pane.
+  const openTarget = async (t: EntriesTarget) => {
+    const subject = t.scope === "tenant" ? TENANT_SCOPE_ID : t.scopeId;
+    const path = keyPath(t.key);
+    setExpanded(new Set([subjectNode(subject), ...path.folders.map((f) => folderNode(subject, f.prefix))]));
+    const folder = path.folders[path.folders.length - 1];
+    const fallback: Selection = folder
+      ? { kind: "folder", subject, prefix: folder.prefix }
+      : { kind: "subject", subject };
+    if (t.gone) {
+      setSelection(fallback);
+      setNotice(`${t.key} no longer exists: it was deleted.`);
+      return;
+    }
+    setSelection(fallback);
+    try {
+      const r = await data.getEntry(t.scope, subject, t.key);
+      setSelection({ kind: "entry", subject, key: t.key, entry: r.entry });
+    } catch (e) {
+      setNotice(`${t.key} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
 
   // A new filter re-lists everything open; what is open stays open.
   useEffect(() => {
@@ -477,6 +523,14 @@ export default function MemoryConsole() {
   return (
     <div className="mv-console">
       {err && <div className="err memory-err">{err}</div>}
+      {notice && (
+        <div className="mv-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" className="mv-icon-btn mv-collapse" aria-label="Dismiss" onClick={() => setNotice(null)}>
+            <MvIcon kind="close" />
+          </button>
+        </div>
+      )}
       <Splitter
         className="mv-split"
         defaultLeftWidth={340}
