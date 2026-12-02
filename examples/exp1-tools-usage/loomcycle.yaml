@@ -39,8 +39,8 @@ volumes:
 
 # Commands run in a workspace on the local worker the runtime starts itself
 # (RFC GW). Local mode runs them as your own user with no isolation: use it on
-# your own machine only. The Bash tool this example used is deprecated (RFC GW
-# P15 removes it); docs/MIGRATING-FROM-BASH.md maps it to workspaces.
+# your own machine only. An older version of this example used a shell tool;
+# docs/MIGRATING-FROM-BASH.md maps that to workspaces.
 workspace:
   mode: local
 

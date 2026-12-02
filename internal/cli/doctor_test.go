@@ -641,8 +641,17 @@ func TestDoctor_ReportsTheWorkspaceModeAndInertGrants(t *testing.T) {
 		{ws: DoctorWorkspaces{Mode: config.WorkspaceModeOff}, want: []string{"[PASS]  Workspaces", "workspace.mode off"}, wantNot: []string{"Workspace grants"}},
 		{ws: DoctorWorkspaces{Mode: config.WorkspaceModeLocal, LocalTenant: "default", LocalRoot: "/data/workspaces"},
 			want: []string{"[WARN]  Workspaces", "workspace.mode local", `tenant "default"`, "/data/workspaces", "no isolation", "provider keys", "configuration only"}},
+		// A single operator's local worker: doctor names what makes the boot
+		// refuse it (stored tokens doctor cannot count).
+		{ws: DoctorWorkspaces{Mode: config.WorkspaceModeLocal, LocalTenant: "default", LocalRoot: "/data/workspaces"},
+			want: []string{"workspace.local_shared", "operator tokens in the store"}},
+		// workspace.local_shared accepted a local worker on a shared install:
+		// doctor says who shares the runtime user's reach.
+		{ws: DoctorWorkspaces{Mode: config.WorkspaceModeLocal, LocalTenant: "acme", LocalRoot: "/data/workspaces", LocalShared: true,
+			SharedReason: "a sign-in gate is configured"},
+			want: []string{"[WARN]  Workspaces", "workspace.local_shared: true", "a sign-in gate is configured", "every principal"}},
 		{ws: DoctorWorkspaces{Mode: config.WorkspaceModeRemote, Endpoint: "0.0.0.0:7788"},
-			want: []string{"[PASS]  Workspaces", "0.0.0.0:7788", "workers:attach", "configuration only"}},
+			want: []string{"[PASS]  Workspaces", "0.0.0.0:7788", "workers:attach", "configuration only"}, wantNot: []string{"local_shared"}},
 		{ws: DoctorWorkspaces{Mode: config.WorkspaceModeOff, InertGrants: []string{"builder", "tester"}},
 			want: []string{"[WARN]  Workspace grants", "2 agents", "builder, tester"}},
 		// RFC GW P13: personal workers put a user's own folders in front of
@@ -652,7 +661,7 @@ func TestDoctor_ReportsTheWorkspaceModeAndInertGrants(t *testing.T) {
 		{ws: DoctorWorkspaces{Mode: config.WorkspaceModeRemote, Endpoint: "127.0.0.1:7788"},
 			wantNot: []string{"Personal workers"}},
 	} {
-		t.Run(c.ws.Mode+strings.Join(c.ws.InertGrants, ","), func(t *testing.T) {
+		t.Run(c.ws.Mode+strings.Join(c.ws.InertGrants, ",")+fmt.Sprint(c.ws.LocalShared), func(t *testing.T) {
 			withTempHome(t)
 			withStubLoader(t, &stubConfig{backend: "sqlite", dataDir: t.TempDir(), listen: freePort(t), workspaces: c.ws})
 			configDir := filepath.Join(os.Getenv("HOME"), ".config", "loomcycle")

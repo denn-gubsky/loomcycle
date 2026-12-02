@@ -392,6 +392,7 @@ func (b *boot) wireServerCatalog() {
 		srv.SetWorkspaceStats(b.workspace.Stats)
 		if b.workspaces != nil {
 			srv.SetWorkspaces(b.workspaces)
+			srv.SetWorkspaceLinkApps(b.workspaces)
 			srv.SetWorkspaceExposures(b.workspaces, b.cfg.Workspace.Resolved().Expose)
 		}
 	}

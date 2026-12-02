@@ -19,7 +19,7 @@ func TestConversionConfig_AbsentIsThePlatformDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := cfg.Conversion.Resolved()
-	want := ConversionConfig{Mode: DefaultConversionMode(runtime.GOOS), QueueWaitS: 60, QuarantineTTLS: 3600,
+	want := ConversionConfig{Mode: DefaultConversionMode(), QueueWaitS: 60, QuarantineTTLS: 3600,
 		Local: ConversionLocalConfig{Workers: 2, MemoryLimitMB: 1024}}
 	if got != want {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
@@ -88,12 +88,18 @@ func TestConversionConfig_PlaintextNeedsLoopbackOrAnInsecureFlag(t *testing.T) {
 	}
 }
 
-// Linux starts children by default (RFC GO D2); every other platform keeps
-// converting in process.
-func TestDefaultConversionMode_IsLocalOnLinuxOnly(t *testing.T) {
-	for goos, want := range map[string]string{"linux": ConversionLocal, "darwin": ConversionInProcess, "windows": ConversionInProcess, "freebsd": ConversionInProcess} {
-		if got := DefaultConversionMode(goos); got != want {
-			t.Errorf("%s: %s, want %s", goos, got, want)
-		}
+// Every platform starts children by default (ruling R3 of the 2026-11-29
+// re-grade): a parser crash or a heap blow-up then kills a child, not the
+// runtime. inprocess is only ever an explicit choice.
+func TestDefaultConversionMode_IsLocalOnEveryOS(t *testing.T) {
+	if got := DefaultConversionMode(); got != ConversionLocal {
+		t.Errorf("default mode %s, want %s", got, ConversionLocal)
+	}
+	cfg, err := loadConversion(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Conversion.Resolved().Mode; got != ConversionLocal {
+		t.Errorf("an absent conversion block resolves to %s on %s, want %s", got, runtime.GOOS, ConversionLocal)
 	}
 }

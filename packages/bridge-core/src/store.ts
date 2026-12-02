@@ -145,7 +145,7 @@ export class FileStore<TRef = unknown> extends MemoryStore<TRef> {
  *  crashed write left behind would keep that file's mode (writeFile sets the
  *  mode only when it creates the file). */
 export async function writePrivate(file: string, data: string): Promise<void> {
-  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(tmp, data, { mode: 0o600, flag: "wx" });

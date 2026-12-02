@@ -11,11 +11,11 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/hostenv"
 	"github.com/denn-gubsky/loomcycle/internal/procgroup"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
@@ -29,6 +29,9 @@ type Config struct {
 	Args []string
 	// Env is appended to the child's environment. Each entry is "KEY=VALUE".
 	Env []string
+	// PassEnv names host variables the child gets from loomcycle's own
+	// environment (the server definition's pass_env).
+	PassEnv []string
 	// OnNotification, when non-nil, is invoked for every incoming
 	// notification (e.g. progress updates). Optional.
 	OnNotification func(mcp.Notification)
@@ -66,22 +69,15 @@ type Client struct {
 	exitErr error         // set before doneCh closes; read after
 }
 
-// childEnv is the server's environment: loomcycle's own, without its OTEL_*
-// settings, then the entries the server's definition sets. An
-// OpenTelemetry-instrumented server would otherwise pick up loomcycle's
-// tracing configuration and export to loomcycle's collector, with its
-// collector credentials, as service.name=loomcycle. An OTEL_* entry the
-// definition sets itself is kept: the operator named it for that server.
-func childEnv(inherited, configured []string) []string {
-	// Sized by the inherited set alone: append grows for the configured
-	// entries, and a summed capacity is an overflow-prone allocation size.
-	out := make([]string, 0, len(inherited))
-	for _, kv := range inherited {
-		if !strings.HasPrefix(kv, "OTEL_") {
-			out = append(out, kv)
-		}
-	}
-	return append(out, configured...)
+// childEnv is the server's environment: the scrubbed host part (PATH plus
+// the variables its definition's pass_env names, never the OTLP collector
+// headers; see hostenv), then the entries its definition sets, which win over
+// a host variable of the same name because a child reads the last one. Nothing
+// else of loomcycle's environment is inherited: it holds the provider keys,
+// the bearer, the database DSN and the master key, and a server that prints
+// or ships its environment would hand them on.
+func childEnv(passEnv, configured []string) []string {
+	return append(hostenv.Scrubbed(passEnv), configured...)
 }
 
 // Spawn starts a child process and returns a connected Client. The caller
@@ -92,7 +88,7 @@ func Spawn(cfg Config) (*Client, error) {
 	// LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1 (documented as running an arbitrary
 	// local command); run without a shell.
 	cmd := exec.Command(cfg.Command, cfg.Args...)
-	cmd.Env = childEnv(cmd.Environ(), cfg.Env)
+	cmd.Env = childEnv(cfg.PassEnv, cfg.Env)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdin pipe: %w", err)
