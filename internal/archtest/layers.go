@@ -442,8 +442,9 @@ var allowedSideways = []subsystemEdge{
 	// The Workspace tool (RFC GW) opens and uses workspaces through the
 	// core's bookkeeping and dispatcher; nothing in workspace imports tools.
 	{"internal/tools/builtin", "internal/workspace"},
-	// The Channel tool checks an agent's publish on a workspace's channel
-	// against its declaration (RFC HL P2); workspacelink imports no tool.
+	// The Workspace tool checks a declaration of channels before it is
+	// written, and the Channel tool an agent's publish on a declared
+	// channel (RFC HL P2); workspacelink imports nothing of tools.
 	{"internal/tools/builtin", "internal/workspacelink"},
 	// A workspace worker converts its workspaces' files in a conversion
 	// child it supervises (RFC GW D34); conversion knows nothing of

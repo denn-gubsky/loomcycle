@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -227,5 +228,113 @@ func testWorkspaceChannelDropPrefixTakesHookProgress(t *testing.T, s store.Store
 		if want := key.Channel == "_ws/ws_2/done"; ok != want {
 			t.Errorf("renew of %s after the drop = %v, want %v", key.Channel, ok, want)
 		}
+	}
+}
+
+// testWorkspaceChannelDropOneChannelTakesOnlyThatName: dropping one workspace
+// channel (RFC HL P2, ruling 12) removes its messages and every subscriber's
+// cursor in every scope of the tenant, and leaves the workspace's other
+// channels, names it is a prefix of or that are a prefix of it, and another
+// tenant's channel of the same name alone.
+func testWorkspaceChannelDropOneChannelTakesOnlyThatName(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	name := wsspec.StoredName("ws_1", "done")
+	dropped := []dropChan{
+		{tenant: "acme", channel: name},
+		{tenant: "acme", channel: name, scope: store.MemoryScopeUser, scopeID: "alice"},
+	}
+	kept := []dropChan{
+		{tenant: "acme", channel: wsspec.StoredName("ws_1", "done2")},
+		{tenant: "acme", channel: wsspec.StoredName("ws_1", "don")},
+		{tenant: "acme", channel: wsspec.StoredName("ws_1", "progress")},
+		{tenant: "acme", channel: wsspec.StoredName("ws_1", wsspec.RuntimeChannel)},
+		{tenant: "acme", channel: wsspec.StoredName("ws_2", "done")},
+		{tenant: "acme", channel: "done"},
+		{tenant: "other", channel: name},
+	}
+	for _, c := range append(append([]dropChan{}, dropped...), kept...) {
+		seedDropChannel(t, s, c)
+	}
+	n, err := s.ChannelDropWorkspaceChannel(ctx, "acme", name)
+	if err != nil || n != 2*len(dropped) {
+		t.Fatalf("drop = %d, %v; want %d", n, err, 2*len(dropped))
+	}
+	for _, c := range dropped {
+		if m, cur := dropChannelState(t, s, c); m != 0 || cur != 0 {
+			t.Errorf("%v after the drop: %d messages, %d cursors; want none", c, m, cur)
+		}
+	}
+	for _, c := range kept {
+		if m, cur := dropChannelState(t, s, c); m != 2 || cur != len(dropSubscribers) {
+			t.Errorf("%v after the drop: %d messages, %d cursors; want 2 and %d", c, m, cur, len(dropSubscribers))
+		}
+	}
+	if n, err := s.ChannelDropWorkspaceChannel(ctx, "acme", name); err != nil || n != 0 {
+		t.Errorf("a second drop = %d, %v; want 0, nil", n, err)
+	}
+	for _, bad := range []string{"", "done", "_ws/ws_1/", "_ws/ws_1", "_ws//done", "_ws/ws_1/_x", "_ws/ws_1/a/b",
+		"_ws/ws_1/Done", "_team/t/done", "_ws/ws_1/do%", "@ws/done"} {
+		if n, err := s.ChannelDropWorkspaceChannel(ctx, "acme", bad); err == nil {
+			t.Errorf("drop of %q = %d, nil; want refused", bad, n)
+		}
+	}
+	for _, c := range kept {
+		if m, _ := dropChannelState(t, s, c); m != 2 {
+			t.Errorf("%v after the refusals: %d messages, want 2", c, m)
+		}
+	}
+}
+
+// testWorkspaceChannelOrphanPrefixesNamesOnlyRowlessWorkspaces: a prefix is
+// an orphan when the tenant its channels are stored under has no workspace
+// row of its id, whether a message or only a cursor is left; a live
+// workspace's prefix, and a channel outside _ws/, never are. Bounded by
+// limit, in tenant then prefix order.
+func testWorkspaceChannelOrphanPrefixesNamesOnlyRowlessWorkspaces(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	createWorkspace(t, s, mkWorkspace("ws_live", "acme", "run-1", "work", "w1"))
+	for _, c := range []dropChan{
+		{tenant: "acme", channel: "_ws/ws_live/done"},
+		{tenant: "acme", channel: "_ws/ws_live/_runtime"},
+		{tenant: "acme", channel: "_ws/ws_gone/done"},
+		{tenant: "acme", channel: "_ws/ws_gone/progress"},
+		{tenant: "acme", channel: "_ws/ws_cur/done"},
+		{tenant: "acme", channel: "done"},
+		{tenant: "acme", channel: "_team/t/done"},
+		// The row is acme's: in another tenant the id names no workspace.
+		{tenant: "other", channel: "_ws/ws_live/done"},
+	} {
+		seedDropChannel(t, s, c)
+	}
+	// Only cursors left on ws_cur's channel.
+	if _, err := s.ChannelPurge(ctx, "acme", "_ws/ws_cur/done", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := []store.ChannelPrefixRef{
+		{TenantID: "acme", Prefix: "_ws/ws_cur/"},
+		{TenantID: "acme", Prefix: "_ws/ws_gone/"},
+		{TenantID: "other", Prefix: "_ws/ws_live/"},
+	}
+	got, err := s.ChannelOrphanWorkspacePrefixes(ctx, 10)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("orphans = %v, %v; want %v", got, err, want)
+	}
+	if got, err := s.ChannelOrphanWorkspacePrefixes(ctx, 2); err != nil || !reflect.DeepEqual(got, want[:2]) {
+		t.Errorf("orphans, limit 2 = %v, %v; want %v", got, err, want[:2])
+	}
+	if got, err := s.ChannelOrphanWorkspacePrefixes(ctx, 0); err != nil || len(got) != 0 {
+		t.Errorf("orphans, limit 0 = %v, %v; want none", got, err)
+	}
+	// Each answer is a prefix the drop takes; dropped, it is no orphan.
+	for _, o := range want {
+		if _, err := s.ChannelDropPrefix(ctx, o.TenantID, o.Prefix); err != nil {
+			t.Fatalf("drop %v: %v", o, err)
+		}
+	}
+	if got, err := s.ChannelOrphanWorkspacePrefixes(ctx, 10); err != nil || len(got) != 0 {
+		t.Errorf("orphans after the drops = %v, %v; want none", got, err)
+	}
+	if m, cur := dropChannelState(t, s, dropChan{tenant: "acme", channel: "_ws/ws_live/done"}); m != 2 || cur != len(dropSubscribers) {
+		t.Errorf("the live workspace's channel: %d messages, %d cursors", m, cur)
 	}
 }

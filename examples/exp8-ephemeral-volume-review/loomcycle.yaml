@@ -68,9 +68,8 @@ defaults:
 # but the file tools refuse paths under the dynamic root through it, so a
 # volume's own mode and run are what decide who reaches it. The dispatcher
 # clones with the Git tool, which works inside a volume and runs no program on
-# the host. (Until RFC GW P14 it ran `git clone` through the Bash tool, which
-# reaches any path by an absolute path; Bash is deprecated, see
-# docs/MIGRATING-FROM-BASH.md.)
+# the host. (An older version ran `git clone` through a shell tool, which
+# reaches any path by an absolute path; see docs/MIGRATING-FROM-BASH.md.)
 volumes:
   default:
     path: .
