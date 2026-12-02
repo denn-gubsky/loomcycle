@@ -379,3 +379,28 @@ func TestLink_NoAddressAfterClose(t *testing.T) {
 		t.Fatalf("Close's maps were made again: linked %v links %v", g.w.servers.linked, g.w.servers.links)
 	}
 }
+
+// TestLink_AReadQueryValueIsBoundedBeforeItIsNarrowed pins the read query's
+// parse: a value past its bound, past 32 bits, negative or not a number is
+// refused, so nothing reaches the link start's uint32 fields truncated.
+func TestLink_AReadQueryValueIsBoundedBeforeItIsNarrowed(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want uint32
+		ok   bool
+	}{
+		{"", 0, true},
+		{"0", 0, true},
+		{"16", 16, true},
+		{"17", 0, false},
+		{"4294967297", 0, false}, // 2^32+1 would narrow to 1
+		{"18446744073709551617", 0, false},
+		{"-1", 0, false},
+		{"x", 0, false},
+	} {
+		got, ok := queryInt(tc.in, 16)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("queryInt(%q, 16) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}

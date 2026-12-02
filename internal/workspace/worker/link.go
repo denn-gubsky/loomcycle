@@ -247,7 +247,7 @@ func (w *worker) serveLink(rw http.ResponseWriter, r *http.Request, id, path str
 			linkText(rw, http.StatusBadRequest, "invalid", "read takes wait_s from 0 to "+strconv.Itoa(wsspec.MaxLinkWaitMS/1000)+", limit from 1 to "+strconv.Itoa(wsspec.MaxLinkReadLimit)+" and a cursor a read answered")
 			return
 		}
-		start.WaitMs, start.Limit, start.Cursor = uint32(wait*1000), uint32(limit), q.Get("cursor")
+		start.WaitMs, start.Limit, start.Cursor = wait*1000, limit, q.Get("cursor")
 	case wsspec.LinkCallAck:
 		var in struct {
 			Cursor string `json:"cursor"`
@@ -298,12 +298,14 @@ func (w *worker) serveLink(rw http.ResponseWriter, r *http.Request, id, path str
 }
 
 // queryInt reads a query value from 0 to most; empty is 0.
-func queryInt(v string, most int) (int, bool) {
+func queryInt(v string, most uint32) (uint32, bool) {
 	if v == "" {
 		return 0, true
 	}
-	n, err := strconv.Atoi(v)
-	return n, err == nil && n >= 0 && n <= most
+	// Parsed at 32 bits, so the value is never narrowed on the way to the
+	// uint32 fields of the link start.
+	n, err := strconv.ParseUint(v, 10, 32)
+	return uint32(n), err == nil && n <= uint64(most)
 }
 
 // linkText answers the application with a refusal of the worker's own, in
