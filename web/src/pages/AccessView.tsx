@@ -1,12 +1,13 @@
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import AccessConsole, { type AccessTab } from "../components/access/AccessConsole";
+import GroupsTab from "../components/access/GroupsTab";
 import { usePrincipal } from "../components/Layout";
 import TokenManager from "../components/TokenManager";
 import { visibleGroupItems } from "../components/navItems";
 import { hasTenantScope as principalHasTenantScope, surfacesOf } from "../lib/visibility";
 import UsersView from "./UsersView";
 
-const ACL_TABS: ReadonlySet<string> = new Set<AccessTab>(["groups", "policies", "bindings", "simulator"]);
+const ACL_TABS: ReadonlySet<string> = new Set<AccessTab>(["policies", "bindings", "simulator"]);
 
 // AccessView is /access/:section — everything about who may do what in one
 // place: the tenant's users and their tokens, the access-control groups,
@@ -46,9 +47,10 @@ export default function AccessView() {
   const active = visible.find((it) => it.id === section)?.id;
   if (!active) return <Navigate to={visible[0].to} replace />;
 
-  // Users is a two-pane console that fills the page, like Documents; the other
-  // sections are settings panels in the centred column.
+  // Users and Groups are two-pane consoles that fill the page, like Documents;
+  // the other sections are settings panels in the centred column.
   if (active === "users") return <UsersView />;
+  if (active === "groups") return <GroupsTab />;
 
   return (
     <div className="settings-view">

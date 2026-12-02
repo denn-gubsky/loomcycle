@@ -8944,11 +8944,6 @@ button.doc-ref-target.external {
   font-size: var(--lc-text-sm);
   color: var(--lc-text-muted);
 }
-.acl-panel-cols {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: var(--lc-space-2);
-}
 .acl-members,
 .acl-tree,
 .acl-tree ul,
