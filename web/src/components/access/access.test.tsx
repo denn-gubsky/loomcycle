@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AccessConsoleFrame } from "./AccessConsole";
+import { AccessTitle } from "./AccessConsole";
 import { RuleEditor } from "./RuleEditor";
 import { PolicyEditor, PolicyTree, policyRows } from "./PoliciesTab";
 import { BindingDetail, BindingTree, groupBindings } from "./BindingsTab";
@@ -27,15 +27,13 @@ const catalog: AclCatalog = {
 const noop = () => {};
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
-describe("AccessConsoleFrame", () => {
-  it("shows the section's title, the mode with its sentence and the tenant it acts in", () => {
-    const out = html(createElement(AccessConsoleFrame, { mode: "shadow", tenantLabel: "acme", tab: "policies" }));
-    expect(out).toContain("<h2>Access · Policies</h2>");
+describe("AccessTitle", () => {
+  it("shows the tenant the page acts in and the mode, with the mode's sentence on hover", () => {
+    const out = html(createElement(AccessTitle, { mode: "shadow", tenantLabel: "acme" }));
+    expect(out).toContain("tenant <code>acme</code>");
     expect(out).toContain("mode <code>shadow</code>");
     expect(out).toContain("every disagreement is logged and audited");
-    expect(out).toContain("tenant: <code>acme</code>");
-    // The sections are pages in the left nav now, not a tab strip here.
-    expect(out).not.toContain("settings-tab");
+    expect(html(createElement(AccessTitle, { tenantLabel: "" }))).toContain("<code>(shared)</code>");
   });
 });
 

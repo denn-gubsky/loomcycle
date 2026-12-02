@@ -20,11 +20,6 @@ import SimulatorTab from "./SimulatorTab";
 // Groups is its own two-pane console (GroupsTab), not a tab of this one.
 export type AccessTab = "policies" | "bindings" | "simulator";
 
-export const ACCESS_TAB_LABELS: Record<AccessTab, string> = {
-  policies: "Policies",
-  bindings: "Bindings",
-  simulator: "Simulator",
-};
 
 export default function AccessConsole({ tab, onTab }: { tab: AccessTab; onTab: (t: AccessTab) => void }) {
   const principal = usePrincipal();
@@ -54,15 +49,11 @@ export default function AccessConsole({ tab, onTab }: { tab: AccessTab; onTab: (
     onTab("simulator");
   };
 
-  // Policies and Bindings are two-pane consoles that fill the page; the Simulator
-  // is a settings panel in the centred column. Both render from this one component, so the
+  // Every section is a two-pane console that fills the page. Both render from this one component, so the
   // draft sent to the simulator survives the move.
-  const m = aclModeText(principal?.acl_mode);
   const title = (
     <>
-      <span className="settings-muted" title={m.sentence}>
-        tenant <code>{tenantLabel || "(shared)"}</code> · mode <code>{m.label}</code>
-      </span>
+      <AccessTitle mode={principal?.acl_mode} tenantLabel={tenantLabel} />
       <ErrorNotice error={catalogErr} />
     </>
   );
@@ -70,54 +61,25 @@ export default function AccessConsole({ tab, onTab }: { tab: AccessTab; onTab: (
   if (tab === "bindings") return <BindingsTab tenant={tenant} title={title} />;
 
   return (
-    <div className="settings-view">
-      <div className="settings-body">
-        <AccessConsoleFrame mode={principal?.acl_mode} tenantLabel={tenantLabel} tab={tab} catalogErr={catalogErr}>
-          {tab === "simulator" && (
-            <SimulatorTab tenant={tenant} catalog={catalog} draft={draft} onDraft={setDraft} useDraft={useDraft} onUseDraft={setUseDraft} />
-          )}
-        </AccessConsoleFrame>
-      </div>
-    </div>
+    <SimulatorTab
+      tenant={tenant}
+      catalog={catalog}
+      draft={draft}
+      onDraft={setDraft}
+      useDraft={useDraft}
+      onUseDraft={setUseDraft}
+      title={title}
+    />
   );
 }
 
-// AccessConsoleFrame is the console's chrome — the section's title, the mode
-// line, the tenant it acts in — separate from the data so it renders statically.
-export function AccessConsoleFrame({
-  mode,
-  tenantLabel,
-  tab,
-  catalogErr,
-  children,
-}: {
-  mode?: string;
-  tenantLabel?: string;
-  tab: AccessTab;
-  catalogErr?: unknown;
-  children?: React.ReactNode;
-}) {
+// AccessTitle is the access pages' title line beside the page name: the tenant
+// the page acts in and the access-control mode, with the mode's sentence on hover.
+export function AccessTitle({ mode, tenantLabel }: { mode?: string; tenantLabel: string }) {
   const m = aclModeText(mode);
   return (
-    <div className="settings-panel acl-console">
-      <h2>Access · {ACCESS_TAB_LABELS[tab]}</h2>
-      <p className="settings-help">
-        Groups of users, rule lists that allow or deny actions on resources, and the bindings that attach a list to a user, a group, a
-        token or the whole tenant. A run gets the agent’s own permissions narrowed by its caller’s rules.
-      </p>
-      <div className="acl-mode">
-        <span className="acl-mode-label">
-          mode <code>{m.label}</code>
-        </span>
-        <span>{m.sentence}</span>
-      </div>
-      {tenantLabel !== undefined && (
-        <div className="settings-muted acl-tenant">
-          tenant: <code>{tenantLabel || "(shared)"}</code>
-        </div>
-      )}
-      <ErrorNotice error={catalogErr} />
-      {children}
-    </div>
+    <span className="settings-muted" title={m.sentence}>
+      tenant <code>{tenantLabel || "(shared)"}</code> · mode <code>{m.label}</code>
+    </span>
   );
 }
