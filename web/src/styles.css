@@ -10255,3 +10255,105 @@ button.danger:disabled {
 .lib-version-when {
   margin-left: auto;
 }
+
+/* Teams (/teams): the detail's notes, and the editor | diagram split under its
+   header. */
+.teams-notes {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+.teams-notes .settings-help {
+  margin: 0;
+}
+.teams-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.teams-pre {
+  white-space: pre-wrap;
+}
+.teams-work {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 12px 12px;
+}
+.teams-work > .splitter {
+  height: 100%;
+}
+.teams-editor-col,
+.teams-diagram-col {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.teams-editor-col {
+  padding-right: 8px;
+}
+.teams-diagram-col {
+  padding-left: 8px;
+}
+.teams-create-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+.teams-create-row input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.teams-editor-col > details {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+}
+.teams-diagram-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.teams-highlight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.teams-highlight input {
+  width: 10rem;
+}
+.teams-diagram-box {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.teams-diagram-svg {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.teams-diagram-source {
+  margin-top: 8px;
+}
+.teams-diagram-source pre {
+  margin-top: 8px;
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: var(--mono, monospace);
+  font-size: var(--lc-text-xs);
+  white-space: pre;
+}
