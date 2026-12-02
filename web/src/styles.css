@@ -8810,26 +8810,6 @@ button.doc-ref-target.external {
  * /run notice of ACL-withheld tools. Themed via the --lc-* tokens
  * only, so light and dark both follow tokens.css.
  * ============================================================ */
-.acl-mode {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-1);
-  align-items: baseline;
-  font-size: var(--lc-text-sm);
-  color: var(--lc-text-muted);
-  background: var(--lc-surface-2);
-  border: 1px solid var(--lc-rule);
-  border-left: 3px solid var(--lc-accent);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-}
-.acl-mode-label {
-  color: var(--lc-text);
-  font-weight: 600;
-}
-.acl-tenant {
-  margin-top: 4px;
-}
 .acl-tab {
   display: flex;
   flex-direction: column;
@@ -10501,4 +10481,16 @@ button.danger:disabled {
 .console-detail-actions button > svg {
   vertical-align: -2px;
   margin-right: 3px;
+}
+
+/* Simulator (/access/simulator): the question pane, and the answer drawn flat in
+   the detail pane rather than as a card. */
+.acl-sim-pane .acl-sim-question {
+  font-size: var(--lc-text-sm);
+}
+.console-detail-body > .acl-answer {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
 }

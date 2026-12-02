@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { addGroupMember, deleteGroup, getGroup, listGroups, removeGroupMember, upsertGroup, type GroupRow } from "../../api";
-import { aclModeText, effectiveMembers, membershipTree, type MembersIndex, type TreeNode } from "../../lib/aclAccess";
+import { effectiveMembers, membershipTree, type MembersIndex, type TreeNode } from "../../lib/aclAccess";
 import ErrorNotice from "../ErrorNotice";
+import { AccessTitle } from "./AccessConsole";
 import { ConfigPill } from "./BindingsTab";
 import { useFocusTenant, usePrincipal } from "../Layout";
 import Splitter from "../Splitter";
@@ -81,7 +82,6 @@ export default function GroupsTab() {
   // Without a focus the server acts in the caller's own tenant; open mode has no
   // principal, so that is the shared "" tenant.
   const tenantLabel = tenant ?? (principal?.open_mode ? "" : principal?.tenant_id ?? "");
-  const mode = aclModeText(principal?.acl_mode);
 
   const [groups, setGroups] = useState<GroupRow[] | null>(null);
   const [idx, setIdx] = useState<MembersIndex>({});
@@ -313,9 +313,7 @@ export default function GroupsTab() {
     <div className="console-page">
       <div className="console-title">
         <h2>Groups</h2>
-        <span className="settings-muted" title={mode.sentence}>
-          tenant <code>{tenantLabel || "(shared)"}</code> · mode <code>{mode.label}</code>
-        </span>
+        <AccessTitle mode={principal?.acl_mode} tenantLabel={tenantLabel} />
       </div>
       <ErrorNotice error={err} />
       <Splitter
