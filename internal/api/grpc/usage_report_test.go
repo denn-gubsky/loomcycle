@@ -175,3 +175,31 @@ func TestGrpcUsageReport_ChartParameters(t *testing.T) {
 		}
 	}
 }
+
+// A member's gRPC usage report is pinned to its own user, as on HTTP: a
+// colleague's rows never come back, whatever the request filters on.
+func TestGrpcUsageReport_AMemberSeesOnlyItsOwnRows(t *testing.T) {
+	adapter, st := tenantTestServer(t)
+	ctx := context.Background()
+	for _, u := range []string{"alice", "bob"} {
+		if err := st.RecordCallUsage(ctx, store.TokenUsageRow{RunID: "r-" + u, TenantID: "acme", UserID: u, Provider: "p",
+			Model: "m", CredentialSource: "operator", InputTokens: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	member := scopedCtx("acme", "alice", auth.ScopeRunsRead)
+	for _, req := range []*loomcyclepb.UsageReportRequest{
+		{GroupBy: []string{"user"}},
+		{GroupBy: []string{"user"}, Filters: []*loomcyclepb.UsageFilter{{Dimension: "user", Values: []string{"bob"}}}},
+	} {
+		resp, err := adapter.UsageReport(member, req)
+		if err != nil {
+			t.Fatalf("UsageReport(member): %v", err)
+		}
+		for _, r := range resp.GetRows() {
+			if r.GetUserId() != "alice" {
+				t.Errorf("a member read a colleague's row %+v", r)
+			}
+		}
+	}
+}

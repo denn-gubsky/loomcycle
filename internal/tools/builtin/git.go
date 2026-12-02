@@ -20,6 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/gitsource"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitrepo"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/rootbilly"
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/go-git/go-billy/v5"
 )
@@ -90,6 +91,54 @@ type Git struct {
 	// concurrently: two adds at once lost one of them.
 	locksMu sync.Mutex
 	locks   map[string]*gitRepoLock
+
+	// localTimeout bounds one local op (zero: gitLocalTimeout); localHook,
+	// when set, runs at the start of every local op. Both are test seams.
+	localTimeout time.Duration
+	localHook    func()
+
+	// slots bounds the local ops in flight, abandoned ones included.
+	slots gitSlots
+}
+
+// gitSlots counts the local ops in flight per tenant and, for reads, in
+// total. A tenant's entry is dropped when its count returns to zero, so the
+// map holds only tenants with an op running.
+type gitSlots struct {
+	mu       sync.Mutex
+	reads    int
+	byTenant map[string]int
+}
+
+// acquire takes a slot for tenant (the empty tenant is its own key). Every
+// op counts against the tenant's own bound; only a read also counts against
+// the global ceiling, so one tenant's writes can never use up the room other
+// tenants' reads need. It refuses at once instead of waiting.
+func (s *gitSlots) acquire(tenant string, read bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byTenant[tenant] >= gitLocalTenantSlots || read && s.reads >= gitLocalSlots {
+		return false
+	}
+	if s.byTenant == nil {
+		s.byTenant = map[string]int{}
+	}
+	s.byTenant[tenant]++
+	if read {
+		s.reads++
+	}
+	return true
+}
+
+func (s *gitSlots) release(tenant string, read bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.byTenant[tenant]--; s.byTenant[tenant] <= 0 {
+		delete(s.byTenant, tenant)
+	}
+	if read {
+		s.reads--
+	}
 }
 
 // gitRepoLock is one repository's lock: a one-slot channel, so a waiter
@@ -143,7 +192,17 @@ const (
 	// gitReadTimeout bounds blame, grep and notes, which walk history or a
 	// whole tree in this process. go-git's own ops take no context, so
 	// these walks are the library's and stop when it ends.
-	gitReadTimeout       = 2 * time.Minute
+	gitReadTimeout = 2 * time.Minute
+	// gitLocalTimeout is the deadline of every other local op (status, log,
+	// diff, show, add, commit, checkout ...); see runLocal.
+	gitLocalTimeout = 2 * time.Minute
+	// gitLocalSlots is the global ceiling on read-only local ops running at
+	// once, abandoned ones included; gitLocalTenantSlots is one tenant's
+	// bound on its local ops, reads and writes together. A slot is freed
+	// only when the op really ends, so a caller retrying a slow op cannot
+	// pile up walks, and one tenant cannot refuse Git to the others.
+	gitLocalSlots        = 8
+	gitLocalTenantSlots  = 2
 	gitDefaultDiffBytes  = 64 << 10
 	gitMaxDiffBytes      = 1 << 20
 	gitFetchUploadBytes  = 16 << 20 // a fetch's negotiation (wants, haves)
@@ -327,11 +386,73 @@ func (g *Git) Execute(ctx context.Context, input json.RawMessage) (tools.Result,
 	if repo == nil && in.Op != "init" {
 		return res, nil
 	}
-	defer done()
 	if in.Op == "init" {
+		done()
 		return res, nil
 	}
-	return g.local(ctx, repo, in), nil
+	return g.runLocal(ctx, repo, in, done), nil
+}
+
+// runLocal runs a local op. go-git takes no context, so an op cannot be
+// stopped from outside.
+//
+// A read-only op runs in its own goroutine under a deadline; when the
+// deadline or the run's cancellation comes first, the caller is answered
+// "timeout" and the goroutine is abandoned. Its walks check the same context
+// (Repo.SetContext), so most abandoned ops end soon; go-git's status and
+// merge-base are single calls and run to their end. Each op holds one of its
+// tenant's gitLocalTenantSlots (and a read one of the gitLocalSlots global
+// ones) until it really ends; when a bound is reached a new op is refused at
+// once ("busy") instead of started, so abandoned walks stay bounded whatever
+// callers retry and one tenant cannot refuse the others. done (the
+// repository's lock and volume handle) is released by the goroutine when the
+// op ends, so an abandoned op still excludes other ops on the repository.
+//
+// A write op (add, commit, checkout, ...) is never abandoned: answering
+// "timeout" while it still changes the worktree or refs would be a lie. It
+// runs synchronously, counts in the tenant's bound only, and answers its real
+// outcome; its time bound is the repository's size, as before this change.
+func (g *Git) runLocal(ctx context.Context, r *gitrepo.Repo, in gitInput, done func()) tools.Result {
+	tenant := tools.RunIdentity(ctx).TenantID
+	read := gitOps[in.Op] != gitWrite
+	if !g.slots.acquire(tenant, read) {
+		done()
+		return gitRefusal("busy", "git local ops busy: too many are running or still finishing; retry shortly")
+	}
+	if !read {
+		defer done()
+		defer g.slots.release(tenant, false)
+		if g.localHook != nil {
+			g.localHook()
+		}
+		return g.local(ctx, r, in)
+	}
+	timeout := g.localTimeout
+	if timeout <= 0 {
+		timeout = gitLocalTimeout
+	}
+	lctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	r.SetContext(lctx)
+	out := make(chan tools.Result, 1)
+	safego.Go(ctx, "git.local", func() {
+		res := gitRefusal("git_failed", "the operation failed unexpectedly")
+		defer func() {
+			done()
+			g.slots.release(tenant, true)
+			out <- res
+		}()
+		if g.localHook != nil {
+			g.localHook()
+		}
+		res = g.local(lctx, r, in)
+	})
+	select {
+	case res := <-out:
+		return res
+	case <-lctx.Done():
+		return gitRefusal("timeout", "")
+	}
 }
 
 // repoDir resolves in.Volume and in.Repo to the volume's filesystem and the

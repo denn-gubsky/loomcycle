@@ -8,8 +8,10 @@ import (
 
 	"google.golang.org/grpc"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/conversion/local"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workerlink"
 	wsdispatch "github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 )
@@ -89,4 +91,41 @@ func (b *boot) startLocalWorkspace(d *wsdispatch.Dispatcher, token, tenant, why 
 	// own environment (/proc/<pid>/environ), provider keys included.
 	slog.Warn("workspace: mode local runs every agent's workspace commands on this host as this runtime's own user, with no isolation and no network restriction: a command can read anything this user can, including the runtime's data directory, its config and secrets files, and its environment with the provider keys. Use it only on a machine where the agents are trusted",
 		"tenant", tenant, "tenant_from", why, "root", root)
+}
+
+// checkLocalWorkspaceShared stops the boot when the local workspace worker
+// would serve an install where more than one principal can sign in and
+// workspace.local_shared does not accept it. Config load already refused the
+// configured credentials; this counts the live operator tokens the store
+// holds, which load cannot see. The local worker started at step 3 exits
+// with this process.
+func (b *boot) checkLocalWorkspaceShared() {
+	ctx, cancel := context.WithTimeout(context.Background(), auditOpenTimeout)
+	defer cancel()
+	if err := localWorkspaceSharedError(ctx, b.cfg, b.storeIface); err != nil {
+		fatal("workspace: refusing to start", "err", err)
+	}
+}
+
+// localWorkspaceSharedError is checkLocalWorkspaceShared's decision: nil
+// unless the local worker is on, not accepted by workspace.local_shared, and
+// the configured credentials plus the store's live operator tokens make more
+// than one principal. A store that cannot answer is an error: guessing a
+// single-operator posture would start the shared worker.
+func localWorkspaceSharedError(ctx context.Context, cfg *config.Config, st store.Store) error {
+	ws := cfg.Workspace
+	if !ws.LocalWorker() || ws.LocalShared || st == nil {
+		return nil
+	}
+	names, err := st.OperatorTokenDefListNames(ctx)
+	if err != nil {
+		return fmt.Errorf("counting the operator tokens that decide whether the local workspace worker is shared: %w", err)
+	}
+	live := 0
+	for _, nm := range names {
+		if nm.HasCurrent {
+			live++
+		}
+	}
+	return cfg.CheckWorkspaceLocalShared(live)
 }

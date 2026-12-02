@@ -131,6 +131,8 @@ type Repo struct {
 	// objects come from a mirror, which only the mirror's own Fetch fills,
 	// so Fetch, Pull and the submodule ops are refused on it.
 	workspace bool
+	// ctx, when set, ends the read walks early (SetContext).
+	ctx context.Context
 }
 
 func newRepo(base billy.Filesystem, repo *git.Repository) *Repo {

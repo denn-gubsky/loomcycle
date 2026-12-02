@@ -348,6 +348,7 @@ func main() {
 	b.openAndMigrateStore() // 5. store
 	// Boot-time checks that need the store belong here: after it is open and
 	// migrated, before any subsystem is wired to it.
+	b.checkLocalWorkspaceShared()
 
 	b.wireMemory() // 6. the store and credentials, into the tools
 	b.wireCredentials()
@@ -1458,7 +1459,7 @@ func mcpPoolBuild(cfg *config.Config, mcpDynView mcpLookupView,
 			// set, so reaching here already means the operator opted in.
 			// Spawned + lifecycle-managed (respawn on crash, teardown on
 			// retire) by the same pool path as a yaml stdio server.
-			return spawnStdio(name, spec.Command, spec.Args, spec.Env, cfg.Env.MCPMaxFrameBytes)
+			return spawnStdio(name, spec.Command, spec.Args, spec.Env, nil, cfg.Env.MCPMaxFrameBytes)
 		default:
 			return nil, fmt.Errorf("mcp_servers.%s: invalid transport %q (data corruption?)", name, spec.Transport)
 		}
@@ -1500,7 +1501,7 @@ func (g guardedTenantMCP) explain(err error) error {
 }
 
 func spawnStdioMCP(name string, srv config.MCPServer, maxFrame int64) (mcp.Caller, error) {
-	return spawnStdio(name, srv.Command, srv.Args, srv.Env, maxFrame)
+	return spawnStdio(name, srv.Command, srv.Args, srv.Env, srv.PassEnv, maxFrame)
 }
 
 // runStartMCPDiscoveryTimeout bounds the F33 run-start handshake of a referenced
@@ -1542,7 +1543,11 @@ func (r mcpActiveDefReader) ActiveMCPServerDef(ctx context.Context, tenant, name
 // not baking into the stored def — keeps the persisted content free of the
 // resolved secret (F32). Uses the same allowlisted expander as yaml-load;
 // ${run.*} late-binding tokens pass through verbatim as before.
-func spawnStdio(name, command string, args []string, envMap map[string]string, maxFrame int64) (mcp.Caller, error) {
+//
+// passEnv is a yaml server's pass_env, the host variables it gets besides
+// PATH; config load refused the core's own credentials in it. A
+// runtime-registered server has none: it starts from PATH and its env: only.
+func spawnStdio(name, command string, args []string, envMap map[string]string, passEnv []string, maxFrame int64) (mcp.Caller, error) {
 	expandedArgs := make([]string, len(args))
 	for i, a := range args {
 		expandedArgs[i] = config.ExpandEnv(a)
@@ -1551,6 +1556,7 @@ func spawnStdio(name, command string, args []string, envMap map[string]string, m
 		Command:       config.ExpandEnv(command),
 		Args:          expandedArgs,
 		Env:           expandedStdioEnv(envMap),
+		PassEnv:       passEnv,
 		MaxFrameBytes: maxFrame,
 		OnStderr: func(line string) {
 			slog.Info("mcp: server stderr", "server", name, "line", line)

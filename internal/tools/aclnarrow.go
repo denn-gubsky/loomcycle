@@ -140,11 +140,11 @@ func NarrowSkillsByACL(ctx context.Context, eff *authz.Effective, sp SkillPolicy
 		}
 		return sp
 	}
-	if authz.ModeFrom(ctx) == authz.ModeShadow {
+	if authz.ModeOf(ctx, eff) == authz.ModeShadow {
 		return sp
 	}
 	out := SkillPolicyValue{Granted: sp.Granted, Patterns: append([]string(nil), sp.Patterns...)}
-	if authz.ModeFrom(ctx) == authz.ModeEnforce && !aclPermits(ctx, eff, "invoke", authz.Resource{Type: "skill", Name: authz.AnyInstance}) {
+	if authz.ModeOf(ctx, eff) == authz.ModeEnforce && !aclPermits(ctx, eff, "invoke", authz.Resource{Type: "skill", Name: authz.AnyInstance}) {
 		out.Patterns = append(out.Patterns, "-*")
 		return out
 	}
@@ -180,7 +180,7 @@ type ACLShadowDivergence struct {
 // as well as a rule's deny (enforce treats both as a refusal).
 func ShadowACLNarrowing(ctx context.Context, p RunPolicy) []ACLShadowDivergence {
 	eff := p.ACL
-	if eff == nil || authz.ModeFrom(ctx) != authz.ModeShadow {
+	if eff == nil || authz.ModeOf(ctx, eff) != authz.ModeShadow {
 		return nil
 	}
 	enforce := authz.WithMode(ctx, authz.ModeEnforce)

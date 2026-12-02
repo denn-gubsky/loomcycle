@@ -293,7 +293,7 @@ in one transaction.
 | `LOOMCYCLE_SQLMEM_AUDIT_MODE` | `sqlmem_audit_mode` | `full` (redacted statement text, default) or `metadata` (counts only) |
 | — | `sqlmem_txn_timeout_ms` | explicit-transaction TTL — the reaper rolls back a txn open longer than this (default 30000; 0 disables) |
 | — | `sqlmem_max_open_txns` | cap on concurrent open transactions process-wide (default 64; each pins a connection) |
-| — | `sqlmem_max_open_txns_per_tenant` | cap on open transactions one tenant may hold (default a quarter of the process-wide cap, at least 1; the default tenant of a single-tenant install is exempt and keeps the process-wide cap) |
+| — | `sqlmem_max_open_txns_per_tenant` | cap on open transactions one tenant may hold (default a quarter of the process-wide cap, at least 1; the default tenant is exempt and keeps the process-wide cap only until another tenant has opened a transaction in the process, after which it has a share like any other) |
 | — | `sqlmem_max_txn_depth` | cap on SAVEPOINT nesting depth within one transaction (default 16; a nested `sql_begin` past it errors) |
 | `LOOMCYCLE_SQLMEM_SCOPE_TTL_MS` | `sqlmem_scope_ttl_ms` | durable-scope GC: drop an `agent`/`user` scope idle longer than this. **0 = OFF** (default — GC discards data) |
 | — | `sqlmem_gc_interval_ms` | how often the GC sweeper runs (default 1h; runs when the TTL or the size budget is set) |
