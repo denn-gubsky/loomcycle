@@ -1,10 +1,11 @@
 import type { Agent } from "../api";
 import AgentsTree, { type TreeNode } from "./AgentsTree";
 import type { RunSelection } from "../lib/runLineage";
+import { CollapseButton } from "./console/parts";
 
-// AgentsTreePanel is the left side of the split agents view: a
-// toolbar (filter buttons + count + refreshing indicator) on top
-// and the scrollable agents tree below.
+// AgentsTreePanel is the left side of the split agents view: a console toolbar
+// (a status filter, the count and refreshing indicator, collapse) on top and the
+// scrollable run tree below.
 //
 // Pure presentation — the parent (<AgentsView>) owns the agents
 // list, filter state, polling, and the bug-fix-on-filter-change
@@ -42,35 +43,35 @@ export default function AgentsTreePanel({
   onFilterChange,
   selectedId,
   onSelect,
-}: AgentsTreePanelProps) {
+  onCollapse,
+}: AgentsTreePanelProps & { onCollapse?: () => void }) {
   return (
-    <div className="agents-tree-panel">
-      <div className="toolbar">
-        <div className="filter">
-          {STATUS_FILTERS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              className={s === filter ? "on" : ""}
-              onClick={() => onFilterChange(s)}
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-        <div className="meta">
-          {loading && <span className="spin">refreshing…</span>}
-          <span>{agents.length} run{agents.length === 1 ? "" : "s"}</span>
-        </div>
+    <div className="console-pane agents-tree-panel">
+      <div className="console-toolbar">
+        <label className="runs-filter">
+          <select value={filter} onChange={(e) => onFilterChange(e.target.value as StatusFilter)} aria-label="Show runs with this status">
+            {STATUS_FILTERS.map((s) => (
+              <option key={s} value={s}>
+                {s === "all" ? "all runs" : s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="console-tree-count">
+          {agents.length} run{agents.length === 1 ? "" : "s"}
+          {loading ? " · refreshing…" : ""}
+        </span>
+        <div className="console-toolbar-actions">{onCollapse && <CollapseButton label="run list" onClick={onCollapse} />}</div>
       </div>
-      {err && <div className="err">{err}</div>}
-      {tree.length === 0 && !loading && (
-        <div className="empty">
-          <p>No <code>{filter}</code> runs for <code>{userId}</code>.</p>
-        </div>
-      )}
-      <div className="tree-scroll">
-        <AgentsTree tree={tree} selectedId={selectedId} onSelect={onSelect} />
+      {err && <div className="settings-error">{err}</div>}
+      <div className="console-tree-box">
+        {tree.length === 0 && !loading ? (
+          <p className="console-tree-note">
+            no {filter === "all" ? "" : `${filter} `}runs for {userId}
+          </p>
+        ) : (
+          <AgentsTree tree={tree} selectedId={selectedId} onSelect={onSelect} />
+        )}
       </div>
     </div>
   );

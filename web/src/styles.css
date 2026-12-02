@@ -506,85 +506,9 @@ textarea::placeholder {
   height: 100%;
   min-height: 0;
 }
-.agents-view .left,
-.agents-view .right {
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  flex: 1;
-}
-.agents-tree-panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-}
-.agents-tree-panel .toolbar {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-}
-.agents-tree-panel .tree-scroll {
-  flex: 1;
-  overflow: auto;
-  padding: 8px 10px;
-  min-height: 0;
-}
-.agents-view .right > .agent-detail {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
-  padding: 0 14px 14px;
-}
-.agents-view .right > .empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 /* Tighten the tree row layout inside the narrow left pane — the
  * 80px / 200px / 120px columns from the standalone tree don't fit
  * a 420px panel. Drop model + time to single-line truncated. */
-.agents-view .node .row {
-  /* Status pill column = `auto` (grid sizes to widest content
-   * across rows so all pills align). The pill has min-width 70px
-   * but COMPLETED/CANCELLED naturally render ~84px; a fixed
-   * column at 70px causes the pill to overflow into the agent
-   * name. */
-  grid-template-columns: 14px auto 1fr 80px;
-  gap: 8px;
-  padding: 5px 7px;
-  font-size: 12px;
-}
-.agents-view .node .row .model,
-.agents-view .node .row .error-flag {
-  display: none;
-}
-.agents-view .node .row .time {
-  text-align: right;
-  color: var(--fg-soft);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.agents-view .node.selected > .row {
-  background: var(--bg-soft-2);
-  border-left: 2px solid var(--accent);
-}
-.agents-view .agent-link {
-  background: transparent;
-  border: none;
-  color: inherit;
-  padding: 0;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.agents-view .agent-link:hover strong {
-  color: var(--accent);
-}
 
 /* View toggle (panels | terminal) sits between the breadcrumb
  * bar and the transcript body. Reuses .scope-tabs button styling. */
@@ -822,23 +746,9 @@ textarea::placeholder {
  * children rows (.children) un-tinted — only the immediate row
  * paints, since children inherit their own state via their own
  * tint class. */
-.node.await-running > .row {
-  background-color: rgba(110, 231, 163, 0.08);
-  border-left: 3px solid #2a5a3a;
-}
-.node.await-channel > .row {
-  background-color: rgba(255, 183, 102, 0.12);
-  border-left: 3px solid #b97a30;
-}
-.node.await-interrupted > .row {
-  background-color: rgba(201, 168, 255, 0.13);
-  border-left: 3px solid #6b50b8;
-}
 /* Selected outranks the tint border so the operator can still tell
  * which row is currently open in the detail pane. */
-.node.selected > .row {
-  border-left-color: var(--accent);
-}
+
 
 /* v0.8.21 awaited-state chip — small pill that says what the
  * running agent is blocked on (a Channel.subscribe long-poll, a
@@ -3546,26 +3456,27 @@ button.primary:disabled {
   font-weight: 500;
 }
 
-/* A run status as a quiet tinted chip, in the run colours of the theme. */
-.status-completed {
+/* A run status as a quiet tinted chip, in the run colours of the theme. Scoped to
+   .status-chip: the runs tree gives its rows status-* classes too. */
+.status-chip.status-completed {
   color: var(--lc-completed);
   background: color-mix(in srgb, var(--lc-completed) 14%, transparent);
 }
 
-.status-failed,
-.status-rejected,
-.status-decode_def {
+.status-chip.status-failed,
+.status-chip.status-rejected,
+.status-chip.status-decode_def {
   color: var(--lc-failed);
   background: color-mix(in srgb, var(--lc-failed) 14%, transparent);
 }
 
-.status-skipped, .status-skipped_disabled,
-.status-skipped_overlap, .status-cancelled {
+.status-chip.status-skipped, .status-chip.status-skipped_disabled,
+.status-chip.status-skipped_overlap, .status-chip.status-cancelled {
   color: var(--fg-soft);
   background: color-mix(in srgb, var(--fg-soft) 14%, transparent);
 }
 
-.status-running {
+.status-chip.status-running {
   color: var(--lc-running);
   background: color-mix(in srgb, var(--lc-running) 14%, transparent);
 }
@@ -10344,4 +10255,155 @@ button.danger:disabled {
 .interrupt-section-urgent > .etree-row,
 .interrupt-section-high > .etree-row {
   color: var(--lc-failed);
+}
+
+/* Runs (/agents): the run tree's one-line rows — caret, status dot, agent,
+   marks, age — on the console's look; a running row's dot pulses, and a row
+   waiting on a channel or a person keeps its tint. Child runs hang under the
+   run that started them, a thin guide marking the level. */
+.tree .children {
+  margin-left: 11px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+.node {
+  margin: 0;
+}
+.node > .run-row {
+  display: grid;
+  grid-template-columns: 16px 10px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font-size: var(--lc-text-sm);
+}
+.node > .run-row:hover {
+  background: var(--bg);
+}
+.node.selected > .run-row {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.node > .run-row .tree-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.node > .run-row .tree-caret svg {
+  transition: transform 0.1s ease;
+}
+.node > .run-row .tree-caret[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.run-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg-soft);
+}
+.run-dot-running {
+  background: var(--accent);
+  animation: run-dot-pulse 1.6s ease-in-out infinite;
+}
+.run-dot-completed {
+  background: var(--lc-completed);
+}
+.run-dot-failed,
+.run-dot-rejected {
+  background: var(--lc-failed);
+}
+.run-dot-cancelled {
+  background: var(--lc-cancelled);
+}
+.run-dot-queued,
+.run-dot-configured {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--fg-soft);
+}
+@keyframes run-dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-dot-running {
+    animation: none;
+  }
+}
+.node > .run-row .agent-link {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.node > .run-row .agent-link:hover {
+  color: var(--accent);
+}
+.run-marks {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.node > .run-row .time {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  white-space: nowrap;
+}
+.runs-filter select {
+  font-size: var(--lc-text-sm);
+}
+
+/* The run pane: the run's breadcrumb as the console's header line, a flat
+   header, and its actions as console buttons. */
+.run-pane > .agent-detail {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 14px 14px;
+}
+.run-pane > .agent-detail > .crumbs-bar {
+  min-height: 40px;
+  margin: 0 -14px 10px;
+  padding: 4px 14px;
+  box-sizing: border-box;
+}
+.run-pane .agent-header {
+  padding: 0 0 10px;
+  margin-bottom: 8px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.run-pane .cancel-btn,
+.run-pane .resume-btn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: var(--lc-text-xs);
+  text-decoration: none;
+}
+.run-pane .cancel-btn {
+  background: transparent;
+  color: var(--lc-failed);
+  border: 1px solid color-mix(in srgb, var(--lc-failed) 55%, transparent);
+}
+.run-pane .cancel-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-failed) 12%, transparent);
+}
+.run-pane .resume-btn {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
 }
