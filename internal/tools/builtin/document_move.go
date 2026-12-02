@@ -310,11 +310,12 @@ func (d *Document) completeMove(ctx context.Context, p *copyPlan, pending []move
 	finish := append([]moveFinish{}, pending...)
 	var kept []*copyDoc
 	for _, doc := range p.docs {
+		d.resettleMovedChunks(ctx, p, doc)
 		if why := d.moveVerified(ctx, p, doc); why != "" {
 			p.unfinish(doc.id, moveVerifyFailed, why)
 			continue
 		}
-		if _, err := d.removeDocument(ctx, p.src, p.srcMem, doc.id); err != nil {
+		if _, err := d.removeDocumentChecked(ctx, p.src, p.srcMem, doc.id, d.sourceUnchangedSinceCopy(ctx, doc.id, doc.copiedRev)); err != nil {
 			slog.WarnContext(ctx, "move_documents: source not removed", "document_id", doc.id)
 			p.unfinish(doc.id, moveSourceNotRemoved, err.Error())
 			continue

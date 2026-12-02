@@ -4150,7 +4150,7 @@ const chunkUpdateLeaseWait = 10 * time.Second
 // release may be called more than once; it deletes the row, so a scope does not keep
 // one lease row per chunk ever updated.
 func (d *Document) holdChunkUpdateLease(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (func(), error) {
-	name := principalLeasePrefix + "chunk-update:" + chunkID
+	name := chunkUpdateLeaseName(chunkID)
 	owner := randomLeaseOwner()
 	deadline := time.Now().Add(chunkUpdateLeaseWait)
 	for {
