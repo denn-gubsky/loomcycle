@@ -13,6 +13,10 @@ export type MvIconKind =
   | "subject"
   | "fact"
   | "reload"
+  | "search"
+  | "pause"
+  | "play"
+  | "clear"
   | "close";
 
 // MvIcon draws the rail, toolbar and row icons as stroke-only SVG in
@@ -64,6 +68,20 @@ const ICON_PATHS: Record<MvIconKind, ReactNode> = {
     <>
       <path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71" />
       <path d="M13.25 2.5v3h-3" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="M10.25 10.25l3.5 3.5" />
+    </>
+  ),
+  pause: <path d="M5.5 3.5v9M10.5 3.5v9" />,
+  play: <path d="M5 3.25v9.5L12.5 8z" />,
+  clear: (
+    <>
+      <path d="M2.75 4.25h10.5M6.25 4.25V2.75h3.5v1.5" />
+      <path d="M4 4.25l.75 9h6.5l.75-9" />
     </>
   ),
   close: <path d="M4 4l8 8M12 4l-8 8" />,
