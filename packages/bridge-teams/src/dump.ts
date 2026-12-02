@@ -36,11 +36,26 @@ export function redactActivity(value: unknown, depth = 0): unknown {
   return value;
 }
 
+// A URL inside a longer value: a message's text, an HTML attachment's href.
+const EMBEDDED_URL = /https?:\/\/[^\s"'<>)\]]+/gi;
+
+function redactURL(u: URL): string {
+  return `${u.protocol}//${u.host}${u.pathname}${u.search ? "?[redacted]" : ""}${u.hash ? "#[redacted]" : ""}`;
+}
+
 function redactString(s: string): string {
   const url = asURL(s);
-  if (url && (url.search || url.hash || url.username || url.password)) {
-    return `${url.protocol}//${url.host}${url.pathname}${url.search ? "?[redacted]" : ""}${url.hash ? "#[redacted]" : ""}`;
-  }
+  if (url && (url.search || url.hash || url.username || url.password)) return redactURL(url);
+  // Every URL inside a text or HTML value loses its query and fragment too:
+  // a downloadUrl in an attachment's HTML or in a message's text is as much a
+  // credential as one in a field of its own.
+  s = s.replace(EMBEDDED_URL, (m) => {
+    // Sentence punctuation after a URL is not part of it.
+    const tail = /[.,;:!?]+$/.exec(m)?.[0] ?? "";
+    const body = tail ? m.slice(0, -tail.length) : m;
+    const u = asURL(body);
+    return (u && (u.search || u.hash || u.username || u.password) ? redactURL(u) : body) + tail;
+  });
   if (s.length > DUMP_MAX_STRING) return `${s.slice(0, DUMP_MAX_STRING)}…(+${s.length - DUMP_MAX_STRING} chars)`;
   return s;
 }

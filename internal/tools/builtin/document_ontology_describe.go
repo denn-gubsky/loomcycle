@@ -504,24 +504,53 @@ func describeReview(read OntologyRead, out *ontologyDescription) {
 // the measure in force without an edit. P8.2 checks the group again when it computes
 // or serves a measure. When the groups cannot be read the measures are left as the
 // read has them, and an issue says the group was not checked.
+//
+// AN OPERATOR SEES EVERY MEASURE; ANY OTHER CALLER ONLY THOSE IT MAY READ. measure
+// tells a caller outside a measure's @acl group neither that it exists nor what its
+// group is called (declaredReadable), so listing it here would undo that: a measure is
+// listed to a non-operator only when its group is one of the tenant's and the caller
+// is in it, the test declaredReadable applies (code review 2026-11-29, F-4). When the
+// groups or the caller's membership cannot be read, a non-operator gets none.
 func (d *Document) describeMeasureGroups(ctx context.Context, out *ontologyDescription) {
 	if len(out.Measures) == 0 {
 		return
 	}
+	operator := tools.IsOperatorPlane(ctx)
 	groups := d.loadPolicyGroups(ctx)
 	if groups.fault {
 		const why = "the tenant's groups could not be read, so the measures' @acl groups were not checked; read again"
 		out.Issues = append(out.Issues, why)
+		if !operator {
+			out.Measures = nil
+		}
 		return
 	}
-	for i := range out.Measures {
-		m := &out.Measures[i]
-		if m.ACL == "" {
+	var mine map[string]bool
+	if !operator {
+		var err error
+		if mine, err = d.callerGroups(ctx, groups); err != nil {
+			out.Issues = append(out.Issues, "the caller's groups could not be read, so no declared measure is listed; read again")
+			out.Measures = nil
+			return
+		}
+	}
+	kept := out.Measures[:0]
+	for _, m := range out.Measures {
+		why := ""
+		if m.ACL != "" {
+			why = groups.issue(m.ACL)
+		}
+		if !operator && (m.ACL == "" || why != "" || !mine[m.ACL]) {
 			continue
 		}
-		if why := groups.issue(m.ACL); why != "" {
+		if why != "" {
 			m.Issues = append(m.Issues, "@acl "+strconv.Quote(m.ACL)+" "+why)
 			m.InForce = false
 		}
+		kept = append(kept, m)
+	}
+	out.Measures = kept
+	if len(out.Measures) == 0 {
+		out.Measures = nil
 	}
 }

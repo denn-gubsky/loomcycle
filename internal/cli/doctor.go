@@ -263,6 +263,19 @@ func checkWorkspaces(r *doctorRun, cfg configForDoctor) {
 	default:
 		r.pass("Workspaces", fmt.Sprintf("workspace.mode %s — workers attach on %s with a workers:attach token; %s", ws.Mode, ws.Endpoint, live))
 	}
+	switch {
+	case ws.Mode != config.WorkspaceModeLocal && ws.Mode != config.WorkspaceModeLocalRemote:
+	case ws.LocalShared:
+		who := "one principal signs in today, and every principal added later will share it"
+		if ws.SharedReason != "" {
+			who = ws.SharedReason + ": every principal shares it"
+		}
+		r.warn("Workspaces", fmt.Sprintf("workspace.local_shared: true — the local worker runs anyone's commands as the runtime's own user, "+
+			"with its keys, config and store in reach; %s. Run commands on container-engine workers (workspace.mode remote) to separate them", who))
+	default:
+		r.pass("Workspaces", "a single principal signs in, so the local worker is accepted without workspace.local_shared; "+
+			"the boot also counts the live operator tokens in the store and refuses a local worker when more than one principal can sign in")
+	}
 	if ws.PersonalWorkers {
 		r.warn("Personal workers", fmt.Sprintf("workspace.personal_workers on — a user's own machine may attach on %s as a worker of that user's runs, "+
 			"offering folders of its own (roots). The host engine is not a sandbox: an agent with workspace.roots and exec has what the user's shell has "+
@@ -425,6 +438,10 @@ type DoctorWorkspaces struct {
 	InertGrants []string
 	// PersonalWorkers is workspace.personal_workers (RFC GW P13).
 	PersonalWorkers bool
+	// LocalShared is workspace.local_shared, and SharedReason why more than
+	// one principal can sign in as config shows it ("" for one).
+	LocalShared  bool
+	SharedReason string
 }
 
 // DoctorEmbedder is the configured memory embedder, as doctor reports it.

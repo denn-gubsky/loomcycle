@@ -481,8 +481,10 @@ func (s *Server) retireUserTokensBeyond(ctx context.Context, tenant, subject str
 // role and is left to the operator-token surface. Returns the rows retired —
 // on an error too, and the cache is flushed for those, so a retire that
 // faulted part-way does not leave the ones it did retire authenticating from
-// the cache.
-func (s *Server) retireDelegatedUserTokens(ctx context.Context, tenant, subject string) ([]store.OperatorTokenDefRow, error) {
+// the cache. members and personal choose what it retires: the person's
+// sign-in tokens, and the personal worker token an operator minted for their
+// machine (teardownKinds says which teardown ends which).
+func (s *Server) retireDelegatedUserTokens(ctx context.Context, tenant, subject string, members, personal bool) ([]store.OperatorTokenDefRow, error) {
 	rows, err := s.store.OperatorTokenDefListBySubject(ctx, tenant, subject)
 	if err != nil {
 		return nil, err
@@ -496,6 +498,9 @@ func (s *Server) retireDelegatedUserTokens(ctx context.Context, tenant, subject 
 	}()
 	for _, row := range rows {
 		if !isDelegatedUserToken(row, tenant, subject) || !tokenActive(row) {
+			continue
+		}
+		if worker := isPersonalWorkerToken(row); (worker && !personal) || (!worker && !members) {
 			continue
 		}
 		if err := s.store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, now); err != nil {

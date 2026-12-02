@@ -559,6 +559,10 @@ func (a *runAdmission) buildOptions() {
 	if seeded {
 		a.priorMessages = nil
 	}
+	// RFC HI D4: a leased page keeps the parked run; RFC HL B16: so does its
+	// workspace's running application. The later answer wins.
+	idleExtend := laterIdleExtend(s.idleExtendFor(a.runID),
+		s.workspaceHoldFor(a.runID, loop.StatefulMode(a.mergedContext, a.provider.Capabilities().Local, a.in.Interactive)))
 	a.runOpts = loop.RunOptions{
 		Provider:            a.provider,
 		Model:               a.model,
@@ -583,7 +587,7 @@ func (a *runAdmission) buildOptions() {
 		OnChannel:           a.listener.onChannel, // RFC HL §1
 		ChannelBacklog:      a.listener.backlog,
 		IdleTimeout:         s.cfg().Env.InteractiveIdleTimeout, // top-level only: sub-agents start elsewhere, with their own lifecycle
-		IdleExtend:          s.idleExtendFor(a.runID),           // RFC HI D4: a leased page keeps the parked run
+		IdleExtend:          idleExtend,                         // a leased page or a linked application keeps the parked run
 		Effort:              a.effort,
 		MarkStalled:         s.markStalledFn(a.providerID, a.model),
 		ObserveCall:         s.callObserver(a.runID),

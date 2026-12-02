@@ -10,8 +10,8 @@ Inside the runtime's own process, a file that exhausts memory takes every run on
 
 | Mode | Where conversions run | Use it when |
 |---|---|---|
-| `inprocess` (default off Linux) | in the runtime | a single-user install, or you accept the risk |
-| `local` (default on Linux) | children of the runtime, started and restarted by it | one host or one container; nothing else to deploy |
+| `inprocess` | in the runtime, the helper programs included | only by your explicit choice: a single-user install, or you accept the risk |
+| `local` (the default on every OS) | children of the runtime, started and restarted by it | one host or one container; nothing else to deploy |
 | `remote` | workers you run as their own containers | you want hard memory limits, no shared filesystem, and workers on other hosts |
 | `local+remote` | both, in one pool | moving from `local` to `remote`, or keeping a floor of local capacity |
 
@@ -98,13 +98,13 @@ In both cases, never publish the endpoint's port.
 
 ## Watching the pool
 
-`/metrics` reports `loomcycle_conversion_workers`, `_slots`, `_idle_slots`, `_inflight`, `_waiting`, `_quarantined_files`, `loomcycle_conversion_jobs_total{kind,outcome}`, `loomcycle_conversion_worker_deaths_total` and `loomcycle_conversion_worker_respawns_total`. A rising `outcome="crashed"` count is files killing workers; `outcome="busy"` is callers turned away after `queue_wait_s` with every worker occupied; `outcome="no_worker"` is calls made while no worker was attached.
+`/metrics` reports `loomcycle_conversion_workers`, `_slots`, `_idle_slots`, `_inflight`, `_waiting`, `_quarantined_files`, `loomcycle_conversion_jobs_total{kind,outcome}`, `loomcycle_conversion_worker_deaths_total`, `loomcycle_conversion_worker_respawns_total` and `loomcycle_conversion_streams_refused_total{stream,reason}`. A rising `outcome="crashed"` count is files killing workers; `outcome="busy"` is callers turned away after `queue_wait_s` with every worker occupied; `outcome="no_worker"` is calls made while no worker was attached. A rising `loomcycle_conversion_streams_refused_total` is a worker opening more streams than its slots plus 8 (`reason="over_limit"`), more than 256 streams waiting for their first frame (`reason="pending"`), or a stream that sent none within 10 seconds (`reason="no_first_frame"`): a misbehaving worker, or a leaked worker token.
 
 ## Workspace workers
 
 The same endpoint serves a second kind of worker (RFC GW): one that holds workspaces, directories where an agent runs commands and works on files, away from the runtime. Agents use them through the `Workspace` tool ([TOOLS.md](TOOLS.md)); a workspace belongs to the run that opened it and is removed from the worker's disk when that run ends. Set `LOOMCYCLE_WORKSPACE_COMMANDS` on the worker to limit which programs a command may start with. [WORKSPACES.md](WORKSPACES.md) is the guide: what a workspace is and is not, the agent grant, the tool, limits and troubleshooting.
 
-On a single trusted machine, `workspace: {mode: local}` has the runtime start one workspace worker as its own child instead, on a private Unix socket with a per-boot token, serving one tenant (`workspace.local.tenant`; unset, the tenant a run of this install carries when it names none, the empty tenant in open mode); no endpoint and no minted token are needed. It runs commands as the runtime's own user, so a command can read the runtime's data, secrets files and environment. See [WORKSPACES.md](WORKSPACES.md#local-mode).
+On a single trusted machine, `workspace: {mode: local}` has the runtime start one workspace worker as its own child instead, on a private Unix socket with a per-boot token, serving one tenant (`workspace.local.tenant`; unset, the tenant a run of this install carries when it names none, the empty tenant in open mode); no endpoint and no minted token are needed. It runs commands as the runtime's own user, so a command can read the runtime's data, secrets files and environment. Where more than one principal can sign in (a sign-in gate, or more than one credential, stored operator tokens included) it is refused unless `workspace.local_shared: true` accepts that every principal shares that reach. A `host`-engine worker bound to one tenant isolates nothing between that tenant's members either. See [WORKSPACES.md](WORKSPACES.md#local-mode).
 
 Turn it on in the runtime's yaml with `workspace: {mode: remote}` and a `worker_endpoint` (see [CONFIGURATION.md](CONFIGURATION.md#workspace-workers-workspace)). Mint the worker a token whose only scope is `workers:attach`, bound to the tenant it serves. A worker that serves every tenant is minted by an admin with `worker_shared: true`, and it must run an isolating engine: a shared worker on the `host` engine is refused at attach and exits, because there one tenant's commands could reach every other tenant's workspaces on its disk. A shared worker therefore runs the `container` engine (below). Then run, on the worker's machine:
 

@@ -205,10 +205,12 @@ type RunOptions struct {
 	// passes, and only then (never on a timer): a time after now extends the
 	// wait to it, where it is asked again; the zero time, or one not after
 	// now, lets the run end. RFC HI D4: a leased workspace page keeps its
-	// parked run. The run's own idle window restarts only on the operator's
-	// next message, as without it. Called on the run's goroutine; it must
-	// bound its own blocking.
-	IdleExtend func(ctx context.Context) time.Time
+	// parked run; RFC HL B16: so does its workspace's running application,
+	// for at most a bound counted from idleSince, when the park began. The
+	// run's own idle window restarts only on the operator's next message, as
+	// without it. Called on the run's goroutine; it must bound its own
+	// blocking.
+	IdleExtend func(ctx context.Context, idleSince time.Time) time.Time
 	// idledOut is set by the park that IdleTimeout ended, and read when the
 	// run names its stop reason. Both on the run's goroutine.
 	idledOut bool
@@ -1376,7 +1378,10 @@ func (o *RunOptions) endTurnOrIdle() string {
 //
 // For a code agent the park is a wait: a person's answer does not spend its
 // budget. It still counts against the run's lifetime, like every wait.
-func parkForInput(ctx context.Context, opts *RunOptions, deadline time.Time, pp *parkPause) (steer.Message, parkEnd) {
+//
+// since is when the park began (IdleExtend's idleSince): one value for every
+// re-park of one wait, as deadline is.
+func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Time, pp *parkPause) (steer.Message, parkEnd) {
 	defer providers.BeginWait(ctx)()
 	t := time.NewTicker(parkHeartbeatInterval)
 	defer t.Stop()
@@ -1404,7 +1409,7 @@ func parkForInput(ctx context.Context, opts *RunOptions, deadline time.Time, pp 
 		case <-pp.lifted():
 			pp.onLifted()
 			if idleWhilePaused {
-				if extendIdle(ctx, opts, timer) {
+				if extendIdle(ctx, opts, since, timer) {
 					idleWhilePaused = false
 					continue
 				}
@@ -1415,7 +1420,7 @@ func parkForInput(ctx context.Context, opts *RunOptions, deadline time.Time, pp 
 				idleWhilePaused = true
 				continue
 			}
-			if extendIdle(ctx, opts, timer) {
+			if extendIdle(ctx, opts, since, timer) {
 				continue
 			}
 			return endIdlePark(opts)
@@ -1428,11 +1433,11 @@ func parkForInput(ctx context.Context, opts *RunOptions, deadline time.Time, pp 
 // extendIdle asks RunOptions.IdleExtend, at a passed idle deadline, whether
 // the wait goes on; when it does, timer (fired, so drained) is set to the
 // new end and true is returned.
-func extendIdle(ctx context.Context, opts *RunOptions, timer *time.Timer) bool {
+func extendIdle(ctx context.Context, opts *RunOptions, since time.Time, timer *time.Timer) bool {
 	if opts.IdleExtend == nil || timer == nil {
 		return false
 	}
-	until := time.Until(opts.IdleExtend(ctx))
+	until := time.Until(opts.IdleExtend(ctx, since))
 	if until <= 0 {
 		return false
 	}
@@ -1550,9 +1555,9 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 	defer pp.done()
 	// One deadline for the park: a compaction re-parks below, and is not the
 	// operator's turn.
-	deadline := opts.idleDeadline()
+	since, deadline := time.Now(), opts.idleDeadline()
 	for {
-		m, end := parkForInput(ctx, opts, deadline, pp)
+		m, end := parkForInput(ctx, opts, since, deadline, pp)
 		switch end {
 		case parkGone:
 			return messages, lastCtxTokens, false // ctx cancelled (or queue closed) → terminate

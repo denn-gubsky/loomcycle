@@ -430,7 +430,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// Revocation always runs, the disable's failure included: the
 		// operator asked for the user's access to end, and an error is
 		// reported only once it has.
-		_, endErr := s.endSubjectCredentials(ctx, tenant, subject, credAll)
+		_, endErr := s.endSubjectCredentials(ctx, tenant, subject, teardownDisable)
 		if disableErr == nil && endErr != nil {
 			// The user is disabled; ending its credentials did not finish.
 			// Recorded "partial", not "failed": the disable happened.
@@ -547,7 +547,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// when the user has none / doesn't exist; an error aborts the delete so
 	// the operator retries rather than stranding live credentials under a
 	// gone identity.
-	if _, err := s.endSubjectCredentials(r.Context(), tenant, subject, credAll); err != nil {
+	if _, err := s.endSubjectCredentials(r.Context(), tenant, subject, teardownDelete); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "token_retire_failed", err.Error())
 		return
 	}

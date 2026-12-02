@@ -714,6 +714,13 @@ func (s *Server) UsageReport(ctx context.Context, req *loomcyclepb.UsageReportRe
 	} else {
 		q.TenantID = tenantID
 	}
+	// A member reads only its own figures, as on HTTP (pinUsageToOwnRows).
+	if p, ok := auth.PrincipalFromContext(ctx); auth.OwnRowsOnly(p, ok) {
+		if q.Filters == nil {
+			q.Filters = map[store.UsageDimension][]string{}
+		}
+		q.Filters[store.UsageByUser] = []string{p.Subject}
+	}
 	rows, err := s.store.UsageReport(ctx, q)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "usage report: %v", err)

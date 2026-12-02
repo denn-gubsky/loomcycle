@@ -19,6 +19,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
 	"github.com/denn-gubsky/loomcycle/internal/kms"
@@ -697,6 +698,9 @@ func (c *Crypto) resolveKey(ctx context.Context, ref keyRef, env *cryptoops.Enve
 		if !found {
 			return nil, notFound(ref.Cred), false
 		}
+		if refused, ok := aclRefusesKey(ctx, env, r.Scope, userID, ref.Cred); ok {
+			return nil, refused, false
+		}
 		return keyFromSecret(cryptoops.CredSource(r.Scope), ref, r.Scope, []byte(r.Value))
 	}
 
@@ -717,6 +721,9 @@ func (c *Crypto) resolveKey(ctx context.Context, ref keyRef, env *cryptoops.Enve
 		}
 		return nil, notFound(ref.Name), false
 	}
+	if refused, ok := aclRefusesKey(ctx, env, k.Scope, userID, ""); ok {
+		return nil, refused, false
+	}
 	kt, err := cryptoops.ParseKeyType(k.KeyType)
 	if err != nil {
 		return nil, errBusiness(fmt.Sprintf("key %q has a type this build does not know", ref.Name), ""), false
@@ -733,6 +740,37 @@ func (c *Crypto) resolveKey(ctx context.Context, ref keyRef, env *cryptoops.Enve
 			current: k.Current, min: k.MinVersion, versions: k.Versions, ext: cl}, tools.Result{}, true
 	}
 	return &cryptoKey{source: cryptoops.KeySource(k.Scope), name: ref.Name, scope: k.Scope, keyType: kt, current: k.Current, min: k.MinVersion, versions: k.Versions}, tools.Result{}, true
+}
+
+// aclRefusesKey asks the caller's access-control rules `use crypto:<scope>`
+// of a stored key the call resolved, and, for an ordinary credential named as
+// key material (cred), `use credential:<scope>:<name>` as well (review
+// 2026-11-29 B-3). The route asks only the type-level question, so before
+// this a rule naming one scope or one credential decided nothing. Asked after
+// the key resolves, so the scope is the key's own, not the call's guess. A
+// decrypt of an envelope is refused as an opaque failure, as every other
+// reason it could not open is. No set (an open-mode or unbound caller): not
+// asked.
+func aclRefusesKey(ctx context.Context, env *cryptoops.Envelope, scope, userID, cred string) (tools.Result, bool) {
+	acl := tools.CallerACL(ctx)
+	if acl == nil {
+		return tools.Result{}, false
+	}
+	questions := []authz.Resource{{Type: "crypto", Name: scope}}
+	if cred != "" {
+		questions = append(questions, credentialACLResource(scope, userID, cred))
+	}
+	for _, res := range questions {
+		if tools.ACLAllowsInstance(ctx, acl, "use", res) {
+			continue
+		}
+		if env != nil {
+			return didNotDecrypt(), true
+		}
+		return errPermission(fmt.Sprintf("the caller's access-control rules do not allow use on %s:%s", res.Type, res.Name),
+			"This key is outside what the caller may use; do not retry it."), true
+	}
+	return tools.Result{}, false
 }
 
 // keyFromSecret turns a cred or run secret into key material of the type the

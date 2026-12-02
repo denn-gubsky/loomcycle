@@ -216,7 +216,7 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	// (the resolver reads the new lists on its next compile).
 	if changedSet["acls"] {
 		if n := s.ReportACLShadows(ctx, slog.Default()); n > 0 {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%d stored access-control list(s) shadow a config-declared or shared list of the same name and resolve in its place; the log names each tenant and list", n))
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%d stored access-control list(s) share a name with a config-declared or shared list (a config-declared list resolves first, a tenant's list before a shared one); the log names each tenant and list", n))
 		}
 	}
 	return res, nil

@@ -185,8 +185,10 @@ func TestACLGroups_EffectiveListsTransitiveMembers(t *testing.T) {
 	}
 }
 
-// The lists include what the config declares, read-only and marked so,
-// shadowed as the resolver shadows them: a stored list of the same name wins.
+// The lists include what the config declares, read-only and marked so, as
+// the resolver resolves them: a config list resolves before a stored list of
+// the same name (review 2026-11-29 M1), so both are listed — the stored row
+// still exists, and the config entry is the one bindings reach.
 func TestACLLists_IncludeConfigDeclaredEntries(t *testing.T) {
 	deny := []authz.Rule{{Effect: authz.Deny, Actions: []string{"invoke"}, Resources: []string{"tool:Bash"}}}
 	srv, ts, st := aclMgmtServerWith(t, authz.ModeCompat, func(c *config.Config) {
@@ -207,7 +209,8 @@ func TestACLLists_IncludeConfigDeclaredEntries(t *testing.T) {
 		t.Fatalf("seed the shadowing row: %v", err)
 	}
 	code, body := bearerCall(t, ts, operatorBearer, "POST", "/v1/_acldef", `{"op":"list"}`)
-	if code != 200 || !strings.Contains(body, `"name":"cfg-only"`) || !strings.Contains(body, `"source":"config"`) || strings.Count(body, `"name":"shadowed"`) != 1 {
+	if code != 200 || !strings.Contains(body, `"name":"cfg-only"`) || !strings.Contains(body, `"source":"config"`) || strings.Count(body, `"name":"shadowed"`) != 2 ||
+		!strings.Contains(body, `{"name":"shadowed","rules":[{"effect":"deny","actions":["invoke"],"resources":["tool:Bash"]}],"source":"config"}`) {
 		t.Errorf("acl list: %d %s", code, body)
 	}
 	if code, body := bearerCall(t, ts, operatorBearer, "POST", "/v1/_acldef", `{"op":"get","name":"cfg-only"}`); code != 200 || !strings.Contains(body, `"source":"config"`) {

@@ -16,8 +16,8 @@ This is the simplest example: one agent, no channels/MCP/webhooks. Start here.
   volume (`./work`); the agent copies a file into its workspace with `File
   op=copy`, runs it with `Workspace op=exec`, and copies results back.
 - Local mode runs commands as your own user with no isolation: run it on your
-  own machine. This example used the `Bash` tool until RFC GW P14; Bash is
-  deprecated, see `docs/MIGRATING-FROM-BASH.md`.
+  own machine. An older version of this example used a shell tool; see
+  `docs/MIGRATING-FROM-BASH.md`.
 - Provider routing with fallback: **Anthropic OAuth (sonnet) → deepseek-v4-pro**.
 
 ## Prerequisites
