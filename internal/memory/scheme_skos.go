@@ -330,18 +330,24 @@ func (r *skosReader) proposal(lang, want string) (SchemeProposal, []string, erro
 		return SchemeProposal{}, nil, fmt.Errorf("the SKOS file has no skos:Concept")
 	}
 	// parentsOf lists each concept's broader concepts as the file states them, both
-	// ways (broader on the child, narrower on the parent), in the file's order.
+	// ways (broader on the child, narrower on the parent), in the file's order. seen
+	// keeps each list duplicate-free in constant time per reference: a linear scan per
+	// append made one concept with many references quadratic in a 2 MiB file.
 	parentsOf := map[string][]string{}
+	seen := map[[2]string]bool{}
+	addParent := func(child, parent string) {
+		if child == parent || seen[[2]string{child, parent}] {
+			return
+		}
+		seen[[2]string{child, parent}] = true
+		parentsOf[child] = append(parentsOf[child], parent)
+	}
 	for _, c := range concepts {
 		for _, b := range c.broader {
-			if b != c.id {
-				parentsOf[c.id] = appendNew(parentsOf[c.id], b)
-			}
+			addParent(c.id, b)
 		}
 		for _, k := range c.narrower {
-			if k != c.id {
-				parentsOf[k] = appendNew(parentsOf[k], c.id)
-			}
+			addParent(k, c.id)
 		}
 	}
 	in := r.members(s, concepts, parentsOf, len(schemes) > 1)
@@ -417,8 +423,16 @@ func (r *skosReader) proposal(lang, want string) (SchemeProposal, []string, erro
 // concept; with several, those declared in s, at its top, or narrower than one that is.
 func (r *skosReader) members(s *skosNode, concepts []*skosNode, parentsOf map[string][]string, several bool) map[string]bool {
 	in := map[string]bool{}
+	// hasTop is a set so each concept is checked against the scheme's top list in
+	// constant time; a scan per concept is quadratic.
+	hasTop := map[string]bool{}
+	if s != nil {
+		for _, id := range s.hasTop {
+			hasTop[id] = true
+		}
+	}
 	for _, c := range concepts {
-		if !several || s == nil || containsString(c.inScheme, s.id) || containsString(c.topOf, s.id) || containsString(s.hasTop, c.id) {
+		if !several || s == nil || containsString(c.inScheme, s.id) || containsString(c.topOf, s.id) || hasTop[c.id] {
 			in[c.id] = true
 		}
 	}
@@ -539,11 +553,4 @@ func schemeNames(ss []*skosNode) string {
 		names = append(names, s.id)
 	}
 	return strings.Join(names, ", ")
-}
-
-func appendNew(xs []string, v string) []string {
-	if containsString(xs, v) {
-		return xs
-	}
-	return append(xs, v)
 }

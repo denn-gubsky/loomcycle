@@ -150,12 +150,14 @@ func (s *Server) handleExposureLeaseRelease(w http.ResponseWriter, r *http.Reque
 // lease may have been taken through another replica. A failure to answer
 // ends the run as it would without a lease. nil while leases are off, or
 // workspace.expose is.
-func (s *Server) idleExtendFor(runID string) func(context.Context) time.Time {
+func (s *Server) idleExtendFor(runID string) func(context.Context, time.Time) time.Time {
 	if s.exposures == nil || s.exposures.x.ExposeMaxLease() <= 0 || runID == "" {
 		return nil
 	}
 	x := s.exposures.x
-	return func(ctx context.Context) time.Time {
+	// A lease bounds itself (max_lease_s from now), so when the park began
+	// does not matter here.
+	return func(ctx context.Context, _ time.Time) time.Time {
 		ctx, cancel := context.WithTimeout(ctx, idleExtendTimeout)
 		defer cancel()
 		end, err := x.RunLeaseEnd(ctx, runID)

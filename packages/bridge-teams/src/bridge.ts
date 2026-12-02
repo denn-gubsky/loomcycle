@@ -43,7 +43,7 @@ import { chooseFileToken, SECRET_ONLY_WARNING, type FileTokenSource } from "./fi
 import { abortable, DEFAULT_LOOKUP_TIMEOUT_MS, GRAPH_PUBLIC_BASE, GraphFiles, withGraphFiles, type GraphFilesOptions } from "./graph.js";
 import { groupsOf, identify, personSub, uninstalledSub } from "./identity.js";
 import { hasFileDownloadInfo, looksLikeFile, noFileText, routeMessage, seenOf } from "./inbound.js";
-import { filesOf, teamsFilePort, teamsVoicePort } from "./voice.js";
+import { filesOf, type SenderDriveCheck, teamsFilePort, teamsVoicePort } from "./voice.js";
 
 const ADAPTIVE_CARD = "application/vnd.microsoft.card.adaptive";
 
@@ -217,7 +217,12 @@ export function createTeamsBridge(cfg: TeamsConfig, opts: TeamsBridgeOptions = {
           ...opts.graph,
         })
       : undefined;
-  const filePort = teamsFilePort({ hosts: cfg.fileHosts, fetch: opts.fileFetch, token: fileToken.source, log: fileLog });
+  // The file token goes only with a link in the sender's own OneDrive,
+  // which takes Graph to tell (the same check the Graph path makes).
+  const senderDrive: SenderDriveCheck | undefined = graph
+    ? (link, sender, signal) => graph.isSenderDrive({ contentUrl: link, ...(sender ?? {}) }, signal)
+    : undefined;
+  const filePort = teamsFilePort({ hosts: cfg.fileHosts, fetch: opts.fileFetch, token: fileToken.source, senderDrive, log: fileLog });
   const flow = connection ? app.getOAuthFlow(connection) : undefined;
   const pending = new PendingSignIns<ConversationRef>(opts.signIn);
 
@@ -243,6 +248,7 @@ export function createTeamsBridge(cfg: TeamsConfig, opts: TeamsBridgeOptions = {
       hosts: cfg.fileHosts,
       fetch: opts.fileFetch,
       token: fileToken.source,
+      senderDrive,
       typing: (ref) => app.sendTo(ref, { type: "typing" }),
       log: opts.logger ?? consoleLogger,
     }),
@@ -298,9 +304,18 @@ export function createTeamsBridge(cfg: TeamsConfig, opts: TeamsBridgeOptions = {
         }
         const id = identify(activity, cfg.allowedTenants, gate);
         const cref = ref as unknown as ConversationRef;
-        const fields = { attachments: activity.attachments, timestamp: activity.timestamp };
         const personal = filesOn && id.ok && id.scope === "personal";
         const botUserId = activity.from?.id;
+        const sender = personSub(activity.from?.aadObjectId ?? "");
+        const fields = {
+          attachments: activity.attachments,
+          timestamp: activity.timestamp,
+          sender: {
+            ...(sender ? { userId: sender } : {}),
+            ...(activity.conversation?.tenantId ? { tenantId: activity.conversation.tenantId } : {}),
+            ...(botUserId ? { botUserId } : {}),
+          },
+        };
         const conversationId = activity.conversation?.id;
         // /signout (delegated mode, 1:1 chats only) is the bridge's own
         // command: it never reaches the agent.
@@ -321,7 +336,6 @@ export function createTeamsBridge(cfg: TeamsConfig, opts: TeamsBridgeOptions = {
         // up (RFC HF D3): a caption leaves no trace of the file, so a message
         // with text may carry one too. The lookup is bounded, and the
         // message waits for it, so its text and files reach the agent as one.
-        const sender = personSub(activity.from?.aadObjectId ?? "");
         const q =
           graph && personal && sender && conversationId && activity.id && !hasFileDownloadInfo(atts)
             ? { conversationId, tenantId: activity.conversation?.tenantId, userId: sender, messageId: activity.id, ...(botUserId ? { botUserId } : {}) }

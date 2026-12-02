@@ -277,7 +277,7 @@ func TestRun_Interactive_IdleExtendHoldsAParkedRunUntilItsEnd(t *testing.T) {
 	r := startIdleRun(t, context.Background(), q, func(o *RunOptions) {
 		o.IdleTimeout = idle
 		o.CloseSteerIfEmpty = func() bool { return len(q) == 0 }
-		o.IdleExtend = func(context.Context) time.Time {
+		o.IdleExtend = func(context.Context, time.Time) time.Time {
 			asks.Add(1)
 			return time.Unix(0, leaseEnd.Load())
 		}
@@ -314,7 +314,7 @@ func TestRun_Interactive_IdleExtendWithNoLiveLeaseEndsTheRun(t *testing.T) {
 			r := startIdleRun(t, context.Background(), q, func(o *RunOptions) {
 				o.IdleTimeout = 50 * time.Millisecond
 				o.CloseSteerIfEmpty = func() bool { return len(q) == 0 }
-				o.IdleExtend = func(context.Context) time.Time { return at() }
+				o.IdleExtend = func(context.Context, time.Time) time.Time { return at() }
 			})
 			r.waitPark(t, "first turn")
 			r.waitEnd(t, time.Second)
@@ -335,7 +335,7 @@ func TestRun_Interactive_IdleExtendIsAskedWhenAPauseLifts(t *testing.T) {
 		o.IdleTimeout = 300 * time.Millisecond
 		o.CloseSteerIfEmpty = func() bool { return len(q) == 0 }
 		o.PauseGate = gate
-		o.IdleExtend = func(context.Context) time.Time { return time.Unix(0, leaseEnd.Load()) }
+		o.IdleExtend = func(context.Context, time.Time) time.Time { return time.Unix(0, leaseEnd.Load()) }
 	})
 	r.waitPark(t, "first turn")
 	gate.declare()
@@ -351,5 +351,84 @@ func TestRun_Interactive_IdleExtendIsAskedWhenAPauseLifts(t *testing.T) {
 	r.waitEnd(t, 3*time.Second)
 	if r.res.StopReason != StopReasonIdleTimeout {
 		t.Errorf("stop reason = %q, want %q", r.res.StopReason, StopReasonIdleTimeout)
+	}
+}
+
+// RFC HL B16: IdleExtend is told when the park began. Every ask of one park
+// gets the same idleSince, however many deadlines it has passed, so a bound
+// counted from it cannot be renewed by asking again; the next park, after
+// the operator's turn, gets its own.
+func TestRun_Interactive_IdleExtendIsToldWhenTheParkBegan(t *testing.T) {
+	q := make(chan steer.Message, 4)
+	const idle = 30 * time.Millisecond
+	type ask struct{ since, at time.Time }
+	var (
+		mu   sync.Mutex
+		asks []ask
+	)
+	snapshot := func() []ask {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]ask(nil), asks...)
+	}
+	var hold atomic.Bool
+	hold.Store(true)
+	start := time.Now()
+	r := startIdleRun(t, context.Background(), q, func(o *RunOptions) {
+		o.IdleTimeout = idle
+		o.CloseSteerIfEmpty = func() bool { return len(q) == 0 }
+		o.IdleExtend = func(_ context.Context, since time.Time) time.Time {
+			mu.Lock()
+			asks = append(asks, ask{since, time.Now()})
+			mu.Unlock()
+			if hold.Load() {
+				return time.Now().Add(idle) // held in short steps: asked again and again
+			}
+			return time.Time{}
+		}
+	})
+	r.waitPark(t, "first turn")
+	waitUntilLoop(t, "three asks of the first park", func() bool { return len(snapshot()) >= 3 })
+	first := snapshot()
+	for i, a := range first {
+		if !a.since.Equal(first[0].since) {
+			t.Errorf("ask %d of one park was told idleSince %v, want the park's start %v", i, a.since, first[0].since)
+		}
+	}
+	if s := first[0].since; s.Before(start) || !s.Before(first[0].at) {
+		t.Errorf("idleSince %v is not between the run's start %v and the first ask %v", s, start, first[0].at)
+	}
+
+	sent := time.Now()
+	q <- steer.Message{Text: "again"}
+	r.waitPark(t, "second turn")
+	var second time.Time
+	waitUntilLoop(t, "an ask of the second park", func() bool {
+		for _, a := range snapshot() {
+			if !a.since.Equal(first[0].since) {
+				second = a.since
+				return true
+			}
+		}
+		return false
+	})
+	if !second.After(sent) {
+		t.Errorf("the second park was told idleSince %v, want its own start after the operator's turn at %v", second, sent)
+	}
+	hold.Store(false)
+	r.waitEnd(t, 3*time.Second)
+	if r.res.StopReason != StopReasonIdleTimeout {
+		t.Errorf("stop reason = %q, want %q once the hold ended", r.res.StopReason, StopReasonIdleTimeout)
+	}
+}
+
+func waitUntilLoop(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
