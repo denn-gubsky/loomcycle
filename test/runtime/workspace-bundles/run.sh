@@ -25,13 +25,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 for bin in python3 git; do
   command -v "$bin" >/dev/null 2>&1 || { echo "SKIP — $bin is not on PATH"; exit 0; }
 done
 
 TEST_DIR="$(mktemp -d -t loomcycle-wsbundles.XXXXXX)"
-PORT=18961
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   echo; echo "Test dir kept for inspection: $TEST_DIR"
@@ -39,7 +40,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 DATA="$(cd "$TEST_DIR" && pwd -P)/data"
 ROOT="$DATA/workspaces"
 VOL="$(cd "$TEST_DIR" && pwd -P)/vol"
@@ -87,22 +87,18 @@ YAML
 
 echo "[1/6] build + boot (agent-teams + team-examples + dev-workspace + chat, workspace.mode local)"
 go build -o bin/loomcycle ./cmd/loomcycle
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_PRESETS=agent-teams,team-examples,dev-workspace,chat \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
-LOOMCYCLE_DATA_DIR="$DATA" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for _ in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+start_server() {
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_PRESETS=agent-teams,team-examples,dev-workspace,chat \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
+  LOOMCYCLE_DATA_DIR="$DATA" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
 wait_until 15 grep -q "workspace worker attached" "$TEST_DIR/boot.log" || fail "the local worker did not attach"
 
 echo "[2/6] sdlc/coder: fix in the volume, test in a workspace"
