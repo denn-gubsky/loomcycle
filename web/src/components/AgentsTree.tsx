@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { Agent } from "../api";
 import { awaitedChildrenOf, rowKey, runRowHref, selectionOf, type RunSelection } from "../lib/runLineage";
@@ -174,26 +174,52 @@ export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selected
   const expanded = expandedMap.get(key) !== false;
   const isSelected = selectedId === key;
   const waitingOn = awaitedChildrenOf(a);
+  const title = [
+    a.agent || "(unknown agent)",
+    a.status,
+    a.usage?.model,
+    a.replica_id ? `on ${a.replica_id}` : "",
+    `run ${a.run_id || a.agent_id}`,
+    a.error ? `error: ${a.error}` : "",
+  ]
+    .filter(Boolean)
+    .join(" — ");
   return (
-    <li className={`node depth-${depth} status-${a.status} ${awaitClass(a.awaited_state, a.status)} ${isSelected ? "selected" : ""}`}>
-      <div className="row">
+    <li
+      className={`node depth-${depth} status-${a.status} ${awaitClass(a.awaited_state, a.status)} ${isSelected ? "selected" : ""}`}
+      aria-selected={isSelected}
+    >
+      <div className="row run-row" style={{ "--run-depth": depth } as CSSProperties} title={title}>
         <button
           type="button"
           className="tree-caret"
           aria-label={expanded ? "collapse" : "expand"}
+          aria-expanded={hasChildren ? expanded : undefined}
           disabled={!hasChildren}
           onClick={(e) => {
-            // Don't bubble to the row — the row click navigates
-            // or selects via the affordance below; the caret is
-            // the only expand/collapse control.
+            // Don't bubble to the row — the name selects; the caret is the only
+            // expand/collapse control.
             e.stopPropagation();
             if (hasChildren) setExpanded(key, !expanded);
           }}
         >
-          {hasChildren ? (expanded ? "▼" : "▶") : "·"}
+          {hasChildren && (
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false">
+              <path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
         </button>
-        <span className="row-badges">
-          <span className={`pill ${a.status}`}>{a.status}</span>
+        <span className={`run-dot run-dot-${a.status}`} role="img" aria-label={a.status} title={a.status} />
+        {onSelect ? (
+          <button type="button" className="agent-link" onClick={() => onSelect(selectionOf(a))}>
+            {a.agent || "(unknown agent)"}
+          </button>
+        ) : (
+          <Link to={runRowHref(selectionOf(a))} className="agent-link">
+            {a.agent || "(unknown agent)"}
+          </Link>
+        )}
+        <span className="run-marks">
           {a.interactive && (
             <span className="pill-interactive" title="Interactive session — parks for operator steering; re-attachable in the run terminal">
               interactive
@@ -212,34 +238,23 @@ export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selected
               waiting for {childCount(waitingOn)}
             </span>
           )}
+          {a.status === "running" && a.awaited_state === "channel" && (
+            <span className="console-mark console-mark-warn" title="Blocked on a channel subscribe">
+              on a channel
+            </span>
+          )}
+          {a.status === "running" && a.awaited_state === "interrupted" && (
+            <span className="console-mark console-mark-warn" title="Waiting for a person to answer its question">
+              asking you
+            </span>
+          )}
+          {a.error && (
+            <span className="error-flag" title={a.error}>
+              error
+            </span>
+          )}
         </span>
-        {onSelect ? (
-          <button
-            type="button"
-            className="agent-link"
-            onClick={() => onSelect(selectionOf(a))}
-          >
-            <strong>{a.agent || "(unknown agent)"}</strong>
-            <code className="agent-id">{a.agent_id.slice(0, 12)}…</code>
-          </button>
-        ) : (
-          <Link to={runRowHref(selectionOf(a))} className="agent-link">
-            <strong>{a.agent || "(unknown agent)"}</strong>
-            <code className="agent-id">{a.agent_id.slice(0, 12)}…</code>
-          </Link>
-        )}
-        <span className="model">{a.usage?.model || "—"}</span>
-        {a.replica_id && (
-          <span
-            className="replica"
-            style={{ background: replicaHue(a.replica_id) }}
-            title={`Running on ${a.replica_id}`}
-          >
-            {a.replica_id}
-          </span>
-        )}
         <span className="time">{relativeTime(a.started_at)}</span>
-        {a.error && <span className="error-flag" title={a.error}>error</span>}
       </div>
       {hasChildren && expanded && (
         <ul className="children">
@@ -278,18 +293,4 @@ function awaitClass(state: Agent["awaited_state"] | undefined, status: Agent["st
   if (state === "interrupted") return "await-interrupted";
   if (status === "running") return "await-running";
   return "";
-}
-
-// replicaHue maps a replica_id to a stable HSL background so different
-// replicas get visually distinct chips without an ever-growing color
-// table. djb2 hash → hue; fixed low-saturation pastel keeps it
-// readable on both light and dark themes alongside the existing
-// .pill / .model chips.
-function replicaHue(replicaID: string): string {
-  let hash = 5381;
-  for (let i = 0; i < replicaID.length; i++) {
-    hash = ((hash << 5) + hash + replicaID.charCodeAt(i)) | 0;
-  }
-  const hue = Math.abs(hash) % 360;
-  return `hsl(${hue}, 55%, 82%)`;
 }

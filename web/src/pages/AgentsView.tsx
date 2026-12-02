@@ -7,6 +7,7 @@ import RunDetail from "../components/RunDetail";
 import { buildTree } from "../components/AgentsTree";
 import { breadcrumbAncestors, paneRunId, selectedRowKey, type RunSelection } from "../lib/runLineage";
 import Splitter from "../components/Splitter";
+import { PaneRail, usePersistedFlag } from "../components/console/parts";
 
 // AgentsView is the v0.8.20 split-view replacement for the
 // sequential RunList → AgentDetail navigation. Two side-by-side
@@ -39,6 +40,7 @@ export default function AgentsView() {
   const selectedRunId = searchParams.get("run") ?? undefined;
   const selectedAgentId = searchParams.get("agent") ?? undefined;
   const hasSelection = Boolean(selectedRunId || selectedAgentId);
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.runs.collapsed.tree");
 
   // Polling + filter-race fix lifted from RunList. Clearing the
   // agents list synchronously on filter change is the bug fix from
@@ -128,14 +130,21 @@ export default function AgentsView() {
   }
 
   return (
-    <Splitter
-      className="agents-view"
-      defaultLeftWidth={420}
-      minLeftWidth={260}
-      minRightWidth={320}
-      storageKey="loomcycle.split.agents"
-    >
-      <div className="left">
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Runs</h2>
+        <span className="settings-muted">every run for {userId}, child runs under the run that started them</span>
+      </div>
+      <Splitter
+        className="console-split agents-view"
+        defaultLeftWidth={380}
+        minLeftWidth={240}
+        minRightWidth={380}
+        storageKey="loomcycle.split.agents"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="run list" onExpand={() => setTreeHidden(false)} />}
+      >
         <AgentsTreePanel
           agents={agents}
           tree={tree}
@@ -146,24 +155,28 @@ export default function AgentsView() {
           onFilterChange={onFilterChange}
           selectedId={selectedKey}
           onSelect={setSelected}
+          onCollapse={() => setTreeHidden(true)}
         />
-      </div>
-      <div className="right">
-        {hasSelection ? (
-          <RunDetail
-            agents={agents}
-            selectedKey={selectedKey}
-            runId={detailRunId}
-            agentId={selectedAgentId}
-            ancestors={ancestors}
-            onSelect={setSelected}
-          />
-        ) : (
-          <div className="empty">
-            <p>Select an agent on the left to view its transcript.</p>
-          </div>
-        )}
-      </div>
-    </Splitter>
+        <div className="console-pane run-pane">
+          {hasSelection ? (
+            <RunDetail
+              agents={agents}
+              selectedKey={selectedKey}
+              runId={detailRunId}
+              agentId={selectedAgentId}
+              ancestors={ancestors}
+              onSelect={setSelected}
+            />
+          ) : (
+            <div className="console-detail-body">
+              <p className="settings-help">
+                Select a run on the left to see its transcript, the memory and channels it used, and the questions
+                it asked. Pick a status above the list to see other runs; running runs refresh every few seconds.
+              </p>
+            </div>
+          )}
+        </div>
+      </Splitter>
+    </div>
   );
 }
