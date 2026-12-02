@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,8 +23,9 @@ import (
 // host-engine worker: one HTTP request over the tunnel (P9 plan §3.2).
 
 // echoServer answers every request with what it received, and a few paths
-// with what the tests need. It logs each request's path, so a test can see
-// which requests reached it.
+// with what the tests need. It prints "listening" once it has bound its
+// port, and logs each request's path, so a test can see which requests
+// reached it.
 const echoServer = `import sys, json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
@@ -46,20 +46,63 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
     do_GET = do_POST = do_PUT = do_DELETE = _go
     def log_message(self, *a): pass
-HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+srv = HTTPServer(("127.0.0.1", int(sys.argv[1])), H)
+print("listening", flush=True)
+srv.serve_forever()
 `
 
 // startEcho writes and starts echoServer in the run's workspace name on a
 // free port, and waits until it answers.
 func startEcho(t *testing.T, f *wsFixture, ctx context.Context, name string) int {
 	t.Helper()
+	port, _ := startEchoServer(t, f, ctx, name, freeLoopbackPort)
+	return port
+}
+
+// startEchoServer is startEcho with the port picker given, and the
+// server's id returned too.
+func startEchoServer(t *testing.T, f *wsFixture, ctx context.Context, name string, pick func(*testing.T) int) (int, string) {
+	t.Helper()
 	needProgram(t, "python3")
 	src, _ := json.Marshal(echoServer)
 	f.mustOK(t, ctx, fmt.Sprintf(`{"op":"write","name":%q,"path":"echo.py","content":%s}`, name, src))
-	port := freeLoopbackPort(t)
-	f.mustOK(t, ctx, fmt.Sprintf(`{"op":"start","name":%q,"command":"python3 echo.py %d","port":%d}`, name, port, port))
+	port, id := startServer(t, f, ctx, name, func(port int) string { return fmt.Sprintf("python3 echo.py %d", port) }, "listening", pick)
 	eventually(t, "the echo server to listen", func() bool { return portListening(port) })
-	return port
+	return port, id
+}
+
+// A server start whose picked port another process took before the server
+// bound it is retried on a fresh port (the shared-runner flake): the echo
+// server ends up serving on another port, and the first start's server
+// reported why it ended.
+func TestWorkspaceRequest_AStartOnAPortTakenMeanwhileIsRetriedOnAFreshPort(t *testing.T) {
+	f := newWSFixture(t, lifecycle.Limits{})
+	ctx := f.runCtx(t, "alice", "", wsFull)
+	f.mustOK(t, ctx, `{"op":"open","name":"web"}`)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	takenPort := taken.Addr().(*net.TCPAddr).Port
+	picks := 0
+	pick := func(t *testing.T) int {
+		picks++
+		if picks == 1 {
+			return takenPort
+		}
+		return freeLoopbackPort(t)
+	}
+	port, id := startEchoServer(t, f, ctx, "web", pick)
+	if port == takenPort || picks != 2 || id != "srv-2" {
+		t.Fatalf("started %s on %d after %d picks, want srv-2 on a port other than the taken %d", id, port, picks, takenPort)
+	}
+	if a := mustRequest(t, f, ctx, fmt.Sprintf(`{"op":"request","name":"web","port":%d,"method":"GET","path":"/"}`, port)); a.Status != 200 {
+		t.Errorf("the retried server answered %+v", a)
+	}
+	if logs := f.mustOK(t, ctx, `{"op":"logs","name":"web","server":"srv-1"}`); !strings.Contains(logs.Text, "Address already in use") {
+		t.Errorf("the first start's server = %s, want it ended on the taken port", logs.Text)
+	}
 }
 
 func mustRequest(t *testing.T, f *wsFixture, ctx context.Context, input string) requestAnswer {
@@ -124,7 +167,7 @@ func TestWorkspaceRequest_AnotherWorkspaceCannotReachItsServer(t *testing.T) {
 	f := newWSFixture(t, lifecycle.Limits{})
 	alice := f.runCtx(t, "alice", "", wsFull)
 	f.mustOK(t, alice, `{"op":"open","name":"web"}`)
-	port := startEcho(t, f, alice, "web")
+	port, echo := startEchoServer(t, f, alice, "web", freeLoopbackPort)
 
 	bob := f.runCtx(t, "bob", "", wsFull)
 	f.mustOK(t, bob, `{"op":"open","name":"web"}`)
@@ -147,7 +190,7 @@ func TestWorkspaceRequest_AnotherWorkspaceCannotReachItsServer(t *testing.T) {
 	if c := refusalClass(f.call(t, bob, req("missing"))); c != "not_found" {
 		t.Errorf("a name the run has not opened = %q, want not_found", c)
 	}
-	logs := f.mustOK(t, alice, `{"op":"logs","name":"web","server":"srv-1"}`)
+	logs := f.mustOK(t, alice, fmt.Sprintf(`{"op":"logs","name":"web","server":%q}`, echo))
 	if strings.Contains(logs.Text, "stolen") {
 		t.Errorf("alice's server received another workspace's request:\n%s", logs.Text)
 	}
@@ -183,20 +226,22 @@ func TestWorkspaceRequest_ReachesOnlyAPortItsRunningServerListensOn(t *testing.T
 		}
 	}()
 	inProcess := l.Addr().(*net.TCPAddr).Port
-	// A service of the host in a process of its own: it prints "accepted"
-	// for each connection it takes.
-	other := freeLoopbackPort(t)
-	svc := exec.Command("python3", "-c", `import socket,sys
-s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8)
-print("ready", flush=True)
+	// A service of the host in a process of its own: it binds a port the
+	// kernel picks (a port picked here and bound there could be taken in
+	// between), prints it, and prints "accepted" for each connection it
+	// takes.
+	svc := exec.Command("python3", "-c", `import socket
+s=socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8)
+print("ready", s.getsockname()[1], flush=True)
 while True:
-    c,_=s.accept(); print("accepted", flush=True); c.close()`, strconv.Itoa(other))
+    c,_=s.accept(); print("accepted", flush=True); c.close()`)
 	svcOut := &syncBuffer{}
 	svc.Stdout = svcOut
 	if err := svc.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = svc.Process.Kill(); _ = svc.Wait() }()
+	other := boundPortFrom(t, "the host service", svcOut.String)
 	eventually(t, "the host service to listen", func() bool { return portListening(other) })
 	// The readiness probe's own connections are the baseline.
 	eventually(t, "the host service to log the probe", func() bool { return strings.Contains(svcOut.String(), "accepted") })
@@ -300,6 +345,7 @@ func TestWorkspaceRequest_StrictArguments(t *testing.T) {
 const tcpEchoServer = `import socket, sys, threading
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(16)
+print("listening", flush=True)
 def serve(c):
     while True:
         b = c.recv(65536)
@@ -323,8 +369,7 @@ func TestWorkspaceTunnel_CarriesBytesBothWaysBeforeEitherSideEnds(t *testing.T) 
 	f.mustOK(t, ctx, `{"op":"open","name":"web"}`)
 	src, _ := json.Marshal(tcpEchoServer)
 	f.mustOK(t, ctx, `{"op":"write","name":"web","path":"echo.py","content":`+string(src)+`}`)
-	port := freeLoopbackPort(t)
-	f.mustOK(t, ctx, fmt.Sprintf(`{"op":"start","name":"web","command":"python3 echo.py %d","port":%d}`, port, port))
+	port, _ := startServer(t, f, ctx, "web", func(port int) string { return fmt.Sprintf("python3 echo.py %d", port) }, "listening", freeLoopbackPort)
 	eventually(t, "the echo server to listen", func() bool { return portListening(port) })
 	ident := tools.RunIdentity(ctx)
 	row, err := f.tool.Manager.Get(ctx, lifecycle.Owner{TenantID: "acme", UserID: "alice", RunID: tools.RunID(ctx), AgentID: ident.AgentID, RootRunID: ident.RootRunID}, "web")

@@ -146,15 +146,28 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 }
 
 // liveACLFor is a run's live view of its caller's set acl (RFC EY §3.7,
-// Q-B): built only under LOOMCYCLE_ACL_LIVE=1, for a run that has a set and
-// a resolver to read it again from. Every run gets its own — a child's from
+// Q-B): built when the caller's rules are followed live (aclLiveOn), for a
+// run that has a set and a resolver to read it again from. Every run gets its own — a child's from
 // the set its parent held when it was spawned — so a narrowing is reported
 // on the transcript of each run it reaches.
 func (s *Server) liveACLFor(acl *authz.Effective) *tools.LiveACL {
-	if acl == nil || s.aclResolver == nil || !s.cfg().Env.ACLLive {
+	if acl == nil || s.aclResolver == nil || !s.aclLiveOn(acl.Subject.TenantID) {
 		return nil
 	}
 	return tools.NewLiveACL(acl, s.aclResolver.ResolveSubject)
+}
+
+// aclLiveOn reports whether a run of tenant follows its caller's rules as they
+// change. LOOMCYCLE_ACL_LIVE decides when set; unset, it is on exactly when
+// the tenant runs under enforce (review 2026-11-29 B11, ruling R11): a frozen
+// set made revocation wait for the run to end, which a persistent interactive
+// run never does.
+func (s *Server) aclLiveOn(tenant string) bool {
+	env := s.cfg().Env
+	if env.ACLLiveSet {
+		return env.ACLLive
+	}
+	return s.ACLModeFor(tenant) == authz.ModeEnforce
 }
 
 // overridesOffer is an offer with no record as no offer at all.

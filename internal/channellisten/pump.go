@@ -22,11 +22,13 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // Store is what the pump reads and commits with.
@@ -55,6 +57,18 @@ type Channel struct {
 	ScopeID  string
 	// Wake lets a message on the channel start a turn of a parked run.
 	Wake bool
+}
+
+// Bounded reports whether the channel counts against Options.MaxPerRun. A
+// workspace's own channel does not (RFC HL B5): the run listens to it
+// because the workspace declared it. The pump does not bound those; the
+// run's listener does, by dropping a workspace's listens once it no longer
+// resolves for the run before it adds any, which leaves at most
+// workspace.max_per_run workspaces of workspace.link.max_channels+1
+// channels. It is read from the stored name, which only the run's own
+// workspace resolves to, so a caller cannot claim it.
+func (c Channel) Bounded() bool {
+	return !strings.HasPrefix(c.Stored, wsspec.ChannelPrefix)
 }
 
 func (c Channel) key(runID string) store.ChannelCursorKey {
@@ -164,12 +178,18 @@ func New(o Options) *Pump {
 func (p *Pump) Listen(ctx context.Context, ch Channel, from string) error {
 	p.mu.Lock()
 	if cur, ok := p.chans[ch.Name]; ok {
-		cur.Wake = ch.Wake
-		p.mu.Unlock()
-		p.Kick()
-		return nil
+		if cur.key(p.o.RunID) == ch.key(p.o.RunID) {
+			cur.Wake = ch.Wake
+			p.mu.Unlock()
+			p.Kick()
+			return nil
+		}
+		// The name stands for another channel now (a workspace released and
+		// opened again under its name has a new id): the old one is no
+		// longer listened to, and this is a new listen.
+		p.unlistenLocked(ch.Name)
 	}
-	if p.o.MaxPerRun > 0 && len(p.chans) >= p.o.MaxPerRun {
+	if p.overLimit(ch) {
 		p.mu.Unlock()
 		return ErrLimit
 	}
@@ -190,11 +210,13 @@ func (p *Pump) Listen(ctx context.Context, ch Channel, from string) error {
 
 	p.mu.Lock()
 	if _, ok := p.chans[ch.Name]; !ok {
-		if p.o.MaxPerRun > 0 && len(p.chans) >= p.o.MaxPerRun {
+		if p.overLimit(ch) {
 			p.mu.Unlock()
 			return ErrLimit
 		}
-		if d, ok := p.draining[ch.Name]; ok {
+		// A batch still in flight is taken back only for the same channel;
+		// another channel's starts afresh and the old batch settles alone.
+		if d, ok := p.draining[ch.Name]; ok && d.key(p.o.RunID) == ch.key(p.o.RunID) {
 			delete(p.draining, ch.Name)
 			d.Channel = ch
 			p.chans[ch.Name] = d
@@ -207,11 +229,32 @@ func (p *Pump) Listen(ctx context.Context, ch Channel, from string) error {
 	return nil
 }
 
+// overLimit reports whether a new listen of ch would pass MaxPerRun: only
+// bounded channels count, and only a bounded one is refused. Called with mu
+// held.
+func (p *Pump) overLimit(ch Channel) bool {
+	if p.o.MaxPerRun <= 0 || !ch.Bounded() {
+		return false
+	}
+	n := 0
+	for _, l := range p.chans {
+		if l.Bounded() {
+			n++
+		}
+	}
+	return n >= p.o.MaxPerRun
+}
+
 // Unlisten stops reading the channel named name, and reports whether the run
 // listened to it. A delivery already offered is still settled.
 func (p *Pump) Unlisten(name string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.unlistenLocked(name)
+}
+
+// unlistenLocked is Unlisten with mu held.
+func (p *Pump) unlistenLocked(name string) bool {
 	l, ok := p.chans[name]
 	if ok && l.inflight {
 		p.draining[name] = l
@@ -473,7 +516,7 @@ func (p *Pump) read(ctx context.Context, l *listened, waking bool) (steer.Messag
 	if len(msgs) == 0 {
 		return steer.Message{}, false
 	}
-	batch := &steer.ChannelBatch{Channel: ch.Name, Wake: ch.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
+	batch := &steer.ChannelBatch{Channel: ch.Name, Stored: ch.Stored, Wake: ch.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
 	for _, m := range msgs {
 		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload)})
 	}

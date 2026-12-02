@@ -1021,7 +1021,7 @@ func (s *Server) scimRemove(ctx context.Context, c scimCtx, subject string) (ref
 		return internal
 	}
 	if err == nil && rm.Gate == c.g.Name && store.SCIMRemovalReason(rm.Reason) {
-		if _, err := s.endSubjectCredentials(ctx, c.tenant, subject, credAll); err != nil {
+		if _, err := s.endSubjectCredentials(ctx, c.tenant, subject, teardownDisable); err != nil {
 			slog.Error("scim: ending a removed user's credentials failed", "gate", c.g.Name, "err", err)
 			return internal
 		}
@@ -1084,7 +1084,7 @@ func (s *Server) scimReactivate(ctx context.Context, c scimCtx, subject string) 
 	}
 	// The claim holds the user disabled: an app sign-in live now raced the
 	// disable, and the re-enable must not revive it (endSubjectAppSignIns).
-	if _, err := s.endSubjectCredentials(ctx, c.tenant, subject, credAppSignIns); err != nil {
+	if _, err := s.endSubjectCredentials(ctx, c.tenant, subject, teardownReEnable); err != nil {
 		slog.Error("scim: ending a re-enabled user's app sign-ins failed", "gate", c.g.Name, "err", err)
 		return "", internal
 	}

@@ -43,7 +43,7 @@ func (s *Server) erasureService() *erasure.Service {
 		// The subject's app sign-ins and their access tokens, ended before
 		// the account's rows go (endSubjectAppSignIns says why first).
 		EndAppSignIns: func(ctx context.Context, tenant, subject string) error {
-			_, err := s.endSubjectCredentials(ctx, tenant, subject, credAppSignIns)
+			_, err := s.endSubjectCredentialsOf(ctx, tenant, subject, teardownErasure, credAppSignIns)
 			return err
 		},
 		// Config-declared principals of the subject, by name (never the
@@ -62,7 +62,7 @@ func (s *Server) erasureService() *erasure.Service {
 		// The erasure deletes the sessions with the account (UserErase), so
 		// only the tokens are ended here.
 		RetireTokens: func(ctx context.Context, tenant, subject string) ([]store.OperatorTokenDefRow, error) {
-			return s.endSubjectCredentials(ctx, tenant, subject, credDelegatedTokens)
+			return s.endSubjectCredentialsOf(ctx, tenant, subject, teardownErasure, credDelegatedTokens|credPersonalWorkerTokens)
 		},
 	}
 	// The subject's user workspace templates' archives (RFC GW D-P6-38).

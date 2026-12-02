@@ -14,12 +14,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // createUserRequest is the wire body of POST /v1/_users. `tenant` is
@@ -102,6 +104,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	subject := strings.TrimSpace(req.Subject)
 	if subject == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing_subject", "subject is required")
+		return
+	}
+	if wsspec.IsReservedSubject(subject) {
+		writeJSONError(w, http.StatusBadRequest, "reserved_subject", "subject "+strconv.Quote(subject)+" is reserved for a workspace's application")
 		return
 	}
 	tenant, caller, ok := s.userCrudTenant(w, r)
@@ -430,7 +436,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// Revocation always runs, the disable's failure included: the
 		// operator asked for the user's access to end, and an error is
 		// reported only once it has.
-		_, endErr := s.endSubjectCredentials(ctx, tenant, subject, credAll)
+		_, endErr := s.endSubjectCredentials(ctx, tenant, subject, teardownDisable)
 		if disableErr == nil && endErr != nil {
 			// The user is disabled; ending its credentials did not finish.
 			// Recorded "partial", not "failed": the disable happened.
@@ -513,6 +519,10 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing_subject", "subject is required")
 		return
 	}
+	if wsspec.IsReservedSubject(subject) {
+		writeJSONError(w, http.StatusBadRequest, "reserved_subject", "subject "+strconv.Quote(subject)+" is reserved for a workspace's application")
+		return
+	}
 	tenant, caller, ok := s.userCrudTenant(w, r)
 	if !ok {
 		return
@@ -547,7 +557,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// when the user has none / doesn't exist; an error aborts the delete so
 	// the operator retries rather than stranding live credentials under a
 	// gone identity.
-	if _, err := s.endSubjectCredentials(r.Context(), tenant, subject, credAll); err != nil {
+	if _, err := s.endSubjectCredentials(r.Context(), tenant, subject, teardownDelete); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "token_retire_failed", err.Error())
 		return
 	}

@@ -160,10 +160,11 @@ func (g *quotaGateCounts) CountAdmitted(context.Context, string, string) error {
 	g.mu.Unlock()
 	return nil
 }
-func (g *quotaGateCounts) Release(context.Context, string, string) {
+func (g *quotaGateCounts) Release(context.Context, string, string) error {
 	g.mu.Lock()
 	g.released++
 	g.mu.Unlock()
+	return nil
 }
 func (g *quotaGateCounts) Snapshot(context.Context) ([]concurrency.UserCount, error) {
 	return nil, nil

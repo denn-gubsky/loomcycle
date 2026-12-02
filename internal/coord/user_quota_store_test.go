@@ -57,8 +57,12 @@ func TestUserQuotaStore_AcquireReleaseLifecycle(t *testing.T) {
 		t.Errorf("snapshot[%s] = %d, want 2", user, got)
 	}
 
-	s.Release(ctx, "", user)
-	s.Release(ctx, "", user)
+	if err := s.Release(ctx, "", user); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Release(ctx, "", user); err != nil {
+		t.Fatal(err)
+	}
 
 	snap2, _ := s.Snapshot(ctx)
 	if _, present := heldBy(snap2, "", user); present {
@@ -131,9 +135,13 @@ func TestUserQuotaStore_ReleaseUnderflowIsNoop(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: ok=%v err=%v", ok, err)
 	}
-	s.Release(ctx, "", user)
+	if err := s.Release(ctx, "", user); err != nil {
+		t.Fatal(err)
+	}
 	// Second Release should be a silent no-op (logs a warning).
-	s.Release(ctx, "", user)
+	if err := s.Release(ctx, "", user); err != nil {
+		t.Fatal(err)
+	}
 
 	// Check the row went to 0 and stays there (no negative count, no
 	// CHECK constraint violation).
@@ -154,7 +162,9 @@ func TestUserQuotaStore_SnapshotExcludesZeroCounts(t *testing.T) {
 
 	// Acquire-and-release leaves the row at count=0; snapshot must exclude.
 	_, _ = s.TryAcquire(ctx, "", user, 5)
-	s.Release(ctx, "", user)
+	if err := s.Release(ctx, "", user); err != nil {
+		t.Fatal(err)
+	}
 
 	snap, _ := s.Snapshot(ctx)
 	if _, present := heldBy(snap, "", user); present {
@@ -281,7 +291,9 @@ func TestUserQuotaStore_TenantIsolation(t *testing.T) {
 	}
 
 	// Releasing t1 frees t1's slot; a subsequent t1 acquire succeeds again.
-	s.Release(ctx, "t1", user)
+	if err := s.Release(ctx, "t1", user); err != nil {
+		t.Fatal(err)
+	}
 	ok, err = s.TryAcquire(ctx, "t1", user, 1)
 	if err != nil || !ok {
 		t.Fatalf("t1 re-acquire after release: ok=%v err=%v", ok, err)
@@ -327,8 +339,12 @@ func TestUserQuotaStore_CountAdmittedCountsPastTheCap(t *testing.T) {
 	if n != 2 {
 		t.Errorf("active_count = %d, want 2", n)
 	}
-	s.Release(ctx, "", user)
-	s.Release(ctx, "", user)
+	if err := s.Release(ctx, "", user); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Release(ctx, "", user); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.QueryRow(ctx, `SELECT active_count FROM user_quotas WHERE tenant_id = '' AND user_id = $1`, user).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

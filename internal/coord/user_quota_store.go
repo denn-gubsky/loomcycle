@@ -28,20 +28,11 @@ import (
 // active_count = cap-1 will both INSERT-or-UPDATE atomically; only one
 // will affect a row.
 //
-// Crash-safety gap (until Phase 5): if a replica acquires a slot via
-// TryAcquire and crashes before Release fires, the user's active_count
-// is permanently incremented until a human operator runs:
-//
-//	UPDATE user_quotas SET active_count = active_count - N
-//	WHERE user_id = '<user>';
-//
-// or restarts loomcycle (which does NOT auto-reconcile the DB counter).
-// Phase 5's replicas TTL sweeper will fix this by joining user_quotas
-// against runs WHERE replica_id = dead_replica AND status IN
-// ('active', 'queued') to compute the leaked count and emit
-// compensating UPDATEs. Until then, operators monitor
-// GET /v1/_concurrency/stats for stuck non-zero counts after all known
-// runs have completed.
+// Crash safety: a slot whose release never lands stays counted until the
+// replicas sweeper gives it back — exactly, for the runs of a replica it
+// reaps, and by its periodic recount (reconcileQuotas) for every other way
+// a count can be left high. A failed Release is retried by its caller
+// (concurrency.releaseInBackground).
 type UserQuotaStore struct {
 	pool *pgxpool.Pool
 }
@@ -128,9 +119,9 @@ func (s *UserQuotaStore) CountAdmitted(ctx context.Context, tenantID, userID str
 // The row with count=0 is a tombstone that costs one Postgres row and
 // is harmless. Phase 5's sweeper can DELETE WHERE active_count = 0 if
 // row count ever becomes a concern.
-func (s *UserQuotaStore) Release(ctx context.Context, tenantID, userID string) {
+func (s *UserQuotaStore) Release(ctx context.Context, tenantID, userID string) error {
 	if userID == "" {
-		return
+		return nil
 	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE user_quotas
@@ -139,12 +130,12 @@ func (s *UserQuotaStore) Release(ctx context.Context, tenantID, userID string) {
 		 WHERE tenant_id = $1 AND user_id = $2 AND active_count > 0
 	`, tenantID, userID)
 	if err != nil {
-		slog.Error("coord: user_quotas release failed", "tenant", tenantID, "user", userID, "err", err)
-		return
+		return fmt.Errorf("user_quotas release %s/%s: %w", tenantID, userID, err)
 	}
 	if tag.RowsAffected() == 0 {
 		slog.Warn("coord: user_quotas release: no-op (already at 0 — double-release or Phase 5 reap)", "tenant", tenantID, "user", userID)
 	}
+	return nil
 }
 
 // Snapshot returns every (tenant, user) with at least one active run and
