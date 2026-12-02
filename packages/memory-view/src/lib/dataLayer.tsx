@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { LoomcycleError } from "@loomcycle/client";
 import type {
   LoomcycleClient,
   DocumentToolInput,
@@ -94,10 +95,13 @@ export interface MemoryDataLayer {
   // `limit` caps the row count (the response's `truncated` flag signals a
   // clipped tail). The embedding_metadata map is present only when the data
   // source supplies it (the default client path does not — see MemoryEmbeddingMeta).
+  // `after` returns only keys after that one in key order (a page's
+  // `next_after` to read on, or a key past a group to skip it); a runtime or
+  // client that predates it ignores it and returns the first page again.
   listEntries(
     scope: MemoryScope,
     scopeId: string,
-    opts?: { prefix?: string; limit?: number },
+    opts?: { prefix?: string; limit?: number; after?: string },
   ): Promise<MemoryEntriesResponse>;
   // One entry by (scope, scope_id, key).
   getEntry(scope: MemoryScope, scopeId: string, key: string): Promise<MemoryEntryResponse>;
@@ -403,8 +407,51 @@ export function dataLayerFromConnection(
   client: LoomcycleClient,
   browse?: MemoryBrowseOptions,
 ): MemoryDataLayer {
+  const fromClient = dataLayerFromClient(client, browse);
   return {
-    ...dataLayerFromClient(client, browse),
+    ...fromClient,
+    listEntries: (scope, scopeId, opts) =>
+      opts?.after === undefined
+        ? fromClient.listEntries(scope, scopeId, opts)
+        : listEntriesAfter(conn, scope, scopeId, { ...opts, after: opts.after }, browse?.tenant?.trim() || undefined),
     streamChanges: (family, opts) => tailChanges(conn, family, opts),
   };
+}
+
+// listEntriesAfter is the key listing with the `after` cursor, requested
+// directly. The published @loomcycle/client this package depends on predates
+// `after` and drops it silently, which would hand the tree the first page
+// again; a connection has the base URL and fetch to send it, so this path
+// does. The URL, headers and error message are the client's own
+// (listMemoryEntries / jsonFetch / raiseFromResponse).
+export async function listEntriesAfter(
+  conn: ChangeFeedConnection,
+  scope: MemoryScope,
+  scopeId: string,
+  opts: { prefix?: string; limit?: number; after: string },
+  tenant?: string,
+): Promise<MemoryEntriesResponse> {
+  const params = new URLSearchParams();
+  if (tenant) params.set("tenant", tenant);
+  if (opts.prefix) params.set("prefix", opts.prefix);
+  if (opts.limit && opts.limit > 0) params.set("limit", String(opts.limit));
+  params.set("after", opts.after);
+  const path = `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/keys?${params}`;
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (conn.token) headers.Authorization = `Bearer ${conn.token}`;
+  const doFetch = conn.fetch ?? ((i: RequestInfo | URL, x?: RequestInit) => fetch(i, x));
+  const resp = await doFetch(conn.baseUrl + path, { method: "GET", headers });
+  if (!resp.ok) {
+    let body = "";
+    try {
+      body = await resp.text();
+    } catch {
+      // the body could not be read; the status still says what failed
+    }
+    throw new LoomcycleError(body.trim() ? body.slice(0, 1024) : `${resp.status} ${resp.statusText}`.trim(), {
+      status: resp.status,
+      bodyText: body.slice(0, 1024),
+    });
+  }
+  return (await resp.json()) as MemoryEntriesResponse;
 }
