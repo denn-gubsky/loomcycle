@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -49,7 +50,7 @@ func globexScoredRun(t *testing.T) (store.Store, string) {
 func TestMCPEvaluation_TenantSessionSubmitAgainstAnotherTenantsRunReadsLikeAMissingOne(t *testing.T) {
 	s, globexRun := globexScoredRun(t)
 	tool := &builtin.Evaluation{Store: s}
-	ctx := mcpPrincipalCtx(auth.WithPrincipal(context.Background(),
+	ctx := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}}))
 
 	theirs, _ := tool.Execute(ctx, json.RawMessage(`{"op":"submit","run_id":"`+globexRun+`","score":0.1}`))
@@ -71,7 +72,7 @@ func TestMCPEvaluation_TenantSessionSubmitAgainstAnotherTenantsRunReadsLikeAMiss
 func TestMCPEvaluation_AdminSessionReadsAnotherTenantsEvaluation(t *testing.T) {
 	s, _ := globexScoredRun(t)
 	tool := &builtin.Evaluation{Store: s}
-	ctx := mcpPrincipalCtx(auth.WithPrincipal(context.Background(),
+	ctx := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "ops", Subject: "root", Scopes: []string{auth.ScopeAdmin}}))
 
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"get","eval_id":"eval_globex"}`))

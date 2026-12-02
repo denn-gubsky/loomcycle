@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // TestToolClassification_EveryDispatchableToolClassified is the drift guard for
@@ -55,7 +56,7 @@ func TestPrincipalMayCallTool_NoPrincipal(t *testing.T) {
 // TestPrincipalMayCallTool_Admin: an admin principal (incl. the legacy token,
 // which carries ScopeAdmin) may call every tool.
 func TestPrincipalMayCallTool_Admin(t *testing.T) {
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}})
 	for name := range handlersByName {
 		if !principalMayCallTool(ctx, name) {
@@ -71,7 +72,7 @@ func TestPrincipalMayCallTool_Admin(t *testing.T) {
 // (restore_snapshot/pause_runtime/list_channels/register_hook). This is the
 // enforcement the route-flip relies on.
 func TestPrincipalMayCallTool_NonAdmin(t *testing.T) {
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"substrate:tenant"}})
 
 	allowed := []string{"document", "agentdef", "skilldef", "memory", "channel", "path", "spawn_run", "context", "evaluation", "operatortokendef"}
@@ -93,7 +94,7 @@ func TestPrincipalMayCallTool_NonAdmin(t *testing.T) {
 // Mirrors requiredScopeFor's default-deny arm — a forgotten admin meta-tool must
 // not leak to tenants (RFC AG §5).
 func TestPrincipalMayCallTool_DenyByDefault(t *testing.T) {
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"substrate:tenant"}})
 	if principalMayCallTool(ctx, "some_future_unclassified_admin_tool") {
 		t.Errorf("an unclassified tool must default to admin-only for a tenant principal (deny-by-default)")
@@ -104,7 +105,7 @@ func TestPrincipalMayCallTool_DenyByDefault(t *testing.T) {
 // principal the /v1/_mcp route admits on its member path whatever it was
 // granted, so the per-tool gate is the only thing holding it to its scopes.
 func member(scopes ...string) context.Context {
-	return auth.WithPrincipal(context.Background(),
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "bob", Scopes: scopes})
 }
 
@@ -194,7 +195,7 @@ func TestToolRequiredScope_NamesRealTenantTools(t *testing.T) {
 // which otherwise passes every tool.
 func TestPrincipalMayCallTool_RestrictedTokenIsHeldToTheRunPlane(t *testing.T) {
 	for _, scopes := range [][]string{{auth.ScopeTenant}, {auth.ScopeAdmin}} {
-		restricted := auth.WithPrincipal(context.Background(), auth.Principal{
+		restricted := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "dev", Scopes: scopes,
 			Restrictions: auth.Restrictions{Agents: []string{"score"}},
 		})
@@ -209,7 +210,7 @@ func TestPrincipalMayCallTool_RestrictedTokenIsHeldToTheRunPlane(t *testing.T) {
 			}
 		}
 	}
-	free := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	free := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	for _, name := range []string{"agentdef", "teamdef", "decision", "memory"} {
 		if !principalMayCallTool(free, name) {
 			t.Errorf("%s refused an UNRESTRICTED tenant token", name)

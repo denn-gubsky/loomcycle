@@ -14,6 +14,7 @@ import (
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -66,7 +67,7 @@ func TestErasureExecute_WritesTheEraseAuditPair(t *testing.T) {
 	sink := &eraseSink{}
 	httpSrv.SetEraseAudit(sink)
 	adapter := New(Config{Store: st, CancelReg: cancel.NewRegistry(), Connector: httpSrv, Runner: httpSrv})
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant},
 	})
 

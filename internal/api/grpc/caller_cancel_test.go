@@ -66,7 +66,7 @@ func callerCancelGRPC(t *testing.T) (loomcyclepb.LoomcycleClient, store.Store, *
 	}
 	httpSrv := lchttp.New(cfg, oneProvider{openTurnProvider{}}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 	adapter := New(Config{Store: st, CancelReg: cancel.NewRegistry(), Connector: httpSrv, Runner: httpSrv})
-	gs := googlegrpc.NewServer()
+	gs := googlegrpc.NewServer(compatModeServerOpts()...)
 	loomcyclepb.RegisterLoomcycleServer(gs, adapter)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

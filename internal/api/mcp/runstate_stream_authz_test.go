@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // TestStreamUserRunStates_TenantScopeFollowsThePrincipal pins which sessions
@@ -20,16 +21,16 @@ func TestStreamUserRunStates_TenantScopeFollowsThePrincipal(t *testing.T) {
 		wantTenant string
 	}{
 		{"open", context.Background(), false, ""},
-		{"legacy", auth.WithPrincipal(context.Background(), auth.Principal{
+		{"legacy", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "default", Subject: "default", Scopes: []string{auth.ScopeAdmin}, Legacy: true,
 		}), false, ""},
-		{"admin", auth.WithPrincipal(context.Background(), auth.Principal{
+		{"admin", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "ops", Subject: "root", Scopes: []string{auth.ScopeAdmin},
 		}), false, ""},
-		{"tenant", auth.WithPrincipal(context.Background(), auth.Principal{
+		{"tenant", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant},
 		}), true, "acme"},
-		{"isolated member, own user", auth.WithPrincipal(context.Background(), auth.Principal{
+		{"isolated member, own user", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser},
 		}), true, "acme"},
 	}
@@ -60,7 +61,7 @@ func TestStreamUserRunStates_TenantScopeFollowsThePrincipal(t *testing.T) {
 func TestStreamUserRunStates_IsolatedMemberCannotWatchAnotherUser(t *testing.T) {
 	mc := &mockConnector{}
 	env := &handlerEnv{connector: mc, logger: discardLogger()}
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeUser},
 	})
 	res, err := handleStreamUserRunStates(ctx, env, json.RawMessage(`{"user_id":"alice","timeout_ms":50}`))

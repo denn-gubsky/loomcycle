@@ -9,6 +9,7 @@ import (
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -35,7 +36,7 @@ func TestErasureTool_WritesTheEraseAuditPair(t *testing.T) {
 	httpSrv := lchttp.New(cfg, nil, nil, concurrency.New(4, 4, 1000), st)
 	sink := &eraseSink{}
 	httpSrv.SetEraseAudit(sink)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant},
 	})
 

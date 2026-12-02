@@ -227,6 +227,8 @@ func TestEvaluate_PerMode(t *testing.T) {
 			t.Errorf("%s %s: %+v, want allowed=%v unavailable=%v diverged=%v", c.mode, c.surface.Action, res, c.allowed, c.unavail, c.diverged)
 		}
 	}
+	// The unstamped default is the floor itself, asked on purpose.
+	t.Setenv(UnstampedLogEnv, "")
 	if ModeFrom(context.Background()) != ModeCompat || TransportFrom(context.Background()) != "" {
 		t.Error("ctx defaults")
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -325,7 +326,7 @@ func TestGrpcHookDef_ReachesTheConnectorAndCarriesARefusal(t *testing.T) {
 // substrateAdminUserCtx test: the user-aware ctx used by the Path/Document
 // RPCs stamps user_id from the principal's Subject, with a synthetic fallback.
 func TestSubstrateGRPCUserCtx_ResolvesPrincipalSubject(t *testing.T) {
-	withP := auth.WithPrincipal(context.Background(), auth.Principal{
+	withP := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		Subject:  "alice",
 		TenantID: "acme",
 	})
@@ -365,7 +366,7 @@ func TestSubstrateGRPCCtx_HistoryScopesAdminGatesGlobal(t *testing.T) {
 	}
 
 	// Non-admin tenant operator: own scopes granted, global withheld.
-	tenantCtx := auth.WithPrincipal(context.Background(), auth.Principal{
+	tenantCtx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		Subject:  "alice",
 		TenantID: "acme",
 		Scopes:   []string{auth.ScopeTenant},
@@ -384,7 +385,7 @@ func TestSubstrateGRPCCtx_HistoryScopesAdminGatesGlobal(t *testing.T) {
 	}
 
 	// Admin principal: global additionally granted.
-	adminCtx := auth.WithPrincipal(context.Background(), auth.Principal{
+	adminCtx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		Subject:  "root",
 		TenantID: "acme",
 		Scopes:   []string{auth.ScopeAdmin},
@@ -719,7 +720,7 @@ func TestSubstrateGRPCCtx_StampsIsolatedBit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := auth.Principal{TenantID: "acme", Subject: "alice", Scopes: tc.scopes}
-			base := auth.WithPrincipal(context.Background(), p)
+			base := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 			if got := tools.RunIdentity(substrateGRPCCtx(base)).Isolated; got != tc.want {
 				t.Errorf("substrateGRPCCtx: RunIdentity.Isolated = %v, want %v", got, tc.want)
 			}
@@ -813,13 +814,13 @@ func TestGrpcCredentialDef_ScopeGate(t *testing.T) {
 	}
 	cred := grpcMethodPrefix + "CredentialDef"
 
-	tenant := auth.WithPrincipal(context.Background(),
+	tenant := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
 	if err := enforceScope(tenant, cred); err != nil {
 		t.Errorf("tenant on CredentialDef: %v, want nil", err)
 	}
 
-	isolated := auth.WithPrincipal(context.Background(),
+	isolated := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}})
 	if err := enforceScope(isolated, cred); err != nil {
 		t.Errorf("isolated user on CredentialDef: %v, want nil (RFC CN self-service)", err)
@@ -830,7 +831,7 @@ func TestGrpcCredentialDef_ScopeGate(t *testing.T) {
 		t.Errorf("isolated on AgentDef: code = %v, want PermissionDenied (carve-out is CredentialDef-only)", status.Code(err))
 	}
 
-	member := auth.WithPrincipal(context.Background(),
+	member := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}})
 	if err := enforceScope(member, cred); err != nil {
 		t.Errorf("member on CredentialDef: %v, want admitted (the member path, as on HTTP)", err)
@@ -842,7 +843,7 @@ func TestGrpcCredentialDef_ScopeGate(t *testing.T) {
 // and leaves a tenant principal untouched — mirroring the HTTP + MCP surfaces via
 // the shared credential.ConstrainToUserScope.
 func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
-	isolated := auth.WithPrincipal(context.Background(),
+	isolated := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}})
 
 	// Isolated + omitted scope → tool receives scope=user.
@@ -880,7 +881,7 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 	// Tenant principal + scope=tenant → unconstrained (passthrough).
 	mc3 := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"stored":true}`}}
 	srv3 := &Server{connector: mc3}
-	tenant := auth.WithPrincipal(context.Background(),
+	tenant := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
 	if _, err := srv3.CredentialDef(tenant, &loomcyclepb.SubstrateRequest{
 		InputJson: []byte(`{"op":"create","name":"shared","scope":"tenant","value":"x"}`),

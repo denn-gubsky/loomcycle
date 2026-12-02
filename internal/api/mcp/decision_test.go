@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -71,7 +72,7 @@ func TestDecisionMCP_NeedsTheScopeThatCreatesARun(t *testing.T) {
 		{"an isolated user", []string{auth.ScopeUser}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: c.scopes})
+			ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: c.scopes})
 			if _, listed := listedTools(t, ctx)["decision"]; listed != c.allowed {
 				t.Errorf("decision listed = %v, want %v", listed, c.allowed)
 			}
@@ -106,7 +107,7 @@ func TestDecisionMCP_NeedsTheScopeThatCreatesARun(t *testing.T) {
 // TestDecisionMCP_NoPrincipalIsTheOperator — the stdio server and an open-mode
 // session carry no principal: the operator, who may call every tool.
 func TestDecisionMCP_NoPrincipalIsTheOperator(t *testing.T) {
-	if _, listed := listedTools(t, context.Background())["decision"]; !listed {
+	if _, listed := listedTools(t, authz.WithMode(context.Background(), authz.ModeCompat))["decision"]; !listed {
 		t.Error("decision is not listed for the operator")
 	}
 }
@@ -116,7 +117,7 @@ func TestDecisionMCP_NoPrincipalIsTheOperator(t *testing.T) {
 func TestDecisionMCP_PassesTheCallToTheConnector(t *testing.T) {
 	cc := &decisionCapturingConnector{mockConnector: &mockConnector{}, result: connector.ToolResult{Text: `{"model":"decide","answers":{}}`}}
 	srv := New(Config{Connector: cc, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
 	resps, _ := driveServerCtx(t, srv, ctx, decisionCallFrame)
 	if len(resps) != 1 || resps[0].Error != nil {
 		t.Fatalf("responses = %+v", resps)
@@ -139,7 +140,7 @@ func TestDecisionMCP_ABudgetRefusalIsAToolError(t *testing.T) {
 	cc := &decisionCapturingConnector{mockConnector: &mockConnector{},
 		err: &connector.TokenLimitError{Info: providers.LimitInfo{Scope: "user", ScopeID: "alice", Severity: "hard", Used: 120, Limit: 100, Message: "user alice is over its monthly token budget"}}}
 	srv := New(Config{Connector: cc, Logger: discardLogger()})
-	resps, _ := driveServerCtx(t, srv, context.Background(), decisionCallFrame)
+	resps, _ := driveServerCtx(t, srv, authz.WithMode(context.Background(), authz.ModeCompat), decisionCallFrame)
 	if len(resps) != 1 || resps[0].Error != nil {
 		t.Fatalf("responses = %+v, want one tool result", resps)
 	}
@@ -174,7 +175,7 @@ func mustJSON(t *testing.T, v any) string {
 // one is the builtin's own text, with only the help pointer rewritten for the
 // transport; the schema is the builtin's bytes.
 func TestDecisionMCP_DescriptionAndSchemaAreTheBuiltins(t *testing.T) {
-	td, ok := listedTools(t, context.Background())["decision"]
+	td, ok := listedTools(t, authz.WithMode(context.Background(), authz.ModeCompat))["decision"]
 	if !ok {
 		t.Fatal("decision is not in the MCP surface")
 	}

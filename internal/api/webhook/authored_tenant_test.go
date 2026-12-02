@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -31,7 +32,8 @@ func TestReceiver_NonAdminAuthoredWebhookSpawnsInTheAuthorsTenant(t *testing.T) 
 	as := func(tenant string, scope string) context.Context {
 		ctx := tools.WithWebhookDefPolicy(context.Background(), tools.WebhookDefPolicyValue{Scopes: []string{"any"}, SelfName: "orchestrator"})
 		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test", TenantID: tenant})
-		return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "op-" + tenant, Scopes: []string{scope}})
+		// No set on the principal: the decision is compat's, stamped as a surface would.
+		return auth.WithPrincipal(authz.WithMode(ctx, authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "op-" + tenant, Scopes: []string{scope}})
 	}
 	body := `"delivery":"spawn","agent":"intake","auth":{"kind":"hmac","signing_secret_env":"LOOMCYCLE_S"}`
 	exec := func(ctx context.Context, in string) {

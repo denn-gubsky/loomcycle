@@ -34,7 +34,7 @@ func TestPrincipalMayCallTool_ACLDenyHoldsForAdmin(t *testing.T) {
 	if principalMayCallTool(noSet, "spawn_run") {
 		t.Error("enforce: no compiled set refuses")
 	}
-	compatNoSet := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
+	compatNoSet := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
 	if !principalMayCallTool(compatNoSet, "spawn_run") {
 		t.Error("compat: no compiled set is the pre-EY answer")
 	}

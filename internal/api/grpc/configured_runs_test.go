@@ -18,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -245,7 +246,7 @@ func TestRateLimited_RefusalCarriesTheLimitersWait(t *testing.T) {
 	httpSrv, adapter, _, _ := configuredServers(t, nil)
 	// One start a minute, one at once: the second start waits ~60s.
 	httpSrv.SetDefaultRunRate(auth.RateLimit{PerMinute: 1, Burst: 1})
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate},
 	})
 	req := &loomcyclepb.RunRequest{Agent: "agent", Segments: userSegment("x")}
@@ -275,7 +276,7 @@ func TestRateLimited_RefusalCarriesTheLimitersWait(t *testing.T) {
 // the server failed and invites a retry that cannot succeed.
 func TestConfiguredRunRPCs_AgentNotAllowedIsPermissionDenied(t *testing.T) {
 	_, adapter, _, _ := configuredServers(t, nil)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate},
 		Restrictions: auth.Restrictions{Agents: []string{"other"}},
 	})
