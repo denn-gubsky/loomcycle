@@ -127,7 +127,12 @@ func TestPutGet_A100MiBFileDoesNotGrowTheHeapByItsSize(t *testing.T) {
 	growth := func(p uint64) float64 { return float64(int64(p)-int64(base.HeapAlloc)) / (1 << 20) }
 	t.Logf("heap before %.1f MiB; growth at peak: put %.1f MiB, get %.1f MiB (file %d MiB)",
 		float64(base.HeapAlloc)/(1<<20), growth(putPeak), growth(getPeak), size>>20)
-	const bound = 16 // MiB: a few chunk windows and gRPC's buffers, far under the file
+	// MiB. What is held at once is a few chunk windows and gRPC's buffers (~11 MiB
+	// on an idle machine), but HeapAlloc also counts garbage the collector has not
+	// reached yet: on a saturated CI machine the GC falls behind and the get side
+	// read 22.5 MiB. An end that held the file would read 100 MiB or more, so a
+	// third of the file still tells the two apart.
+	const bound = size / 3 >> 20
 	if growth(putPeak) > bound || growth(getPeak) > bound {
 		t.Errorf("the heap grew by %.1f MiB (put) and %.1f MiB (get), over %d MiB", growth(putPeak), growth(getPeak), bound)
 	}

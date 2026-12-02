@@ -4,17 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 )
+
+// testWall is the wall-time bound for the helpers below, which check what an
+// expression returns, not how fast. MaxWall (2 s) is a production bound sized for
+// an idle core; a -race build on a saturated CI machine ran "v = 1:100000; v" past
+// it (2.03 s) and failed a correctness test with time_limit. The tests of the time
+// bound itself call evalWithin or pass their own deadline, so they keep it.
+const testWall = 30 * time.Second
 
 func evalText(t *testing.T, expr string) (string, *Error) {
 	t.Helper()
-	r, err := Eval(context.Background(), Request{Expr: expr})
+	r, err := evalWithin(context.Background(), Request{Expr: expr}, testWall)
 	return r.Text, err
 }
 
 func mustEval(t *testing.T, expr string) Response {
 	t.Helper()
-	r, err := Eval(context.Background(), Request{Expr: expr})
+	r, err := evalWithin(context.Background(), Request{Expr: expr}, testWall)
 	if err != nil {
 		t.Fatalf("Eval(%q): %v", expr, err)
 	}
@@ -23,7 +31,7 @@ func mustEval(t *testing.T, expr string) Response {
 
 func mustFail(t *testing.T, expr string, code errCode) *Error {
 	t.Helper()
-	r, err := Eval(context.Background(), Request{Expr: expr})
+	r, err := evalWithin(context.Background(), Request{Expr: expr}, testWall)
 	if err == nil {
 		t.Fatalf("Eval(%q) = %q, want error %s", expr, r.Text, code)
 	}
