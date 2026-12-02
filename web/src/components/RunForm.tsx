@@ -229,12 +229,13 @@ export default function RunForm({
       {formErr && <div className="modal-err">{formErr}</div>}
 
       <div className="run-form-actions">
-        <button type="submit" className="primary" disabled={submitting || savingDraft}>
+        <button type="submit" className="console-btn console-primary" disabled={submitting || savingDraft}>
           {submitting ? "Running…" : "Run agent"}
         </button>
         {onSaveDraft && (
           <button
             type="button"
+            className="console-btn"
             disabled={submitting || savingDraft}
             title="Store this run without starting it — no slot, no budget — to review, edit and start later from the runs list"
             onClick={() => {
