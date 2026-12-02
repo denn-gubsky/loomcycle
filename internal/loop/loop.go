@@ -33,6 +33,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/usageest"
 )
 
 // PromptSegment mirrors the shape used by jobs-search-agent so the TS adapter
@@ -324,6 +325,16 @@ type RunOptions struct {
 	// boundary a pause parks at, so the history a continuation replays is
 	// whole. nil = never asked.
 	BudgetGate func() error
+
+	// ChargeEstimate, when non-nil, is called with a token estimate for every
+	// model call of the run that ended before the driver's done event: the run
+	// or the turn was cancelled, or the provider failed mid-stream before a
+	// retry, a fallback or the run's failure. Such a call reports no usage, so
+	// without it pressing stop or a flaky provider spends tokens no budget
+	// counts. The estimate is not a usage event and not in the run's usage; the
+	// server counts it against the caller's budget as the LLM gateway counts
+	// an unreported call (internal/usageest). nil = not counted.
+	ChargeEstimate func(tokens int64)
 
 	// InitialState is the Σ a RESUMED stateful run starts from (RFC DH P2).
 	//
@@ -4261,6 +4272,12 @@ func (s *runState) callModel(ctx, turnCtx context.Context, iterSpan trace.Span, 
 			s.fallbackFrom = fromProvider + "/" + fromModel
 		}
 	}()
+	// A call that ends before its done event reports no usage; est sizes it
+	// so it can be charged (RunOptions.ChargeEstimate).
+	var est *usageest.Call
+	if s.opts.ChargeEstimate != nil {
+		est = usageest.Start(&req)
+	}
 	ch, err := s.opts.Provider.Call(mc.Ctx(), req)
 	if err != nil {
 		// Ended before callFailed, which may sleep a retry backoff that is
@@ -4275,10 +4292,16 @@ func (s *runState) callModel(ctx, turnCtx context.Context, iterSpan trace.Span, 
 	// retry path.
 	s.sameProviderRetries = 0
 
-	t, ex := s.readTurn(ctx, turnCtx, iterSpan, iter, ch, callTimer, mc)
+	t, ex := s.readTurn(ctx, turnCtx, iterSpan, iter, ch, callTimer, mc, est)
 	// The stream is drained on every readTurn exit. A call that ended without
 	// a done or error event (a cancel, a hang-up) ends its span here.
 	mc.End("the response stream ended before the model finished its turn")
+	// Drained, so a driver's partial report is in. A call the run or turn
+	// cancel cut off, or one a mid-stream error ended (before a retry, a
+	// fallback or the run's failure), is charged here, once per call.
+	if n := est.Estimate(); n > 0 {
+		s.opts.ChargeEstimate(n)
+	}
 	return t, ex
 }
 
@@ -4617,7 +4640,7 @@ type turnOutput struct {
 // leaves the iteration — a same-provider retry or a fallback starts the next
 // one, anything else ends the run — and so does a stream that closed without
 // finishing.
-func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, iter int, ch <-chan providers.Event, callTimer *providers.CallTimer, mc *ModelCall) (turnOutput, loopExit) {
+func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, iter int, ch <-chan providers.Event, callTimer *providers.CallTimer, mc *ModelCall, est *usageest.Call) (turnOutput, loopExit) {
 	// Collect this iteration: assistant text, any tool_use blocks, usage.
 	var assistantBlocks []providers.ContentBlock
 	var pendingTools []providers.ToolUse
@@ -4645,6 +4668,7 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 	for ev := range ch {
 		callTimer.Observe(ev)
 		mc.Observe(ev)
+		est.Note(ev)
 		switch ev.Type {
 		case providers.EventText:
 			iterText += ev.Text

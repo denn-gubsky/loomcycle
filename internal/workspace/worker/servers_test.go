@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -66,6 +67,51 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// startPortAttempts bounds how many fresh ports startedServerOnFreePort
+// tries.
+const startPortAttempts = 5
+
+// startedServerOnFreePort starts command(port), declaring port, on a port
+// freePort picked, and waits until the server's output shows ready, which
+// it must print once it has bound port.
+//
+// freePort frees the port before the server binds it, and on a loopback
+// other test jobs share another process can take it in between: the server
+// then ends with "Address already in use", while a bare port check would
+// see the other process listening. start must declare the port up front,
+// so the server cannot choose its own; such a start is retried on a fresh
+// port instead.
+func startedServerOnFreePort(t *testing.T, w *worker, command func(port int) string, ready string) workspace.ServerInfo {
+	t.Helper()
+	var last string
+	for range startPortAttempts {
+		port := freePort(t)
+		info := startedServer(t, w, workspace.ServerStartArgs{Command: command(port), Port: port})
+		var cur workspace.ServerInfo
+		waitFor(t, "the server to bind its port or end", func() bool {
+			got := serverLogs(t, w, workspace.ServerLogsArgs{Server: info.Server})
+			if len(got) != 1 {
+				t.Fatalf("logs of %s = %+v", info.Server, got)
+			}
+			cur = got[0]
+			return !cur.Running || (cur.Output != nil && strings.Contains(*cur.Output, ready))
+		})
+		out := ""
+		if cur.Output != nil {
+			out = *cur.Output
+		}
+		if strings.Contains(out, ready) {
+			return info
+		}
+		if !strings.Contains(out, "Address already in use") {
+			t.Fatalf("the server ended before it bound port %d:\n%s", port, out)
+		}
+		last = out
+	}
+	t.Fatalf("every one of %d ports was taken before the server bound it; last:\n%s", startPortAttempts, last)
+	return workspace.ServerInfo{}
+}
+
 func requirePython(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("python3"); err != nil {
@@ -116,27 +162,40 @@ func TestServers_StartedServerOutlivesTheOpAndStopEndsIt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "ws1", "hello.txt"), []byte("hi from the workspace"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	port := freePort(t)
-	info := startedServer(t, w, workspace.ServerStartArgs{Command: fmt.Sprintf("echo booting; python3 -m http.server %d --bind 127.0.0.1", port), Port: port})
 	t.Cleanup(func() { w.servers.Close() })
-	if !info.Running || info.Server != "srv-1" || info.Port != port {
-		t.Fatalf("start = %+v, want srv-1 running on %d", info, port)
+	// -u: http.server's "Serving HTTP on" line, printed once it has bound,
+	// is the ready marker, and a pipe would hold it in a buffer.
+	info := startedServerOnFreePort(t, w, func(port int) string {
+		return fmt.Sprintf("echo booting; python3 -u -m http.server %d --bind 127.0.0.1", port)
+	}, "Serving HTTP on")
+	port := info.Port
+	if !info.Running || port == 0 {
+		t.Fatalf("start = %+v, want it running on its port", info)
 	}
 	waitFor(t, "the server to answer", func() bool { return answers(port) })
 	waitFor(t, "the log to show the boot line", func() bool {
 		got := serverLogs(t, w, workspace.ServerLogsArgs{Server: info.Server})
 		return len(got) == 1 && got[0].Output != nil && strings.Contains(*got[0].Output, "booting")
 	})
-	list := serverLogs(t, w, workspace.ServerLogsArgs{})
-	if len(list) != 1 || list[0].Output != nil || !list[0].Running {
-		t.Errorf("logs without server = %+v, want one running server and no output", list)
+	// A start retried on a fresh port leaves its ended servers listed.
+	var running []workspace.ServerInfo
+	for _, s := range serverLogs(t, w, workspace.ServerLogsArgs{}) {
+		if s.Output != nil {
+			t.Errorf("logs without server carries output: %+v", s)
+		}
+		if s.Running {
+			running = append(running, s)
+		}
+	}
+	if len(running) != 1 || running[0].Server != info.Server {
+		t.Errorf("logs without server = %+v, want %s alone running", running, info.Server)
 	}
 	a := serverOpRun(t, w, workspace.OpServerStop, workspace.ServerStopArgs{Server: info.Server})
 	if a.class != "" || !strings.Contains(string(a.output), `"stopped":true`) {
 		t.Fatalf("stop = %s %s %s", a.class, a.detail, a.output)
 	}
 	waitFor(t, "the server to stop listening", func() bool { return !listening(port) })
-	if got := serverLogs(t, w, workspace.ServerLogsArgs{}); len(got) != 1 || got[0].Running || got[0].EndedAt.IsZero() {
+	if got := serverLogs(t, w, workspace.ServerLogsArgs{Server: info.Server}); len(got) != 1 || got[0].Running || got[0].EndedAt.IsZero() {
 		t.Errorf("after stop logs = %+v, want it ended", got)
 	}
 	// A second stop finds it ended.
@@ -155,11 +214,25 @@ func processGone(pid int) bool {
 
 // startChildServer starts, in ws1, a server that is a child of the shell
 // the command line runs (so ending only the shell would leave it), and
-// returns its port and the child's pid.
+// returns its port and the child's pid. The server binds a port the kernel
+// picks and its log names it: a port picked here and bound there could be
+// taken in between, and then listening would see the other process.
 func startChildServer(t *testing.T, w *worker, root string) (port, pid int) {
 	t.Helper()
-	port = freePort(t)
-	startedServer(t, w, workspace.ServerStartArgs{Command: fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1 & echo $! > child.pid; wait", port)})
+	info := startedServer(t, w, workspace.ServerStartArgs{Command: "python3 -u -m http.server 0 --bind 127.0.0.1 & echo $! > child.pid; wait"})
+	served := regexp.MustCompile(`Serving HTTP on \S+ port (\d+)`)
+	waitFor(t, "the server to report its port", func() bool {
+		got := serverLogs(t, w, workspace.ServerLogsArgs{Server: info.Server})
+		if len(got) != 1 || got[0].Output == nil {
+			return false
+		}
+		m := served.FindStringSubmatch(*got[0].Output)
+		if m == nil {
+			return false
+		}
+		port, _ = strconv.Atoi(m[1])
+		return true
+	})
 	waitFor(t, "the server to listen", func() bool { return listening(port) })
 	b, err := os.ReadFile(filepath.Join(root, "ws1", "child.pid"))
 	if err != nil {
