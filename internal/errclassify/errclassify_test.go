@@ -39,6 +39,7 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 		{"backpressure", runner.ErrBackpressure, tools.CategoryTransient, true, ptr(backpressureBackoff)},
 		{"per-user quota", runner.ErrPerUserQuotaExhausted, tools.CategoryTransient, true, ptr(backpressureBackoff)},
 		{"runtime paused", runner.ErrRuntimePaused, tools.CategoryTransient, true, ptr(pausedBackoff)},
+		{"replica id clash", runner.ErrReplicaIDClash, tools.CategoryTransient, true, ptr(pausedBackoff)},
 		{"acl unavailable", runner.ErrACLUnavailable, tools.CategoryTransient, true, nil},
 		{"deadline exceeded", context.DeadlineExceeded, tools.CategoryTransient, true, nil},
 
@@ -225,6 +226,7 @@ func TestCategoryOf_NoUnclassifiedSentinelDrift(t *testing.T) {
 			"ErrBackpressure":          runner.ErrBackpressure,
 			"ErrPerUserQuotaExhausted": runner.ErrPerUserQuotaExhausted,
 			"ErrRuntimePaused":         runner.ErrRuntimePaused,
+			"ErrReplicaIDClash":        runner.ErrReplicaIDClash,
 			"ErrTokenLimitExceeded":    runner.ErrTokenLimitExceeded,
 			"ErrACLUnavailable":        runner.ErrACLUnavailable,
 			"ErrInternal":              runner.ErrInternal,

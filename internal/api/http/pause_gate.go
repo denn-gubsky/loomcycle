@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -266,21 +267,38 @@ func (s *Server) rejectIfPausedHTTP(w http.ResponseWriter) bool {
 	if !s.runtimePaused() {
 		return false
 	}
-	writeRuntimePaused(w)
+	writeRuntimePaused(w, runner.ErrRuntimePaused)
 	return true
 }
 
 // writeRuntimePaused is the HTTP answer to a run start while the runtime is
-// paused.
-func writeRuntimePaused(w http.ResponseWriter) {
-	writeJSONError(w, http.StatusServiceUnavailable, "runtime_paused",
-		"runtime is paused (snapshot quiesce); retry after resume")
+// paused, err being the admission's refusal: a replica-id clash says so in
+// its own words under the same code, since no resume will lift it.
+func writeRuntimePaused(w http.ResponseWriter, err error) {
+	msg := "runtime is paused (snapshot quiesce); retry after resume"
+	if errors.Is(err, runner.ErrReplicaIDClash) {
+		msg = err.Error()
+	}
+	writeJSONError(w, http.StatusServiceUnavailable, "runtime_paused", msg)
+}
+
+// SetReplicaIDClash records that another process claimed this replica's
+// LOOMCYCLE_REPLICA_ID (coord.ErrReplicaTakenOver): from now on no new run is
+// admitted on any surface, and the runs in flight finish. Safe from any
+// goroutine; there is no way back short of a restart.
+func (s *Server) SetReplicaIDClash() {
+	s.replicaIDClash.Store(true)
 }
 
 // pausedRunErr returns runner.ErrRuntimePaused when the runtime is paused, for
 // the runner.RunOnce admission path (gRPC / webhook / A2A / scheduler). nil
 // when not paused.
 func (s *Server) pausedRunErr() error {
+	// Checked first, and apart from the pause manager's state: an operator
+	// resume lifts a pause, not a replica-id clash.
+	if s.replicaIDClash.Load() {
+		return runner.ErrReplicaIDClash
+	}
 	if s.runtimePaused() {
 		return runner.ErrRuntimePaused
 	}

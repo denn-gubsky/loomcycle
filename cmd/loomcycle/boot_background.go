@@ -128,6 +128,9 @@ func (b *boot) startCluster() {
 			ReplicaID: cfg.Env.ReplicaID,
 			Hostname:  hostname,
 			Version:   buildVersion,
+			// Another process claimed this id: stop admitting new runs on
+			// every surface (the runs in flight finish), until a restart.
+			OnTakenOver: srv.SetReplicaIDClash,
 		})
 		// Claimed here, synchronously, before this process resumes, re-queues
 		// or admits any run: a claim that finds an earlier process's row under

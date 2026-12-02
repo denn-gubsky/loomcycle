@@ -29,6 +29,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -142,6 +143,13 @@ var (
 	// quiescing for a snapshot; retry after resume. Wire: HTTP 503 / gRPC
 	// Unavailable.
 	ErrRuntimePaused = errors.New("runtime paused")
+	// ErrReplicaIDClash — another process claimed this replica's
+	// LOOMCYCLE_REPLICA_ID (coord.ErrReplicaTakenOver), so this process admits
+	// no new run until it is restarted with a unique id; its runs in flight
+	// finish. It wraps ErrRuntimePaused, so every surface refuses it as it
+	// refuses a paused runtime (HTTP 503 / gRPC Unavailable / a fire that
+	// does not count), but an operator resume does not clear it.
+	ErrReplicaIDClash = fmt.Errorf("%w: another process claimed this replica's LOOMCYCLE_REPLICA_ID; this process admits no new runs until it is restarted with a unique id", ErrRuntimePaused)
 	// ErrTokenLimitExceeded — a per-scope token budget's HARD ceiling is at/over
 	// its month-to-date cap, so the run is refused at admission (RFC AW). The
 	// operator/tenant/user has spent its monthly token budget; retry next month

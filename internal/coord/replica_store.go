@@ -181,6 +181,11 @@ type HeartbeatConfig struct {
 	// boot_nonce). Random per process; NewHeartbeat makes one when empty.
 	Nonce string
 
+	// OnTakenOver, when set, is called once, the first time a beat finds
+	// that another process claimed ReplicaID: boot wires it to stop this
+	// process admitting new runs. Called from the heartbeat goroutine.
+	OnTakenOver func()
+
 	// Interval between heartbeats. Default 30s. The Phase 5 replicas
 	// sweeper marks rows stale at ~2× this interval, so shortening it
 	// here also shortens dead-replica detection latency.
@@ -207,10 +212,17 @@ type Heartbeat struct {
 	// goroutine; superviseLoop restarts Run on the same goroutine's successor
 	// after it returned, so the two never overlap.
 	claimed bool
-	// takenOver: the last beat found another process's nonce; logged once
-	// per change so a misconfigured pair does not flood the log.
-	takenOver bool
+	// takenOver: a beat found another process's nonce. Sticky: the process
+	// stops admitting runs for good, so it keeps saying why — at once, then
+	// every takenOverLogEvery beats.
+	takenOver      bool
+	takenOverBeats int
 }
+
+// takenOverLogEvery is how many beats pass between the repeated error logs of
+// a process whose replica id another process claimed: five minutes at the
+// default 30 s interval.
+const takenOverLogEvery = 10
 
 func NewHeartbeat(store *ReplicaStore, cfg HeartbeatConfig) *Heartbeat {
 	if cfg.Interval == 0 {
@@ -284,14 +296,27 @@ func (h *Heartbeat) beat(ctx context.Context) {
 	err := h.store.Beat(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
 	switch {
 	case errors.Is(err, ErrReplicaTakenOver):
-		if !h.takenOver {
-			slog.Error("coord: another process claimed this replica id; two processes must not share LOOMCYCLE_REPLICA_ID", "replica", h.cfg.ReplicaID)
-		}
-		h.takenOver = true
+		h.noteTakenOver()
 	case err != nil:
 		slog.Warn("coord: replica upsert failed (will retry)", "err", err, "retry_in", h.cfg.Interval.String())
-	default:
-		h.takenOver = false
+	}
+}
+
+// noteTakenOver handles a beat that found another process's nonce on the id.
+// The first time it stops this process admitting runs (OnTakenOver); its runs
+// in flight finish. There is no way back short of a restart: the two
+// processes would otherwise trade the id and both admit, which is the state
+// this guards against. The error repeats every takenOverLogEvery beats.
+func (h *Heartbeat) noteTakenOver() {
+	first := !h.takenOver
+	h.takenOver = true
+	if first || h.takenOverBeats%takenOverLogEvery == 0 {
+		slog.Error("coord: another process claimed this replica's LOOMCYCLE_REPLICA_ID; this process admits no new runs until it is restarted with a unique id (its runs in flight finish)",
+			"replica", h.cfg.ReplicaID)
+	}
+	h.takenOverBeats++
+	if first && h.cfg.OnTakenOver != nil {
+		h.cfg.OnTakenOver()
 	}
 }
 

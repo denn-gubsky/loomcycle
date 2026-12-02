@@ -595,6 +595,11 @@ type Server struct {
 	// constructed (same wiring shape as metricsSampler).
 	pauseMgr *pause.Manager
 
+	// replicaIDClash: another process claimed this replica's id, so no new
+	// run is admitted (pausedRunErr). Set by the coord heartbeat, never
+	// cleared: an operator resume is for a pause, not for a clash.
+	replicaIDClash atomic.Bool
+
 	// interruptionBus is the v0.8.16 in-process notification bus used
 	// by the resolve handler to wake the blocked Interruption tool.
 	// Same instance as the Channel tool's Bus — re-using one Bus per

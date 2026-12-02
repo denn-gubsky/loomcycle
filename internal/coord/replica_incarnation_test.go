@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,6 +167,42 @@ func TestHeartbeat_AnEarlierProcessNeitherRefreshesNorDeletesTheNewRow(t *testin
 	}
 	if err := store.Beat(ctx, id, "h", "v", "newer"); err != nil {
 		t.Errorf("the newer process's beat: %v", err)
+	}
+}
+
+// TestHeartbeat_ATakenOverIdStopsAdmissionOnce: when a later process claims
+// the id, the earlier one's heartbeat calls OnTakenOver (boot: stop admitting
+// new runs) once, however many beats follow, and does not delete the newer
+// row when it stops.
+func TestHeartbeat_ATakenOverIdStopsAdmissionOnce(t *testing.T) {
+	pool := freshUserQuotasPool(t, pgDSNFromEnv(t))
+	store := NewReplicaStore(pool)
+	id := testReplicaID(t, "test-inc-stop-")
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM replicas WHERE id = $1`, id) })
+	var calls atomic.Int32
+	hb := NewHeartbeat(store, HeartbeatConfig{ReplicaID: id, Interval: 10 * time.Millisecond, OnTakenOver: func() { calls.Add(1) }})
+	if err := hb.Claim(context.Background(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { hb.Run(ctx); close(done) }()
+	time.Sleep(50 * time.Millisecond)
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("OnTakenOver called %d times while this process held the id", n)
+	}
+	if _, err := store.Claim(context.Background(), id, "h", "v", "a-later-process"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond) // many beats
+	cancel()
+	<-done
+	if n := calls.Load(); n != 1 {
+		t.Errorf("OnTakenOver called %d times, want once", n)
+	}
+	var nonce string
+	if err := pool.QueryRow(context.Background(), `SELECT boot_nonce FROM replicas WHERE id = $1`, id).Scan(&nonce); err != nil || nonce != "a-later-process" {
+		t.Errorf("the later process's row after the earlier one stopped: nonce %q err %v", nonce, err)
 	}
 }
 
