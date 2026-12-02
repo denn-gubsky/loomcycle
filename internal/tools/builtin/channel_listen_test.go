@@ -6,24 +6,30 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 type fakeListener struct {
 	runID, refusal string
+	wsRefusal      string
 	limit          bool
 	got            []tools.ChannelListenRequest
 	unlistened     []string
 }
 
-func (f *fakeListener) RunID() string   { return f.runID }
-func (f *fakeListener) Refusal() string { return f.refusal }
+func (f *fakeListener) RunID() string            { return f.runID }
+func (f *fakeListener) Refusal() string          { return f.refusal }
+func (f *fakeListener) WorkspaceRefusal() string { return f.wsRefusal }
 func (f *fakeListener) Listen(_ context.Context, r tools.ChannelListenRequest) error {
 	if f.limit {
 		return tools.ErrChannelListenLimit
 	}
 	f.got = append(f.got, r)
 	return nil
+}
+func (f *fakeListener) Apply(context.Context, store.WorkspaceRow, store.WorkspaceChannels) (tools.ChannelApplied, error) {
+	return tools.ChannelApplied{}, nil
 }
 func (f *fakeListener) Unlisten(_ context.Context, name string) (bool, error) {
 	f.unlistened = append(f.unlistened, name)

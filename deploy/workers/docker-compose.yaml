@@ -23,7 +23,7 @@ name: loomcycle-workers
 
 services:
   loomcycle:
-    image: denngubsky/loomcycle:1.153.0
+    image: denngubsky/loomcycle:1.177.0
     env_file: [.env.local]
     environment:
       LOOMCYCLE_LISTEN_ADDR: "0.0.0.0:8787"
@@ -38,7 +38,7 @@ services:
     restart: unless-stopped
 
   worker:
-    image: denngubsky/loomcycle-worker:1.153.0
+    image: denngubsky/loomcycle-worker:1.177.0
     environment:
       LOOMCYCLE_WORKER_DISPATCHER: loomcycle:7788
       LOOMCYCLE_WORKER_INSECURE: "1"

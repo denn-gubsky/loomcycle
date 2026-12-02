@@ -196,3 +196,15 @@ func TestPasswordGate_TheCacheHoldsTheStoredBudgetAfterARedemption(t *testing.T)
 		t.Fatal("the cache holds the floor's budget, not the one stored for the user")
 	}
 }
+
+// No user may be created under the workspace application's publisher id
+// (RFC HL B6).
+func TestCreateUser_RefusesTheWorkspaceApplicationSubject(t *testing.T) {
+	f := newGateFixture(t)
+	if code, body := f.call(t, bAcmeOp, "POST", "/v1/_users", `{"subject":"_workspace_app"}`); code != http.StatusBadRequest {
+		t.Fatalf("create: %d %v, want 400", code, body)
+	}
+	if _, err := f.st.UserGet(context.Background(), "acme", "_workspace_app"); err == nil {
+		t.Fatal("the user was created")
+	}
+}

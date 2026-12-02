@@ -534,6 +534,9 @@ type Server struct {
 	// workspaces releases a run's workspaces when it ends (RFC GW); nil
 	// while workspace.mode is off.
 	workspaces workspaceReleaser
+	// linkApps answers whether a parked run's linked application runs (RFC
+	// HL B16); nil while workspace.mode is off, and no run is held then.
+	linkApps workspaceLinkApps
 	// exposures serves /v1/workspaces/exposures/… (RFC GW §5.3); nil while
 	// workspace.mode is off, and the route then answers 404.
 	exposures *exposureHandler
@@ -4518,6 +4521,10 @@ type healthzResponse struct {
 	// LOOMCYCLE_WEBUI_DIR — and, after a refused bundle, the reason code.
 	// Never a filesystem path: this route is unauthenticated.
 	UIBundle webui.Status `json:"ui_bundle"`
+	// Warnings are conditions an operator should fix (SQL Memory's missing
+	// temp_file_limit grant on Postgres). Static text, never a secret or a
+	// path: this route is unauthenticated. Absent when there are none.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -4538,6 +4545,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		MetricsEnabled: s.metricsSampler != nil,
 		UIAPILevel:     webui.APILevel,
 		UIBundle:       s.uiStatus,
+	}
+	if s.sqlMem != nil {
+		resp.Warnings = s.sqlMem.Warnings()
 	}
 	if resp.UIBundle.Source == "" {
 		// SetWebUIBundle never called (tests, or a server built without the
@@ -7332,6 +7342,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		OnHeartbeat:         subHeartbeat,
 		PauseGate:           subGate,
 		BudgetGate:          s.budgetGate(subIdentity.TenantID, subIdentity.UserID),
+		ChargeEstimate:      s.estimateCharger(ctx, subRunID, subRID),
 		MaxTokens:           def.MaxTokens,        // 0 → driver default
 		MaxContextTokens:    def.MaxContextTokens, // RFC CJ; 0 → provider/driver default
 		MaxIterations:       def.MaxIterations,    // 0 → loop default (16)

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -105,6 +106,20 @@ type postgresBackend struct {
 	clock       uint64
 
 	tempLimitWarn sync.Once // setTempFileLimit's refusal is logged once
+	// tempLimitMissing is set once the admin role was refused temp_file_limit
+	// on a scope role (sticky): scopes then run with the server's own limit.
+	tempLimitMissing atomic.Bool
+}
+
+// tempFileLimitWarning is what health reports while the grant is missing.
+const tempFileLimitWarning = "sql memory: temp_file_limit is not set on scope roles (the admin role lacks GRANT SET ON PARAMETER temp_file_limit, Postgres 15+); one scope's spilled sorts can fill the database server's disk. Grant it to the SQL Memory admin role"
+
+// warnings lists what an operator should fix; health and the Manager report it.
+func (b *postgresBackend) warnings() []string {
+	if b.tempLimitMissing.Load() {
+		return []string{tempFileLimitWarning}
+	}
+	return nil
 }
 
 // pgVectorExtSchema is the dedicated schema the operator installs pgvector into
@@ -478,8 +493,9 @@ func (b *postgresBackend) setTempFileLimit(ctx context.Context, role string) {
 	switch {
 	case err == nil:
 	case pgCodeIn(err, "42501" /*insufficient_privilege*/):
+		b.tempLimitMissing.Store(true)
 		b.tempLimitWarn.Do(func() {
-			slog.WarnContext(ctx, "sqlmem: the admin role may not set temp_file_limit on scope roles; grant it with GRANT SET ON PARAMETER temp_file_limit TO <admin role> (Postgres 15+)", "err", err)
+			slog.ErrorContext(ctx, "sqlmem: the admin role may not set temp_file_limit on scope roles; grant it with GRANT SET ON PARAMETER temp_file_limit TO <admin role> (Postgres 15+)", "err", err)
 		})
 	default:
 		slog.WarnContext(ctx, "sqlmem: set temp_file_limit on a scope role failed", "err", err)

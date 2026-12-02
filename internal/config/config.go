@@ -4106,9 +4106,13 @@ type MCPServer struct {
 	Command   string            `yaml:"command"` // stdio
 	Args      []string          `yaml:"args"`    // stdio
 	Env       map[string]string `yaml:"env"`     // stdio
-	URL       string            `yaml:"url"`     // http
-	Headers   map[string]string `yaml:"headers"` // http
-	PoolSize  int               `yaml:"pool_size"`
+	// PassEnv names the host variables a stdio server gets from loomcycle's
+	// own environment. A server otherwise starts from PATH plus its env:
+	// entries (see ValidatePassEnv for the names it may never pass).
+	PassEnv  []string          `yaml:"pass_env"` // stdio
+	URL      string            `yaml:"url"`      // http
+	Headers  map[string]string `yaml:"headers"`  // http
+	PoolSize int               `yaml:"pool_size"`
 	// Tools narrows which of the server's discovered tools are
 	// exposed to agents. Empty (default) = expose every tool the server
 	// advertises via tools/list. Use this to opt out of expensive or
@@ -4383,11 +4387,15 @@ type Env struct {
 	// principals are always frozen. Existing tokens keep the mode they were
 	// minted with.
 	TokenAuthorityInherit bool
-	// ACLLive (LOOMCYCLE_ACL_LIVE=1, default off) makes a run re-read its
+	// ACLLive (LOOMCYCLE_ACL_LIVE=1; unset, on under enforce) makes a run re-read its
 	// caller's ACL set during the run — at each iteration and before each
 	// tool call — and narrow by the current rules within the set it started
 	// with (RFC EY §3.7, Q-B). Off: the set is frozen at the run's start.
 	ACLLive bool
+	// ACLLiveSet is whether LOOMCYCLE_ACL_LIVE is set at all. Unset, a run
+	// follows its caller's rules live exactly when the caller's tenant runs
+	// under enforce (review 2026-11-29 B11); set, the value decides.
+	ACLLiveSet bool
 	// OperatorKeyRestriction (LOOMCYCLE_OPERATOR_KEY_RESTRICTION=1) is the
 	// RFC AX deployment gate. Default OFF ⇒ byte-identical behavior for every
 	// existing token (a granular token minted before providers:operator-key
@@ -5413,6 +5421,7 @@ func applyEnvCore(cfg *Config) {
 		ACLCacheTTLSeconds:       getenvInt("LOOMCYCLE_ACL_CACHE_TTL_SECONDS", 5),
 		TokenAuthorityInherit:    os.Getenv("LOOMCYCLE_TOKEN_AUTHORITY_INHERIT") == "1",
 		ACLLive:                  os.Getenv("LOOMCYCLE_ACL_LIVE") == "1",
+		ACLLiveSet:               os.Getenv("LOOMCYCLE_ACL_LIVE") != "",
 		PublicConfig:             os.Getenv("LOOMCYCLE_PUBLIC_CONFIG") == "1",
 		AllowOpenMode:            os.Getenv("LOOMCYCLE_ALLOW_OPEN_MODE") == "1",
 		DataDir:                  getenvDefault("LOOMCYCLE_DATA_DIR", "./data"),
@@ -8295,6 +8304,10 @@ func validateAccess(c *Config) error {
 	}
 	// RFC FA: the auth mode, session lifetimes and login gates.
 	if err := resolveAuth(c); err != nil {
+		return err
+	}
+	// After the principals and the gates resolve, which it counts.
+	if err := c.CheckWorkspaceLocalShared(0); err != nil {
 		return err
 	}
 	if r := c.AuditRequiredReason(0); c.Env.AuditStoreOff && r != "" {

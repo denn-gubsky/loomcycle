@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/usageest"
 )
 
 // --- RFC CR L2: structured execution state (the `context.mode: stateful` loop) ---
@@ -105,9 +106,9 @@ func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, e
 		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn}})
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
-	deadline := opts.idleDeadline()
+	since, deadline := time.Now(), opts.idleDeadline()
 	for {
-		m, end := parkForInput(ctx, opts, deadline, pp)
+		m, end := parkForInput(ctx, opts, since, deadline, pp)
 		switch end {
 		case parkGone:
 			return "", false
@@ -578,6 +579,10 @@ type emitStateCall struct {
 	reasoning    string
 	reasoningSig string
 	callID       string
+	// cutOff is the token estimate of a call that ended before its done
+	// event (a cancel, a mid-stream failure), which reports no usage; 0 for
+	// a call that finished. See RunOptions.ChargeEstimate.
+	cutOff int64
 }
 
 // callForEmitState makes one provider call and returns the emit_state tool input
@@ -598,6 +603,7 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 	timer := providers.StartCallTimer(now)
 	mc := startModelCall(ctx, ctx, modelPurposeEmitState, provider, req, timer, price, "")
 	defer mc.End("the response stream ended before the model finished its step")
+	est := usageest.Start(&req)
 	ch, err := provider.Call(mc.Ctx(), req)
 	if err != nil {
 		mc.End(err.Error())
@@ -609,6 +615,7 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 	for ev := range ch {
 		timer.Observe(ev)
 		mc.Observe(ev)
+		est.Note(ev)
 		switch ev.Type {
 		case providers.EventToolCall:
 			if ev.ToolUse != nil && ev.ToolUse.Name == emitStateToolName && out.input == nil {
@@ -637,6 +644,7 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 		}
 	}
 	timer.Stamp(out.usage)
+	out.cutOff = est.Estimate()
 	out.text = strings.TrimSpace(text.String())
 	out.thinking = strings.TrimSpace(thinking.String())
 	// The run's ctx ended mid-step, so the stream closed unfinished. Read as a

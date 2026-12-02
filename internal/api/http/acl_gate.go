@@ -463,7 +463,7 @@ func (s *Server) ModelUseGate(ctx context.Context, model string) error {
 // children inherit (shadowRecorded); compat, enforce and a run with no set
 // get ctx back as it is.
 func (s *Server) recordShadowNarrowing(ctx context.Context, runID string, p tools.RunPolicy) context.Context {
-	if p.ACL == nil || authz.ModeFrom(ctx) != authz.ModeShadow {
+	if p.ACL == nil || authz.ModeOf(ctx, p.ACL) != authz.ModeShadow {
 		return ctx
 	}
 	ctx = withShadowRecorded(ctx)

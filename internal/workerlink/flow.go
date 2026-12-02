@@ -12,12 +12,23 @@ const (
 	ConnWindow   = 8 << 20
 )
 
+// MaxStreamsPerConn bounds the streams one connection to the worker endpoint
+// (and the local worker's socket) carries at once; gRPC's own default has
+// none, so a client holding a worker token could make the core keep a
+// handler per stream it opens (review finding G-1). A well-behaved worker's
+// connection carries its Attach, at most 32 idle and 64 extra Op streams and
+// its requests out, which the workspace dispatcher bounds at 512; a
+// conversion worker's carries at most 64 slots. A client past the bound
+// waits for a stream to end; nothing is refused.
+const MaxStreamsPerConn = 1024
+
 // ServerOptions are the options the worker endpoint's gRPC server is built
 // with.
 func ServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.InitialWindowSize(StreamWindow),
 		grpc.InitialConnWindowSize(ConnWindow),
+		grpc.MaxConcurrentStreams(MaxStreamsPerConn),
 	}
 }
 

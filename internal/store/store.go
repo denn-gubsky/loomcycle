@@ -3857,6 +3857,31 @@ type ChannelStore interface {
 	// prefix nor a wildcard in the id reaches another workspace's channels.
 	// Idempotent; returns the number of messages deleted.
 	ChannelDropPrefix(ctx context.Context, tenantID, prefix string) (int, error)
+
+	// ChannelDropWorkspaceChannel is ChannelDropPrefix for ONE workspace
+	// channel, by its stored name _ws/<id>/<name>: its messages, every
+	// subscriber's cursor and its hook progress, in every scope stored under
+	// the tenant. A declaration that stops naming a channel drops it at once
+	// (RFC HL P2, ruling 12); ChannelPurge keeps the cursors, so a channel
+	// declared again later would resume past messages it never saw. It
+	// refuses any name wsspec.Split does not take, and matches the name
+	// exactly. Idempotent; returns the number of messages deleted.
+	ChannelDropWorkspaceChannel(ctx context.Context, tenantID, name string) (int, error)
+
+	// ChannelOrphanWorkspacePrefixes returns up to limit workspace channel
+	// prefixes (_ws/<id>/) that still hold a message or a cursor while the
+	// tenant they are stored under has no workspace row of that id: what a
+	// release that failed to drop them left (RFC HL P2, B15). A workspace id
+	// is never reused, so such a prefix is never reached again. Ordered by
+	// tenant then prefix.
+	ChannelOrphanWorkspacePrefixes(ctx context.Context, limit int) ([]ChannelPrefixRef, error)
+}
+
+// ChannelPrefixRef is one workspace's channel prefix in the tenant its
+// channels are stored under.
+type ChannelPrefixRef struct {
+	TenantID string
+	Prefix   string
 }
 
 // AgentDefStore persists the AgentDef substrate.

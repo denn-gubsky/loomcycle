@@ -87,7 +87,7 @@ Tailscale **admin console → Settings → Keys → Generate auth key**: make it
 
 Find the local Ollama's tailnet IP after the stack is up (`make` step) — or from
 any tailnet device: `tailscale status | grep -i ollama-host`. You'll put it in
-`OLLAMA_BASE_URL` as a **raw IP** (e.g. `http://100.73.18.51:11434`).
+`OLLAMA_BASE_URL` as a **raw IP** (`http://<tailnet ip>:11434`).
 
 ---
 
@@ -850,13 +850,17 @@ as the conversion workers. Guide: [`../docs/WORKERS.md`](../docs/WORKERS.md),
 The worker never holds the host's Docker socket. The `docker-filter` service is
 its only holder (RFC HJ): it forwards only what the worker's engine sends (its
 session image and user, binds below its two directories, its own containers and
-networks) and refuses the rest, logging each refusal. The worker reaches it
-through `DOCKER_HOST=tcp://127.0.0.1:2375`: both share the runtime's netns, so
-the filter listens on that netns's loopback, off loomnet and off the tailnet. Plain
-HTTP with no authentication: any container in that netns (the runtime, the
-conversion workers, tailscale) can reach it, and its scope check is what bounds
-them. The filter is still the one privileged component of the stack, so give the
-host to this stack alone. It needs **Docker 25 or newer** on the host, and the
+networks) and refuses the rest, logging each refusal. It speaks plain HTTP with
+no authentication, and the worker shares the runtime's netns, where a TCP port,
+even on the loopback, would be open to every container in it (the runtime, the
+conversion workers, tailscale). So the filter listens on **no TCP port**: it
+listens on a Unix socket (0600, uid 65532) in the `docker-filter-socket` volume,
+which only the filter and the worker mount, and the worker reaches it through
+`DOCKER_HOST=unix:///run/docker-filter/docker.sock` (mounted read-only: it can
+connect, not replace the socket). At start the worker logs a warning that it
+talks to the daemon's own socket: it cannot tell the filter's socket from the
+daemon's, so ignore that one line. The filter is still the one privileged
+component of the stack, so give the host to this stack alone. It needs **Docker 25 or newer** on the host, and the
 worker and the filter must run the same release (one
 `LOOMCYCLE_WS_WORKER_VERSION` sets both; 1.175.0 or later).
 
@@ -942,7 +946,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
        restart: unless-stopped
        network_mode: "service:tailscale"
        environment:
-         DOCKER_HOST: tcp://127.0.0.1:2376   # docker-filter-dev, never the socket
+         DOCKER_HOST: unix:///run/docker-filter/docker.sock   # docker-filter-dev, never the daemon's socket
          LOOMCYCLE_WORKER_DISPATCHER: 127.0.0.1:7788
          LOOMCYCLE_WORKER_INSECURE: "1"
          LOOMCYCLE_WORKER_TOKEN: ${WORKSPACE_WORKER_TOKEN:-}
@@ -952,6 +956,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
          LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wsed
          LOOMCYCLE_WORKSPACE_TOOLCHAINS: python,node,go,c,cpp,cmake,make
        volumes:
+         - docker-filter-dev-socket:/run/docker-filter:ro   # its own filter's socket
          - /srv/loomcycle/workspaces-dev:/srv/loomcycle/workspaces-dev
          - /srv/loomcycle/wsed:/srv/loomcycle/wsed
        read_only: true
@@ -964,7 +969,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
            condition: service_healthy
          docker-filter-dev:
            condition: service_started
-     docker-filter-dev:   # the only holder of the socket for this worker; its own port
+     docker-filter-dev:   # the only holder of the socket for this worker; its own socket volume
        image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
        profiles: [workspace]
        command: [--role, docker-filter, --id, cloud-ws-dev]   # the worker's own id
@@ -972,19 +977,23 @@ a workspace that asks for `go` or `cpp` on it. Guide:
        network_mode: "service:tailscale"
        group_add: ["${DOCKER_GID:-}"]
        environment:
-         LOOMCYCLE_DOCKER_FILTER_LISTEN: 127.0.0.1:2376
+         LOOMCYCLE_DOCKER_FILTER_LISTEN: unix:///run/docker-filter/docker.sock
          LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces-dev
          LOOMCYCLE_WORKSPACE_ENGINE: container
          LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
          LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wsed
        volumes:
          - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
+         - docker-filter-dev-socket:/run/docker-filter
          - /srv/loomcycle/workspaces-dev:/srv/loomcycle/workspaces-dev:ro
          - /srv/loomcycle/wsed:/srv/loomcycle/wsed:ro
        read_only: true
        cap_drop: [ALL]
        security_opt: ["no-new-privileges:true"]
        mem_limit: 256m
+   volumes:
+     docker-filter-dev-socket:   # mounted by these two services only
+       driver_opts: {type: tmpfs, device: tmpfs, o: "size=1m,uid=65532,gid=65532,mode=0700"}
    ```
    Then `make up`. The host's Docker uses the local image and does not try to pull
    it.

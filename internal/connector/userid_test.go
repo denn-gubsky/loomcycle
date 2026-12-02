@@ -3,6 +3,8 @@ package connector
 import (
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 func TestValidUserID_TakesGateSubjectsAndRefusesPathAndSpace(t *testing.T) {
@@ -52,5 +54,21 @@ func TestUserIDAllowed_OwnSubjectAlwaysOtherValuesByRule(t *testing.T) {
 	}
 	if !UserIDAllowed("", "pocketid:x") {
 		t.Error("a well-formed id was refused with no own subject")
+	}
+}
+
+// The workspace application's publisher id is reserved (RFC HL B6): no user
+// may carry it, so nothing but the link writes as the application. The
+// runtime's own _system is not reserved here: runs started on the runtime's
+// behalf (team walks, channel hooks) carry it as their user id.
+func TestValidUserID_RefusesTheWorkspaceApplication(t *testing.T) {
+	if ValidUserID(wsspec.PublisherApp) {
+		t.Errorf("ValidUserID(%q) = true, want false", wsspec.PublisherApp)
+	}
+	if UserIDAllowed("alice", wsspec.PublisherApp) {
+		t.Errorf("UserIDAllowed(alice, %q) = true", wsspec.PublisherApp)
+	}
+	if !ValidUserID(wsspec.PublisherRuntime) {
+		t.Errorf("ValidUserID(%q) = false: system runs carry it", wsspec.PublisherRuntime)
 	}
 }

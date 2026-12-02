@@ -160,6 +160,9 @@ type txnRegistry struct {
 	// its tenant, so the per-tenant count includes a begin still mid-round-trip.
 	// Only BeginTxn adds or removes entries.
 	reserving map[string]string
+	// otherTenantSeen is set once a tenant other than the default one has
+	// begun a transaction; it is never cleared. Guarded by mu.
+	otherTenantSeen bool
 }
 
 func newTxnRegistry() *txnRegistry {
@@ -237,8 +240,17 @@ func (m *Manager) BeginTxn(ctx context.Context, txnID, rootRunID string, key Sco
 	// The tenant's share of the cap: refused with the same error class as the
 	// global cap, so callers need not tell the two apart. The default tenant
 	// (the runtime's "", stored as ScopeTenant("")) is the operator's own and a
-	// single-tenant install's only one, so it is held to the global cap alone.
-	if share := m.cfg.MaxOpenTxnsPerTenant; m.cfg.MaxOpenTxns > 0 && share > 0 && key.Tenant != ScopeTenant("") && m.txns.tenantCountLocked(key.Tenant) >= share {
+	// single-tenant install's only one, so it is held to the global cap alone
+	// until another tenant has opened a transaction in this process; after that
+	// it has a share like any other, so it cannot take every slot. (Assumption:
+	// "another tenant exists" means one has begun a transaction since boot; a
+	// tenant that has not yet begun one can still be refused for the length of
+	// the default tenant's transactions, which the abandoned-txn reaper bounds.)
+	isDefault := key.Tenant == ScopeTenant("")
+	if !isDefault {
+		m.txns.otherTenantSeen = true
+	}
+	if share := m.cfg.MaxOpenTxnsPerTenant; m.cfg.MaxOpenTxns > 0 && share > 0 && (!isDefault || m.txns.otherTenantSeen) && m.txns.tenantCountLocked(key.Tenant) >= share {
 		m.txns.mu.Unlock()
 		return 0, fmt.Errorf("too many open transactions for this tenant (%d) — commit or rollback before opening more", share)
 	}

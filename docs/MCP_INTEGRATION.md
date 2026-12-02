@@ -2,7 +2,7 @@
 
 This guide explains how loomcycle's MCP HTTP integration works at every hop, so a third-party developer wrapping a REST API as an MCP server has a complete mental model before writing code. The primary downstream consumer (`jobs-search-agent`) is referenced throughout as a worked example.
 
-Scope: **MCP HTTP (Streamable) transport**, on the **client side** (loomcycle consuming an MCP server). stdio MCP and loomcycle's own role as an MCP server (the `loomcycle mcp` subcommand, v0.8.15+) are out of scope.
+Scope: **MCP HTTP (Streamable) transport**, on the **client side** (loomcycle consuming an MCP server). stdio MCP and loomcycle's own role as an MCP server (the `loomcycle mcp` subcommand, v0.8.15+) are out of scope. One stdio fact matters before you choose that transport: a stdio server is a child process that does not inherit loomcycle's environment. It starts from `PATH`, the host variables its `pass_env` names and its own `env:`, and loomcycle's own secrets and provider keys are refused in `pass_env` (see [CONFIGURATION.md, MCP](CONFIGURATION.md#mcp)).
 
 ---
 

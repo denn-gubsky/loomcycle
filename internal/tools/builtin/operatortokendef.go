@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // OperatorTokenDef is the RFC L built-in that mints, rotates, retires,
@@ -91,6 +92,12 @@ type OperatorTokenDef struct {
 	// at each create so a reload that turns it off stops new mints. Nil is
 	// off: a worker_personal create is refused.
 	PersonalWorkers func() bool
+
+	// MintNeedsAuditStream refuses a create that would make the posture
+	// require the store-backed audit stream the server did not open at boot
+	// (Server.AuditStreamMintRefusal); nil checks nothing. Called before the
+	// audit intent, so a refused mint writes nothing.
+	MintNeedsAuditStream func(ctx context.Context, tenant, name string) error
 }
 
 // operatorTokenNameRe constrains name / tenant_id / subject. RFC L:
@@ -274,6 +281,8 @@ func (s *OperatorTokenDef) execCreate(ctx context.Context, in operatorTokenDefIn
 		subject = "tok-" + in.Name
 	} else if !operatorTokenNameRe.MatchString(subject) {
 		return errResult(fmt.Sprintf("create: subject %q invalid (must match [a-zA-Z0-9_-]{1,64})", subject)), nil
+	} else if wsspec.IsReservedSubject(subject) {
+		return errResult(fmt.Sprintf("create: subject %q is reserved for a workspace's application", subject)), nil
 	}
 	scopes := in.Scopes
 	if len(scopes) == 0 {
@@ -446,6 +455,12 @@ func creatorAgentID(ctx context.Context) string {
 // insertCreated stores a newly minted row with its audit record written
 // ahead, or returns the result that refuses the create.
 func (s *OperatorTokenDef) insertCreated(ctx context.Context, row store.OperatorTokenDefRow) (store.OperatorTokenDefRow, *tools.Result) {
+	if s.MintNeedsAuditStream != nil {
+		if err := s.MintNeedsAuditStream(ctx, row.TenantID, row.Name); err != nil {
+			r := errResult(fmt.Sprintf("create: %s", err))
+			return store.OperatorTokenDefRow{}, &r
+		}
+	}
 	ev, aErr := s.auditIntent(ctx, audit.Event{
 		Action: "create", TargetDefID: row.DefID, TargetName: row.Name,
 		TargetTenant: row.TenantID, TargetSubject: row.Subject, ScopesAfter: row.AllowedScopes,

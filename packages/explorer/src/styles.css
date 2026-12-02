@@ -304,7 +304,10 @@
   gap: 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  flex-wrap: nowrap;
+  /* The tree pane is resizable, so the controls wrap onto a second line
+     rather than squeezing a segmented control until its buttons clip. */
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 /* The scope as a segmented control, matching the tree | stars switch. */
 .loomcycle-explorer .paths-scope {
@@ -312,6 +315,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .loomcycle-explorer .paths-scope button {
   padding: 3px 8px;
@@ -354,6 +358,7 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .loomcycle-explorer .paths-nav-switch button {
   padding: 3px 8px;
@@ -2579,10 +2584,6 @@
 /* Narrow: one pane at a time in the console, the side panel over the body
    (below 960px of document, panel-over),
    the header on two lines (where the document is, then what it is). */
-.loomcycle-explorer .paths-console.narrow .paths-toolbar {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
 .loomcycle-explorer .paths-console.narrow .paths-view > .pane-rail {
   margin-right: 4px;
 }

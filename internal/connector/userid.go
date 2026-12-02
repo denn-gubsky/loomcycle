@@ -1,5 +1,7 @@
 package connector
 
+import "github.com/denn-gubsky/loomcycle/internal/wsspec"
+
 // UserIDMaxLen bounds a user id. A sign-in gate's subject is
 // "<gate>:<provider id>": a gate name of up to 32 characters, the colon, and
 // a provider id of up to 255 (authgate/identity.MaxExternalSubject).
@@ -15,8 +17,11 @@ const UserIDRule = "user_id must be 1-320 characters: letters, digits and _ - : 
 // (/v1/users/{user_id}/…) and the access check splits the path on '/' to name
 // the resource. Every store that turns a user id into a file or a database
 // name hashes or sanitizes it first; elsewhere it is a bound SQL parameter.
+//
+// The workspace application's publisher id is refused (wsspec.
+// IsReservedSubject): a user carrying it could pose as the application.
 func ValidUserID(s string) bool {
-	if s == "" || len(s) > UserIDMaxLen {
+	if s == "" || len(s) > UserIDMaxLen || wsspec.IsReservedSubject(s) {
 		return false
 	}
 	for _, r := range s {
