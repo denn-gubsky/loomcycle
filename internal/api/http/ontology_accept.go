@@ -65,8 +65,10 @@ func (s *Server) changeAcceptRefusal(ctx context.Context, tenant string, rep bui
 	case len(rep.Applied) > 0:
 		s.recordOntologyChange(ctx, tenant, rep)
 	}
+	// The error itself is not logged: CodeQL traces config secrets into Document
+	// errors (go/clear-text-logging, alert 445). The HTTP route answers its text.
 	slog.ErrorContext(ctx, "ontology change accept failed", "tenant", tenant, "proposal", rep.Proposal,
-		"applied", rep.Applied, "err", err)
+		"applied", rep.Applied)
 	return err
 }
 
