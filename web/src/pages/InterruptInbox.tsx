@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { InterruptRow, listUserInterrupts, OTHER_ANSWER_MAX_CHARS, resolveInterrupt } from "../api";
 import { useRunsUserId } from "../components/Layout";
+import Splitter from "../components/Splitter";
+import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 
 // Auto-refresh interval. Polls /v1/users/{user_id}/interrupts because
 // there's no global SSE feed of pending-interrupt state today; once
@@ -9,18 +11,48 @@ import { useRunsUserId } from "../components/Layout";
 // to _system/interrupts/pending instead.
 const REFRESH_MS = 3_000;
 
-// InterruptInbox is the user-scoped "what do I need to answer?" view.
-// Shows pending interrupts for the currently-selected user_id; clicking
-// a row opens the Answer modal which posts to the v0.8.16 resolve
+// PRIORITIES orders the inbox's sections, most pressing first; a priority not
+// listed here gets a section of its own after them.
+const PRIORITIES = ["urgent", "high", "normal", "low"];
+
+// groupInterrupts sorts the pending interrupts into sections by priority, each
+// oldest first (the one waiting longest on top).
+export function groupInterrupts(rows: InterruptRow[]): { priority: string; rows: InterruptRow[] }[] {
+  const by = new Map<string, InterruptRow[]>();
+  for (const r of rows) {
+    const p = r.priority || "normal";
+    by.set(p, [...(by.get(p) ?? []), r]);
+  }
+  const rank = (p: string) => {
+    const i = PRIORITIES.indexOf(p);
+    return i === -1 ? PRIORITIES.length : i;
+  };
+  return [...by.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([priority, list]) => ({
+      priority,
+      rows: [...list].sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at)),
+    }));
+}
+
+// InterruptInbox is the user-scoped "what do I need to answer?" view, laid out as
+// the two-pane console of the other pages: the selected user's pending interrupts
+// on the left by priority, the selected one on the right with its question,
+// context and run, and the answer form, which posts to the v0.8.16 resolve
 // endpoint.
 export default function InterruptInbox() {
   const userId = useRunsUserId();
   const [rows, setRows] = useState<InterruptRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [active, setActive] = useState<InterruptRow | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.interrupts.collapsed.tree");
+  const [answered, setAnswered] = useState<string | null>(null);
 
   useEffect(() => {
+    setLoaded(false);
     if (!userId) {
       setRows([]);
       return;
@@ -33,6 +65,7 @@ export default function InterruptInbox() {
         if (!cancelled) {
           setRows(resp.interrupts ?? []);
           setErr(null);
+          setLoaded(true);
         }
       } catch (e) {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
@@ -40,7 +73,7 @@ export default function InterruptInbox() {
         if (!cancelled) setLoading(false);
       }
     };
-    fetchOnce();
+    void fetchOnce();
     const t = setInterval(fetchOnce, REFRESH_MS);
     return () => {
       cancelled = true;
@@ -48,85 +81,168 @@ export default function InterruptInbox() {
     };
   }, [userId]);
 
-  if (!userId) {
-    return (
-      <div className="empty">
-        <p>
-          Enter a <code>user_id</code> in the top bar to see pending
-          interrupts.
-        </p>
-      </div>
-    );
-  }
+  const groups = useMemo(() => groupInterrupts(rows), [rows]);
+  const selected = rows.find((r) => r.interrupt_id === selectedId);
 
-  return (
-    <div className="interrupt-inbox">
-      <div className="toolbar">
-        <h2>Pending interrupts</h2>
-        <div className="meta">
-          {loading && <span className="spin">refreshing…</span>}
-          <span>
-            {rows.length} pending for {userId}
-          </span>
+  // Open on the most pressing interrupt; when the selected one is answered (it
+  // leaves the pending list), move on to the next.
+  useEffect(() => {
+    if (selected || rows.length === 0) return;
+    setSelectedId(groups[0]!.rows[0]!.interrupt_id);
+  }, [rows, groups, selected]);
+
+  const toggle = (p: string) =>
+    setClosed((cur) => {
+      const n = new Set(cur);
+      if (n.has(p)) n.delete(p);
+      else n.add(p);
+      return n;
+    });
+
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <span className="console-tree-count">
+          {rows.length} pending{userId ? ` for ${userId}` : ""}
+        </span>
+        <div className="console-toolbar-actions">
+          {loading && <span className="console-tree-count">refreshing…</span>}
+          <CollapseButton label="interrupt list" onClick={() => setTreeHidden(true)} />
         </div>
       </div>
-      {err && <div className="err">{err}</div>}
-      {rows.length === 0 && !loading && (
-        <div className="empty">
-          <p>
-            No pending interrupts for <code>{userId}</code>.
-          </p>
-        </div>
-      )}
-      <ul className="interrupt-list">
-        {rows.map((r) => (
-          <li key={r.interrupt_id} className={`interrupt-row priority-${r.priority}`}>
-            <div className="interrupt-meta">
-              <span className={`pill ${r.priority}`}>{r.priority}</span>
-              <Link to={`/agents/${r.agent_id ?? r.run_id}`} className="agent-link">
-                {r.agent_name || r.agent_id || r.run_id.slice(0, 12)}
-              </Link>
-              <span className="time">{relativeTime(r.created_at)}</span>
-              {r.expires_at && (
-                <span className="expires" title={`expires ${r.expires_at}`}>
-                  expires in {relativeUntil(r.expires_at)}
-                </span>
-              )}
-            </div>
-            <div className="interrupt-question">{r.question}</div>
-            {r.context_data && (
-              <div className="interrupt-context">{r.context_data}</div>
-            )}
-            <div className="interrupt-actions">
-              <button type="button" onClick={() => setActive(r)}>
-                Answer
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      {active && (
-        <AnswerModal
-          row={active}
-          onClose={() => setActive(null)}
-          onResolved={() => {
-            setActive(null);
-            // The polling refresh picks up the change within
-            // REFRESH_MS; nothing else to do here.
+      <div className="console-tree-box">
+        {!userId ? (
+          <p className="console-tree-note">pick a user in the top bar to see their pending interrupts</p>
+        ) : loaded && rows.length === 0 ? (
+          <p className="console-tree-note">nothing pending for {userId}</p>
+        ) : (
+          <ul className="etree" role="tree" aria-label="Pending interrupts" onKeyDown={treeKeyDown}>
+            {groups.map((g) => (
+              <TreeItem
+                key={g.priority}
+                depth={0}
+                className={`onto-section interrupt-section-${g.priority}`}
+                expandable
+                expanded={!closed.has(g.priority)}
+                onToggle={() => toggle(g.priority)}
+                selected={false}
+                onSelect={() => toggle(g.priority)}
+                tabbable={false}
+                name={g.priority}
+                count={<span className="etree-count">{g.rows.length}</span>}
+              >
+                {g.rows.map((r) => {
+                  const isSel = r.interrupt_id === selectedId;
+                  return (
+                    <TreeItem
+                      key={r.interrupt_id}
+                      depth={1}
+                      expandable={false}
+                      expanded={false}
+                      onToggle={() => {}}
+                      selected={isSel}
+                      onSelect={() => {
+                        setAnswered(null);
+                        setSelectedId(r.interrupt_id);
+                      }}
+                      tabbable={isSel}
+                      name={r.question || "(no question)"}
+                      title={`${r.question ?? ""} — asked by ${r.agent_name || r.agent_id || r.run_id}`}
+                      marks={
+                        <span className="etree-marks">
+                          {r.expires_at && (
+                            <span className="console-mark console-mark-warn" title={`expires ${r.expires_at}`}>
+                              {relativeUntil(r.expires_at)} left
+                            </span>
+                          )}
+                        </span>
+                      }
+                      count={<span className="etree-count">{relativeTime(r.created_at)}</span>}
+                    />
+                  );
+                })}
+              </TreeItem>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+
+  const detail = selected ? (
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={[{ label: selected.priority || "normal" }, { label: selected.agent_name || selected.agent_id || selected.run_id.slice(0, 12) }]}
+        actions={
+          <Link className="console-btn" to={`/agents/${selected.agent_id ?? selected.run_id}`} title="Open the run that asked">
+            Open run
+          </Link>
+        }
+      />
+      <div className="console-detail-body">
+        <p className="interrupt-q">{selected.question}</p>
+        {selected.context_data && <div className="interrupt-ctx">{selected.context_data}</div>}
+        <MetaGrid
+          rows={[
+            ["asked by", selected.agent_name || selected.agent_id || null],
+            ["run", <code key="r">{selected.run_id}</code>],
+            ["asked", `${relativeTime(selected.created_at)} (${new Date(selected.created_at).toLocaleString()})`],
+            ["expires", selected.expires_at ? `in ${relativeUntil(selected.expires_at)} (${new Date(selected.expires_at).toLocaleString()})` : null],
+            ["kind", selected.kind],
+          ]}
+        />
+        <div className="console-section-label">your answer</div>
+        <AnswerForm
+          key={selected.interrupt_id}
+          row={selected}
+          onResolved={(a) => {
+            // The polling refresh drops it from the list within REFRESH_MS, and the
+            // next pending one is selected then.
+            setAnswered(`answered “${selected.question}”: ${a}`);
           }}
         />
-      )}
+      </div>
+    </div>
+  ) : (
+    <div className="console-detail">
+      <DetailHeader crumbs={[{ label: "Interrupts" }]} />
+      <div className="console-detail-body">
+        {answered && <div className="settings-flash">{answered}</div>}
+        <p className="settings-help">
+          A run that needs a person asks here and waits: answer it and the run carries on with your answer. The list
+          refreshes every few seconds.
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Interrupts</h2>
+        <span className="settings-muted">questions runs are waiting on you to answer</span>
+      </div>
+      {err && <div className="settings-error">{err}</div>}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={360}
+        minLeftWidth={240}
+        minRightWidth={380}
+        storageKey="loomcycle.split.interrupts"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="interrupt list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">{detail}</div>
+      </Splitter>
     </div>
   );
 }
 
-interface AnswerModalProps {
-  row: InterruptRow;
-  onClose: () => void;
-  onResolved: () => void;
-}
-
-export function AnswerModal({ row, onClose, onResolved }: AnswerModalProps) {
+// AnswerForm answers one interrupt: pick an option (or type another answer, when
+// the question allows one — RFC HG), or type a free-text answer.
+export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved: (answer: string) => void }) {
   const [answer, setAnswer] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
@@ -141,7 +257,7 @@ export function AnswerModal({ row, onClose, onResolved }: AnswerModalProps) {
       setSubmitting(true);
       setSubmitErr(null);
       await resolveInterrupt(row.run_id, row.interrupt_id, answer);
-      onResolved();
+      onResolved(answer);
     } catch (e) {
       setSubmitErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -150,63 +266,51 @@ export function AnswerModal({ row, onClose, onResolved }: AnswerModalProps) {
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>{row.question}</h3>
-        {row.context_data && <p className="modal-context">{row.context_data}</p>}
-        {hasOptions ? (
-          <div className="modal-options">
-            {row.options!.map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                className={answer === opt ? "option selected" : "option"}
-                onClick={() => setAnswer(opt)}
-                disabled={submitting}
-              >
-                {opt}
-              </button>
-            ))}
-            {/* RFC HG: the question also takes an answer of the person's
-                own. Typing here replaces any option chosen above. */}
-            {row.allow_other && (
-              <input
-                type="text"
-                className="modal-other"
-                aria-label="Other answer"
-                placeholder="Other answer…"
-                value={row.options!.includes(answer) ? "" : answer}
-                onChange={(e) => setAnswer(e.target.value)}
-                maxLength={OTHER_ANSWER_MAX_CHARS}
-                disabled={submitting}
-              />
-            )}
-          </div>
-        ) : (
-          <textarea
-            className="modal-textarea"
-            value={answer}
-            onChange={(e) => setAnswer(e.target.value)}
-            placeholder="Type your answer…"
-            disabled={submitting}
-            autoFocus
-            rows={4}
-          />
-        )}
-        {submitErr && <div className="modal-err">{submitErr}</div>}
-        <div className="modal-buttons">
-          <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="primary"
-            onClick={submit}
-            disabled={submitting || (!answer && !hasOptions)}
-          >
-            {submitting ? "Submitting…" : "Submit answer"}
-          </button>
+    <div className="interrupt-answer-form">
+      {hasOptions ? (
+        <div className="modal-options">
+          {row.options!.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              className={answer === opt ? "option selected" : "option"}
+              onClick={() => setAnswer(opt)}
+              disabled={submitting}
+            >
+              {opt}
+            </button>
+          ))}
+          {/* RFC HG: the question also takes an answer of the person's
+              own. Typing here replaces any option chosen above. */}
+          {row.allow_other && (
+            <input
+              type="text"
+              className="modal-other"
+              aria-label="Other answer"
+              placeholder="Other answer…"
+              value={row.options!.includes(answer) ? "" : answer}
+              onChange={(e) => setAnswer(e.target.value)}
+              maxLength={OTHER_ANSWER_MAX_CHARS}
+              disabled={submitting}
+            />
+          )}
         </div>
+      ) : (
+        <textarea
+          className="modal-textarea"
+          value={answer}
+          onChange={(e) => setAnswer(e.target.value)}
+          placeholder="Type your answer…"
+          disabled={submitting}
+          autoFocus
+          rows={4}
+        />
+      )}
+      {submitErr && <div className="settings-error">{submitErr}</div>}
+      <div className="users-form-buttons">
+        <button type="button" className="console-btn console-primary" onClick={submit} disabled={submitting || !answer}>
+          {submitting ? "Submitting…" : "Submit answer"}
+        </button>
       </div>
     </div>
   );
@@ -222,7 +326,7 @@ function relativeTime(iso: string): string {
   if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
   if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
   if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
-  return new Date(iso).toLocaleString();
+  return new Date(iso).toLocaleDateString();
 }
 
 function relativeUntil(iso: string): string {
