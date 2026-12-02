@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // settleLog records how each channel delivery was settled, by channel name.
@@ -155,6 +157,47 @@ func TestChannelTurnContent_APayloadCannotLeaveTheFence(t *testing.T) {
 		if blk.Dialogue {
 			t.Errorf("a block of the delivery is marked as dialogue: %q", blk.Text)
 		}
+	}
+}
+
+// On a workspace's own channel the trusted line names the two sentinel
+// publishers for what they are (RFC HL B6); any other publisher is named as
+// stored.
+func TestChannelTurnContent_NamesTheSentinelPublishers(t *testing.T) {
+	for publisher, want := range map[string]string{
+		wsspec.PublisherApp:     "published by the workspace's application:",
+		wsspec.PublisherRuntime: "published by the runtime:",
+		"alice":                 "published by alice:",
+		"":                      "published by an unnamed publisher:",
+	} {
+		b := &steer.ChannelBatch{Channel: "@sim/done", Stored: "_ws/ws_1/done", Messages: []steer.ChannelItem{{ID: "m1", Publisher: publisher, Payload: "{}"}}}
+		if line := channelTurnContent(b)[1].Text; !strings.HasSuffix(line, want) {
+			t.Errorf("publisher %q: line %q, want it to end %q", publisher, line, want)
+		}
+	}
+}
+
+// Elsewhere the sentinels are named as stored: a team walk or a channel-hook
+// run publishes as _system on an ordinary channel, and a principal could
+// carry either id, so neither may read as the runtime or the application
+// there. A batch that does not say where it was stored (a row from before
+// the field) is not a workspace's either.
+func TestChannelTurnContent_SentinelsAreNamedOnlyOnAWorkspacesChannel(t *testing.T) {
+	for _, stored := range []string{"app/events", "_team/t1/x", "", "ws/_ws/x"} {
+		for _, publisher := range []string{wsspec.PublisherApp, wsspec.PublisherRuntime} {
+			b := &steer.ChannelBatch{Channel: "app/events", Stored: stored, Messages: []steer.ChannelItem{{ID: "m1", Publisher: publisher, Payload: "{}"}}}
+			line := channelTurnContent(b)[1].Text
+			if !strings.HasSuffix(line, "published by "+publisher+":") {
+				t.Errorf("stored %q, publisher %q: line %q, want the id as stored", stored, publisher, line)
+			}
+		}
+	}
+}
+
+// wsspec cannot import channels; the runtime's sentinel is one value.
+func TestPublisherRuntime_IsTheSystemPublisher(t *testing.T) {
+	if wsspec.PublisherRuntime != channels.SystemPublisherUserID {
+		t.Fatalf("wsspec.PublisherRuntime = %q, channels.SystemPublisherUserID = %q", wsspec.PublisherRuntime, channels.SystemPublisherUserID)
 	}
 }
 

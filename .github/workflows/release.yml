@@ -111,6 +111,28 @@ jobs:
               ;;
           esac
 
+  # The docs' "current version" strings (scripts/ci/docversion) are checked
+  # here, against the tag that fired this run, and nowhere else: on a pull
+  # request or a push to main the newest tag is the OLD release while the
+  # release-notes PR has already moved the strings, so the check failed
+  # whenever the notes merged and the tag had not yet been pushed (7 red
+  # runs of main, 6 on 2026-11-26). It is a report on the tag, not a gate:
+  # no release job needs it.
+  docversion:
+    name: docs name this version
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+          cache: true
+      - run: go test -count=1 ./scripts/ci/docversion
+        env:
+          LOOMCYCLE_LATEST_TAG: ${{ github.ref_name }}
+
   goreleaser:
     name: goreleaser
     needs: classify

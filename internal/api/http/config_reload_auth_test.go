@@ -124,6 +124,7 @@ func TestReloadConfig_StrictWithoutGateDoesNotLoad(t *testing.T) {
 // restart. With the stream running, the same reload applies.
 func TestReloadConfig_RaisingTheAuditRequirementNeedsTheStream(t *testing.T) {
 	s, _, _ := sessionTestServer(t, "legacy-secret")
+	s.SetAuditStreamRunning(false)
 	raised := &config.Config{ResolvedAuth: strictPolicy()}
 	raised.Env = s.cfg().Env
 	s.SetConfigReloader(func() (*config.Config, error) { return raised, nil })

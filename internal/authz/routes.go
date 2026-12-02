@@ -220,8 +220,9 @@ func httpRouteIndex() map[string]int {
 var httpRoutes = []Route{
 	rowOpen("GET /.well-known/oauth-authorization-server", "", false),
 	// The A2A extended card, registered by a2a.Server.Mount behind the HTTP
-	// gates: any authenticated principal, no ACL question.
-	rowOpen("GET /.well-known/agent-card.json/extended", "", false),
+	// gates: a tenant operator or an admin, no ACL question. The handler
+	// then holds an operator to its own tenant's card.
+	rowOpen("GET /.well-known/agent-card.json/extended", ScopeTenant, false),
 	rowOpen("/healthz", "", false),
 	// The Prometheus scrape: the operator's, and a metrics:read credential's
 	// (admitted by the HTTP gate before the scope).

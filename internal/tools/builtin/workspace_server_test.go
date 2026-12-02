@@ -28,6 +28,84 @@ func freeLoopbackPort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// startPortAttempts bounds how many fresh ports startServer tries.
+const startPortAttempts = 5
+
+// startServer starts command(port) as a server of workspace name that
+// declares port, and waits until the server's own output shows ready, which
+// it must print once it has bound port. It returns the port and the
+// server's id.
+//
+// pick (freeLoopbackPort) frees the port it returns before the server binds
+// it, and on a loopback other test jobs share another process can take it
+// in between: the server then ends with "Address already in use", while a
+// bare port check would see the other process listening. start must
+// declare the port up front, so the server cannot choose its own; such a
+// start is retried on a fresh port instead.
+func startServer(t *testing.T, f *wsFixture, ctx context.Context, name string, command func(port int) string, ready string, pick func(*testing.T) int) (int, string) {
+	t.Helper()
+	var last string
+	for range startPortAttempts {
+		port := pick(t)
+		in, err := json.Marshal(map[string]any{"op": "start", "name": name, "command": command(port), "port": port})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := f.call(t, ctx, string(in))
+		var info workspace.ServerInfo
+		if err := json.Unmarshal([]byte(res.Text), &info); err != nil || info.Server == "" {
+			t.Fatalf("start = %s", res.Text)
+		}
+		running, out := info.Running, ""
+		if info.Output != nil {
+			out = *info.Output
+		}
+		logs := fmt.Sprintf(`{"op":"logs","name":%q,"server":%q}`, name, info.Server)
+		eventually(t, "the server to bind its port or end", func() bool {
+			if !running || strings.Contains(out, ready) {
+				return true
+			}
+			var la workspace.ServerLogsAnswer
+			if err := json.Unmarshal([]byte(f.mustOK(t, ctx, logs).Text), &la); err != nil || len(la.Servers) != 1 {
+				t.Fatalf("logs of %s: %v", info.Server, err)
+			}
+			running, out = la.Servers[0].Running, ""
+			if o := la.Servers[0].Output; o != nil {
+				out = *o
+			}
+			return false
+		})
+		if strings.Contains(out, ready) {
+			return port, info.Server
+		}
+		if !strings.Contains(out, "Address already in use") {
+			t.Fatalf("the server ended before it bound port %d:\n%s", port, out)
+		}
+		last = out
+	}
+	t.Fatalf("every one of %d ports was taken before the server bound it; last:\n%s", startPortAttempts, last)
+	return 0, ""
+}
+
+// boundPortFrom waits for a "ready <port>" line in output, from a process
+// that bound a port the kernel picked, and returns the port.
+func boundPortFrom(t *testing.T, what string, output func() string) int {
+	t.Helper()
+	port := 0
+	eventually(t, what+" to report its port", func() bool {
+		for _, line := range strings.Split(output(), "\n") {
+			if p, ok := strings.CutPrefix(line, "ready "); ok {
+				if n, err := strconv.Atoi(strings.TrimSpace(p)); err == nil {
+					port = n
+					return true
+				}
+			}
+		}
+		return false
+	})
+	return port
+}
+
 func portListening(port int) bool {
 	c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
 	if err != nil {
@@ -55,16 +133,26 @@ func TestWorkspaceServer_StartsAndEndsWithTheWorkspacesRelease(t *testing.T) {
 	f := newWSFixture(t, lifecycle.Limits{})
 	ctx := f.runCtx(t, "alice", "", wsFull)
 	f.mustOK(t, ctx, `{"op":"open","name":"web"}`)
-	port := freeLoopbackPort(t)
-	res := f.mustOK(t, ctx, fmt.Sprintf(`{"op":"start","name":"web","command":"python3 -m http.server %d --bind 127.0.0.1","port":%d}`, port, port))
-	var info workspace.ServerInfo
-	if err := json.Unmarshal([]byte(res.Text), &info); err != nil || info.Server != "srv-1" || !info.Running || info.Port != port {
-		t.Fatalf("start = %s (%v)", res.Text, err)
-	}
+	// -u: http.server's "Serving HTTP on" line, printed once it has bound,
+	// is the ready marker, and a pipe would hold it in a buffer.
+	port, id := startServer(t, f, ctx, "web", func(port int) string {
+		return fmt.Sprintf("python3 -u -m http.server %d --bind 127.0.0.1", port)
+	}, "Serving HTTP on", freeLoopbackPort)
 	eventually(t, "the server to listen", func() bool { return portListening(port) })
 	logs := f.mustOK(t, ctx, `{"op":"logs","name":"web"}`)
-	if logs.Count == nil || *logs.Count != 1 || !strings.Contains(logs.Text, `"running":true`) {
-		t.Errorf("logs = %s", logs.Text)
+	var la workspace.ServerLogsAnswer
+	if err := json.Unmarshal([]byte(logs.Text), &la); err != nil {
+		t.Fatal(err)
+	}
+	// A start retried on a fresh port leaves its ended servers listed.
+	var running []workspace.ServerInfo
+	for _, s := range la.Servers {
+		if s.Running {
+			running = append(running, s)
+		}
+	}
+	if len(running) != 1 || running[0].Server != id || running[0].Port != port {
+		t.Errorf("logs = %s, want %s alone running on %d", logs.Text, id, port)
 	}
 	f.mustOK(t, ctx, `{"op":"release","name":"web"}`)
 	eventually(t, "the server to stop listening after release", func() bool { return !portListening(port) })

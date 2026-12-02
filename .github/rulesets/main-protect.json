@@ -1,0 +1,60 @@
+{
+  "_note": "The `main` branch ruleset as code (ruleset id 16912189), checked weekly against the live API by .github/workflows/governance.yml (scripts/ci/ruleset-check.sh). Keys starting with an underscore are ignored by the comparison. RULE: when a required check is retired or renamed, its context is renamed here AND in the live ruleset in the same PR; the rule is never removed (a rule dropped silently left main with 9 of 15 checks in Nov 2026). Change the ruleset in the GitHub UI or API first, then export it here with `scripts/ci/ruleset-check.sh --export`.",
+  "name": "main-protect",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": ["~DEFAULT_BRANCH"]
+    }
+  },
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": true,
+        "required_reviewers": [],
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": true,
+        "require_extra_approval_for_unattributed_changes": true,
+        "allowed_merge_methods": ["squash"]
+      }
+    },
+    {
+      "type": "code_scanning",
+      "parameters": {
+        "code_scanning_tools": [
+          {"tool": "CodeQL", "security_alerts_threshold": "high_or_higher", "alerts_threshold": "errors"}
+        ]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {"context": "CI ok", "integration_id": 15368},
+          {"context": "govulncheck (root)", "integration_id": 15368},
+          {"context": "govulncheck (errkind)", "integration_id": 15368},
+          {"context": "govulncheck (otel)", "integration_id": 15368},
+          {"context": "govulncheck (providers)", "integration_id": 15368},
+          {"context": "gosec report (root)", "integration_id": 15368},
+          {"context": "gosec report (errkind)", "integration_id": 15368},
+          {"context": "gosec report (otel)", "integration_id": 15368},
+          {"context": "gosec report (providers)", "integration_id": 15368},
+          {"context": "npm audit", "integration_id": 15368},
+          {"context": "pip-audit (Python adapter)", "integration_id": 15368},
+          {"context": "Analyze (go)", "integration_id": 15368},
+          {"context": "Analyze (javascript-typescript)", "integration_id": 15368}
+        ]
+      }
+    }
+  ],
+  "bypass_actors": []
+}

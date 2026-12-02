@@ -218,7 +218,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	out := make(chan providers.Event, 16)
 	go func() {
 		defer cancelStream()
-		streamEvents(streamCtx, resp.Body, out, credSource, credScopeID)
+		streamEvents(streamCtx, resp.Body, out, credSource, credScopeID, req.OnPartialUsage)
 	}()
 	return out, nil
 }
@@ -665,7 +665,7 @@ type sseFrame struct {
 	data  []byte
 }
 
-func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, credSource, credScopeID string) {
+func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, credSource, credScopeID string, onPartial func(providers.Usage)) {
 	defer body.Close()
 	defer close(out)
 
@@ -705,6 +705,9 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		if len(line) == 0 {
 			// dispatch frame
 			if frame.event != "" || len(frame.data) > 0 {
+				if frame.event == "message_start" && onPartial != nil {
+					reportStartUsage(frame.data, onPartial)
+				}
 				if !processFrame(frame, &current, &stopReason, &model, &usage, &reasoning, &signature, send) {
 					return
 				}
@@ -744,6 +747,39 @@ type pendingBlock struct {
 	toolID    string
 	toolName  string
 	toolInput strings.Builder
+}
+
+// reportStartUsage hands message_start's usage to onPartial: the prompt's
+// token counts, known before any output. A call cut off before message_delta
+// (a cancel, a mid-stream error) reports nothing else, and its caller counts
+// it by estimate from these (Request.OnPartialUsage). Never the final report:
+// message_delta's cumulative usage still rides on EventDone.
+func reportStartUsage(data []byte, onPartial func(providers.Usage)) {
+	var ev struct {
+		Message struct {
+			Model string `json:"model"`
+			Usage struct {
+				InputTokens         int `json:"input_tokens"`
+				OutputTokens        int `json:"output_tokens"`
+				CacheCreationTokens int `json:"cache_creation_input_tokens"`
+				CacheReadTokens     int `json:"cache_read_input_tokens"`
+			} `json:"usage"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(data, &ev); err != nil {
+		return
+	}
+	u := ev.Message.Usage
+	if u.InputTokens+u.CacheCreationTokens+u.CacheReadTokens == 0 {
+		return
+	}
+	onPartial(providers.Usage{
+		InputTokens:         u.InputTokens,
+		OutputTokens:        u.OutputTokens,
+		CacheCreationTokens: u.CacheCreationTokens,
+		CacheReadTokens:     u.CacheReadTokens,
+		Model:               ev.Message.Model,
+	})
 }
 
 // processFrame returns false if the caller should abort (ctx cancelled while
