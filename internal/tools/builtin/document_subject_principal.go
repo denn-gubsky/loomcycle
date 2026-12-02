@@ -421,6 +421,18 @@ func (d *Document) BindTenantSubjectPrincipal(ctx context.Context, subjectRef, p
 // update_chunk, so the revision moves as for any edit. It skips the operator-only guard:
 // callers are the operator paths in this package (binding, erasure, a subject merge).
 func (d *Document) setSubjectPrincipal(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, rootChunkID, principal string) error {
+	// The chunk's update lease first, then the subject's: the order update_chunk takes
+	// them in (the subject's inside its body write). In the opposite order an update
+	// of the root and this write each held what the other waited for, until one gave
+	// up. The update below runs under the lease taken here.
+	releaseChunk, err := d.holdChunkUpdateLease(ctx, key, rootChunkID)
+	if errors.Is(err, errChunkUpdateBusy) {
+		return errSubjectBusy
+	}
+	if err != nil {
+		return err
+	}
+	defer releaseChunk()
 	release, err := d.holdSubjectLease(ctx, key, rootChunkID, operatorSubjectLeaseWait)
 	if err != nil {
 		return err
@@ -450,7 +462,7 @@ func (d *Document) setSubjectPrincipal(ctx context.Context, key sqlmem.ScopeKey,
 		return err
 	}
 	raw, _ := json.Marshal(map[string]any{"id": rootChunkID, "revision": rev, "fields": json.RawMessage(fj)})
-	res, err := d.updateChunk(withPrincipalBindingWrite(ctx), key, mscope, docInput{ID: rootChunkID, Revision: &rev, Fields: fj}, raw)
+	res, err := d.updateChunk(withChunkUpdateLeaseHeld(withPrincipalBindingWrite(ctx), rootChunkID), key, mscope, docInput{ID: rootChunkID, Revision: &rev, Fields: fj}, raw)
 	if err != nil {
 		return err
 	}

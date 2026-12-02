@@ -3,7 +3,11 @@ package http
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-jose/go-jose/v4/jwt"
 
@@ -118,6 +122,26 @@ func TestExternalRevoke_AUserWithAnotherSignInLosesOnlyThisGate(t *testing.T) {
 	_, eb := f.assert(t, "entra", entra.sign(t, "assert", nil, asSub("abc")))
 	_, tb := f.assert(t, "teams", teams.sign(t, "assert", nil, asSub("abc")))
 	entraTok, teamsTok := eb["token"].(string), tb["token"].(string)
+	// An app sign-in made through each gate: the one through teams ends with
+	// the unlink, the one through entra stands.
+	cl, err := config.ResolveAppClient("test", "board", config.AuthClientConfig{Kind: "public",
+		RedirectURIs: []string{appTestRedirect}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.cfg().ResolvedAuth.Clients = append(f.srv.cfg().ResolvedAuth.Clients, cl)
+	now := time.Now().UTC()
+	for _, gate := range []string{"entra", "teams"} {
+		if err := f.st.OAuthFamilyCreate(ctx, store.OAuthFamilyRow{FamilyID: "fam-" + gate, ClientID: "board", TenantID: "acme",
+			Subject: "entra:abc", Gate: gate, CreatedAt: now, LastUsedAt: now, IdleExpiresAt: now.Add(time.Hour),
+			AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.OAuthRefreshCreate(ctx, store.OAuthRefreshRow{TokenHash: hashOAuthSecret("rt-" + gate),
+			FamilyID: "fam-" + gate, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if code, _ := f.post(t, "/v1/_auth/revoke", map[string]string{"gate": "teams", "request": teams.sign(t, "revoke", nil, asSub("abc"))}); code != http.StatusNoContent {
 		t.Fatalf("revoke: %d", code)
@@ -142,6 +166,26 @@ func TestExternalRevoke_AUserWithAnotherSignInLosesOnlyThisGate(t *testing.T) {
 	}
 	if ev, ok := lastAudit(f, "auth_identity_unlinked"); !ok || ev.AuthGate != "teams" || ev.AuthReason != store.RemovalReasonRevoked {
 		t.Fatalf("unlink audit = %+v (found %v)", ev, ok)
+	}
+	if fam, _ := f.st.OAuthFamilyGet(ctx, "fam-teams"); fam.RevokedAt.IsZero() || fam.RevokeReason != oauthRevokeGateUnlinked {
+		t.Fatalf("the teams app sign-in survived: %+v", fam)
+	}
+	if fam, _ := f.st.OAuthFamilyGet(ctx, "fam-entra"); !fam.RevokedAt.IsZero() {
+		t.Fatalf("the entra app sign-in was ended: %+v", fam)
+	}
+	refresh := func(rt string) int {
+		r := httptest.NewRequest(http.MethodPost, "/v1/_oauth/token", strings.NewReader(url.Values{
+			"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"board"}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		f.srv.handleOAuthToken(rec, r)
+		return rec.Code
+	}
+	if code := refresh("rt-teams"); code != http.StatusBadRequest {
+		t.Fatalf("a refresh of the teams app sign-in = %d, want 400", code)
+	}
+	if ev, ok := lastAudit(f, "oauth_token_refused"); !ok || ev.AuthGate != "teams" || ev.AuthReason != "revoked" {
+		t.Fatalf("the teams refresh was not refused as revoked: %+v (found %v)", ev, ok)
 	}
 }
 
@@ -202,5 +246,79 @@ func TestExternalRevoke_APasswordAloneDoesNotKeepTheUser(t *testing.T) {
 	}
 	if u, _ := f.st.UserGet(ctx, "acme", "teams:abc"); u.Status != "disabled" {
 		t.Fatalf("user status %q, want disabled", u.Status)
+	}
+}
+
+// A code approved by a Web UI session the gate signed in, not yet redeemed
+// when the gate unlinks the person, cannot make a new app sign-in
+// afterwards: the unlink ends the gate's sessions, and a code exchange asks
+// that an identity session's identity still stands (before and after it
+// writes the family).
+func TestExternalRevoke_ACodeApprovedThroughTheGateCannotBeRedeemedAfterTheUnlink(t *testing.T) {
+	entra, teams, f := sameSubjectGates(t, nil)
+	ctx := context.Background()
+	f.assert(t, "entra", entra.sign(t, "assert", nil, asSub("abc")))
+	f.assert(t, "teams", teams.sign(t, "assert", nil, asSub("abc")))
+	cl, err := config.ResolveAppClient("test", "board", config.AuthClientConfig{Kind: "public",
+		RedirectURIs: []string{appTestRedirect}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.cfg().ResolvedAuth.Clients = append(f.srv.cfg().ResolvedAuth.Clients, cl)
+	now := time.Now().UTC()
+	if err := f.st.UISessionCreate(ctx, store.UISessionRow{SessionHash: "sess-teams", TenantID: "acme", Subject: "entra:abc",
+		Gate: "teams", AMR: []string{"ext"}, CredKind: credKindIdentity, CredMAC: "mac", CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.OAuthCodeCreate(ctx, store.OAuthCodeRow{CodeHash: hashOAuthSecret("code-teams"), ClientID: "board",
+		RedirectURI: appTestRedirect, CodeChallenge: pkceChallenge(appTestVerifier), TenantID: "acme", Subject: "entra:abc",
+		Gate: "teams", AMR: []string{"ext"}, SessionHash: "sess-teams", CreatedAt: now, ExpiresAt: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, _ := f.post(t, "/v1/_auth/revoke", map[string]string{"gate": "teams", "request": teams.sign(t, "revoke", nil, asSub("abc"))}); code != http.StatusNoContent {
+		t.Fatalf("revoke: %d", code)
+	}
+	if sess, _ := f.st.UISessionGet(ctx, "sess-teams"); sess.RevokedAt.IsZero() {
+		t.Error("the gate's Web UI session survived the unlink")
+	}
+	r := httptest.NewRequest(http.MethodPost, "/v1/_oauth/token", strings.NewReader(url.Values{
+		"grant_type": {"authorization_code"}, "code": {"code-teams"}, "redirect_uri": {appTestRedirect},
+		"client_id": {"board"}, "code_verifier": {appTestVerifier}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	f.srv.handleOAuthToken(rec, r)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("redeeming the gate's code after the unlink = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if fams, _ := f.st.OAuthFamilyList(ctx, "acme", "entra:abc", time.Now().UTC()); len(fams) != 0 {
+		t.Fatalf("the code made a live app sign-in: %+v", fams)
+	}
+}
+
+// A code exchange asks that an identity session's identity at its gate still
+// stands, whether or not the session row was ended: an unlink that removed
+// the identity but failed to end the session cannot leave its codes good.
+func TestCodeSessionLive_AnIdentitySessionNeedsItsIdentity(t *testing.T) {
+	entra, teams, f := sameSubjectGates(t, nil)
+	ctx := context.Background()
+	f.assert(t, "entra", entra.sign(t, "assert", nil, asSub("abc")))
+	f.assert(t, "teams", teams.sign(t, "assert", nil, asSub("abc")))
+	now := time.Now().UTC()
+	if err := f.st.UISessionCreate(ctx, store.UISessionRow{SessionHash: "sess-teams", TenantID: "acme", Subject: "entra:abc",
+		Gate: "teams", AMR: []string{"ext"}, CredKind: credKindIdentity, CredMAC: "mac", CreatedAt: now, LastSeenAt: now,
+		IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	code := store.OAuthCodeRow{TenantID: "acme", Subject: "entra:abc", Gate: "teams", SessionHash: "sess-teams"}
+	if !f.srv.codeSessionLive(ctx, code, now) {
+		t.Fatal("a live identity session with its identity standing was refused")
+	}
+	if _, err := f.st.UserIdentityDelete(ctx, "acme", "entra:abc", "teams"); err != nil {
+		t.Fatal(err)
+	}
+	if f.srv.codeSessionLive(ctx, code, now) {
+		t.Fatal("an identity session whose identity is gone still approves its code")
 	}
 }

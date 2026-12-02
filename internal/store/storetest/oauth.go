@@ -376,6 +376,54 @@ func testOAuthFamilyRevokeSubjectRevokesOnlyItsLiveFamilies(t *testing.T, s stor
 	}
 }
 
+// OAuthFamilyRevokeSubjectGate ends the subject's live families made through
+// that gate only; OAuthFamilyRevokeGate ends that gate's live families in
+// every tenant and nothing else.
+func testOAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	mk := func(id, tenant, subject, gate string) {
+		f := oauthFamily(id, "board")
+		f.TenantID, f.Subject, f.Gate = tenant, subject, gate
+		if err := s.OAuthFamilyCreate(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("f-teams", "acme", "alice", "teams")
+	mk("f-teams-done", "acme", "alice", "teams")
+	mk("f-entra", "acme", "alice", "entra")
+	mk("f-bob-teams", "acme", "bob", "teams")
+	mk("f-other-teams", "other", "alice", "teams")
+	mk("f-other-entra", "other", "carol", "entra")
+	if _, err := s.OAuthFamilyRevoke(ctx, "f-teams-done", "earlier", pwgT0); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := s.OAuthFamilyRevokeSubjectGate(ctx, "acme", "alice", "teams", "gate_unlinked", pwgT0.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(ids, []string{"f-teams"}) {
+		t.Fatalf("by subject and gate revoked %v, want [f-teams]", ids)
+	}
+	ids, err = s.OAuthFamilyRevokeGate(ctx, "teams", "gate_removed", pwgT0.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(ids)
+	if !reflect.DeepEqual(ids, []string{"f-bob-teams", "f-other-teams"}) {
+		t.Fatalf("by gate revoked %v, want the gate's remaining live families", ids)
+	}
+	for id, want := range map[string]string{"f-teams": "gate_unlinked", "f-teams-done": "earlier", "f-entra": "",
+		"f-bob-teams": "gate_removed", "f-other-teams": "gate_removed", "f-other-entra": ""} {
+		f, err := s.OAuthFamilyGet(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.RevokeReason != want || f.RevokedAt.IsZero() != (want == "") {
+			t.Errorf("%s = revoked %v reason %q, want reason %q", id, f.RevokedAt, f.RevokeReason, want)
+		}
+	}
+}
+
 // OAuthFamilyList returns the subject's live families only — not another
 // subject's or tenant's, not a revoked or expired one — most recently used
 // first.
@@ -522,5 +570,21 @@ func testOAuthFamilyRevokeForReuseReportsTheFirstReuseOnce(t *testing.T, s store
 		if err != nil || got.RevokedAt.IsZero() || got.RevokeReason != tc.wantReason {
 			t.Errorf("%s = revoked %v reason %q, %v; want reason %q", tc.id, got.RevokedAt, got.RevokeReason, err, tc.wantReason)
 		}
+	}
+}
+
+// gateSignInTests are the contract tests of ending one gate's sign-ins: its
+// app sign-ins and its Web UI sessions (review 2026-11-29, A-1). Kept beside
+// Run's table so the table does not grow past its length budget.
+func gateSignInTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"OAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies", testOAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies},
+		{"UISessionRevokeSubjectGateEndsOnlyThatGatesSessions", testUISessionRevokeSubjectGateEndsOnlyThatGatesSessions},
 	}
 }
