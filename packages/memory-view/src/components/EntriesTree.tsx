@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { MemoryEmbeddingMeta, MemoryEntry, MemoryScopeIDSummary } from "../types";
 import { countLabel, formatCount, keyLevel, leafName, requestPrefix, type KeyLevel } from "../lib/keyTree";
+import { isComplete, type PagedListing } from "../lib/pagedListing";
 import { setTime } from "../lib/entryTime";
 import { MvIcon, TreeCount, TreeItem, treeKeyDown } from "./Pane";
 
@@ -9,12 +10,12 @@ import { MvIcon, TreeCount, TreeItem, treeKeyDown } from "./Pane";
 // only draws — the listings, what is open and what is selected live in
 // MemoryConsole, which fetches a folder's listing when the tree asks for one.
 
-// A loaded listing of one (subject, prefix): the server's answer, as is.
-export interface Listing {
-  entries: MemoryEntry[];
-  truncated: boolean;
-  meta: Record<string, MemoryEmbeddingMeta>;
+// A folder's (or a subject's) keys as read so far (lib/pagedListing), keyed by
+// the folder; it is requested under the filter's prefix when that is narrower.
+export interface Listing extends PagedListing {
   error?: string;
+  // A "load more" is in flight.
+  loading?: boolean;
 }
 
 export interface Subject {
@@ -29,15 +30,22 @@ export type Selection =
   | { kind: "folder"; subject: string; prefix: string }
   | { kind: "entry"; subject: string; key: string; entry: MemoryEntry };
 
-export const listingId = (subject: string, prefix: string) => `${subject}\u0000${prefix}`;
+export const listingId = (subject: string, folderPrefix: string) => `${subject}\u0000${folderPrefix}`;
 export const subjectNode = (subject: string) => `s\u0000${subject}`;
 export const folderNode = (subject: string, prefix: string) => `f\u0000${subject}\u0000${prefix}`;
 
 // A level is drawn from its own listing when it has one, else from a COMPLETE
 // listing of an ancestor (which holds every key under it). Otherwise it needs a
-// fetch of `need`.
+// fetch of `need`. `partial` names the folders whose counts are floors.
 export type Resolved =
-  | { kind: "ready"; level: KeyLevel; truncated: boolean; meta: Record<string, MemoryEmbeddingMeta>; error?: string }
+  | {
+      kind: "ready";
+      level: KeyLevel;
+      partial: readonly string[];
+      meta: Record<string, MemoryEmbeddingMeta>;
+      own?: { id: string; listing: Listing };
+      error?: string;
+    }
   | { kind: "missing"; need: string }
   | { kind: "outside" };
 
@@ -49,31 +57,33 @@ export function resolveLevel(
 ): Resolved {
   const req = requestPrefix(folderPrefix, filter);
   if (req === null) return { kind: "outside" };
-  const own = listings.get(listingId(subject, req));
+  const id = listingId(subject, folderPrefix);
+  const own = listings.get(id);
   if (own) {
     return {
       kind: "ready",
       level: keyLevel(own.entries, folderPrefix),
-      truncated: own.truncated,
+      partial: own.partial,
       meta: own.meta,
+      own: { id, listing: own },
       error: own.error,
     };
   }
   const head = `${subject}\u0000`;
-  for (const [id, l] of listings) {
-    if (!id.startsWith(head) || l.truncated || l.error) continue;
-    if (!req.startsWith(id.slice(head.length))) continue;
+  for (const [aid, l] of listings) {
+    if (!aid.startsWith(head) || l.error || !isComplete(l)) continue;
+    if (!folderPrefix.startsWith(aid.slice(head.length))) continue;
     return {
       kind: "ready",
       level: keyLevel(
         l.entries.filter((e) => e.key.startsWith(req)),
         folderPrefix,
       ),
-      truncated: false,
+      partial: [],
       meta: l.meta,
     };
   }
-  return { kind: "missing", need: listingId(subject, req) };
+  return { kind: "missing", need: id };
 }
 
 // planListings walks what is open and reports the listings the tree needs
@@ -87,14 +97,13 @@ export function planListings(
   const missing = new Set<string>();
   const used = new Set<string>();
   const walk = (subject: string, prefix: string) => {
-    const req = requestPrefix(prefix, filter);
     const r = resolveLevel(listings, subject, prefix, filter);
     if (r.kind === "missing") {
       missing.add(r.need);
       return;
     }
     if (r.kind !== "ready") return;
-    if (req !== null && listings.has(listingId(subject, req))) used.add(listingId(subject, req));
+    if (r.own) used.add(r.own.id);
     for (const f of r.level.folders) {
       if (expanded.has(folderNode(subject, f.prefix))) walk(subject, f.prefix);
     }
@@ -111,11 +120,13 @@ export interface EntriesTreeProps {
   selection: Selection | null;
   onToggle: (node: string) => void;
   onSelect: (sel: Selection) => void;
+  // Read on in a listing that stopped with keys left (its "load more" row).
+  onLoadMore: (listingId: string) => void;
   emptyText: string;
 }
 
 export default function EntriesTree(props: EntriesTreeProps) {
-  const { subjects, listings, expanded, filter, selection, onToggle, onSelect, emptyText } = props;
+  const { subjects, listings, expanded, filter, selection, onToggle, onSelect, onLoadMore, emptyText } = props;
   if (subjects.length === 0) return <div className="mv-tree-empty">{emptyText}</div>;
 
   const renderLevel = (subject: string, prefix: string, depth: number): ReactNode => {
@@ -139,12 +150,7 @@ export default function EntriesTree(props: EntriesTreeProps) {
     for (const f of r.level.folders) {
       const node = folderNode(subject, f.prefix);
       const open = expanded.has(node);
-      // Once a folder's own listing is in, its count is that listing's — exact
-      // when the listing was complete, however the parent's was clipped.
-      const req = requestPrefix(f.prefix, filter);
-      const own = req === null ? undefined : listings.get(listingId(subject, req));
-      const n = own && !own.error ? own.entries.length : f.count;
-      const exact = own && !own.error ? !own.truncated : !r.truncated;
+      const { n, exact } = folderCount(listings, subject, f, r.partial);
       const selected = selection?.kind === "folder" && selection.subject === subject && selection.prefix === f.prefix;
       rows.push(
         <TreeItem
@@ -207,11 +213,25 @@ export default function EntriesTree(props: EntriesTreeProps) {
         />,
       );
     }
-    if (r.truncated) {
+    const tail = r.own?.listing;
+    if (tail?.more) {
       rows.push(
-        <li key="more" role="none" className="mv-tree-note" style={noteStyle(depth)}>
-          more keys not shown — narrow with the filter
-        </li>,
+        tail.loading ? (
+          <li key="more" role="none" className="mv-tree-note" style={noteStyle(depth)}>
+            loading…
+          </li>
+        ) : tail.stalled || tail.next === undefined ? (
+          // The server cannot read on past this page (it predates the cursor).
+          <li key="more" role="none" className="mv-tree-note" style={noteStyle(depth)}>
+            more keys not shown — narrow with the filter
+          </li>
+        ) : (
+          <li key="more" role="none" className="mv-tree-note mv-tree-more" style={noteStyle(depth)}>
+            <button type="button" className="mv-more-btn" onClick={() => onLoadMore(r.own!.id)}>
+              load more
+            </button>
+          </li>
+        ),
       );
     }
     if (rows.length === 0) {
@@ -268,7 +288,21 @@ function subjectCount(
   if (filter) return null;
   const l = listings.get(listingId(s.id, ""));
   if (!l || l.error) return null;
-  return { n: l.entries.length, exact: !l.truncated };
+  return { n: l.entries.length, exact: isComplete(l) };
+}
+
+// folderCount is a folder's key count. Once its own listing is in, it is that
+// listing's — exact only when the listing holds every key; before that, it
+// is what the parent's pages showed, a floor when a page boundary cut it.
+export function folderCount(
+  listings: ReadonlyMap<string, Listing>,
+  subject: string,
+  f: { prefix: string; count: number },
+  parentPartial: readonly string[],
+): { n: number; exact: boolean } {
+  const own = listings.get(listingId(subject, f.prefix));
+  if (own && !own.error) return { n: own.entries.length, exact: isComplete(own) };
+  return { n: f.count, exact: !parentPartial.includes(f.prefix) };
 }
 
 // A note row (loading, clipped, empty) indents with the rows it follows.

@@ -160,7 +160,13 @@ describe("MemoryConsole tree", () => {
     const folder = countOf(row(el, "doc.chunk"));
     expect(folder?.textContent).toBe("1,000+");
     expect(folder?.getAttribute("aria-label")).toBe("1,000+ keys");
+    // This fake, like a client or runtime older than the cursor, ignores
+    // `after` and repeats the first page: the tree asks once more, sees no
+    // progress and stops, with no "load more" to loop on.
+    expect(listEntries).toHaveBeenCalledTimes(2);
+    expect(listEntries.mock.calls[1][2]).toEqual({ prefix: undefined, limit: 1000, after: "doc.chunk:￿" });
     expect(el.textContent).toContain("more keys not shown — narrow with the filter");
+    expect(el.querySelector(".mv-more-btn")).toBeNull();
   });
 
   it("lists an opened folder by its own prefix when its parent's listing was clipped", async () => {
@@ -209,6 +215,67 @@ describe("MemoryConsole tree", () => {
     });
     await until(() => listEntries.mock.calls.some((c) => c[2]?.prefix === "doc.ch"), "the filtered listing");
     await until(() => hasRow(el, "doc.chunk"), "the filtered folder");
+  });
+});
+
+// cursorLayer answers like a runtime with the `after` cursor: keys under the
+// prefix after `after`, a page of at most 1,000, next_after on a clipped page.
+function cursorLayer(keys: string[]) {
+  const sorted = [...keys].sort();
+  const listEntries = vi.fn(
+    async (_scope: string, scopeId: string, opts?: { prefix?: string; limit?: number; after?: string }) => {
+      const all = sorted.filter(
+        (k) => k.startsWith(opts?.prefix ?? "") && (opts?.after === undefined || k > opts.after),
+      );
+      const page = all.slice(0, opts?.limit ?? 1000);
+      const truncated = all.length > page.length;
+      return {
+        scope: "user",
+        scope_id: scopeId,
+        entries: page.map((k) => entry(k)),
+        truncated,
+        ...(truncated ? { next_after: page[page.length - 1] } : {}),
+      };
+    },
+  );
+  const { data } = layer({}, { listEntries: listEntries as unknown as MemoryDataLayer["listEntries"] });
+  return { data, listEntries };
+}
+
+describe("MemoryConsole paging", () => {
+  const cache = Array.from({ length: 1500 }, (_, i) => `cache:${i.toString(16).padStart(5, "0")}`);
+  const rest = ["memory/fact/a", "prefs/theme", "plain-key", "session-note"];
+
+  it("skips past a 1,000-key group so the keys after it appear", async () => {
+    const { data, listEntries } = cursorLayer([...cache, ...rest]);
+    const el = await mount(data);
+    await until(() => hasRow(el, "alice"), "the subject");
+    await click(row(el, "alice").querySelector(".etree-row"));
+    await until(() => hasRow(el, "session-note"), "the keys after the big group");
+    expect(listEntries).toHaveBeenCalledWith("user", "alice", { prefix: undefined, limit: 1000, after: "cache:￿" });
+    for (const name of ["memory", "prefs", "plain-key"]) expect(hasRow(el, name)).toBe(true);
+    // The group was cut by the page: a floor. The others were seen whole.
+    expect(countOf(row(el, "cache"))?.getAttribute("aria-label")).toBe("1,000+ keys");
+    expect(countOf(row(el, "memory"))?.textContent).toBe("1");
+    expect(el.querySelector(".mv-more-btn")).toBeNull();
+  });
+
+  it("pages an opened group with load more, from next_after, until its count is exact", async () => {
+    const { data, listEntries } = cursorLayer([...cache, ...rest]);
+    const el = await mount(data);
+    await until(() => hasRow(el, "alice"), "the subject");
+    await click(row(el, "alice").querySelector(".etree-row"));
+    await until(() => hasRow(el, "cache"), "the group");
+    await click(row(el, "cache").querySelector(".etree-caret"));
+    await until(() => !!el.querySelector(".mv-more-btn"), "load more");
+    expect(listEntries).toHaveBeenCalledWith("user", "alice", { prefix: "cache:", limit: 1000 });
+    expect(countOf(row(el, "cache"))?.textContent).toBe("1,000+");
+
+    await click(el.querySelector(".mv-more-btn"));
+    await until(() => countOf(row(el, "cache"))?.textContent === "1,500", "the whole group");
+    expect(listEntries).toHaveBeenLastCalledWith("user", "alice", { prefix: "cache:", limit: 1000, after: "cache:003e7" });
+    expect(hasRow(el, "005db")).toBe(true);
+    expect(el.querySelector(".mv-more-btn")).toBeNull();
   });
 });
 

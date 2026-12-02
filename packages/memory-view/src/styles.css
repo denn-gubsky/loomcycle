@@ -730,6 +730,26 @@
   font-size: var(--lc-text-xs);
   font-style: italic;
 }
+.loomcycle-memory-view .mv-tree-more {
+  font-style: normal;
+}
+.loomcycle-memory-view .mv-more-btn {
+  padding: 1px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
+}
+.loomcycle-memory-view .mv-more-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.loomcycle-memory-view .mv-more-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .loomcycle-memory-view .mv-tree-err {
   color: var(--failed);
   font-style: normal;

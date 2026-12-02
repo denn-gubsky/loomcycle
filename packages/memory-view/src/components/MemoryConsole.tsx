@@ -7,9 +7,11 @@ import type {
 } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
 import { countLabel, keyPath, parentPrefix, requestPrefix } from "../lib/keyTree";
+import { readPages, type FetchPage } from "../lib/pagedListing";
 import Splitter from "./Splitter";
 import MemoryEntryEditModal from "./MemoryEntryEditModal";
 import EntriesTree, {
+  folderCount,
   folderNode,
   listingId,
   planListings,
@@ -182,26 +184,54 @@ export default function MemoryConsole() {
     };
   }, [scope, data]);
 
+  const listingsRef = useRef(listings);
+  listingsRef.current = listings;
+
+  // fetchListing reads a folder's keys: "open" reads them afresh (the first
+  // page and the automatic skips past large groups), "more" reads on from
+  // where the listing stopped, and "refresh" reads afresh and then replays the
+  // "load more"s the reader asked for, so the keys they paged to stay.
   const fetchListing = useCallback(
-    async (id: string) => {
+    async (id: string, mode: "open" | "more" | "refresh" = "open") => {
       if (!scope || inflight.current.has(id)) return;
+      const prev = listingsRef.current.get(id);
+      if (mode === "more" && (!prev || !prev.more || prev.stalled)) return;
       inflight.current.add(id);
       const at = gen.current;
       const sep = id.indexOf("\u0000");
       const subject = id.slice(0, sep);
-      const prefix = id.slice(sep + 1);
+      const folderPrefix = id.slice(sep + 1);
+      const req = requestPrefix(folderPrefix, filter) ?? folderPrefix;
+      const page: FetchPage = (after) =>
+        data.listEntries(
+          scope,
+          subject,
+          after === undefined
+            ? { prefix: req || undefined, limit: LIST_LIMIT }
+            : { prefix: req || undefined, limit: LIST_LIMIT, after },
+        );
+      if (mode === "more") setListings((m) => new Map(m).set(id, { ...prev!, loading: true }));
       let next: Listing;
       try {
-        const resp = await data.listEntries(scope, subject, { prefix: prefix || undefined, limit: LIST_LIMIT });
-        next = { entries: resp.entries ?? [], truncated: resp.truncated, meta: resp.embedding_metadata ?? {} };
+        if (mode === "more") {
+          next = { ...(await readPages(page, folderPrefix, prev!)), loads: prev!.loads + 1 };
+        } else {
+          const loads = mode === "refresh" ? (prev?.loads ?? 0) : 0;
+          let l = await readPages(page, folderPrefix, null);
+          for (let i = 0; i < loads && l.more && !l.stalled; i++) l = await readPages(page, folderPrefix, l);
+          next = { ...l, loads };
+        }
       } catch (e) {
-        next = { entries: [], truncated: false, meta: {}, error: e instanceof Error ? e.message : String(e) };
+        const error = e instanceof Error ? e.message : String(e);
+        next = prev
+          ? { ...prev, loading: false, error }
+          : { entries: [], meta: {}, partial: [], more: false, stalled: false, pages: 0, loads: 0, error };
       }
       if (at !== gen.current) return;
       inflight.current.delete(id);
       setListings((m) => new Map(m).set(id, next));
     },
-    [data, scope],
+    [data, scope, filter],
   );
 
   const plan = useMemo(
@@ -215,15 +245,21 @@ export default function MemoryConsole() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missingKey, fetchListing]);
 
-  // Refresh what is on screen, on a timer and after a write.
+  // Refresh what is on screen: on a timer only the listings that are one page
+  // (a paged one would re-read every page every few seconds), and all of them
+  // on a reload or after a write.
   const usedRef = useRef<string[]>([]);
   usedRef.current = plan.used;
   useEffect(() => {
-    const t = setInterval(() => usedRef.current.forEach((id) => void fetchListing(id)), REFRESH_MS);
+    const t = setInterval(() => {
+      for (const id of usedRef.current) {
+        if ((listingsRef.current.get(id)?.pages ?? 0) <= 1) void fetchListing(id, "refresh");
+      }
+    }, REFRESH_MS);
     return () => clearInterval(t);
   }, [fetchListing]);
   useEffect(() => {
-    if (reloadTick > 0) usedRef.current.forEach((id) => void fetchListing(id));
+    if (reloadTick > 0) usedRef.current.forEach((id) => void fetchListing(id, "refresh"));
   }, [reloadTick, fetchListing]);
 
   // A subject's maintenance plans are about that subject; moving away drops them.
@@ -325,15 +361,13 @@ export default function MemoryConsole() {
     onSelectSubject: () => setSelection({ kind: "subject", subject }),
   });
 
-  const folderCount = (subject: string, prefix: string) => {
-    const req = requestPrefix(prefix, filter);
-    const own = req === null ? undefined : listings.get(listingId(subject, req));
-    if (own && !own.error) return { n: own.entries.length, exact: !own.truncated };
-    // Not opened: count it from the level it is drawn in.
+  // The folder view's count: the same one the folder's tree row shows.
+  const folderDetailCount = (subject: string, prefix: string) => {
     const r = resolveLevel(listings, subject, parentPrefix(prefix), filter);
-    if (r.kind !== "ready") return null;
-    const f = r.level.folders.find((x) => x.prefix === prefix);
-    return f ? { n: f.count, exact: !r.truncated } : null;
+    const f = r.kind === "ready" ? r.level.folders.find((x) => x.prefix === prefix) : undefined;
+    const own = listings.get(listingId(subject, prefix));
+    if (!f && (!own || own.error)) return null;
+    return folderCount(listings, subject, f ?? { prefix, count: 0 }, r.kind === "ready" ? r.partial : []);
   };
 
   const tree = (
@@ -389,6 +423,7 @@ export default function MemoryConsole() {
           selection={selection}
           onToggle={toggle}
           onSelect={setSelection}
+          onLoadMore={(id) => void fetchListing(id, "more")}
           emptyText={scope ? `no rows under ${scope}` : "loading scopes…"}
         />
       </div>
@@ -422,7 +457,7 @@ export default function MemoryConsole() {
         <FolderDetail
           base={base(selection.subject)}
           prefix={selection.prefix}
-          count={folderCount(selection.subject, selection.prefix)}
+          count={folderDetailCount(selection.subject, selection.prefix)}
           onSelectFolder={(p) => selectFolder(selection.subject, p)}
         />
       )}

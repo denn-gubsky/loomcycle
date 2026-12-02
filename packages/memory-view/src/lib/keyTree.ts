@@ -49,6 +49,15 @@ export function keyLevel(entries: readonly MemoryEntry[], base: string): KeyLeve
   };
 }
 
+// keyFolder is the prefix of the folder a key sits in at the level `base`, or
+// null when the key is a leaf there.
+export function keyFolder(key: string, base: string): string | null {
+  if (!key.startsWith(base)) return null;
+  const rest = key.slice(base.length);
+  const m = SEP.exec(rest);
+  return m ? base + rest.slice(0, m.index + 1) : null;
+}
+
 // leafName is what a key's row shows: its last segment. A key that ends in a
 // separator has an empty last segment, so it shows whole rather than blank.
 export function leafName(key: string, base: string): string {
