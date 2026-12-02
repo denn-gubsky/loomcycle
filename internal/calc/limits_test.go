@@ -45,7 +45,9 @@ var errorCases = map[errCode]Request{
 func TestErrorCodes_EachDeclaredCodeIsReachable(t *testing.T) {
 	covered := map[string]bool{string(codeTimeLimit): true, string(codeCanceled): true}
 	for code, req := range errorCases {
-		_, err := Eval(context.Background(), req)
+		// A minute of wall, not 2 s: under -race on a loaded runner the
+		// step_limit case (a 70,000-element sort) can reach the wall first.
+		_, err := evalWithin(context.Background(), req, time.Minute)
 		if err == nil || err.Code != string(code) {
 			t.Errorf("%s: got %v", code, err)
 			continue
@@ -162,7 +164,18 @@ func TestLimits_CancelStopsEvaluationMidway(t *testing.T) {
 }
 
 func TestLimits_LongOutputIsTruncatedWithAFlag(t *testing.T) {
-	r := mustEval(t, "v = 1:100000; v")
+	// The subject is the output cap, not the wall: rendering 100,000
+	// elements under -race on a loaded CI runner passed the 2 s wall, so
+	// these run under a minute of it, as the other big-input tests do.
+	eval := func(expr string) Response {
+		t.Helper()
+		r, err := evalWithin(context.Background(), Request{Expr: expr}, time.Minute)
+		if err != nil {
+			t.Fatalf("Eval(%q): %v", expr, err)
+		}
+		return r
+	}
+	r := eval("v = 1:100000; v")
 	if !r.Truncated || r.Result != nil || len(r.Text) > MaxOutputBytes {
 		t.Fatalf("truncated=%v result-nil=%v len=%d", r.Truncated, r.Result == nil, len(r.Text))
 	}
@@ -172,7 +185,7 @@ func TestLimits_LongOutputIsTruncatedWithAFlag(t *testing.T) {
 	if len(r.Shape) != 1 || r.Shape[0] != 100000 {
 		t.Errorf("shape = %v", r.Shape)
 	}
-	if r := mustEval(t, "len(1:100000)"); r.Truncated {
+	if r := eval("len(1:100000)"); r.Truncated {
 		t.Errorf("a short result was flagged truncated")
 	}
 }
