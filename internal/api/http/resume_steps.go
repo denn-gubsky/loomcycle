@@ -904,6 +904,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		ReResolveOnOperatorTurn: s.reResolveOnOperatorTurnFn(run.ID, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted, runCfg.Routing, liveInterruption),
 		PauseGate:               gate,
 		BudgetGate:              s.budgetGate(run.TenantID, run.UserID),
+		ChargeEstimate:          s.estimateCharger(r.runCtx, run.ID, r.rid),
 
 		// The RECORD's tool_choice, not resumedToolChoice: the baseline is what
 		// the run holds, so a choice resume dropped as spent is not re-forced.

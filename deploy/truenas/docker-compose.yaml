@@ -42,7 +42,7 @@ services:
   # One-shot schema migration: runs `loomcycle migrate up`, then exits; the runtime
   # waits for it (LOOMCYCLE_PG_AUTOMIGRATE=0 below keeps schema bumps explicit).
   loomcycle-migrate:
-    image: denngubsky/loomcycle:1.153.0   # keep in lockstep with the runtime
+    image: denngubsky/loomcycle:1.177.0   # keep in lockstep with the runtime
     user: "65532:65532"
     restart: "no"
     command: ["migrate", "up"]
@@ -51,7 +51,7 @@ services:
       - /mnt/tank/loomcycle/config/loomcycle.secrets.env
 
   loomcycle:
-    image: denngubsky/loomcycle:1.153.0
+    image: denngubsky/loomcycle:1.177.0
     user: "65532:65532"
     restart: unless-stopped
     depends_on:
@@ -152,7 +152,7 @@ services:
   # the runtime's API, not your datasets. A file reaches them only as bytes.
   # Keep the worker image on the runtime's release.
   conversion-worker:
-    image: denngubsky/loomcycle-worker:1.153.0
+    image: denngubsky/loomcycle-worker:1.177.0
     restart: unless-stopped
     depends_on:
       loomcycle:

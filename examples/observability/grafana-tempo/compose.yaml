@@ -13,7 +13,7 @@ services:
   # ---- loomcycle + storage ----------------------------------------
 
   loomcycle:
-    image: denngubsky/loomcycle:1.147.0
+    image: denngubsky/loomcycle:1.177.0
     ports:
       - "8787:8787"
     environment:

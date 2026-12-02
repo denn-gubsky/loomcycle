@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacetest"
@@ -70,6 +72,53 @@ func waitListening(t *testing.T, port int) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// startPageServer starts python's http.server as a server of workspace web
+// through call, on a port freeTCPPort picked, and waits until the server has
+// bound it. freeTCPPort frees the port before the server binds it, and on a
+// loopback other test jobs share another process can take it in between:
+// the server then ends with "Address already in use", while waitListening
+// would see the other process. start must declare the port up front, so
+// such a start is retried on a fresh port (at most 5 times).
+func startPageServer(t *testing.T, call func(in string) tools.Result) int {
+	t.Helper()
+	var last string
+	for range 5 {
+		port := freeTCPPort(t)
+		// -u: the "Serving HTTP on" line, printed once it has bound, is the
+		// ready marker, and a pipe would hold it in a buffer.
+		res := call(fmt.Sprintf(`{"op":"start","name":"web","command":"python3 -u -m http.server %d --bind 127.0.0.1","port":%d}`, port, port))
+		var info workspace.ServerInfo
+		if err := json.Unmarshal([]byte(res.Text), &info); err != nil || info.Server == "" {
+			t.Fatalf("start = %s", res.Text)
+		}
+		cur := info
+		for deadline := time.Now().Add(15 * time.Second); cur.Running && (cur.Output == nil || !strings.Contains(*cur.Output, "Serving HTTP on")); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("server %s never bound port %d", info.Server, port)
+			}
+			res := call(fmt.Sprintf(`{"op":"logs","name":"web","server":%q}`, info.Server))
+			var la workspace.ServerLogsAnswer
+			if err := json.Unmarshal([]byte(res.Text), &la); err != nil || len(la.Servers) != 1 {
+				t.Fatalf("logs = %s", res.Text)
+			}
+			cur = la.Servers[0]
+		}
+		outText := ""
+		if cur.Output != nil {
+			outText = *cur.Output
+		}
+		if strings.Contains(outText, "Serving HTTP on") {
+			return port
+		}
+		if !strings.Contains(outText, "Address already in use") {
+			t.Fatalf("the server ended before it bound port %d:\n%s", port, outText)
+		}
+		last = outText
+	}
+	t.Fatalf("every one of 5 ports was taken before the server bound it; last:\n%s", last)
+	return 0
 }
 
 // Through a real host-engine worker: an agent with the expose grant serves a
@@ -123,8 +172,13 @@ func TestExposureRoute_EndToEndThroughAHostWorker(t *testing.T) {
 	}
 	call(`{"op":"open","name":"web"}`)
 	call(`{"op":"write","name":"web","path":"index.html","content":"<p>made by the agent</p>"}`)
-	port := freeTCPPort(t)
-	call(fmt.Sprintf(`{"op":"start","name":"web","command":"python3 -m http.server %d --bind 127.0.0.1","port":%d}`, port, port))
+	port := startPageServer(t, func(in string) tools.Result {
+		res, err := tool.Execute(ctx, json.RawMessage(in))
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		return res
+	})
 	waitListening(t, port)
 	base := expose(port)
 
@@ -146,18 +200,28 @@ func TestExposureRoute_EndToEndThroughAHostWorker(t *testing.T) {
 	}
 
 	// A host service in a process of its own, as the core's API or a
-	// database would be.
-	other := freeTCPPort(t)
-	svc := exec.Command("python3", "-c", `import socket,sys
-s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8)
+	// database would be. It binds a port the kernel picks (a port picked
+	// here and bound there could be taken in between) and prints it.
+	svc := exec.Command("python3", "-c", `import socket
+s=socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(8)
+print("ready", s.getsockname()[1], flush=True)
 while True:
-    c,_=s.accept(); print("accepted", flush=True); c.close()`, strconv.Itoa(other))
+    c,_=s.accept(); print("accepted", flush=True); c.close()`)
 	out := &lockedBuf{}
 	svc.Stdout = out
 	if err := svc.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Process.Kill(); _ = svc.Wait() })
+	other := 0
+	ready := regexp.MustCompile(`(?m)^ready (\d+)$`)
+	for deadline := time.Now().Add(15 * time.Second); other == 0; time.Sleep(20 * time.Millisecond) {
+		if m := ready.FindStringSubmatch(out.String()); m != nil {
+			other, _ = strconv.Atoi(m[1])
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the host service never reported its port: %q", out.String())
+		}
+	}
 	waitListening(t, other)
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(out.String(), "accepted") && time.Now().Before(deadline) {
