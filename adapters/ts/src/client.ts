@@ -3052,7 +3052,15 @@ export class LoomcycleClient {
   async listMemoryEntries(
     scope: string,
     scopeID: string,
-    opts?: { prefix?: string; limit?: number; tenant?: string; signal?: AbortSignal },
+    opts?: {
+      prefix?: string;
+      limit?: number;
+      /** Return only keys after this one, in key order: pass a page's
+       *  `next_after` to read on, or a key past a group to skip it. */
+      after?: string;
+      tenant?: string;
+      signal?: AbortSignal;
+    },
   ): Promise<MemoryEntriesResponse> {
     const params = LoomcycleClient.memoryFocusQuery(opts?.tenant);
     if (opts?.prefix) params.set("prefix", opts.prefix);
@@ -3061,6 +3069,7 @@ export class LoomcycleClient {
     // semantic is unclear) or `limit=-N` (server rejects). Only send the
     // param when the caller passed a meaningful positive number.
     if (opts?.limit && opts.limit > 0) params.set("limit", String(opts.limit));
+    if (opts?.after) params.set("after", opts.after);
     const qs = params.toString();
     const path = `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/keys${qs ? "?" + qs : ""}`;
     return jsonFetch<MemoryEntriesResponse>(this.ctx, path, opts);
