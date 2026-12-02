@@ -139,3 +139,30 @@ closes them.
 | G204 (subprocess), G124 (cookies), G705 (XSS taint, except 10), G710 (redirect), G504/G505 (cgi, sha1) | 9, 11–17, 132–134, 274, 275, 314, 317, 327–330, 332, 350, 360 | chore(security): record why each deliberate exec, cookie and write is safe |
 | G301, G302, G304, G306 (paths and modes) | 50–62, 64–131, 265, 266, 284–287, 289 | chore(security): give each deliberate file path and mode its #nosec; the modes that should be tighter were tightened in fix(cli): write data, snapshots and configs owner-only |
 | G304 (Linux-only /proc reader) | 63 | ci(security): fail the gosec gate on medium severity |
+
+## Code-scanning triage (2026-12-01)
+
+Fifteen CodeQL alerts (all high, scanned at 684b0cb37) were open and
+untriaged. Each site was read; every one is a false positive and was
+dismissed through the API with the rationale below (owner ruling R19). None
+needed a code change. A weekly job (`.github/workflows/governance.yml`,
+`scripts/ci/code-scanning-open.sh`) now fails when any alert is open, so a
+new one is triaged within a week.
+
+| Alert | Rule | Location (at scan) | Verdict | Rationale |
+|---|---|---|---|---|
+| 441 | go/clear-text-logging | internal/store/postgres/postgres.go:6323 | false positive | Debug log of a channel name, message id, commit time and pool counts; no key. CodeQL taints it through the config struct that also holds the search-provider keys. |
+| 442 | go/clear-text-logging | internal/store/sqlite/sqlite.go:5409 | false positive | As 441 (channel name, id, commit time). |
+| 440 | go/clear-text-logging | internal/api/http/ontology_signals_view.go:65 | false positive | Logs the tenant id and the refusal text of the ontology_signals read (counts and type names). |
+| 436 | go/clear-text-logging | internal/channels/bus.go:89 | false positive | Logs a channel name and a backplane publish error. |
+| 437 | go/clear-text-logging | internal/tools/builtin/document.go:2256 | false positive | Logs a chunk id and the embed error; the embedder key travels in a header, never in the error. |
+| 438 | go/clear-text-logging | internal/tools/builtin/document.go:2267 | false positive | Logs a chunk id and the store error from saving an embedding. |
+| 439 | go/clear-text-logging | internal/tools/builtin/document.go:3357 | false positive | Logs a document id and a change-feed purge error. |
+| 407 | go/clear-text-logging | internal/wiring/embedder.go:167 | false positive | Logs the env-var NAME (api_key_env), never its value. Same as 283. |
+| 401 | go/clear-text-logging | internal/api/webhook/server.go:986 | false positive | Logs a webhook name, run id and run error. |
+| 400 | go/clear-text-logging | internal/scheduler/consolidator.go:447 | false positive | Logs a schedule name, tenant, user and run error. |
+| 398 | go/clear-text-logging | internal/api/http/server.go:6260 | false positive | Logs a run id, iteration and the ledger write error; the usage row holds no key. |
+| 399 | go/clear-text-logging | internal/api/http/server.go:6260 | false positive | As 398 (second source path). |
+| 414 | go/path-injection | internal/fsops/volume.go:72 | false positive | `os.OpenRoot` opens the root of a volume the run is bound to (`effectiveRoot`: operator volume or fenced dynamic dir), not a tool argument; the argument path is confined under it by `ResolveInsideRoot` and `os.Root`. |
+| 411 | go/path-injection | internal/retention/sweeper.go:1354 | false positive | Export dir is operator config; tenant and name pass `fsSafe` (no separators or control characters) and form `<tenant>__<name>.json`, so the file cannot leave the day/kind directory. |
+| 331 | go/path-injection | internal/sqlmem/dump_sqlite.go:120 | false positive | `os.Stat` existence check only (no read or write) of a scope file whose components come from `sanitize`/`planeFiles`, which refuse out-of-charset names. |
