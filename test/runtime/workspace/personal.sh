@@ -78,6 +78,8 @@ LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
 LOOMCYCLE_DATA_DIR="$DATA" \
 LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
 LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+LOOMCYCLE_SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')" \
+LOOMCYCLE_AUDIT_STORE=1 \
   ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
 PID=$!
 READY=0

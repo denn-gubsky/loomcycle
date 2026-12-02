@@ -168,6 +168,7 @@ export function instanceStateLabel(s: OntologyInstanceState): string {
 // ─── The page's section tabs ─────────────────────────────────────────────────
 
 export type OntologyTabId =
+  | "suggestions"
   | "classes"
   | "document-classes"
   | "relations"
@@ -274,7 +275,16 @@ export function ontologyHealthFindings(r: OntologyResponse): number {
 }
 
 // pickOntologyTab resolves the tab a URL asks for against the tabs this ontology has:
-// an unknown or absent one (a link from before a section was removed) opens Classes.
+// an unknown or absent one (a link from before a section was removed) opens
+// Suggestions when the list has it — pending decisions come first — else Classes.
 export function pickOntologyTab(requested: string | null, tabs: OntologyTab[]): OntologyTabId {
-  return tabs.find((t) => t.id === requested)?.id ?? "classes";
+  const asked = tabs.find((t) => t.id === requested)?.id;
+  if (asked) return asked;
+  return tabs.some((t) => t.id === "suggestions") ? "suggestions" : "classes";
+}
+
+// suggestionsTab is the page's first section when suggestions wait for a decision,
+// and absent otherwise: an empty "suggestions 0" would read as a section to visit.
+export function suggestionsTab(pending: number): OntologyTab[] {
+  return pending > 0 ? [{ id: "suggestions", label: "suggestions", count: pending, warn: false }] : [];
 }
