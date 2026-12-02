@@ -39,17 +39,16 @@ import (
 // marks stale runs failed by timeout (error='heartbeat timeout').
 // Our quota-reap query filters on error='owner replica died' so we
 // only decrement quotas for runs WE just marked. If the heartbeat
-// sweeper raced ahead, the affected user's slot leaks until the
-// operator manually reconciles via /v1/_concurrency/stats. This
-// residual race is documented in the Phase 5 RFC; the window is
-// millisecond-wide and the consequence is bounded (one slot per
-// affected user per dead-replica event).
+// sweeper raced ahead, the reap gives back nothing for those runs; the
+// recount on every tick (reconcileQuotas) gives the slots back once the
+// count has sat unchanged for its grace.
 type ReplicasSweeper struct {
 	pool       *pgxpool.Pool
 	interval   time.Duration
 	staleAfter time.Duration
 	lock       *AdvisoryLock
 	logger     *slog.Logger
+	quotaGrace time.Duration
 }
 
 // ReplicasSweeperConfig is the constructor input.
@@ -72,6 +71,10 @@ type ReplicasSweeperConfig struct {
 	// Logger receives sweep results and failures. Defaults to
 	// slog.Default() when nil.
 	Logger *slog.Logger
+
+	// QuotaGrace is how long a per-user count must sit unchanged before the
+	// recount may lower it (reconcileQuotas). Default 10 minutes.
+	QuotaGrace time.Duration
 }
 
 const (
@@ -91,12 +94,16 @@ func NewReplicasSweeper(pool *pgxpool.Pool, cfg ReplicasSweeperConfig) *Replicas
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.QuotaGrace <= 0 {
+		cfg.QuotaGrace = defaultQuotaReconcileGrace
+	}
 	return &ReplicasSweeper{
 		pool:       pool,
 		interval:   cfg.Interval,
 		staleAfter: cfg.StaleAfter,
 		lock:       cfg.Lock,
 		logger:     cfg.Logger,
+		quotaGrace: cfg.QuotaGrace,
 	}
 }
 
@@ -163,10 +170,6 @@ func (s *ReplicasSweeper) sweepOnce(ctx context.Context) (int, error) {
 	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("iterate stale replicas: %w", err)
 	}
-	if len(staleIDs) == 0 {
-		return 0, nil
-	}
-
 	reaped := 0
 	for _, id := range staleIDs {
 		if err := s.reapReplica(swctx, id); err != nil {
@@ -176,6 +179,11 @@ func (s *ReplicasSweeper) sweepOnce(ctx context.Context) (int, error) {
 			continue
 		}
 		reaped++
+	}
+	// After the reap, so a dead replica's runs are already failed and its
+	// slots given back by the reap's exact count before the recount looks.
+	if _, err := s.reconcileQuotas(swctx); err != nil {
+		return reaped, err
 	}
 	return reaped, nil
 }
@@ -212,20 +220,14 @@ func (s *ReplicasSweeper) reapReplica(ctx context.Context, replicaID string) err
 		s.logger.Info("coord: replicas sweep: marked dead replica's runs failed", "replica", replicaID, "runs", markedRuns)
 	}
 
-	// Skip the quota reap when step 2a affected 0 rows. Why: if a
-	// previous tick succeeded at steps 2a+2b but FAILED at step 2c
-	// (DELETE FROM replicas), the same replicaID will reappear on the
-	// next tick's staleIDs list. Step 2a will affect 0 rows (already
-	// marked failed). Without this gate, step 2b would re-read the
-	// same already-failed rows and double-decrement user_quotas
-	// (clamped at 0 by GREATEST, but still wrong). Review-1 #2.
-	if markedRuns > 0 {
-		if err := s.reapQuotas(ctx, replicaID); err != nil {
-			s.logger.Warn("coord: replicas sweep: quota reap for replica failed", "replica", replicaID, "err", err)
-			// fall through to step 2c — quota leak is bounded and
-			// recoverable; failing the whole reap would leave the
-			// replica row in place to retry forever
-		}
+	// The quota reap runs on every pass over the replica, not only the one
+	// that marked its runs: it gives back each run's slot once (it clears
+	// the run's user_slot in the same transaction as the decrement), so a
+	// pass that repeats it gives back only what an earlier one could not. A
+	// failed decrement keeps the replica row, so the next tick retries it;
+	// deleting the row anyway used to drop those slots for good.
+	if err := s.reapQuotas(ctx, replicaID); err != nil {
+		return fmt.Errorf("quota reap: %w", err)
 	}
 
 	// Fail the dead replica's queued runs. Their waiters died with it, and
@@ -319,18 +321,46 @@ func (s *ReplicasSweeper) reapQuotas(ctx context.Context, replicaID string) erro
 	if err := quotaRows.Err(); err != nil {
 		return fmt.Errorf("iterate quota reap: %w", err)
 	}
+	var failed error
 	for _, r := range reaps {
-		_, qerr := s.pool.Exec(ctx, `
-			UPDATE user_quotas
-			   SET active_count = GREATEST(0, active_count - $3),
-			       updated_at   = now()
-			 WHERE tenant_id = $1 AND user_id = $2
-		`, r.tenantID, r.userID, r.leaked)
-		if qerr != nil {
-			s.logger.Warn("coord: replicas sweep: quota decrement for user failed", "tenant", r.tenantID, "user", r.userID, "leaked", r.leaked, "err", qerr)
+		if qerr := s.giveBackSlots(ctx, replicaID, r.tenantID, r.userID, r.leaked); qerr != nil {
+			s.logger.Warn("coord: replicas sweep: quota decrement for user failed; kept for the next tick", "tenant", r.tenantID, "user", r.userID, "leaked", r.leaked, "err", qerr)
+			failed = qerr
 			continue
 		}
 		s.logger.Info("coord: replicas sweep: quota reap for user", "tenant", r.tenantID, "user", r.userID, "decremented", r.leaked)
 	}
-	return nil
+	return failed
+}
+
+// giveBackSlots decrements one user's count by the slots their runs on the
+// dead replica held, and in the same transaction marks those runs as holding
+// none (user_slot FALSE), so the reap query does not count them again. Both
+// happen or neither does.
+func (s *ReplicasSweeper) giveBackSlots(ctx context.Context, replicaID, tenantID, userID string, n int) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_quotas
+		   SET active_count = GREATEST(0, active_count - $3),
+		       updated_at   = now()
+		 WHERE tenant_id = $1 AND user_id = $2
+	`, tenantID, userID, n); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE runs
+		   SET user_slot = FALSE
+		 WHERE replica_id = $1
+		   AND status = 'failed'
+		   AND error = 'owner replica died'
+		   AND COALESCE(tenant_id, '') = $2 AND user_id = $3
+		   AND (user_slot OR (user_slot IS NULL AND parent_run_id IS NULL))
+	`, replicaID, tenantID, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

@@ -1,12 +1,14 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -117,6 +119,7 @@ func (s *Server) handleUsageReport(w http.ResponseWriter, r *http.Request) {
 	if tenantID, all := s.principalTenantScope(r.Context(), q.Get("tenant")); !all {
 		query.TenantID = tenantID
 	}
+	pinUsageToOwnRows(r.Context(), &query)
 
 	rows, err := s.store.UsageReport(r.Context(), query)
 	if err != nil {
@@ -190,6 +193,7 @@ func (s *Server) handleUsageSpeed(w http.ResponseWriter, r *http.Request) {
 	if tenantID, all := s.principalTenantScope(r.Context(), q.Get("tenant")); !all {
 		query.TenantID = tenantID
 	}
+	pinUsageToOwnRows(r.Context(), &query)
 	rows, err := s.store.UsageCallTimings(r.Context(), query, store.UsageTimingsPerModel)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
@@ -208,4 +212,21 @@ func (s *Server) handleUsageSpeed(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// pinUsageToOwnRows confines a member's usage question to its own user: the
+// route is member-open for the member's own figures (read runtime:usage), but
+// the tenant pin alone handed a member every colleague's activity and spend
+// grouped by user and agent (review 2026-11-29 B-2, ruling R9). A user filter
+// the member sent is replaced, never merged. An operator (OwnRowsOnly false)
+// keeps the tenant view.
+func pinUsageToOwnRows(ctx context.Context, q *store.UsageQuery) {
+	p, ok := auth.PrincipalFromContext(ctx)
+	if !auth.OwnRowsOnly(p, ok) {
+		return
+	}
+	if q.Filters == nil {
+		q.Filters = map[store.UsageDimension][]string{}
+	}
+	q.Filters[store.UsageByUser] = []string{p.Subject}
 }

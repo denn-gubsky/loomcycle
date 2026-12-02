@@ -1439,7 +1439,7 @@ func (s *Server) handleCompleteReset(w http.ResponseWriter, r *http.Request) {
 	// Every way in made before the reset ends — app sign-ins, delegated and
 	// device-login tokens, and every Web UI session, a passkey or identity
 	// one included. This browser gets a new session below.
-	if _, err := s.endSubjectCredentials(ctx, rs.TenantID, rs.Subject, credAll); err != nil {
+	if _, err := s.endSubjectCredentials(ctx, rs.TenantID, rs.Subject, teardownPasswordReset); err != nil {
 		slog.Error("authgate: ending sign-ins after a reset failed", "err", err)
 	}
 	s.recordGateAudit(ctx, "auth_password_set", g.Name, rs.ResetID, rs.TenantID, rs.Subject, floorTarget{})
@@ -1603,7 +1603,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 // password is already changed, and the person is better served by the new
 // session than by an error that reads as if the change failed.
 func (s *Server) endOtherSignIns(ctx context.Context, sess store.UISessionRow) {
-	if _, err := s.endSubjectCredentials(ctx, sess.TenantID, sess.Subject, credAll); err != nil {
+	if _, err := s.endSubjectCredentials(ctx, sess.TenantID, sess.Subject, teardownPasswordChange); err != nil {
 		slog.Error("authgate: ending sign-ins after a password change failed", "err", err)
 	}
 }
@@ -1615,7 +1615,7 @@ func (s *Server) endOtherSignIns(ctx context.Context, sess store.UISessionRow) {
 // and the browser that removed the factor stays signed in. A fault is
 // logged: the factor is already gone.
 func (s *Server) endFactorSignIns(ctx context.Context, sess store.UISessionRow) {
-	if _, err := s.endSubjectCredentials(ctx, sess.TenantID, sess.Subject, credAppSignIns|credDelegatedTokens); err != nil {
+	if _, err := s.endSubjectCredentials(ctx, sess.TenantID, sess.Subject, teardownFactorRemoval); err != nil {
 		slog.Error("authgate: ending sign-ins after a factor removal failed", "err", err)
 	}
 }

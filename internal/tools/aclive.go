@@ -192,7 +192,7 @@ func (l *LiveACL) refresh(ctx context.Context, raw RunPolicy) {
 			// open to what was known); enforce refuses every tool call until
 			// a re-read succeeds (liveToolRefusal).
 			slog.WarnContext(ctx, "authz: live ACL re-read failed; keeping the last reading (enforce refuses tool calls until it succeeds)",
-				"tenant", l.subject.TenantID, "subject", l.subject.ID, "run_id", RunID(ctx), "mode", string(authz.ModeFrom(ctx)), "err", err)
+				"tenant", l.subject.TenantID, "subject", l.subject.ID, "run_id", RunID(ctx), "mode", string(authz.ModeOf(ctx, old.latest)), "err", err)
 		}
 		return
 	}
@@ -322,7 +322,7 @@ func LiveToolSpecs(ctx context.Context, specs []providers.ToolSpec) []providers.
 	}
 	raw.LiveACL.refresh(ctx, raw)
 	eff := applyLive(ctx, raw).ACL
-	if eff == raw.ACL || authz.ModeFrom(ctx) == authz.ModeShadow {
+	if eff == raw.ACL || authz.ModeOf(ctx, eff) == authz.ModeShadow {
 		return specs
 	}
 	out := make([]providers.ToolSpec, 0, len(specs))
@@ -349,7 +349,7 @@ func liveToolRefusal(ctx context.Context, name string) (Result, bool) {
 		return Result{}, false
 	}
 	raw.LiveACL.refresh(ctx, raw)
-	mode := authz.ModeFrom(ctx)
+	mode := authz.ModeOf(ctx, raw.ACL)
 	if mode == authz.ModeShadow {
 		return Result{}, false
 	}

@@ -111,4 +111,7 @@ type PoolStats struct {
 	// Deaths counts workers lost mid-job or to missed heartbeats; Respawns
 	// the workers the dispatcher started again.
 	Deaths, Respawns uint64
+	// StreamsRefused counts the worker streams refused at a bound, by
+	// "<stream>/<reason>".
+	StreamsRefused map[string]uint64
 }

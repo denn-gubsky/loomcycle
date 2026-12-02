@@ -338,6 +338,7 @@ func (r *Resolver) StaticBaseline(p auth.Principal) (*authz.Effective, error) {
 		ACLs:     map[string]authz.ACLVersion{base: {ACL: baselines[base]}},
 		Bindings: []authz.Binding{{ACL: base, SubjectKind: authz.SubjectTenant}},
 		Baseline: base,
+		Mode:     r.mode,
 	}
 	if runPlane {
 		in.Bindings = append(in.Bindings, authz.Binding{ACL: authz.BaselineRunPlane, SubjectKind: authz.SubjectTenant})
@@ -351,6 +352,7 @@ func (r *Resolver) compile(ctx context.Context, subj authz.Subject, version int6
 	if err != nil {
 		return nil, err
 	}
+	in.Mode = r.mode
 	return authz.Compile(in)
 }
 
@@ -420,11 +422,19 @@ func (r *Resolver) input(ctx context.Context, subj authz.Subject, version int64)
 	return in, nil
 }
 
-// lookupACL resolves a list by name: the tenant's stored row, then the
-// shared tenant's, then the config-declared one — the dynamic-over-static
-// order of internal/lookup. A retired row is absent (the next layer may
-// still answer); a missing name is reported by Compile and matches nothing.
+// lookupACL resolves a list by name: the config-declared one, then the
+// tenant's stored row, then the shared tenant's. The operator's config comes
+// first, so a stored row of the same name — one a tenant operator wrote
+// before such names were refused — can no longer replace a list the
+// deployment declared (re-audit B3; review 2026-11-29 M1, ruling R12). A
+// retired row is absent (the next layer may still answer); a missing name
+// is reported by Compile and matches nothing.
 func (r *Resolver) lookupACL(ctx context.Context, tenant, name string, static *authz.Static) (authz.ACLVersion, bool, error) {
+	if static != nil {
+		if a, ok := static.ACLs[name]; ok {
+			return authz.ACLVersion{ACL: a}, true, nil
+		}
+	}
 	def, found, err := r.storedACL(ctx, tenant, name)
 	if err != nil {
 		return authz.ACLVersion{}, false, err
@@ -438,11 +448,6 @@ func (r *Resolver) lookupACL(ctx context.Context, tenant, name string, static *a
 			return authz.ACLVersion{}, false, fmt.Errorf("acl %s (version %d): %w", def.Name, def.Version, err)
 		}
 		return authz.ACLVersion{ACL: authz.ACL{Name: def.Name, Description: def.Description, Rules: rules}, Version: def.Version}, true, nil
-	}
-	if static != nil {
-		if a, ok := static.ACLs[name]; ok {
-			return authz.ACLVersion{ACL: a}, true, nil
-		}
 	}
 	return authz.ACLVersion{}, false, nil
 }
@@ -477,14 +482,19 @@ const (
 )
 
 // ACLSource reports where a binding to name in tenant finds its list, in
-// the order the resolver looks: SourceStore for a live stored row (the
-// tenant's, then the shared tenant's), SourceConfig for a config-declared
-// list no stored row shadows, "" when no layer has it — a binding to such a
+// the order the resolver looks: SourceConfig for a config-declared list,
+// SourceStore for a live stored row (the tenant's, then the shared
+// tenant's), "" when no layer has it — a binding to such a
 // name matches nothing. A built-in name is "": the resolver never applies a
 // built-in through a binding.
 func (r *Resolver) ACLSource(ctx context.Context, tenant, name string) (string, error) {
 	if authz.IsBuiltin(name) {
 		return "", nil
+	}
+	if static := r.staticNow(); static != nil {
+		if _, ok := static.ACLs[name]; ok {
+			return SourceConfig, nil
+		}
 	}
 	_, found, err := r.storedACL(ctx, tenant, name)
 	if err != nil {
@@ -492,11 +502,6 @@ func (r *Resolver) ACLSource(ctx context.Context, tenant, name string) (string, 
 	}
 	if found {
 		return SourceStore, nil
-	}
-	if static := r.staticNow(); static != nil {
-		if _, ok := static.ACLs[name]; ok {
-			return SourceConfig, nil
-		}
 	}
 	return "", nil
 }

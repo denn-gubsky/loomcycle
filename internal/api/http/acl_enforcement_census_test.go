@@ -193,3 +193,60 @@ func schemaOps(t *testing.T, schema json.RawMessage) []string {
 	}
 	return s.Properties.Op.Enum
 }
+
+// The reverse of the type-level census (review 2026-11-29 B-3, appendix B
+// debt 3): a pair asked only at the transports must be asked about a named
+// instance by some route, RPC or meta-tool, or be listed type-level-only —
+// else a rule naming one instance (`deny use crypto:tenant`) is accepted,
+// shown as a deny, and decides nothing. A pair asked inside the code (a test
+// proof, the connector) is held by that proof instead.
+func TestACLEnforcement_EveryTransportOnlyPairIsAskedAtAnInstanceOrTypeLevelOnly(t *testing.T) {
+	asked, instance := map[string]bool{}, map[string]bool{}
+	note := func(s authz.Surface) {
+		k := s.Action + " " + s.Type
+		asked[k] = true
+		if s.Name != authz.AnyInstance {
+			instance[k] = true
+		}
+	}
+	for _, r := range eqRoutes(t) {
+		if s, ok := authz.HTTPSurface(r.method, r.path); ok {
+			note(s)
+		}
+	}
+	for name := range authz.GRPCRoutes() {
+		if s, ok := authz.GRPCSurface(name); ok {
+			note(s)
+		}
+	}
+	for name := range authz.MCPToolRoutes() {
+		note(authz.MCPToolSurface(name))
+	}
+	if len(asked) == 0 {
+		t.Fatal("no transport asked anything: the enumeration is broken")
+	}
+	pairs := authz.EnforcementPairs()
+	names := make([]string, 0, len(pairs))
+	for p := range pairs {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	for _, p := range names {
+		inCode := false
+		for _, s := range pairs[p] {
+			if _, proof := s.ProofTest(); proof || s == authz.SiteConnector {
+				inCode = true
+			}
+		}
+		if inCode {
+			continue
+		}
+		verb, typ, _ := strings.Cut(p, " ")
+		switch typeLevel := authz.IsTypeLevelOnly(typ, verb); {
+		case !instance[p] && !typeLevel:
+			t.Errorf("%q is asked only at the transports and only of every instance, yet not listed type-level-only: a rule naming one instance would decide nothing", p)
+		case instance[p] && typeLevel:
+			t.Errorf("%q is listed type-level-only, yet a transport asks it of a named instance", p)
+		}
+	}
+}

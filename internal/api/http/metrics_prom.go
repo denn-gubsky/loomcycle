@@ -781,6 +781,20 @@ func writeConversionMetrics(w io.Writer, replicaLabels string, st convert.PoolSt
 		fmt.Fprintf(w, "loomcycle_conversion_jobs_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"kind": kind, "outcome": outcome}), st.Jobs[k])
 	}
 	fmt.Fprintln(w)
+	// The keys are the dispatcher's own stream and reason names, never a
+	// worker's words.
+	keys = keys[:0]
+	for k := range st.StreamsRefused {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	fmt.Fprintln(w, "# HELP loomcycle_conversion_streams_refused_total Conversion worker streams this replica refused at a bound, by stream (attach, work) and reason (over_limit, pending, no_first_frame).")
+	fmt.Fprintln(w, "# TYPE loomcycle_conversion_streams_refused_total counter")
+	for _, k := range keys {
+		stream, reason, _ := strings.Cut(k, "/")
+		fmt.Fprintf(w, "loomcycle_conversion_streams_refused_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"stream": stream, "reason": reason}), st.StreamsRefused[k])
+	}
+	fmt.Fprintln(w)
 }
 
 // writeWorkspaceMetrics reports the workspace workers (RFC GW): those

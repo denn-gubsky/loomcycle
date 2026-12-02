@@ -38,6 +38,10 @@ const (
 	DefaultQuarantineTTL    = time.Hour
 	DefaultJobTimeout       = 60 * time.Second
 	DefaultHeartbeatTimeout = 15 * time.Second
+	// DefaultFirstFrameWait bounds how long an authenticated stream may hold
+	// its place among the pending ones (maxPendingStreams) before its first
+	// frame. A worker sends Hello or Ready as soon as the stream opens.
+	DefaultFirstFrameWait = 10 * time.Second
 	// acceptWait bounds how long a worker may take to accept a job it was
 	// handed. Nothing of the file has been sent by then, so a worker that
 	// does not answer costs a retry, never a quarantine.
@@ -56,6 +60,22 @@ const (
 	tenantCrashLimit  = 3
 	tenantCrashWindow = 10 * time.Minute
 	tenantQuarantine  = 10 * time.Minute
+)
+
+// Bounds on the worker streams the core holds (review finding G-1). The core
+// keeps a goroutine per stream, so a worker token must not be able to make
+// it hold an unbounded number.
+const (
+	// workStreamSlack is the Work streams a worker may hold past the slots
+	// it declared: a stream the worker reopened while the core had yet to
+	// see the old one end. Past it a new stream is refused; the worker
+	// retries it after its backoff.
+	workStreamSlack = 8
+	// maxPendingStreams bounds the Attach and Work streams that
+	// authenticated and have not yet sent their first frame, the only state
+	// in which a stream is held before the core knows its worker. Every
+	// worker presents the one token, so the bound is the endpoint's.
+	maxPendingStreams = 256
 )
 
 // Options configure a Dispatcher.
@@ -90,6 +110,10 @@ type Options struct {
 	// (three missed heartbeats).
 	HeartbeatTimeout time.Duration
 	Logger           *slog.Logger
+	// FirstFrameWait is how long an Attach or Work stream may take to send
+	// its first frame; zero is DefaultFirstFrameWait. A test seam, not a
+	// setting.
+	FirstFrameWait time.Duration
 }
 
 // Dispatcher is the worker endpoint and the pool behind it.
@@ -104,6 +128,7 @@ type Dispatcher struct {
 	mu         sync.Mutex
 	workers    map[string]*worker
 	idle       []*slot // oldest idle first
+	streams    streamBounds
 	waiters    []*waiter
 	inFlight   int
 	quarantine map[string]time.Time
@@ -121,6 +146,16 @@ type Dispatcher struct {
 	refusedUntil map[string]time.Time
 	// now is the clock; a test seam.
 	now func() time.Time
+}
+
+// streamBounds is what the worker stream bounds count, under the
+// dispatcher's mu.
+type streamBounds struct {
+	// pending is the streams yet to send their first frame.
+	pending int
+	// refused counts the streams refused at a bound, by "<stream>/<reason>";
+	// nil until one is.
+	refused map[string]uint64
 }
 
 type worker struct {
@@ -179,6 +214,9 @@ func New(opt Options) *Dispatcher {
 	}
 	if opt.HeartbeatTimeout <= 0 {
 		opt.HeartbeatTimeout = DefaultHeartbeatTimeout
+	}
+	if opt.FirstFrameWait <= 0 {
+		opt.FirstFrameWait = DefaultFirstFrameWait
 	}
 	log := opt.Logger
 	if log == nil {
@@ -240,6 +278,54 @@ func (d *Dispatcher) authorize(ctx context.Context) error {
 	return nil
 }
 
+// firstFrame receives an authenticated stream's first frame, holding the
+// stream meanwhile as one of at most maxPendingStreams that sent none yet,
+// or refuses it when that many are held already. Before its first frame a
+// stream names no worker, so no worker's bound holds it; this one does. A
+// stream that sends nothing within FirstFrameWait is ended, so stalled
+// streams cannot keep the places for good. The place is given back on
+// every way out, once.
+func firstFrame[T any](ctx context.Context, d *Dispatcher, stream string, recv func() (T, error)) (T, error) {
+	var zero T
+	d.mu.Lock()
+	if d.streams.pending >= maxPendingStreams {
+		d.refuseLocked(stream, "pending")
+		d.mu.Unlock()
+		return zero, status.Errorf(codes.ResourceExhausted, "%d worker streams already sent no first frame; no more are held", maxPendingStreams)
+	}
+	d.streams.pending++
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.streams.pending--
+		d.mu.Unlock()
+	}()
+
+	type frame struct {
+		f   T
+		err error
+	}
+	got := make(chan frame, 1) // buffered: a receive that ends after the deadline never blocks
+	safego.Go(ctx, "conversion.dispatch.first_frame", func() {
+		f, err := recv()
+		got <- frame{f, err}
+	})
+	t := time.NewTimer(d.opt.FirstFrameWait)
+	defer t.Stop()
+	select {
+	case fr := <-got:
+		return fr.f, fr.err
+	case <-t.C:
+		// Returning ends the stream, which ends the receive above.
+		d.mu.Lock()
+		d.refuseLocked(stream, "no_first_frame")
+		d.mu.Unlock()
+		return zero, status.Errorf(codes.DeadlineExceeded, "no first frame within %s", d.opt.FirstFrameWait)
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+}
+
 // ---- Attach ----
 
 // Attach registers a worker for as long as the stream lives and it keeps
@@ -249,7 +335,7 @@ func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
 	if err := d.authorize(stream.Context()); err != nil {
 		return err
 	}
-	first, err := stream.Recv()
+	first, err := firstFrame(stream.Context(), d, "attach", stream.Recv)
 	if err != nil {
 		return err
 	}
@@ -365,7 +451,7 @@ func (d *Dispatcher) Work(stream workerpb.WorkerService_WorkServer) error {
 	if err := d.authorize(stream.Context()); err != nil {
 		return err
 	}
-	first, err := stream.Recv()
+	first, err := firstFrame(stream.Context(), d, "work", stream.Recv)
 	if err != nil {
 		return err
 	}
@@ -381,6 +467,14 @@ func (d *Dispatcher) Work(stream workerpb.WorkerService_WorkServer) error {
 	if w == nil {
 		d.mu.Unlock()
 		return status.Error(codes.FailedPrecondition, "attach before opening a work slot")
+	}
+	// A worker holds one stream per slot it declared; one past that and the
+	// slack is a stream it was never meant to open, and the core keeps a
+	// goroutine per stream it holds, so it holds no more (G-1).
+	if len(w.open) >= w.slots+workStreamSlack {
+		d.refuseLocked("work", "over_limit")
+		d.mu.Unlock()
+		return status.Errorf(codes.ResourceExhausted, "worker %q already holds %d work streams for its %d slots; this one is refused", w.id, len(w.open), w.slots)
 	}
 	s.w = w
 	w.open[s] = struct{}{}
@@ -479,6 +573,14 @@ func (d *Dispatcher) untakeLocked(s *slot) {
 		delete(d.held, s.tenant)
 	}
 	s.taken, s.tenant = false, ""
+}
+
+// refuseLocked counts a stream refused at a bound.
+func (d *Dispatcher) refuseLocked(stream, reason string) {
+	if d.streams.refused == nil {
+		d.streams.refused = map[string]uint64{}
+	}
+	d.streams.refused[stream+"/"+reason]++
 }
 
 func (d *Dispatcher) dropIdleLocked(s *slot) {
@@ -690,6 +792,10 @@ func (d *Dispatcher) Stats() convert.PoolStats {
 	}
 	for k, v := range d.outcomes {
 		st.Jobs[k] = v
+	}
+	st.StreamsRefused = make(map[string]uint64, len(d.streams.refused))
+	for k, v := range d.streams.refused {
+		st.StreamsRefused[k] = v
 	}
 	return st
 }
