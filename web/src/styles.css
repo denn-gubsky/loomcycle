@@ -6705,39 +6705,14 @@ h6.doc-chunk-title {
   border-bottom: 1px solid var(--lc-rule);
   vertical-align: middle;
 }
-/* Suggested types (RFC CA). Boxed and accent-edged because it is the only part of
-   this panel that asks for a decision — a pending suggestion styled like the type
-   listing beside it is a decision nobody notices. */
-.ontology-proposals {
-  border: 1px solid var(--lc-rule);
-  border-left: 3px solid var(--lc-accent);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-  background: var(--lc-surface-2);
-}
-.ontology-proposal {
-  margin-top: var(--lc-space-1);
-  padding-top: var(--lc-space-1);
-  border-top: 1px solid var(--lc-rule);
-  font-size: var(--lc-text-sm);
-}
-/* The evidence a curator filed with its proposal. Monospace + scrollable: it is
-   quoted material (counts, example facts), not prose the panel wrote. */
-/* The ontology page's section tabs: seven can be shown, so they wrap on a
-   narrow screen instead of pushing the page sideways. */
-.ontology-tabs {
-  flex-wrap: wrap;
-  margin-top: var(--lc-space-2);
-}
-.ontology-tab-body {
-  margin-top: var(--lc-space-2);
-}
 /* A grammar's rules as written: `=>` must read as typed, not as a font's
    arrow ligature, or an operator copies a character the parser rejects. */
 .ontology-rules {
   font-variant-ligatures: none;
   max-height: none;
 }
+/* The evidence a curator filed with its proposal. Monospace + scrollable: it is
+   quoted material (counts, example facts), not prose the panel wrote. */
 .ontology-evidence {
   margin: var(--lc-space-1) 0;
   padding: var(--lc-space-1);
@@ -6756,14 +6731,6 @@ h6.doc-chunk-title {
   flex-wrap: wrap;
   gap: var(--lc-space-1);
   margin-top: var(--lc-space-1);
-}
-
-/* An entry's retire / delete (RFC GQ P2.2): beside its name, on the same line. */
-.ontology-entry-actions {
-  display: inline-flex;
-  gap: var(--lc-space-1);
-  margin-left: var(--lc-space-1);
-  vertical-align: baseline;
 }
 
 /* The ontology tree (RFC BZ P4). A taxonomy read as a flat list with one level of
@@ -6804,6 +6771,364 @@ h6.doc-chunk-title {
    which is defined in both themes. */
 .ontology-warn {
   color: var(--lc-running);
+}
+
+/* ───────────────────────────────────────────────────────────────────────────
+ * The ontology console (/ontology): the Documents page's two panes — sections and
+ * entries on the left, the selected entry or section on the right — on the
+ * explorer's .etree-* / .pane-* rows, so the console reads like Documents and
+ * Memory. The page fills the content area; the panes scroll, not the page.
+ * ─────────────────────────────────────────────────────────────────────────── */
+.settings-view.settings-view-fill {
+  max-width: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.settings-view-fill > .settings-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.onto-page {
+  /* The explorer's type scale, which its rows and counts read. */
+  --ex-text-meta: var(--lc-text-xs);
+  --ex-text-ui: var(--lc-text-sm);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lc-space-1);
+  min-height: 0;
+  font-size: var(--lc-text-sm);
+}
+.onto-page :is(button, input, select) {
+  font: inherit;
+}
+.onto-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lc-space-2);
+  flex-wrap: wrap;
+}
+.onto-title h2 {
+  margin: 0;
+  font-size: var(--lc-text-lg);
+}
+.onto-notice {
+  margin: 0;
+}
+.onto-split {
+  flex: 1;
+  min-height: 0;
+}
+.onto-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.onto-split > .onto-rail {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-soft);
+  margin-right: 6px;
+}
+
+/* The tree pane's toolbar wraps rather than clips: a narrow pane puts the actions on a
+   second line instead of cutting them off. */
+.onto-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.onto-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.onto-badge {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: var(--lc-text-xs);
+  white-space: nowrap;
+}
+.onto-badge-on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.onto-badge-off {
+  border-color: var(--lc-running);
+  color: var(--lc-running);
+}
+.onto-btn,
+.onto-detail-actions button {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--lc-text-xs);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.onto-btn:hover,
+.onto-detail-actions button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.onto-btn:disabled,
+.onto-detail-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.onto-icon-btn {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+}
+/* Accept and Confirm are the one primary action where they appear: a fixed light amber
+   with dark text, readable in both themes, as the document viewer's Edit. */
+.onto-btn.onto-primary,
+.onto-detail-actions button.onto-primary {
+  background: #f8c58c;
+  border-color: #eeac62;
+  color: #3d2408;
+}
+.onto-detail-actions button.onto-danger:hover:not(:disabled) {
+  border-color: var(--lc-danger);
+  color: var(--lc-danger);
+}
+.onto-btn:focus-visible,
+.onto-detail-actions button:focus-visible,
+.onto-crumbs button:focus-visible,
+.onto-menu-list a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.onto-menu {
+  position: relative;
+}
+.onto-menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 220px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+.onto-menu-list a {
+  padding: 5px 10px;
+  border-radius: 3px;
+  color: var(--fg);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.onto-menu-list a:hover {
+  background: var(--bg-soft);
+  color: var(--accent);
+}
+.onto-find {
+  display: flex;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.onto-find input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+}
+.onto-tree-box {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 6px;
+}
+/* A section is the tree's top level: set apart from the entries under it. */
+.onto-section > .etree-row {
+  font-weight: 600;
+}
+.onto-section[aria-selected="false"] > .etree-row {
+  color: var(--fg-soft);
+}
+.onto-meta {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.onto-mark {
+  font-size: var(--lc-text-xs);
+  font-weight: 400;
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+.onto-mark-warn {
+  color: var(--lc-running);
+}
+.onto-warn-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--lc-running);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 700;
+}
+.onto-tree-note {
+  margin: 0;
+  padding: 2px 8px 2px 42px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  font-style: italic;
+}
+
+/* The detail pane: one header line (breadcrumb, then the entry's actions), a body. */
+.onto-detail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.onto-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 0;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.onto-crumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.onto-crumbs ol {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  white-space: nowrap;
+}
+/* The path gives way before the current item does. */
+.onto-crumbs li {
+  display: flex;
+  align-items: center;
+  flex: 0 3 auto;
+  min-width: 0;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.onto-crumbs li + li::before {
+  content: "›";
+  margin: 0 6px;
+  color: var(--fg-soft);
+}
+.onto-crumbs li > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.onto-crumbs li.current {
+  flex-shrink: 1;
+  color: var(--fg);
+  font-size: var(--lc-text-base);
+  font-weight: 600;
+}
+.onto-crumbs button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.onto-crumbs button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.onto-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+.onto-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+}
+.onto-detail-body > * + * {
+  margin-top: var(--lc-space-2);
+}
+.onto-meta-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.onto-meta-grid > div {
+  display: contents;
+}
+.onto-meta-grid dt {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  align-self: baseline;
+}
+.onto-meta-grid dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.onto-warnings {
+  margin: 0;
+  padding-left: 18px;
+}
+.onto-meaning {
+  margin: 0;
+  line-height: 1.5;
+}
+.onto-section-label {
+  color: var(--fg-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.onto-footer {
+  padding-top: var(--lc-space-2);
+  border-top: 1px solid var(--border);
 }
 
 /* The one irreversible control in the console. Weighted so it cannot be mistaken for
