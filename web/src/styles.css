@@ -5474,7 +5474,10 @@ a.login-btn {
   gap: 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  flex-wrap: nowrap;
+  /* The tree pane is resizable, so the controls wrap onto a second line
+     rather than squeezing a segmented control until its buttons clip. */
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 /* The scope as a segmented control, matching the tree | stars switch. */
 .paths-scope {
@@ -5482,6 +5485,7 @@ a.login-btn {
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .paths-scope button {
   padding: 3px 8px;
@@ -5524,6 +5528,7 @@ a.login-btn {
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .paths-nav-switch button {
   padding: 3px 8px;
@@ -10606,10 +10611,6 @@ button.doc-ref-target.external {
 /* Narrow: one pane at a time in the console, the side panel over the body
    (below 960px of document, panel-over),
    the header on two lines (where the document is, then what it is). */
-.paths-console.narrow .paths-toolbar {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
 .paths-console.narrow .paths-view > .pane-rail {
   margin-right: 4px;
 }
