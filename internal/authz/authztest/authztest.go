@@ -34,6 +34,7 @@ func Main(m *testing.M) int {
 		return 1
 	}
 	code := m.Run()
+	// #nosec G304 -- test-only package; path is the temp file created just above
 	b, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "authztest: cannot read the guard's file:", err)

@@ -47,6 +47,7 @@ func noteUnstamped() {
 		}
 	}
 	b.WriteByte('\n')
+	// #nosec G304 G703 -- reached only under go test (testing.Testing()); the path is a temp file authztest.Main creates for this test binary, never request input
 	fh, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
