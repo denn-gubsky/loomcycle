@@ -100,8 +100,11 @@ type WorkspaceLinkConfig struct {
 	// Enabled lets an agent with the link grant declare workspace channels.
 	// Off by default.
 	Enabled bool `yaml:"enabled,omitempty"`
-	// MaxHoldS bounds how long past its last turn a parked interactive run
-	// is held while its workspace's application runs (RFC HL §5, D8b). A
+	// MaxHoldS bounds how long a parked interactive run is held while its
+	// workspace's application runs (RFC HL §5, D8b), counted from the start
+	// of the current park: each park after an operator's turn starts a new
+	// window, and so does a run resumed after a restart or a snapshot
+	// restore, since the resumed run parks anew. A
 	// pointer, as expose.max_lease_s is, so the unset key (nil, the default
 	// 86400) differs from an explicit 0, which turns the hold off. Read it
 	// through MaxHoldSeconds.
