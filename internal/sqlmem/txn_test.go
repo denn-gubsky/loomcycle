@@ -218,6 +218,29 @@ func TestTxn_DefaultTenantIsNotHeldToTheShare(t *testing.T) {
 	m.RollbackRunTxns("run0")
 }
 
+// TestTxn_DefaultTenantIsHeldToTheShareOnceAnotherTenantExists: the exemption
+// above is for a deployment with nobody else in it. Once another tenant has
+// opened a transaction the default tenant has a share like any other, so it
+// can no longer take every slot.
+func TestTxn_DefaultTenantIsHeldToTheShareOnceAnotherTenantExists(t *testing.T) {
+	m := newTestManager(t, Config{MaxOpenTxns: 8, MaxOpenTxnsPerTenant: 2})
+	ctx := context.Background()
+	if _, err := m.BeginTxn(ctx, agentTxnID("runB", "b"), "runB", agentKey("tenantB", "b")); err != nil {
+		t.Fatalf("tenant B begin: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		agent := fmt.Sprintf("a%d", i)
+		if _, err := m.BeginTxn(ctx, agentTxnID("run0", agent), "run0", agentKey(ScopeTenant(""), agent)); err != nil {
+			t.Fatalf("default tenant begin %d of its share of 2: %v", i, err)
+		}
+	}
+	if _, err := m.BeginTxn(ctx, agentTxnID("run0", "a2"), "run0", agentKey(ScopeTenant(""), "a2")); err == nil || !strings.Contains(err.Error(), "for this tenant") {
+		t.Fatalf("default tenant 3rd begin past its share: err = %v, want the tenant-share refusal", err)
+	}
+	m.RollbackRunTxns("run0")
+	m.RollbackRunTxns("runB")
+}
+
 // TestTxn_RollbackRunTxns: run-end cleanup rolls back the tree's open txns.
 func TestTxn_RollbackRunTxns(t *testing.T) {
 	m := newTestManager(t, Config{})

@@ -174,6 +174,13 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		r.fail("Storage backend", storageDetail)
 	}
 
+	// doctor reads the configuration only and opens no database, so it cannot
+	// see the grant; on a Postgres store with several principals it says what
+	// to check (the running server's /healthz reports it when missing).
+	if cfg.StorageBackend() == "postgres" && cfg.DeclaredPrincipals() > 1 {
+		r.warn("SQL Memory temp_file_limit", "several principals on Postgres: check that the SQL Memory admin role holds GRANT SET ON PARAMETER temp_file_limit (Postgres 15+); without it one tenant's spilled sorts can fill the database server's disk. The running server reports a missing grant in /healthz warnings")
+	}
+
 	listenAddr := configListenAddr(cfg)
 	if err := checkPortBindable(listenAddr); err != nil {
 		if isAddrInUse(err) {
@@ -262,6 +269,19 @@ func checkWorkspaces(r *doctorRun, cfg configForDoctor) {
 			"The local worker's host engine runs commands as the runtime's own user with no isolation. %s", ws.LocalTenant, ws.LocalTenantWhy, ws.LocalRoot, ws.Endpoint, live))
 	default:
 		r.pass("Workspaces", fmt.Sprintf("workspace.mode %s — workers attach on %s with a workers:attach token; %s", ws.Mode, ws.Endpoint, live))
+	}
+	switch {
+	case ws.Mode != config.WorkspaceModeLocal && ws.Mode != config.WorkspaceModeLocalRemote:
+	case ws.LocalShared:
+		who := "one principal signs in today, and every principal added later will share it"
+		if ws.SharedReason != "" {
+			who = ws.SharedReason + ": every principal shares it"
+		}
+		r.warn("Workspaces", fmt.Sprintf("workspace.local_shared: true — the local worker runs anyone's commands as the runtime's own user, "+
+			"with its keys, config and store in reach; %s. Run commands on container-engine workers (workspace.mode remote) to separate them", who))
+	default:
+		r.pass("Workspaces", "a single principal signs in, so the local worker is accepted without workspace.local_shared; "+
+			"the boot also counts the live operator tokens in the store and refuses a local worker when more than one principal can sign in")
 	}
 	if ws.PersonalWorkers {
 		r.warn("Personal workers", fmt.Sprintf("workspace.personal_workers on — a user's own machine may attach on %s as a worker of that user's runs, "+
@@ -425,6 +445,10 @@ type DoctorWorkspaces struct {
 	InertGrants []string
 	// PersonalWorkers is workspace.personal_workers (RFC GW P13).
 	PersonalWorkers bool
+	// LocalShared is workspace.local_shared, and SharedReason why more than
+	// one principal can sign in as config shows it ("" for one).
+	LocalShared  bool
+	SharedReason string
 }
 
 // DoctorEmbedder is the configured memory embedder, as doctor reports it.

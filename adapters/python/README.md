@@ -64,6 +64,26 @@ async def main():
 asyncio.run(main())
 ```
 
+## TLS
+
+The default channel is cleartext HTTP/2, fine on a loopback or private link and
+nowhere else: the bearer token is sent with every call. For a remote server turn
+TLS on:
+
+```python
+# System root certificates:
+client = LoomcycleClient(target="loomcycle.example.com:443", auth_token=token, tls=True)
+
+# A private CA (PEM bytes); passing root_certificates implies tls=True:
+with open("ca.pem", "rb") as f:
+    client = LoomcycleClient(target="loomcycle.internal:443", auth_token=token, root_certificates=f.read())
+```
+
+The loomcycle gRPC listener itself serves cleartext; terminate TLS in a proxy in
+front of it (one that speaks HTTP/2). A bearer token on a cleartext channel to a
+non-loopback target raises a `UserWarning`. For other options, such as client
+certificates, build the channel yourself and pass `channel=`.
+
 ## Capturing the run handle
 
 The gRPC server's first two stream frames are synthetic

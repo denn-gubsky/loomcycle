@@ -196,6 +196,9 @@ var layers = []layer{
 			"internal/providers",
 			"internal/recall",
 			"internal/resolve",
+			// Estimates the tokens of a provider call cut off before its usage
+			// report; the loop and the LLM gateway both charge budgets with it.
+			"internal/usageest",
 		},
 		// RFC FE P3: the provider interface and every driver, requiring only
 		// the L0 leaf modules errkind and otel.
@@ -366,6 +369,7 @@ var allowedSideways = []subsystemEdge{
 	// L1
 	{"internal/decision", "internal/providers"},
 	{"internal/recall", "internal/providers"},
+	{"internal/usageest", "internal/providers"},
 
 	// L2
 	{"internal/agents", "internal/hooks"},
@@ -442,6 +446,10 @@ var allowedSideways = []subsystemEdge{
 	// The Workspace tool (RFC GW) opens and uses workspaces through the
 	// core's bookkeeping and dispatcher; nothing in workspace imports tools.
 	{"internal/tools/builtin", "internal/workspace"},
+	// The Workspace tool checks a declaration of channels before it is
+	// written, and the Channel tool an agent's publish on a declared
+	// channel (RFC HL P2); workspacelink imports nothing of tools.
+	{"internal/tools/builtin", "internal/workspacelink"},
 	// A workspace worker converts its workspaces' files in a conversion
 	// child it supervises (RFC GW D34); conversion knows nothing of
 	// workspaces.

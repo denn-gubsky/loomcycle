@@ -58,13 +58,14 @@ func TestResolve_StaticLayerUnderTheStore(t *testing.T) {
 	if decide(alice.Effective, "run", "agent", "admin/x") != authz.Denied {
 		t.Error("a stored binding should reach the config list")
 	}
-	// A stored list of the same name shadows the config one.
+	// A stored list of the same name does not replace the config one: the
+	// config list resolves first (review 2026-11-29 M1).
 	if _, err := st.AclDefPut(ctx, store.AclDefRow{TenantID: "acme", Name: "no-shell", Rules: json.RawMessage(`[{"effect":"deny","actions":["invoke"],"resources":["tool:Write"]}]`)}); err != nil {
 		t.Fatal(err)
 	}
 	alice, _ = r.Resolve(ctx, member("alice"))
-	if decide(alice.Effective, "invoke", "tool", "Bash") != authz.Allowed || decide(alice.Effective, "invoke", "tool", "Write") != authz.Denied {
-		t.Error("the stored no-shell should shadow the config one")
+	if decide(alice.Effective, "invoke", "tool", "Bash") != authz.Denied || decide(alice.Effective, "invoke", "tool", "Write") == authz.Denied {
+		t.Error("the config no-shell should resolve before the stored one")
 	}
 	// A list stored in the shared tenant "" is reachable from acme too.
 	if _, err := st.AclDefPut(ctx, store.AclDefRow{TenantID: "", Name: "shared-list", Rules: json.RawMessage(`[{"effect":"deny","actions":["use"],"resources":["gateway:chat"]}]`)}); err != nil {
@@ -91,8 +92,8 @@ func TestResolve_StaticLayerUnderTheStore(t *testing.T) {
 	}
 }
 
-// ACLSource answers in the resolver's own order: the tenant's live row, the
-// shared tenant's, then config; a retired row and a built-in name are not
+// ACLSource answers in the resolver's own order: config, the tenant's live
+// row, then the shared tenant's; a retired row and a built-in name are not
 // there.
 func TestACLSource_FollowsTheResolversLookupOrder(t *testing.T) {
 	st := newStore(t)
@@ -103,7 +104,7 @@ func TestACLSource_FollowsTheResolversLookupOrder(t *testing.T) {
 	for _, row := range []store.AclDefRow{
 		{TenantID: "acme", Name: "own", Rules: rules},
 		{TenantID: "", Name: "shared", Rules: rules},
-		{TenantID: "acme", Name: "no-shell", Rules: rules}, // shadows the config list
+		{TenantID: "acme", Name: "no-shell", Rules: rules}, // named like the config list, which wins
 		{TenantID: "acme", Name: "gone", Rules: rules},
 	} {
 		if _, err := st.AclDefPut(ctx, row); err != nil {
@@ -114,7 +115,7 @@ func TestACLSource_FollowsTheResolversLookupOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{
-		"own": SourceStore, "shared": SourceStore, "no-shell": SourceStore, "no-admin": SourceConfig,
+		"own": SourceStore, "shared": SourceStore, "no-shell": SourceConfig, "no-admin": SourceConfig,
 		"gone": "", "missing": "", authz.BaselineAdmin: "",
 	} {
 		got, err := r.ACLSource(ctx, "acme", name)

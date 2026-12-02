@@ -632,13 +632,13 @@ Groups, access-control rule lists, the bindings that attach a list to a subject,
 const { names } = await client.listAclDefNames();
 await client.putAclDef({
   name: "support-tier-1",
-  rules: [{ effect: "deny", actions: ["invoke"], resources: ["tool:Bash"] }],
+  rules: [{ effect: "deny", actions: ["invoke"], resources: ["tool:Workspace"] }],
 });
 await client.createAclBinding({ acl: "support-tier-1", subject_kind: "group", subject_id: "support" });
 const why = await client.authzExplain({
   subject: { type: "user", id: "alice" },
   action: { name: "invoke" },
-  resource: { type: "tool", id: "Bash" },
+  resource: { type: "tool", id: "Workspace" },
 });
 console.log(why.decision.outcome, why.traces);
 ```

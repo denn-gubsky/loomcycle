@@ -167,28 +167,8 @@ export class GraphFiles {
    *  them to files they can read and the deputy is gone. The check still
    *  applies there: the same rule in both modes, and stricter. */
   async download(ref: GraphFileRef, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
-    let content: URL;
-    try {
-      content = new URL(ref.contentUrl);
-    } catch {
-      throw new TeamsFileError("host");
-    }
-    if (!hostAllowed(content, this.o.hosts)) throw new TeamsFileError("host", { host: content.hostname });
-    if (!ref.userId) throw new GraphFileRefusal("not_sender_drive");
-    const token = await this.o.token(ref.tenantId, ref.botUserId);
-    if (!token) throw new Error("teams graph token unavailable");
-    let item: { id?: unknown; parentReference?: { driveId?: unknown } | null };
-    let own: string;
-    try {
-      item = (await this.get(`/v1.0/shares/${shareId(ref.contentUrl)}/driveItem?$select=id,name,parentReference`, token, signal)) as typeof item;
-      own = await this.driveOf(ref.userId, token, signal);
-    } catch (err) {
-      if (err instanceof GraphStatusError) throw new TeamsFileError("status", { status: err.status });
-      throw err;
-    }
-    const driveId = item.parentReference?.driveId;
-    if (typeof item.id !== "string" || !item.id || typeof driveId !== "string" || driveId !== own) throw new GraphFileRefusal("not_sender_drive");
-    const url = `${this.base}/v1.0/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(item.id)}/content`;
+    const { token, itemId, driveId } = await this.ownItem(ref, signal);
+    const url = `${this.base}/v1.0/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}/content`;
     const res = await this.doFetch(url, { method: "GET", headers: { Authorization: `Bearer ${token}` }, redirect: "manual", signal });
     if (res.status >= 300 && res.status < 400) {
       await res.body?.cancel().catch(() => undefined);
@@ -233,6 +213,47 @@ export class GraphFiles {
     if (typeof chat.id !== "string" || !chat.id || chat.chatType !== "oneOnOne") throw new LookupStop("chat");
     this.remember(this.chats, key, chat.id);
     return chat.id;
+  }
+
+  /** ownItem resolves a link to its drive item and checks the item is in the
+   *  sender's own drive, returning it with the token used. A refusal is a
+   *  GraphFileRefusal("not_sender_drive"). */
+  private async ownItem(ref: Pick<GraphFileRef, "contentUrl" | "userId" | "tenantId" | "botUserId">, signal: AbortSignal): Promise<{ token: string; itemId: string; driveId: string }> {
+    let content: URL;
+    try {
+      content = new URL(ref.contentUrl);
+    } catch {
+      throw new TeamsFileError("host");
+    }
+    if (!hostAllowed(content, this.o.hosts)) throw new TeamsFileError("host", { host: content.hostname });
+    if (!ref.userId) throw new GraphFileRefusal("not_sender_drive");
+    const token = await this.o.token(ref.tenantId, ref.botUserId);
+    if (!token) throw new Error("teams graph token unavailable");
+    let item: { id?: unknown; parentReference?: { driveId?: unknown } | null };
+    let own: string;
+    try {
+      item = (await this.get(`/v1.0/shares/${shareId(ref.contentUrl)}/driveItem?$select=id,name,parentReference`, token, signal)) as typeof item;
+      own = await this.driveOf(ref.userId, token, signal);
+    } catch (err) {
+      if (err instanceof GraphStatusError) throw new TeamsFileError("status", { status: err.status });
+      throw err;
+    }
+    const driveId = item.parentReference?.driveId;
+    if (typeof item.id !== "string" || !item.id || typeof driveId !== "string" || driveId !== own) throw new GraphFileRefusal("not_sender_drive");
+    return { token, itemId: item.id, driveId };
+  }
+
+  /** isSenderDrive says a link names a file in the sender's own OneDrive, for
+   *  the attachment path to check before it sends the bot's file token. A
+   *  link anywhere else is false; any other failure throws. */
+  async isSenderDrive(ref: Pick<GraphFileRef, "contentUrl" | "userId" | "tenantId" | "botUserId">, signal: AbortSignal): Promise<boolean> {
+    try {
+      await this.ownItem(ref, signal);
+      return true;
+    } catch (err) {
+      if (err instanceof GraphFileRefusal) return false;
+      throw err;
+    }
   }
 
   /** driveOf is the id of the sender's own OneDrive. */

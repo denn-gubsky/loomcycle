@@ -173,6 +173,7 @@ LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
 LOOMCYCLE_SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')" \
 LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST="127.0.0.1/32,127.0.0.2/32" \
 LOOMCYCLE_AUDIT_LOG_PATH="$TEST_DIR/audit.jsonl" \
+LOOMCYCLE_AUDIT_STORE=1 \
 LOOMCYCLE_WORKSPACE_HOST_EGRESS=1 \
 ${CORE_ENV[@]+"${CORE_ENV[@]}"} \
   ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &

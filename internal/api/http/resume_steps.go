@@ -862,8 +862,8 @@ func (r *resumeAttempt) buildRunOptions() {
 		CloseSteerIfEmpty:   closeSteer,
 		OnChannel:           r.listener.onChannelOrNil(),
 		ChannelBacklog:      r.listener.backlogOrNil(),
-		IdleTimeout:         s.resumedIdleTimeout(run), // a restored chat waits for its operator as a live one does
-		IdleExtend:          s.resumedIdleExtend(run),  // and a leased page keeps it as it keeps a live one
+		IdleTimeout:         s.resumedIdleTimeout(run),            // a restored chat waits for its operator as a live one does
+		IdleExtend:          s.resumedIdleExtend(run, r.stateful), // and a leased page or a linked application keeps it as it keeps a live one
 		Effort:              effort,
 		MarkStalled:         s.markStalledFn(providerID, model),
 		ObserveCall:         s.callObserver(run.ID),
@@ -904,6 +904,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		ReResolveOnOperatorTurn: s.reResolveOnOperatorTurnFn(run.ID, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted, runCfg.Routing, liveInterruption),
 		PauseGate:               gate,
 		BudgetGate:              s.budgetGate(run.TenantID, run.UserID),
+		ChargeEstimate:          s.estimateCharger(r.runCtx, run.ID, r.rid),
 
 		// The RECORD's tool_choice, not resumedToolChoice: the baseline is what
 		// the run holds, so a choice resume dropped as spent is not re-forced.

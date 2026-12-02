@@ -126,7 +126,7 @@ func newACLLiveFixture(t *testing.T, live bool, change func(st store.Store), scr
 	cfg.Defaults.Provider = "scripted"
 	cfg.Env.AuthToken = "legacy-admin-secret"
 	cfg.Env.OperatorTokenPepper = testTokenPepper
-	cfg.Env.ACLLive = live
+	cfg.Env.ACLLive, cfg.Env.ACLLiveSet = live, true
 	cfg.Agents = map[string]config.AgentDef{
 		"worker": {Model: "stub-model", Tools: []string{"Change", "Bash", "Agent"}, SystemPrompt: "worker"},
 		"child":  {Model: "stub-model", Tools: []string{"Change", "Bash"}, SystemPrompt: "child"},

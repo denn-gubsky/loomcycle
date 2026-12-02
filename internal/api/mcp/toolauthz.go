@@ -595,7 +595,7 @@ var mcpOpsInBody = map[string]string{
 	"document":          "one route; the Document tool asks each op's verb of the document it resolves",
 	"history":           "one route; the History tool reads only the caller's own scopes",
 	"evaluation":        "one route; the Evaluation tool holds each op to the token's evaluation scopes",
-	"crypto":            "one route; the Crypto tool asks use of each key it resolves",
+	"crypto":            "one route; the Crypto tool asks use crypto:<scope> of each stored key it resolves, and use credential:<scope>:<name> of a cred key",
 	"credentialdef":     "one route; CredentialDef asks use or manage of the credential each op names",
 	"operatortokendef":  "one route; the token tool asks mint, manage or read of the tokens each op acts on",
 	"groupdef":          "the family's weakest verb; the shared operation asks manage of a write",

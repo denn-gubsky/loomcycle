@@ -37,9 +37,10 @@ func noLinkBelow(base, p string) error {
 }
 
 // RawDockerSocket reports whether a docker CLI with DOCKER_HOST set to host
-// talks to the daemon's own socket (unset is the default unix socket), which
+// may talk to the daemon's own socket (unset is the default unix socket), which
 // is as good as root on the daemon's host (RFC HJ §1, D4). A worker on the
-// container engine should talk to the docker filter instead.
+// container engine should talk to the docker filter instead; a unix socket
+// may be the filter's own, which only asking the socket tells apart.
 func RawDockerSocket(host string) bool {
 	host = strings.TrimSpace(host)
 	return host == "" || strings.HasPrefix(host, "unix://")

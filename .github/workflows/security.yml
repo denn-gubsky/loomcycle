@@ -33,7 +33,7 @@ permissions:
 jobs:
   govulncheck:
     name: govulncheck (${{ matrix.module }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home-light"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main-light"]')) || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,7 +60,7 @@ jobs:
           go-version: "1.26.x"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       # PINNED. Bumping the scanner is a deliberate change, not something a
       # moving tag does to an unrelated PR. dependabot does not update a
@@ -78,7 +78,7 @@ jobs:
 
   gosec:
     name: gosec report (${{ matrix.module }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home-light"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main-light"]')) || 'ubuntu-latest' }}
     permissions:
       contents: read
       security-events: write
@@ -109,7 +109,7 @@ jobs:
           go-version: "1.26.x"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       # PINNED; dependabot does not update it either.
       - name: Install gosec
@@ -207,7 +207,7 @@ jobs:
   # Teams SDK), not by weakening this gate.
   npm-audit:
     name: npm audit
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home-light"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main-light"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -241,7 +241,7 @@ jobs:
   # audited, matching --omit=dev above.
   pip-audit:
     name: pip-audit (Python adapter)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home-light"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main-light"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

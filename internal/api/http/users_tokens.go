@@ -209,6 +209,51 @@ func (s *Server) SetTokenAudit(sink audit.Sink) { s.tokenAudit = sink }
 // stream, which a reload raising the audit posture needs.
 func (s *Server) SetAuditStreamRunning(on bool) { s.auditStream = on }
 
+// AuditStreamMintRefusal returns the error that refuses minting a token named
+// name in tenant when the mint would make the posture require the
+// store-backed audit stream (more than one principal) on a server that did
+// not open the stream at boot, or nil. The posture is decided at boot
+// (storedPrincipals), so before this check a single-operator deployment that
+// minted its second credential ran multi-principal with nothing recorded to
+// the store until a restart, and the mint itself was not chained (review
+// 2026-11-29, A-4/B-4; ruling R8). A name that already holds a live token adds
+// no principal (a rotation, a re-mint under the same name). A store that
+// cannot count refuses: the mint is a grant.
+func (s *Server) AuditStreamMintRefusal(ctx context.Context, tenant, name string) error {
+	// A posture the config already requires the stream for (a gate, strict
+	// mode, two config credentials) refused to boot without it, so there is
+	// nothing a mint can change.
+	if s.auditStream || s.store == nil || s.cfg().AuditStoreRequired() {
+		return nil
+	}
+	names, err := s.store.OperatorTokenDefListNames(ctx)
+	if err != nil {
+		return fmt.Errorf("counting the live tokens that decide the audit posture: %w", err)
+	}
+	n, held := 0, false
+	for _, nm := range names {
+		if !nm.HasCurrent {
+			continue
+		}
+		n++
+		if nm.TenantID == tenant && nm.Name == name {
+			held = true
+		}
+	}
+	if !held {
+		n++
+	}
+	if r := s.cfg().AuditRequiredReason(n); r != "" {
+		return fmt.Errorf("%w: this token would make the deployment require the store-backed audit stream (%s), "+
+			"which this server did not open at boot. Set LOOMCYCLE_SECRET_KEY (and leave LOOMCYCLE_AUDIT_STORE "+
+			"unset or 1), restart, and mint again", errAuditStreamRequired, r)
+	}
+	return nil
+}
+
+// errAuditStreamRequired marks AuditStreamMintRefusal's refusal.
+var errAuditStreamRequired = errors.New("audit stream required")
+
 // tokenEvent is the audit record of a user-token change.
 func tokenEvent(ctx context.Context, action string, row store.OperatorTokenDefRow) audit.Event {
 	ev := audit.Event{
@@ -481,8 +526,10 @@ func (s *Server) retireUserTokensBeyond(ctx context.Context, tenant, subject str
 // role and is left to the operator-token surface. Returns the rows retired —
 // on an error too, and the cache is flushed for those, so a retire that
 // faulted part-way does not leave the ones it did retire authenticating from
-// the cache.
-func (s *Server) retireDelegatedUserTokens(ctx context.Context, tenant, subject string) ([]store.OperatorTokenDefRow, error) {
+// the cache. members and personal choose what it retires: the person's
+// sign-in tokens, and the personal worker token an operator minted for their
+// machine (teardownKinds says which teardown ends which).
+func (s *Server) retireDelegatedUserTokens(ctx context.Context, tenant, subject string, members, personal bool) ([]store.OperatorTokenDefRow, error) {
 	rows, err := s.store.OperatorTokenDefListBySubject(ctx, tenant, subject)
 	if err != nil {
 		return nil, err
@@ -496,6 +543,9 @@ func (s *Server) retireDelegatedUserTokens(ctx context.Context, tenant, subject 
 	}()
 	for _, row := range rows {
 		if !isDelegatedUserToken(row, tenant, subject) || !tokenActive(row) {
+			continue
+		}
+		if worker := isPersonalWorkerToken(row); (worker && !personal) || (!worker && !members) {
 			continue
 		}
 		if err := s.store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, now); err != nil {
@@ -725,6 +775,14 @@ func (s *Server) handleMintUserToken(w http.ResponseWriter, r *http.Request) {
 	row.ExpiresAt = expiresAt
 	row.RestrictionsJSON = restrictionsJSON
 	row.Authority = authority
+	if err := s.AuditStreamMintRefusal(r.Context(), row.TenantID, row.Name); err != nil {
+		if errors.Is(err, errAuditStreamRequired) {
+			writeJSONError(w, http.StatusConflict, "audit_stream_required", err.Error())
+		} else {
+			writeJSONError(w, http.StatusServiceUnavailable, "mint_failed", err.Error())
+		}
+		return
+	}
 	ev, err := s.tokenIntent(r.Context(), "create", row)
 	if err != nil {
 		writeAuditUnavailable(w)

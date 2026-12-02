@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
@@ -250,6 +251,7 @@ func (b *boot) wireAuth() {
 		AdminPrincipalDeclared: srv.AdminPrincipalResolved,
 		ConfigTenants:          cfg.PrincipalTenants(),
 		PersonalWorkers:        srv.PersonalWorkersOn,
+		MintNeedsAuditStream:   srv.AuditStreamMintRefusal,
 	})
 	// RFC L Decision 11: per-replica auth-token resolution cache. Default
 	// 30s TTL; LOOMCYCLE_AUTH_CACHE_TTL_SECONDS=0 disables it (direct
@@ -266,8 +268,8 @@ func (b *boot) wireAuth() {
 	aclResolver := aclres.New(storeIface, aclMode, time.Duration(cfg.Env.ACLCacheTTLSeconds)*time.Second)
 	srv.SetACLResolver(aclResolver)
 	srv.ReportUnenforceableACLs(context.Background())
-	// A stored list that shadows a config-declared one still resolves first;
-	// name each so the operator can rename it (it cannot be created now).
+	// A stored list named like a config-declared one applies nowhere (the
+	// config list resolves first); name each so the operator can rename it.
 	srv.ReportACLShadows(context.Background(), slog.Default())
 	// The Identity tool compiles another person's set (can, explain) and
 	// reads the config-declared groups through the same resolver.
@@ -276,7 +278,12 @@ func (b *boot) wireAuth() {
 	// the tenant may read, decided by the same rules (the sweeper's Document is
 	// handed this one in startBackground).
 	b.documentTool.Audience = aclResolver
-	slog.Info("authz: access control (LOOMCYCLE_ACL)", "mode", aclMode, "set_cache_ttl_seconds", cfg.Env.ACLCacheTTLSeconds, "live", cfg.Env.ACLLive)
+	// LOOMCYCLE_ACL_LIVE unset follows the mode: live for a tenant under enforce.
+	live := "on under enforce"
+	if cfg.Env.ACLLiveSet {
+		live = strconv.FormatBool(cfg.Env.ACLLive)
+	}
+	slog.Info("authz: access control (LOOMCYCLE_ACL)", "mode", aclMode, "set_cache_ttl_seconds", cfg.Env.ACLCacheTTLSeconds, "live", live)
 	// Delegated user-token mints and revocations, sign-ins, gate management
 	// and ACL denials and edits are recorded to the same sink as
 	// operator-token mutations. Not wired when there is none: the handler
