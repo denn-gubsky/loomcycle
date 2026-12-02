@@ -6541,14 +6541,22 @@ h6.doc-chunk-title {
   border-radius: 4px;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
 }
-.console-menu-list a {
+.console-menu-list a,
+.console-page .console-menu-list button {
   padding: 5px 10px;
   border-radius: 3px;
   color: var(--fg);
   text-decoration: none;
   white-space: nowrap;
 }
-.console-menu-list a:hover {
+.console-page .console-menu-list button {
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.console-menu-list a:hover,
+.console-page .console-menu-list button:hover {
   background: var(--bg-soft);
   color: var(--accent);
 }
@@ -6963,34 +6971,6 @@ h6.doc-chunk-title {
 
 /* Credentials create form (RFC AR) — a single responsive row of name / value /
    scope / submit that wraps on narrow viewports. */
-.cred-create {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-2);
-  align-items: center;
-  margin: var(--lc-space-2) 0;
-}
-.cred-create input {
-  flex: 1 1 200px;
-  min-width: 0;
-  padding: 6px 10px;
-  font-size: var(--lc-text-sm);
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  background: var(--lc-surface);
-  color: var(--lc-text);
-}
-.cred-create select {
-  padding: 6px 10px;
-  font-size: var(--lc-text-sm);
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  background: var(--lc-surface);
-  color: var(--lc-text);
-}
-.cred-table {
-  margin-top: var(--lc-space-2);
-}
 
 /* Buttons */
 .primary-btn,
@@ -10450,4 +10430,23 @@ button.danger:disabled {
 }
 .console-page .routing-provider-chip {
   cursor: pointer;
+}
+
+/* Credentials (/credentials, /me/credentials): notes above the detail pane, the
+   forms' longer field labels, the retired-version buttons. */
+.cred-notes {
+  margin: 8px 8px 0;
+  flex: none;
+}
+.cred-form {
+  max-width: 36rem;
+}
+.cred-form input:disabled,
+.cred-form select:disabled {
+  opacity: 0.7;
+}
+.cred-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
