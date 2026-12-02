@@ -467,14 +467,15 @@ func WorkspacePin(ctx context.Context, q Querier, tenantID, id, fromOwnerRunID s
 
 // WorkspaceUnpin parks a durable row its run holds: the parked key, which
 // no run id can be, and no agent, root or shares, so no run-keyed read
-// reaches it until the next pin (RFC GW P12 plan D-P12-1).
+// reaches it until the next pin (RFC GW P12 plan D-P12-1). Its channel
+// declaration goes too: the next run declares again (RFC HL P2, ruling 2).
 func WorkspaceUnpin(ctx context.Context, q Querier, tenantID, id, fromRunID string) (bool, error) {
 	if fromRunID == "" {
 		return false, fmt.Errorf("workspace unpin: the run that holds it is required")
 	}
 	d := q.Dialect()
 	n, err := q.Exec(ctx,
-		`UPDATE workspaces SET owner_kind = ?, owner_run_id = ?, owner_agent_id = '', root_run_id = '', shares = '[]', updated_at = ?
+		`UPDATE workspaces SET owner_kind = ?, owner_run_id = ?, owner_agent_id = '', root_run_id = '', shares = '[]', channels = NULL, updated_at = ?
 		 WHERE tenant_id = ? AND id = ? AND lifetime = ? AND owner_kind = ? AND owner_run_id = ?`,
 		store.WorkspaceOwnerParked, store.WorkspaceParkedKey(id), d.TimeArg(time.Now().UTC()),
 		tenantID, id, store.WorkspaceLifetimeDurable, store.WorkspaceOwnerRun, fromRunID)

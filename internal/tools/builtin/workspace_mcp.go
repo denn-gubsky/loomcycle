@@ -5,6 +5,11 @@ import (
 	"sort"
 )
 
+// workspaceNotOverMCPArgs are arguments of an MCP op that the tool refuses
+// over the MCP server whatever their value, so the schema does not offer
+// them: channels (RFC HL P2, ruling 3).
+var workspaceNotOverMCPArgs = map[string]bool{"channels": true}
+
 // WorkspaceMCPSchema is the Workspace tool's input schema cut to what it
 // takes over loomcycle's MCP server (RFC GW D35): the op enum is
 // WorkspaceMCPOps, and the properties are those ops' arguments. Derived from
@@ -22,7 +27,7 @@ func WorkspaceMCPSchema() (json.RawMessage, bool) {
 	keep := map[string]bool{}
 	for _, op := range WorkspaceMCPOps {
 		for _, arg := range workspaceOpArgs[op] {
-			keep[arg] = true
+			keep[arg] = !workspaceNotOverMCPArgs[arg]
 		}
 	}
 	out := map[string]json.RawMessage{}
