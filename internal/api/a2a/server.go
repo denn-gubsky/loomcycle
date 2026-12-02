@@ -271,8 +271,9 @@ func (s *Server) RegisterGRPC(g *grpc.Server) {
 // MCP, or the gRPC service. The binding endpoints are intentionally NOT
 // wrapped in loomcycle's bearer authMiddleware: A2A auth happens inside
 // the SDK handler via the principalInterceptor, mapping the peer's own
-// credential to a run principal. The ?extended=true card variant IS
-// gated behind the supplied admin-auth middleware.
+// credential to a run principal. The /extended card route IS wrapped in
+// the supplied auth middleware, and its handler then binds the card to the
+// caller's own tenant (mayReadExtendedCard).
 //
 // authMiddleware wraps only the extended-card surface; pass the same
 // recoveryMiddleware(authMiddleware(...)) chain the rest of /v1/_* uses.
@@ -402,27 +403,36 @@ func splitTenantPrefix(p string) (tenant, rest string, ok bool) {
 
 // handleAgentCard serves the base (unauthenticated) AgentCard. The
 // ?extended=true query is honoured here too for clients that prefer the
-// query form over the /extended path, but only when the request carries
-// valid admin auth — otherwise it silently serves the base card so an
-// unauth'd ?extended=true never leaks the extended surface.
+// query form over the /extended path, but only for a caller who may read
+// this tenant's extended card (mayReadExtendedCard) — otherwise it
+// silently serves the base card, so a refused ?extended=true never leaks
+// the extended surface.
 func (s *Server) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	tenant := s.tenantFromRequest(r)
-	extended := r.URL.Query().Get("extended") == "true" && s.adminAuthed(r)
+	extended := r.URL.Query().Get("extended") == "true" && s.mayReadExtendedCard(r, tenant)
 	s.writeCard(w, r, tenant, extended)
 }
 
-// handleExtendedCard serves the full card; the caller (Mount) has
-// already wrapped it in admin auth, so reaching here means authorized.
+// handleExtendedCard serves the full card. Mount wraps it in the HTTP
+// auth chain, which authenticates the caller; the card's tenant comes from
+// routing (host label or path), so the caller is still checked against it
+// here. A refusal is an opaque 404, as a cross-tenant read of a tenant's
+// definitions is elsewhere.
 func (s *Server) handleExtendedCard(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	s.writeCard(w, r, s.tenantFromRequest(r), true)
+	tenant := s.tenantFromRequest(r)
+	if !s.mayReadExtendedCard(r, tenant) {
+		http.NotFound(w, r)
+		return
+	}
+	s.writeCard(w, r, tenant, true)
 }
 
 // writeCard resolves the active card fresh per request (so a substrate
@@ -477,15 +487,42 @@ func (s *Server) cardURLAnchors(tenant string) (base, prefix string) {
 	return s.baseURL, ""
 }
 
-// adminAuthed reports whether the request carries valid admin bearer
-// auth, reusing the frontier Authenticator. Used to gate the
-// ?extended=true query form (the /extended path is gated by middleware).
-func (s *Server) adminAuthed(r *http.Request) bool {
+// mayReadExtendedCard reports whether the caller may read tenant's
+// extended card: an admin may read any tenant's, an operator
+// (substrate:tenant) only its own tenant's, and nobody else. The card's
+// tenant is routing's; the caller's is its credential's, so a member of
+// one tenant cannot name another tenant's host or path to read its card.
+//
+// The /extended route reaches here behind the HTTP auth chain, which put
+// the principal on ctx. The ?extended=true query form rides the public
+// base-card route, so it authenticates through the A2A frontier
+// Authenticator; a request it refuses is refused here.
+func (s *Server) mayReadExtendedCard(r *http.Request, tenant string) bool {
+	if p, ok := auth.PrincipalFromContext(r.Context()); ok {
+		return principalMayReadExtendedCard(&p, tenant)
+	}
 	if s.deps.Auth == nil {
 		// No authenticator configured ⇒ open mode (dev). Treat as
 		// authorized, matching authMiddleware's open-mode behaviour.
 		return true
 	}
-	_, ok := s.deps.Auth(r.Context(), r.Header)
-	return ok
+	peer, ok := s.deps.Auth(r.Context(), r.Header)
+	if !ok {
+		return false
+	}
+	return principalMayReadExtendedCard(peer.Principal, tenant)
+}
+
+// principalMayReadExtendedCard is mayReadExtendedCard's rule for one
+// resolved caller. A nil principal is open mode (the frontier
+// authenticates nobody, see Peer.Principal), which reads every card as
+// the HTTP plane's open mode does.
+func principalMayReadExtendedCard(p *auth.Principal, tenant string) bool {
+	if p == nil {
+		return true
+	}
+	if auth.HasScope(p.Scopes, auth.ScopeAdmin) {
+		return true
+	}
+	return p.TenantID == tenant && auth.HasScope(p.Scopes, auth.ScopeTenant)
 }

@@ -52,7 +52,7 @@ DELETE /v1/workspaces/exposures/x/x/x/y	runs:read	false	read run:*
 DELETE /v1/workspaces/exposures/x/x/x/y/z	runs:read	false	read run:*
 DELETE /v1/workspaces/exposures/x/y	runs:read	false	read run:*
 DELETE /v1/workspaces/exposures/x/y/x/y	runs:read	false	read run:*
-GET /.well-known/agent-card.json/extended	any	false	-
+GET /.well-known/agent-card.json/extended	substrate:tenant	false	-
 GET /.well-known/oauth-authorization-server	any	false	-
 GET /healthz	any	false	-
 GET /metrics	substrate:admin	false	read runtime:metrics
@@ -228,7 +228,7 @@ GET /v1/workspaces/exposures/x/x/x/y	runs:read	false	read run:*
 GET /v1/workspaces/exposures/x/x/x/y/z	runs:read	false	read run:*
 GET /v1/workspaces/exposures/x/y	runs:read	false	read run:*
 GET /v1/workspaces/exposures/x/y/x/y	runs:read	false	read run:*
-HEAD /.well-known/agent-card.json/extended	any	false	-
+HEAD /.well-known/agent-card.json/extended	substrate:tenant	false	-
 HEAD /.well-known/oauth-authorization-server	any	false	-
 HEAD /healthz	any	false	-
 HEAD /metrics	substrate:admin	false	read runtime:metrics
