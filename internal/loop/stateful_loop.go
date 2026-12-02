@@ -445,6 +445,9 @@ func (r *statefulLoop) request(ctx context.Context, iter int) (providers.Request
 // the run's total, the footprint eviction measures, and a per-call usage event.
 func (r *statefulLoop) callModel(ctx context.Context, req providers.Request) (emitStateCall, error) {
 	call, err := callForEmitState(ctx, r.opts.Provider, req, r.opts.Now, r.opts.PriceCall)
+	if call.cutOff > 0 && r.opts.ChargeEstimate != nil {
+		r.opts.ChargeEstimate(call.cutOff)
+	}
 	usage := call.usage
 	addUsage(&r.total, usage)
 	if usage != nil {

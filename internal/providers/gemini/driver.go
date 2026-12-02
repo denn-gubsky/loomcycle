@@ -216,7 +216,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	out := make(chan providers.Event, 16)
 	go func() {
 		defer cancelStream()
-		streamEvents(streamCtx, resp.Body, out, req.Model, credSource, credScopeID)
+		streamEvents(streamCtx, resp.Body, out, req.Model, credSource, credScopeID, req.OnPartialUsage)
 	}()
 	return out, nil
 }
@@ -571,7 +571,7 @@ type chunkUsage struct {
 	ThoughtsTokenCount int `json:"thoughtsTokenCount"`
 }
 
-func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, requestModel, credSource, credScopeID string) {
+func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, requestModel, credSource, credScopeID string, onPartial func(providers.Usage)) {
 	defer body.Close()
 	defer close(out)
 
@@ -647,6 +647,11 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 				OutputTokens:    c.UsageMetadata.CandidatesTokenCount,
 				CacheReadTokens: c.UsageMetadata.CachedContentTokenCount,
 				Model:           model,
+			}
+			// The counts so far, for a call cut off before the stream ends
+			// (Request.OnPartialUsage); the last one still rides on done.
+			if onPartial != nil {
+				onPartial(*usage)
 			}
 		}
 	}

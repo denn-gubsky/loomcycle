@@ -7335,6 +7335,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		OnHeartbeat:         subHeartbeat,
 		PauseGate:           subGate,
 		BudgetGate:          s.budgetGate(subIdentity.TenantID, subIdentity.UserID),
+		ChargeEstimate:      s.estimateCharger(ctx, subRunID, subRID),
 		MaxTokens:           def.MaxTokens,        // 0 → driver default
 		MaxContextTokens:    def.MaxContextTokens, // RFC CJ; 0 → provider/driver default
 		MaxIterations:       def.MaxIterations,    // 0 → loop default (16)

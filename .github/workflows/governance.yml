@@ -1,0 +1,39 @@
+name: Governance
+
+# Weekly checks that the repository's own controls still hold: the `main`
+# ruleset matches .github/rulesets/main-protect.json, and no code-scanning
+# alert sits open untriaged. Neither changes with a commit, so a push-driven
+# job would never see the drift; the schedule is what does.
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/rulesets/**
+      - .github/workflows/governance.yml
+      - scripts/ci/ruleset-check.sh
+      - scripts/ci/code-scanning-open.sh
+
+permissions:
+  contents: read
+  security-events: read
+
+jobs:
+  ruleset-drift:
+    name: Ruleset drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/ci/ruleset-check.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  open-alerts:
+    name: Open code-scanning alerts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/ci/code-scanning-open.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

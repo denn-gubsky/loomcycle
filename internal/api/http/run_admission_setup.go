@@ -575,6 +575,7 @@ func (a *runAdmission) buildOptions() {
 		InitialObservation:  seed.Observation,
 		PauseGate:           a.gate,
 		BudgetGate:          s.budgetGate(a.effectiveTenantID, a.effectiveUserID),
+		ChargeEstimate:      s.estimateCharger(a.runParent, a.runID, a.rid),
 		OnEvent:             a.emit,
 		OnHeartbeat:         a.heartbeat,
 		MaxTokens:           a.agentDef.MaxTokens,      // RFC DC: the run's own budget
