@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -49,7 +50,7 @@ func TestRunStart_RecordsThatItStartedOnAStaticAgent(t *testing.T) {
 		calls:   map[string]int{},
 	}
 	srv, st, ts := spawnCeilingServer(t, cfg, prov, nil)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	first := postAgentRun(t, st, ts, "yaml-agent")
 	if !recordedStatic(t, first) {
@@ -155,7 +156,7 @@ func shadowWithRegistration(t *testing.T, st store.Store, tenant string) {
 // agent does: an active tenant version with v2's prompt and the wider tools.
 func shadowWithAgentDef(t *testing.T, st store.Store, tenant string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, err := st.AgentDefCreate(ctx, store.AgentDefRow{
 		DefID: "def_" + tenant + "_worker", Name: "worker", Version: 1, TenantID: tenant,
 		Definition: []byte(workerDef("prompt v2", "Narrow", "Wider")), CreatedAt: time.Now(),
@@ -243,7 +244,7 @@ func TestResumedRun_WhoseStaticAgentWasRemovedFailsWithoutRunning(t *testing.T) 
 // registration that has shadowed the static agent since.
 func TestResumedRun_OfAStaticAgentWithNoRecordedMarkerResumesByName(t *testing.T) {
 	f := newVersionFixture(t, staticWorkerConfig(), toolCallTurn("tu_w", "Wider", `{}`), endTurn())
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := f.st.CreateSession(ctx, "acme", "worker", "alice")
 	if err != nil {
 		t.Fatal(err)

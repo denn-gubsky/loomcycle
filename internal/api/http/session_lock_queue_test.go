@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -99,7 +100,7 @@ func queuedSessionTurn(t *testing.T, url func(base, sessionID string) (string, s
 	locker = newFakeClusterLocker()
 	s.sessionLockPG = locker
 
-	holder = startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
+	holder = startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
 	holder.ids(t)
 
 	ts = httptest.NewServer(s.Mux())

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
@@ -80,10 +81,10 @@ func TestQueuedRun_StoresItsRequestWithTheSecretsSealed(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
 	s.SetQueueSealer(testSealer(t, 1))
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
 	holder.ids(t)
 
-	queued := startRunOnce(s, context.Background(), runner.RunInput{
+	queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: "r", TenantID: "acme", UserID: "alice", Segments: oneUserSeg("the queued prompt"),
 		UserBearer: testQueueBearer, UserCredentials: map[string]string{"github": "ghp-the-credential-value"},
 		Metadata: map[string]any{"ticket": "T-1"},
@@ -218,7 +219,7 @@ func eventTypes(evs []store.Event) []string {
 func TestRestartQueuedRuns_KeepsTheQueueOrder(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 	first := queuedFixture(t, s, "a_qfirst", "", runner.RunInput{Agent: "r", Segments: oneUserSeg("1")}, "")
 	time.Sleep(2 * time.Millisecond)
@@ -244,7 +245,7 @@ func TestRestartQueuedRuns_KeepsTheQueueOrder(t *testing.T) {
 func TestHandleRuns_QueuedRunStoresItsRequest(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
 	ts := httptest.NewServer(s.Mux())
@@ -284,9 +285,9 @@ func TestQueuedRun_DoesNotStartWhileThePauseLasts(t *testing.T) {
 	s.sem = concurrency.New(1, 8, 0)
 	pm := pause.NewManager(s.store, 50*time.Millisecond)
 	s.SetPauseManager(pm)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holderAgent, _ := holder.ids(t)
-	queued := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("waits")})
+	queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("waits")})
 	_, runID := queued.ids(t)
 	queued.waitEvents(t, providers.EventQueued, 1)
 
@@ -413,11 +414,11 @@ func TestQueuedRun_KeepsCredentialsNoUserScope(t *testing.T) {
 	defer close(gate)
 	s.sem = concurrency.New(1, 8, 0)
 	s.SetQueueSealer(testSealer(t, 1))
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
 	holder.ids(t)
 
 	for _, creds := range []map[string]string{nil, {"github": "$cred:gh"}} {
-		queued := startRunOnce(s, context.Background(), runner.RunInput{
+		queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 			Agent: "r", TenantID: "acme", UserID: "bob", Segments: oneUserSeg("a webhook's run"),
 			UserCredentials: creds, CredentialsNoUserScope: true,
 		})

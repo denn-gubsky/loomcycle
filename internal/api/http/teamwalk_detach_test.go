@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -125,7 +126,7 @@ func (h *detachHarness) startAgent(principal *auth.Principal, restricted bool) s
 	if err != nil {
 		h.t.Fatalf("starter run: %v", err)
 	}
-	ctx, stop := context.WithCancelCause(context.Background())
+	ctx, stop := context.WithCancelCause(authz.WithMode(context.Background(), authz.ModeCompat))
 	h.t.Cleanup(func() { stop(nil) })
 	if err := h.srv.cancelReg.Register(cancel.Entry{AgentID: agentID, RunID: runID, SessionID: sessionID, UserID: "alice"}, stop); err != nil {
 		h.t.Fatalf("register starter: %v", err)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -58,7 +59,7 @@ func TestTenantReachableReads_AreOpaqueCrossTenant(t *testing.T) {
 	}
 
 	withPrincipal := func(r *http.Request, tenant, subject string) *http.Request {
-		return r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{
+		return r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{
 			TenantID: tenant, Subject: subject, Scopes: []string{auth.ScopeRunsRead},
 		}))
 	}

@@ -290,7 +290,7 @@ func TestMemorySearchEndpoint_NoFilterIsByteIdentical(t *testing.T) {
 	// And the principal's own tenant: a body cannot name another one.
 	req := httptest.NewRequest(http.MethodPost, "/v1/_memory/search",
 		strings.NewReader(`{"query":"audit","scope":"user","scope_id":"alice","tenant":"B"}`)).
-		WithContext(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "A", Subject: "op", Scopes: []string{auth.ScopeAdmin}}))
+		WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "A", Subject: "op", Scopes: []string{auth.ScopeAdmin}}))
 	rec := httptest.NewRecorder()
 	s.handleMemorySearch(rec, req)
 	if !bytes.Equal(rec.Body.Bytes(), plain) {
@@ -316,7 +316,7 @@ func TestMemorySearchEndpoint_ACLLimitedCallerSendsNoDeniedID(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/v1/_memory/search",
 		strings.NewReader(`{"query":"audit","scope":"user","scope_id":"alice","top_k":50,"exclude_under_paths":["/nowhere"]}`)).
-		WithContext(auth.WithPrincipal(context.Background(), auth.Principal{
+		WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "A", Subject: "op", Scopes: []string{auth.ScopeTenant}, Effective: eff,
 		}))
 	rec := httptest.NewRecorder()

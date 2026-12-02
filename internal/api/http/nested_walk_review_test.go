@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -104,7 +105,7 @@ func TestTeamMember_NestedWalkDoesNotInheritTheEnclosingReviewArming(t *testing.
 	h.ts = httptest.NewServer(srv.Mux())
 	t.Cleanup(h.ts.Close)
 
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = teamrun.WithReviewArming(ctx, func(context.Context) bool { return true })
 	ctx = teamrun.WithReviewTTL(ctx, func() time.Duration {
 		if nest.finished.Load() {

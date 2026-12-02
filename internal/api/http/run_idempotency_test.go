@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -45,7 +46,7 @@ func sessionCount(t *testing.T, st store.Store) int64 {
 // return its ids. The second neither waits for a slot nor leaves a session.
 func TestIdempotencyKey_ASecondDetachedCallReturnsTheFirstRun(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1) // one slot, held by the first run
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	first := batchOne(t, s, ctx, "detach", 0, keyed("ccq-score:c1:abc", "u1"))
 	if first.Status != "running" || first.RunID == "" || first.Deduplicated {
 		t.Fatalf("first call = %+v, want a fresh running run", first)
@@ -77,7 +78,7 @@ func TestIdempotencyKey_ASecondDetachedCallReturnsTheFirstRun(t *testing.T) {
 // its result, read from the row.
 func TestIdempotencyKey_AJoinWaitsForTheRunThatHoldsTheKey(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 4)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	first := batchOne(t, s, ctx, "detach", 0, keyed("k1", "u1"))
 
 	joined := make(chan connector.SpawnRunResult, 1)
@@ -111,7 +112,7 @@ func TestIdempotencyKey_AJoinWaitsForTheRunThatHoldsTheKey(t *testing.T) {
 // else: the run goes on, and is reported as running.
 func TestIdempotencyKey_AJoinersTimeoutLeavesTheRunRunning(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 4)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	first := batchOne(t, s, ctx, "detach", 0, keyed("k1", "u1"))
 
 	r := batchOne(t, s, ctx, "join", 150, keyed("k1", "u1"))
@@ -130,7 +131,7 @@ func TestIdempotencyKey_AJoinersTimeoutLeavesTheRunRunning(t *testing.T) {
 // run, and the other is answered with it.
 func TestIdempotencyKey_ConcurrentFirstCallsStartOneRun(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 8)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	const n = 6
 	results := make([]connector.SpawnRunResult, n)
 	var wg sync.WaitGroup
@@ -162,7 +163,7 @@ func TestIdempotencyKey_ConcurrentFirstCallsStartOneRun(t *testing.T) {
 // run, and is never answered with someone else's.
 func TestIdempotencyKey_IsScopedToTheUser(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 8)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	a := batchOne(t, s, ctx, "detach", 0, keyed("k", "u1"))
 	b := batchOne(t, s, ctx, "detach", 0, keyed("k", "u2"))
 	if b.Deduplicated || b.RunID == "" || b.RunID == a.RunID {
@@ -178,7 +179,7 @@ func TestIdempotencyKey_IsScopedToTheUser(t *testing.T) {
 // a webhook's key cannot take, or be refused by, theirs.
 func TestIdempotencyKey_CannotCollideWithARuntimeKey(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 8)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for _, key := range []string{"sched:def_1:1700000000000000", "webhook:t:hook:delivery-1"} {
 		r := batchOne(t, s, ctx, "detach", 0, keyed(key, "u1"))
 		run, err := s.store.GetRun(ctx, r.RunID)
@@ -198,7 +199,7 @@ func TestIdempotencyKey_CannotCollideWithARuntimeKey(t *testing.T) {
 
 func TestIdempotencyKey_MalformedRequestsAreRefused(t *testing.T) {
 	s, _ := newGatedBatchServer(t, 4)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for name, tc := range map[string]struct {
 		spawns []connector.SpawnRunRequest
 		want   string
@@ -244,7 +245,7 @@ func TestConfiguredRun_RefusesAnIdempotencyKey(t *testing.T) {
 func TestIdempotencyKey_AJoinDoesNotWaitOnARunHeldForReview(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 4)
 	s.SetSteerRegistry(steer.NewRegistry(0)) // a hold needs somewhere to take its verdict
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	held := keyed("k", "u1")
 	review := true
 	held.Review = &review
@@ -301,7 +302,7 @@ func TestIdempotencyKey_ARequestRefusedByTheIndexIsAnsweredWithTheWinner(t *test
 	// the one that misses.
 	blind := &missLookup{Store: s.store, miss: 2}
 	s.store = blind
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	first := batchOne(t, s, ctx, "detach", 0, keyed("k", "u1"))
 	sessions := sessionCount(t, s.store)
 
@@ -326,7 +327,7 @@ func TestIdempotencyKey_ARequestRefusedByTheIndexIsAnsweredWithTheWinner(t *test
 // up under matches the row.
 func TestIdempotencyKey_TheLookupAppliesTheRunOwnershipGate(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 4)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	first := batchOne(t, s, ctx, "detach", 0, keyed("k", "u1"))
 	key := clientRunKey("", "u1", "k")
 

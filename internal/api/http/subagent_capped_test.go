@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -191,7 +192,7 @@ func TestResumeFanout_ACappedChildsResultRowRecordsItsStatus(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "parent done") {
 		t.Fatalf("status = %d, body=%s", resp.StatusCode, body)
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	parent, err := srv.store.GetRunByAgentID(ctx, "a_fan_capped")
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +336,7 @@ func TestResumeFanout_ACappedChildIsAnsweredCapped(t *testing.T) {
 // max_iterations, its last answer kept.
 func TestRestoredAgentEnding_ACappedChildIsFailedWithItsAnswer(t *testing.T) {
 	srv := cappedServer(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, _ := srv.store.CreateSession(ctx, "", "capped", "alice")
 	child, err := srv.store.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_capped_restored", UserID: "alice", Model: "stub-model"})
 	if err != nil {
@@ -415,7 +416,7 @@ func TestRunConfig_RecordsTheIterationLimitTheRunStartsWith(t *testing.T) {
 // the number, on the fan-out reconcile and on the poll-mode resume alike.
 func TestCappedFromTheRow_NamesTheRecordedLimit(t *testing.T) {
 	srv := cappedServer(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, _ := srv.store.CreateSession(ctx, "", "capped", "alice")
 	child, err := srv.store.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_capped_limit", UserID: "alice", Model: "stub-model",
 		RunConfig: runConfigRecord{IterationLimit: 7}.marshal()})

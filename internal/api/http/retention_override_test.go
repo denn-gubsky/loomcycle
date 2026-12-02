@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
@@ -334,7 +335,7 @@ func TestRetentionOverride_TheSharedTokensOverrideAppliesToItsOwnRuns(t *testing
 func TestRetentionOverride_TheConnectorChecksTheCallerItself(t *testing.T) {
 	s, _, st := overrideFixture(t)
 	as := func(tenant string, scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: "s", Scopes: scopes, Restrictions: r})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "s", Scopes: scopes, Restrictions: r})
 	}
 	set := connector.RetentionOverrideRequest{Op: "set", Agent: "other", Until: time.Now().Add(time.Hour)}
 	for what, ctx := range map[string]context.Context{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -13,7 +14,7 @@ import (
 // shared per-user counter, on every start path, so a resume after its replica
 // stopped gives back exactly that (RFC ES C4).
 func TestRunOnce_RecordsWhetherItTookASharedUserSlot(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	take := func(t *testing.T, s *Server, runID string) store.RunUserSlot {
 		t.Helper()
 		got, err := s.store.TakeRunUserSlot(ctx, runID)

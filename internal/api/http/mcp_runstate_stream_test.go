@@ -11,6 +11,7 @@ import (
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
@@ -31,7 +32,7 @@ func TestMCPStreamUserRunStates_TenantSessionDropsOtherTenantsRuns(t *testing.T)
 	srv.SetRunStateBus(bus)
 
 	mcpSrv := lcmcp.New(lcmcp.Config{Connector: srv, Logger: slog.New(slog.DiscardHandler)})
-	ctx, cancel := context.WithTimeout(auth.WithPrincipal(t.Context(), auth.Principal{
+	ctx, cancel := context.WithTimeout(auth.WithPrincipal(authz.WithMode(t.Context(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant},
 	}), 5*time.Second)
 	defer cancel()

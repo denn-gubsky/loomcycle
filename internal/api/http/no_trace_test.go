@@ -18,6 +18,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
@@ -221,7 +222,7 @@ func (p *failingProvider) Call(context.Context, providers.Request) (<-chan provi
 func TestNoTrace_WhatANoTraceRunCannotDo(t *testing.T) {
 	srv, _ := makeServer(t, &scriptedProvider{defaultS: finalAnswer}, noTraceConfig())
 	markNoTrace(srv, "parent")
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	seg := `"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]`
 	segs := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}}
 	runsBefore := func() int {
@@ -311,7 +312,7 @@ func TestNoTrace_ARunStartedOffHTTPIsNoTraceWhenAskedOrWhenItsAgentIs(t *testing
 	srv, dbPath := makeServer(t, prov, noTraceConfig())
 	segs := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "q " + canary}}}}
 	var live strings.Builder
-	err := srv.RunOnce(context.Background(), runner.RunInput{Agent: "child", AgentID: "a_asked", UserID: "alice", Retention: retentionmode.None, Segments: segs},
+	err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "child", AgentID: "a_asked", UserID: "alice", Retention: retentionmode.None, Segments: segs},
 		runner.RunCallbacks{OnEvent: func(ev providers.Event) { live.WriteString(ev.Text) }})
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +469,7 @@ func TestNoTrace_ARunInFlightIsUnpausableAndTakesNoMessages(t *testing.T) {
 	mgr := pause.NewManager(srv.store, 2*time.Second)
 	srv.SetPauseManager(mgr)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {

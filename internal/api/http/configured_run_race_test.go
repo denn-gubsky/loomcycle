@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -53,7 +54,7 @@ func TestConfiguredRun_AnEditRacingTheStartStillWithholds(t *testing.T) {
 	prov := &scopeRecorder{Provider: answeringProvider()}
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(8, 8, time.Second), hooked)
 
-	alice := auth.WithPrincipal(context.Background(), ouAlice)
+	alice := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), ouAlice)
 	draft, err := srv.CreateConfiguredRun(alice, connector.ConfiguredRunRequest{
 		SpawnRunRequest: connector.SpawnRunRequest{Agent: "resumer", Segments: []loop.PromptSegment{
 			{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "alice's prompt"}}},
@@ -65,7 +66,7 @@ func TestConfiguredRun_AnEditRacingTheStartStillWithholds(t *testing.T) {
 	var editErr error
 	hooked.mu.Lock()
 	hooked.hook = func() {
-		_, editErr = srv.UpdateConfiguredRun(auth.WithPrincipal(context.Background(), ouBob), draft.RunID, json.RawMessage(`{"prompt":"bob's prompt"}`))
+		_, editErr = srv.UpdateConfiguredRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), ouBob), draft.RunID, json.RawMessage(`{"prompt":"bob's prompt"}`))
 	}
 	hooked.mu.Unlock()
 

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -100,7 +101,7 @@ func TestRunOnce_CallsNoCallbackAfterItReturns(t *testing.T) {
 	returned := false
 	var leadID string
 	var after []providers.EventType
-	err := srv.RunOnce(context.Background(), runner.RunInput{
+	err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: "lead", UserID: "alice",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 	}, runner.RunCallbacks{

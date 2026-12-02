@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -127,7 +128,7 @@ func (h *reviewHarness) start(body string) (runID, agentID string, frames <-chan
 // startAt is start against another run-starting route (a continuation).
 func (h *reviewHarness) startAt(path, body string) (runID, agentID string, frames <-chan string, cancelStream func()) {
 	h.t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.ts.URL+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -388,7 +389,7 @@ func TestReviewRun_OnlyTheOwnersMayDeliverAVerdict(t *testing.T) {
 
 	for name, ctx := range map[string]context.Context{
 		"another tenant": tenantPrincipalCtx("evil", "mallory", auth.ScopeRunsCreate),
-		"an isolated colleague": auth.WithPrincipal(context.Background(), auth.Principal{
+		"an isolated colleague": auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeUser}}),
 	} {
 		if _, err := s.ReviewRun(ctx, runID, "approve", "", "api"); !errors.Is(err, connector.ErrRunNotInFlight) {
@@ -434,7 +435,7 @@ func TestReview_AbandonedHoldIsCancelledNotCompleted(t *testing.T) {
 	srv := New(cfg, &stubResolver{p: &numberedProvider{}}, []tools.Tool{}, concurrency.New(4, 4, 100*time.Millisecond), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	defer cancel()
 	var runID string
 	done := make(chan error, 1)

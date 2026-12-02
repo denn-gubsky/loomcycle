@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
@@ -48,7 +49,7 @@ function run(input) {
 			final += ev.Text
 		}
 	}
-	if err := f.srv.RunOnce(context.Background(), f.input("coder"), cb); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("coder"), cb); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(f.results()); n != 4 {

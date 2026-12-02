@@ -11,6 +11,7 @@ import (
 	"time"
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -52,7 +53,7 @@ func TestRegisterAgent_RefusesPinAndTierTogether(t *testing.T) {
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			srv, cfg, st := newRegisterAgentFixture(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 5*time.Second)
 			defer cancel()
 			_, err := srv.RegisterAgent(ctx, connector.RegisterAgentRequest{
 				Name:         "both-dyn",
@@ -83,7 +84,7 @@ func TestRegisterAgent_PinOrTierAloneStillRegisters(t *testing.T) {
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			srv, cfg, st := newRegisterAgentFixture(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 5*time.Second)
 			defer cancel()
 			if _, err := srv.RegisterAgent(ctx, connector.RegisterAgentRequest{
 				Name:         "one-mode-dyn",
@@ -112,7 +113,7 @@ func TestRegisterAgent_PinOrTierAloneStillRegisters(t *testing.T) {
 func TestMCPRegisterAgent_PinAndTierIsToolError(t *testing.T) {
 	srv, cfg, st := newRegisterAgentFixture(t)
 	mcpSrv := lcmcp.New(lcmcp.Config{Connector: srv, Logger: slog.New(slog.DiscardHandler)})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 5*time.Second)
 	defer cancel()
 
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"register_agent","arguments":{"name":"both-dyn","system_prompt":"p","tools":["Memory"],"provider":"stub","model":"stub-model","tier":"middle"}}}` + "\n"

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
@@ -51,7 +52,7 @@ func newResidentTestServer(t *testing.T) *Server {
 }
 
 func residentParentCtx(agentID, tenant string) context.Context {
-	return tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	return tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		AgentID: agentID, TenantID: tenant,
 	})
 }
@@ -186,7 +187,7 @@ var residentStrangers = []struct {
 }
 
 func residentOwnerCtx() context.Context {
-	return tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	return tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		AgentID: "a_alice_lead", UserID: "alice", TenantID: "acme",
 	})
 }
@@ -216,7 +217,7 @@ func TestResidentChild_SameUsersRunsCanAddressIt(t *testing.T) {
 
 	for _, c := range residentPeers {
 		t.Run(c.name, func(t *testing.T) {
-			caller := tools.WithRunIdentity(context.Background(), c.id)
+			caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 			if out, state, err := srv.sendResidentChild(caller, runID, "again", 0); err != nil || state != "awaiting_input" || !strings.Contains(out, "ok") {
 				t.Fatalf("send: out=%q state=%q err=%v", out, state, err)
 			}
@@ -229,7 +230,7 @@ func TestResidentChild_SameUsersRunsCanAddressIt(t *testing.T) {
 		})
 	}
 
-	peer := tools.WithRunIdentity(context.Background(), residentPeers[0].id)
+	peer := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), residentPeers[0].id)
 	if err := srv.closeResidentChild(peer, runID); err != nil {
 		t.Fatalf("peer close: %v", err)
 	}
@@ -251,7 +252,7 @@ func TestResidentChild_OtherUsersRunsCannotAddressIt(t *testing.T) {
 
 	for _, c := range residentStrangers {
 		t.Run(c.name, func(t *testing.T) {
-			caller := tools.WithRunIdentity(context.Background(), c.id)
+			caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 			ageResidentChild(t, srv, runID, time.Minute)
 			before := residentLastUsed(t, srv, runID)
 			if _, _, err := srv.sendResidentChild(caller, runID, "x", 0); err == nil || !strings.Contains(err.Error(), "not found") {
@@ -304,13 +305,13 @@ func TestResidentChild_ReapReasonFollowsAddressing(t *testing.T) {
 	waitResidentGone(t, srv, runID)
 
 	for _, c := range residentStrangers {
-		caller := tools.WithRunIdentity(context.Background(), c.id)
+		caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 		if _, _, err := srv.pollResidentChild(caller, runID, 0); err == nil || strings.Contains(err.Error(), "idle timeout") {
 			t.Errorf("%s: poll %v, want a bare not-found", c.name, err)
 		}
 	}
 	for _, c := range residentPeers {
-		caller := tools.WithRunIdentity(context.Background(), c.id)
+		caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 		if _, _, err := srv.pollResidentChild(caller, runID, 0); err == nil || !strings.Contains(err.Error(), "idle timeout") {
 			t.Errorf("%s: poll %v, want the idle reason", c.name, err)
 		}

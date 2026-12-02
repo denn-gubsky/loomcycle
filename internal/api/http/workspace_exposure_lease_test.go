@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -93,7 +94,7 @@ func TestExposureLease_TakenRenewedAndReleasedByThePagesOwnUser(t *testing.T) {
 // idle and it is gone.
 func TestExposureLease_ALeasedPageIsServedPastItsIdleTimeout(t *testing.T) {
 	tf, ts := leaseServer(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if code, body := leaseCall(t, ts, "POST", "alice-token", testExposureID, `{"ttl_s": 7200}`); code != http.StatusOK {
 		t.Fatalf("lease = %d %s", code, body)
 	}
@@ -131,7 +132,7 @@ func TestExposureLease_ALeasedPageIsServedPastItsIdleTimeout(t *testing.T) {
 // written.
 func TestExposureLease_AnythingButTheUsersLivePageIsUnknown(t *testing.T) {
 	tf, ts := leaseServer(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, err := tf.f.st.WorkspaceExposureClose(ctx, "acme", exposureB, store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestExposureLease_NeverTakenByACookie(t *testing.T) {
 		for name, cookie := range map[string]bool{"cookie": true, "no header": false} {
 			r := httptest.NewRequest(c.method, leasePrefix+testExposureID, strings.NewReader(`{"ttl_s": 60}`))
 			r.SetPathValue("id", testExposureID)
-			ctx := auth.WithPrincipal(r.Context(), *alice)
+			ctx := auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), *alice)
 			if cookie {
 				r.Header.Set("Authorization", "Bearer alice-token")
 				ctx = withUIAuth(ctx, uiAuth{})
@@ -258,10 +259,10 @@ func TestExposureLease_ALeasedPageKeepsItsParkedRun(t *testing.T) {
 	runIDs := make(chan string, 1)
 	cb.OnRegistered = func(_, runID, _, _ string) { runIDs <- runID }
 	done := make(chan error, 1)
-	go func() { done <- f.srv.RunOnce(context.Background(), in, cb) }()
+	go func() { done <- f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, cb) }()
 	runID := <-runIDs
 	waitUntil(t, "the open result", func() bool { return len(f.results()) >= 1 })
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	rows, err := f.st.WorkspaceListByOwnerRun(ctx, "acme", runID)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("the run's workspaces = %v, %v", rows, err)
@@ -287,7 +288,7 @@ func TestExposureLease_ALeasedPageKeepsItsParkedRun(t *testing.T) {
 	}
 	r := httptest.NewRequest("GET", exposurePrefix+page+"/", nil)
 	r.Header.Set("Authorization", "Bearer lc_test")
-	r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{"runs:read"}}))
+	r = r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{"runs:read"}}))
 	r.SetPathValue("id", page)
 	r.SetPathValue("path", "")
 	w := httptest.NewRecorder()
@@ -324,7 +325,7 @@ func TestExposureLease_ALeasedPageKeepsARestoredParkedRun(t *testing.T) {
 	srv, _, _, run := parkedRunFixture(t, true)
 	const idle = 200 * time.Millisecond
 	srv.cfg().Env.InteractiveIdleTimeout = idle
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	m := lifecycle.New(nil, srv.store, lifecycle.Limits{}, nil)
 	m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxLease: 8 * time.Hour})
 	srv.SetWorkspaceExposures(m, config.WorkspaceExposeConfig{MaxConnections: 8, RequestsPerSecond: 100, BytesPerSecond: 1 << 30,

@@ -178,7 +178,7 @@ type feedStream struct {
 func openFeed(t *testing.T, f *feedFixture, p auth.Principal, query string, poll documentFeedPolling) *feedStream {
 	t.Helper()
 	return openFeedVia(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.srv.serveDocumentFeed(w, r.WithContext(auth.WithPrincipal(r.Context(), p)), poll)
+		f.srv.serveDocumentFeed(w, r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), p)), poll)
 	}), query, "")
 }
 
@@ -497,7 +497,7 @@ func TestDocumentFeed_OperatorFeedUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "tnt", Subject: "op", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "tnt", Subject: "op", Scopes: []string{auth.ScopeTenant}})
 	frames := func(h http.HandlerFunc, path string) []map[string]any {
 		ctx, cancel := context.WithTimeout(op, 350*time.Millisecond)
 		defer cancel()

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -24,7 +25,7 @@ func TestSpawnRun_SessionIDWithAnotherAgentIsRefused(t *testing.T) {
 	g := newGoldenServer(t, goldenOpts{})
 	sid := g.completedSession("plain")
 
-	res, err := g.srv.SpawnRun(context.Background(), connector.SpawnRunRequest{
+	res, err := g.srv.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{
 		Agent: "other", SessionID: sid, Segments: spawnSegs("WRONG AGENT turn"),
 	})
 	if err != nil {
@@ -38,7 +39,7 @@ func TestSpawnRun_SessionIDWithAnotherAgentIsRefused(t *testing.T) {
 	}
 
 	// Naming the session's own agent is a continuation.
-	res, err = g.srv.SpawnRun(context.Background(), connector.SpawnRunRequest{
+	res, err = g.srv.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{
 		Agent: "plain", SessionID: sid, Segments: spawnSegs("SAME AGENT turn"),
 	})
 	if err != nil || res.Status != "completed" {
@@ -58,7 +59,7 @@ func TestSpawnRun_SessionAgentMismatchDoesNotNameAnAgentTheTokenMayNotRun(t *tes
 	_, _, sid := r.ids(t)
 	r.drain(t)
 
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "dev", TokenDefID: "def_golden_restricted",
 		Scopes:       []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},
 		Restrictions: auth.Restrictions{Agents: []string{"plain"}},
@@ -134,7 +135,7 @@ func TestContinuation_ARestrictedTokenGetsOneAnswerWhateverAgentItNames(t *testi
 	}
 
 	// The MCP spawn tools (and gRPC Run) reach the same RunOnce.
-	restricted := auth.WithPrincipal(context.Background(), auth.Principal{
+	restricted := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "dev", TokenDefID: "def_golden_restricted",
 		Scopes:       []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},
 		Restrictions: auth.Restrictions{Agents: []string{"plain"}},
@@ -188,7 +189,7 @@ func TestContinuation_ARestrictedTokenCannotTellAnUnreachableSessionFromAMissing
 		}
 	}
 
-	restricted := auth.WithPrincipal(context.Background(), auth.Principal{
+	restricted := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "dev", TokenDefID: "def_golden_restricted",
 		Scopes:       []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},
 		Restrictions: auth.Restrictions{Agents: []string{"plain"}},
@@ -214,7 +215,7 @@ func TestContinuation_ARestrictedTokenCannotTellAnUnreachableSessionFromAMissing
 // of the foreign tree. It answers as a missing session does.
 func TestContinuation_ASubAgentSessionUnderAForeignRootIsUnreachable(t *testing.T) {
 	g := newGoldenServer(t, goldenOpts{authed: true})
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	rootSess, err := g.st.CreateSession(ctx, "acme", "other", "dev")
 	if err != nil {
 		t.Fatal(err)

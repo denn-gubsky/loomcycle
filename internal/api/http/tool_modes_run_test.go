@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -65,7 +66,7 @@ func (f modesFixture) run(t *testing.T, agent string) []providers.Event {
 	t.Helper()
 	var mu sync.Mutex
 	var results []providers.Event
-	err := f.srv.RunOnce(context.Background(), runner.RunInput{
+	err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: agent, UserID: modesUser,
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 	}, runner.RunCallbacks{OnEvent: func(ev providers.Event) {
@@ -84,7 +85,7 @@ func (f modesFixture) run(t *testing.T, agent string) []providers.Event {
 // storeCtx is the identity the run's user scope is keyed by, for the
 // fixture's own reads of the store.
 func storeCtx() context.Context {
-	ctx := tools.WithAgentName(context.Background(), "inspector")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "inspector")
 	return tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "inspector", UserID: modesUser})
 }
 
@@ -378,7 +379,7 @@ func TestToolModes_AgentDefCreatedModeHoldsAfterTheStoredReadBack(t *testing.T) 
 	}}
 	f := newModesFixture(t, cfg, prov)
 	ad := &builtin.AgentDef{Store: f.st, Cfg: cfg}
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{AgentDef: tools.AgentDefPolicyValue{Scopes: []string{"any"}}, Tools: []string{"*"}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{AgentDef: tools.AgentDefPolicyValue{Scopes: []string{"any"}}, Tools: []string{"*"}})
 	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	res, err := ad.Execute(ctx, json.RawMessage(`{"op":"create","name":"stored-reader","overlay":{"model":"stub-model","system_prompt":"r","tools":["Document"],"tool_modes":{"Document":"read"}}}`))
 	if err != nil || res.IsError {

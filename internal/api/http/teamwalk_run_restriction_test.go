@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -24,7 +25,7 @@ func TestTeamWalkRun_RowCarriesTheCallersRestriction(t *testing.T) {
 				json.RawMessage(`{"task":"write"}`), "_system", 0, 0); err != nil {
 				t.Fatalf("publish: %v", err)
 			}
-			ctx := auth.WithPrincipal(tools.WithRunIdentity(context.Background(),
+			ctx := auth.WithPrincipal(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat),
 				tools.RunIdentityValue{AgentID: "a_alice", TenantID: "acme", UserID: "alice"}), restricted)
 			// The walk's outcome is not under test, only the row it opened.
 			if _, err := h.srv.TeamDef(ctx, json.RawMessage(`{"op":"run","name":"armed"}`)); err != nil {

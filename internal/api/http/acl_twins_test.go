@@ -153,7 +153,7 @@ func TestACLTwins_TenantFocusIsTheAdmins(t *testing.T) {
 	if res := twinCall(t, srv, other, "groupdef", `{"op":"get","name":"support","tenant":"acme"}`); textCode(res.Text) != "group_not_found" {
 		t.Errorf("another tenant's operator reading acme's group: %s, want group_not_found", res.Text)
 	}
-	admin := auth.WithPrincipal(context.Background(), auth.Principal{Legacy: true, Scopes: []string{auth.ScopeAdmin}})
+	admin := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Legacy: true, Scopes: []string{auth.ScopeAdmin}})
 	if res := twinCall(t, srv, admin, "groupdef", `{"op":"list","tenant":"acme"}`); res.IsError || !strings.Contains(res.Text, "support") {
 		t.Errorf("the admin focusing acme: %s", res.Text)
 	}

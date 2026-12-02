@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lanegate"
@@ -184,7 +185,7 @@ func TestServiceLane_ARunStartedAsMaintenanceQueuesAsBackground(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- srv.RunOnce(lanegate.WithBackground(context.Background()), runner.RunInput{
+		done <- srv.RunOnce(lanegate.WithBackground(authz.WithMode(context.Background(), authz.ModeCompat)), runner.RunInput{
 			Agent: "tooler", AgentID: "sweep-1",
 			Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 		}, runner.RunCallbacks{})

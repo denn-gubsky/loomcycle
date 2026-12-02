@@ -692,7 +692,7 @@ func TestAuthGateSync_KeepsAMembershipWhoseDenyListIsLocked(t *testing.T) {
 // maps to a permission refusal (gRPC PermissionDenied) instead of Unavailable.
 func TestErasure_AnUnevaluableLockIsNotALockRefusal(t *testing.T) {
 	srv, _, _ := aclMgmtServer(t, authz.ModeCompat)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Subject: "delegate", TenantID: "acme", Scopes: []string{auth.ScopeTenant}})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: "delegate", TenantID: "acme", Scopes: []string{auth.ScopeTenant}})
 	_, err := srv.ErasureExecute(ctx, erasure.ExecuteRequest{Tenant: "acme", Subject: "victim", DryRun: true})
 	if err == nil || errors.Is(err, erasure.ErrLocked) {
 		t.Fatalf("erasure with an unevaluable access-control set: %v, want an error that is not ErrLocked", err)

@@ -56,7 +56,7 @@ func (e *aclResumeEnv) devPrincipal(t *testing.T) auth.Principal {
 // substrate plane of tenant acme.
 func (e *aclResumeEnv) authorCtx(t *testing.T) context.Context {
 	t.Helper()
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: "dev"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "dev"})
 	return auth.WithPrincipal(ctx, e.devPrincipal(t))
 }
 
@@ -430,7 +430,7 @@ func (e *aclResumeEnv) principalCtxWith(t *testing.T, subject string, scopes ...
 	if err != nil || p.Effective == nil {
 		t.Fatalf("resolve %s: %v", subject, err)
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: subject})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: subject})
 	return tools.WithScheduleDefPolicy(auth.WithPrincipal(ctx, p), tools.ScheduleDefPolicyValue{Scopes: []string{"any"}, SelfName: "author"})
 }
 

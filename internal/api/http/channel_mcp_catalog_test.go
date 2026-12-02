@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -41,7 +42,7 @@ func channelCatalogFixture(t *testing.T) (*Server, store.Store) {
 
 // mcpChannelCtx is the ctx the MCP plane hands the connector for a principal.
 func mcpChannelCtx(tenant string) context.Context {
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: "op"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "op"})
 	return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Channel = tools.ChannelPolicyValue{AllPublish: true, AllSubscribe: true} })
 }
 

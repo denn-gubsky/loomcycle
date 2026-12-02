@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/breakpoints"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
@@ -42,7 +43,7 @@ func walkUnderReviewWithTTL(t *testing.T, h *reviewHarness, ttl time.Duration, a
 // a second member of the same walk is told apart from the first.
 func startWalkMember(t *testing.T, h *reviewHarness, walkRunID string, set *breakpoints.Set, state string, exclude ...string) (string, <-chan teamrun.SpawnResult) {
 	t.Helper()
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = tools.WithRunID(ctx, walkRunID)
 	ctx = teamrun.WithReviewArming(ctx, func(context.Context) bool { return set.Armed(state, breakpoints.Review) })
 	// The deadline too is read from the set, as the walk's runner hands it.
@@ -154,7 +155,7 @@ func TestBreakpoints_DisarmingReviewLeavesAHooksHold(t *testing.T) {
 func TestBreakpoints_AgentStateReviewHoldsThenHandsOnTheApprovedAnswer(t *testing.T) {
 	h := newReviewHarness(t)
 	walkRunID, set := walkUnderReview(t, h, "draft:review")
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = tools.WithRunID(ctx, walkRunID)
 	runner := teamrun.NewAgentRunner(h.srv.runTeamMember, teamrun.WithMemberReview(liveBreakpoints{set}, 0))
 	st := teamgraph.State{ID: "draft", Handler: teamgraph.Handler{Kind: teamgraph.HandlerAgent, Agent: "writer"}}
