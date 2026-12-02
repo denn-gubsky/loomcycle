@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { PolicyEditor, PolicyList } from "./PoliciesTab";
 import { BindingTable, bindingKey } from "./BindingsTab";
-import { GroupPanel, GroupTable, loadMembersIndex } from "./GroupsTab";
+import { GroupDetail, loadMembersIndex } from "./GroupsTab";
 import { slotsFromRules, type AclCatalog } from "../../lib/aclRules";
 import type { AclBinding, AclDefRow, GroupRow } from "../../api";
 
@@ -68,16 +68,29 @@ describe("config-declared groups", () => {
     { name: "yaml-group", source: "config", members: ["alice"], groups: ["support"] },
   ];
 
+  const detail = (group: GroupRow, idx = {}) =>
+    html(
+      createElement(GroupDetail, {
+        group,
+        idx,
+        allGroups: ["support", "yaml-group"],
+        onSelectSection: noop,
+        onChanged: async () => {},
+        onDelete: noop,
+      }),
+    );
+
   it("has no delete for a config group, and a pill saying why", () => {
-    const out = html(createElement(GroupTable, { groups, idx: {}, open: null, onToggle: noop, onDelete: noop }));
+    expect(detail(groups[0]!)).toContain(">Delete</button>");
+    const out = detail(groups[1]!);
     expect(out).toContain("config · read-only");
-    expect(out.match(/title="Delete group"/g)?.length).toBe(1);
+    expect(out).not.toContain(">Delete</button>");
   });
 
   it("offers no member add or remove on a config group", () => {
     const idx = { "yaml-group": [{ group: "yaml-group", member_kind: "user" as const, member_id: "alice", added_at: "" }] };
-    const out = html(createElement(GroupPanel, { group: groups[1], idx, allGroups: ["support", "yaml-group"], onChanged: async () => {} }));
-    expect(out).toContain("declared in the config");
+    const out = detail(groups[1]!, idx);
+    expect(out).toContain("Declared in the config");
     expect(out).not.toContain('title="Remove member"');
     expect(out).not.toContain('aria-label="member id"');
   });
