@@ -3910,8 +3910,21 @@ Stream timeouts, the Ollama `num_gpu` and hosted `num_ctx`, and the code-agent b
 | Variable | Default | Effect |
 |---|---|---|
 | `LOOMCYCLE_MCP_ALLOW_PRIVILEGED_TOOLS` | off | `1` lets agents registered through MCP `register_agent` keep Write, Edit and Workspace; otherwise those tools are stripped. |
-| `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO` | off | `1` lets an `MCPServerDef` created at run time use `transport: stdio`, which runs a local command. Static yaml `mcp_servers:` are unaffected. |
+| `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO` | off | `1` lets an `MCPServerDef` created at run time use `transport: stdio`. That is host command execution: the definition's command runs on the core's host as the loomcycle user, for whoever may write MCP server definitions. Such a server starts from `PATH` and its own `env:` (below). Static yaml `mcp_servers:` are unaffected. |
 | `LOOMCYCLE_MCP_RECIPES_ROOT` | unset | Directory overlay of MCP server recipes for the `loomcycle mcp-registry` and `loomcycle import --emit-recipes` commands. |
+
+**A stdio server's environment.** A stdio MCP server does not inherit loomcycle's environment, which holds the provider keys, `LOOMCYCLE_AUTH_TOKEN`, the database DSN and `LOOMCYCLE_SECRET_KEY`. It starts from `PATH`, then the host variables its `pass_env` list names, then its own `env:` entries, which win over a `pass_env` name of the same name. Name in `pass_env` what the server needs from the host, such as its own token or a proxy setting:
+
+```yaml
+mcp_servers:
+  github:
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-github"]
+    pass_env: [GITHUB_PERSONAL_ACCESS_TOKEN, HTTPS_PROXY]
+```
+
+Config load refuses a `pass_env` name that is one of loomcycle's own secrets (`LOOMCYCLE_SECRET_KEY`, `LOOMCYCLE_AUTH_TOKEN`, the DSNs, a principal's `token_env`, any `LOOMCYCLE_` name ending in a secret suffix such as `_TOKEN` or `_KEY`), an OTLP collector-header variable, a provider or tool key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BRAVE_API_KEY`, …), or a variable the config itself names as a credential source (any `*_env` setting, such as a provider's `api_key_env`, and the AWS secrets while a provider signs with them). It refuses `pass_env` on an http server too. An `MCPServerDef` created at run time has no `pass_env`: it starts from `PATH` and its `env:`. Up to v1.177 a stdio server inherited the core's whole environment except `OTEL_*`; a server that relied on an inherited variable now needs it named in `pass_env`.
 
 ### Triggers and background work
 
