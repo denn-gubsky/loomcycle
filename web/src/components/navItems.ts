@@ -104,7 +104,7 @@ export const NAV_ITEMS: NavItem[] = [
   // The statement review queue (RFC FS). The server's answer decides: it shows
   // the page to an operator, or to a member an access-control list grants review.
   { id: "review", to: "/review", label: "review", Icon: ListChecks, vis: "tenant" },
-  { id: "integrations", to: "/integrations/webhooks", label: "integrations", Icon: Plug, vis: "tenant", match: "/integrations" },
+  { id: "integrations", to: "/integrations", label: "integrations", Icon: Plug, vis: "tenant", match: "/integrations" },
   { id: "channels", to: "/channels", label: "channels", Icon: Radio, vis: "tenant" },
   // The tenant's credential authoring — distinct from the account menu's My
   // credentials, which is a viewer's own.

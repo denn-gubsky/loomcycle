@@ -10491,3 +10491,71 @@ button.danger:disabled {
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
 }
+
+/* Integrations (/integrations): an empty family's section, the version list. */
+.integ-empty > .etree-row {
+  opacity: 0.6;
+}
+.integ-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.integ-active {
+  color: var(--lc-completed);
+  font-size: var(--lc-text-xs);
+  font-weight: 600;
+}
+.integ-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.console-page .integ-version {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.console-page .integ-version:hover {
+  background: var(--bg);
+}
+.console-page .integ-version.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.integ-version-n {
+  min-width: 3ch;
+  font-weight: 600;
+}
+.integ-version code {
+  font-size: var(--lc-text-xs);
+  color: var(--fg-soft);
+}
+.integ-version-when {
+  margin-left: auto;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.integ-overview {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: baseline;
+}
+.integ-overview > li {
+  display: contents;
+}
+.integ-overview .settings-help {
+  margin: 0;
+}
