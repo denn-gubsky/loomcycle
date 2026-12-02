@@ -49,7 +49,7 @@ func (s *recordingSink) Record(ev audit.Event) error {
 
 // gitCtx binds one volume and the git_remote authority.
 func gitCtx(root string, readOnly bool, remote tools.GitRemotePolicyValue) context.Context {
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{
 		Volumes:   tools.VolumePolicyValue{Active: true, Bindings: []tools.VolumeBinding{{Name: "default", Root: root, Default: true, ReadOnly: readOnly}}},
 		GitRemote: remote,
 	})

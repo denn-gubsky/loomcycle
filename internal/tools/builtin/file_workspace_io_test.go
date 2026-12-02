@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
@@ -340,7 +341,7 @@ func cryptoWS(t *testing.T, f *fcFixture) (*Crypto, context.Context) {
 	})
 	// Keys are made in the tenant scope off a run (inside one only the agent
 	// scope is writable); the run then uses it.
-	gen := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_alice", UserID: "alice", TenantID: "acme"})
+	gen := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_alice", UserID: "alice", TenantID: "acme"})
 	gen = tools.UpdateRunPolicy(gen, func(rp *tools.RunPolicy) { rp.Crypto = tools.CryptoPolicyValue{Scopes: []string{"tenant"}} })
 	_, res := credExec(t, cd, gen, `{"op":"generate","scope":"tenant","name":"files","key_type":"aes-256-gcm"}`)
 	mustOK(t, "generate", res)

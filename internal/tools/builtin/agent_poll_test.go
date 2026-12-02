@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -79,7 +80,7 @@ func pollTool(g *gatedPollChildren) *AgentTool {
 // iteration budget with turns left.
 func pollCtx() (context.Context, *tools.Background) {
 	bg := tools.NewBackground(context.Background())
-	ctx := tools.WithRunID(context.Background(), "r_parent")
+	ctx := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent")
 	ctx = tools.WithBackground(ctx, bg)
 	ctx = tools.WithIterationBudget(ctx, 2, 10, false)
 	return ctx, bg

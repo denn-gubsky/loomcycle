@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -96,7 +97,7 @@ func TestHistoryPage_FromToSelectTurnsByTime(t *testing.T) {
 func TestHistoryPage_InRunPagesFitTheWindowAndCoverTheChat(t *testing.T) {
 	evs, _ := pagedChat(10, 3000) // 20 turns, 10 of them ~3K characters
 	window := 10000               // tokens → a 8,000-character budget
-	ctx := tools.WithMaxContextTokens(tools.WithRunID(context.Background(), "r_reader"), window)
+	ctx := tools.WithMaxContextTokens(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_reader"), window)
 
 	var seen []string
 	offset := 0
@@ -185,7 +186,7 @@ func TestHistoryInRunBudget_NeverExceedsAQuarterOfTheWindow(t *testing.T) {
 		{"effective below configured lowers it", 32768, 16384, 16384},
 		{"no window keeps the fixed cap", 0, 0, historyMarkdownInRunCap},
 	} {
-		ctx := tools.WithEffectiveContextWindow(tools.WithMaxContextTokens(context.Background(), c.configured), c.effective)
+		ctx := tools.WithEffectiveContextWindow(tools.WithMaxContextTokens(authz.WithMode(context.Background(), authz.ModeCompat), c.configured), c.effective)
 		if got := historyInRunBudget(ctx); got != c.want {
 			t.Errorf("%s: budget %d, want %d", c.name, got, c.want)
 		}

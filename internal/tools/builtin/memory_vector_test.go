@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -399,7 +400,7 @@ func vectorMemoryFixture(t *testing.T) (*Memory, *fakeEmbedder, context.Context,
 		DefaultQuotaBytes: 1 << 20,
 		Embedder:          emb,
 	}
-	ctx := tools.WithAgentName(context.Background(), "qa-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{
@@ -679,7 +680,7 @@ func TestMemoryVector_SearchDimensionMismatch(t *testing.T) {
 
 	emb4 := newFakeEmbedder("fake", "small", "alice", "bob", "go", "rust")
 	tool := &Memory{Store: vs, Embedder: emb4, MaxValueBytes: 65536, DefaultQuotaBytes: 1 << 20}
-	ctx := tools.WithAgentName(context.Background(), "qa")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"agent"}} })
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -25,7 +26,7 @@ func TestAgentParallelSpawn_RowOutputsShareAQuarterOfTheWindow(t *testing.T) {
 		RunDetailed: answersBy(map[string]string{"long": long, "short": short}),
 	}
 	// A 400-token window: a quarter is 400 characters, 200 per row.
-	ctx := tools.WithEffectiveContextWindow(context.Background(), 400)
+	ctx := tools.WithEffectiveContextWindow(authz.WithMode(context.Background(), authz.ModeCompat), 400)
 	res, err := a.Execute(ctx, json.RawMessage(`{"op":"parallel_spawn","spawns":[{"name":"long","prompt":"x"},{"name":"short","prompt":"y"}]}`))
 	if err != nil || res.IsError {
 		t.Fatalf("Execute: %v %+v", err, res)
@@ -56,7 +57,7 @@ func TestAgentSpawn_OutputCappedAtAQuarterOfTheWindow(t *testing.T) {
 		Run:         func(context.Context, string, string, string) (string, error) { return "", nil },
 		RunDetailed: answersBy(map[string]string{"long": long}),
 	}
-	res, err := a.Execute(tools.WithEffectiveContextWindow(context.Background(), 400), json.RawMessage(`{"name":"long","prompt":"x"}`))
+	res, err := a.Execute(tools.WithEffectiveContextWindow(authz.WithMode(context.Background(), authz.ModeCompat), 400), json.RawMessage(`{"name":"long","prompt":"x"}`))
 	if err != nil || res.IsError {
 		t.Fatalf("Execute: %v %+v", err, res)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -78,7 +79,7 @@ func TestDeleteDocument_PurgesItsChangeFeed(t *testing.T) {
 // one, and never touches a channel that is not a document's feed.
 func TestSweepDocumentFeeds_PurgesOnlyIdleFeeds(t *testing.T) {
 	_, _, st := documentFixture(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	publish := func(tenant, channel string) {
 		t.Helper()
 		if _, _, err := st.ChannelPublish(ctx, store.ChannelMessage{

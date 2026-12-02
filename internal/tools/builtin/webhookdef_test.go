@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -42,7 +43,7 @@ func webhookDefFixture(t *testing.T) (*WebhookDef, context.Context, func()) {
 		MaxDefinitionBytes:  131072,
 		MaxDescriptionBytes: 8192,
 	}
-	ctx := tools.WithAgentName(context.Background(), "webhook-orchestrator")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "webhook-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.WithWebhookDefPolicy(ctx, tools.WebhookDefPolicyValue{
 		Scopes:   []string{"any"},

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -90,7 +91,7 @@ func TestSnapshotDocumentExists_FindsADocumentByItsDirentCoordinates(t *testing.
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 			path := "/probe/" + strings.ReplaceAll(c.name, " ", "-")
 			path = strings.ReplaceAll(path, ",", "")
 			out, res := docExec(t, d, c.ctx, `{"op":"create_document","scope":"`+c.scope+`","title":"probe","path":"`+path+`"}`)
@@ -118,7 +119,7 @@ func TestSnapshotDocumentExists_FindsADocumentByItsDirentCoordinates(t *testing.
 		})
 	}
 
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	before, err := d.SqlMem.ListScopes(ctx)
 	if err != nil {
 		t.Fatal(err)

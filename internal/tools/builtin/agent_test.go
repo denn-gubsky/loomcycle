@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -149,7 +150,7 @@ func TestAgentTool_MaxDepthGuard(t *testing.T) {
 		called = true
 		return "should not run", nil
 	}}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for i := 0; i < MaxAgentDepth; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}
@@ -171,7 +172,7 @@ func TestAgentTool_DepthBelowCapAllowed(t *testing.T) {
 		called = true
 		return "ok", nil
 	}}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for i := 0; i < MaxAgentDepth-1; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}
@@ -193,7 +194,7 @@ func TestAgentDepth_DefaultsToZero(t *testing.T) {
 
 // IncrementAgentDepth chains: each call increments by exactly one.
 func TestIncrementAgentDepth_Chains(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for want := 1; want <= 5; want++ {
 		ctx = IncrementAgentDepth(ctx)
 		if got := AgentDepth(ctx); got != want {
@@ -362,7 +363,7 @@ func TestAgentTool_ParallelSpawn_CapEnforced(t *testing.T) {
 			return "ok", nil
 		},
 	}
-	ctx := tools.WithAgentName(context.Background(), "parent-with-cap")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "parent-with-cap")
 	res, err := a.Execute(ctx, json.RawMessage(`{
 		"op": "parallel_spawn",
 		"spawns": [
@@ -427,7 +428,7 @@ func TestAgentTool_ParallelSpawn_DepthGuard(t *testing.T) {
 		t.Fatal("runner should not be called when depth cap is hit")
 		return "", nil
 	}}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for i := 0; i < MaxAgentDepth; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}
@@ -662,7 +663,7 @@ func TestAgentTool_ParallelSpawn_ParksParentOnPause(t *testing.T) {
 	var events []providers.Event
 	emit := func(ev providers.Event) { emu.Lock(); events = append(events, ev); emu.Unlock() }
 
-	ctx := tools.WithPauseGate(context.Background(), gate)
+	ctx := tools.WithPauseGate(authz.WithMode(context.Background(), authz.ModeCompat), gate)
 	ctx = tools.WithToolUseID(ctx, "tu_fan")
 	ctx = tools.WithEventEmitter(ctx, emit)
 
@@ -828,7 +829,7 @@ func TestAgentTool_Open_DepthGuard(t *testing.T) {
 			return "", "", "", nil
 		},
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for i := 0; i < MaxAgentDepth; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}

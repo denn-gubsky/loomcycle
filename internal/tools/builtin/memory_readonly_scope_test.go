@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -50,7 +51,7 @@ func TestMemoryOps_EveryOpIsClassified(t *testing.T) {
 // op=permissions tells the model which of its scopes it may only read, so a
 // refused write is not a surprise.
 func TestContextPermissions_ReportsReadOnlyScopes(t *testing.T) {
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{
 		Memory: tools.MemoryPolicyValue{AllowedScopes: []string{"user", "tenant"}, ReadOnlyScopes: []string{"tenant"}},
 		SqlMem: tools.SqlMemPolicyValue{AllowedScopes: []string{"user"}, ReadOnlyScopes: []string{"user"}},
 	})

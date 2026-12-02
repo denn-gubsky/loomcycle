@@ -28,7 +28,7 @@ func (r *identityListStore) UserIdentityListSubject(ctx context.Context, tenant,
 // alice, which must never surface in an acme run.
 func seedIdentities(t *testing.T, st store.Store) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	login := time.Date(2026, 10, 23, 7, 41, 12, 0, time.UTC)
 	for _, row := range []store.UserIdentityRow{
 		{TenantID: "acme", Subject: "alice", Gate: "google", Issuer: "https://accounts.google.com", ExternalSubject: "1182-ext", Email: "alice@acme.com", EmailVerified: true, LastLoginAt: login},

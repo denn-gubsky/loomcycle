@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -18,7 +19,7 @@ import (
 // isoScopeCtx builds a run ctx with the given isolation bit, an agent name, and a
 // user_id/tenant so the own-scope (user/agent) resolutions succeed.
 func isoScopeCtx(isolated bool) context.Context {
-	ctx := tools.WithAgentName(context.Background(), "agent-1")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "agent-1")
 	return tools.WithRunIdentity(ctx, tools.RunIdentityValue{
 		UserID: "alice", AgentID: "a_test", TenantID: "acme", Isolated: isolated,
 	})

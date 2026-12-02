@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -23,7 +24,7 @@ import (
 // tenantMemoryCtx is an agent inside a run holding only the tenant memory grant —
 // the least a Memory set at tenant scope needs.
 func tenantMemoryCtx() context.Context {
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	ctx = tools.WithRunID(ctx, "r_agent")
 	return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {

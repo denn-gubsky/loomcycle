@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/calc"
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -252,7 +253,7 @@ func TestCalcHelp_ToolArticleNamesOnlyRealFunctions(t *testing.T) {
 // the form an expected result is written: the text, or "error <code>".
 func runCalcExample(t *testing.T, input json.RawMessage) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	// An example reading or writing data by reference runs inside a run with
 	// Read and Write and a default volume holding the sales.csv Calc/data
 	// describes.

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -20,18 +21,18 @@ import (
 // inherits the fixture's operator marker.
 
 func mcpTenantOperatorCtx(tenant string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_tenant", TenantID: tenant})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_tenant", TenantID: tenant})
 	return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeTenant}})
 }
 
 func mcpAdminCtx(tenant string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_admin", TenantID: tenant})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin", TenantID: tenant})
 	return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "root", Scopes: []string{auth.ScopeAdmin}})
 }
 
 func mcpOpenModeOperatorCtx() context.Context {
 	return tools.WithUnauthenticatedOperator(
-		tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_op"}))
+		tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_op"}))
 }
 
 // mcpEnvRuleFixture is mcpServerDefFixture with dynamic stdio enabled, so the
@@ -70,8 +71,8 @@ func TestMCPServerDefAuthoring_NonOperatorCannotReferenceServerEnv(t *testing.T)
 	}
 	authors := map[string]context.Context{
 		"tenant operator":                  mcpTenantOperatorCtx("acme"),
-		"in-run author with no principal":  tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_run", TenantID: "acme"}),
-		"tenant-less author, no principal": tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_run"}),
+		"in-run author with no principal":  tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_run", TenantID: "acme"}),
+		"tenant-less author, no principal": tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_run"}),
 	}
 	for field, overlay := range refused {
 		for who, ctx := range authors {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -32,7 +33,7 @@ func planeFileFixture(t *testing.T) (*Document, context.Context, string) {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	return &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}, ctx, root
 }

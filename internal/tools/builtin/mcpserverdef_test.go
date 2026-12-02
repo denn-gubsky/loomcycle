@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -43,7 +44,7 @@ func mcpServerDefFixture(t *testing.T) (*MCPServerDef, context.Context, func()) 
 	// The operator: an off-run call on a surface with no authentication (the
 	// open-mode / stdio marker), so an env reference in a header is allowed.
 	ctx := tools.WithUnauthenticatedOperator(
-		tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_admin"}))
+		tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin"}))
 	return tool, ctx, func() { _ = s.Close() }
 }
 

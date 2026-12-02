@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -383,7 +384,7 @@ func sqliteScopeTraces(t *testing.T, root string) (prepare func(), traces func()
 // pgScopeTraces sets a role setting provisioning resets on every scope role, and
 // reports the roles' settings and the scope_access rows.
 func pgScopeTraces(t *testing.T, raw *sql.DB) (prepare func(), traces func() string) {
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	roles := func() []string {
 		rows, err := raw.QueryContext(ctx, `SELECT rolname FROM pg_roles WHERE rolname LIKE 'sqlmem\_%' ORDER BY rolname`)
 		if err != nil {
@@ -695,7 +696,7 @@ func TestOntologyPlan_CountsAPreSplitScopeOnItsAgentPlane(t *testing.T) {
 func assertPlanCountsPreSplitScope(t *testing.T, d *Document, base context.Context) {
 	f := newPlanFixture(t, d, base)
 	f.populate()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	key := f.userKey()
 	dump, err := d.SqlMem.ExportScope(ctx, key)
 	if err != nil {

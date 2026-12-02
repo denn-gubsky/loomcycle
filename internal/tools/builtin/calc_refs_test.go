@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/calc"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -24,7 +25,7 @@ func calcRefCtx(ctx context.Context, dir string, toolNames ...string) context.Co
 }
 
 func calcBase() context.Context {
-	return tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
+	return tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 }
 
 func calcExec(t *testing.T, c *Calc, ctx context.Context, body string) (map[string]any, tools.Result) {
@@ -295,7 +296,7 @@ func TestCalc_MemoryReferencesStayInTheCallersScope(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	c := &Calc{Memory: &Memory{Store: s, MaxValueBytes: 65536, DefaultQuotaBytes: 1 << 20}}
 	as := func(user, tenant string, scopes ...string) context.Context {
-		ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a", UserID: user, TenantID: tenant})
+		ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a", UserID: user, TenantID: tenant})
 		ctx = calcRefCtx(ctx, t.TempDir(), "Memory")
 		return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: scopes} })
 	}

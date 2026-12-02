@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -21,7 +22,7 @@ func pathFixture(t *testing.T) (*Path, context.Context, store.Store) {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	ctx := tools.WithAgentName(context.Background(), "agent-1")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "agent-1")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test", UserID: "u1", TenantID: "tnt"})
 	return &Path{Store: s}, ctx, s
 }
@@ -278,7 +279,7 @@ func TestPath_ScopeAndTenantIsolation(t *testing.T) {
 	}
 
 	// A run in a DIFFERENT tenant can't resolve it.
-	ctxB := tools.WithAgentName(context.Background(), "agent-1")
+	ctxB := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "agent-1")
 	ctxB = tools.WithRunIdentity(ctxB, tools.RunIdentityValue{AgentID: "a_test", TenantID: "other"})
 	if _, r := pathExec(t, p, ctxB, `{"op":"resolve","path":"/secret"}`); !r.IsError {
 		t.Errorf("cross-tenant resolve must 404 (opaque); got %q", r.Text)
@@ -297,7 +298,7 @@ func TestPath_ScopeAndTenantIsolation(t *testing.T) {
 func TestPath_ScopeUserRequiresUserID(t *testing.T) {
 	p, _, s := pathFixture(t)
 	// ctx with NO user_id.
-	ctx := tools.WithAgentName(context.Background(), "agent-1")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "agent-1")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test", TenantID: "tnt"})
 	_ = s
 	if _, r := pathExec(t, p, ctx, `{"op":"ls","path":"/","scope":"user"}`); !r.IsError {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -23,7 +24,7 @@ func tenantMemFixture(t *testing.T, tenant, user string, scopes ...string) (*Mem
 	if len(scopes) == 0 {
 		scopes = []string{"agent", "user", "tenant"}
 	}
-	ctx := tools.WithAgentName(context.Background(), "curator")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "curator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: user, TenantID: tenant})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: scopes} })
 	return &Memory{Store: s}, ctx, s
@@ -47,7 +48,7 @@ func TestMemoryTenantScope_SharedAcrossUsers(t *testing.T) {
 	}
 
 	// A second user in the same tenant, same store.
-	ctxB := tools.WithAgentName(context.Background(), "curator")
+	ctxB := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "curator")
 	ctxB = tools.WithRunIdentity(ctxB, tools.RunIdentityValue{AgentID: "b", UserID: "bob", TenantID: "acme"})
 	ctxB = tools.UpdateRunPolicy(ctxB, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"tenant"}} })
 	m2 := &Memory{Store: s}
@@ -70,7 +71,7 @@ func TestMemoryTenantScope_IsolatedAcrossTenants(t *testing.T) {
 		t.Fatalf("set: %s", r.Text)
 	}
 
-	ctxOther := tools.WithAgentName(context.Background(), "curator")
+	ctxOther := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "curator")
 	ctxOther = tools.WithRunIdentity(ctxOther, tools.RunIdentityValue{AgentID: "c", UserID: "carol", TenantID: "globex"})
 	ctxOther = tools.UpdateRunPolicy(ctxOther, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"tenant"}} })
 
@@ -99,7 +100,7 @@ func TestMemoryTenantScope_DefaultDeniedWithoutTheGrant(t *testing.T) {
 // one.
 func TestMemoryTenantScope_DoesNotCollideWithGlobal(t *testing.T) {
 	_, _, s := tenantMemFixture(t, "acme", "alice")
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	if err := s.MemorySet(ctx, "acme", store.MemoryScopeTenant, "", "shared/key", json.RawMessage(`"tenant-value"`), 0); err != nil {
 		t.Fatalf("tenant set: %v", err)

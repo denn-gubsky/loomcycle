@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -26,7 +27,7 @@ func ownerFixture(t *testing.T, st store.Store, defID, name, tenant, ownerTenant
 
 func mintToken(t *testing.T, st store.Store, defID, tenant string, retired bool) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, err := st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{
 		DefID: defID, Name: defID, TenantID: tenant, Subject: "author", TokenHash: "hash-" + defID,
 		AllowedScopes: []string{"runs:create"},

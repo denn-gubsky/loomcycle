@@ -6,13 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // authoringCtx is a teamdef ctx whose principal holds the given channel grants,
 // so the team-ACL narrowing check has something to narrow FROM.
 func authoringCtx(publish, subscribe []string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_test"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_test"})
 	return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{
 			Publish:   publish,

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -332,7 +333,7 @@ func TestScopedTools_EveryScopeEnumReportsGrants(t *testing.T) {
 // The grant report IS the enforcement: a scope the report refuses is refused by
 // a real call with the same reason, and a scope it grants gets past the check.
 func TestScopeGrants_AgreeWithTheToolsOwnRefusal(t *testing.T) {
-	ctx := tools.WithAgentName(context.Background(), "helper")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "helper")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "t1", UserID: "u1"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}} })
 
@@ -535,7 +536,7 @@ func TestBuiltinSchemas_HaveNoTopLevelCombinator(t *testing.T) {
 // The digest an agent reads to learn its tools lists every Agent operation.
 func TestContextGuide_ListsEveryAgentOperation(t *testing.T) {
 	c := &Context{Tools: []tools.Tool{&AgentTool{}}}
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Tools: []string{"Agent"}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Tools: []string{"Agent"}})
 	res, _ := c.Execute(ctx, json.RawMessage(`{"op":"guide"}`))
 	var out struct {
 		Tools []struct {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -39,7 +40,7 @@ func localTeamFixture(t *testing.T) (*TeamDef, context.Context) {
 
 // localAuthorCtx is a caller in tenantID with the given agent_def_scopes and tools.
 func localAuthorCtx(tenantID string, scopes, callerTools []string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_author", TenantID: tenantID})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_author", TenantID: tenantID})
 	ctx = tools.WithAgentName(ctx, "author")
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: scopes, SelfName: "author"} })
 	// Every skill, as an author declaring no `skills:` holds.

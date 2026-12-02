@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -67,7 +68,7 @@ func placementFixture(t *testing.T, confirmed bool, scopes ...string) (*Memory, 
 	if len(scopes) == 0 {
 		scopes = []string{"agent", "user", "tenant"}
 	}
-	ctx := tools.WithAgentName(context.Background(), "consolidator")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "consolidator")
 	// SAME TENANT as the fixture that authored the ontology ("tnt"). The reader keys the
 	// ontology on the run's tenant, so a mismatch here would read an empty plane and
 	// every assertion below would pass or fail for the wrong reason.
@@ -395,7 +396,7 @@ func TestMemoryPlacement_ACuratorMintsWhatAPassMayNot(t *testing.T) {
 	m, ctx := placementFixture(t, true)
 
 	// The same unadopted subject, asked by an OPERATOR — same grants, no run.
-	operator := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Memory: tools.MemoryPolicyValue{
+	operator := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Memory: tools.MemoryPolicyValue{
 		AllowedScopes: []string{"agent", "user", "tenant"}}})
 	operator = tools.UpdateRunPolicy(operator, func(rp *tools.RunPolicy) {
 		rp.SqlMem = tools.SqlMemPolicyValue{

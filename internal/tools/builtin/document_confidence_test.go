@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -61,7 +62,7 @@ func TestConfidence_RoundTripsExactlyOnBothTiers(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = st.Close() })
 		d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-		ctx := tools.WithAgentName(context.Background(), "pg-confidence")
+		ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-confidence")
 		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
 		assertConfidenceRoundTrip(t, d, ctx, want)
 	})
@@ -100,7 +101,7 @@ func TestConfidence_WidensAPreExistingRealColumn(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "pg-widen")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-widen")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
 
 	// Provision the scope, then put the column BACK to the old narrow type to stand in

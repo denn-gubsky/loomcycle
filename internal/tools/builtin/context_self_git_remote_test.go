@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -23,7 +24,7 @@ func TestContextSelf_ReportsTheEffectiveGitRemote(t *testing.T) {
 		{"fetch and push", tools.GitRemotePolicyValue{Fetch: true, Push: true}, []any{"fetch", "push"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{GitRemote: tc.policy})
+			ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{GitRemote: tc.policy})
 			res, _ := (&Context{Cfg: &config.Config{}}).Execute(ctx, json.RawMessage(`{"op":"self"}`))
 			if res.IsError {
 				t.Fatalf("self: %s", res.Text)

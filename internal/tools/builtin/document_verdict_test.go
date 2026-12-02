@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -438,7 +439,7 @@ func TestVerdict_PostgresTierMigratesAndWithholds(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "pg-verdict")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-verdict")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
 
 	out, r := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"PG verdicts"}`)

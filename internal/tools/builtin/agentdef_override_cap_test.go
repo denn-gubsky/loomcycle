@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -46,7 +47,7 @@ func codeAgentFixture(t *testing.T) (*AgentDef, context.Context, func()) {
 		MaxDescriptionBytes: 8192,
 		MaxCodeBytes:        262144,
 	}
-	ctx := tools.WithAgentName(context.Background(), "memory/consolidator")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "memory/consolidator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.AgentDef = tools.AgentDefPolicyValue{

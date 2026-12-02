@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -19,7 +20,7 @@ func TestMemory_DefaultedScopeIsAcceptedByTheTool(t *testing.T) {
 	m := &Memory{}
 
 	runStartCtx := func(id tools.RunIdentityValue, declared []string) context.Context {
-		ctx := tools.WithRunIdentity(context.Background(), id)
+		ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), id)
 		// Exactly what a run-start site does now.
 		return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 			rp.Memory = tools.MemoryPolicyValue{

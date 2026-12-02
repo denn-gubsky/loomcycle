@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
@@ -14,7 +15,7 @@ import (
 // mcpCtx is a session of loomcycle's MCP server for (tenant, subject), with
 // the grant the server gives a session plus templates (RFC GW D35, D-P6-24).
 func mcpCtx(tenant, subject string, scopes ...string) context.Context {
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: subject, Scopes: scopes, TokenDefID: "tok-" + subject})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: subject, Scopes: scopes, TokenDefID: "tok-" + subject})
 	ctx = tools.WithRunPolicy(ctx, tools.RunPolicy{Workspace: tools.WorkspacePolicyValue{Read: true, Write: true, Open: true, Templates: true}})
 	return lifecycle.WithPrincipalOwner(ctx, lifecycle.PrincipalOwner(tenant, subject, "tok-"+subject))
 }

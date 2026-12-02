@@ -949,7 +949,7 @@ func TestDocumentSearch_ACLDeniedDocumentsDoNotMoveTheCounts(t *testing.T) {
 // full behaviour: full counts, and inversion for a wide filter.
 func TestDocumentSearch_UnlimitedCallerStillInverts(t *testing.T) {
 	d, spy, _, _, _ := aclCorpus(t)
-	base := tools.WithRunIdentity(tools.WithAgentName(context.Background(), "doc-agent"),
+	base := tools.WithRunIdentity(tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent"),
 		tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	// A rule about another scope: it limits nothing here.
 	ctx := tenantDocCtx(base, aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"read"}, Resources: []string{"document:user:/x/**"}}))

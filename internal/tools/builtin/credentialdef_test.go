@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialtest"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
@@ -27,7 +28,7 @@ func credFixture(t *testing.T, userID string, kek string) (*CredentialDef, conte
 		t.Fatalf("NewSealer: %v", err)
 	}
 	tool := &CredentialDef{Engine: credential.NewEngine(st, sealer)}
-	ctx := tools.WithAgentName(context.Background(), "agent-1")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "agent-1")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: userID, TenantID: "tnt"})
 	return tool, ctx
 }
@@ -78,7 +79,7 @@ func TestCredentialDefTool_UserScopeStampsOwnSubject(t *testing.T) {
 	// A different user (u2) on the SAME engine/store can't see u1's user-scoped
 	// credential — the tool stamps scope_id from the caller's own subject.
 	c2 := &CredentialDef{Engine: c1.Engine}
-	ctx2 := tools.WithRunIdentity(tools.WithAgentName(context.Background(), "agent-1"),
+	ctx2 := tools.WithRunIdentity(tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "agent-1"),
 		tools.RunIdentityValue{AgentID: "a", UserID: "u2", TenantID: "tnt"})
 	_, res := credExec(t, c2, ctx2, `{"op":"get","scope":"user","name":"telegram"}`)
 	if !res.IsError {

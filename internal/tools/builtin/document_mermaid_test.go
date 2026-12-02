@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -178,7 +179,7 @@ func mermaidDocFixture(t *testing.T, vocab ...string) (*Document, *vectorStore, 
 		t.Fatalf("sqlmem.New: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	d := &Document{Store: vs, SqlMem: mgr, Bus: channels.NewBus(),
 		Embedder: newFakeEmbedder("fake", "m1", vocab...)}

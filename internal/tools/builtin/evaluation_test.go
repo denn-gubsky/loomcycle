@@ -8,6 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -22,7 +23,7 @@ func evaluationFixture(t *testing.T) (*Evaluation, store.Store, string, func()) 
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := s.CreateSession(ctx, "t1", "researcher", "u1")
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -45,7 +46,7 @@ func evaluationFixture(t *testing.T) (*Evaluation, store.Store, string, func()) 
 // ctxWithEmitter assembles a tool context carrying the emitter's
 // AgentID + an EvaluationPolicy scope list.
 func ctxWithEmitter(agentID string, scopes ...string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: agentID})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: agentID})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Evaluation = tools.EvaluationPolicyValue{Scopes: scopes} })
 	return ctx
 }

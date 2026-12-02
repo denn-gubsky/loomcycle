@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
@@ -465,7 +466,7 @@ func TestFileCopy_TheGrantIsCheckedBeforeAnyByteMoves(t *testing.T) {
 	noFile := tools.UpdateRunPolicy(f.ctx, func(p *tools.RunPolicy) { p.Tools = []string{"Workspace", "Read", "Write"} })
 	_, res := f.exec(t, noFile, map[string]any{"op": "stat", "path": "workspace:w:a.txt"})
 	wantFileRefusal(t, "no File tool", res, "needs the File tool")
-	offRun := tools.WithRunPolicy(context.Background(), tools.PolicyOf(f.ctx))
+	offRun := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.PolicyOf(f.ctx))
 	_, res = f.exec(t, offRun, map[string]any{"op": "stat", "path": "workspace:w:a.txt"})
 	wantFileRefusal(t, "off a run", res, "belongs to a run")
 }

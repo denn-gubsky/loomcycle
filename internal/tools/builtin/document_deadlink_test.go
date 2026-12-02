@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -255,7 +256,7 @@ func assertRowCapKeepsLiveBodies(t *testing.T, mgr *sqlmem.Manager) {
 	// A subject unique to this run, so a shared Postgres never hands the test a scope
 	// left behind by an earlier one.
 	subject := fmt.Sprintf("deadlink-cap-%d", time.Now().UnixNano())
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: subject, TenantID: "tnt"})
 	d := &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}
 

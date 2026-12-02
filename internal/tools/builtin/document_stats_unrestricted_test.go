@@ -194,6 +194,10 @@ func TestNodeStats_OpenModeTreatsEveryDocumentAsUnrestricted(t *testing.T) {
 	for _, mode := range []authz.Mode{"", authz.ModeCompat, authz.ModeEnforce} {
 		t.Run(cmp.Or(string(mode), "no-resolver"), func(t *testing.T) {
 			d, base, _ := documentFixture(t)
+			if mode != "" {
+				// The run is stamped with the deployment's mode, as a surface stamps it.
+				base = authz.WithMode(base, mode)
+			}
 			k := newStatsCorpus(t, d, base)
 			if mode != "" {
 				d.Audience = aclres.New(d.Store, mode, 0)

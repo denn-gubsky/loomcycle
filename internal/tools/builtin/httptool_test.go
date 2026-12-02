@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -46,7 +47,7 @@ func TestHTTPEmptyAllowlistHonoursPermittedHostWidenGrant(t *testing.T) {
 	}
 	// The grant arrives ONLY via ctx, exactly as loop.dispatchOneTool sets it
 	// after a permitted Pre-hook returns allow_hosts.
-	ctx := tools.WithExtraAllowedHosts(context.Background(), []string{host})
+	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{host})
 	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
 	res, err := h.Execute(ctx, body)
 	if err != nil {
@@ -71,7 +72,7 @@ func TestHTTPEmptyAllowlistGrantIsHostScoped(t *testing.T) {
 
 	h := &HTTP{PrivateHostAllowlist: []string{mustHost(t, srv.URL)}}
 	// Grant covers a DIFFERENT host than the one requested.
-	ctx := tools.WithExtraAllowedHosts(context.Background(), []string{"granted.example"})
+	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{"granted.example"})
 	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
 	res, err := h.Execute(ctx, body)
 	if err != nil {
@@ -526,7 +527,7 @@ func TestHTTPAllowsHostFromCtxExtras(t *testing.T) {
 	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
 	// Attach the host as a per-call extra (mirrors what
 	// loop.dispatchOneTool does after a permitted Pre-hook).
-	ctx := tools.WithExtraAllowedHosts(context.Background(), []string{host})
+	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{host})
 	res, err := h.Execute(ctx, body)
 	if err != nil {
 		t.Fatal(err)
@@ -570,7 +571,7 @@ func TestHTTPCtxExtrasIPBlockNotBypassable(t *testing.T) {
 		// PrivateHostAllowlist deliberately empty — no IP-layer exemption.
 	}
 	body, _ := json.Marshal(map[string]string{"method": "GET", "url": "http://localhost:1/"})
-	ctx := tools.WithExtraAllowedHosts(context.Background(), []string{"localhost"})
+	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{"localhost"})
 	res, err := h.Execute(ctx, body)
 	if err != nil {
 		t.Fatal(err)
@@ -612,7 +613,7 @@ func TestHTTPRedirectConsultsCtxExtras(t *testing.T) {
 
 	body, _ := json.Marshal(map[string]string{"method": "GET", "url": source.URL})
 	// Source is in the static list; target is only in the per-call extras.
-	ctx := tools.WithExtraAllowedHosts(context.Background(), []string{targetHost})
+	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{targetHost})
 	res, err := h.Execute(ctx, body)
 	if err != nil {
 		t.Fatal(err)
@@ -643,7 +644,7 @@ func TestHTTPRedirectToUnknownHostStillBlocked(t *testing.T) {
 
 	body, _ := json.Marshal(map[string]string{"method": "GET", "url": source.URL})
 	// Extras approve a different host than the redirect target.
-	ctx := tools.WithExtraAllowedHosts(context.Background(), []string{"acme.com"})
+	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{"acme.com"})
 	res, err := h.Execute(ctx, body)
 	if err != nil {
 		t.Fatal(err)

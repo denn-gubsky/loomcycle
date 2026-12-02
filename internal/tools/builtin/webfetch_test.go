@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -233,7 +234,7 @@ func TestWebFetch_CutsOnARuneBoundary(t *testing.T) {
 func TestWebFetch_DefaultCapFollowsTheRunsContextWindow(t *testing.T) {
 	f, url := webFetchServe(t, textPage(300<<10))
 
-	ctx := tools.WithMaxContextTokens(context.Background(), 32768)
+	ctx := tools.WithMaxContextTokens(authz.WithMode(context.Background(), authz.ModeCompat), 32768)
 	if got := len(cutBody(t, webFetchRun(t, f, ctx, map[string]any{"url": url}))); got != 32768 {
 		t.Errorf("32k window: returned %d bytes, want 32768", got)
 	}
@@ -241,7 +242,7 @@ func TestWebFetch_DefaultCapFollowsTheRunsContextWindow(t *testing.T) {
 		t.Errorf("no window: returned %d bytes, want %d", got, 256<<10)
 	}
 	// A window whose quarter is past the ceiling is held to the ceiling.
-	ctx = tools.WithMaxContextTokens(context.Background(), 1_000_000)
+	ctx = tools.WithMaxContextTokens(authz.WithMode(context.Background(), authz.ModeCompat), 1_000_000)
 	if got := len(cutBody(t, webFetchRun(t, f, ctx, map[string]any{"url": url}))); got != 256<<10 {
 		t.Errorf("1M window: returned %d bytes, want the %d ceiling", got, 256<<10)
 	}
@@ -254,15 +255,15 @@ func TestWebFetch_DefaultCapFollowsTheRunsContextWindow(t *testing.T) {
 func TestWebFetch_DefaultCapFollowsTheEffectiveWindow(t *testing.T) {
 	f, url := webFetchServe(t, textPage(300<<10))
 
-	ctx := tools.WithEffectiveContextWindow(context.Background(), 32768)
+	ctx := tools.WithEffectiveContextWindow(authz.WithMode(context.Background(), authz.ModeCompat), 32768)
 	if got := len(cutBody(t, webFetchRun(t, f, ctx, map[string]any{"url": url}))); got != 32768 {
 		t.Errorf("effective window 32768, none configured: returned %d bytes, want 32768", got)
 	}
-	ctx = tools.WithEffectiveContextWindow(tools.WithMaxContextTokens(context.Background(), 65536), 32768)
+	ctx = tools.WithEffectiveContextWindow(tools.WithMaxContextTokens(authz.WithMode(context.Background(), authz.ModeCompat), 65536), 32768)
 	if got := len(cutBody(t, webFetchRun(t, f, ctx, map[string]any{"url": url}))); got != 32768 {
 		t.Errorf("configured 65536 on a 32768 model: returned %d bytes, want 32768", got)
 	}
-	ctx = tools.WithEffectiveContextWindow(context.Background(), 1_000_000)
+	ctx = tools.WithEffectiveContextWindow(authz.WithMode(context.Background(), authz.ModeCompat), 1_000_000)
 	if got := len(cutBody(t, webFetchRun(t, f, ctx, map[string]any{"url": url}))); got != 256<<10 {
 		t.Errorf("1M effective window: returned %d bytes, want the %d ceiling", got, 256<<10)
 	}
@@ -272,7 +273,7 @@ func TestWebFetch_DefaultCapFollowsTheEffectiveWindow(t *testing.T) {
 // is clamped to [1, ceiling]; the operator's MaxOutputBytes is the ceiling.
 func TestWebFetch_ExplicitMaxCharsIsClampedToTheCeiling(t *testing.T) {
 	f, url := webFetchServe(t, textPage(300<<10))
-	ctx := tools.WithMaxContextTokens(context.Background(), 32768)
+	ctx := tools.WithMaxContextTokens(authz.WithMode(context.Background(), authz.ModeCompat), 32768)
 	cases := []struct {
 		name     string
 		maxChars int
@@ -299,7 +300,7 @@ func TestWebFetch_ExplicitMaxCharsIsClampedToTheCeiling(t *testing.T) {
 // Text that fits is returned whole, with no marker.
 func TestWebFetch_ShortPageIsNotMarkedTruncated(t *testing.T) {
 	f, url := webFetchServe(t, "<p>short page</p>")
-	out := webFetchRun(t, f, tools.WithMaxContextTokens(context.Background(), 32768), map[string]any{"url": url})
+	out := webFetchRun(t, f, tools.WithMaxContextTokens(authz.WithMode(context.Background(), authz.ModeCompat), 32768), map[string]any{"url": url})
 	if out != "short page" {
 		t.Errorf("got %q, want %q", out, "short page")
 	}

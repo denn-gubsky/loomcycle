@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -15,7 +16,7 @@ import (
 func TestContextSelf_ListsEphemeralVolumesTheRecordHas(t *testing.T) {
 	set := tools.NewEphemeralVolumeSet()
 	set.Add("local", tools.EphemeralVolumeRef{Root: "/vol/local"})
-	ctx := tools.WithEphemeralVolumes(context.Background(), set)
+	ctx := tools.WithEphemeralVolumes(authz.WithMode(context.Background(), authz.ModeCompat), set)
 	ctx = tools.WithEphemeralRecords(ctx, func(context.Context) ([]tools.EphemeralRecord, error) {
 		return []tools.EphemeralRecord{
 			{Name: "local", Root: "/vol/local"},
@@ -56,7 +57,7 @@ func TestContextSelf_ListsEphemeralVolumesTheRecordHas(t *testing.T) {
 func TestContextSelf_ReportsReadOnlyFromTheRecordForAVolumeTheSetHas(t *testing.T) {
 	set := tools.NewEphemeralVolumeSet()
 	set.Add("work", tools.EphemeralVolumeRef{Root: "/vol/work"})
-	ctx := tools.WithEphemeralVolumes(context.Background(), set)
+	ctx := tools.WithEphemeralVolumes(authz.WithMode(context.Background(), authz.ModeCompat), set)
 	ctx = tools.WithEphemeralRecords(ctx, func(context.Context) ([]tools.EphemeralRecord, error) {
 		return []tools.EphemeralRecord{{Name: "work", Root: "/vol/work", ReadOnly: true}}, nil
 	})

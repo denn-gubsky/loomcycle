@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -477,7 +478,7 @@ func TestSubtypeExpansion_WorksWithoutTenantGrants(t *testing.T) {
 	d, setupCtx := ontologyRetrievalFixture(t, true)
 
 	// A context with NO tenant grants at all, same identity.
-	bare := tools.WithAgentName(context.Background(), "doc-agent")
+	bare := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	bare = tools.WithRunIdentity(bare, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	_ = setupCtx
 
@@ -516,7 +517,7 @@ func TestSubtypeExpansion_NoOntologyDocumentIsTheCommonCase(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 
 	out, r := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"Log","body":""}`)
@@ -966,7 +967,7 @@ func TestProposeEntity_NeedsNoTenantGrant(t *testing.T) {
 	d, opCtx, _ := ontologyAgentFixture(t)
 
 	// An agent with NO memory/sqlmem grants at all — what a curator should be.
-	bare := tools.WithAgentName(context.Background(), "curator")
+	bare := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "curator")
 	bare = tools.WithRunIdentity(bare, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 
 	// The tenant SCOPE itself stays refused, so this is a carve-out for the op and not a

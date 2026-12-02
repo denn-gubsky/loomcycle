@@ -10,6 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -25,7 +26,7 @@ func operatorTokenDefFixture(t *testing.T) (*OperatorTokenDef, context.Context, 
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	tool := &OperatorTokenDef{Store: s, Hasher: auth.NewTokenHasher(testPepper, "", ""), Audit: audit.NopSink{}}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_admin", UserID: "ops"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin", UserID: "ops"})
 	ctx = tools.WithOperatorTokenDefPolicy(ctx, tools.OperatorTokenDefPolicyValue{Admin: true})
 	return tool, ctx, s, func() { _ = s.Close() }
 }
@@ -186,7 +187,7 @@ func TestOperatorTokenDef_RequiresAdmin(t *testing.T) {
 	tool, _, _, cleanup := operatorTokenDefFixture(t)
 	defer cleanup()
 	// ctx WITHOUT the admin policy.
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_agent"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_agent"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"list","name":"x"}`))
 	if !res.IsError || !strings.Contains(res.Text, "operator-admin") {
 		t.Errorf("non-admin caller should be refused; got %s", res.Text)

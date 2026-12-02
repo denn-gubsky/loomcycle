@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -26,7 +27,7 @@ func memoryFixture(t *testing.T) (*Memory, context.Context, func()) {
 		MaxValueBytes:     65536,
 		DefaultQuotaBytes: 1 << 20,
 	}
-	ctx := tools.WithAgentName(context.Background(), "qa-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{
@@ -47,7 +48,7 @@ func TestMemory_TenantIsolation(t *testing.T) {
 	defer cleanup()
 
 	mkCtx := func(tenant string) context.Context {
-		ctx := tools.WithAgentName(context.Background(), "qa-agent")
+		ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", TenantID: tenant})
 		ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 			rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"agent", "user"}}
@@ -106,7 +107,7 @@ func TestMemory_RejectsGlobalScope(t *testing.T) {
 	// Defense in depth: even if a policy erroneously lists "global", resolveScope's
 	// switch has no global case, so it still refuses — the reserved namespace
 	// stays unreachable across any future policy refactor.
-	ctx2 := tools.WithAgentName(context.Background(), "qa-agent")
+	ctx2 := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctx2 = tools.WithRunIdentity(ctx2, tools.RunIdentityValue{UserID: "alice"})
 	ctx2 = tools.UpdateRunPolicy(ctx2, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"agent", "user", "global"}}
@@ -250,7 +251,7 @@ func TestMemoryTool_AgentScopeRequiresAgentName(t *testing.T) {
 	tool, _, cleanup := memoryFixture(t)
 	defer cleanup()
 	// Build a fresh ctx WITHOUT an agent name.
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Memory: tools.MemoryPolicyValue{AllowedScopes: []string{"agent"}}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Memory: tools.MemoryPolicyValue{AllowedScopes: []string{"agent"}}})
 
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"get","scope":"agent","key":"x"}`))
 	if !res.IsError {
@@ -261,7 +262,7 @@ func TestMemoryTool_AgentScopeRequiresAgentName(t *testing.T) {
 func TestMemoryTool_UserScopeRequiresUserID(t *testing.T) {
 	tool, _, cleanup := memoryFixture(t)
 	defer cleanup()
-	ctx := tools.WithAgentName(context.Background(), "qa-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}} })
 
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"get","scope":"user","key":"x"}`))
@@ -616,7 +617,7 @@ func TestMemoryTool_Reducers_MissingValueFieldRefused(t *testing.T) {
 func TestMemoryTool_Reducers_RefuseScopeNotInPolicy(t *testing.T) {
 	tool, _, cleanup := memoryFixture(t)
 	defer cleanup()
-	ctx := tools.WithAgentName(context.Background(), "qa-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", AgentID: "a_test"})
 	// Policy only allows agent scope; user-scope reducer calls must refuse.
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/search"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -36,7 +37,7 @@ func TestWebSearch_PerAgentProvidersOverride(t *testing.T) {
 		HostKeys: map[string]string{"brave": "bk", "serper": "sk"}}
 
 	// Per-agent list = [serper] only → brave is skipped entirely.
-	ctx := tools.WithSearchProviders(context.Background(), []string{"serper"})
+	ctx := tools.WithSearchProviders(authz.WithMode(context.Background(), authz.ModeCompat), []string{"serper"})
 	res, err := ws.Execute(ctx, json.RawMessage(`{"query":"x"}`))
 	if err != nil {
 		t.Fatal(err)

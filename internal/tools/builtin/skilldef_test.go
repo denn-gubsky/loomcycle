@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -34,7 +35,7 @@ func skillDefFixture(t *testing.T) (*SkillDef, context.Context, func()) {
 		MaxBodyBytes:        131072,
 		MaxDescriptionBytes: 8192,
 	}
-	ctx := tools.WithAgentName(context.Background(), "researcher")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Tools = []string{"Read", "WebFetch", "SkillDef"} })
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} }) // empty = allow all
@@ -147,7 +148,7 @@ func TestSkillDefTool_WhitelistGrant(t *testing.T) {
 	defer cleanup()
 
 	// Whitelist exactly karpathy-guidelines.
-	ctx := tools.WithAgentName(context.Background(), "researcher")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Tools = []string{"Read", "WebFetch"} })
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
@@ -174,7 +175,7 @@ func TestSkillDefTool_WhitelistGlobGrant(t *testing.T) {
 	tool, _, cleanup := skillDefFixture(t)
 	defer cleanup()
 
-	ctx := tools.WithAgentName(context.Background(), "researcher")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} })
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
@@ -203,7 +204,7 @@ func TestSkillDefTool_NoPolicyRefusesCreate(t *testing.T) {
 	// ctx WITHOUT a skill policy: the run's entry point granted none, so it
 	// may author no skill — a missing policy fails closed. (A GRANTED policy
 	// with empty patterns is the RFC BA allow-all; skillDefFixture's.)
-	ctx := tools.WithAgentName(context.Background(), "researcher")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} })
 
@@ -218,7 +219,7 @@ func TestSkillDefTool_DenyAllRefusesCreate(t *testing.T) {
 	tool, _, cleanup := skillDefFixture(t)
 	defer cleanup()
 
-	ctx := tools.WithAgentName(context.Background(), "researcher")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} })
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: []string{"-*"}} })
