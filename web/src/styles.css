@@ -7141,8 +7141,10 @@ h6.doc-chunk-title {
   font-size: var(--lc-text-sm);
   padding: 0 4px;
 }
-.scope-check {
+.scope-check,
+.token-form label.scope-check {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 5px;
   font-size: var(--lc-text-sm);
@@ -10493,4 +10495,15 @@ button.danger:disabled {
   padding: 0;
   border: none;
   background: none;
+}
+
+/* Tokens (/access/tokens): the show-once secret sits above the detail pane. */
+.tokens-reveal {
+  margin: 8px 8px 0;
+  flex: none;
+}
+.console-detail-body.token-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }

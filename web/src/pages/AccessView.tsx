@@ -47,8 +47,7 @@ export default function AccessView() {
   const active = visible.find((it) => it.id === section)?.id;
   if (!active) return <Navigate to={visible[0].to} replace />;
 
-  // Users and Groups are two-pane consoles that fill the page, like Documents;
-  // the other sections are settings panels in the centred column.
+  // Every section is a two-pane console that fills the page, like Documents.
   if (active === "users") return <UsersView />;
   if (active === "groups") return <GroupsTab />;
 
@@ -59,11 +58,5 @@ export default function AccessView() {
     return <AccessConsole tab={active as AccessTab} onTab={(t) => navigate("/access/" + t)} />;
   }
 
-  return (
-    <div className="settings-view">
-      <div className="settings-body">
-        <TokenManager />
-      </div>
-    </div>
-  );
+  return <TokenManager />;
 }
