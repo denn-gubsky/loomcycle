@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -71,8 +70,9 @@ func workEntries(t *testing.T, f *fixture, id string) []string {
 }
 
 // A 100 MiB file goes in with put and out with get, byte for byte, while the
-// process's heap (the core and the worker both run in it) grows by a few
-// MiB, not by the file: neither end holds it.
+// process's live heap (the core and the worker both run in it) grows by at
+// most gRPC's flow-control window and its buffers, not by the file: neither
+// end holds it.
 func TestPutGet_A100MiBFileDoesNotGrowTheHeapByItsSize(t *testing.T) {
 	const size = 100 << 20
 	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
@@ -80,9 +80,10 @@ func TestPutGet_A100MiBFileDoesNotGrowTheHeapByItsSize(t *testing.T) {
 	r := f.open(t, o, "big")
 	ctx := context.Background()
 
-	// A low GC target keeps garbage (the chunks already sent) from reading
-	// as growth; what is left is what the two ends hold at once.
-	defer debug.SetGCPercent(debug.SetGCPercent(10))
+	// The sampler measures the LIVE heap: it collects before each reading,
+	// so the chunks already sent (garbage) never read as growth, however far
+	// GC pacing falls behind on a loaded runner. What is left is what the two
+	// ends and gRPC hold at once.
 	runtime.GC()
 	var base runtime.MemStats
 	runtime.ReadMemStats(&base)
@@ -93,6 +94,7 @@ func TestPutGet_A100MiBFileDoesNotGrowTheHeapByItsSize(t *testing.T) {
 		defer close(sampled)
 		var m runtime.MemStats
 		for {
+			runtime.GC()
 			runtime.ReadMemStats(&m)
 			if m.HeapAlloc > peak.Load() {
 				peak.Store(m.HeapAlloc)
@@ -100,7 +102,7 @@ func TestPutGet_A100MiBFileDoesNotGrowTheHeapByItsSize(t *testing.T) {
 			select {
 			case <-stop:
 				return
-			case <-time.After(2 * time.Millisecond):
+			case <-time.After(5 * time.Millisecond):
 			}
 		}
 	}()
@@ -127,7 +129,18 @@ func TestPutGet_A100MiBFileDoesNotGrowTheHeapByItsSize(t *testing.T) {
 	growth := func(p uint64) float64 { return float64(int64(p)-int64(base.HeapAlloc)) / (1 << 20) }
 	t.Logf("heap before %.1f MiB; growth at peak: put %.1f MiB, get %.1f MiB (file %d MiB)",
 		float64(base.HeapAlloc)/(1<<20), growth(putPeak), growth(getPeak), size>>20)
-	const bound = 16 // MiB: a few chunk windows and gRPC's buffers, far under the file
+	// The bound is not "a few chunks": the receiving end's gRPC transport
+	// legitimately holds up to its flow-control window of unread frames when
+	// the reader lags, and grpc-go's BDP estimator grows that window to
+	// 16 MiB (bdpLimit) on a fast link such as loopback. Add the frames'
+	// pooled buffers, the decoded chunks and what is allocated while the
+	// sampler's own collection runs, and a get whose writer was slowed on
+	// purpose measured up to 24 MiB of live growth under -race; this test
+	// under -race beside a parallel race suite on the CI VM measured up to
+	// 36 MiB (the old 16 MiB bound on HeapAlloc flaked there at 21.9). 48 MiB
+	// covers that and stays under half the file: a regression that buffers
+	// the file (io.ReadAll) holds all 100 MiB live and still fails.
+	const bound = 48 // MiB
 	if growth(putPeak) > bound || growth(getPeak) > bound {
 		t.Errorf("the heap grew by %.1f MiB (put) and %.1f MiB (get), over %d MiB", growth(putPeak), growth(getPeak), bound)
 	}

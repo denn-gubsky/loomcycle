@@ -245,13 +245,15 @@ describe("PathExplorer", () => {
         .find((b) => b.textContent === "filter")!
         .click(),
     );
-    expect(el.querySelector(".paths-find-note")!.textContent).toBe("filtering opened folders");
+    // No filter yet: the line says nothing rather than claim a reach.
+    expect(el.querySelector(".paths-find-note")!.textContent).toBe("");
     // Suggestions: the statuses the knowledge base works with plus those seen;
     // the types seen, never a folder's Annotation.
     expect(suggestions(el, "Filter by status")).toEqual(["confirmed", "done", "draft", "review"]);
     expect(suggestions(el, "Filter by type")).toEqual(["DesignNote", "Plan"]);
     // Any value can be typed; the local filter compares it ignoring case.
     await typeFilterName(el, " DRAFT", "Filter by status");
+    expect(el.querySelector(".paths-find-note")!.textContent).toBe("filtering opened folders");
     // Only "plan" is a draft: /notes has nothing and is gone; the folders
     // above "plan" stay, open.
     expect(rowNames(el)).toEqual(["kb", "docs", "plan"]);

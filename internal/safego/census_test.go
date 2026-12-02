@@ -56,6 +56,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/store/storetest/bench.go":                  {1, "test support"},
 	"internal/store/storetest/channel_hooks_contract.go": {1, "test support"},
 	"internal/store/storetest/client_defs.go":            {1, "test support"},
+	"internal/store/storetest/concurrent_writers.go":     {1, "test support"},
 	"internal/store/storetest/contract.go":               {9, "test support"},
 	"internal/store/storetest/credential_putif.go":       {1, "test support"},
 	"internal/store/storetest/device_gate.go":            {1, "test support"},

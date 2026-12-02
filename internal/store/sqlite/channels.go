@@ -179,7 +179,7 @@ func (s *Store) ChannelsUpdate(ctx context.Context, tenantID, name string, patch
 // *store.ErrNotFound{Kind:"channel"} when the name isn't in the
 // runtime table.
 func (s *Store) ChannelsDelete(ctx context.Context, tenantID, name string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return fmt.Errorf("channels delete begin tx: %w", err)
 	}

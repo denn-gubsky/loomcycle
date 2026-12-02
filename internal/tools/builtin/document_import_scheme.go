@@ -96,7 +96,9 @@ func (d *Document) importScheme(ctx context.Context, in docInput) (tools.Result,
 		p.Meaning = in.Body
 	}
 	p.Header = h
-	return d.fileSchemeProposal(ctx, key, mscope, read, "import_scheme", p, warnings)
+	return d.fileProposals(ctx, key, "import_scheme", 1+len(memrank.OutlineOf(p.Concepts)), func() (tools.Result, error) {
+		return d.fileSchemeProposal(ctx, key, mscope, read, "import_scheme", p, warnings)
+	})
 }
 
 // ontologyLanguage is the tenant's language as its ontology root names it

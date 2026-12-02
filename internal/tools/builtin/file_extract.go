@@ -402,6 +402,8 @@ func (f *File) extract(ctx context.Context, in fileInput) (tools.Result, error) 
 	switch {
 	case errors.Is(err, convert.ErrBusy):
 		return slotBusy(ctx, "extract", f.slotWait)
+	case errors.Is(err, convert.ErrTenantQuarantined):
+		return errTransient("extract: "+strings.TrimPrefix(err.Error(), "convert: "), "Your files crashed the converter repeatedly; conversions resume by themselves in ten minutes. An operator can see which files in the logs."), nil
 	case errors.Is(err, convert.ErrQuarantined):
 		return errBusiness(fmt.Sprintf("extract: %s crashed the file converter and will not be tried again here for now", r.raw),
 			"The file may be damaged or built to exhaust memory. Try a different copy of it, or ask an operator."), nil

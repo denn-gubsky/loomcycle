@@ -297,6 +297,8 @@ func (j *renderJob) htmlMarkdown(ctx context.Context, vfs *fsops.VolumeFS, rel s
 	case errors.Is(err, convert.ErrBusy):
 		res, _ := slotBusy(ctx, "render", j.f.slotWait)
 		return "", res, false
+	case errors.Is(err, convert.ErrTenantQuarantined):
+		return "", errTransient("render: "+strings.TrimPrefix(err.Error(), "convert: "), "Your files crashed the converter repeatedly; conversions resume by themselves in ten minutes. An operator can see which files in the logs."), false
 	case errors.Is(err, convert.ErrQuarantined):
 		return "", errBusiness(fmt.Sprintf("render: %s crashed the file converter and will not be tried again here for now", r.raw),
 			"The file may be damaged or built to exhaust memory. Try a different copy of it, or ask an operator."), false
@@ -697,6 +699,8 @@ func renderFailure(ctx context.Context, err error, wait time.Duration) (tools.Re
 	case errors.Is(err, convert.ErrBusy):
 		res, rerr := slotBusy(ctx, "render", wait)
 		return res, true, rerr
+	case errors.Is(err, convert.ErrTenantQuarantined):
+		return errTransient("render: "+strings.TrimPrefix(err.Error(), "convert: "), "Your files crashed the converter repeatedly; conversions resume by themselves in ten minutes. An operator can see which files in the logs."), true, nil
 	case errors.Is(err, convert.ErrQuarantined):
 		return errBusiness("render: this document crashed the file converter and will not be tried again here for now",
 			"Render a part of it with chunk, or ask an operator."), true, nil
