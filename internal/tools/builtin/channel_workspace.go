@@ -132,7 +132,7 @@ func (c *Channel) workspaceChannelsOf(ctx context.Context) []map[string]any {
 	}
 	rows, err := c.Store.WorkspaceListByOwnerRun(ctx, tools.RunIdentity(ctx).TenantID, runID)
 	if err != nil {
-		slog.WarnContext(ctx, "channel: list the run's workspace channels", "run_id", runID, "err", err)
+		slog.WarnContext(ctx, "channel: list the run's workspace channels", "err", err)
 		return nil
 	}
 	var out []map[string]any
