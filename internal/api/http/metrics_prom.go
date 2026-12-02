@@ -774,7 +774,7 @@ func writeConversionMetrics(w io.Writer, replicaLabels string, st convert.PoolSt
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	fmt.Fprintln(w, "# HELP loomcycle_conversion_jobs_total Conversion jobs on this replica, by kind and outcome (ok, error, busy, no_worker, crashed, quarantined, retried_after_death).")
+	fmt.Fprintln(w, "# HELP loomcycle_conversion_jobs_total Conversion jobs on this replica, by kind and outcome (ok, error, busy, no_worker, crashed, quarantined, tenant_quarantined, retried_after_death).")
 	fmt.Fprintln(w, "# TYPE loomcycle_conversion_jobs_total counter")
 	for _, k := range keys {
 		kind, outcome, _ := strings.Cut(k, "/")
@@ -814,6 +814,20 @@ func writeWorkspaceMetrics(w io.Writer, replicaLabels string, st workspace.Stats
 	for _, k := range keys {
 		op, outcome, _ := strings.Cut(k, "/")
 		fmt.Fprintf(w, "loomcycle_workspace_ops_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"op": op, "outcome": outcome}), st.Ops[k])
+	}
+	fmt.Fprintln(w)
+	// The keys are the dispatcher's own stream and reason names, never a
+	// worker's words.
+	keys = keys[:0]
+	for k := range st.StreamsRefused {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	fmt.Fprintln(w, "# HELP loomcycle_workspace_streams_refused_total Worker streams this replica refused at a bound, by stream (attach, op, egress) and reason (over_limit, pending, paced, no_first_frame).")
+	fmt.Fprintln(w, "# TYPE loomcycle_workspace_streams_refused_total counter")
+	for _, k := range keys {
+		stream, reason, _ := strings.Cut(k, "/")
+		fmt.Fprintf(w, "loomcycle_workspace_streams_refused_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"stream": stream, "reason": reason}), st.StreamsRefused[k])
 	}
 	fmt.Fprintln(w)
 }

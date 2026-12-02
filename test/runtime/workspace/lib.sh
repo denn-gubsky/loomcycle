@@ -8,7 +8,96 @@
 # the workspace's id is checked against the directories seen on the worker's
 # disk during the run instead.
 
-fail() { echo "FAIL ✗ — $1"; exit 1; }
+fail() { echo "FAIL ✗ — $1"; dump_diagnostics; exit 1; }
+
+# Failure diagnostics. A CI runner keeps nothing of TEST_DIR, so on a failed
+# assertion (fail) or, where a suite calls it from its EXIT trap, on any
+# non-zero exit, print what is needed to see the cause: the last request and
+# its response, the server and worker logs, who holds the port, and the run's
+# state if the server still answers. Everything printed passes diag_redact.
+DIAG_DUMPED=""
+LAST_REQUEST=""
+LAST_STREAM=""
+
+# diag_redact replaces, on stdin, the value of every shell variable whose name
+# looks like a secret (the suite's bearer, minted tokens), any Bearer
+# credential and the password in a URL's userinfo (a DSN).
+diag_redact() {
+  local name secrets=""
+  for name in $(compgen -v); do
+    case "$name" in
+      *TOKEN*|*KEY*|*SECRET*|*PASSWORD*|*DSN*|*AUTH*|*CREDENTIAL*)
+        [[ -n "${!name:-}" ]] && secrets+="${!name}"$'\n' ;;
+    esac
+  done
+  DIAG_SECRETS="$secrets" python3 -I -c '
+import os, re, sys
+vals = sorted({v for v in os.environ.get("DIAG_SECRETS", "").split("\n") if len(v) >= 4}, key=len, reverse=True)
+for line in sys.stdin:
+    for v in vals:
+        line = line.replace(v, "[REDACTED]")
+    line = re.sub(r"(?i)(bearer\s+)\S+", r"\1[REDACTED]", line)
+    line = re.sub(r"(://[^/\s:@]*:)[^@\s/]+@", r"\1[REDACTED]@", line)
+    sys.stdout.write(line)
+'
+}
+
+dump_diagnostics() {
+  [[ -n "$DIAG_DUMPED" ]] && return 0
+  DIAG_DUMPED=1
+  (
+    set +e +o pipefail
+    echo
+    echo "===== failure diagnostics (secrets redacted) ====="
+    echo "--- last request: ${LAST_REQUEST:-none}"
+    if [[ -n "$LAST_STREAM" ]]; then
+      echo "--- response status + headers ($LAST_STREAM.headers)"
+      cat "$LAST_STREAM.headers" 2>/dev/null || echo "(no headers file: curl got no response)"
+      echo "--- response stream ($LAST_STREAM, $(wc -c < "$LAST_STREAM" 2>/dev/null || echo 0) bytes, first 400 lines)"
+      head -n 400 "$LAST_STREAM" 2>/dev/null
+    fi
+    if [[ -n "${TEST_DIR:-}" && -d "$TEST_DIR" ]]; then
+      echo "--- files in $TEST_DIR"
+      find "$TEST_DIR" -maxdepth 1 -type f -exec ls -l {} + 2>/dev/null | head -n 80
+      for f in "$TEST_DIR"/*.log; do
+        [[ -f "$f" ]] || continue
+        echo "--- tail -n 200 $f"
+        tail -n 200 "$f"
+      done
+    fi
+    echo "--- server process (PID=${PID:-unset}) and port ${PORT:-unset}"
+    if [[ -n "${PID:-}" ]]; then
+      if kill -0 "$PID" 2>/dev/null; then echo "server PID $PID is alive"; else echo "server PID $PID is NOT running"; fi
+      ps -o pid,ppid,stat,etime,args -p "$PID" 2>/dev/null
+    fi
+    # Every loomcycle server or worker on the host, this suite's or another
+    # job's: a runner VM runs several jobs at once, and the suites bind fixed ports.
+    echo "loomcycle server/worker processes on this host:"
+    ps -eo pid,ppid,etime,args 2>/dev/null | grep -E '[b]in/loomcycle( |$)' | cut -c1-300
+    if [[ -n "${PORT:-}" ]]; then
+      echo "listeners on :$PORT:"
+      if command -v ss >/dev/null 2>&1; then
+        ss -ltnp 2>/dev/null | grep -E "[:.]$PORT( |$)" || echo "(none)"
+      elif command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || echo "(none)"
+      fi
+    fi
+    if [[ -n "${BASE:-}" ]]; then
+      echo "--- GET /healthz"
+      curl -sS -m 5 -w '\n(HTTP %{http_code})\n' "$BASE/healthz" 2>&1
+      run_id=""
+      [[ -n "$LAST_STREAM" ]] && run_id=$(grep -o '"run_id":"[^"]*"' "$LAST_STREAM" 2>/dev/null | head -n 1 | cut -d'"' -f4)
+      if [[ -n "$run_id" && -n "${TOKEN:-}" ]]; then
+        echo "--- GET /v1/runs/$run_id"
+        curl -sS -m 5 -H "Authorization: Bearer $TOKEN" -w '\n(HTTP %{http_code})\n' "$BASE/v1/runs/$run_id" 2>&1 | head -c 20000
+        echo
+      else
+        echo "--- no run_id in the last stream: no run state to read"
+      fi
+    fi
+    echo "===== end of failure diagnostics ====="
+  ) 2>&1 | diag_redact || true
+}
 
 sse_text() {
   grep -A1 '^event: text$' "$1" | grep '^data:' | sed 's/^data: //' | \
@@ -18,7 +107,10 @@ for line in sys.stdin:
   except: pass" 2>/dev/null || true
 }
 post_run() {
-  curl -fsS -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  # The request line and the response headers are kept for dump_diagnostics;
+  # neither carries the bearer (curl -D writes the RESPONSE headers only).
+  LAST_REQUEST="POST /v1/runs agent=$2"; LAST_STREAM="$1"
+  curl -fsS -N -D "$1.headers" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
     -H "Accept: text/event-stream" -d @- "$BASE/v1/runs" <<JSON > "$1"
 {"agent":"$2","user_id":"ws-user","segments":[{"role":"user","content":[{"type":"trusted-text","text":"${3:-go}"}]}]}
 JSON

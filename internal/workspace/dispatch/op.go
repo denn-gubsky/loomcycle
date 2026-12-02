@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -158,9 +159,82 @@ func (d *Dispatcher) target(workerID string, req Request) (*worker, error) {
 	return w, nil
 }
 
-// runOp hands o to one of w's streams and waits for its answer, running it
-// again on another stream when nothing of it reached the worker.
+// errOpDeadline is the cause of an op ended at the deadline derived from its
+// own timeout.
+var errOpDeadline = errors.New("workspace: the op outlived the deadline derived from its timeout")
+
+// declaredTimeouts read, for each op that names a timeout of its own, that
+// timeout from the op's request; ok is false when it names none the worker
+// would accept. The dispatcher, not each caller, derives the op's deadline
+// from it (review finding G-5): a worker that keeps heartbeating and never
+// answers is cut there, whichever caller sent the op. An op not listed here
+// is bounded by its caller; a census test makes a new op choose.
+var declaredTimeouts = map[string]func(Request) (time.Duration, bool){
+	workspace.OpExec: func(r Request) (time.Duration, bool) {
+		var a workspace.ExecArgs
+		return positiveMS(json.Unmarshal(r.Args, &a), a.TimeoutMS, 0)
+	},
+	workspace.OpAwait: func(r Request) (time.Duration, bool) {
+		var a workspace.AwaitArgs
+		return positiveMS(json.Unmarshal(r.Args, &a), a.TimeoutMS, 0)
+	},
+	// A cell's arguments are its input, a reader the core built in memory.
+	workspace.OpRunCell: func(r Request) (time.Duration, bool) {
+		var a workspace.RunCellArgs
+		return positiveMS(peekJSON(r.Input, &a), a.TimeoutMS, a.GraceMS)
+	},
+	workspace.OpScreenshot: func(Request) (time.Duration, bool) { return workspace.ScreenshotTimeout, true },
+}
+
+// positiveMS is ms+graceMS as a duration when decoding them succeeded and ms
+// is positive.
+func positiveMS(err error, ms, graceMS int64) (time.Duration, bool) {
+	if err != nil || ms <= 0 {
+		return 0, false
+	}
+	return time.Duration(ms+max(graceMS, 0)) * time.Millisecond, true
+}
+
+// peekJSON decodes the JSON value r starts with and puts r back where it
+// was, so the op still sends all of it. A reader it cannot put back is not
+// read.
+func peekJSON(r io.Reader, v any) error {
+	rs, ok := r.(io.ReadSeeker)
+	if !ok {
+		return errors.New("not seekable")
+	}
+	pos, err := rs.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	derr := json.NewDecoder(rs).Decode(v)
+	if _, err := rs.Seek(pos, io.SeekStart); err != nil {
+		return err
+	}
+	return derr
+}
+
+// runOp runs o on w under the deadline derived from its own timeout, if it
+// declares one; an op cut there fails with the timeout class.
 func (d *Dispatcher) runOp(ctx context.Context, w *worker, o *op) (Result, error) {
+	if f := declaredTimeouts[o.req.Op]; f != nil {
+		if t, ok := f(o.req); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeoutCause(ctx, t+d.opt.OpDeadlineSlack, errOpDeadline)
+			defer cancel()
+			o.ctx = ctx
+		}
+	}
+	res, err := d.handOp(ctx, w, o)
+	if err != nil && errors.Is(context.Cause(ctx), errOpDeadline) {
+		return res, &OpError{Class: workspace.ClassTimeout, Detail: fmt.Sprintf("the worker did not answer %s within its timeout and %s more", opLabel(o.req.Op), d.opt.OpDeadlineSlack)}
+	}
+	return res, err
+}
+
+// handOp hands o to one of w's streams and waits for its answer, running it
+// again on another stream when nothing of it reached the worker.
+func (d *Dispatcher) handOp(ctx context.Context, w *worker, o *op) (Result, error) {
 	for range maxFreeRetries + 1 {
 		s, err := d.acquire(ctx, w)
 		if err != nil {
