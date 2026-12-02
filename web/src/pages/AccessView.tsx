@@ -46,6 +46,10 @@ export default function AccessView() {
   const active = visible.find((it) => it.id === section)?.id;
   if (!active) return <Navigate to={visible[0].to} replace />;
 
+  // Users is a two-pane console that fills the page, like Documents; the other
+  // sections are settings panels in the centred column.
+  if (active === "users") return <UsersView />;
+
   return (
     <div className="settings-view">
       <div className="settings-body">
@@ -53,8 +57,6 @@ export default function AccessView() {
             draft on its way to the simulator) while its section changes. */}
         {ACL_TABS.has(active) ? (
           <AccessConsole tab={active as AccessTab} onTab={(t) => navigate("/access/" + t)} />
-        ) : active === "users" ? (
-          <UsersView />
         ) : (
           <TokenManager />
         )}
