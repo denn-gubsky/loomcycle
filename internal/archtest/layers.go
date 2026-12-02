@@ -196,6 +196,9 @@ var layers = []layer{
 			"internal/providers",
 			"internal/recall",
 			"internal/resolve",
+			// Estimates the tokens of a provider call cut off before its usage
+			// report; the loop and the LLM gateway both charge budgets with it.
+			"internal/usageest",
 		},
 		// RFC FE P3: the provider interface and every driver, requiring only
 		// the L0 leaf modules errkind and otel.
@@ -366,6 +369,7 @@ var allowedSideways = []subsystemEdge{
 	// L1
 	{"internal/decision", "internal/providers"},
 	{"internal/recall", "internal/providers"},
+	{"internal/usageest", "internal/providers"},
 
 	// L2
 	{"internal/agents", "internal/hooks"},
