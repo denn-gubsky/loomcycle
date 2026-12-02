@@ -52,16 +52,17 @@ export default function AccessView() {
   if (active === "users") return <UsersView />;
   if (active === "groups") return <GroupsTab />;
 
+  // The access-control console keeps its own state (a policy draft on its way to
+  // the simulator) while its section changes, so every one of its sections renders
+  // from this one slot; it lays each out itself.
+  if (ACL_TABS.has(active)) {
+    return <AccessConsole tab={active as AccessTab} onTab={(t) => navigate("/access/" + t)} />;
+  }
+
   return (
     <div className="settings-view">
       <div className="settings-body">
-        {/* One slot for every section: the console keeps its state (a policy
-            draft on its way to the simulator) while its section changes. */}
-        {ACL_TABS.has(active) ? (
-          <AccessConsole tab={active as AccessTab} onTab={(t) => navigate("/access/" + t)} />
-        ) : (
-          <TokenManager />
-        )}
+        <TokenManager />
       </div>
     </div>
   );

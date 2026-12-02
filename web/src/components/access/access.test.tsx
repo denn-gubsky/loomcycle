@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AccessConsoleFrame } from "./AccessConsole";
 import { RuleEditor } from "./RuleEditor";
-import { PolicyList, PolicyEditor } from "./PoliciesTab";
+import { PolicyEditor, PolicyTree, policyRows } from "./PoliciesTab";
 import { BindingTable } from "./BindingsTab";
 import { EffectiveMembers, GroupDetail, MembershipTree, groupSection, memberCounts } from "./GroupsTab";
 import { DraftAnswer, SavedAnswer } from "./SimulatorTab";
@@ -98,18 +98,23 @@ describe("RuleEditor", () => {
 });
 
 describe("PolicyList and PolicyEditor", () => {
-  it("lists stored lists, marks the built-in ones read-only, and says what an empty tenant has", () => {
+  it("lists the built-in lists in their own section, and says what an empty tenant has", () => {
     const out = html(
-      createElement(PolicyList, {
-        rows: [],
-        builtin: [{ name: "builtin:member", rules: [{ effect: "allow", actions: ["run"], resources: ["agent:*"] }] }],
+      createElement(PolicyTree, {
+        sections: policyRows([], [{ name: "builtin:member", rules: [{ effect: "allow", actions: ["run"], resources: ["agent:*"] }] }], ""),
+        loading: false,
+        filtering: false,
+        closed: new Set<"stored" | "config" | "builtin">(),
+        onToggle: noop,
+        selectedKey: "",
+        selectedSection: null,
+        onSelectSection: noop,
         onOpen: noop,
-        onOpenBuiltin: noop,
       }),
     );
     expect(out).toContain("no rule lists in this tenant yet");
-    expect(out).toContain("<code>builtin:member</code>");
-    expect(out).toContain("built-in · read-only");
+    expect(out).toContain(">builtin:member<");
+    expect(out).toContain(">built-in<");
   });
 
   it("opens a built-in list without save or retire, and a stored one with them", () => {
@@ -117,12 +122,12 @@ describe("PolicyList and PolicyEditor", () => {
     const base = { name: "x", description: "", isNew: false, retired: false, version: 3, slots: slotsFromRules(catalog, rules) };
     const props = { catalog, onClose: noop, onSaved: noop, onRetired: noop, onSimulate: noop };
     const builtin = html(createElement(PolicyEditor, { ...props, initial: { ...base, builtin: true } }));
-    expect(builtin).not.toContain(">save</button>");
-    expect(builtin).not.toContain(">retire</button>");
-    expect(builtin).toContain("simulate unsaved");
+    expect(builtin).not.toContain(">Save</button>");
+    expect(builtin).not.toContain(">Retire</button>");
+    expect(builtin).toContain("Simulate unsaved");
     const stored = html(createElement(PolicyEditor, { ...props, initial: { ...base, builtin: false } }));
-    expect(stored).toContain(">save</button>");
-    expect(stored).toContain(">retire</button>");
+    expect(stored).toContain(">Save</button>");
+    expect(stored).toContain(">Retire</button>");
     // The text view mirrors the rules in YAML.
     expect(stored).toContain("- effect: deny");
   });
