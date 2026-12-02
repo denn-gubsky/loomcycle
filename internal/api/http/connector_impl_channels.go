@@ -348,26 +348,37 @@ func (s *Server) SubscribeChannel(ctx context.Context, req connector.ChannelSubs
 	read := func() ([]store.ChannelMessage, string, error) {
 		return s.store.ChannelSubscribe(ctx, tenantID, req.Channel, scope, scopeID, from, limit)
 	}
+	// Long-poll if empty AND caller requested it. The waker is registered
+	// BEFORE the first read, as the Channel tool does: a publish landing
+	// between an empty read and a later registration would notify nobody,
+	// and the subscriber would wait out the whole long-poll with data
+	// present (code review 2026-11-29, H-4). The bus's wake signals "new
+	// data present"; re-query to fetch the actual rows.
+	cap := s.cfg().Env.ChannelsLongPollCapMS
+	var waker chan struct{}
+	if s.channelBus != nil && req.WaitMS > 0 && cap > 0 {
+		waker = s.channelBus.Register(req.Channel)
+		defer s.channelBus.Unregister(req.Channel, waker)
+	}
 	msgs, next, err := read()
 	if err != nil {
 		return connector.ChannelSubscribeResult{}, fmt.Errorf("subscribe: %w", err)
 	}
-
-	// Long-poll if empty AND caller requested it. The bus's wake
-	// signals "new data present"; re-query to fetch the actual rows
-	// (one extra store roundtrip in the wake-then-read happy path,
-	// negligible vs the wait latency it just saved).
-	cap := s.cfg().Env.ChannelsLongPollCapMS
-	if len(msgs) == 0 && s.channelBus != nil && req.WaitMS > 0 && cap > 0 {
+	if len(msgs) == 0 && waker != nil {
 		wait := req.WaitMS
 		if wait > cap {
 			wait = cap
 		}
-		if s.channelBus.Wait(ctx, req.Channel, time.Duration(wait)*time.Millisecond) {
+		t := time.NewTimer(time.Duration(wait) * time.Millisecond)
+		defer t.Stop()
+		select {
+		case <-waker:
 			msgs, next, err = read()
 			if err != nil {
 				return connector.ChannelSubscribeResult{}, fmt.Errorf("subscribe (after wait): %w", err)
 			}
+		case <-t.C:
+		case <-ctx.Done():
 		}
 	}
 

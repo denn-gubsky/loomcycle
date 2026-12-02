@@ -534,6 +534,9 @@ type Server struct {
 	// workspaces releases a run's workspaces when it ends (RFC GW); nil
 	// while workspace.mode is off.
 	workspaces workspaceReleaser
+	// linkApps answers whether a parked run's linked application runs (RFC
+	// HL B16); nil while workspace.mode is off, and no run is held then.
+	linkApps workspaceLinkApps
 	// exposures serves /v1/workspaces/exposures/… (RFC GW §5.3); nil while
 	// workspace.mode is off, and the route then answers 404.
 	exposures *exposureHandler

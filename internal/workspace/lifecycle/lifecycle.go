@@ -38,6 +38,10 @@ type Store interface {
 	GetRun(ctx context.Context, runID string) (store.Run, error)
 	// GetRunByAgentID resolves the run a share names (RFC GW P8).
 	GetRunByAgentID(ctx context.Context, agentID string) (store.Run, error)
+	// A workspace's declared channels go at its release, and one at a time
+	// when its declaration stops naming them (RFC HL P2, B15).
+	ChannelDropPrefix(ctx context.Context, tenantID, prefix string) (int, error)
+	ChannelDropWorkspaceChannel(ctx context.Context, tenantID, name string) (int, error)
 }
 
 // Limits are the operator's workspace bounds (config workspace:, resolved).
@@ -296,6 +300,12 @@ type OpenRequest struct {
 	// folder, never a copy. Not with Template, Toolchains or durable, and
 	// not for a principal (D-P13-9).
 	Root string
+	// Channels, when set, replaces the workspace's channel declaration once
+	// it is open (RFC HL P2; ruling 11: a repeated open replaces it too),
+	// already checked by workspacelink.ParseDeclaration; an empty one
+	// declares none. nil leaves the declaration as it is. Not for a
+	// principal (ruling 3).
+	Channels *store.WorkspaceChannels
 }
 
 // The refusals of a root workspace (RFC GW P13).
@@ -313,8 +323,39 @@ var (
 // that name the run already holds is returned as it is, so a repeated open
 // is harmless. Otherwise it is placed on a worker, its row written as
 // opening, the directory made, and the row moved to ready; on any failure
-// what was made is removed and the row deleted.
+// what was made is removed and the row deleted. With req.Channels the open
+// workspace's declaration is then replaced (SetChannels); when that fails
+// the workspace stays open, and the error is a *ChannelsNotDeclaredError
+// naming it, so the caller declares again rather than opening blindly.
 func (m *Manager) Open(ctx context.Context, o Owner, req OpenRequest) (store.WorkspaceRow, error) {
+	if req.Channels != nil && o.IsPrincipal() {
+		return store.WorkspaceRow{}, ErrLinkOverMCP
+	}
+	r, err := m.open(ctx, o, req)
+	if err != nil || req.Channels == nil {
+		return r, err
+	}
+	declared, err := m.SetChannels(ctx, r, *req.Channels)
+	if err != nil {
+		return store.WorkspaceRow{}, &ChannelsNotDeclaredError{Name: r.Name, ID: r.ID, Err: err}
+	}
+	return declared, nil
+}
+
+// ChannelsNotDeclaredError: Open opened (or found) the workspace but could
+// not write its declaration. The workspace stays open; Err says why.
+type ChannelsNotDeclaredError struct {
+	Name, ID string
+	Err      error
+}
+
+func (e *ChannelsNotDeclaredError) Error() string {
+	return fmt.Sprintf("the workspace %q (%s) is open, but its channels were not declared: %v", e.Name, e.ID, e.Err)
+}
+
+func (e *ChannelsNotDeclaredError) Unwrap() error { return e.Err }
+
+func (m *Manager) open(ctx context.Context, o Owner, req OpenRequest) (store.WorkspaceRow, error) {
 	if !ValidName(req.Name) {
 		return store.WorkspaceRow{}, fmt.Errorf("%w: 1 to %d letters, digits, '.', '-' or '_', starting with a letter or digit", ErrInvalidName, MaxNameLen)
 	}
@@ -675,6 +716,12 @@ func (m *Manager) remove(ctx context.Context, r store.WorkspaceRow) error {
 				return fmt.Errorf("workspace %s moved to %s during its release", r.ID, cur.State)
 			}
 		}
+	}
+	// Its channels go now that it is releasing, which the link refuses, and
+	// whether or not its worker is here (RFC HL P2, B15). Only a workspace
+	// that declared any has some: the rest skip the drop's scan.
+	if r.Channels != nil {
+		m.dropChannels(ctx, r.TenantID, r.ID)
 	}
 	if !m.disp.Attached(r.WorkerID, r.TenantID, r.UserID) {
 		return nil

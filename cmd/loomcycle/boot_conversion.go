@@ -44,11 +44,12 @@ func (b *boot) startConversion() *dispatch.Dispatcher {
 	if !cv.LocalWorkers() && !cv.RemoteWorkers() {
 		return nil
 	}
-	// The children's binary and socket come first: when local workers are
-	// only the platform's default (no mode written) and this host cannot
-	// start them (no writable temp directory, say), the runtime converts in
-	// process as it did before the default, and says so. A mode the
-	// operator wrote that cannot start stops the boot.
+	// The children's binary and socket come first. Local workers that
+	// cannot start stop the boot, whether the mode was written or is the
+	// default: converting in process instead would parse hostile files and
+	// run the helper programs inside the runtime, which only an explicit
+	// conversion.mode: inprocess may choose (ruling R4 of the 2026-11-29
+	// re-grade).
 	var (
 		bin, socket string
 		localL      net.Listener
@@ -61,11 +62,7 @@ func (b *boot) startConversion() *dispatch.Dispatcher {
 			localL, socket, closeSocket, err = local.Listen()
 		}
 		if err != nil {
-			if b.cfg.Conversion.Mode == "" {
-				slog.Warn("conversion: cannot start the local workers that are the default on this platform; converting in this process (write conversion.mode to choose)", "err", err)
-				return nil
-			}
-			fatal("conversion: cannot start local workers", "err", err)
+			fatal("conversion: cannot start local workers (write conversion.mode: inprocess to convert in this process instead)", "err", err)
 		}
 	}
 	token, err := conversionToken(cv)
