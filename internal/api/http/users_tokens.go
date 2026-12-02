@@ -46,6 +46,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
@@ -209,23 +210,46 @@ func (s *Server) SetTokenAudit(sink audit.Sink) { s.tokenAudit = sink }
 // stream, which a reload raising the audit posture needs.
 func (s *Server) SetAuditStreamRunning(on bool) { s.auditStream = on }
 
-// AuditStreamMintRefusal returns the error that refuses minting a token named
-// name in tenant when the mint would make the posture require the
-// store-backed audit stream (more than one principal) on a server that did
-// not open the stream at boot, or nil. The posture is decided at boot
+// AuditStreamMintGuard refuses minting a token named name in tenant when the
+// mint would make the posture require the store-backed audit stream (more
+// than one principal) on a server that did not open the stream at boot. On
+// success it returns release, which the caller calls once the token row is
+// stored (or its insert failed); until then no other mint can run the check,
+// so the count and the insert are one step. The posture is decided at boot
 // (storedPrincipals), so before this check a single-operator deployment that
 // minted its second credential ran multi-principal with nothing recorded to
 // the store until a restart, and the mint itself was not chained (review
 // 2026-11-29, A-4/B-4; ruling R8). A name that already holds a live token adds
 // no principal (a rotation, a re-mint under the same name). A store that
 // cannot count refuses: the mint is a grant.
-func (s *Server) AuditStreamMintRefusal(ctx context.Context, tenant, name string) error {
+//
+// The lock is per process. Assumption: that is enough. A server without the
+// stream is by construction a single-operator deployment, so the racing mints
+// are that one operator's own; and the posture is re-read at every boot,
+// where a store holding more than one live token refuses to start without the
+// stream. Two replicas minting at once can therefore at worst run two
+// principals unaudited until the next restart, the state before this check;
+// closing that too would need the count inside the insert's transaction on
+// both store backends.
+func (s *Server) AuditStreamMintGuard(ctx context.Context, tenant, name string) (release func(), err error) {
 	// A posture the config already requires the stream for (a gate, strict
 	// mode, two config credentials) refused to boot without it, so there is
-	// nothing a mint can change.
+	// nothing a mint can change, and nothing to hold.
 	if s.auditStream || s.store == nil || s.cfg().AuditStoreRequired() {
-		return nil
+		return func() {}, nil
 	}
+	s.mintPostureMu.Lock()
+	if err := s.auditStreamMintRefusal(ctx, tenant, name); err != nil {
+		s.mintPostureMu.Unlock()
+		return nil, err
+	}
+	var once sync.Once
+	return func() { once.Do(s.mintPostureMu.Unlock) }, nil
+}
+
+// auditStreamMintRefusal is AuditStreamMintGuard's check, run under
+// mintPostureMu.
+func (s *Server) auditStreamMintRefusal(ctx context.Context, tenant, name string) error {
 	names, err := s.store.OperatorTokenDefListNames(ctx)
 	if err != nil {
 		return fmt.Errorf("counting the live tokens that decide the audit posture: %w", err)
@@ -251,7 +275,7 @@ func (s *Server) AuditStreamMintRefusal(ctx context.Context, tenant, name string
 	return nil
 }
 
-// errAuditStreamRequired marks AuditStreamMintRefusal's refusal.
+// errAuditStreamRequired marks AuditStreamMintGuard's refusal.
 var errAuditStreamRequired = errors.New("audit stream required")
 
 // tokenEvent is the audit record of a user-token change.
@@ -775,7 +799,8 @@ func (s *Server) handleMintUserToken(w http.ResponseWriter, r *http.Request) {
 	row.ExpiresAt = expiresAt
 	row.RestrictionsJSON = restrictionsJSON
 	row.Authority = authority
-	if err := s.AuditStreamMintRefusal(r.Context(), row.TenantID, row.Name); err != nil {
+	release, err := s.AuditStreamMintGuard(r.Context(), row.TenantID, row.Name)
+	if err != nil {
 		if errors.Is(err, errAuditStreamRequired) {
 			writeJSONError(w, http.StatusConflict, "audit_stream_required", err.Error())
 		} else {
@@ -785,10 +810,12 @@ func (s *Server) handleMintUserToken(w http.ResponseWriter, r *http.Request) {
 	}
 	ev, err := s.tokenIntent(r.Context(), "create", row)
 	if err != nil {
+		release()
 		writeAuditUnavailable(w)
 		return
 	}
 	created, err := s.store.OperatorTokenDefCreate(r.Context(), row)
+	release()
 	if err != nil {
 		s.recordFailed(r.Context(), ev)
 		writeJSONError(w, http.StatusInternalServerError, "token_create_failed", err.Error())
