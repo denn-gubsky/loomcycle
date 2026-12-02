@@ -67,8 +67,8 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
   const editable = Boolean(activeDefID);
 
   return (
-    <section className="schedule-detail-block">
-      <h4>on_complete hooks</h4>
+    <section className="sched-hooks-block">
+      <div className="console-section-label">on_complete hooks</div>
       {hooks.length === 0 ? (
         <div className="schedule-hooks-empty">No hooks configured.</div>
       ) : (
@@ -104,10 +104,10 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
           ))}
         </ul>
       )}
-      {err && <div className="schedule-detail-err">{err}</div>}
+      {err && <div className="settings-error">{err}</div>}
       {editable ? (
         <>
-          <button className="schedule-detail-action" onClick={() => setAddOpen(true)}>
+          <button type="button" className="console-btn" onClick={() => setAddOpen(true)}>
             + Add hook
           </button>
           {addOpen && (
