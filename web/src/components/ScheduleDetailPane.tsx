@@ -296,7 +296,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
               Pause
             </button>
           )}
-          <button onClick={handleRetire} disabled={busy} className="schedule-detail-danger">
+          <button onClick={handleRetire} disabled={busy} className="danger">
             Retire
           </button>
           {substrateRow?.retired && (

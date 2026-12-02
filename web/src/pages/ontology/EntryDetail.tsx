@@ -69,7 +69,7 @@ export default function EntryDetail({
       <button
         key="delete"
         type="button"
-        className="console-danger"
+        className="danger"
         disabled={actions.busy}
         onClick={() => actions.remove(chunkId, entry.name)}
         title={`Delete "${entry.name}" — refused while anything uses it`}

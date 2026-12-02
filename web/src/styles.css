@@ -4035,9 +4035,6 @@ button.primary:disabled {
   cursor: not-allowed;
 }
 
-.schedule-detail-danger {
-  color: var(--failed) !important;
-}
 
 .schedule-hooks {
   list-style: none;
@@ -5804,17 +5801,6 @@ a.login-btn {
 .paths-detail-actions button:hover {
   border-color: var(--accent);
 }
-.paths-detail-actions button.danger,
-.modal-buttons button.danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-.modal-buttons button.danger {
-  background: var(--danger);
-  color: white;
-  border-radius: 4px;
-  padding: 8px 16px;
-}
 .paths-readonly,
 .paths-note {
   font-size: var(--lc-text-sm, 13px);
@@ -6946,10 +6932,6 @@ h6.doc-chunk-title {
   border-color: #eeac62;
   color: #3d2408;
 }
-.console-detail-actions button.console-danger:hover:not(:disabled) {
-  border-color: var(--lc-danger);
-  color: var(--lc-danger);
-}
 .console-btn:focus-visible,
 .console-detail-actions button:focus-visible,
 .console-crumbs button:focus-visible,
@@ -7166,19 +7148,6 @@ h6.doc-chunk-title {
   border-top: 1px solid var(--border);
 }
 
-/* The one irreversible control in the console. Weighted so it cannot be mistaken for
-   the ordinary buttons beside it, and DISABLED by default — it only lifts once a report
-   for this exact subject has been read and the identifier typed back. */
-.danger-btn {
-  background: var(--lc-danger);
-  border-color: var(--lc-danger);
-  color: #fff;
-}
-.danger-btn:disabled {
-  background: transparent;
-  border-color: var(--lc-rule);
-  color: var(--lc-text-faint);
-}
 
 /* Memory search (Settings → Memory). Hits are looser than facts — a note has no span
    and no verdict — so the row is lighter than a fact card and does not pretend to the
@@ -7462,12 +7431,6 @@ h6.doc-chunk-title {
 }
 .ghost-btn:hover:not(:disabled) {
   border-color: var(--lc-accent);
-}
-.ghost-btn.danger {
-  color: var(--lc-failed);
-}
-.ghost-btn.danger:hover:not(:disabled) {
-  border-color: var(--lc-failed);
 }
 .primary-btn:disabled,
 .ghost-btn:disabled {
@@ -9806,18 +9769,6 @@ button.doc-ref-target.external {
 .review-overview > section + section {
   margin-top: var(--lc-space-3);
 }
-.review-page button.danger {
-  color: var(--lc-danger);
-  border-color: var(--lc-danger);
-}
-/* The ruling dialog renders inside .review-page, so the outline rule above
-   (same specificity, later in the file) turned the modal's filled red button's
-   text red too: red on red. Keep the modal's filled look. */
-.review-modal .modal-buttons button.danger {
-  background: var(--lc-danger);
-  border-color: var(--lc-danger);
-  color: white;
-}
 .review-modal .modal-buttons {
   margin-top: var(--lc-space-2);
 }
@@ -10754,4 +10705,82 @@ button.doc-ref-target.external {
   .splitter > .splitter-handle::before {
     transition: none;
   }
+}
+
+/* ---- Danger buttons: one look across the Web UI -----------------------------
+ * A destructive action in a toolbar, a header or a row is QUIET: danger-coloured
+ * text on a soft danger border and tint, in the shape of the buttons beside it. Only
+ * the final confirm inside a dialog is FILLED, so the click that cannot be taken back
+ * is the one that looks it. Last in the sheet on purpose: it must win over the colour
+ * a context gives its ordinary buttons (.console-detail-actions button and kin), at
+ * the same specificity.
+ * ────────────────────────────────────────────────────────────────────────────── */
+/* The shape, for a danger button that has none of its own (the console's size).
+   :where() keeps it at zero specificity, so a context that shapes its buttons
+   (.ghost-btn, .modal-buttons button, a toolbar) keeps its shape. */
+:where(button.danger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid;
+  border-radius: var(--lc-radius-sm);
+  font: inherit;
+  font-size: var(--lc-text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.danger,
+.ghost-btn.danger {
+  color: var(--lc-danger);
+  border-color: color-mix(in srgb, var(--lc-danger) 55%, transparent);
+  background: color-mix(in srgb, var(--lc-danger) 8%, transparent);
+}
+button.danger:hover:not(:disabled),
+.ghost-btn.danger:hover:not(:disabled) {
+  border-color: var(--lc-danger);
+  background: color-mix(in srgb, var(--lc-danger) 16%, transparent);
+}
+button.danger:focus-visible {
+  outline: 2px solid var(--lc-danger);
+  outline-offset: 1px;
+}
+button.danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* The final confirm in a dialog: filled. */
+.modal-buttons button.danger {
+  background: var(--lc-danger);
+  border-color: var(--lc-danger);
+  color: #fff;
+}
+.modal-buttons button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-danger) 85%, #000);
+  border-color: color-mix(in srgb, var(--lc-danger) 85%, #000);
+}
+/* The erasure page's execute: the one irreversible control in the console. Filled
+   so it cannot be mistaken for the ordinary buttons beside it, and DISABLED by
+   default — it only lifts once a report for this exact subject has been read and
+   the identifier typed back — so its disabled look must read as off, not as red. */
+.danger-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--lc-danger);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-danger);
+  color: #fff;
+  font: inherit;
+  font-size: var(--lc-text-sm);
+  cursor: pointer;
+}
+.danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-danger) 85%, #000);
+}
+.danger-btn:disabled {
+  background: transparent;
+  border-color: var(--lc-rule);
+  color: var(--lc-text-faint);
+  cursor: not-allowed;
 }
