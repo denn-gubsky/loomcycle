@@ -103,7 +103,9 @@ export default function SectionPage({ id }: { id: SectionId }) {
   }
 
   return (
-    <div className="settings-view">
+    // The ontology is a two-pane console that fills the content area; the other
+    // sections are single-column panels at reading width.
+    <div className={id === "ontology" ? "settings-view settings-view-fill" : "settings-view"}>
       <div className="settings-body">
         {id === "credentials" && <CredentialsPanel />}
         {id === "limits" && <LimitsView />}

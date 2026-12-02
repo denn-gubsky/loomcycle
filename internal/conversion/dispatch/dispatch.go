@@ -51,6 +51,15 @@ const (
 	deadlineGrace  = 10 * time.Second
 	maxWorkerSlots = 64
 	maxWorkerID    = 128
+
+	// A tenant whose jobs kill a worker tenantCrashLimit times within
+	// tenantCrashWindow is refused conversion for tenantQuarantine (ruling
+	// R17, review finding G-4): a file's own quarantine is keyed by its
+	// bytes, so a stream of new files could otherwise keep killing the
+	// workers every tenant shares.
+	tenantCrashLimit  = 3
+	tenantCrashWindow = 10 * time.Minute
+	tenantQuarantine  = 10 * time.Minute
 )
 
 // Bounds on the worker streams the core holds (review finding G-1). The core
@@ -147,6 +156,17 @@ type Dispatcher struct {
 	outcomes   map[string]uint64
 	deaths     uint64
 	respawns   atomic.Uint64
+	// held counts, by tenant, the slots its jobs hold: a tenant at its
+	// share (half the slots) is passed over for a free slot while another
+	// tenant waits (ruling R17).
+	held map[string]int
+	// crashes are, by tenant, when its jobs last killed a worker, within
+	// tenantCrashWindow; refusedUntil is when a quarantined tenant may
+	// convert again.
+	crashes      map[string][]time.Time
+	refusedUntil map[string]time.Time
+	// now is the clock; a test seam.
+	now func() time.Time
 }
 
 // streamBounds is what the worker stream bounds count, under the
@@ -193,11 +213,16 @@ type slot struct {
 	taken  bool
 	ctx    context.Context
 	cancel context.CancelFunc
+	// tenant is the tenant whose job took the slot, counted in held while
+	// taken.
+	tenant string
 }
 
 type waiter struct {
 	// need are the labels a slot's worker must carry, all of them.
 	need []string
+	// tenant is the tenant of the job waiting.
+	tenant string
 	// ch receives the slot handed to this waiter, or nil when no attached
 	// worker can run its job any more.
 	ch chan *slot
@@ -228,7 +253,8 @@ func New(opt Options) *Dispatcher {
 		log = slog.Default()
 	}
 	d := &Dispatcher{opt: opt, log: log.With("component", "conversion-dispatcher"),
-		workers: map[string]*worker{}, quarantine: map[string]time.Time{}, outcomes: map[string]uint64{}}
+		workers: map[string]*worker{}, quarantine: map[string]time.Time{}, outcomes: map[string]uint64{},
+		held: map[string]int{}, crashes: map[string][]time.Time{}, refusedUntil: map[string]time.Time{}, now: time.Now}
 	d.streams.paced.tokens, d.streams.paced.at = attachBurst, time.Now()
 	return d
 }
@@ -558,6 +584,7 @@ func (d *Dispatcher) Work(stream workerpb.WorkerService_WorkServer) error {
 		d.mu.Lock()
 		delete(w.open, s)
 		d.dropIdleLocked(s)
+		d.untakeLocked(s)
 		d.mu.Unlock()
 	}()
 
@@ -566,12 +593,19 @@ func (d *Dispatcher) Work(stream workerpb.WorkerService_WorkServer) error {
 		if j == nil {
 			return ctx.Err()
 		}
-		j.done <- d.serve(ctx, stream, s, j)
+		res := d.serve(ctx, stream, s, j)
+		// The slot is given back before the job's caller hears, so a job it
+		// starts next is counted against the right tenant.
+		d.mu.Lock()
+		d.untakeLocked(s)
+		d.mu.Unlock()
+		j.done <- res
 		return nil
 	case <-ctx.Done():
 		d.mu.Lock()
 		taken := s.taken
 		d.dropIdleLocked(s)
+		d.untakeLocked(s)
 		d.mu.Unlock()
 		if taken {
 			// A job was handed to this slot as it went away: nothing of it
@@ -584,18 +618,61 @@ func (d *Dispatcher) Work(stream workerpb.WorkerService_WorkServer) error {
 	}
 }
 
-// offerLocked hands an idle slot to the first waiter whose job it can run, or
-// keeps it idle.
+// offerLocked hands an idle slot to the first waiter whose job it can run and
+// whose tenant holds less than its share, else to the first whose job it can
+// run, or keeps it idle. So a tenant at its share runs more only while no
+// other tenant waits (ruling R17), and a slot never idles while a job it can
+// run waits.
 func (d *Dispatcher) offerLocked(s *slot) {
+	pick, share := -1, d.shareLocked()
 	for i, wt := range d.waiters {
-		if s.w.carries(wt.need) {
-			d.waiters = append(d.waiters[:i], d.waiters[i+1:]...)
-			s.taken = true
-			wt.ch <- s
-			return
+		if !s.w.carries(wt.need) {
+			continue
+		}
+		if pick < 0 {
+			pick = i
+		}
+		if d.held[wt.tenant] < share {
+			pick = i
+			break
 		}
 	}
-	d.idle = append(d.idle, s)
+	if pick < 0 {
+		d.idle = append(d.idle, s)
+		return
+	}
+	wt := d.waiters[pick]
+	d.waiters = append(d.waiters[:pick], d.waiters[pick+1:]...)
+	d.takeLocked(s, wt.tenant)
+	wt.ch <- s
+}
+
+// shareLocked is the slots one tenant may hold while another waits: half of
+// the attached workers' slots, at least one.
+func (d *Dispatcher) shareLocked() int {
+	total := 0
+	for _, w := range d.workers {
+		total += w.slots
+	}
+	return max(total/2, 1)
+}
+
+// takeLocked marks s taken by a job of tenant.
+func (d *Dispatcher) takeLocked(s *slot, tenant string) {
+	s.taken, s.tenant = true, tenant
+	d.held[tenant]++
+}
+
+// untakeLocked gives s's tenant its slot back; a slot not taken is left as
+// it is, so every exit may call it.
+func (d *Dispatcher) untakeLocked(s *slot) {
+	if !s.taken {
+		return
+	}
+	if d.held[s.tenant]--; d.held[s.tenant] <= 0 {
+		delete(d.held, s.tenant)
+	}
+	s.taken, s.tenant = false, ""
 }
 
 // attachAllowedLocked takes one attach from the endpoint's allowance, or
@@ -640,9 +717,10 @@ func (d *Dispatcher) timeoutFor(kind workerpb.JobKind) time.Duration {
 var errNoSlot = fmt.Errorf("%w: every conversion worker stayed busy", convert.ErrBusy)
 
 // acquire takes the oldest idle slot whose worker carries every label of
-// need, waiting up to QueueWait. Waiters are served first come, first
-// served (D9).
-func (d *Dispatcher) acquire(ctx context.Context, need ...string) (*slot, error) {
+// need for a job of tenant, waiting up to QueueWait. Waiters are served
+// first come, first served (D9), except that a tenant at its share waits
+// while another tenant is below its own (offerLocked).
+func (d *Dispatcher) acquire(ctx context.Context, tenant string, need ...string) (*slot, error) {
 	d.mu.Lock()
 	if !d.canRunLocked(need...) {
 		attached := len(d.workers) > 0
@@ -675,15 +753,18 @@ func (d *Dispatcher) acquire(ctx context.Context, need ...string) (*slot, error)
 		}
 		return nil, convert.ErrNoWorkers
 	}
+	// An idle slot that can run this job has no waiter that it could run
+	// (offerLocked would have handed it over), so no other tenant waits for
+	// it: it is taken whatever this tenant holds.
 	for i, s := range d.idle {
 		if s.w.carries(need) {
 			d.idle = append(d.idle[:i], d.idle[i+1:]...)
-			s.taken = true
+			d.takeLocked(s, tenant)
 			d.mu.Unlock()
 			return s, nil
 		}
 	}
-	wt := &waiter{need: need, ch: make(chan *slot, 1)}
+	wt := &waiter{need: need, tenant: tenant, ch: make(chan *slot, 1)}
 	d.waiters = append(d.waiters, wt)
 	d.mu.Unlock()
 
@@ -723,7 +804,7 @@ func (d *Dispatcher) acquire(ctx context.Context, need ...string) (*slot, error)
 			d.mu.Unlock()
 			s.jobs <- nil
 		} else {
-			s.taken = false
+			d.untakeLocked(s)
 			d.offerLocked(s)
 			d.mu.Unlock()
 		}
@@ -735,6 +816,48 @@ func (d *Dispatcher) acquire(ctx context.Context, need ...string) (*slot, error)
 }
 
 // ---- quarantine and stats ----
+
+// tenantRefusedUntil is when tenant may convert again, zero when it may now.
+func (d *Dispatcher) tenantRefusedUntil(tenant string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	until, ok := d.refusedUntil[tenant]
+	if ok && !d.now().Before(until) {
+		delete(d.refusedUntil, tenant)
+		return time.Time{}
+	}
+	return until
+}
+
+// noteCrash records that a job of tenant killed its worker, and refuses the
+// tenant's conversions for tenantQuarantine once that is tenantCrashLimit
+// times within tenantCrashWindow. It reports whether it did. A job with no
+// tenant is never counted: off a run it is the operator's own, on a
+// single-tenant install it is everyone's, and a workspace worker's
+// conversion child, which serves the tenants of a shared worker alike, sees
+// no tenant at all; refusing "" would stop them all for one's crashes.
+func (d *Dispatcher) noteCrash(tenant string) bool {
+	if tenant == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.now()
+	kept := d.crashes[tenant][:0]
+	for _, at := range d.crashes[tenant] {
+		if now.Sub(at) < tenantCrashWindow {
+			kept = append(kept, at)
+		}
+	}
+	kept = append(kept, now)
+	if len(kept) < tenantCrashLimit {
+		d.crashes[tenant] = kept
+		return false
+	}
+	delete(d.crashes, tenant)
+	d.refusedUntil[tenant] = now.Add(tenantQuarantine)
+	return true
+}
 
 func (d *Dispatcher) quarantined(key string) bool {
 	d.mu.Lock()

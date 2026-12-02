@@ -18,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/files/extract"
 	"github.com/denn-gubsky/loomcycle/internal/files/render"
 	"github.com/denn-gubsky/loomcycle/internal/files/unpack"
+	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 )
 
@@ -63,6 +64,9 @@ type job struct {
 	// timeout, when set, bounds the job in place of its kind's bound.
 	timeout time.Duration
 	done    chan result // buffered 1
+	// tenant is the tenant of the run the job is for, from its context;
+	// empty off a run. It never crosses to the worker.
+	tenant string
 }
 
 // result is how a job ended on its slot.
@@ -570,6 +574,11 @@ func (f *fileSpool) Close() error {
 // of it reached the caller yet).
 func (d *Dispatcher) run(ctx context.Context, j *job) (result, error) {
 	kind := wire.KindName(j.kind)
+	j.tenant = runident.From(ctx).TenantID
+	if until := d.tenantRefusedUntil(j.tenant); !until.IsZero() {
+		d.count(kind, "tenant_quarantined", false)
+		return result{}, fmt.Errorf("%w (until %s)", convert.ErrTenantQuarantined, until.UTC().Format(time.RFC3339))
+	}
 	digest, err := digestOf(ctx, j.r, j.size)
 	if err != nil {
 		return result{}, err
@@ -587,7 +596,7 @@ func (d *Dispatcher) run(ctx context.Context, j *job) (result, error) {
 	}
 	free, ambiguous := maxFreeRetries, 1
 	for {
-		s, err := d.acquire(ctx, need...)
+		s, err := d.acquire(ctx, j.tenant, need...)
 		if err != nil {
 			switch {
 			case errors.Is(err, convert.ErrNoWorkers):
@@ -629,6 +638,9 @@ func (d *Dispatcher) run(ctx context.Context, j *job) (result, error) {
 			d.quarantineFor(key)
 			d.count(kind, "crashed", true)
 			d.log.Warn("a conversion killed its worker; the file is quarantined", "job_id", j.id, "worker_id", s.w.id, "kind", kind, "for", d.opt.QuarantineTTL)
+			if d.noteCrash(j.tenant) {
+				d.log.Warn("a tenant's conversions killed workers repeatedly; its conversions are refused", "tenant", j.tenant, "crashes", tenantCrashLimit, "within", tenantCrashWindow, "for", tenantQuarantine)
+			}
 			return result{}, convert.ErrQuarantined
 		}
 		outcome := "ok"
