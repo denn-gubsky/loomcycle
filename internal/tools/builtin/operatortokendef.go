@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // OperatorTokenDef is the RFC L built-in that mints, rotates, retires,
@@ -274,6 +275,8 @@ func (s *OperatorTokenDef) execCreate(ctx context.Context, in operatorTokenDefIn
 		subject = "tok-" + in.Name
 	} else if !operatorTokenNameRe.MatchString(subject) {
 		return errResult(fmt.Sprintf("create: subject %q invalid (must match [a-zA-Z0-9_-]{1,64})", subject)), nil
+	} else if wsspec.IsReservedSubject(subject) {
+		return errResult(fmt.Sprintf("create: subject %q is reserved for a workspace's application", subject)), nil
 	}
 	scopes := in.Scopes
 	if len(scopes) == 0 {

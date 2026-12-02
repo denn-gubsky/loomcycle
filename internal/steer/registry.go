@@ -85,6 +85,10 @@ func (m Message) SettleChannel(recorded bool) {
 type ChannelBatch struct {
 	// Channel is the name the run listens under, as the agent wrote it.
 	Channel string
+	// Stored is the name its messages are stored under. Only a workspace's
+	// own channel (wsspec.ChannelPrefix) has its sentinel publishers named
+	// for what they are (RFC HL B6).
+	Stored string
 	// Wake is whether the channel was listened to with wake: such a delivery
 	// may end a park.
 	Wake     bool
