@@ -5,7 +5,7 @@ import { AccessConsoleFrame } from "./AccessConsole";
 import { RuleEditor } from "./RuleEditor";
 import { PolicyList, PolicyEditor } from "./PoliciesTab";
 import { BindingTable } from "./BindingsTab";
-import { EffectiveMembers, GroupTable, MembershipTree } from "./GroupsTab";
+import { EffectiveMembers, GroupDetail, MembershipTree, groupSection, memberCounts } from "./GroupsTab";
 import { DraftAnswer, SavedAnswer } from "./SimulatorTab";
 import { emptyRuleDraft, slotsFromRules, type AclCatalog } from "../../lib/aclRules";
 import { membershipTree } from "../../lib/aclAccess";
@@ -154,21 +154,34 @@ describe("groups", () => {
   const m = (group: string, kind: "user" | "group", id: string): GroupMember => ({ group, member_kind: kind, member_id: id, added_at: "" });
   const idx = { support: [m("support", "user", "alice"), m("support", "group", "temps")], temps: [m("temps", "user", "carol")] };
 
-  it("counts direct and effective members per group and marks an external group", () => {
-    const out = html(
-      createElement(GroupTable, {
-        groups: [
-          { name: "support", created_at: "" },
-          { name: "okta-eng", created_at: "", external_id: "okta:1" },
-        ],
-        idx,
-        open: null,
-        onToggle: noop,
-        onDelete: noop,
-      }),
-    );
-    expect(out).toContain("1 users, 1 groups");
-    expect(out).toContain(">external</span>");
+  it("counts direct and effective members per group, and sorts a group by where it comes from", () => {
+    expect(memberCounts("support", idx)).toEqual({ users: 1, groups: 1, effective: 2 });
+    expect(memberCounts("nobody", idx)).toEqual({ users: 0, groups: 0, effective: 0 });
+    expect(groupSection({ name: "support" })).toBe("stored");
+    expect(groupSection({ name: "okta-eng", external_id: "okta:1" })).toBe("external");
+    expect(groupSection({ name: "family", source: "config" })).toBe("config");
+  });
+
+  it("offers member edits and Delete on a stored group, and neither on an external one", () => {
+    const detail = (group: { name: string; external_id?: string }) =>
+      html(
+        createElement(GroupDetail, {
+          group,
+          idx,
+          allGroups: ["support", "temps"],
+          onSelectSection: noop,
+          onChanged: async () => {},
+          onDelete: noop,
+        }),
+      );
+    const stored = detail({ name: "support" });
+    expect(stored).toContain(">Delete</button>");
+    expect(stored).toContain('aria-label="Remove user alice"');
+    expect(stored).toContain('aria-label="member id"');
+    const external = detail({ name: "support", external_id: "okta:1" });
+    expect(external).toContain("Managed by an identity provider");
+    expect(external).not.toContain('aria-label="member id"');
+    expect(external).not.toContain("Remove user alice");
   });
 
   it("draws the nesting and the effective users with how each is reached", () => {

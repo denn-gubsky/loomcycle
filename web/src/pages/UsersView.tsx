@@ -1,29 +1,21 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
-import {
-  CreateUserBody,
-  MintedUserToken,
-  UpdateUserBody,
-  UserSummary,
-  UserTokenMeta,
-  createUser,
-  deleteUser,
-  listUserTokens,
-  listUsers,
-  mintUserToken,
-  revokeUserToken,
-  updateUser,
-} from "../api";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { createUser, deleteUser, listUsers, updateUser, type UpdateUserBody, type UserSummary } from "../api";
 import { useFocusTenant } from "../components/Layout";
-import { approveUser } from "../lib/identityLinks";
+import Splitter from "../components/Splitter";
 import UserAccessCell, { useAccessSnapshot, type AccessSnapshot } from "../components/UserAccessCell";
+import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { approveUser } from "../lib/identityLinks";
+import { SECTIONS, activityLabel, groupUsers, sectionOf, type UserSection } from "./users/model";
+import { UserTokensPanel } from "./users/tokens";
 
-// UsersView — RFC BX P2c: the tenant-operator Users console. Manage the
-// first-class users table (create / edit / delete) and mint / list / revoke each
-// user's bearer tokens (delegated minting). Tenant-scoped by the API: a
-// substrate:tenant operator manages only its own tenant's users; an admin sees
-// all rows and focuses one tenant via the topbar switcher. The page is
-// data-driven — no client-side role branch (the server scopes + gates each op).
+// UsersView — RFC BX P2c: the tenant-operator Users console, laid out as the
+// two-pane console of the other pages: the users on the left in sections by
+// status (pending first, so an approval is not missed), the selected one on the
+// right with its actions in the header, its record, its groups and rule lists, and
+// its bearer tokens (mint / revoke, delegated minting). Tenant-scoped by the API:
+// a substrate:tenant operator manages only its own tenant's users; an admin sees
+// all rows and focuses one tenant via the topbar switcher. The page is data-driven
+// — no client-side role branch (the server scopes and gates each op).
 //
 // A minted token's plaintext is shown ONCE in a reveal box; scopes are DERIVED
 // server-side from the user's access_mode (the console never sends scopes), so a
@@ -33,107 +25,250 @@ import UserAccessCell, { useAccessSnapshot, type AccessSnapshot } from "../compo
 const ACCESS_MODES = ["tenant", "isolated"] as const;
 const STATUSES = ["active", "disabled"] as const;
 
-// tokenStatusLabel says why a token is dead: an operator revoked it, or its
-// lifetime ran out. A revoked token that would also have expired by now reads
-// as revoked, since that is what ended it first.
-export function tokenStatusLabel(t: { active: boolean; retired_at?: string; expires_at?: string }): string {
-  if (t.active) return "active";
-  if (!t.retired_at && t.expires_at) return "expired";
-  if (t.retired_at && t.expires_at && Date.parse(t.expires_at) < Date.parse(t.retired_at)) return "expired";
-  return "revoked";
-}
-
-function activityLabel(u: UserSummary): string {
-  if (u.running_count > 0) return `${u.running_count} running`;
-  return `${u.total_count} run${u.total_count === 1 ? "" : "s"}`;
-}
+type Selection = { kind: "user"; id: string } | { kind: "section"; id: UserSection } | { kind: "new" } | null;
 
 export default function UsersView() {
   const focusTenant = useFocusTenant();
+  const tenant = focusTenant || undefined;
   const [users, setUsers] = useState<UserSummary[] | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
-  // Groups and bindings for the access column; re-read on every refresh.
+  // Groups and bindings for the access section; re-read on every refresh.
   const [accessKey, setAccessKey] = useState(0);
-  const access = useAccessSnapshot(focusTenant || undefined, accessKey);
+  const access = useAccessSnapshot(tenant, accessKey);
+  const [filter, setFilter] = useState("");
+  const [closed, setClosed] = useState<ReadonlySet<UserSection>>(new Set());
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.users.collapsed.tree");
+  const [selection, setSelection] = useState<Selection>(null);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     setErr("");
     setAccessKey((k) => k + 1);
     try {
-      const resp = await listUsers(focusTenant || undefined);
+      const resp = await listUsers(tenant);
       setUsers(resp.users ?? []);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [focusTenant]);
+  }, [tenant]);
 
   useEffect(() => {
     void fetchUsers();
   }, [fetchUsers]);
 
-  return (
-    <div className="settings-panel">
-      <div className="settings-head-row">
-        <div>
-          <h1>users</h1>
+  const groups = useMemo(() => groupUsers(users ?? [], filter), [users, filter]);
+  const filtering = filter.trim() !== "";
+
+  // Open on the first pending user (an approval waits on it), else the first user.
+  useEffect(() => {
+    if (selection || !users || users.length === 0) return;
+    const first = SECTIONS.flatMap((s) => groups[s.id])[0];
+    if (first) setSelection({ kind: "user", id: first.user_id });
+  }, [users, groups, selection]);
+
+  const selectedUser =
+    selection?.kind === "user" ? (users ?? []).find((u) => u.user_id === selection.id) : undefined;
+
+  const toggle = (id: UserSection) =>
+    setClosed((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <span className="console-tree-count">
+          {(users ?? []).length.toLocaleString("en-US")} user{(users ?? []).length === 1 ? "" : "s"}
+        </span>
+        <div className="console-toolbar-actions">
+          <button
+            type="button"
+            className="console-btn console-icon-btn"
+            onClick={() => void fetchUsers()}
+            disabled={loading}
+            title="Reload the users"
+            aria-label="Reload the users"
+          >
+            ↻
+          </button>
+          <button
+            type="button"
+            className="console-btn console-primary"
+            onClick={() => setSelection({ kind: "new" })}
+            title="Register a new user"
+          >
+            + New
+          </button>
+          <CollapseButton label="user list" onClick={() => setTreeHidden(true)} />
+        </div>
+      </div>
+      <div className="console-find" role="search">
+        <input
+          type="search"
+          placeholder="filter by subject or name…"
+          aria-label="Filter users by subject or display name"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </div>
+      <div className="console-tree-box">
+        <ul className="etree" role="tree" aria-label="Users" onKeyDown={treeKeyDown}>
+          {SECTIONS.map((sec) => {
+            const rows = groups[sec.id];
+            if (rows.length === 0) return null;
+            const sectionSelected = selection?.kind === "section" && selection.id === sec.id;
+            return (
+              <TreeItem
+                key={sec.id}
+                depth={0}
+                className={`onto-section${sec.id === "pending" ? " users-pending" : ""}`}
+                expandable
+                expanded={filtering || !closed.has(sec.id)}
+                onToggle={() => toggle(sec.id)}
+                selected={sectionSelected}
+                onSelect={() => setSelection({ kind: "section", id: sec.id })}
+                tabbable={sectionSelected}
+                name={sec.label}
+                title={sec.about}
+                count={
+                  <span className="etree-count" aria-label={`${rows.length} users`}>
+                    {rows.length}
+                  </span>
+                }
+              >
+                {rows.map((u) => (
+                  <TreeItem
+                    key={u.user_id}
+                    depth={1}
+                    expandable={false}
+                    expanded={false}
+                    onToggle={() => {}}
+                    selected={selectedUser?.user_id === u.user_id}
+                    onSelect={() => setSelection({ kind: "user", id: u.user_id })}
+                    tabbable={selectedUser?.user_id === u.user_id}
+                    name={u.display_name || u.user_id}
+                    title={[u.user_id, u.display_name, activityLabel(u)].filter(Boolean).join(" — ")}
+                    marks={
+                      <span className="etree-marks">
+                        {u.display_name && <span className="console-mark users-subject">{u.user_id}</span>}
+                        {u.access_mode === "isolated" && <span className="console-mark">isolated</span>}
+                        {u.running_count > 0 && <span className="console-mark console-mark-warn">{u.running_count} running</span>}
+                      </span>
+                    }
+                    count={
+                      <span className="etree-count" aria-label={activityLabel(u)}>
+                        {u.total_count.toLocaleString("en-US")}
+                      </span>
+                    }
+                  />
+                ))}
+              </TreeItem>
+            );
+          })}
+        </ul>
+        {users && users.length === 0 && <p className="console-tree-note">no users yet</p>}
+        {filtering && SECTIONS.every((s) => groups[s.id].length === 0) && (users ?? []).length > 0 && (
+          <p className="console-tree-note" role="status">
+            nothing matches the filter
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
+  let detail;
+  if (selection?.kind === "new") {
+    detail = (
+      <NewUser
+        tenant={tenant}
+        onCancel={() => setSelection(null)}
+        onCreated={async (subject) => {
+          await fetchUsers();
+          setSelection({ kind: "user", id: subject });
+        }}
+      />
+    );
+  } else if (selectedUser) {
+    detail = (
+      <UserDetail
+        key={selectedUser.user_id}
+        user={selectedUser}
+        tenant={tenant}
+        access={access.snap}
+        accessErr={access.err}
+        onSelectSection={() => setSelection({ kind: "section", id: sectionOf(selectedUser) })}
+        onChanged={fetchUsers}
+        onDeleted={async () => {
+          setSelection(null);
+          await fetchUsers();
+        }}
+      />
+    );
+  } else {
+    const sec = selection?.kind === "section" ? SECTIONS.find((s) => s.id === selection.id) : undefined;
+    detail = (
+      <div className="console-detail">
+        <DetailHeader
+          crumbs={sec ? [{ label: "Users", onClick: () => setSelection(null) }, { label: sec.label }] : [{ label: "Users" }]}
+          actions={
+            <button type="button" className="console-primary" onClick={() => setSelection({ kind: "new" })}>
+              + New user
+            </button>
+          }
+        />
+        <div className="console-detail-body">
+          {sec && <p className="settings-help">{sec.about}</p>}
           <p className="settings-help">
-            Tenant-owned member identities and their bearer tokens. Each user's{" "}
-            <code>access_mode</code> is the collaboration dial —{" "}
-            <code>tenant</code> (full whole-tenant member) or <code>isolated</code>{" "}
-            (sandboxed to their own scope). Minting a token derives its scopes from
-            that dial; the secret is shown <strong>once</strong>.
+            Tenant-owned member identities and their bearer tokens. Each user&rsquo;s <code>access_mode</code> is
+            the collaboration dial — <code>tenant</code> (full whole-tenant member) or <code>isolated</code>{" "}
+            (sandboxed to their own scope). Minting a token derives its scopes from that dial; the secret is
+            shown <strong>once</strong>.
           </p>
         </div>
-        <button
-          type="button"
-          className="ghost-btn"
-          onClick={() => void fetchUsers()}
-          disabled={loading}
-        >
-          {loading ? "loading…" : "refresh"}
-        </button>
       </div>
+    );
+  }
 
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Users</h2>
+      </div>
       {err && <div className="settings-error">{err}</div>}
-      {access.err && <div className="settings-muted">groups and bindings unavailable: {access.err}</div>}
-
-      <CreateUserForm tenant={focusTenant || undefined} onCreated={fetchUsers} />
-
-      {users && users.length > 0 && (
-        <table className="settings-table">
-          <thead>
-            <tr>
-              <th>subject</th>
-              <th>display name</th>
-              <th>access mode</th>
-              <th>status</th>
-              <th>activity</th>
-              <th title="Groups the user is in, and the rule lists bound to it: its own, through a group, or tenant-wide">groups · access</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((u) => (
-              <UserRow key={u.user_id} user={u} tenant={focusTenant || undefined} access={access.snap} onChanged={fetchUsers} />
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      {users && users.length === 0 && (
-        <div className="settings-muted">no users yet — register one above.</div>
-      )}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={320}
+        minLeftWidth={240}
+        minRightWidth={420}
+        storageKey="loomcycle.split.users"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="user list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">{detail}</div>
+      </Splitter>
     </div>
   );
 }
 
-// CreateUserForm registers a first-class user. tenant is the admin's topbar
-// focus; a tenant operator's own tenant is server-derived and sends none.
-function CreateUserForm({ tenant, onCreated }: { tenant?: string; onCreated: () => Promise<void> }) {
+// NewUser registers a first-class user. tenant is the admin's topbar focus; a
+// tenant operator's own tenant is server-derived and sends none.
+function NewUser({
+  tenant,
+  onCancel,
+  onCreated,
+}: {
+  tenant?: string;
+  onCancel: () => void;
+  onCreated: (subject: string) => Promise<void>;
+}) {
   const [subject, setSubject] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [accessMode, setAccessMode] = useState<(typeof ACCESS_MODES)[number]>("tenant");
@@ -143,23 +278,16 @@ function CreateUserForm({ tenant, onCreated }: { tenant?: string; onCreated: () 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!subject.trim()) {
+    const s = subject.trim();
+    if (!s) {
       setErr("subject is required");
       return;
     }
     setBusy(true);
     setErr("");
     try {
-      const body: CreateUserBody = {
-        subject: subject.trim(),
-        display_name: displayName.trim() || undefined,
-        access_mode: accessMode,
-      };
-      await createUser(body, tenant);
-      setSubject("");
-      setDisplayName("");
-      setAccessMode("tenant");
-      await onCreated();
+      await createUser({ subject: s, display_name: displayName.trim() || undefined, access_mode: accessMode }, tenant);
+      await onCreated(s);
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : String(e2));
     } finally {
@@ -168,57 +296,68 @@ function CreateUserForm({ tenant, onCreated }: { tenant?: string; onCreated: () 
   };
 
   return (
-    <form className="users-add" onSubmit={submit}>
-      <span className="users-add-label">
-        <Plus size={14} /> add user
-      </span>
-      <input
-        type="text"
-        placeholder="subject (user id)"
-        value={subject}
-        onChange={(e) => setSubject(e.target.value)}
-      />
-      <input
-        type="text"
-        placeholder="display name (optional)"
-        value={displayName}
-        onChange={(e) => setDisplayName(e.target.value)}
-      />
-      <select value={accessMode} onChange={(e) => setAccessMode(e.target.value as (typeof ACCESS_MODES)[number])}>
-        {ACCESS_MODES.map((m) => (
-          <option key={m} value={m}>
-            {m}
-          </option>
-        ))}
-      </select>
-      <button type="submit" className="primary-btn" disabled={busy}>
-        {busy ? "…" : "create"}
-      </button>
-      {err && <span className="settings-error users-add-err">{err}</span>}
-    </form>
+    <div className="console-detail">
+      <DetailHeader crumbs={[{ label: "Users", onClick: onCancel }, { label: "new user" }]} />
+      <form className="console-detail-body users-form" onSubmit={submit}>
+        <label>
+          <span>subject (user id)</span>
+          <input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} autoFocus />
+        </label>
+        <label>
+          <span>display name (optional)</span>
+          <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+        </label>
+        <label>
+          <span>access mode</span>
+          <select value={accessMode} onChange={(e) => setAccessMode(e.target.value as (typeof ACCESS_MODES)[number])}>
+            {ACCESS_MODES.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+        {err && <div className="settings-error">{err}</div>}
+        <div className="users-form-buttons">
+          <button type="submit" className="console-btn console-primary" disabled={busy}>
+            {busy ? "…" : "Create"}
+          </button>
+          <button type="button" className="console-btn" onClick={onCancel} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }
 
-// UserRow renders one user with inline edit (registered users) or a register
-// affordance (a subject seen only in runs), plus an expandable token panel.
-function UserRow({
+// UserDetail is one user: its actions in the header (approve, edit, delete — or
+// register, for a subject seen only in runs), its record (editable in place), its
+// groups and rule lists, and its tokens.
+function UserDetail({
   user,
   tenant,
   access,
+  accessErr,
+  onSelectSection,
   onChanged,
+  onDeleted,
 }: {
   user: UserSummary;
   // The tenant the list was read from (an admin's topbar focus): every action
-  // on the row must address the same tenant, or an admin's acts land in its
-  // own tenant and answer "no such user".
+  // must address the same tenant, or an admin's acts land in its own tenant and
+  // answer "no such user".
   tenant?: string;
   access: AccessSnapshot | null;
+  accessErr: string;
+  onSelectSection: () => void;
   onChanged: () => Promise<void>;
+  onDeleted: () => Promise<void>;
 }) {
   const registered = user.registered === true;
   const erased = !!user.erased_at;
+  const section = SECTIONS.find((s) => s.id === sectionOf(user))!;
   const [editing, setEditing] = useState(false);
-  const [showTokens, setShowTokens] = useState(false);
   const [displayName, setDisplayName] = useState(user.display_name ?? "");
   const [accessMode, setAccessMode] = useState(user.access_mode || "tenant");
   const [status, setStatus] = useState(user.status || "active");
@@ -232,10 +371,20 @@ function UserRow({
     setStatus(user.status || "active");
   }, [user.display_name, user.access_mode, user.status]);
 
-  const save = async () => {
+  const act = async (fn: () => Promise<void>) => {
     setBusy(true);
     setErr("");
     try {
+      await fn();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = () =>
+    act(async () => {
       // A pending user leaves pending only through approve, so an unchanged
       // status is not sent back.
       const body: UpdateUserBody = { display_name: displayName, access_mode: accessMode };
@@ -243,306 +392,157 @@ function UserRow({
       await updateUser(user.user_id, body, tenant);
       setEditing(false);
       await onChanged();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const approve = async () => {
-    setBusy(true);
-    setErr("");
-    const r = await approveUser(user.user_id, fetch, tenant);
-    if (!r.ok) setErr(r.message);
-    else await onChanged();
-    setBusy(false);
-  };
+  const approve = () =>
+    act(async () => {
+      const r = await approveUser(user.user_id, fetch, tenant);
+      if (!r.ok) throw new Error(r.message);
+      await onChanged();
+    });
 
-  const register = async () => {
-    setBusy(true);
-    setErr("");
-    try {
+  const register = () =>
+    act(async () => {
       await createUser({ subject: user.user_id, access_mode: "tenant" }, tenant);
       await onChanged();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const remove = async () => {
-    if (!confirm(`Delete user "${user.user_id}"? This removes the identity record; their runs/memory are left intact. Existing tokens keep working until revoked.`)) {
+  const remove = () => {
+    if (
+      !confirm(
+        `Delete user "${user.user_id}"? This removes the identity record; their runs/memory are left intact. Existing tokens keep working until revoked.`,
+      )
+    ) {
       return;
     }
-    setBusy(true);
-    setErr("");
-    try {
+    void act(async () => {
       await deleteUser(user.user_id, tenant);
-      await onChanged();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
+      await onDeleted();
+    });
   };
 
-  return (
-    <>
-      <tr>
-        <td>
-          <code>{user.user_id}</code>
-        </td>
-        <td>
-          {editing ? (
-            <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} disabled={busy} />
-          ) : (
-            user.display_name || <span className="settings-muted">—</span>
-          )}
-        </td>
-        <td>
-          {editing ? (
-            <select value={accessMode} onChange={(e) => setAccessMode(e.target.value)} disabled={busy}>
-              {ACCESS_MODES.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          ) : registered ? (
-            <code>{user.access_mode}</code>
-          ) : (
-            <span className="settings-muted">unregistered</span>
-          )}
-        </td>
-        <td>
-          {editing ? (
-            <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={busy}>
-              {user.status === "pending" && <option value="pending">pending</option>}
-              {STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-          ) : registered ? (
-            <span
-              className={"status-pill " + (user.status === "active" ? "status-ok" : "status-retired")}
-              title={erased ? `erased ${user.erased_at}` : undefined}
-            >
-              {erased ? "erased" : user.status}
-            </span>
-          ) : (
-            <span className="settings-muted">—</span>
-          )}
-        </td>
-        <td className="settings-muted">{activityLabel(user)}</td>
-        <td>
-          <UserAccessCell subject={user.user_id} snap={access} />
-        </td>
-        <td className="settings-row-actions">
-          {registered ? (
-            editing ? (
-              <>
-                <button type="button" className="primary-btn" onClick={() => void save()} disabled={busy}>
-                  {busy ? "…" : "save"}
-                </button>
-                <button type="button" className="ghost-btn" onClick={() => setEditing(false)} disabled={busy}>
-                  cancel
-                </button>
-              </>
-            ) : (
-              <>
-                {user.status === "pending" && (
-                  <button type="button" className="primary-btn" title="Approve" onClick={() => void approve()} disabled={busy}>
-                    approve
-                  </button>
-                )}
-                <button type="button" className="ghost-btn" title="Manage tokens" onClick={() => setShowTokens((v) => !v)}>
-                  <KeyRound size={14} /> tokens
-                </button>
-                {/* An erased user is a tombstone the server never re-enables,
-                    edits or deletes: offer none of it. */}
-                {!erased && (
-                  <>
-                    <button type="button" className="ghost-btn" title="Edit" onClick={() => setEditing(true)}>
-                      <Pencil size={14} /> edit
-                    </button>
-                    <button type="button" className="ghost-btn danger" title="Delete" onClick={() => void remove()} disabled={busy}>
-                      <Trash2 size={14} /> delete
-                    </button>
-                  </>
-                )}
-              </>
-            )
-          ) : (
-            <button type="button" className="ghost-btn" onClick={() => void register()} disabled={busy}>
-              {busy ? "…" : "register"}
-            </button>
-          )}
-        </td>
-      </tr>
-      {err && (
-        <tr>
-          <td colSpan={7}>
-            <div className="settings-error">{err}</div>
-          </td>
-        </tr>
-      )}
-      {showTokens && registered && (
-        <tr>
-          <td colSpan={7}>
-            <UserTokensPanel subject={user.user_id} disabled={user.status !== "active"} />
-          </td>
-        </tr>
-      )}
-    </>
-  );
-}
-
-// UserTokensPanel lists a user's member tokens and mints / revokes them. A
-// minted token's plaintext is shown ONCE in the reveal box.
-function UserTokensPanel({ subject, disabled }: { subject: string; disabled: boolean }) {
-  const [tokens, setTokens] = useState<UserTokenMeta[] | null>(null);
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [minted, setMinted] = useState<MintedUserToken | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  const refresh = useCallback(async () => {
-    setErr("");
-    try {
-      const resp = await listUserTokens(subject);
-      setTokens(resp.tokens ?? []);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  }, [subject]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const doMint = async () => {
-    setBusy(true);
-    setErr("");
-    try {
-      const res = await mintUserToken(subject);
-      setMinted(res);
-      setCopied(false);
-      await refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const doRevoke = async (defID: string) => {
-    if (!confirm("Revoke this token? It stops authenticating immediately and cannot be undone.")) return;
-    setBusy(true);
-    setErr("");
-    try {
-      await revokeUserToken(subject, defID);
-      await refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copyToken = async () => {
-    if (!minted) return;
-    try {
-      await navigator.clipboard.writeText(minted.token);
-      setCopied(true);
-    } catch {
-      // Clipboard may be unavailable (insecure context) — the token stays
-      // visible for manual copy.
-    }
-  };
-
-  return (
-    <div className="users-tokens">
-      <div className="users-tokens-head">
-        <strong>tokens for {subject}</strong>
-        <button type="button" className="primary-btn" onClick={() => void doMint()} disabled={busy || disabled}>
-          <KeyRound size={14} /> {busy ? "minting…" : "mint token"}
+  let actions;
+  if (!registered) {
+    actions = (
+      <button type="button" className="console-primary" onClick={() => void register()} disabled={busy}>
+        Register
+      </button>
+    );
+  } else if (editing) {
+    actions = (
+      <>
+        <button type="button" className="console-primary" onClick={() => void save()} disabled={busy}>
+          {busy ? "…" : "Save"}
         </button>
-      </div>
-      {disabled && (
-        <div className="settings-muted">this user is disabled — re-enable it to mint new tokens.</div>
-      )}
-      {err && <div className="settings-error">{err}</div>}
-
-      {minted && (
-        <div className="token-reveal">
-          <div className="token-reveal-head">
-            <strong>New token for “{minted.name}”</strong>
-            <span className="token-reveal-warn">{minted.warning}</span>
-          </div>
-          <div className="token-reveal-row">
-            <code className="token-secret">{minted.token}</code>
-            <button type="button" onClick={() => void copyToken()} className="primary-btn">
-              {copied ? "copied ✓" : "copy"}
+        <button type="button" onClick={() => setEditing(false)} disabled={busy}>
+          Cancel
+        </button>
+      </>
+    );
+  } else {
+    // An erased user is a tombstone the server never re-enables, edits or deletes:
+    // offer none of it.
+    actions = (
+      <>
+        {user.status === "pending" && (
+          <button type="button" className="console-primary" onClick={() => void approve()} disabled={busy}>
+            Approve
+          </button>
+        )}
+        {!erased && (
+          <>
+            <button type="button" onClick={() => setEditing(true)}>
+              Edit
             </button>
-            <button type="button" onClick={() => setMinted(null)} className="ghost-btn">
-              dismiss
+            <button type="button" className="danger" onClick={remove} disabled={busy}>
+              Delete
             </button>
-          </div>
-          <div className="token-reveal-meta">
-            scopes <code>{minted.scopes.join(", ")}</code>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </>
+    );
+  }
 
-      {tokens && tokens.length > 0 && (
-        <table className="settings-table users-tokens-table">
-          <thead>
-            <tr>
-              <th>def_id</th>
-              <th>scopes</th>
-              <th>created</th>
-              <th>status</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {tokens.map((t) => (
-              <tr key={t.def_id}>
-                <td>
-                  <code>{t.def_id}</code>
-                </td>
-                <td className="settings-muted">{t.scopes.join(", ")}</td>
-                <td className="settings-muted">{new Date(t.created_at).toLocaleString()}</td>
-                <td>
+  return (
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={[{ label: section.label, onClick: onSelectSection }, { label: user.display_name || user.user_id, title: user.user_id }]}
+        actions={actions}
+      />
+      <div className="console-detail-body">
+        {err && <div className="settings-error">{err}</div>}
+        {editing ? (
+          <div className="users-form">
+            <label>
+              <span>display name</span>
+              <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} disabled={busy} />
+            </label>
+            <label>
+              <span>access mode</span>
+              <select value={accessMode} onChange={(e) => setAccessMode(e.target.value)} disabled={busy}>
+                {ACCESS_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>status</span>
+              <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={busy}>
+                {user.status === "pending" && <option value="pending">pending</option>}
+                {STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : (
+          <MetaGrid
+            rows={[
+              ["subject", <code key="s">{user.user_id}</code>],
+              ["display name", user.display_name || (registered ? "—" : null)],
+              ["access mode", registered ? <code key="a">{user.access_mode}</code> : "unregistered"],
+              [
+                "status",
+                registered ? (
                   <span
-                    className={"status-pill " + (t.active ? "status-ok" : "status-retired")}
-                    title={t.expires_at ? "expires " + new Date(t.expires_at).toLocaleString() : undefined}
+                    key="st"
+                    className={"status-pill " + (user.status === "active" && !erased ? "status-ok" : "status-retired")}
                   >
-                    {tokenStatusLabel(t)}
+                    {erased ? "erased" : user.status}
                   </span>
-                </td>
-                <td className="settings-row-actions">
-                  <button
-                    type="button"
-                    className="ghost-btn danger"
-                    onClick={() => void doRevoke(t.def_id)}
-                    disabled={busy || !t.active}
-                  >
-                    revoke
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {tokens && tokens.length === 0 && (
-        <div className="settings-muted">no tokens minted for this user yet.</div>
-      )}
+                ) : null,
+              ],
+              ["erased", erased ? <time dateTime={user.erased_at}>{user.erased_at}</time> : null],
+              ["activity", activityLabel(user)],
+              [
+                "last run",
+                user.last_started_at && !user.last_started_at.startsWith("0001-") ? (
+                  <time dateTime={user.last_started_at}>{user.last_started_at}</time>
+                ) : null,
+              ],
+            ]}
+          />
+        )}
+
+        <div className="console-section-label">groups · access</div>
+        {accessErr ? (
+          <p className="settings-muted">groups and bindings unavailable: {accessErr}</p>
+        ) : (
+          <UserAccessCell subject={user.user_id} snap={access} />
+        )}
+
+        {registered && <UserTokensPanel subject={user.user_id} disabled={user.status !== "active"} />}
+        {!registered && (
+          <p className="settings-help">
+            This subject ran agents without a user record. Register it to set its access mode and mint tokens
+            for it.
+          </p>
+        )}
+      </div>
     </div>
   );
 }

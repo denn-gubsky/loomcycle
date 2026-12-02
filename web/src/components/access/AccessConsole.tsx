@@ -5,7 +5,6 @@ import type { AclCatalog } from "../../lib/aclRules";
 import { useFocusTenant, usePrincipal } from "../Layout";
 import ErrorNotice from "../ErrorNotice";
 import BindingsTab from "./BindingsTab";
-import GroupsTab from "./GroupsTab";
 import PoliciesTab from "./PoliciesTab";
 import SimulatorTab from "./SimulatorTab";
 
@@ -18,10 +17,10 @@ import SimulatorTab from "./SimulatorTab";
 // stays mounted while it changes, so a policy draft sent to the simulator
 // survives the move between the two pages.
 
-export type AccessTab = "groups" | "policies" | "bindings" | "simulator";
+// Groups is its own two-pane console (GroupsTab), not a tab of this one.
+export type AccessTab = "policies" | "bindings" | "simulator";
 
 export const ACCESS_TAB_LABELS: Record<AccessTab, string> = {
-  groups: "Groups",
   policies: "Policies",
   bindings: "Bindings",
   simulator: "Simulator",
@@ -55,7 +54,6 @@ export default function AccessConsole({ tab, onTab }: { tab: AccessTab; onTab: (
       tab={tab}
       catalogErr={catalogErr}
     >
-      {tab === "groups" && <GroupsTab tenant={tenant} />}
       {tab === "policies" && (
         <PoliciesTab
           tenant={tenant}

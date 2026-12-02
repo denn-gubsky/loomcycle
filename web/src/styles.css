@@ -8130,6 +8130,9 @@ h6.doc-chunk-title {
 .settings-head-row h1 {
   margin: 0;
 }
+/* The token sub-panel expands inside a table row, so give it a soft inset card
+   distinct from the surrounding rows. */
+/* The Bindings page's add form (and any settings card's inline add row). */
 .users-add {
   display: flex;
   flex-wrap: wrap;
@@ -8153,20 +8156,10 @@ h6.doc-chunk-title {
   flex-basis: 100%;
   margin: 4px 0 0;
 }
-/* The token sub-panel expands inside a table row, so give it a soft inset card
-   distinct from the surrounding rows. */
 .users-tokens {
-  padding: 12px 14px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
-}
-.users-tokens-head {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
+  flex-direction: column;
+  gap: 8px;
 }
 .users-tokens-table {
   margin-top: 10px;
@@ -8950,11 +8943,6 @@ button.doc-ref-target.external {
   margin: var(--lc-space-1) 0 4px;
   font-size: var(--lc-text-sm);
   color: var(--lc-text-muted);
-}
-.acl-panel-cols {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: var(--lc-space-2);
 }
 .acl-members,
 .acl-tree,
@@ -10517,4 +10505,38 @@ button.danger:disabled {
 .volumes-agents {
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Users (/access/users): the new-user and edit forms, the tokens head. */
+.users-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 28rem;
+}
+.users-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.users-form label > span {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.users-form-buttons {
+  display: flex;
+  gap: 8px;
+}
+.users-tokens-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+.users-pending > .etree-row {
+  color: var(--lc-running);
+}
+.users-subject {
+  font-family: var(--lc-font-mono);
 }
