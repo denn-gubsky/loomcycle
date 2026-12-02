@@ -10,14 +10,19 @@ import (
 )
 
 // TestSelfHostedRunsOn_ForkPullRequestsStayOnGitHubHosted: a job may target the
-// self-hosted runners only through the one expression that is off unless the
-// CI_SELF_HOSTED variable is "true", sends a fork's pull request to ubuntu-latest,
-// and keeps pull requests (cloud-home) and main (cloud-home-main) on separate runner
-// classes, whose caches must never mix. The runners enforce the same rules
-// themselves, since a fork runs its own copy of the workflow; this keeps the
-// repository's own jobs routed where the runners will admit them.
+// self-hosted runners only through one of the two expressions below, each off unless
+// the CI_SELF_HOSTED variable is "true", sending a fork's pull request to
+// ubuntu-latest, and keeping pull requests (cloud-home*) and main (cloud-home-main*)
+// on separate runner classes, whose caches must never mix. The runners enforce the
+// same rules themselves, since a fork runs its own copy of the workflow; this keeps
+// the repository's own jobs routed where the runners will admit them.
+//
+// The two expressions differ only in the pool: the regular one for the Go suites,
+// the light one for short jobs (checks, audits, Node and Python builds), which get
+// runners of their own so they never wait behind a long race shard.
 func TestSelfHostedRunsOn_ForkPullRequestsStayOnGitHubHosted(t *testing.T) {
-	const want = `${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}`
+	const regular = `${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}`
+	const light = `${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home-light"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main-light"]')) || 'ubuntu-latest' }}`
 
 	dir := filepath.Join("..", "..", "..", ".github", "workflows")
 	files, err := filepath.Glob(filepath.Join(dir, "*.yml"))
@@ -50,8 +55,8 @@ func TestSelfHostedRunsOn_ForkPullRequestsStayOnGitHubHosted(t *testing.T) {
 				continue
 			}
 			selfHosted++
-			if s != want {
-				t.Errorf("%s: job %q runs-on = %v; a self-hosted job must use exactly\n  %s", filepath.Base(f), id, job.RunsOn, want)
+			if s != regular && s != light {
+				t.Errorf("%s: job %q runs-on = %v; a self-hosted job must use exactly\n  %s\nor\n  %s", filepath.Base(f), id, job.RunsOn, regular, light)
 			}
 		}
 	}
