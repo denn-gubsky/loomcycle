@@ -7127,22 +7127,30 @@ h6.doc-chunk-title {
   color: var(--lc-text-faint);
   font-weight: 400;
 }
+/* The scopes sit in even columns, so each checkbox lines up under the one
+   above; the note and the shared-worker option take a whole row. */
 .token-scopes {
   border: 1px solid var(--lc-rule);
   border-radius: var(--lc-radius-sm);
   padding: var(--lc-space-1) var(--lc-space-2);
   margin-bottom: var(--lc-space-2);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px var(--lc-space-2);
+}
+.token-scopes > p,
+.token-scopes > .scope-check-wide {
+  grid-column: 1 / -1;
 }
 .token-scopes legend {
   color: var(--lc-text-muted);
   font-size: var(--lc-text-sm);
   padding: 0 4px;
 }
-.scope-check {
+.scope-check,
+.token-form label.scope-check {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 5px;
   font-size: var(--lc-text-sm);
@@ -10493,4 +10501,15 @@ button.danger:disabled {
   padding: 0;
   border: none;
   background: none;
+}
+
+/* Tokens (/access/tokens): the show-once secret sits above the detail pane. */
+.tokens-reveal {
+  margin: 8px 8px 0;
+  flex: none;
+}
+.console-detail-body.token-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
