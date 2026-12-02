@@ -36,6 +36,13 @@ export interface SplitterProps {
   // .memory-view rules expect a specific class; this lets the
   // caller keep those selectors intact).
   className?: string;
+  // Give the right pane the whole width: the left pane stays mounted (hidden),
+  // and `leftRail` — when given — takes a narrow column in its place (a
+  // collapsed pane's rail). Mirrors @loomcycle/explorer's Splitter.
+  hideLeft?: boolean;
+  leftRail?: ReactNode;
+  // A double-click on the divider (one of the ways a pane collapses).
+  onHandleDoubleClick?: () => void;
 }
 
 const HANDLE_WIDTH = 6;
@@ -47,6 +54,9 @@ export default function Splitter({
   minRightWidth = 240,
   storageKey,
   className,
+  hideLeft = false,
+  leftRail,
+  onHandleDoubleClick,
 }: SplitterProps) {
   const [leftWidth, setLeftWidth] = useState<number>(() => {
     if (storageKey) {
@@ -99,11 +109,22 @@ export default function Splitter({
       ref={containerRef}
       className={`splitter ${className ?? ""} ${dragging ? "dragging" : ""}`}
       style={{
-        gridTemplateColumns: `${leftWidth}px ${HANDLE_WIDTH}px 1fr`,
+        // A hidden pane is not a grid item, so a hidden left pane leaves the
+        // rail (when there is one) in the first column.
+        gridTemplateColumns: hideLeft
+          ? leftRail
+            ? "auto 1fr"
+            : "1fr"
+          : `${leftWidth}px ${HANDLE_WIDTH}px 1fr`,
       }}
     >
-      <div className="splitter-pane splitter-left">{children[0]}</div>
+      <div className="splitter-pane splitter-left" hidden={hideLeft}>
+        {children[0]}
+      </div>
+      {hideLeft && leftRail}
       <div
+        hidden={hideLeft}
+        onDoubleClick={onHandleDoubleClick}
         className="splitter-handle"
         role="separator"
         aria-orientation="vertical"

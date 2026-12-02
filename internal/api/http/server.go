@@ -4526,6 +4526,10 @@ type healthzResponse struct {
 	// LOOMCYCLE_WEBUI_DIR — and, after a refused bundle, the reason code.
 	// Never a filesystem path: this route is unauthenticated.
 	UIBundle webui.Status `json:"ui_bundle"`
+	// Warnings are conditions an operator should fix (SQL Memory's missing
+	// temp_file_limit grant on Postgres). Static text, never a secret or a
+	// path: this route is unauthenticated. Absent when there are none.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -4546,6 +4550,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		MetricsEnabled: s.metricsSampler != nil,
 		UIAPILevel:     webui.APILevel,
 		UIBundle:       s.uiStatus,
+	}
+	if s.sqlMem != nil {
+		resp.Warnings = s.sqlMem.Warnings()
 	}
 	if resp.UIBundle.Source == "" {
 		// SetWebUIBundle never called (tests, or a server built without the

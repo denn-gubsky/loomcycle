@@ -40,6 +40,15 @@ type Config struct {
 	Logger *slog.Logger
 }
 
+// MarkerHeader, set to MarkerValue on every answer the filter gives, tells a
+// worker probing its DOCKER_HOST that it reached the filter and not the
+// daemon's own socket, so the worker does not warn of a raw socket. A Docker
+// client ignores it. It is a hint for a log line, not an authentication.
+const (
+	MarkerHeader = "X-Loomcycle-Docker-Filter"
+	MarkerValue  = "1"
+)
+
 // Filter is the proxy, an http.Handler. It keeps the Ids of the containers
 // and networks made through it since it started (RFC HJ §2.3).
 type Filter struct {
@@ -163,6 +172,7 @@ var (
 
 // ServeHTTP decides one request and forwards it or refuses it.
 func (f *Filter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(MarkerHeader, MarkerValue)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		f.refuse(w, r, &refusal{status: http.StatusRequestEntityTooLarge, why: "the body is too large or unreadable"})

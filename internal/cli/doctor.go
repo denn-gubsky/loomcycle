@@ -174,6 +174,13 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		r.fail("Storage backend", storageDetail)
 	}
 
+	// doctor reads the configuration only and opens no database, so it cannot
+	// see the grant; on a Postgres store with several principals it says what
+	// to check (the running server's /healthz reports it when missing).
+	if cfg.StorageBackend() == "postgres" && cfg.DeclaredPrincipals() > 1 {
+		r.warn("SQL Memory temp_file_limit", "several principals on Postgres: check that the SQL Memory admin role holds GRANT SET ON PARAMETER temp_file_limit (Postgres 15+); without it one tenant's spilled sorts can fill the database server's disk. The running server reports a missing grant in /healthz warnings")
+	}
+
 	listenAddr := configListenAddr(cfg)
 	if err := checkPortBindable(listenAddr); err != nil {
 		if isAddrInUse(err) {
