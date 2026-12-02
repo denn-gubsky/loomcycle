@@ -43,6 +43,15 @@ networks:
 
 volumes:
   telegram-bridge-data:
+  # The docker filter's socket (RFC HJ): mounted by docker-filter and
+  # workspace-worker ONLY. A tmpfs owned by the image's user (65532, mode 0700)
+  # because the filter runs with every capability dropped and cannot chown a
+  # root-owned volume; the socket is remade at each filter start anyway.
+  docker-filter-socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=65532,gid=65532,mode=0700"
 
 services:
   # ── Postgres 18 + pgvector — main store (loomcycle) + SQL-Memory aux (loomcycle_sqlmem) ──
@@ -71,7 +80,7 @@ services:
   loomcycle-migrate:
     # Same image and tag as the runtime below, so one bump moves both and a patch
     # release's migrations are applied (a patch tag publishes this image for amd64).
-    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.153.0}
+    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.177.0}
     command: ["migrate", "up"]
     restart: "no"
     user: "65532:65532"
@@ -127,7 +136,7 @@ services:
     # Opus) goes to the conversion-worker containers below (RFC GO,
     # config conversion: mode remote). Published on every release tag, patch
     # tags included (amd64; a minor also has arm64).
-    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.153.0}
+    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.177.0}
     restart: unless-stopped
     user: "65532:65532"
     network_mode: "service:tailscale"   # → reachable at http://tailscale:8787
@@ -215,7 +224,7 @@ services:
   # that a worker can reach what the runtime can; its memory and processes stay
   # its own. No volume is mounted: a file reaches a worker only as bytes.
   conversion-worker:
-    image: denngubsky/loomcycle-worker:${LOOMCYCLE_VERSION:-1.153.0}
+    image: denngubsky/loomcycle-worker:${LOOMCYCLE_VERSION:-1.177.0}
     restart: unless-stopped
     network_mode: "service:tailscale"
     environment:
@@ -272,8 +281,10 @@ services:
       LOOMCYCLE_WORKSPACE_ENGINE: container
       LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
-      DOCKER_HOST: tcp://127.0.0.1:2375   # the filter, never the socket itself
+      DOCKER_HOST: unix:///run/docker-filter/docker.sock   # the filter, never the daemon's socket
     volumes:
+      # The filter's socket, read-only: it can connect, not replace the socket.
+      - docker-filter-socket:/run/docker-filter:ro
       # The same paths inside and out, so the host daemon finds what the worker names.
       - ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}:${WORKSPACE_DIR:-/srv/loomcycle/workspaces}
       - ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}:${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
@@ -292,13 +303,13 @@ services:
   # The ONE holder of the host Docker socket — PRIVILEGED. It forwards only what
   # workspace-worker's engine sends (its session image and user, binds below its
   # two directories, its own containers and networks) and refuses the rest,
-  # logging each refusal. Plain HTTP with no auth, so it listens on the
-  # LOOPBACK of the shared netns (127.0.0.1:2375): no published port, not on
-  # loomnet, not on the tailnet. The worker must share the runtime's netns here
-  # (the runtime's worker endpoint is loopback-only, by design), so the filter
-  # shares it too; every container in that netns (the runtime, the conversion
-  # workers, tailscale) can reach it, and the filter's own scope check is what
-  # bounds them. It carries the worker's settings, not its token.
+  # logging each refusal. Plain HTTP with no auth, so it listens on NO TCP
+  # port: the worker shares the runtime's netns (the runtime's worker endpoint
+  # is loopback-only, by design), and a port there, even on the loopback, would
+  # be reachable by every container in it (the runtime, the conversion
+  # workers, tailscale). It listens on a unix socket (made 0600, uid 65532) in
+  # the docker-filter-socket volume, which only it and workspace-worker mount.
+  # It carries the worker's settings, not its token.
   docker-filter:
     image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}   # the worker's release
     profiles: [workspace]
@@ -307,13 +318,14 @@ services:
     network_mode: "service:tailscale"
     group_add: ["${DOCKER_GID:-}"]   # .env.insecure: stat -c %g /var/run/docker.sock
     environment:
-      LOOMCYCLE_DOCKER_FILTER_LISTEN: 127.0.0.1:2375
+      LOOMCYCLE_DOCKER_FILTER_LISTEN: unix:///run/docker-filter/docker.sock
       LOOMCYCLE_WORKSPACE_ROOT: ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}
       LOOMCYCLE_WORKSPACE_ENGINE: container
       LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.177.0}
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
+      - docker-filter-socket:/run/docker-filter   # where it listens; the worker's only way in
       # Read-only, at the same paths: it checks each bind source here.
       - ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}:${WORKSPACE_DIR:-/srv/loomcycle/workspaces}:ro
       - ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}:${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}:ro

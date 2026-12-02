@@ -22,7 +22,9 @@ from __future__ import annotations
 import asyncio
 import datetime
 import decimal
+import ipaddress
 import json
+import warnings
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -104,6 +106,32 @@ class RunHandle:
     deduplicated: bool = False
 
 
+def _is_loopback_target(target: str) -> bool:
+    """True when a gRPC target names this machine: a unix socket, ``localhost``
+    or a loopback IP, with or without a ``dns:///`` / ``ipv4:`` / ``ipv6:``
+    scheme and a port. Anything else, an unresolved host name included, is
+    not assumed to be loopback."""
+    t = target.strip()
+    if t.startswith("unix:") or t.startswith("unix-abstract:"):
+        return True
+    for scheme in ("dns:///", "dns:", "ipv4:", "ipv6:"):
+        if t.startswith(scheme):
+            t = t[len(scheme):].lstrip("/")
+            break
+    if t.startswith("["):
+        host = t[1:].split("]", 1)[0]
+    elif t.count(":") == 1:
+        host = t.split(":", 1)[0]
+    else:
+        host = t
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class LoomcycleClient:
     """Async gRPC client for loomcycle.
 
@@ -117,9 +145,16 @@ class LoomcycleClient:
         *,
         target: str = "127.0.0.1:8788",
         auth_token: Optional[str] = None,
-        # Channel options for advanced operators (TLS, keepalive
-        # tuning). Empty by default — cleartext H2.
+        # Channel options for advanced operators (keepalive tuning).
+        # Empty by default.
         channel_options: Optional[Sequence[Tuple[str, Any]]] = None,
+        # TLS. The default channel is cleartext H2, which is only for a
+        # loopback or otherwise private link: the bearer token is sent in
+        # every call. ``tls=True`` builds a secure channel against the
+        # system roots; ``root_certificates`` (PEM bytes, e.g. a private CA)
+        # implies it.
+        tls: bool = False,
+        root_certificates: Optional[bytes] = None,
         # Pre-built channel for tests + advanced wiring (e.g. a
         # dialed-in mock or a TLS-credentialled channel).
         channel: Optional[grpc.aio.Channel] = None,
@@ -130,7 +165,19 @@ class LoomcycleClient:
             self._owns_channel = False
         else:
             opts = list(channel_options or ())
-            self._channel = grpc.aio.insecure_channel(target, options=opts)
+            if tls or root_certificates is not None:
+                creds = grpc.ssl_channel_credentials(root_certificates=root_certificates)
+                self._channel = grpc.aio.secure_channel(target, creds, options=opts)
+            else:
+                if auth_token and not _is_loopback_target(target):
+                    warnings.warn(
+                        f"loomcycle: auth_token is sent in cleartext to {target!r}, "
+                        "which is not a loopback address; pass tls=True (and "
+                        "root_certificates= for a private CA) or terminate TLS in front of the server",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                self._channel = grpc.aio.insecure_channel(target, options=opts)
             self._owns_channel = True
         self._stub = pb_grpc.LoomcycleStub(self._channel)
 

@@ -4387,11 +4387,15 @@ type Env struct {
 	// principals are always frozen. Existing tokens keep the mode they were
 	// minted with.
 	TokenAuthorityInherit bool
-	// ACLLive (LOOMCYCLE_ACL_LIVE=1, default off) makes a run re-read its
+	// ACLLive (LOOMCYCLE_ACL_LIVE=1; unset, on under enforce) makes a run re-read its
 	// caller's ACL set during the run — at each iteration and before each
 	// tool call — and narrow by the current rules within the set it started
 	// with (RFC EY §3.7, Q-B). Off: the set is frozen at the run's start.
 	ACLLive bool
+	// ACLLiveSet is whether LOOMCYCLE_ACL_LIVE is set at all. Unset, a run
+	// follows its caller's rules live exactly when the caller's tenant runs
+	// under enforce (review 2026-11-29 B11); set, the value decides.
+	ACLLiveSet bool
 	// OperatorKeyRestriction (LOOMCYCLE_OPERATOR_KEY_RESTRICTION=1) is the
 	// RFC AX deployment gate. Default OFF ⇒ byte-identical behavior for every
 	// existing token (a granular token minted before providers:operator-key
@@ -5417,6 +5421,7 @@ func applyEnvCore(cfg *Config) {
 		ACLCacheTTLSeconds:       getenvInt("LOOMCYCLE_ACL_CACHE_TTL_SECONDS", 5),
 		TokenAuthorityInherit:    os.Getenv("LOOMCYCLE_TOKEN_AUTHORITY_INHERIT") == "1",
 		ACLLive:                  os.Getenv("LOOMCYCLE_ACL_LIVE") == "1",
+		ACLLiveSet:               os.Getenv("LOOMCYCLE_ACL_LIVE") != "",
 		PublicConfig:             os.Getenv("LOOMCYCLE_PUBLIC_CONFIG") == "1",
 		AllowOpenMode:            os.Getenv("LOOMCYCLE_ALLOW_OPEN_MODE") == "1",
 		DataDir:                  getenvDefault("LOOMCYCLE_DATA_DIR", "./data"),
