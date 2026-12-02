@@ -47,6 +47,10 @@ type Store struct {
 
 	// closeOnce guards the Close() idempotency contract.
 	closeOnce sync.Once
+
+	// writeGate admits one write transaction (beginWrite) of this process at a
+	// time; see write_txn.go.
+	writeGate chan struct{}
 }
 
 // Open opens (or creates) a SQLite database at path and applies the schema.
@@ -65,7 +69,7 @@ func Open(path string) (*Store, error) {
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 
-	s := &Store{db: db}
+	s := &Store{db: db, writeGate: make(chan struct{}, 1)}
 	if err := s.migrate(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -4666,7 +4670,7 @@ func (s *Store) MemoryOrphanRepair(ctx context.Context, targetTenant string, sco
 	if targetTenant == "" {
 		return store.MemoryOrphanReport{}, errors.New("memory orphan repair: target tenant may not be empty (that is the legacy partition itself)")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return store.MemoryOrphanReport{}, err
 	}
@@ -5859,7 +5863,7 @@ func (s *Store) ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cu
 	if _, _, _, err := store.DecodeChannelCursor(cursor); err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -6443,7 +6447,7 @@ func (s *Store) AgentDefGetActive(ctx context.Context, tenantID, name string) (s
 // AgentDefSetRetired flips the `retired` flag on one row. The row
 // stays visible in lineage queries.
 func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -6485,7 +6489,7 @@ func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, nam
 	if err != nil {
 		return nil, fmt.Errorf("agent_def_active: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return nil, err
 	}
