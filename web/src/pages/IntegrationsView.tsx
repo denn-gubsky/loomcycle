@@ -164,7 +164,7 @@ export default function IntegrationsView() {
               <TreeItem
                 key={f.key}
                 depth={0}
-                className={`onto-section${total === 0 ? " integ-empty" : ""}`}
+                className={`onto-section${total === 0 ? " console-section-empty" : ""}`}
                 expandable={total > 0}
                 expanded={filtering || !closed.has(f.key)}
                 onToggle={() => toggle(f.key)}

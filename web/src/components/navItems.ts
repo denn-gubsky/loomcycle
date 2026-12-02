@@ -96,7 +96,7 @@ export const NAV_ITEMS: NavItem[] = [
   // bundle can run against an older server that knows only that name.
   { id: "paths", to: "/documents", label: "documents", Icon: FileText, vis: "tenant" },
   { id: "memory", to: "/memory", label: "memory", Icon: Brain, vis: "tenant" },
-  { id: "volumes", to: "/volumes/persistent", label: "volumes", Icon: HardDrive, vis: "tenant", match: "/volumes" },
+  { id: "volumes", to: "/volumes", label: "volumes", Icon: HardDrive, vis: "tenant", match: "/volumes" },
   // ScopeTenant on the server: /v1/_ontology, /v1/_credentialdef
   // (isTenantConfinedDefPath), /v1/_limits, /v1/_routing, /v1/_retention and
   // /v1/_erasure.

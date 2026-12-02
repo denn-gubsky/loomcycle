@@ -88,11 +88,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           {/* One route for /integrations and /integrations/<family>, so moving between
               them keeps the page (and its selection) mounted. */}
           <Route path="integrations/*" element={<IntegrationsView />} />
-          <Route path="volumes" element={<VolumesView />}>
-            <Route index element={<Navigate to="/volumes/persistent" replace />} />
-          </Route>
-          <Route path="volumes/persistent" element={<VolumesView />} />
-          <Route path="volumes/ephemeral" element={<VolumesView />} />
+          {/* One route for /volumes and its old tab addresses, so the page stays mounted. */}
+          <Route path="volumes/*" element={<VolumesView />} />
           {/* The Path tree is shown as Documents; /paths is its old address. */}
           <Route path="documents" element={<PathTreeView />} />
           <Route path="paths" element={<Navigate to="/documents" replace />} />
