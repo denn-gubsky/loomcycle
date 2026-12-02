@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	convworker "github.com/denn-gubsky/loomcycle/internal/conversion/worker"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/dockerfilter"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
 	wsworker "github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 )
@@ -67,7 +70,7 @@ func runWorkspaceWorker(dispatcher, id string, parentPID int, personal bool, roo
 		fmt.Fprintf(stderr, "loomcycle worker: %v\n", err)
 		return 2
 	}
-	warnRawDockerSocket(strings.TrimSpace(os.Getenv("LOOMCYCLE_WORKSPACE_ENGINE")), container.CLI, os.Getenv("DOCKER_HOST"))
+	warnRawDockerSocket(context.Background(), slog.Default(), strings.TrimSpace(os.Getenv("LOOMCYCLE_WORKSPACE_ENGINE")), container.CLI, os.Getenv("DOCKER_HOST"))
 	// The toolchains this worker probes for (RFC HH §1); unset probes for
 	// python and node, as before.
 	toolchains, err := wsworker.ParseToolchains(os.Getenv("LOOMCYCLE_WORKSPACE_TOOLCHAINS"))
@@ -186,17 +189,57 @@ func workspaceContainerOptions() (engine.ContainerOptions, error) {
 	}, nil
 }
 
+// rawSocketProbeTimeout bounds the start-time probe of a unix DOCKER_HOST.
+const rawSocketProbeTimeout = 2 * time.Second
+
 // warnRawDockerSocket says, once at start, that a worker on the container
 // engine talking to the daemon's own socket can do anything root can on that
 // host (RFC HJ D4). It still runs: the docker filter is the recommended
 // posture, not a requirement. Only the docker CLI: podman's socket is
-// commonly a rootless user's.
-func warnRawDockerSocket(eng, cli, dockerHost string) {
+// commonly a rootless user's. A unix socket may also be the filter's own
+// (it listens on one when it shares the runtime's network namespace), so
+// the socket is asked first; a false warning teaches operators to ignore the
+// true one. Anything short of the filter's marker keeps the warning.
+func warnRawDockerSocket(ctx context.Context, log *slog.Logger, eng, cli, dockerHost string) {
 	if eng != workspace.EngineContainer || (cli != "" && filepath.Base(cli) != "docker") || !engine.RawDockerSocket(dockerHost) {
 		return
 	}
-	slog.Warn("workspace worker: the container engine talks to the Docker daemon's own socket; whoever runs code in this worker (a bug in it, its conversion child or the docker CLI) can start a privileged container and owns the host. Put the docker filter in front of the daemon (loomcycle worker --role docker-filter, see docs/WORKERS.md) and set DOCKER_HOST=tcp://<filter>:2375",
+	if dockerFilterAnswers(ctx, dockerHost) {
+		log.Info("workspace worker: the container engine talks to the docker filter", "docker_host", dockerHost)
+		return
+	}
+	log.Warn("workspace worker: the container engine talks to the Docker daemon's own socket; whoever runs code in this worker (a bug in it, its conversion child or the docker CLI) can start a privileged container and owns the host. Put the docker filter in front of the daemon (loomcycle worker --role docker-filter, see docs/WORKERS.md) and point DOCKER_HOST at it",
 		"docker_host", dockerHost)
+}
+
+// dockerFilterAnswers reports whether the unix socket at dockerHost (unset
+// is Docker's default socket) answers /_ping with the docker filter's
+// marker. A failed, slow or unmarked answer is false.
+func dockerFilterAnswers(ctx context.Context, dockerHost string) bool {
+	sock := strings.TrimPrefix(strings.TrimSpace(dockerHost), "unix://")
+	if sock == "" {
+		sock = "/var/run/docker.sock"
+	}
+	ctx, cancel := context.WithTimeout(ctx, rawSocketProbeTimeout)
+	defer cancel()
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		},
+		DisableKeepAlives: true,
+	}
+	defer tr.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := (&http.Client{Transport: tr}).Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.Header.Get(dockerfilter.MarkerHeader) == dockerfilter.MarkerValue
 }
 
 // envCount reads a whole number from lo to hi from env; 0 when unset (the

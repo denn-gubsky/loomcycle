@@ -1212,7 +1212,10 @@ function PathExplorerBody({
                       {hits.length === 0 ? "no match" : `${Math.min(hitAt, hits.length - 1) + 1} of ${hits.length}`}
                     </span>
                   )}
-                  {coverageLabel(findMode, coverage)}
+                  {/* An empty filter filters nothing, and whether the runtime
+                      would filter the whole tree is only known once it has
+                      answered one, so the line waits for a filter. */}
+                  {(findMode === "search" || filtering) && coverageLabel(findMode, coverage)}
                   {findMode === "search" && searchBase !== "" && ` under ${searchBase}`}
                   {typeWidened > 0 && ` · ${filter.type} with ${typeWidened} subtype${typeWidened === 1 ? "" : "s"}`}
                 </span>
