@@ -303,30 +303,8 @@
 }
 
 /* ============================================================
-   Memory console — three-pane browser + Vector Memory badges
+   Panes shared with the Search tab + Vector Memory badges
    ============================================================ */
-.loomcycle-memory-view .memory-view-wrapper {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  padding: 12px;
-  gap: 8px;
-}
-.loomcycle-memory-view .memory-view-wrapper > .err {
-  flex-shrink: 0;
-  margin-bottom: 0;
-}
-.loomcycle-memory-view .memory-view {
-  /* Layout owned by .splitter (display:grid). Pane styling still applies. */
-  height: 100%;
-  min-height: 0;
-  flex: 1;
-}
-.loomcycle-memory-view .memory-view-inner {
-  height: 100%;
-  min-height: 0;
-}
 .loomcycle-memory-view .memory-pane {
   background: var(--bg-soft);
   border: 1px solid var(--border);
@@ -346,81 +324,11 @@
   justify-content: space-between;
   align-items: center;
 }
-.loomcycle-memory-view .memory-pane .pane-header.sub {
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-soft-2);
-}
 .loomcycle-memory-view .memory-pane .pane-header code {
   color: var(--fg);
   font-size: 12px;
   text-transform: none;
   letter-spacing: 0;
-}
-.loomcycle-memory-view .scope-tabs {
-  display: flex;
-  padding: 8px;
-  gap: 6px;
-  border-bottom: 1px solid var(--border);
-}
-.loomcycle-memory-view .scope-tabs button {
-  flex: 1;
-  background: var(--bg);
-  color: var(--fg-soft);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 6px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.loomcycle-memory-view .scope-tabs button.on {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: white;
-}
-.loomcycle-memory-view .scope-id-list,
-.loomcycle-memory-view .key-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-}
-.loomcycle-memory-view .scope-id-list li,
-.loomcycle-memory-view .key-list li {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  position: relative;
-}
-.loomcycle-memory-view .scope-id-list li:hover,
-.loomcycle-memory-view .key-list li:hover {
-  background: var(--bg-soft-2);
-}
-.loomcycle-memory-view .scope-id-list li.on,
-.loomcycle-memory-view .key-list li.on {
-  background: var(--bg-soft-2);
-  border-left: 3px solid var(--accent);
-  padding-left: 9px;
-}
-/* The tenant scope's single "tenant-wide" row is static (no scope_id to pick),
-   so it must not read as clickable. */
-.loomcycle-memory-view .scope-id-list li.tenant-wide {
-  cursor: default;
-}
-.loomcycle-memory-view .scope-id-list li .meta {
-  color: var(--fg-soft);
-  font-size: 11px;
-  font-family: var(--mono);
-}
-.loomcycle-memory-view .scope-id-list li code,
-.loomcycle-memory-view .key-list li code {
-  font-size: 12px;
-  word-break: break-all;
 }
 .loomcycle-memory-view .empty-row {
   color: var(--fg-soft);
@@ -433,39 +341,16 @@
 .loomcycle-memory-view .empty-row:hover {
   background: transparent !important;
 }
-.loomcycle-memory-view .prefix-input {
-  margin: 8px 12px;
-  padding: 6px 10px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.loomcycle-memory-view .ttl-flag {
-  background: var(--running);
-  color: white;
-  font-size: 10px;
-  text-transform: uppercase;
-  padding: 1px 4px;
-  border-radius: 2px;
-  letter-spacing: 0.04em;
-}
 
 /* Vector Memory — model-distribution badge + reembed banner. */
 .loomcycle-memory-view .embed-badge-row {
-  margin: 8px 12px 4px;
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 11px;
   color: var(--fg-soft);
-}
-.loomcycle-memory-view .embed-badge-label {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .loomcycle-memory-view .embed-badge {
   background: var(--bg-soft);
@@ -480,53 +365,8 @@
   margin-left: 6px;
   color: var(--fg-soft);
 }
-.loomcycle-memory-view .embed-badge-disabled .embed-badge-label {
-  color: var(--fg-muted);
-  font-style: italic;
-}
-.loomcycle-memory-view .embed-reembed-btn {
-  margin-left: auto;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 11px;
-  padding: 2px 8px;
-  cursor: pointer;
-}
-.loomcycle-memory-view .embed-reembed-btn:hover:not(:disabled) {
-  background: var(--bg-soft);
-}
-.loomcycle-memory-view .embed-reembed-btn:disabled {
-  opacity: 0.5;
-  cursor: wait;
-}
-.loomcycle-memory-view .embed-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  margin-right: 6px;
-  vertical-align: middle;
-}
-/* Per-key embedding indicator — same pill language as .embed-badge, scaled down
-   for an inline row affordance. */
-.loomcycle-memory-view .embed-key-badge {
-  margin-left: 8px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 0 6px;
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--fg-soft);
-  vertical-align: middle;
-  white-space: nowrap;
-}
 .loomcycle-memory-view .reembed-banner {
-  margin: 6px 12px;
+  margin: 4px 0;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -585,132 +425,588 @@
   color: var(--err);
 }
 
-/* Detail pane — entry value inspector. */
-.loomcycle-memory-view .entry-detail {
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1;
-  min-height: 0;
-}
-.loomcycle-memory-view .entry-meta {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px 12px;
-  font-size: 12px;
-}
-.loomcycle-memory-view .entry-meta div {
-  display: contents;
-}
-.loomcycle-memory-view .entry-meta div span {
-  color: var(--fg-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 10px;
-  align-self: center;
-}
-.loomcycle-memory-view .entry-meta div code {
-  font-size: 12px;
-  word-break: break-all;
-}
-.loomcycle-memory-view .entry-value {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 12px;
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 12px;
-  flex: 1;
-  overflow: auto;
-  margin: 0;
-}
-.loomcycle-memory-view .detail-pane .empty {
-  padding: 24px;
-  color: var(--fg-soft);
-  font-style: italic;
-}
-/* An inline mutation error inside the keys pane (not the fixed toast the Web UI
-   used — the package renders it inline in the standalone layout). */
+/* An inline error above a console (not the fixed toast the Web UI used — the
+   package renders it inline in the standalone layout). */
 .loomcycle-memory-view .memory-err {
   max-width: 400px;
 }
 
-/* Keys header CTA + per-row edit/delete actions. */
-.loomcycle-memory-view .memory-keys-header {
-  justify-content: space-between;
+/* ============================================================
+   The two-pane console (Entries + Facts), laid out like the Documents page:
+   a tree pane with its toolbar, and a detail pane with a one-line header.
+   The rules mirror @loomcycle/explorer's (.paths-toolbar, .paths-scope,
+   .etree-*, .pane-rail, .doc-header), copied so the package stays
+   self-contained.
+   ============================================================ */
+.loomcycle-memory-view .mv-console {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
 }
-.loomcycle-memory-view .memory-new-entry-btn {
-  font-size: 11px;
-  padding: 4px 10px;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  background: transparent;
-  border-radius: 4px;
-  cursor: pointer;
-  text-transform: none;
-  letter-spacing: 0;
+.loomcycle-memory-view .mv-console > .err {
+  flex-shrink: 0;
+  margin-bottom: 0;
 }
-.loomcycle-memory-view .memory-new-entry-btn:hover {
-  background: var(--accent);
-  color: var(--bg);
+.loomcycle-memory-view .mv-split {
+  flex: 1;
+  min-height: 0;
 }
-.loomcycle-memory-view .memory-key-actions {
+/* A collapsed pane leaves the grid (the Splitter keeps it mounted), so its
+   rail takes the column. */
+.loomcycle-memory-view .splitter > .splitter-pane[hidden],
+.loomcycle-memory-view .splitter > .splitter-handle[hidden] {
   display: none;
-  margin-left: auto;
-  gap: 4px;
 }
-.loomcycle-memory-view .key-list li:hover .memory-key-actions {
-  display: inline-flex;
-}
-.loomcycle-memory-view .memory-key-action {
-  background: transparent;
+.loomcycle-memory-view .mv-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-soft);
   border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* The pane's toolbar. It wraps rather than clips: a narrow pane puts the
+   actions on a second line instead of cutting them off, and each segmented
+   group stays whole. */
+.loomcycle-memory-view .mv-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.loomcycle-memory-view .mv-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.loomcycle-memory-view .mv-segmented button {
+  padding: 3px 8px;
+  border: none;
+  background: var(--bg);
   color: var(--fg-soft);
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 3px;
+  font-size: var(--lc-text-sm);
   cursor: pointer;
 }
-.loomcycle-memory-view .memory-key-action:hover {
-  background: var(--bg-soft);
+.loomcycle-memory-view .mv-segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.loomcycle-memory-view .mv-segmented button:hover {
   color: var(--fg);
 }
-.loomcycle-memory-view .memory-key-action-danger:hover {
+.loomcycle-memory-view .mv-segmented button.active {
+  background: var(--bg-soft);
+  color: var(--fg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.loomcycle-memory-view .mv-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.loomcycle-memory-view .mv-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.loomcycle-memory-view .mv-icon-btn:hover:not(:disabled),
+.loomcycle-memory-view .mv-icon-btn.active {
+  border-color: var(--accent);
+}
+.loomcycle-memory-view .mv-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.loomcycle-memory-view .mv-icon-btn.mv-collapse {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-soft);
+}
+.loomcycle-memory-view .mv-icon-btn.mv-collapse:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.loomcycle-memory-view .mv-segmented button:focus-visible,
+.loomcycle-memory-view .mv-icon-btn:focus-visible,
+.loomcycle-memory-view .mv-rail-button:focus-visible,
+.loomcycle-memory-view .mv-crumbs button:focus-visible,
+.loomcycle-memory-view .mv-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The toolbar's "+" menu. */
+.loomcycle-memory-view .mv-menu {
+  position: relative;
+}
+.loomcycle-memory-view .mv-menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 170px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+.loomcycle-memory-view .mv-menu-list button {
+  padding: 5px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--lc-text-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.loomcycle-memory-view .mv-menu-list button:hover,
+.loomcycle-memory-view .mv-menu-list button:focus {
+  background: var(--bg-soft);
+  color: var(--accent);
+  outline: none;
+}
+
+/* The filter line under the toolbar, and a panel opened from the toolbar. */
+.loomcycle-memory-view .mv-find,
+.loomcycle-memory-view .mv-inline-panel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.loomcycle-memory-view .mv-find .mv-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+  font-family: var(--mono);
+  font-size: var(--lc-text-xs);
+}
+.loomcycle-memory-view .mv-tree-box {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 6px;
+}
+.loomcycle-memory-view .mv-tree-empty {
+  padding: 16px 8px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  font-style: italic;
+}
+
+/* The tree row: one line, one height, on a fixed grid —
+   indent × depth | caret | icon | name | marks | count. */
+.loomcycle-memory-view .etree {
+  --etree-indent: 16px;
+}
+.loomcycle-memory-view .etree,
+.loomcycle-memory-view .etree-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.loomcycle-memory-view .etree-node {
+  margin: 0;
+  outline: none;
+}
+.loomcycle-memory-view .etree-row {
+  --etree-depth: 0;
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 calc(4px + var(--etree-depth) * var(--etree-indent));
+  border-radius: 4px;
+  color: var(--fg);
+  font-size: var(--lc-text-sm);
+  cursor: pointer;
+  user-select: none;
+}
+.loomcycle-memory-view .etree-row:hover {
+  background-color: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.loomcycle-memory-view .etree-node[aria-selected="true"] > .etree-row {
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  font-weight: 600;
+}
+.loomcycle-memory-view .etree-node:focus-visible > .etree-row {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.loomcycle-memory-view .etree-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.loomcycle-memory-view .etree-caret svg {
+  transition: transform 0.1s ease;
+}
+.loomcycle-memory-view .etree-caret[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.loomcycle-memory-view .etree-caret:disabled {
+  cursor: inherit;
+}
+.loomcycle-memory-view .etree-caret:hover:not(:disabled) {
+  color: var(--accent);
+}
+.loomcycle-memory-view .etree-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--fg-soft);
+}
+.loomcycle-memory-view .etree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loomcycle-memory-view .etree-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  font-weight: 400;
+}
+/* A folder's key count. Figures are tabular so counts line up down the tree;
+   a floor ("1,000+") is set a touch lighter. */
+.loomcycle-memory-view .etree-count {
+  margin-left: 6px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.loomcycle-memory-view .etree-count.capped {
+  opacity: 0.85;
+}
+/* A level's trailing note (loading, clipped, empty), indented with its rows. */
+.loomcycle-memory-view .mv-tree-note {
+  --etree-depth: 0;
+  padding: 2px 8px 2px calc(26px + var(--etree-depth) * var(--etree-indent, 16px));
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  font-style: italic;
+}
+.loomcycle-memory-view .mv-tree-err {
+  color: var(--failed);
+  font-style: normal;
+}
+/* A key row's marks: embedded, and a real expiry. */
+.loomcycle-memory-view .mv-mark {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--fg-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.loomcycle-memory-view .mv-mark-ttl {
+  border-color: var(--running);
+  color: var(--running);
+}
+.loomcycle-memory-view .mv-mark-embed {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* A collapsed pane: one button with the pane's icon and count. */
+.loomcycle-memory-view .mv-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 32px;
+  padding: 6px 0;
+  min-height: 0;
+  margin-right: 6px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.loomcycle-memory-view .mv-rail-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 28px;
+  padding: 6px 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.loomcycle-memory-view .mv-rail-button:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.loomcycle-memory-view .mv-rail-count {
+  font-size: var(--lc-text-xs);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The detail pane: a header line (breadcrumb, then actions), and a body. */
+.loomcycle-memory-view .mv-empty {
+  padding: 32px 16px;
+  color: var(--fg-soft);
+  font-style: italic;
+  text-align: center;
+}
+.loomcycle-memory-view .mv-detail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.loomcycle-memory-view .mv-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 0;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.loomcycle-memory-view .mv-crumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.loomcycle-memory-view .mv-crumbs ol {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  white-space: nowrap;
+}
+/* The path gives way before the current item does. */
+.loomcycle-memory-view .mv-crumbs li {
+  display: flex;
+  align-items: center;
+  flex: 0 3 auto;
+  min-width: 0;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.loomcycle-memory-view .mv-crumbs li + li::before {
+  content: "›";
+  margin: 0 6px;
+  color: var(--fg-muted);
+}
+.loomcycle-memory-view .mv-crumbs li > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loomcycle-memory-view .mv-crumbs li.current {
+  flex-shrink: 1;
+  color: var(--fg);
+  font-size: var(--lc-text-base);
+  font-weight: 600;
+}
+.loomcycle-memory-view .mv-crumbs button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.loomcycle-memory-view .mv-crumbs button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.loomcycle-memory-view .mv-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+.loomcycle-memory-view .mv-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--lc-text-sm);
+  cursor: pointer;
+}
+.loomcycle-memory-view .mv-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.loomcycle-memory-view .mv-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+/* Edit is the one primary action, as on the document viewer: a fixed light
+   amber with dark text, readable in both themes. */
+.loomcycle-memory-view .mv-btn.mv-btn-primary {
+  background: #f8c58c;
+  border-color: #eeac62;
+  color: #3d2408;
+}
+.loomcycle-memory-view .mv-btn.mv-btn-primary:hover:not(:disabled) {
+  background: #f5b66f;
+  border-color: #e09a48;
+}
+.loomcycle-memory-view .mv-btn.mv-btn-danger:hover:not(:disabled) {
   border-color: var(--danger);
   color: var(--danger);
+}
+.loomcycle-memory-view .mv-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+/* The compact label | value grid. Rows may be wrapped in a <div> (display:
+   contents) or be bare dt/dd pairs. */
+.loomcycle-memory-view .mv-meta-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+  font-size: var(--lc-text-sm);
+}
+.loomcycle-memory-view .mv-meta-grid > div {
+  display: contents;
+}
+.loomcycle-memory-view .mv-meta-grid dt {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  align-self: baseline;
+}
+.loomcycle-memory-view .mv-meta-grid dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.loomcycle-memory-view .mv-meta-grid code {
+  font-size: var(--lc-text-xs);
+}
+.loomcycle-memory-view .mv-section-label {
+  margin-top: 6px;
+  color: var(--fg-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.loomcycle-memory-view .mv-note {
+  margin: 0;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.loomcycle-memory-view .mv-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.loomcycle-memory-view .mv-json {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  font-size: var(--lc-text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
 }
 
 /* ============================================================
    P4b — tab bar + Facts viewer + unified Search panel
    ============================================================ */
 
-/* Tab bar — Entries / Facts / Search. A minimal underline-active row; the active
-   panel fills the rest of the themed root. */
+/* Tab bar — Entries / Facts / Search / Activity, as the same segmented control
+   the panes' toolbars use (the Documents page's scope switch), so the page has
+   one control language. The active panel fills the rest of the themed root. */
 .loomcycle-memory-view .memory-view-tabs {
   display: flex;
-  gap: 4px;
-  padding: 8px 12px 0;
-  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  align-self: flex-start;
+  margin: 10px 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
   flex-shrink: 0;
 }
 .loomcycle-memory-view .memory-view-tabs button {
-  background: transparent;
+  padding: 4px 14px;
   border: none;
-  border-bottom: 2px solid transparent;
+  background: var(--bg);
   color: var(--fg-soft);
   font-size: var(--lc-text-sm);
-  padding: 8px 12px;
   cursor: pointer;
-  margin-bottom: -1px;
+}
+.loomcycle-memory-view .memory-view-tabs button + button {
+  border-left: 1px solid var(--border);
 }
 .loomcycle-memory-view .memory-view-tabs button:hover {
   color: var(--fg);
 }
 .loomcycle-memory-view .memory-view-tabs button.on {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  background: var(--bg-soft);
+  color: var(--fg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.loomcycle-memory-view .memory-view-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .loomcycle-memory-view .memory-view-tabpanel {
   flex: 1;
@@ -719,8 +1015,7 @@
   flex-direction: column;
 }
 
-/* ---- Facts viewer ---- */
-.loomcycle-memory-view .fact-view-wrapper,
+/* ---- Search tab layout ---- */
 .loomcycle-memory-view .search-view-wrapper {
   flex: 1;
   min-height: 0;
@@ -729,7 +1024,6 @@
   padding: 12px;
   gap: 8px;
 }
-.loomcycle-memory-view .fact-filters,
 .loomcycle-memory-view .search-form {
   display: flex;
   gap: 8px;
@@ -737,61 +1031,9 @@
   flex-shrink: 0;
   flex-wrap: wrap;
 }
-.loomcycle-memory-view .fact-type-input {
-  flex: 1;
-  min-width: 120px;
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.loomcycle-memory-view .fact-retired-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--fg-soft);
-  white-space: nowrap;
-}
-.loomcycle-memory-view .fact-view,
 .loomcycle-memory-view .search-view {
   flex: 1;
   min-height: 0;
-}
-.loomcycle-memory-view .fact-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow: auto;
-  flex: 1;
-  min-height: 0;
-}
-.loomcycle-memory-view .fact-list li {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-.loomcycle-memory-view .fact-list li:hover {
-  background: var(--bg-soft-2);
-}
-.loomcycle-memory-view .fact-list li.on {
-  background: var(--bg-soft-2);
-  border-left: 3px solid var(--accent);
-  padding-left: 9px;
-}
-.loomcycle-memory-view .fact-row-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.loomcycle-memory-view .fact-row-badges {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  flex-shrink: 0;
 }
 
 /* Badges — one shared pill language, tinted per meaning. */
@@ -882,27 +1124,6 @@
   color: var(--fg-muted);
 }
 
-.loomcycle-memory-view .fact-provenance {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px 12px;
-  margin: 0;
-  font-size: 12px;
-}
-.loomcycle-memory-view .fact-provenance dt {
-  color: var(--fg-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 10px;
-  align-self: center;
-}
-.loomcycle-memory-view .fact-provenance dd {
-  margin: 0;
-  word-break: break-all;
-}
-.loomcycle-memory-view .fact-provenance dd code {
-  font-size: 11px;
-}
 
 .loomcycle-memory-view .fact-chain {
   display: flex;
@@ -1197,9 +1418,9 @@
 .loomcycle-memory-view .fact-coverage {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 2px 12px;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--lc-text-xs);
   opacity: 0.85;
   border-bottom: 1px solid var(--border);
 }
@@ -1261,32 +1482,45 @@
   flex: 1;
   min-width: 10rem;
 }
-
-/* The consolidation affordance, when the host supplies one. Deliberately quiet: it is
-   the most expensive thing this console can start, so it reads as an offer rather than
-   a primary action. */
-.loomcycle-memory-view .fact-consolidate {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  opacity: 0.85;
-  border-bottom: 1px solid var(--border);
+/* The fact panes' own buttons (remember, the verdict controls) take the
+   console's button look rather than the browser's. */
+.loomcycle-memory-view .fact-remember button,
+.loomcycle-memory-view .fact-verdict-actions button,
+.loomcycle-memory-view .fact-verdict-form button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
+}
+.loomcycle-memory-view .fact-remember button:hover:not(:disabled),
+.loomcycle-memory-view .fact-verdict-actions button:hover:not(:disabled),
+.loomcycle-memory-view .fact-verdict-form button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.loomcycle-memory-view .fact-remember button:disabled,
+.loomcycle-memory-view .fact-verdict-actions button:disabled,
+.loomcycle-memory-view .fact-verdict-form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
-/* The remember box sits with the coverage strip, above the list it adds to — writing a
-   fact and seeing what is already there are the same activity. */
+/* The remember box opens from the fact list's "+" menu, above the list it adds to —
+   writing a fact and seeing what is already there are the same activity. */
 .loomcycle-memory-view .fact-remember {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
+  flex: 1;
+  min-width: 0;
 }
 .loomcycle-memory-view .fact-remember input {
   flex: 1;
-  min-width: 12rem;
+  min-width: 10rem;
 }
 .loomcycle-memory-view .fact-remember-flash {
   font-size: 12px;

@@ -164,7 +164,7 @@ export default function ChunkDetailPanel({
             </div>
           </div>
 
-          <dl className="fact-provenance">
+          <dl className="fact-provenance mv-meta-grid">
             {fmtConfidence(ent.confidence) && (
               <>
                 <dt>confidence</dt>

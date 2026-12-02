@@ -1,47 +1,48 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   MemoryEmbedModelStats,
-  MemoryEmbeddingMeta,
-  MemoryEntry,
   MemoryReembedResponse,
   MemoryScopeIDSummary,
   MemoryScopeKind,
 } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
+import { countLabel, keyPath, parentPrefix, requestPrefix } from "../lib/keyTree";
 import Splitter from "./Splitter";
 import MemoryEntryEditModal from "./MemoryEntryEditModal";
+import EntriesTree, {
+  folderNode,
+  listingId,
+  planListings,
+  resolveLevel,
+  subjectNode,
+  type Listing,
+  type Selection,
+  type Subject,
+} from "./EntriesTree";
+import { EntryDetail, FolderDetail, SubjectDetail, type CrumbBase, type MaintState } from "./EntryDetails";
+import { CollapseButton, MvIcon, PaneRail, usePersistedFlag } from "./Pane";
 
-// MemoryConsole — operator browse + edit view over the Memory tool's stored rows.
-// The body of <MemoryView>; it reads the injected MemoryDataLayer via context
-// (no global api module), so the same console renders standalone (bearer) or
-// embedded in the Web UI (cookie fetch).
+// MemoryConsole — operator browse + edit view over the Memory tool's stored rows,
+// laid out like the Documents page: a tree pane (scope switch, filter, the
+// scope's subjects with their keys grouped by prefix) and a detail pane (the
+// selected key's value, or a subject's size, embeddings and maintenance). It
+// reads the injected MemoryDataLayer via context, so the same console renders
+// standalone (bearer) or embedded in the Web UI (cookie fetch).
 //
-// Three-pane layout:
-//   left   : scope picker (agent / user / operator-declared) + scope_id list
-//            under the chosen scope, with key counts.
-//   middle : key list for the selected (scope, scope_id), with a prefix filter.
-//   right  : the selected entry's value pretty-printed JSON, plus timestamps + TTL.
+// The server lists keys by prefix with a 1000-row cap and no counts, so the
+// tree loads a folder's keys only when it is opened (EntriesTree.planListings)
+// and never shows a count it cannot vouch for.
 //
-// Vector Memory additions:
-//   - Per-scope model-distribution badge (top of the keys pane) — which
-//     embedder(s) wrote the rows in this scope.
-//   - "reembed plan" → dry-run then commit flow when the badge surfaces rows
-//     under a non-current embedder.
-//   - An embedding indicator dot on each key row when the scope has embeddings
-//     (a hint, not per-key authoritative), and a per-key embedding badge when the
-//     data layer supplies embedding_metadata for that key (absent under the
-//     default client path — see MemoryEmbeddingMeta).
-//
-// Polling, not SSE — Memory rows are slow-changing. 5 s refresh is plenty to feel
-// live without hammering the store.
+// Polling, not SSE — Memory rows are slow-changing. A 5 s refresh of the
+// subjects and of the listings on screen feels live without hammering the store.
 const REFRESH_MS = 5_000;
+const LIST_LIMIT = 1000;
 
 // The tenant scope addresses ONE keyspace per tenant — its store scope_id is
 // EMPTY (the tenant_id column partitions it), so there is no scope_id to pick.
-// We auto-select this placeholder when tenant is chosen so entries load directly;
-// the backend drops it (adminMemoryStoreScopeID → "") and the scope_id pane shows
-// a static "tenant-wide" note instead of a picker. Any non-empty value works (the
-// server ignores it for tenant); Go's router just needs a non-empty {scope_id}.
+// The tree shows that keyspace as its one subject under this placeholder; the
+// backend drops it (adminMemoryStoreScopeID → ""). Any non-empty value works,
+// Go's router just needs a non-empty {scope_id}.
 const TENANT_SCOPE_ID = "-";
 
 export default function MemoryConsole() {
@@ -49,65 +50,44 @@ export default function MemoryConsole() {
   const [scopes, setScopes] = useState<MemoryScopeKind[]>([]);
   const [scope, setScope] = useState<string>("");
   const [scopeIDs, setScopeIDs] = useState<MemoryScopeIDSummary[]>([]);
-  const [scopeID, setScopeID] = useState<string>("");
-  const [entries, setEntries] = useState<MemoryEntry[]>([]);
-  // Per-key embedding metadata (provider/model/dimension). Keyed by entry key;
-  // keys without an embedding are simply absent. Empty map = the data layer
-  // didn't supply it (the default client path never does), so no per-row
-  // indicator ever shows.
-  const [embeddingMeta, setEmbeddingMeta] = useState<Record<string, MemoryEmbeddingMeta>>({});
-  const [truncated, setTruncated] = useState(false);
-  const [selectedKey, setSelectedKey] = useState<string>("");
-  const [prefix, setPrefix] = useState("");
+  const [filterInput, setFilterInput] = useState("");
+  const [filter, setFilter] = useState("");
+  const [listings, setListings] = useState<Map<string, Listing>>(() => new Map());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [selection, setSelection] = useState<Selection | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.memory.collapsed.entries");
 
-  // Vector Memory state.
-  // null = embed_stats rejected (vectors not configured); the UI renders a
-  // "vector search not available" hint instead of the model badge.
+  // null = embed_stats rejected (vectors not configured).
   const [embedStats, setEmbedStats] = useState<MemoryEmbedModelStats[] | null>(null);
-  const [reembedBanner, setReembedBanner] = useState<MemoryReembedResponse | null>(null);
+  const [reembed, setReembed] = useState<MemoryReembedResponse | null>(null);
   const [reembedBusy, setReembedBusy] = useState(false);
-  // The two other embedding-maintenance ops. One `maint` slot rather than a banner each:
-  // they are alternatives, and two open at once would invite committing the wrong one.
-  const [maint, setMaint] = useState<
-    | { kind: "backfill"; resp: Awaited<ReturnType<typeof data.backfillEmbeddings>> }
-    | { kind: "purge"; resp: Awaited<ReturnType<typeof data.purgeStaleEmbeddings>> }
-    | null
-  >(null);
+  // One `maint` slot rather than a banner each: backfill and purge are
+  // alternatives, and two open at once would invite committing the wrong one.
+  const [maint, setMaint] = useState<MaintState | null>(null);
   const [maintBusy, setMaintBusy] = useState(false);
 
-  // CRUD state.
-  const [modalState, setModalState] = useState<
-    | { kind: "create" }
-    | { kind: "edit"; entry: MemoryEntry }
-    | null
-  >(null);
-  const [mutationErr, setMutationErr] = useState<string | null>(null);
+  const [modal, setModal] = useState<{ kind: "create"; subject: string } | { kind: "edit"; sel: Extract<Selection, { kind: "entry" }> } | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
-
   const triggerReload = () => setReloadTick((n) => n + 1);
 
-  // Human label for the current (scope, scope_id) target. The tenant scope's
-  // scope_id is the internal "-" placeholder, so show "tenant-wide" rather than
-  // leak "-" into headers / confirmation dialogs.
-  const scopeLabel = scope === "tenant" ? "tenant-wide" : `${scope}/${scopeID}`;
+  // A listing answers for the scope and filter it was asked under; one that
+  // lands after either changed is dropped rather than drawn into the new tree.
+  const gen = useRef(0);
+  const inflight = useRef(new Set<string>());
 
-  const handleDelete = async (entry: MemoryEntry) => {
-    if (!scope || !scopeID) return;
-    if (!window.confirm(`Delete ${scopeLabel}/${entry.key}? This also removes any embedding.`)) {
-      return;
-    }
-    setMutationErr(null);
-    try {
-      await data.deleteEntry(scope, scopeID, entry.key);
-      if (selectedKey === entry.key) setSelectedKey("");
-      triggerReload();
-    } catch (e) {
-      setMutationErr(e instanceof Error ? e.message : String(e));
-    }
-  };
+  const subjects: Subject[] = useMemo(
+    () =>
+      scope === "tenant"
+        ? [{ id: TENANT_SCOPE_ID, label: "tenant-wide" }]
+        : scopeIDs.map((s) => ({ id: s.scope_id, label: s.scope_id, summary: s })),
+    [scope, scopeIDs],
+  );
+  const subjectLabel = (id: string) => (id === TENANT_SCOPE_ID && scope === "tenant" ? "tenant-wide" : id);
+  // The target as a person reads it, for confirmations.
+  const targetLabel = (id: string) => (scope === "tenant" ? "tenant-wide" : `${scope}/${id}`);
 
-  // Bootstrap: fetch the (constant) scope list once on mount.
+  // Bootstrap: the (constant) scope list, once.
   useEffect(() => {
     let cancelled = false;
     data
@@ -115,26 +95,50 @@ export default function MemoryConsole() {
       .then((resp) => {
         if (cancelled) return;
         setScopes(resp.scopes ?? []);
-        if (resp.scopes && resp.scopes.length > 0 && !scope) {
-          setScope(resp.scopes[0].name);
-        }
+        if (resp.scopes && resp.scopes.length > 0) setScope((s) => s || resp.scopes[0].name);
       })
       .catch((e) => !cancelled && setErr(e instanceof Error ? e.message : String(e)));
     return () => {
       cancelled = true;
     };
-    // scope intentionally omitted — only run on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [data]);
 
-  // Poll scope_ids under the selected scope. The tenant scope has no scope_id
-  // dimension (one tenant-wide keyspace), so we skip the fetch and leave the pane
-  // to render its static "tenant-wide" note.
+  // The filter goes to the server as a prefix, so a keystroke is not a request.
   useEffect(() => {
-    if (!scope || scope === "tenant") {
-      setScopeIDs([]);
-      return;
+    const t = setTimeout(() => setFilter(filterInput), 300);
+    return () => clearTimeout(t);
+  }, [filterInput]);
+
+  // A new scope starts a new tree. The tenant keyspace is the scope's only
+  // subject, so it opens straight away.
+  useEffect(() => {
+    gen.current++;
+    inflight.current.clear();
+    setListings(new Map());
+    setScopeIDs([]);
+    setFilterInput("");
+    setFilter("");
+    setReembed(null);
+    setMaint(null);
+    if (scope === "tenant") {
+      setExpanded(new Set([subjectNode(TENANT_SCOPE_ID)]));
+      setSelection({ kind: "subject", subject: TENANT_SCOPE_ID });
+    } else {
+      setExpanded(new Set());
+      setSelection(null);
     }
+  }, [scope]);
+
+  // A new filter re-lists everything open; what is open stays open.
+  useEffect(() => {
+    gen.current++;
+    inflight.current.clear();
+    setListings(new Map());
+  }, [filter]);
+
+  // Poll the subjects (scope_ids) under the scope. The tenant scope has none.
+  useEffect(() => {
+    if (!scope || scope === "tenant") return;
     let cancelled = false;
     const fetchOnce = async () => {
       try {
@@ -146,18 +150,16 @@ export default function MemoryConsole() {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
       }
     };
-    fetchOnce();
+    void fetchOnce();
     const t = setInterval(fetchOnce, REFRESH_MS);
     return () => {
       cancelled = true;
       clearInterval(t);
     };
-  }, [scope, data]);
+  }, [scope, data, reloadTick]);
 
-  // Poll embed_stats for the selected scope so the UI knows which models wrote
-  // what. embedStats REJECTS when vectors aren't configured (the runtime 503s);
-  // catch it and surface null so the badge shows the "not configured" hint
-  // instead of throwing.
+  // Poll embed_stats so the subject view knows which models wrote what. It
+  // REJECTS when vectors aren't configured (the runtime 503s) → null.
   useEffect(() => {
     if (!scope) {
       setEmbedStats(null);
@@ -167,14 +169,12 @@ export default function MemoryConsole() {
     const fetchOnce = async () => {
       try {
         const resp = await data.embedStats(scope);
-        if (cancelled) return;
-        setEmbedStats(resp.models ?? []);
+        if (!cancelled) setEmbedStats(resp.models ?? []);
       } catch {
-        if (cancelled) return;
-        setEmbedStats(null);
+        if (!cancelled) setEmbedStats(null);
       }
     };
-    fetchOnce();
+    void fetchOnce();
     const t = setInterval(fetchOnce, REFRESH_MS);
     return () => {
       cancelled = true;
@@ -182,83 +182,115 @@ export default function MemoryConsole() {
     };
   }, [scope, data]);
 
-  // When the scope changes, reset the scope_id selection so the user picks fresh
-  // under the new scope. The tenant scope has no scope_id to pick, so auto-select
-  // the placeholder — entries then load directly against the tenant-wide keyspace.
-  useEffect(() => {
-    setScopeID(scope === "tenant" ? TENANT_SCOPE_ID : "");
-    setSelectedKey("");
-    setEntries([]);
-    setPrefix("");
-    setReembedBanner(null);
-  }, [scope]);
-
-  // Poll entries under the selected (scope, scope_id, prefix).
-  useEffect(() => {
-    if (!scope || !scopeID) {
-      setEntries([]);
-      setEmbeddingMeta({});
-      setTruncated(false);
-      return;
-    }
-    let cancelled = false;
-    const fetchOnce = async () => {
+  const fetchListing = useCallback(
+    async (id: string) => {
+      if (!scope || inflight.current.has(id)) return;
+      inflight.current.add(id);
+      const at = gen.current;
+      const sep = id.indexOf("\u0000");
+      const subject = id.slice(0, sep);
+      const prefix = id.slice(sep + 1);
+      let next: Listing;
       try {
-        const resp = await data.listEntries(scope, scopeID, {
-          prefix: prefix || undefined,
-          limit: 200,
-        });
-        if (cancelled) return;
-        setEntries(resp.entries ?? []);
-        setEmbeddingMeta(resp.embedding_metadata ?? {});
-        setTruncated(resp.truncated);
-        setErr(null);
+        const resp = await data.listEntries(scope, subject, { prefix: prefix || undefined, limit: LIST_LIMIT });
+        next = { entries: resp.entries ?? [], truncated: resp.truncated, meta: resp.embedding_metadata ?? {} };
       } catch (e) {
-        if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
+        next = { entries: [], truncated: false, meta: {}, error: e instanceof Error ? e.message : String(e) };
       }
-    };
-    fetchOnce();
-    const t = setInterval(fetchOnce, REFRESH_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(t);
-    };
-  }, [scope, scopeID, prefix, reloadTick, data]);
+      if (at !== gen.current) return;
+      inflight.current.delete(id);
+      setListings((m) => new Map(m).set(id, next));
+    },
+    [data, scope],
+  );
 
-  const selectedEntry = useMemo(() => {
-    if (!selectedKey) return null;
-    return entries.find((e) => e.key === selectedKey) ?? null;
-  }, [entries, selectedKey]);
+  const plan = useMemo(
+    () => planListings(listings, subjects, expanded, filter),
+    [listings, subjects, expanded, filter],
+  );
+  const missingKey = plan.missing.join("\u0001");
+  useEffect(() => {
+    for (const id of plan.missing) void fetchListing(id);
+    // missingKey stands for plan.missing: refetch only when the set changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingKey, fetchListing]);
 
-  // Are there embeddings under this scope? Used to render the per-row indicator
-  // dot. embed_stats reports aggregate counts, not per-key presence — the dot is
-  // a hint that SOME rows are embedded, not which specific ones.
-  const scopeHasEmbeddings = useMemo(() => {
-    if (!embedStats) return false;
-    return embedStats.some((m) => m.row_count > 0);
-  }, [embedStats]);
+  // Refresh what is on screen, on a timer and after a write.
+  const usedRef = useRef<string[]>([]);
+  usedRef.current = plan.used;
+  useEffect(() => {
+    const t = setInterval(() => usedRef.current.forEach((id) => void fetchListing(id)), REFRESH_MS);
+    return () => clearInterval(t);
+  }, [fetchListing]);
+  useEffect(() => {
+    if (reloadTick > 0) usedRef.current.forEach((id) => void fetchListing(id));
+  }, [reloadTick, fetchListing]);
 
-  const runMaint = async (kind: "backfill" | "purge", dryRun: boolean) => {
-    if (!scope || !scopeID) return;
+  // A subject's maintenance plans are about that subject; moving away drops them.
+  const selectedSubject = selection?.subject ?? "";
+  useEffect(() => {
+    setReembed(null);
+    setMaint(null);
+  }, [selectedSubject]);
+
+  const toggle = (node: string) =>
+    setExpanded((s) => {
+      const n = new Set(s);
+      if (!n.delete(node)) n.add(node);
+      return n;
+    });
+
+  // Selecting from the breadcrumb opens the way down to it.
+  const selectFolder = (subject: string, prefix: string) => {
+    setExpanded((s) => {
+      const n = new Set(s).add(subjectNode(subject));
+      for (const f of keyPath(prefix).folders) n.add(folderNode(subject, f.prefix));
+      return n;
+    });
+    setSelection({ kind: "folder", subject, prefix });
+  };
+
+  // The selected entry as it is NOW: refreshed listings carry new values.
+  const liveEntry = useMemo(() => {
+    if (selection?.kind !== "entry") return null;
+    const head = `${selection.subject}\u0000`;
+    for (const [id, l] of listings) {
+      if (!id.startsWith(head)) continue;
+      const e = l.entries.find((x) => x.key === selection.key);
+      if (e) return { entry: e, embedding: l.meta[e.key] };
+    }
+    return { entry: selection.entry, embedding: undefined };
+  }, [selection, listings]);
+
+  const handleDelete = async (sel: Extract<Selection, { kind: "entry" }>) => {
+    if (!window.confirm(`Delete ${targetLabel(sel.subject)}/${sel.key}? This also removes any embedding.`)) return;
+    try {
+      await data.deleteEntry(scope, sel.subject, sel.key);
+      setSelection({ kind: "subject", subject: sel.subject });
+      triggerReload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const runMaint = async (subject: string, kind: "backfill" | "purge", dryRun: boolean) => {
     if (kind === "purge" && !dryRun) {
-      if (!window.confirm(
-        `Drop the embeddings of rows under ${scopeLabel} that have no indexable text? ` +
-          `This deletes vectors; the rows themselves are untouched.`,
-      )) {
+      if (
+        !window.confirm(
+          `Drop the embeddings of rows under ${targetLabel(subject)} that have no indexable text? ` +
+            `This deletes vectors; the rows themselves are untouched.`,
+        )
+      ) {
         return;
       }
     }
     setMaintBusy(true);
     setMaint(null);
     try {
-      const resp =
-        kind === "backfill"
-          ? await data.backfillEmbeddings(scope, scopeID, { dryRun })
-          : await data.purgeStaleEmbeddings(scope, scopeID, { dryRun });
       setMaint(
         kind === "backfill"
-          ? { kind, resp: resp as Awaited<ReturnType<typeof data.backfillEmbeddings>> }
-          : { kind, resp: resp as Awaited<ReturnType<typeof data.purgeStaleEmbeddings>> },
+          ? { kind, resp: await data.backfillEmbeddings(scope, subject, { dryRun }) }
+          : { kind, resp: await data.purgeStaleEmbeddings(scope, subject, { dryRun }) },
       );
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -267,29 +299,19 @@ export default function MemoryConsole() {
     }
   };
 
-  const handleReembedDryRun = async () => {
-    if (!scope || !scopeID) return;
-    setReembedBusy(true);
-    setReembedBanner(null);
-    try {
-      const resp = await data.reembed(scope, scopeID, { dryRun: true });
-      setReembedBanner(resp);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setReembedBusy(false);
-    }
-  };
-
-  const handleReembedCommit = async () => {
-    if (!scope || !scopeID) return;
-    if (!window.confirm(`Re-embed all rows under ${scopeLabel} using the current embedder? This calls the provider API and may incur cost.`)) {
+  const runReembed = async (subject: string, dryRun: boolean) => {
+    if (
+      !dryRun &&
+      !window.confirm(
+        `Re-embed all rows under ${targetLabel(subject)} using the current embedder? This calls the provider API and may incur cost.`,
+      )
+    ) {
       return;
     }
     setReembedBusy(true);
+    if (dryRun) setReembed(null);
     try {
-      const resp = await data.reembed(scope, scopeID, { dryRun: false });
-      setReembedBanner(resp);
+      setReembed(await data.reembed(scope, subject, { dryRun }));
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -297,421 +319,162 @@ export default function MemoryConsole() {
     }
   };
 
-  return (
-    <div className="memory-view-wrapper">
-    {err && <div className="err memory-err">{err}</div>}
-    <Splitter
-      className="memory-view"
-      defaultLeftWidth={280}
-      minLeftWidth={200}
-      minRightWidth={460}
-      storageKey="loomcycle.split.memory.outer"
-    >
-      <div className="memory-pane scopes-pane">
-        <div className="pane-header">scopes</div>
-        <div className="scope-tabs">
+  const base = (subject: string): CrumbBase => ({
+    scope,
+    subjectLabel: subjectLabel(subject),
+    onSelectSubject: () => setSelection({ kind: "subject", subject }),
+  });
+
+  const folderCount = (subject: string, prefix: string) => {
+    const req = requestPrefix(prefix, filter);
+    const own = req === null ? undefined : listings.get(listingId(subject, req));
+    if (own && !own.error) return { n: own.entries.length, exact: !own.truncated };
+    // Not opened: count it from the level it is drawn in.
+    const r = resolveLevel(listings, subject, parentPrefix(prefix), filter);
+    if (r.kind !== "ready") return null;
+    const f = r.level.folders.find((x) => x.prefix === prefix);
+    return f ? { n: f.count, exact: !r.truncated } : null;
+  };
+
+  const tree = (
+    <div className="mv-pane">
+      <div className="mv-toolbar">
+        <div className="mv-segmented" role="group" aria-label="Scope">
           {scopes.map((sc) => (
             <button
               key={sc.name}
-              className={sc.name === scope ? "on" : ""}
+              type="button"
+              aria-pressed={sc.name === scope}
+              className={sc.name === scope ? "active" : undefined}
               onClick={() => setScope(sc.name)}
-              title={sc.description}
+              title={sc.description || `Browse the ${sc.name} scope`}
             >
               {sc.name}
             </button>
           ))}
         </div>
-        <div className="pane-header sub">{scope === "tenant" ? "tenant keyspace" : `${scope || "—"} ids`}</div>
-        {scope === "tenant" ? (
-          // No scope_id dimension — one keyspace per tenant. A static, always-on
-          // row so the pane isn't empty and the middle keys pane loads directly.
-          <ul className="scope-id-list">
-            <li className="on tenant-wide">
-              <code>tenant-wide</code>
-              <span className="meta">one keyspace, shared across the tenant</span>
-            </li>
-          </ul>
-        ) : (
-          <ul className="scope-id-list">
-            {scopeIDs.length === 0 && (
-              <li className="empty-row">no rows under {scope}</li>
-            )}
-            {scopeIDs.map((row) => (
-              <li
-                key={row.scope_id}
-                className={row.scope_id === scopeID ? "on" : ""}
-                onClick={() => {
-                  setScopeID(row.scope_id);
-                  setSelectedKey("");
-                  setReembedBanner(null);
-                }}
-              >
-                <code>{row.scope_id}</code>
-                <span className="meta">
-                  {row.key_count} key{row.key_count === 1 ? "" : "s"} · {formatBytes(row.bytes)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <Splitter
-        className="memory-view-inner"
-        defaultLeftWidth={320}
-        minLeftWidth={220}
-        minRightWidth={320}
-        storageKey="loomcycle.split.memory.inner"
-      >
-      <div className="memory-pane keys-pane">
-        <div className="pane-header memory-keys-header">
-          <span>keys {scopeID && <code>{scopeLabel}</code>}</span>
+        <div className="mv-toolbar-actions">
           <button
             type="button"
-            className="memory-new-entry-btn"
-            onClick={() => setModalState({ kind: "create" })}
-            title="Set a new memory entry"
+            className="mv-icon-btn"
+            disabled={!selectedSubject}
+            onClick={() => setModal({ kind: "create", subject: selectedSubject })}
+            title={selectedSubject ? `New entry in ${targetLabel(selectedSubject)}` : "Pick a subject to add an entry to it"}
+            aria-label="New entry"
           >
-            + New entry
+            +
           </button>
+          <button type="button" className="mv-icon-btn" onClick={triggerReload} title="Reload" aria-label="Reload">
+            <MvIcon kind="reload" />
+          </button>
+          <CollapseButton label="entries tree" onClick={() => setTreeHidden(true)} />
         </div>
-        {mutationErr && <div className="err memory-err">{mutationErr}</div>}
-        {/* Embedding model badge + reembed action. Only renders when embed_stats
-            reports rows for this scope. */}
-        {scope && embedStats !== null && embedStats.length > 0 && (
-          <div className="embed-badge-row">
-            <span className="embed-badge-label">embeddings:</span>
-            {embedStats.map((m) => (
-              <span
-                key={m.provider + "/" + m.model + "/" + m.dimension}
-                className="embed-badge"
-                title={`${m.row_count} row(s) under this model, dim=${m.dimension}`}
-              >
-                {m.provider}/{m.model}
-                <span className="embed-badge-count">×{m.row_count}</span>
-              </span>
-            ))}
-            {scopeID && (
-              <button
-                className="embed-reembed-btn"
-                disabled={reembedBusy}
-                onClick={handleReembedDryRun}
-                title="See which rows would be re-embedded under the current embedder"
-              >
-                {reembedBusy ? "…" : "reembed plan"}
-              </button>
-            )}
-            {scopeID && (
-              <>
-                <button
-                  className="embed-reembed-btn"
-                  disabled={maintBusy}
-                  onClick={() => void runMaint("backfill", true)}
-                  title="See which rows carry NO embedding — what enabling an embedder after the rows were written leaves behind"
-                >
-                  {maintBusy ? "…" : "backfill plan"}
-                </button>
-                <button
-                  className="embed-reembed-btn"
-                  disabled={maintBusy}
-                  onClick={() => void runMaint("purge", true)}
-                  title="See which rows carry an embedding but have no indexable text to justify one"
-                >
-                  {maintBusy ? "…" : "purge plan"}
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        {scope && embedStats === null && (
-          <div className="embed-badge-row embed-badge-disabled">
-            <span className="embed-badge-label">embeddings: not configured</span>
-          </div>
-        )}
-        {/* Reembed banner. Shows dry-run results + commit button, or the real-run
-            outcome. */}
-        {reembedBanner && (
-          <ReembedBanner
-            banner={reembedBanner}
-            busy={reembedBusy}
-            onCommit={handleReembedCommit}
-            onDismiss={() => setReembedBanner(null)}
-          />
-        )}
-        {maint && (
-          <MaintenanceBanner
-            state={maint}
-            busy={maintBusy}
-            onCommit={() => void runMaint(maint.kind, false)}
-            onDismiss={() => setMaint(null)}
-          />
-        )}
-        {scopeID && (
-          <input
-            type="text"
-            className="prefix-input"
-            placeholder="filter by prefix…"
-            value={prefix}
-            onChange={(e) => setPrefix(e.target.value)}
-          />
-        )}
-        <ul className="key-list">
-          {!scopeID && <li className="empty-row">pick a scope_id to see its keys</li>}
-          {scopeID && entries.length === 0 && <li className="empty-row">no keys</li>}
-          {entries.map((e) => (
-            <li
-              key={e.key}
-              className={e.key === selectedKey ? "on" : ""}
-              onClick={() => setSelectedKey(e.key)}
-            >
-              {/* Embedding indicator dot. Hint, not authoritative: shows when ANY
-                  row in the scope is embedded, not whether THIS row is. */}
-              {scopeHasEmbeddings && (
-                <span className="embed-dot" title="scope has embeddings (use Memory.search from an agent)" />
-              )}
-              <code>{e.key}</code>
-              {/* Per-key embedding indicator. Renders only when the data layer
-                  returned embedding_metadata for THIS key; absent for plain k/v
-                  rows and under the default client path. */}
-              {embeddingMeta[e.key] && (
-                <span
-                  className="embed-key-badge"
-                  title={`embedded with ${embeddingMeta[e.key].provider}/${embeddingMeta[e.key].model}, dim=${embeddingMeta[e.key].dimension}`}
-                >
-                  embedded · {embeddingMeta[e.key].model} · {embeddingMeta[e.key].dimension}d
-                </span>
-              )}
-              {e.expires_at && <span className="ttl-flag" title={`expires ${e.expires_at}`}>ttl</span>}
-              <span className="memory-key-actions">
-                <button
-                  type="button"
-                  className="memory-key-action"
-                  title="Edit entry"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setModalState({ kind: "edit", entry: e });
-                  }}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  className="memory-key-action memory-key-action-danger"
-                  title="Delete entry"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    void handleDelete(e);
-                  }}
-                >
-                  Delete
-                </button>
-              </span>
-            </li>
-          ))}
-          {truncated && (
-            <li className="empty-row">… more keys hidden (raise limit or refine prefix)</li>
-          )}
-        </ul>
       </div>
-      <div className="memory-pane detail-pane">
-        <div className="pane-header">value</div>
-        {!selectedEntry && <div className="empty">pick a key to inspect its value.</div>}
-        {selectedEntry && (
-          <div className="entry-detail">
-            <div className="entry-meta">
-              <div><span>key</span><code>{selectedEntry.key}</code></div>
-              <div><span>created</span><code>{selectedEntry.created_at}</code></div>
-              <div><span>updated</span><code>{selectedEntry.updated_at}</code></div>
-              {selectedEntry.expires_at && (
-                <div><span>expires</span><code>{selectedEntry.expires_at}</code></div>
-              )}
-            </div>
-            <pre className="entry-value">{prettyJSON(selectedEntry.value)}</pre>
-          </div>
-        )}
+      <div className="mv-find" role="search">
+        <input
+          type="search"
+          className="mv-find-input"
+          placeholder="filter keys by prefix…"
+          aria-label="Filter keys by prefix"
+          value={filterInput}
+          onChange={(e) => setFilterInput(e.target.value)}
+        />
       </div>
+      <div className="mv-tree-box">
+        <EntriesTree
+          subjects={subjects}
+          listings={listings}
+          expanded={expanded}
+          filter={filter}
+          selection={selection}
+          onToggle={toggle}
+          onSelect={setSelection}
+          emptyText={scope ? `no rows under ${scope}` : "loading scopes…"}
+        />
+      </div>
+    </div>
+  );
+
+  const detail = (
+    <div className="mv-pane">
+      {!selection && <div className="mv-empty">Pick a subject or a key to inspect it.</div>}
+      {selection?.kind === "subject" && (
+        <SubjectDetail
+          base={base(selection.subject)}
+          summary={subjects.find((s) => s.id === selection.subject)?.summary}
+          tenantWide={scope === "tenant"}
+          onNewEntry={() => setModal({ kind: "create", subject: selection.subject })}
+          m={{
+            embedStats,
+            reembed,
+            reembedBusy,
+            maint,
+            maintBusy,
+            onReembedPlan: () => void runReembed(selection.subject, true),
+            onReembedCommit: () => void runReembed(selection.subject, false),
+            onReembedDismiss: () => setReembed(null),
+            onMaint: (kind, dryRun) => void runMaint(selection.subject, kind, dryRun),
+            onMaintDismiss: () => setMaint(null),
+          }}
+        />
+      )}
+      {selection?.kind === "folder" && (
+        <FolderDetail
+          base={base(selection.subject)}
+          prefix={selection.prefix}
+          count={folderCount(selection.subject, selection.prefix)}
+          onSelectFolder={(p) => selectFolder(selection.subject, p)}
+        />
+      )}
+      {selection?.kind === "entry" && liveEntry && (
+        <EntryDetail
+          base={base(selection.subject)}
+          entry={liveEntry.entry}
+          embedding={liveEntry.embedding}
+          onSelectFolder={(p) => selectFolder(selection.subject, p)}
+          onEdit={() => setModal({ kind: "edit", sel: { ...selection, entry: liveEntry.entry } })}
+          onDelete={() => void handleDelete(selection)}
+        />
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mv-console">
+      {err && <div className="err memory-err">{err}</div>}
+      <Splitter
+        className="mv-split"
+        defaultLeftWidth={340}
+        minLeftWidth={240}
+        minRightWidth={360}
+        storageKey="loomcycle.split.memory.entries"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={
+          <PaneRail
+            label="entries tree"
+            count={scope === "tenant" ? undefined : subjects.length.toLocaleString("en-US")}
+            countLabel={countLabel(subjects.length, true, "subjects")}
+            onExpand={() => setTreeHidden(false)}
+          />
+        }
+      >
+        {tree}
+        {detail}
       </Splitter>
-    </Splitter>
-    {modalState && (
-      <MemoryEntryEditModal
-        mode={modalState.kind === "create" ? "create" : "edit"}
-        scope={scope}
-        scopeID={scopeID}
-        existing={modalState.kind === "edit" ? modalState.entry : undefined}
-        onClose={() => setModalState(null)}
-        onSaved={() => {
-          setModalState(null);
-          triggerReload();
-        }}
-      />
-    )}
-    </div>
-  );
-}
-
-// ReembedBanner renders the dry-run plan or the real-run outcome. Dry-run shape
-// carries sample_keys + a "commit" button; real-run carries reembedded + failed
-// counts and a dismiss button.
-function ReembedBanner(props: {
-  banner: MemoryReembedResponse;
-  busy: boolean;
-  onCommit: () => void;
-  onDismiss: () => void;
-}) {
-  const { banner, busy, onCommit, onDismiss } = props;
-  if (banner.dry_run) {
-    return (
-      <div className="reembed-banner reembed-dryrun">
-        <div className="reembed-summary">
-          <strong>{banner.rows_to_reembed}</strong> row{banner.rows_to_reembed === 1 ? "" : "s"} would be re-embedded under{" "}
-          <code>{banner.current_embedder.provider}/{banner.current_embedder.model}</code>.
-        </div>
-        {banner.sample_keys.length > 0 && (
-          <div className="reembed-samples">
-            sample: {banner.sample_keys.slice(0, 8).map((k) => (
-              <code key={k}>{k}</code>
-            ))}
-            {banner.sample_keys_capped && <span className="meta">…</span>}
-          </div>
-        )}
-        <div className="reembed-actions">
-          {banner.rows_to_reembed > 0 && (
-            <button onClick={onCommit} disabled={busy} className="reembed-commit-btn">
-              {busy ? "re-embedding…" : `commit (${banner.rows_to_reembed} row${banner.rows_to_reembed === 1 ? "" : "s"})`}
-            </button>
-          )}
-          <button onClick={onDismiss} disabled={busy} className="reembed-dismiss-btn">
-            dismiss
-          </button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="reembed-banner reembed-realrun">
-      <div className="reembed-summary">
-        re-embedded <strong>{banner.rows_reembedded}</strong>
-        {banner.rows_failed > 0 && (
-          <>
-            {" "}· <span className="meta-failed">{banner.rows_failed} failed</span>
-          </>
-        )}
-        {" "}under{" "}
-        <code>{banner.current_embedder.provider}/{banner.current_embedder.model}</code>.
-      </div>
-      {banner.failed_keys && banner.failed_keys.length > 0 && (
-        <div className="reembed-samples">
-          failed: {banner.failed_keys.slice(0, 8).map((k) => (
-            <code key={k}>{k}</code>
-          ))}
-        </div>
+      {modal && (
+        <MemoryEntryEditModal
+          mode={modal.kind}
+          scope={scope}
+          scopeID={modal.kind === "create" ? modal.subject : modal.sel.subject}
+          existing={modal.kind === "edit" ? modal.sel.entry : undefined}
+          onClose={() => setModal(null)}
+          onSaved={() => {
+            setModal(null);
+            triggerReload();
+          }}
+        />
       )}
-      <div className="reembed-actions">
-        <button onClick={onDismiss} className="reembed-dismiss-btn">
-          dismiss
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function prettyJSON(v: unknown): string {
-  try {
-    return JSON.stringify(v, null, 2);
-  } catch {
-    return String(v);
-  }
-}
-
-// MaintenanceBanner — the plan (or outcome) of a backfill / stale-purge, with the two
-// numbers each response carries that a bare count would misrepresent.
-//
-// BACKFILL: `skipped_empty` rows have NO text to embed — a document root, a section
-// heading — so they remain candidates permanently. Without saying so, an operator watches
-// `candidates` stop falling with `embedded` at 0 and no stated reason. `more` means the
-// limit was reached with work outstanding, which is the honest replacement for "run it
-// until candidates hits 0" — a target unembeddable rows make unreachable.
-//
-// PURGE: `truncated` means the scan stopped at the limit, so a zero `stale` does NOT mean
-// the scope is clean. This op deletes, and "we looked at some of it and found nothing" is
-// a different statement from "there is nothing".
-function MaintenanceBanner({
-  state,
-  busy,
-  onCommit,
-  onDismiss,
-}: {
-  state:
-    | { kind: "backfill"; resp: { dry_run: boolean; candidates: number; embedded?: number; failed?: number; skipped_empty?: number; more?: boolean; sample_keys?: string[]; notes?: string[] } }
-    | { kind: "purge"; resp: { dry_run: boolean; scanned: number; stale: number; purged: number; failed?: number; truncated: boolean; sample_keys?: string[]; notes?: string[] } };
-  busy: boolean;
-  onCommit: () => void;
-  onDismiss: () => void;
-}) {
-  const dry = state.resp.dry_run;
-  return (
-    <div className={"reembed-banner " + (dry ? "reembed-dryrun" : "")}>
-      <div className="reembed-summary">
-        {state.kind === "backfill" ? (
-          <>
-            <strong>{state.resp.candidates}</strong> row
-            {state.resp.candidates === 1 ? "" : "s"} carry no embedding
-            {dry ? " and would be embedded" : ` · embedded ${state.resp.embedded ?? 0}`}
-            {(state.resp.failed ?? 0) > 0 && <> · failed {state.resp.failed}</>}
-            {(state.resp.skipped_empty ?? 0) > 0 && (
-              <>
-                {" "}
-                · <strong>{state.resp.skipped_empty}</strong> have no text to embed and stay
-                candidates permanently
-              </>
-            )}
-            {state.resp.more && <> · the limit was reached, so another run has work</>}
-          </>
-        ) : (
-          <>
-            <strong>{state.resp.stale}</strong> of {state.resp.scanned} scanned row
-            {state.resp.scanned === 1 ? "" : "s"} carry an embedding with no text to justify it
-            {!dry && <> · purged {state.resp.purged}</>}
-            {(state.resp.failed ?? 0) > 0 && <> · failed {state.resp.failed}</>}
-            {state.resp.truncated && (
-              <>
-                {" "}
-                · <strong>the scan stopped at the limit</strong>, so this is not the whole
-                scope
-              </>
-            )}
-          </>
-        )}
-      </div>
-      {state.resp.sample_keys && state.resp.sample_keys.length > 0 && (
-        <ul className="reembed-samples">
-          {state.resp.sample_keys.slice(0, 8).map((k) => (
-            <li key={k}>
-              <code>{k}</code>
-            </li>
-          ))}
-        </ul>
-      )}
-      {state.resp.notes?.map((n) => (
-        <div key={n} className="meta">
-          {n}
-        </div>
-      ))}
-      <div className="reembed-actions">
-        {dry && (
-          <button className="reembed-commit-btn" disabled={busy} onClick={onCommit}>
-            {state.kind === "backfill" ? "embed them" : "purge them"}
-          </button>
-        )}
-        <button className="reembed-dismiss-btn" disabled={busy} onClick={onDismiss}>
-          dismiss
-        </button>
-      </div>
     </div>
   );
 }
