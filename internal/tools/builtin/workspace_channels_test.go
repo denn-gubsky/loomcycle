@@ -3,6 +3,8 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -240,5 +242,152 @@ func TestWorkspaceChannels_AFailedDeclarationSaysTheWorkspaceIsOpen(t *testing.T
 	}
 	if r.State != store.WorkspaceReady || r.Channels != nil {
 		t.Errorf("the workspace = %s with channels %#v; want ready and none", r.State, r.Channels)
+	}
+}
+
+// applyRecorder is a run's listener that records each Apply and answers
+// what a real one would: the from: app channels it listens to, or Off.
+type applyRecorder struct {
+	runID, off string
+	// fail is returned from Apply after the listens it made.
+	fail    error
+	applied []struct {
+		ws   string
+		decl store.WorkspaceChannels
+	}
+}
+
+func (a *applyRecorder) RunID() string            { return a.runID }
+func (a *applyRecorder) Refusal() string          { return "" }
+func (a *applyRecorder) WorkspaceRefusal() string { return a.off }
+func (a *applyRecorder) Listen(context.Context, tools.ChannelListenRequest) error {
+	return nil
+}
+func (a *applyRecorder) Unlisten(context.Context, string) (bool, error) { return false, nil }
+func (a *applyRecorder) Apply(_ context.Context, ws store.WorkspaceRow, decl store.WorkspaceChannels) (tools.ChannelApplied, error) {
+	a.applied = append(a.applied, struct {
+		ws   string
+		decl store.WorkspaceChannels
+	}{ws.Name, decl})
+	if a.off != "" {
+		return tools.ChannelApplied{Off: a.off}, nil
+	}
+	var out tools.ChannelApplied
+	for name, ch := range decl {
+		if ch.From == store.WorkspaceChannelFromApp {
+			out.Listening = append(out.Listening, "@"+ws.Name+"/"+name)
+		}
+	}
+	sort.Strings(out.Listening)
+	if a.fail != nil {
+		return tools.ChannelApplied{Listening: out.Listening[:1]}, a.fail
+	}
+	return out, nil
+}
+
+// answerListening reads an answer's listening fields.
+func answerListening(t *testing.T, res tools.Result) (listening any, reason string) {
+	t.Helper()
+	var out struct {
+		Listening any    `json:"listening"`
+		Reason    string `json:"listening_reason"`
+	}
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+		t.Fatalf("answer %s: %v", res.Text, err)
+	}
+	return out.Listening, out.Reason
+}
+
+// RFC HL B4: an open with channels and op=channels make the run listen to
+// what the workspace now declares, through the run's own listener, and the
+// answer says what it listens to. An open without channels leaves the
+// listening alone.
+func TestWorkspaceChannels_ADeclarationIsAppliedToTheRunsListening(t *testing.T) {
+	f := linkFixture(t, 0)
+	base := f.runCtx(t, "alice", "", wsLinked)
+	l := &applyRecorder{runID: tools.RunID(base)}
+	ctx := tools.WithChannelListener(base, l)
+
+	res := f.mustOK(t, ctx, `{"op":"open","name":"sim","channels":`+simChannels+`}`)
+	if len(l.applied) != 1 || l.applied[0].ws != "sim" || len(l.applied[0].decl) != 3 {
+		t.Fatalf("after open: applied %+v, want sim's three channels", l.applied)
+	}
+	if got, _ := answerListening(t, res); !reflect.DeepEqual(got, []any{"@sim/done", "@sim/progress"}) {
+		t.Errorf("open answered listening %v", got)
+	}
+	res = f.mustOK(t, ctx, `{"op":"channels","name":"sim","channels":{"progress":{"from":"app"}}}`)
+	if len(l.applied) != 2 || len(l.applied[1].decl) != 1 {
+		t.Fatalf("after op=channels: applied %+v", l.applied)
+	}
+	if got, _ := answerListening(t, res); !reflect.DeepEqual(got, []any{"@sim/progress"}) {
+		t.Errorf("op=channels answered listening %v", got)
+	}
+	f.mustOK(t, ctx, `{"op":"channels","name":"sim","channels":{}}`)
+	if len(l.applied) != 3 || len(l.applied[2].decl) != 0 {
+		t.Fatalf("after channels {}: applied %+v, want an empty declaration applied", l.applied)
+	}
+	f.mustOK(t, ctx, `{"op":"open","name":"sim"}`)
+	if len(l.applied) != 3 {
+		t.Errorf("an open without channels applied: %+v", l.applied)
+	}
+}
+
+// Ruling 4: a run that does not listen (stateful, both switches off) or a
+// sub-agent (no listener of its own) still declares, and the answer says
+// listening is off and why.
+func TestWorkspaceChannels_TheAnswerSaysWhyARunDoesNotListen(t *testing.T) {
+	f := linkFixture(t, 0)
+	base := f.runCtx(t, "alice", "", wsLinked)
+	stateful := tools.WithChannelListener(base, &applyRecorder{runID: tools.RunID(base), off: tools.ChannelListenStateful})
+	got, reason := answerListening(t, f.mustOK(t, stateful, `{"op":"open","name":"sim","channels":`+simChannels+`}`))
+	if got != "off" || reason != tools.ChannelListenStateful {
+		t.Errorf("stateful: listening %v (%q), want off (stateful)", got, reason)
+	}
+	// A sub-agent's context carries its parent's listener; the parent's
+	// listening is not the sub-agent's to change.
+	parent := &applyRecorder{runID: tools.RunID(base)}
+	child := tools.WithChannelListener(f.runCtx(t, "alice", tools.RunID(base), wsLinked), parent)
+	got, reason = answerListening(t, f.mustOK(t, child, `{"op":"open","name":"sub","channels":{"done":{"from":"app","wake":true}}}`))
+	if got != "off" || reason != tools.ChannelListenNotTopLevel {
+		t.Errorf("sub-agent: listening %v (%q), want off (not_top_level)", got, reason)
+	}
+	if len(parent.applied) != 0 {
+		t.Errorf("the sub-agent's declaration reached the parent's listener: %+v", parent.applied)
+	}
+}
+
+// A listen that failed is reported with a fixed text, never the store's or
+// the driver's error, and the declaration stands with what was listened to.
+// The listen bound's own refusal is the one error named as it is.
+func TestWorkspaceChannels_AFailedListenIsReportedWithoutItsDetail(t *testing.T) {
+	f := linkFixture(t, 0)
+	base := f.runCtx(t, "alice", "", wsLinked)
+	l := &applyRecorder{runID: tools.RunID(base), fail: errors.New("@sim/progress: pq: connection to 10.0.0.7:5432 refused")}
+	ctx := tools.WithChannelListener(base, l)
+	res := f.mustOK(t, ctx, `{"op":"open","name":"sim","channels":`+simChannels+`}`)
+	var out struct {
+		Listening []string `json:"listening"`
+		Error     string   `json:"listening_error"`
+	}
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out.Listening, []string{"@sim/done"}) {
+		t.Errorf("listening = %v, want the partial list", out.Listening)
+	}
+	if out.Error == "" || strings.Contains(out.Error, "pq") || strings.Contains(out.Error, "10.0.0.7") {
+		t.Errorf("listening_error = %q, want a fixed text without the internal detail", out.Error)
+	}
+	if r := f.row(t, ctx, "sim"); r.Channels == nil || len(*r.Channels) != 3 {
+		t.Errorf("the declaration was not kept: %#v", r.Channels)
+	}
+
+	l.fail = fmt.Errorf("@sim/done: %w", tools.ErrChannelListenLimit)
+	res = f.mustOK(t, ctx, `{"op":"channels","name":"sim","channels":`+simChannels+`}`)
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Error, tools.ErrChannelListenLimit.Error()) {
+		t.Errorf("listening_error = %q, want the listen bound's own text", out.Error)
 	}
 }

@@ -94,6 +94,9 @@ YAML
 
 echo "[1/5] build + boot (workspace.mode remote)"
 go build -o bin/loomcycle ./cmd/loomcycle
+# One key for every boot attempt: an attempt that lost its port may have
+# stored data sealed with it.
+SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')"
 start_server() {
   write_config
   env -i PATH="$PATH" HOME="$TEST_DIR/home" \
@@ -102,6 +105,8 @@ start_server() {
   LOOMCYCLE_DATA_DIR="$DATA" \
   LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
   LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+  LOOMCYCLE_SECRET_KEY="$SECRET_KEY" \
+  LOOMCYCLE_AUDIT_STORE=1 \
     ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
   PID=$!
 }

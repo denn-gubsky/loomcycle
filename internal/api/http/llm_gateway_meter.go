@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/usageest"
 )
 
 // gatewayMeter accounts for one raw model call: what the provider reported it
@@ -61,16 +61,7 @@ const gatewayModelPurpose = "gateway"
 
 // newGatewayMeter starts a meter for a request about to be sent.
 func newGatewayMeter(req providers.Request) *gatewayMeter {
-	m := &gatewayMeter{}
-	// The JSON size of the prompt: not a token count, but it grows with one.
-	if b, err := json.Marshal(struct {
-		System   []providers.ContentBlock `json:"system"`
-		Messages []providers.Message      `json:"messages"`
-		Tools    []providers.ToolSpec     `json:"tools"`
-	}{req.System, req.Messages, req.Tools}); err == nil {
-		m.inputBytes = len(b)
-	}
-	return m
+	return &gatewayMeter{inputBytes: usageest.RequestBytes(req)}
 }
 
 // tap returns a channel that carries every event of ch, having noted each one
@@ -131,16 +122,8 @@ func (m *gatewayMeter) note(ev providers.Event) {
 		// real driver, on a usage event for a stream the run loop produced.
 		m.usage, m.reported = *ev.Usage, true
 	}
-	m.outputBytes += len(ev.Text)
-	if ev.ToolUse != nil {
-		m.outputBytes += len(ev.ToolUse.Name) + len(ev.ToolUse.Input)
-	}
+	m.outputBytes += usageest.EventBytes(ev)
 }
-
-// bytesPerEstimatedToken turns a byte count into a token estimate. Three, not
-// the usual four, so the estimate errs high: it is only ever used to count an
-// unreported call against a budget, where too little is the unsafe direction.
-const bytesPerEstimatedToken = 3
 
 // settleGatewayCall closes the account for one gateway call.
 //
@@ -194,10 +177,17 @@ func (s *Server) settleGatewayCall(ctx context.Context, req *llmChatRequest, pro
 // the estimate and how it was kept, for the caller's log line. Not written
 // to the ledger: see settleGatewayCall.
 func (s *Server) chargeEstimate(ctx context.Context, tenant, user string, bytes int) (est int64, kept string) {
-	est = int64((bytes + bytesPerEstimatedToken - 1) / bytesPerEstimatedToken)
+	est = usageest.Tokens(bytes)
 	if est == 0 {
 		return 0, ""
 	}
+	return est, s.chargeEstimatedTokens(ctx, tenant, user, est)
+}
+
+// chargeEstimatedTokens counts est estimated tokens against (tenant, user)'s
+// budget and keeps them in the store's budget state, returning how they were
+// kept for the caller's log line.
+func (s *Server) chargeEstimatedTokens(ctx context.Context, tenant, user string, est int64) (kept string) {
 	s.limits.Add(tenant, user, est)
 	kept = "kept"
 	if s.store == nil {
@@ -205,7 +195,22 @@ func (s *Server) chargeEstimate(ctx context.Context, tenant, user string, bytes 
 	} else if err := s.store.UsageEstimateAdd(context.WithoutCancel(ctx), tenant, user, limits.MonthStart(time.Now()), est); err != nil {
 		kept = "not kept across a restart: " + err.Error()
 	}
-	return est, kept
+	return kept
+}
+
+// estimateCharger is a run's loop.RunOptions.ChargeEstimate: a model call of
+// the run that ended before its done event (a cancel, a mid-stream failure)
+// reported no usage, and is counted against the budget of the identity its
+// measured calls are recorded under (recordCallUsage) by the loop's estimate,
+// as an unreported gateway call is: kept across a restart, not written to the
+// ledger. ctx is the run's; the write outlives its cancel, which is often what
+// cut the call off.
+func (s *Server) estimateCharger(ctx context.Context, runID string, rid tools.RunIdentityValue) func(int64) {
+	return func(est int64) {
+		kept := s.chargeEstimatedTokens(ctx, rid.TenantID, rid.UserID, est)
+		slog.InfoContext(ctx, "run: a model call ended before its usage report — counted estimated tokens against the budget, not written to the usage ledger",
+			"run_id", runID, "tenant", rid.TenantID, "user_id", rid.UserID, "estimated_tokens", est, "persisted", kept)
+	}
 }
 
 // gatewayUsageTier is the tier a gateway call is recorded under: pinned when

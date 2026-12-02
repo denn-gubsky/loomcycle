@@ -338,6 +338,15 @@ func New(cfg Config) (*Manager, error) {
 	return newManager(dialectSQLite, cfg, b), nil
 }
 
+// Warnings lists conditions an operator should fix, for health: today, the
+// Postgres tier's missing temp_file_limit grant. Nil when there are none.
+func (m *Manager) Warnings() []string {
+	if w, ok := m.backend.(interface{ warnings() []string }); ok {
+		return w.warnings()
+	}
+	return nil
+}
+
 // newManager wires the facade + the explicit-transaction registry and starts
 // the abandoned-txn reaper. Shared by New (sqlite) and NewPostgres.
 func newManager(d dialect, cfg Config, b backend) *Manager {

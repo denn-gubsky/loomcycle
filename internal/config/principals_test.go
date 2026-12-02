@@ -10,6 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 func TestResolvePrincipals_Valid(t *testing.T) {
@@ -350,5 +351,17 @@ func TestResolvePrincipals_Retention(t *testing.T) {
 	bad := PrincipalDef{Tenant: "acme", Subject: "s", Scopes: []string{auth.ScopeRunsCreate}, TokenEnv: "LOOMCYCLE_TOKEN_RET_BAD", Retention: "nonee"}
 	if err := resolvePrincipals(&Config{Principals: map[string]PrincipalDef{"p": bad}}); err == nil || !strings.Contains(err.Error(), "retention") {
 		t.Errorf("a misspelled retention: err = %v, want a refusal naming retention", err)
+	}
+}
+
+// No declared principal may carry the workspace application's publisher id
+// (RFC HL B6).
+func TestResolvePrincipals_RefusesTheWorkspaceApplicationSubject(t *testing.T) {
+	t.Setenv("LOOMCYCLE_TOKEN_X", "lct_x")
+	c := &Config{Principals: map[string]PrincipalDef{
+		"x": {Tenant: "acme", Subject: wsspec.PublisherApp, Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
+	}}
+	if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("err = %v, want the subject refused as reserved", err)
 	}
 }

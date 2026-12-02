@@ -524,8 +524,14 @@ func (d *Document) ontologyRetireSubtree(ctx context.Context, key sqlmem.ScopeKe
 // was already moved by update_chunk's guarded bump; each descendant's moves here, so an
 // editor holding the old one must re-read.
 func (d *Document) retireChunks(ctx context.Context, key sqlmem.ScopeKey, entryID string, subtree []string) error {
+	return retireChunksWith(func(stmt string, args ...any) error { return d.exec(ctx, key, stmt, args...) }, entryID, subtree)
+}
+
+// retireChunksWith is retireChunks through exec, so update_chunk can run it inside its
+// transaction.
+func retireChunksWith(exec func(stmt string, args ...any) error, entryID string, subtree []string) error {
 	ph, args := inPlaceholders(append([]string{entryID}, subtree...))
-	return d.exec(ctx, key, `UPDATE chunks SET status = ?, updated_at = ?,
+	return exec(`UPDATE chunks SET status = ?, updated_at = ?,
 		revision = CASE WHEN id = ? THEN revision ELSE revision + 1 END WHERE id IN (`+ph+`)`,
 		append([]any{memrank.OntologyStatusRetired, time.Now().UnixNano(), entryID}, args...)...)
 }

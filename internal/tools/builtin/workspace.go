@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -930,11 +931,44 @@ func (w *Workspace) setChannels(ctx context.Context, row store.WorkspaceRow, in 
 
 // declared answers a declaration just written, by open or op=channels:
 // the one place both pass after a successful write. The run's listening
-// follows the declaration from here (RFC HL P2, PR 4).
-func (w *Workspace) declared(_ context.Context, row store.WorkspaceRow, out map[string]any) {
+// follows the declaration from here (RFC HL B4): its from: app channels and
+// _runtime are listened to, whatever it no longer declares is not. The
+// answer says what the run listens to, or that it does not and why (ruling
+// 4: a sub-agent or a stateful run reads with subscribe or await). The
+// declaration stands either way: a listen that failed is reported, not
+// undone.
+func (w *Workspace) declared(ctx context.Context, row store.WorkspaceRow, out map[string]any) {
 	out["channels"] = map[string]store.WorkspaceChannel{}
 	withChannels(out, row.Channels)
+	var decl store.WorkspaceChannels
+	if row.Channels != nil {
+		decl = *row.Channels
+	}
+	applied, err := tools.ApplyWorkspaceChannels(ctx, row, decl)
+	if applied.Off != "" {
+		out["listening"] = "off"
+		out["listening_reason"] = applied.Off
+		return
+	}
+	listening := applied.Listening
+	if listening == nil {
+		listening = []string{}
+	}
+	out["listening"] = listening
+	if err != nil {
+		// The error may carry the store's or the driver's text: logged in
+		// full, never put in the transcript. The listen bound's refusal is
+		// the model's to act on, so its own text is kept.
+		slog.WarnContext(ctx, "workspace: listen to a declared channel", "workspace", row.ID, "err", err)
+		out["listening_error"] = workspaceListenFailed
+		if errors.Is(err, tools.ErrChannelListenLimit) {
+			out["listening_error"] = tools.ErrChannelListenLimit.Error()
+		}
+	}
 }
+
+// workspaceListenFailed is what the model is told of a listen that failed.
+const workspaceListenFailed = "some channels could not be listened to; read them with subscribe or await"
 
 // withChannels names a workspace's declared channels in an answer, by their
 // names within it (@<workspace>/<name> in the Channel tool), when it has any.

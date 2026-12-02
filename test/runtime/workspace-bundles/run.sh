@@ -34,6 +34,11 @@ done
 
 TEST_DIR="$(mktemp -d -t loomcycle-wsbundles.XXXXXX)"
 cleanup() {
+  # A non-zero exit that is not a fail() (a curl -f refusal under set -e, a
+  # boot that never got ready) still prints the diagnostics, before the server
+  # is stopped so its state can be read; dump_diagnostics prints only once.
+  local rc=$?
+  [[ "$rc" -ne 0 ]] && declare -F dump_diagnostics >/dev/null && dump_diagnostics
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   echo; echo "Test dir kept for inspection: $TEST_DIR"
 }
@@ -125,8 +130,9 @@ echo "[5/6] dev/exec (dev-workspace): a command envelope in a workspace"
 # post_run takes plain text; the envelope is JSON, so the request body is built
 # with python to escape it.
 envelope_run() {
+  LAST_REQUEST="POST /v1/runs agent=dev/exec"; LAST_STREAM="$1"
   python3 -I -c 'import json,sys; print(json.dumps({"agent":"dev/exec","user_id":"ws-user","segments":[{"role":"user","content":[{"type":"trusted-text","text":sys.argv[1]}]}]}))' "$2" |
-    curl -fsS -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    curl -fsS -N -D "$1.headers" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
       -H "Accept: text/event-stream" -d @- "$BASE/v1/runs" > "$1"
 }
 envelope_run "$TEST_DIR/exec.sse" '{"files":[{"path":"sq.py","content":"import sys\nprint(int(sys.argv[1]) ** 2)\n"}],"commands":["python3 sq.py 12","false","echo never"],"read":["sq.py"],"keep_open":true}'
