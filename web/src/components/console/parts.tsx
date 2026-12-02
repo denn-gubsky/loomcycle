@@ -14,6 +14,8 @@ export interface TreeItemProps {
   onSelect: () => void;
   // tabbable: this row is the tree's one tab stop.
   tabbable: boolean;
+  // icon fills the row's 16px icon column (a Review row's checkbox); absent → empty.
+  icon?: ReactNode;
   name: ReactNode;
   title?: string;
   marks?: ReactNode;
@@ -33,6 +35,7 @@ export function TreeItem({
   selected,
   onSelect,
   tabbable,
+  icon,
   name,
   title,
   marks,
@@ -74,7 +77,9 @@ export function TreeItem({
             </svg>
           )}
         </button>
-        <span className="etree-icon" aria-hidden="true" />
+        <span className="etree-icon" aria-hidden={icon ? undefined : true}>
+          {icon}
+        </span>
         <span className="etree-name">{name}</span>
         {marks}
         {count}
