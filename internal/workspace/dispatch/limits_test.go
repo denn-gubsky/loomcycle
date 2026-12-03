@@ -230,10 +230,17 @@ func TestStreams_AStreamWithoutAFirstFrameIsEndedAtItsDeadline(t *testing.T) {
 			}
 			return func() error { _, err := s.Recv(); return err }, nil
 		},
+		"link": func(f *fakeWorker) (func() error, error) {
+			s, err := f.client.Link(f.ctx)
+			if err != nil {
+				return nil, err
+			}
+			return func() error { _, err := s.Recv(); return err }, nil
+		},
 	}
 	// Attaches are paced (a burst of 20), so fewer of them fill nothing but
-	// still show the deadline; Op and Egress fill the grant's every place.
-	counts := map[string]int{"attach": 5, "op": dispatch.MaxPendingPerGrant, "egress": dispatch.MaxPendingPerGrant}
+	// still show the deadline; Op, Egress and Link fill the grant's every place.
+	counts := map[string]int{"attach": 5, "op": dispatch.MaxPendingPerGrant, "egress": dispatch.MaxPendingPerGrant, "link": dispatch.MaxPendingPerGrant}
 	for kind, openOne := range open {
 		t.Run(kind, func(t *testing.T) {
 			d, target := core(t, newMemStore(), dispatch.Options{FirstFrameWait: 200 * time.Millisecond})

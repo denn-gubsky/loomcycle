@@ -80,11 +80,13 @@ var linkCalls = map[string]bool{
 func (d *Dispatcher) Link(stream workspacepb.WorkspaceService_LinkServer) error {
 	name, outcome := "link", "refused"
 	defer func() { d.count(name, outcome) }()
-	owner, _, _, err := d.authenticate(stream.Context())
+	owner, _, _, firstFrame, err := d.openStream(stream.Context(), "link")
 	if err != nil {
 		return err
 	}
-	start, err := stream.Recv()
+	defer firstFrame()
+	start, err := recvFirst(stream.Context(), d, "link", stream.Recv)
+	firstFrame()
 	if err != nil {
 		return err
 	}
