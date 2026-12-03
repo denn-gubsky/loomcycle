@@ -63,6 +63,15 @@ describe("checkCatalog", () => {
     expect(warnings).toEqual(['f: "тека" was turned down in the glossary; use "папка"']);
   });
 
+  it("TestCheckCatalog_TurnedDownTermMatchesOnlyAtAWordStart", () => {
+    // «бібліотека» (library) holds «тека» (folder, turned down) inside it.
+    const ok = checkCatalog({ f: "Library" }, { f: "Бібліотека «тека»-ні" }, "uk");
+    expect(ok.warnings).toEqual(['f: "тека" was turned down in the glossary; use "папка"']);
+    expect(checkCatalog({ f: "Library" }, { f: "Бібліотека" }, "uk").warnings).toEqual([]);
+    // A stem still matches its inflected forms.
+    expect(checkCatalog({ f: "Outdated" }, { f: "Неактуальні" }, "uk").warnings).toHaveLength(1);
+  });
+
   it("TestCheckCatalog_PluralCopiedFromEnglishIsStillEnglish", () => {
     const copied = { ...goodUk, count: { one: "{count} run", few: "{count} runs", many: "{count} runs", other: "{count} runs" } };
     expect(checkCatalog(en, copied, "uk").errors).toEqual(['count: still English ("{count} run")']);

@@ -35,7 +35,12 @@ export function checkCatalog(english: Catalog, translation: Catalog, locale: str
   const same = new Set(opts.sameAsEnglish ?? []);
   const needed = new Intl.PluralRules(locale).resolvedOptions().pluralCategories as string[];
   const lang = locale.toLowerCase().split("-")[0];
-  const rejected = (glossary as unknown as Record<string, { rejected?: { term: string; use: string }[] }>)[lang]?.rejected ?? [];
+  // A turned-down term is a word stem ("неактуальн"), so it matches at the
+  // start of a word, never inside one: "тека" (folder) is turned down, and
+  // "бібліотека" (library) is the glossary's own word.
+  const rejected = (
+    (glossary as unknown as Record<string, { rejected?: { term: string; use: string }[] }>)[lang]?.rejected ?? []
+  ).map((r) => ({ ...r, at: new RegExp(`(?:^|[^\\p{L}])${r.term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u") }));
 
   for (const key of Object.keys(translation)) {
     // Own keys only: "constructor" is "in" every object.
@@ -64,7 +69,7 @@ export function checkCatalog(english: Catalog, translation: Catalog, locale: str
       for (const p of have) if (!wanted.has(p)) errors.push(`${key}: placeholder {${p}} is not in the English message`);
       const lower = text.toLowerCase();
       for (const r of rejected) {
-        if (lower.includes(r.term)) warnings.push(`${key}: "${r.term}" was turned down in the glossary; use "${r.use}"`);
+        if (r.at.test(lower)) warnings.push(`${key}: "${r.term}" was turned down in the glossary; use "${r.use}"`);
       }
     }
     if (!same.has(key)) {
