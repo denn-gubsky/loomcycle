@@ -286,6 +286,8 @@ func Run(ctx context.Context, opt Options) error {
 	// The servers die with the worker, before the engine closes.
 	defer w.servers.Close()
 	w.cleanWork()
+	// Before any server starts: a marker now is one the last run left.
+	w.loadLinkMarkers()
 	w.runMirrorSweep(ctx)
 	return workerlink.Serve(ctx, targets, workerlink.Options{
 		TLS: opt.TLS, Insecure: opt.Insecure, Resolve: opt.Resolve, ResolveEvery: opt.ResolveEvery,
@@ -379,6 +381,9 @@ type worker struct {
 	kernels *kernel.Manager
 	// servers are the workspaces' long-lived commands (RFC GW §5.3).
 	servers servers
+	// lost are the linked workspaces a previous run of the worker left
+	// running servers in (link_notices.go).
+	lost lostNotices
 	// mu serialises open's capacity check with the directory it makes.
 	mu sync.Mutex
 	// mirrorMu guards mirrorLocks, one lock per mirror (git.go).
@@ -477,6 +482,13 @@ func (w *worker) session(parent context.Context, conn *grpc.ClientConn, log *slo
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel()
+	// What the worker's last run left running is reported lost over the
+	// first connection that gets it through (RFC HL §4, ruling 5).
+	wg.Add(1)
+	safego.Go(ctx, "workspace.worker.lost-notices", func() {
+		defer wg.Done()
+		w.sendLostNotices(ctx, client, log)
+	})
 	for range w.opt.IdleStreams {
 		wg.Add(1)
 		safego.Go(ctx, "workspace.worker.stream", func() {

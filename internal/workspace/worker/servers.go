@@ -52,6 +52,9 @@ type servers struct {
 type server struct {
 	info workspace.ServerInfo
 	log  *ring
+	// linked is the op's OpStart.link: the server's end is reported on
+	// the workspace's _runtime channel (link_notices.go).
+	linked bool
 	// mu guards proc and stopped: a stop (or the workspace's removal) can
 	// come while start is still starting the process.
 	mu      sync.Mutex
@@ -339,14 +342,20 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 		dir = d
 	}
 	srv := &server{
-		info:  workspace.ServerInfo{Command: in.Command, Port: in.Port, StartedAt: time.Now().UTC()},
-		log:   &ring{max: workspace.ServerLogBytes},
-		ended: make(chan struct{}),
+		info:   workspace.ServerInfo{Command: in.Command, Port: in.Port, StartedAt: time.Now().UTC()},
+		log:    &ring{max: workspace.ServerLogBytes},
+		ended:  make(chan struct{}),
+		linked: linked,
 	}
 	// Registered before it starts, so two starts racing cannot both pass
 	// the bound; a start that fails takes its entry back.
 	if err := w.servers.add(id, srv); err != nil {
 		return refuse(workspace.ClassServerLimit, "this workspace runs %d servers, the most it may; stop one first", workspace.MaxServers)
+	}
+	// Marked before it starts, so a worker killed as it starts still
+	// reports it lost at its restart; a start that fails takes it back.
+	if linked {
+		w.syncLinkMarker(id)
 	}
 	// Where it posts updates (await). A feed that cannot be made leaves the
 	// server without one, never without its start; the address is never
@@ -361,6 +370,9 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env})
 	if err != nil {
 		w.servers.remove(id, srv.info.Server)
+		if linked {
+			w.syncLinkMarker(id)
+		}
 		if errors.Is(err, engine.ErrRefused) {
 			return refuse(workspace.ClassRefused, "%v", err)
 		}
@@ -373,6 +385,9 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 	if stopped {
 		// Stopped, or its workspace removed, while it started.
 		_ = p.Kill()
+		if linked {
+			w.syncLinkMarker(id)
+		}
 		return refuse(workspace.ClassFailed, "the server was stopped while it started")
 	}
 	safego.Go(context.WithoutCancel(ctx), "workspace.worker.server-output", func() {
@@ -380,6 +395,9 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 		<-p.Done()
 		srv.endedAt = time.Now().UTC()
 		close(srv.ended)
+		if linked {
+			w.linkedServerEnded(id, srv, p)
+		}
 	})
 	select {
 	case <-srv.ended:
