@@ -151,6 +151,12 @@ func (o *server) isStopped() bool {
 // linkedServerEnded is told that srv, a linked server of workspace id
 // started as p, ended: exited when nothing stopped it, then the marker.
 // The worker closing sends nothing and keeps the marker.
+//
+// The marker goes only after sendExited returns, which can take up to
+// noticeWait plus noticeTimeout (about a minute): a worker stopped in that
+// window keeps it and sends lost at its next start, after an exited the core
+// may already have published. Accepted: notices are at least once, and a
+// redundant lost is the cheap side of a missed one.
 func (w *worker) linkedServerEnded(id string, srv *server, p engine.Process) {
 	if w.servers.isClosed() {
 		return
