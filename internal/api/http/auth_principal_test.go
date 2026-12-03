@@ -44,7 +44,7 @@ func tokenAuthServer(t *testing.T, legacy string) (*Server, store.Store) {
 		sem:            concurrency.New(8, 16, 30000),
 		store:          st,
 		// A server that mints tokens runs with the store-backed audit
-		// stream once it has more than one principal (AuditStreamMintRefusal);
+		// stream once it has more than one principal (AuditStreamMintGuard);
 		// a test of the refusal turns it off.
 		auditStream: true,
 	}

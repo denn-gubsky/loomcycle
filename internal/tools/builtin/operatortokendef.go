@@ -95,9 +95,11 @@ type OperatorTokenDef struct {
 
 	// MintNeedsAuditStream refuses a create that would make the posture
 	// require the store-backed audit stream the server did not open at boot
-	// (Server.AuditStreamMintRefusal); nil checks nothing. Called before the
-	// audit intent, so a refused mint writes nothing.
-	MintNeedsAuditStream func(ctx context.Context, tenant, name string) error
+	// (Server.AuditStreamMintGuard); nil checks nothing. Called before the
+	// audit intent, so a refused mint writes nothing. On success it returns
+	// release, called once the insert has returned: the check and the
+	// insert are one step against other mints.
+	MintNeedsAuditStream func(ctx context.Context, tenant, name string) (release func(), err error)
 }
 
 // operatorTokenNameRe constrains name / tenant_id / subject. RFC L:
@@ -456,10 +458,12 @@ func creatorAgentID(ctx context.Context) string {
 // ahead, or returns the result that refuses the create.
 func (s *OperatorTokenDef) insertCreated(ctx context.Context, row store.OperatorTokenDefRow) (store.OperatorTokenDefRow, *tools.Result) {
 	if s.MintNeedsAuditStream != nil {
-		if err := s.MintNeedsAuditStream(ctx, row.TenantID, row.Name); err != nil {
+		release, err := s.MintNeedsAuditStream(ctx, row.TenantID, row.Name)
+		if err != nil {
 			r := errResult(fmt.Sprintf("create: %s", err))
 			return store.OperatorTokenDefRow{}, &r
 		}
+		defer release()
 	}
 	ev, aErr := s.auditIntent(ctx, audit.Event{
 		Action: "create", TargetDefID: row.DefID, TargetName: row.Name,
