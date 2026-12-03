@@ -309,6 +309,17 @@ func OAuthFamilyRevokeSubject(ctx context.Context, db DB, tenantID, subject, rea
 	return revokeFamiliesWhere(ctx, db, `tenant_id = ? AND subject = ?`, []any{tenantID, subject}, reason, at)
 }
 
+// OAuthFamilyRevokeSubjectGate revokes the live families of (tenantID,
+// subject) made through gate.
+func OAuthFamilyRevokeSubjectGate(ctx context.Context, db DB, tenantID, subject, gate, reason string, at time.Time) ([]string, error) {
+	return revokeFamiliesWhere(ctx, db, `tenant_id = ? AND subject = ? AND gate = ?`, []any{tenantID, subject, gate}, reason, at)
+}
+
+// OAuthFamilyRevokeGate revokes every live family made through gate.
+func OAuthFamilyRevokeGate(ctx context.Context, db DB, gate, reason string, at time.Time) ([]string, error) {
+	return revokeFamiliesWhere(ctx, db, `gate = ?`, []any{gate}, reason, at)
+}
+
 // revokeFamiliesWhere revokes the live families matching where (its
 // placeholders bound by args) and returns their ids. One UPDATE … RETURNING,
 // not a read then a write in a transaction: on SQLite a deferred transaction
