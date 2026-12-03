@@ -281,3 +281,25 @@ func TestCitingGuide_ReachableAsDocumentCiting(t *testing.T) {
 		}
 	}
 }
+
+// The workspace channels guide is reached the way the Channel tool article
+// points at it (topic Channel/workspace-channels) and by its own name, and is
+// not an operation article: every file under tools/Channel/ must be a real op.
+func TestWorkspaceChannelsGuide_ReachableAsChannelWorkspaceChannels(t *testing.T) {
+	set, err := LoadSet("")
+	if err != nil {
+		t.Fatalf("LoadSet: %v", err)
+	}
+	for _, q := range []string{"Channel/workspace-channels", "channel/workspace-channels", "workspace-channels"} {
+		got, ok := set.Get(q)
+		if !ok || got.Name != "workspace-channels" || got.IsOpArticle() {
+			t.Errorf("Get(%q) = %v, %v; want the workspace-channels guide", q, got, ok)
+		}
+	}
+	got, _ := set.Get("workspace-channels")
+	for _, want := range []string{"@<workspace>/<name>", "wrong_direction", "LOOMCYCLE_LINK_URL", "_runtime", "max_hold_s"} {
+		if !strings.Contains(got.Content, want) {
+			t.Errorf("workspace channels guide does not say %q", want)
+		}
+	}
+}

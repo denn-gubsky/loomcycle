@@ -257,6 +257,21 @@ both message + cursor rows in one transaction.
 `LoomcycleError` instances the caller can catch by HTTP status (409
 for yaml-immutable + name-in-use, 404 for not-found).
 
+## A workspace's own channels
+
+A workspace's channels are listed by `GET /v1/_channels` with
+`source: "workspace"`, but no route above takes their stored `_ws/`
+names. They are read, never written, by the workspace's id and the
+channel's name:
+
+```sh
+curl "http://127.0.0.1:8787/v1/_channels/_workspace/ws_123/done/peek?max_messages=20" \
+  -H "Authorization: Bearer $LOOMCYCLE_AUTH_TOKEN"
+# → {workspace_id, workspace, channel, messages, next_cursor?}
+```
+
+See `help(topic="workspace-channels")`.
+
 ## References
 
 - `help(topic="loomcycle")` — the runtime + tool model the Channel

@@ -334,6 +334,9 @@ var httpRoutes = []Route{
 	rowFn("PATCH /v1/_channels/{name}", ScopeTenant, false, channelsAsk),
 	rowFn("POST /v1/_channels/{name}/ack", ScopeTenant, false, channelsAsk),
 	rowFn("GET /v1/_channels/{name}/peek", ScopeTenant, false, channelsAsk),
+	// A workspace's own channel: the listing's question, and the handler
+	// shows the caller only a workspace the listing shows it.
+	row("GET /v1/_channels/_workspace/{id}/{name}/peek", ScopeTenant, false, q("subscribe", "channel", "*")),
 	rowFn("POST /v1/_channels/{name}/publish", ScopeTenant, false, channelsAsk),
 	rowFn("POST /v1/_channels/{name}/purge", ScopeTenant, false, channelsAsk),
 	rowFn("POST /v1/_channels/{name}/release", ScopeTenant, false, channelsAsk),

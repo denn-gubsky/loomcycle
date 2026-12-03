@@ -768,6 +768,76 @@ type ChannelDescriptor struct {
 	// messages on the underlying tables) | "document" (a document's change
 	// feed, documents/<document_id>/chunks: undeclared by design).
 	Source string `json:"source,omitempty"`
+	// Workspace is set on a workspace's own channel (Source "workspace"):
+	// which workspace declared it, and how.
+	Workspace *ChannelWorkspace `json:"workspace,omitempty"`
+}
+
+// ChannelWorkspace describes a workspace's own channel in a listing (RFC HL
+// §2). The channel is declared on the workspace's row, never in a channel
+// definition, and is read and written only by the run that opened the
+// workspace and the workspace's application: a listing shows it, nothing
+// else addresses it by its stored name.
+type ChannelWorkspace struct {
+	// ID and Name are the workspace's: the agent names the channel
+	// @<Name>/<Channel>.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// TenantID is the workspace's tenant, shown to a caller who sees every
+	// tenant.
+	TenantID   string `json:"tenant_id,omitempty"`
+	State      string `json:"state"`
+	OwnerRunID string `json:"owner_run_id,omitempty"`
+	// Channel is the name within the workspace.
+	Channel string `json:"channel"`
+	// From is who publishes: "app" (the application; the agent reads),
+	// "agent" (the agent; the application reads) or "runtime" (the
+	// runtime's own notices, on _runtime).
+	From string `json:"from"`
+	// Wake and Listen are a from-app channel's (and _runtime's): a message
+	// wakes the parked run; the run listens to it.
+	Wake         bool            `json:"wake,omitempty"`
+	Listen       *bool           `json:"listen,omitempty"`
+	MaxPerMinute int             `json:"max_per_minute,omitempty"`
+	MaxBytes     int             `json:"max_bytes,omitempty"`
+	Schema       json.RawMessage `json:"schema,omitempty"`
+}
+
+// WorkspaceChannelPeekResult is a page of a workspace's own channel, as
+// GET /v1/_channels/_workspace/{id}/{name}/peek reads it: oldest first, and
+// NextCursor ("" on the last page) to read on from. Reading moves no cursor.
+type WorkspaceChannelPeekResult struct {
+	WorkspaceID string                    `json:"workspace_id"`
+	Workspace   string                    `json:"workspace"`
+	Channel     string                    `json:"channel"`
+	Messages    []WorkspaceChannelMessage `json:"messages"`
+	NextCursor  string                    `json:"next_cursor,omitempty"`
+}
+
+// WorkspaceChannelMessage is one message of a workspace's channel.
+// PublishedBy is who wrote it: _workspace_app (the application), _system
+// (the runtime) or the agent's user.
+type WorkspaceChannelMessage struct {
+	ID          string          `json:"id"`
+	Value       json.RawMessage `json:"value"`
+	PublishedAt string          `json:"published_at"`
+	PublishedBy string          `json:"published_by,omitempty"`
+}
+
+// ChannelSourceWorkspace tags a workspace's own channel in a channel
+// listing. Agents (MCP) and n8n (gRPC) are never shown these: neither can
+// address one.
+const ChannelSourceWorkspace = "workspace"
+
+// WithoutWorkspaceChannels drops the workspaces' own channels from a listing.
+func WithoutWorkspaceChannels(chs []ChannelDescriptor) []ChannelDescriptor {
+	out := chs[:0:0]
+	for _, c := range chs {
+		if c.Source != ChannelSourceWorkspace {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // ChannelSourceDocument tags a document's change feed in a channel listing.

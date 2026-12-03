@@ -156,3 +156,22 @@ describe("AGENTDEF_OVERLAY_KEYS matches builtin.mergedDef", () => {
     expect(goKeys).toEqual([...AGENTDEF_OVERLAY_KEYS].sort());
   });
 });
+
+// The workspace grant is edited key by key; its keys are config.AgentWorkspace's
+// json tags, so a grant the server adds (as RFC HL added link) is a control here.
+describe("the workspace grant's controls match config.AgentWorkspace", () => {
+  const goFile = fileURLToPath(new URL("../../../../internal/config/agent_workspace.go", import.meta.url));
+
+  it("has one control per json tag of the Go struct, link among them", () => {
+    const ws = agentDefRegistry.fields.find((f) => f.key === "workspace");
+    const keys = (ws?.fields ?? []).map((f) => f.key);
+    expect(keys).toContain("link");
+    if (!existsSync(goFile)) return; // standalone checkout: nothing to compare against
+    const src = readFileSync(goFile, "utf8");
+    const start = src.indexOf("type AgentWorkspace struct {");
+    expect(start, "AgentWorkspace struct not found").toBeGreaterThan(-1);
+    const block = src.slice(start, src.indexOf("\n}", start));
+    const goKeys = [...block.matchAll(/json:"([a-z0-9_]+)/g)].map((m) => m[1]).sort();
+    expect([...keys].sort()).toEqual(goKeys);
+  });
+});
