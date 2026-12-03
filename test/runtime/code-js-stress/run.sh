@@ -15,9 +15,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 TEST_DIR="$(mktemp -d -t loomcycle-codejs-stress.XXXXXX)"
-PORT=18942
 N=8   # concurrent counter runs
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
@@ -26,7 +27,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 DB="$TEST_DIR/data/loomcycle.db"
 fail() { echo "FAIL ✗ — $1"; exit 1; }
 
@@ -47,20 +47,16 @@ EOF
 
 echo "[1/5] build + boot (code-js enabled)"
 go build -o bin/loomcycle ./cmd/loomcycle
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
-LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-  ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for i in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+start_server() {
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
+  LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+    ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
 
 echo "[2/5] [A] no iteration cap — overrun (25 sequential calls, past old 16)"
 post_run "$TEST_DIR/overrun.sse" "overrun" "stress-overrun"

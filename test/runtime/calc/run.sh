@@ -16,10 +16,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 TEST_DIR="$(mktemp -d -t loomcycle-calc.XXXXXX)"
 BIN="$TEST_DIR/loomcycle"
-PORT=18961
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   [[ -n "${RUNPID:-}" ]] && { kill "$RUNPID" 2>/dev/null || true; }
@@ -29,7 +30,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 mkdir -p "$TEST_DIR/home" "$TEST_DIR/data"
 fail() { echo "FAIL ✗ — $1"; exit 1; }
 
@@ -59,20 +59,15 @@ ISOLATED=(env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$TEST_DIR/home"
   LOOMCYCLE_MOCK_ENABLED=1
   LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code"
   LOOMCYCLE_DATA_DIR="$TEST_DIR/data"
-  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT"
   LOOMCYCLE_AUTH_TOKEN="$TOKEN")
-boot() {
-  # A server left on the port would answer the readiness probe in our place.
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && fail "port $PORT already answers; stop that server first"
-  "${ISOLATED[@]}" "$BIN" --config "$SCRIPT_DIR/loomcycle.yaml" > "$1" 2>&1 &
+start_server() {
+  "${ISOLATED[@]}" LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+    "$BIN" --config "$SCRIPT_DIR/loomcycle.yaml" > "$BOOT_LOG" 2>&1 &
   PID=$!
-  for _ in $(seq 1 100); do
-    curl -fsS "$BASE/healthz" >/dev/null 2>&1 && return 0
-    kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$1"; exit 1; }
-    sleep 0.2
-  done
-  echo "not ready:"; cat "$1"; exit 1
 }
+# boot LOG: each boot takes a fresh port (the resume boot too: the paused run
+# is found in the store, not by the port).
+boot() { BOOT_LOG="$1"; boot_on_free_port "$1" start_server || exit 1; }
 
 echo "[1/7] build + boot (isolated: env -i, HOME=$TEST_DIR/home)"
 go build -o "$BIN" ./cmd/loomcycle

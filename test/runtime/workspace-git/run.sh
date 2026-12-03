@@ -26,6 +26,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 skip() {
   if [[ -n "${CI:-}" || "${LOOMCYCLE_REQUIRE_GIT_E2E:-}" == 1 ]]; then echo "FAIL ✗ — $1"; exit 1; fi
@@ -37,9 +39,6 @@ done
 [[ "$(uname)" == Linux ]] || skip "the core trusts the test forge through SSL_CERT_FILE, which Go reads on Linux only"
 
 TEST_DIR="$(cd "$(mktemp -d -t loomcycle-wsgit.XXXXXX)" && pwd -P)"
-PORT=18971
-WPORT=18972
-FPORT=18973
 PIDS=()
 cleanup() {
   for p in "${PIDS[@]:-}"; do
@@ -51,7 +50,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 DATA="$TEST_DIR/data"
 ROOT="$TEST_DIR/worker"
 VOL="$TEST_DIR/vol"
@@ -61,8 +59,6 @@ source "$REPO_ROOT/test/runtime/workspace/lib.sh"
 
 # The forge's token: random, so a match anywhere is a leak.
 FORGE_TOKEN="forgecanary-$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
-FORGE="https://127.0.0.1:$FPORT"
-REPO="$FORGE/acme/app.git"
 G() { git -c user.name=forge -c user.email=forge@example.com "$@"; }
 
 echo "[1/7] the forge: a repository behind TLS and Basic auth"
@@ -84,15 +80,28 @@ G -C "$WORK" commit -q -m "first"
 G clone -q --bare "$WORK" "$SERVED/acme/app.git"
 G -C "$SERVED/acme/app.git" config http.receivepack true
 go build -o "$TEST_DIR/forge" ./test/runtime/workspace-git/forge
-"$TEST_DIR/forge" -addr "127.0.0.1:$FPORT" -root "$SERVED" -cert "$TEST_DIR/tls.crt" -key "$TEST_DIR/tls.key" \
-  -token "$FORGE_TOKEN" -log "$TEST_DIR/forge.requests" > "$TEST_DIR/forge.out" 2>&1 &
-PIDS+=($!)
-wait_until 10 grep -q ready "$TEST_DIR/forge.out" || fail "the forge did not start: $(cat "$TEST_DIR/forge.out")"
+# The forge binds a free port too, retried like the server's (lib/ports.sh)
+# when another process takes it between the pick and the bind.
+forge_up() { grep -q ready "$TEST_DIR/forge.out" || ! kill -0 "$FORGE_PID" 2>/dev/null; }
+for _ in $(seq 1 "$BOOT_ATTEMPTS"); do
+  FPORT=$(free_port)
+  "$TEST_DIR/forge" -addr "127.0.0.1:$FPORT" -root "$SERVED" -cert "$TEST_DIR/tls.crt" -key "$TEST_DIR/tls.key" \
+    -token "$FORGE_TOKEN" -log "$TEST_DIR/forge.requests" > "$TEST_DIR/forge.out" 2>&1 &
+  FORGE_PID=$!
+  PIDS+=($FORGE_PID)
+  wait_until 10 forge_up || true
+  grep -q "address already in use" "$TEST_DIR/forge.out" || break
+done
+grep -q ready "$TEST_DIR/forge.out" || fail "the forge did not start: $(cat "$TEST_DIR/forge.out")"
+FORGE="https://127.0.0.1:$FPORT"
+REPO="$FORGE/acme/app.git"
 forge_has() { G -C "$SERVED/acme/app.git" rev-parse --verify -q "$1" 2>/dev/null || true; }
 receives() { grep -c '^POST .*/git-receive-pack ' "$TEST_DIR/forge.requests" || true; }
 
 echo "[2/7] build + boot (workspace.mode remote, the worker link over TLS)"
 CODE="$(sed 's/^/      /' "$SCRIPT_DIR/agent.js")"
+# The config names the worker endpoint's port, so each boot attempt writes it.
+write_config() {
 cat > "$TEST_DIR/loomcycle.yaml" <<YAML
 provider_priority: [mock]
 tiers:
@@ -123,32 +132,33 @@ $CODE
     provider: code-js
     tools: [Agent, Document, TeamDef, Channel, Interruption, Context, Memory, VolumeDef, Workspace, File]
 YAML
+}
 go build -o bin/loomcycle ./cmd/loomcycle
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_PRESETS=agent-teams \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$REPO_ROOT/test/runtime/workspace-bundles/agent_code" \
-LOOMCYCLE_DATA_DIR="$DATA" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-LOOMCYCLE_SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')" \
-LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST="127.0.0.1/32" \
-LOOMCYCLE_GIT_SOURCE_HOSTS="127.0.0.1:$FPORT" \
-LOOMCYCLE_GIT_PUSH_HOSTS="127.0.0.1:$FPORT" \
-LOOMCYCLE_GIT_AUTHOR_NAME="Loom Test" \
-LOOMCYCLE_GIT_AUTHOR_EMAIL="loom@example.com" \
-LOOMCYCLE_AUDIT_LOG_PATH="$TEST_DIR/audit.jsonl" \
-LOOMCYCLE_AUDIT_STORE=1 \
-SSL_CERT_FILE="$TEST_DIR/roots.pem" \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for _ in $(seq 1 100); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+# One key for every boot attempt: an attempt that lost its port may have
+# stored data sealed with it.
+SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')"
+start_server() {
+  write_config
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_PRESETS=agent-teams \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$REPO_ROOT/test/runtime/workspace-bundles/agent_code" \
+  LOOMCYCLE_DATA_DIR="$DATA" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+  LOOMCYCLE_SECRET_KEY="$SECRET_KEY" \
+  LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST="127.0.0.1/32" \
+  LOOMCYCLE_GIT_SOURCE_HOSTS="127.0.0.1:$FPORT" \
+  LOOMCYCLE_GIT_PUSH_HOSTS="127.0.0.1:$FPORT" \
+  LOOMCYCLE_GIT_AUTHOR_NAME="Loom Test" \
+  LOOMCYCLE_GIT_AUTHOR_EMAIL="loom@example.com" \
+  LOOMCYCLE_AUDIT_LOG_PATH="$TEST_DIR/audit.jsonl" \
+  LOOMCYCLE_AUDIT_STORE=1 \
+  SSL_CERT_FILE="$TEST_DIR/roots.pem" \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server WPORT || exit 1
 
 api() { curl -fsS -X POST -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "$3" "$BASE$2"; }
 mint() { # tenant subject scopes-json

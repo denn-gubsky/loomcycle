@@ -10,9 +10,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 TEST_DIR="$(mktemp -d -t loomcycle-gittool.XXXXXX)"
-PORT=18947
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   echo; echo "Test dir kept for inspection: $TEST_DIR"
@@ -20,7 +21,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 VOL="$(cd "$TEST_DIR" && pwd -P)/vol"
 mkdir -p "$VOL"
 fail() { echo "FAIL ✗ — $1"; exit 1; }
@@ -63,25 +63,21 @@ YAML
 
 echo "[1/4] build + boot (code-js, a git host list that does not include the asked-for host)"
 go build -o bin/loomcycle ./cmd/loomcycle
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
-LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-LOOMCYCLE_GIT_SOURCE_HOSTS="git.example.invalid" \
-LOOMCYCLE_GIT_PUSH_HOSTS="git.example.invalid" \
-LOOMCYCLE_GIT_AUTHOR_NAME="e2e-bot" \
-LOOMCYCLE_GIT_AUTHOR_EMAIL="e2e-bot@example.invalid" \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for i in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+start_server() {
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
+  LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+  LOOMCYCLE_GIT_SOURCE_HOSTS="git.example.invalid" \
+  LOOMCYCLE_GIT_PUSH_HOSTS="git.example.invalid" \
+  LOOMCYCLE_GIT_AUTHOR_NAME="e2e-bot" \
+  LOOMCYCLE_GIT_AUTHOR_EMAIL="e2e-bot@example.invalid" \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
 grep -q "git source: enabled for git.example.invalid" "$TEST_DIR/boot.log" || fail "boot log does not report the git hosts"
 grep -q "git: push enabled for git.example.invalid" "$TEST_DIR/boot.log" || fail "boot log does not report the push hosts"
 

@@ -27,6 +27,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "SKIP — python3 is not on PATH; the workspace scenario runs a Python script on the host engine"
@@ -34,7 +36,6 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 TEST_DIR="$(mktemp -d -t loomcycle-workspace.XXXXXX)"
-PORT=18951
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   [[ -n "${RUNPID:-}" ]] && { kill "$RUNPID" 2>/dev/null || true; }
@@ -43,7 +44,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 DATA="$(cd "$TEST_DIR" && pwd -P)/data"
 ROOT="$DATA/workspaces"
 VOL="$(cd "$TEST_DIR" && pwd -P)/vol"
@@ -85,21 +85,17 @@ YAML
 
 echo "[1/7] build + boot (workspace.mode local)"
 go build -o bin/loomcycle ./cmd/loomcycle
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
-LOOMCYCLE_DATA_DIR="$DATA" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for i in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+start_server() {
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
+  LOOMCYCLE_DATA_DIR="$DATA" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
 grep -q "workspace: mode local runs every agent's workspace commands" "$TEST_DIR/boot.log" || fail "boot log does not warn that local mode has no isolation"
 wait_until 15 grep -q "workspace worker attached.*worker_id=local:default/local" "$TEST_DIR/boot.log" || fail "the local worker did not attach"
 
@@ -154,24 +150,19 @@ kill -9 "$PID"; wait "$PID" 2>/dev/null || true; PID=""
 gone() { ! kill -0 "$CHILD" 2>/dev/null; }
 wait_until 10 gone || fail "the local worker (pid $CHILD) outlived the runtime"
 echo "[7/7] open mode: a run that names no tenant opens, uses and releases a workspace"
-OPEN_PORT=18952
-OPEN_BASE="http://127.0.0.1:$OPEN_PORT"
 OPEN_DATA="$(cd "$TEST_DIR" && pwd -P)/open-data"
 ROOT="$OPEN_DATA/workspaces"
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
-LOOMCYCLE_DATA_DIR="$OPEN_DATA" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$OPEN_PORT" \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot-open.log" 2>&1 &
-PID=$!
-READY=0
-for i in $(seq 1 50); do
-  curl -fsS "$OPEN_BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "open-mode boot failed:"; cat "$TEST_DIR/boot-open.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot-open.log"; exit 1; }
+start_open_server() {
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
+  LOOMCYCLE_DATA_DIR="$OPEN_DATA" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot-open.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot-open.log" start_open_server || exit 1
+OPEN_BASE="$BASE"
 wait_until 15 grep -q "workspace worker attached.*worker_id=local:/local" "$TEST_DIR/boot-open.log" || fail "the open-mode local worker did not attach for the empty tenant"
 # No Authorization header and no tenant_id: the run carries the empty tenant.
 curl -fsS -N -H "Content-Type: application/json" -H "Accept: text/event-stream" \
