@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
@@ -64,7 +65,7 @@ func TestHandleUserChannelPeek_RejectsCrossSubject(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/v1/users/"+pathUser+"/channels/inbox/peek", nil)
 		r.SetPathValue("user_id", pathUser)
 		r.SetPathValue("name", "inbox")
-		r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{
+		r = r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{
 			TenantID: tenant, Subject: subject, Scopes: scopes,
 		}))
 		rr := httptest.NewRecorder()

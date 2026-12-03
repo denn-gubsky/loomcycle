@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -40,7 +41,7 @@ func messageShape(m providers.Message) string {
 // the user's "question two", a tool call and its result.
 func historySessionRun(t *testing.T, srv *Server) (sessionID string, run store.Run) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if err := srv.RunOnce(ctx, runner.RunInput{Agent: "worker", UserID: "alice", Segments: oneUserSeg("question one")},
 		runner.RunCallbacks{OnRegistered: func(_, _, sid, _ string) { sessionID = sid }}); err != nil {
 		t.Fatal(err)
@@ -107,7 +108,7 @@ func TestResume_ContinuationDoesNotReplayALaterRunOfTheSession(t *testing.T) {
 	prov := &recordingScriptedProvider{scripts: [][]providers.Event{textTurnOf("answer one")}, defaultS: endTurn()}
 	srv := resumeAlignServer(t, prov)
 	sessionID, run := historySessionRun(t, srv)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	later, err := srv.store.CreateRun(ctx, sessionID, store.RunIdentity{AgentID: "a_history_later", UserID: "alice"})
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +149,7 @@ func TestResume_StatefulContinuationResumesFromTheSessionsState(t *testing.T) {
 	}
 	prov := &sigmaFedProvider{}
 	srv, _ := makeServer(t, prov, cfg)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "", "statefulchat", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +208,7 @@ func TestResume_StatefulContinuationAfterAnEarlierRunEndedMidActionKeepsItsMessa
 	}
 	prov := &sigmaFedProvider{}
 	srv, _ := makeServer(t, prov, cfg)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "", "statefulchat", "alice")
 	if err != nil {
 		t.Fatal(err)

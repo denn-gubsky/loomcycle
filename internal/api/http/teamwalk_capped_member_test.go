@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -57,7 +58,7 @@ func newCappedWalkHarness(t *testing.T) *walkHarness {
 
 func TestTeamMember_ACappedMemberIsAnErrorWithItsAnswerKept(t *testing.T) {
 	srv := cappedServer(t)
-	res, err := srv.runTeamMember(context.Background(), "capped", teamrun.Prompt{Input: "go"}, "")
+	res, err := srv.runTeamMember(authz.WithMode(context.Background(), authz.ModeCompat), "capped", teamrun.Prompt{Input: "go"}, "")
 	var capped *builtin.ChildCappedError
 	if !errors.As(err, &capped) || !strings.Contains(err.Error(), `sub-agent "capped" stopped at its iteration limit of 2`) {
 		t.Fatalf("capped member error = %v, want one naming the limit", err)
@@ -73,7 +74,7 @@ func TestTeamMember_ACappedMemberIsAnErrorWithItsAnswerKept(t *testing.T) {
 		t.Errorf("capped member's run = %s/%s (reported %q), want completed/max_iterations", run.Status, run.StopReason, res.Status)
 	}
 
-	res, err = srv.runTeamMember(context.Background(), "whole", teamrun.Prompt{Input: "go"}, "")
+	res, err = srv.runTeamMember(authz.WithMode(context.Background(), authz.ModeCompat), "whole", teamrun.Prompt{Input: "go"}, "")
 	if err != nil || res.Capped || res.Output != "whole answer" || res.Status != string(store.RunCompleted) {
 		t.Errorf("finished member = %+v, %v; want its answer and no error", res, err)
 	}
@@ -89,7 +90,7 @@ func TestTeamWalk_ACappedMemberFailsTheWalk(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(`{"op":"run","name":"capped-first","input":"go"}`))
 	r.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
-	h.srv.handleSubstrateTeamDef(rr, r.WithContext(alicePrincipal(r.Context())))
+	h.srv.handleSubstrateTeamDef(rr, r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat))))
 	if rr.Code == http.StatusOK || !strings.Contains(rr.Body.String(), `sub-agent \"capped\" stopped at its iteration limit of 2`) {
 		t.Errorf("op=run of a walk with a capped member = %d %s, want its error naming the limit", rr.Code, rr.Body)
 	}

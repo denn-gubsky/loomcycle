@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -196,7 +197,7 @@ func TestRestoreSnapshotHTTP_ResumedRunDoesNotActAsRestoringAdmin(t *testing.T) 
 		body, _ := json.Marshal(map[string]any{"json": json.RawMessage(envelope)})
 		req := httptest.NewRequest("POST", "/v1/_snapshots/inline/restore", bytes.NewReader(body))
 		req.SetPathValue("id", "inline")
-		req = req.WithContext(auth.WithPrincipal(req.Context(), restorerAdmin))
+		req = req.WithContext(auth.WithPrincipal(authz.WithMode(req.Context(), authz.ModeCompat), restorerAdmin))
 		w := httptest.NewRecorder()
 		srv.handleRestoreSnapshot(w, req)
 		if w.Code != http.StatusOK {
@@ -215,7 +216,7 @@ func TestRestoreSnapshotHTTP_ResumedRunDoesNotActAsRestoringAdmin(t *testing.T) 
 // connector's RestoreSnapshot with the caller's context, principal included.
 func TestRestoreSnapshotConnector_ResumedRunDoesNotActAsRestoringAdmin(t *testing.T) {
 	results, rec := resumedTenantRunTools(t, func(t *testing.T, srv *Server, envelope []byte) {
-		res, err := srv.RestoreSnapshot(auth.WithPrincipal(context.Background(), restorerAdmin), connector.RestoreSnapshotRequest{RawJSON: envelope})
+		res, err := srv.RestoreSnapshot(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), restorerAdmin), connector.RestoreSnapshotRequest{RawJSON: envelope})
 		if err != nil {
 			t.Fatalf("RestoreSnapshot: %v", err)
 		}

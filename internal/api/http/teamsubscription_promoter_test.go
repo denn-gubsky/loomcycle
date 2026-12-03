@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -82,7 +83,7 @@ func newPromoterHarnessGate(t *testing.T, gateOn bool) *promoterHarness {
 // run and (optionally) principal.
 func (h *promoterHarness) teamCall(run tools.RunIdentityValue, principal *auth.Principal, body string) map[string]any {
 	h.t.Helper()
-	ctx := tools.WithRunIdentity(context.Background(), run)
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), run)
 	if principal != nil {
 		ctx = auth.WithPrincipal(ctx, *principal)
 	}

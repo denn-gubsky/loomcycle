@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -109,7 +110,7 @@ func (h *docWalkHarness) post(body string) (int, string) {
 	h.t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r = r.WithContext(alicePrincipal(r.Context()))
+	r = r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat)))
 	rr := httptest.NewRecorder()
 	h.srv.handleSubstrateTeamDef(rr, r)
 	return rr.Code, rr.Body.String()

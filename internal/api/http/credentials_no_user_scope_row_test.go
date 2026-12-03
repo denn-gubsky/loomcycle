@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -39,7 +40,7 @@ func (p *identityRecorder) identities() []tools.RunIdentityValue {
 func TestRunOnce_ATriggersNoUserScopeIsRecordedOnTheRunsRow(t *testing.T) {
 	srv, _ := makeServer(t, answeringProvider(), resumeTreeConfig("scripted", "", ""))
 	for agentID, noUserScope := range map[string]bool{"a_hooked": true, "a_own": false} {
-		err := srv.RunOnce(context.Background(), runner.RunInput{
+		err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 			Agent: "resumer", AgentID: agentID, UserID: "alice", CredentialsNoUserScope: noUserScope,
 			Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 		}, runner.RunCallbacks{})
@@ -106,7 +107,7 @@ func TestRestartInput_AQueuedRunKeepsItsNoUserScope(t *testing.T) {
 func TestStartTeamWalk_TheWalkAndItsMembersRecordTheNoUserScope(t *testing.T) {
 	h := newTriggerWalkHarness(t)
 	seedTenantTeam(t, h.st, "acme", "pr-review", varsTeam)
-	runID, err := h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{
+	runID, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{
 		Team: "pr-review", Input: "the payload", TenantID: "acme", UserID: "u-42", CredentialsNoUserScope: true,
 	})
 	if err != nil {

@@ -119,7 +119,7 @@ func (f *fileTwinFixture) captureInto(t *testing.T, set *tools.EphemeralVolumeSe
 // sessionCtx is what an MCP session's call carries: the principal, and the
 // identity and grants the session stamps for it.
 func sessionCtx(p auth.Principal) context.Context {
-	ctx := auth.WithPrincipal(context.Background(), p)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: p.Subject, TenantID: p.TenantID, AgentID: "a_mcp-operator"})
 	ctx = tools.WithAgentName(ctx, "mcp-operator")
 	// Stamped as the MCP transport stamps it (internal/api/mcp/context.go):

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -41,7 +42,7 @@ func TestSubstrateAdminCtx_OperatorIsNotNarrowedByTheCapabilityCeiling(t *testin
 	}
 	for name, ctx := range map[string]context.Context{
 		"open-mode":       substrateAdminCtx(context.Background()),
-		"admin":           substrateAdminCtx(auth.WithPrincipal(context.Background(), auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}})),
+		"admin":           substrateAdminCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}})),
 		"tenant-operator": substrateAdminCtx(tenantOperatorCtx("acme")),
 	} {
 		if res := create(ctx, "wide-"+name); res.IsError {

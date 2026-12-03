@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -30,7 +31,7 @@ func memoryKeyWrite(t *testing.T, s *Server, p auth.Principal, method, key, body
 	mux.HandleFunc("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", s.handlePutMemoryEntry)
 	mux.HandleFunc("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", s.handleDeleteMemoryEntry)
 	req := httptest.NewRequest(method, "/v1/_memory/scopes/user/alice/keys/"+key, strings.NewReader(body)).
-		WithContext(auth.WithPrincipal(context.Background(), p))
+		WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	return rec

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -85,7 +86,7 @@ func newTerminalHarness(t *testing.T, reply string) *walkHarness {
 func readWalkRun(t *testing.T, srv *Server, runID string) agentResponse {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/v1/runs/"+runID, nil)
-	req = req.WithContext(alicePrincipal(req.Context()))
+	req = req.WithContext(alicePrincipal(authz.WithMode(req.Context(), authz.ModeCompat)))
 	rec := httptest.NewRecorder()
 	srv.Mux().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

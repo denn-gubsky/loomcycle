@@ -145,7 +145,7 @@ func aclResumeFixtureIn(t *testing.T, mode authz.Mode, bind bool, scripts map[st
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, err := st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{
 		DefID: "def_worker", Name: "u-def_worker", TenantID: "acme", Subject: "dev",
 		TokenHash: auth.HashToken(testTokenPepper, workerBearer), AllowedScopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},

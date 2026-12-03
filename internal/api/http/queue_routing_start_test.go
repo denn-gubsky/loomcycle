@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -204,7 +205,7 @@ func runOnceToEnd(s *Server, in runner.RunInput) error {
 		mu     sync.Mutex
 		failed error
 	)
-	err := s.RunOnce(context.Background(), in, runner.RunCallbacks{OnEvent: func(ev providers.Event) {
+	err := s.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, runner.RunCallbacks{OnEvent: func(ev providers.Event) {
 		mu.Lock()
 		defer mu.Unlock()
 		if ev.Type == providers.EventError && failed == nil {
@@ -223,7 +224,7 @@ func runOnceToEnd(s *Server, in runner.RunInput) error {
 // returns its session; the calls it made are forgotten.
 func (f *queueRouteFixture) finishFirstTurn(t *testing.T, segs []loop.PromptSegment) string {
 	t.Helper()
-	first := startRunOnce(f.s, context.Background(), runner.RunInput{Agent: "worker", Segments: segs})
+	first := startRunOnce(f.s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "worker", Segments: segs})
 	_, firstRun := first.ids(t)
 	if err := first.wait(t); err != nil {
 		t.Fatalf("first turn: %v", err)
@@ -335,7 +336,7 @@ func TestRunOnce_QueueAwareRunThatQueuedIsResolvedAgainWhenItStarts(t *testing.T
 	f := newQueueRouteFixture(t, true)
 	free := f.queueBehindHeldSlot(t)
 
-	started := startRunOnce(f.s, context.Background(), runner.RunInput{Agent: "worker", AgentID: "a_requeue", Segments: oneUserSeg("go")})
+	started := startRunOnce(f.s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "worker", AgentID: "a_requeue", Segments: oneUserSeg("go")})
 	_, runID := started.ids(t)
 	waitQueuedAgent(t, f.s.store, "a_requeue")
 	f.fillBusy(t)

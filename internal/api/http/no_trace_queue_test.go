@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -17,9 +18,9 @@ func TestNoTrace_AQueuedRunRecordsOnlyItsMode(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
 
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
 	_, holderRun := holder.ids(t)
-	queued := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Retention: retentionmode.None, Segments: oneUserSeg("waits")})
+	queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Retention: retentionmode.None, Segments: oneUserSeg("waits")})
 	_, runID := queued.ids(t)
 	waitRunStatus(t, s.store, runID, store.RunQueued)
 

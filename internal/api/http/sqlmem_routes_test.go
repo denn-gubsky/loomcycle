@@ -407,7 +407,7 @@ func TestSQLRoutes_AppTokenNeedsItsClientsSqlScopes(t *testing.T) {
 
 func TestRunDefineDeniedScopes_OnlyBehindTheSwitch(t *testing.T) {
 	f := newSQLRouteFixture(t)
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: "acme", Subject: "mia", Scopes: []string{auth.ScopeRunsCreate}})
+	ctx := auth.WithPrincipal(authz.WithMode(t.Context(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "mia", Scopes: []string{auth.ScopeRunsCreate}})
 	scopes := []string{"agent", "user", "tenant"}
 	if got := f.srv.runDefineDeniedScopes(ctx, nil, scopes); got != nil {
 		t.Fatalf("switch off = %v, want none (runs define as before)", got)
@@ -416,7 +416,7 @@ func TestRunDefineDeniedScopes_OnlyBehindTheSwitch(t *testing.T) {
 	if got := f.srv.runDefineDeniedScopes(ctx, nil, scopes); len(got) != 1 || got[0] != "tenant" {
 		t.Fatalf("switch on, member = %v, want [tenant]", got)
 	}
-	op := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(t.Context(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
 	if got := f.srv.runDefineDeniedScopes(op, nil, scopes); got != nil {
 		t.Fatalf("switch on, operator = %v, want none", got)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -78,7 +79,7 @@ func (l *eventLog) snapshot() []providers.Event {
 // child runs.
 func lockedParentCtx(t *testing.T, s *Server) (context.Context, *eventLog) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := s.store.CreateSession(ctx, "", "lead", "alice")
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -74,24 +75,24 @@ func TestSessionOwnershipOK_Matrix(t *testing.T) {
 		want bool
 	}{
 		{"no principal (open mode)", context.Background(), true},
-		{"legacy principal exempt", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "default", Subject: "default", Legacy: true}), true},
-		{"owner matches", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "alice"}), true},
+		{"legacy principal exempt", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "default", Subject: "default", Legacy: true}), true},
+		{"owner matches", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice"}), true},
 		// A person reads only its own conversations: a same-tenant DIFFERENT
 		// subject that is not a tenant operator is refused, isolated or not.
-		{"same tenant, different subject, member", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "mallory", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}), false},
-		{"same tenant, different subject, no scopes", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "mallory"}), false},
+		{"same tenant, different subject, member", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "mallory", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}), false},
+		{"same tenant, different subject, no scopes", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "mallory"}), false},
 		// A tenant operator reads every session of its tenant.
-		{"same tenant, tenant operator", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}), true},
+		{"same tenant, tenant operator", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}), true},
 		// The cross-TENANT boundary stays hard (the security property).
-		{"wrong tenant blocked", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "evil", Subject: "alice"}), false},
+		{"wrong tenant blocked", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "evil", Subject: "alice"}), false},
 		// Super-admin crosses tenants by design.
-		{"super-admin sees all", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "x", Scopes: []string{auth.ScopeAdmin}}), true},
+		{"super-admin sees all", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "x", Scopes: []string{auth.ScopeAdmin}}), true},
 		// RFC BX P2b: an ISOLATED member (substrate:user) is confined to its OWN
 		// sessions — its own is allowed, a same-tenant DIFFERENT subject is
 		// DENIED. This is the regression guard for the code-review CRITICAL
 		// finding.
-		{"isolated owner matches", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}}), true},
-		{"isolated, same tenant different subject BLOCKED", auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "mallory", Scopes: []string{auth.ScopeUser}}), false},
+		{"isolated owner matches", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}}), true},
+		{"isolated, same tenant different subject BLOCKED", auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "mallory", Scopes: []string{auth.ScopeUser}}), false},
 	}
 	for _, c := range cases {
 		if got := sessionOwnershipOK(c.ctx, sess); got != c.want {
@@ -117,7 +118,7 @@ func TestHandleMessages_RejectsCrossTenantSession(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/v1/sessions/"+sess.ID+"/messages", strings.NewReader(body))
 		r.SetPathValue("id", sess.ID)
 		r.Header.Set("Content-Type", "application/json")
-		r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{
+		r = r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{
 			TenantID: tenant, Subject: subject, Scopes: []string{auth.ScopeRunsCreate},
 		}))
 		rr := httptest.NewRecorder()
@@ -636,7 +637,7 @@ func TestAuthMiddleware_401UnknownToken(t *testing.T) {
 func TestApplyPrincipal_OverridesWireAndFallsBack(t *testing.T) {
 	s, _ := tokenAuthServer(t, "legacy")
 	// With a principal, the wire tenant/user are ignored.
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "alice"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice"})
 	tenant, subject := s.applyPrincipal(ctx, "forged-tenant", "forged-bob")
 	if tenant != "acme" || subject != "alice" {
 		t.Errorf("override = (%q,%q), want (acme,alice) — wire claims must be ignored", tenant, subject)
@@ -658,7 +659,7 @@ func TestApplyPrincipal_OverridesWireAndFallsBack(t *testing.T) {
 func TestApplyPrincipal_LegacyHonorsWireUserID(t *testing.T) {
 	s, _ := tokenAuthServer(t, "legacy")
 	legacy := auth.Principal{TenantID: "default", Subject: "default", Scopes: []string{auth.ScopeAdmin}, Legacy: true}
-	ctx := auth.WithPrincipal(context.Background(), legacy)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), legacy)
 
 	// Caller asserts user_id → honored; tenant stays the legacy default even if
 	// a wire tenant is supplied (tenant routing is a real isolation axis).

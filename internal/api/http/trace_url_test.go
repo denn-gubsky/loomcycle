@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // TestWhoami_ReportsTheTraceURLTemplate: the Web UI learns the operator's
@@ -42,7 +43,7 @@ func TestWhoami_NoTraceURLTemplateForAPendingUser(t *testing.T) {
 	cfg.Env.TraceURLTemplate = "https://grafana.example/explore?traceId={trace_id}"
 	srv, _ := makeServer(t, completingProvider(), cfg)
 	for _, pending := range []bool{true, false} {
-		ctx := auth.WithPrincipal(withUIAuth(context.Background(), uiAuth{pending: pending}), auth.Principal{TenantID: "acme", Subject: "pat"})
+		ctx := auth.WithPrincipal(withUIAuth(authz.WithMode(context.Background(), authz.ModeCompat), uiAuth{pending: pending}), auth.Principal{TenantID: "acme", Subject: "pat"})
 		rec := httptest.NewRecorder()
 		srv.handleWhoami(rec, httptest.NewRequest("GET", "/v1/_me", nil).WithContext(ctx))
 		if has := strings.Contains(rec.Body.String(), "trace_url_template"); has == pending {

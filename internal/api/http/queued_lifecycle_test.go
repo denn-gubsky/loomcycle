@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
@@ -103,10 +104,10 @@ func TestSnapshot_RestoreIntoAPausedRuntimeReturnsAndRunsOnResume(t *testing.T) 
 func TestRunOnce_QueuedRunEndedBeforeStartReleasesItsIdempotencyKey(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
-	callerCtx, callerGone := context.WithCancel(context.Background())
+	callerCtx, callerGone := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	first := startRunOnce(s, callerCtx, runner.RunInput{Agent: "r", ClientIdempotencyKey: "retry-me", Segments: oneUserSeg("the work")})
 	_, firstRun := first.ids(t)
 	callerGone()
@@ -115,7 +116,7 @@ func TestRunOnce_QueuedRunEndedBeforeStartReleasesItsIdempotencyKey(t *testing.T
 	}
 	waitRunStatus(t, s.store, firstRun, store.RunCancelled)
 
-	retry := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", ClientIdempotencyKey: "retry-me", Segments: oneUserSeg("the work")})
+	retry := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", ClientIdempotencyKey: "retry-me", Segments: oneUserSeg("the work")})
 	var retryRun string
 	select {
 	case ids := <-retry.registered:
@@ -169,10 +170,10 @@ func TestRunOnce_CancelledWhileQueuedPublishesItsEnd(t *testing.T) {
 	s.SetRunStateBus(bus)
 	sub := bus.Subscribe("qa")
 	defer sub.Close()
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
-	queued := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", UserID: "qa", Segments: oneUserSeg("waits")})
+	queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", UserID: "qa", Segments: oneUserSeg("waits")})
 	agentID, runID := queued.ids(t)
 	if _, ok := s.cancelReg.Cancel(agentID, "test"); !ok {
 		t.Fatal("cancel registry has no entry for the queued run")

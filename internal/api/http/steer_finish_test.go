@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -101,7 +102,7 @@ func TestTeamWalk_AMemberSentAMessageDuringItsFinalAnswerAnswersIt(t *testing.T)
 	}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.RunHandler(context.Background(), st, &teamrun.Task{Input: "go", WalkID: "wlk_late_steer"})
+		_, err := r.RunHandler(authz.WithMode(context.Background(), authz.ModeCompat), st, &teamrun.Task{Input: "go", WalkID: "wlk_late_steer"})
 		done <- err
 	}()
 
@@ -158,7 +159,7 @@ func TestRunOnce_AMessageSentAfterTheRunFinishedIsNotInFlight(t *testing.T) {
 	var code int
 	var body string
 	var registered, closed bool
-	err := h.srv.RunOnce(context.Background(), runner.RunInput{
+	err := h.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: "writer", UserID: "u1",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 	}, runner.RunCallbacks{

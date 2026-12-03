@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -238,7 +239,7 @@ func TestResumePausedRuns_StatefulRunRecoversItsState(t *testing.T) {
 	cfg.Env.AuthToken = ""
 	prov := &sigmaFedProvider{}
 	srv, _ := makeServer(t, prov, cfg)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	sess, err := srv.store.CreateSession(ctx, "", "statefulresumer", "alice")
 	if err != nil {
@@ -322,7 +323,7 @@ func TestMessages_AStatefulContinuationStartsFromTheSessionsState(t *testing.T) 
 	srv, _ := makeServer(t, prov, cfg)
 	ts := httptest.NewServer(srv.Mux())
 	defer ts.Close()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	sess, err := srv.store.CreateSession(ctx, "", "statefulchat", "alice")
 	if err != nil {
@@ -381,7 +382,7 @@ func TestRunOnce_AStatefulContinuationStartsFromTheSessionsState(t *testing.T) {
 	}
 	prov := &sigmaFedProvider{}
 	srv, _ := makeServer(t, prov, cfg)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	sess, err := srv.store.CreateSession(ctx, "", "statefulchat", "alice")
 	if err != nil {

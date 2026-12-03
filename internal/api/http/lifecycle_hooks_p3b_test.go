@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/codehook"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -76,7 +77,7 @@ func register(t *testing.T, s *Server, h *hooks.Hook) {
 // parentCtx is the context of a parent run's Agent tool call.
 func parentCtx(t *testing.T, s *Server) (context.Context, *[]providers.Event) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := s.store.CreateSession(ctx, "", "lead", "alice")
 	if err != nil {
 		t.Fatal(err)

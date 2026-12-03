@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -160,13 +161,13 @@ func TestResidentTombstone_TheEndingFollowsAddressing(t *testing.T) {
 	}
 	waitResidentGone(t, srv, runID)
 	for _, c := range residentStrangers {
-		caller := tools.WithRunIdentity(context.Background(), c.id)
+		caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 		if _, _, err := srv.pollResidentChild(caller, runID, 0); err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Errorf("%s: poll %v, want a bare not-found", c.name, err)
 		}
 	}
 	for _, c := range residentPeers {
-		caller := tools.WithRunIdentity(context.Background(), c.id)
+		caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 		if _, _, err := srv.pollResidentChild(caller, runID, 0); err == nil || !strings.Contains(err.Error(), "was closed") {
 			t.Errorf("%s: poll %v, want the ending", c.name, err)
 		}

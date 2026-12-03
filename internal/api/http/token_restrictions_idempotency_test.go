@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 )
@@ -45,7 +46,7 @@ func TestRestrictedToken_IdempotencyKeyDoesNotAnswerWithAnotherAgentsRun(t *test
 	}
 
 	// MCP spawn_run and the gRPC run starts go through the connector.
-	restricted := auth.WithPrincipal(context.Background(), auth.Principal{
+	restricted := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "dev", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},
 		Restrictions: auth.Restrictions{Agents: []string{"allowed"}},
 	})

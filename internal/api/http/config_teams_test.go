@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -51,7 +52,7 @@ func TestReconcileConfigTeams_AConfiguredStarterTeamIsArmedAndDisarmedWithTheYAM
 	srv, cleanup := channelFanFixture(t)
 	defer cleanup()
 	srv.SetTeamDefTool(&builtin.TeamDef{Store: srv.store})
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	rep, err := srv.ReconcileConfigTeams(ctx, map[string]config.Team{"waves": {Definition: json.RawMessage(subStarterGraph)}})
 	if err != nil || !reflect.DeepEqual(rep.Written, []string{"waves"}) {
@@ -104,7 +105,7 @@ func configTeamsGet(t *testing.T, srv *Server) (map[string]configTeamStatus, map
 // configuration did write.
 func TestConfigTeams_ReportsAWrittenTeamAndANameConflict(t *testing.T) {
 	h := newTriggerWalkHarness(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	plain := `{"entry":"a","states":[{"state":"a","handler":{"kind":"agent","agent":"writer"}},` +
 		`{"state":"done","handler":{"kind":"terminal"}}],"transitions":[{"from":"a","to":"done","on":"success"}]}`
 	res, _ := h.srv.teamDefTool.Execute(substrateAdminCtx(ctx),

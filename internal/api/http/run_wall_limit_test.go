@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -34,7 +35,7 @@ func TestMaxWallSeconds_ADetachedRunIsCancelledAtItsLimit(t *testing.T) {
 	s, _ := newGatedBatchServer(t, 4) // the gate is never opened: the run would wait forever
 	req := connector.SpawnRunRequest{Agent: "r", UserID: "u1", Segments: oneUserSeg("go"), MaxWallSeconds: 1}
 	start := time.Now()
-	res := batchOne(t, s, context.Background(), "detach", 0, req)
+	res := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "detach", 0, req)
 	if res.Status != "running" || res.RunID == "" {
 		t.Fatalf("detach = %+v, want a running child", res)
 	}
@@ -60,7 +61,7 @@ func TestMaxWallSeconds_ADetachedRunIsCancelledAtItsLimit(t *testing.T) {
 // A joined run reports the same end to its caller.
 func TestMaxWallSeconds_AJoinedRunReportsTheLimit(t *testing.T) {
 	s, _ := newGatedBatchServer(t, 4)
-	res := batchOne(t, s, context.Background(), "join", 0,
+	res := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "join", 0,
 		connector.SpawnRunRequest{Agent: "r", Segments: oneUserSeg("go"), MaxWallSeconds: 1})
 	if res.Status != "cancelled" || res.StopReason != WallLimitReason {
 		t.Errorf("join = %+v, want status cancelled with stop_reason %s", res, WallLimitReason)
@@ -95,7 +96,7 @@ func TestMaxWallSeconds_BoundsARunStartedOverHTTP(t *testing.T) {
 func TestMaxWallSeconds_ARunThatFinishesInTimeCompletes(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 4)
 	gate <- struct{}{}
-	res := batchOne(t, s, context.Background(), "join", 0,
+	res := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "join", 0,
 		connector.SpawnRunRequest{Agent: "r", Segments: oneUserSeg("go"), MaxWallSeconds: 30})
 	if res.Status != "completed" || res.FinalText != "partial" {
 		t.Errorf("join = %+v, want the run completed with its answer", res)
@@ -106,7 +107,7 @@ func TestMaxWallSeconds_OutOfRangeIsRefused(t *testing.T) {
 	s, _ := newGatedBatchServer(t, 4)
 	ts := httptest.NewServer(s.Mux())
 	t.Cleanup(ts.Close)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for _, n := range []int{-1, connector.MaxWallSecondsCeiling + 1} {
 		_, err := s.SpawnRunBatch(ctx, connector.BatchSpawnRequest{Mode: "detach",
 			Spawns: []connector.SpawnRunRequest{{Agent: "r", Segments: oneUserSeg("go"), MaxWallSeconds: n}}})
@@ -131,7 +132,7 @@ func TestMaxWallSeconds_OutOfRangeIsRefused(t *testing.T) {
 // A detached batch still refuses timeout_ms, and now says what to use.
 func TestSpawnRunBatch_DetachWithTimeoutPointsAtMaxWallSeconds(t *testing.T) {
 	s, _ := newGatedBatchServer(t, 4)
-	_, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{Mode: "detach", TimeoutMS: 1000,
+	_, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{Mode: "detach", TimeoutMS: 1000,
 		Spawns: []connector.SpawnRunRequest{{Agent: "r", Segments: oneUserSeg("go")}}})
 	if err == nil || !strings.Contains(err.Error(), "max_wall_seconds") {
 		t.Errorf("err = %v, want the refusal to name max_wall_seconds", err)

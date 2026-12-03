@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -27,7 +28,7 @@ func TestSpawnRun_ClassifiesTheTypedErrorItIsAboutToDestroy(t *testing.T) {
 	// RunOnce rejects a user_id outside [A-Za-z0-9_-]{1,128} with
 	// fmt.Errorf("%w: ...", runner.ErrInvalidArgument) — a real typed error
 	// on the real path, reachable with no fixture.
-	res, err := s.SpawnRun(context.Background(), connector.SpawnRunRequest{
+	res, err := s.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{
 		Agent:  "any",
 		UserID: "not a valid user id!!",
 	})
@@ -64,7 +65,7 @@ func TestSpawnRun_UnclassifiableFailureLeavesErrorInfoNil(t *testing.T) {
 
 	// No agent configured and a valid user_id: the failure comes from
 	// resolution//plumbing rather than a sentinel this runtime classifies.
-	res, err := s.SpawnRun(context.Background(), connector.SpawnRunRequest{
+	res, err := s.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{
 		Agent:  "definitely-not-configured",
 		UserID: "valid-user",
 	})

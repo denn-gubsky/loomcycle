@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 )
@@ -118,7 +119,7 @@ func TestRunSpan_ACancelledRunIsAnErrorDescribedCancelled(t *testing.T) {
 	mcpSrv := lcmcp.New(lcmcp.Config{Connector: s, Logger: slog.New(slog.DiscardHandler)})
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_run","arguments":{"agent":"r","user_id":"u1","timeout_ms":300,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}}}` + "\n"
 	var stdout bytes.Buffer
-	if err := mcpSrv.Serve(context.Background(), strings.NewReader(in), &stdout); err != nil {
+	if err := mcpSrv.Serve(authz.WithMode(context.Background(), authz.ModeCompat), strings.NewReader(in), &stdout); err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
 
