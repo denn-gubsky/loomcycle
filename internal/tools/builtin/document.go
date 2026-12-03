@@ -2701,6 +2701,13 @@ func (d *Document) createDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 		}
 	}
 	rootID := newDocID()
+	// The root is visible once inserted, before its empty body is written: held
+	// under update_chunk's lease until then, as create_chunk holds a new chunk (F-5).
+	releaseRoot, err := d.holdChunkUpdateLease(ctx, key, rootID)
+	if err != nil {
+		return errFrom("create_document: "+err.Error(), err), nil
+	}
+	defer releaseRoot()
 	// type/status are set on the root chunk (the authoritative kind/state) AND
 	// mirrored to the documents row (the denormalized copy query_documents /
 	// get_document read). They start in sync here; update_chunk keeps them so.
@@ -2718,6 +2725,7 @@ func (d *Document) createDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 	if err := d.writeBodyAs(store.WithChangeDocument(ctx, docID), mscope, key, rootID, "", "", nil, in.bodyOrigin); err != nil {
 		return errFrom("create_document: root body: "+err.Error(), err), nil
 	}
+	releaseRoot()
 	// A DOCUMENT'S ROOT CAN BE THE ENTITY ITSELF (RFC CV decision 1). When the
 	// caller names the entity pair AND a natural key, the root chunk gets the
 	// sidecar that makes it an entity node — so the subject node and the document
@@ -3605,6 +3613,14 @@ func (d *Document) createChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	}
 	now := time.Now().UnixNano()
 	id := newDocID()
+	// The row is visible once inserted, before its body is written: held under
+	// update_chunk's lease until the first body lands, so an update_chunk of the new
+	// chunk in between waits instead of having its body overwritten (F-5).
+	release, err := d.holdChunkUpdateLease(ctx, key, id)
+	if err != nil {
+		return errFrom("create_chunk: "+err.Error(), err), nil
+	}
+	defer release()
 	// The shift (after_id) + insert must be atomic — a txn so a concurrent read
 	// never sees the gap between "shifted" and "inserted".
 	insert := func(exec func(stmt string, args ...any) error) error {
@@ -3643,6 +3659,7 @@ func (d *Document) createChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	if err := d.recordRevision(ctx, key, id, 1, in.Body); err != nil {
 		return errFrom("create_chunk: history: "+err.Error(), err), nil
 	}
+	release()
 	// Derive this chunk's inline [[name]] link edges from its body (RFC BS Phase
 	// 2a). A body with no resolvable name-links materializes no edges.
 	if err := d.reconcileNameLinks(ctx, key, id, in.Body); err != nil {
@@ -3854,6 +3871,14 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	if !ok {
 		return errNotFound("set_asset: no such chunk: "+in.ID, "Create the chunk with op=create_chunk first, then pass its id."), nil
 	}
+	// From the revision bump to the fields write, under update_chunk's lease: the
+	// write below reads the body and writes it back, so an update_chunk between the
+	// two would lose its body (F-5).
+	release, err := d.holdChunkUpdateLease(ctx, key, in.ID)
+	if err != nil {
+		return errFrom("set_asset: "+err.Error(), err), nil
+	}
+	defer release()
 	now := time.Now().UnixNano()
 	// Upsert the asset row + mark the chunk type=image in ONE transaction
 	// (portable upsert = delete-then-insert — no ON CONFLICT dialect split).
@@ -4194,6 +4219,27 @@ func (d *Document) holdChunkUpdateLease(ctx context.Context, key sqlmem.ScopeKey
 	}
 }
 
+// writeNewRootBody runs write, the first body a caller puts on the root of a
+// document create_document just made, unless an update_chunk reached the root first:
+// that update holds a newer revision, so its body stands and write is skipped. Both
+// the check and write run under update_chunk's lease, so no update lands between
+// them (F-5).
+func (d *Document) writeNewRootBody(ctx context.Context, key sqlmem.ScopeKey, rootID string, write func() error) error {
+	release, err := d.holdChunkUpdateLease(ctx, key, rootID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	rev, err := d.chunkRevision(ctx, key, rootID)
+	if err != nil {
+		return err
+	}
+	if rev != 1 {
+		return nil
+	}
+	return write()
+}
+
 // writeChunkUpdate is update_chunk's write, once every check has passed.
 func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, row chunkRow, in docInput,
 	present map[string]json.RawMessage, retype *subjectRetype, retiring bool, retireSubtree []string,
@@ -4325,6 +4371,15 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 	if hasBody || hasFields {
 		if err := d.writeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields); err != nil {
 			return errFrom("update_chunk: body: "+err.Error(), err), nil
+		}
+		// A delete takes no lease: it removes the row, then the body. One that ran
+		// after the claim has removed the body before this write, so the write
+		// would outlive the row. Looked up after the write, so whichever order the
+		// two land in, no body is left (F-5 follow-up). A raw lookup: getChunkRow
+		// answers "absent" for a withheld chunk, which must keep its body.
+		if res, err := d.query(ctx, key, `SELECT 1 FROM chunks WHERE id = ?`, in.ID); err == nil && len(res.Rows) == 0 {
+			_, _ = d.deleteBody(ctx, row.DocumentID, direntTenant(ctx), mscope, docMemScopeID(mscope, key), in.ID)
+			return errNotFound("update_chunk: the chunk was deleted while this update ran: "+in.ID, ""), nil
 		}
 		// Re-derive [[name]] link edges only when the BODY actually changed (RFC BS
 		// Phase 2a). A fields-only update preserves the body verbatim, so its links
@@ -6771,7 +6826,9 @@ func (d *Document) importMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		}
 		_ = json.Unmarshal([]byte(cd.Text), &cdOut)
 		pathWarnings = cdOut.Warnings
-		if err := d.putBody(store.WithChangeDocument(ctx, docID), mscope, key, rootID, first.typ, first.body, first.fields, bodyOrigin, stamp); err != nil {
+		if err := d.writeNewRootBody(ctx, key, rootID, func() error {
+			return d.putBody(store.WithChangeDocument(ctx, docID), mscope, key, rootID, first.typ, first.body, first.fields, bodyOrigin, stamp)
+		}); err != nil {
 			return errFrom("import_md: root body: "+err.Error(), err), nil
 		}
 		if first.typ != "" || first.status != "" {

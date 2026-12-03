@@ -143,6 +143,12 @@ func (d *Document) rewriteMention(ctx context.Context, sc renameScope, m renameM
 // was read at, with its revision history, as an edit leaves it. false when another
 // writer moved the revision meanwhile, and nothing was written.
 func (d *Document) rewriteEntryBody(ctx context.Context, sc renameScope, row chunkRow, id, body string, fields json.RawMessage) (bool, error) {
+	// Claim to body under update_chunk's lease, as update_chunk writes (F-5).
+	release, err := d.holdChunkUpdateLease(ctx, sc.key, id)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	bumped, err := d.execCount(ctx, sc.key, `UPDATE chunks SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`,
 		time.Now().UnixNano(), id, row.Revision)
 	if err != nil || bumped == 0 {
@@ -236,6 +242,13 @@ var classificationTypeFields = []string{"applied_type", "proposed_type"}
 // keeps changing is left, to read through @renamed_from.
 func (d *Document) rewriteClassificationRecord(ctx context.Context, sc renameScope, root string,
 	edit func(json.RawMessage) (json.RawMessage, bool)) (int, error) {
+	// Read to write under update_chunk's lease: the body read here is written back,
+	// so an update_chunk between the two would lose its body (F-5).
+	release, err := d.holdChunkUpdateLease(ctx, sc.key, root)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	for attempt := 0; attempt < 3; attempt++ {
 		// Only the columns every scope has had from the start: a pre-split scope from an
 		// older build may lack later ones (valid_at), and a missing column must not stop

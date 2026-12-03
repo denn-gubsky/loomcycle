@@ -237,6 +237,14 @@ func (d *Document) chunkByNaturalKey(ctx context.Context, key sqlmem.ScopeKey, n
 // updateChunkForUpsert applies the supplied fields to an existing chunk without a
 // revision check (see upsertChunk). Absent fields are left alone.
 func (d *Document) updateChunkForUpsert(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, chunkID string, in docInput) error {
+	// The revision bump and the body write below are one write of the chunk: under
+	// update_chunk's lease, no update_chunk lands between them and has its body
+	// overwritten by this one's (F-5).
+	release, err := d.holdChunkUpdateLease(ctx, key, chunkID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	sets := []string{"updated_at = ?", "revision = revision + 1"}
 	args := []any{time.Now().UnixNano()}
 	if in.Title != "" {

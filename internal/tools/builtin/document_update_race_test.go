@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,17 +14,20 @@ import (
 
 // beforeBodyWrite runs hook once, just before the first chunk-body write whose
 // value contains marker: the moment between update_chunk's revision claim and its
-// body write.
+// body write. Later writes never wait for the hook (a sync.Once would hold them until
+// it returns, so a matching write by the other writer could never land first).
 type beforeBodyWrite struct {
 	store.Store
 	marker string
-	once   sync.Once
+	fired  atomic.Bool
 	hook   func()
 }
 
 func (w *beforeBodyWrite) fire(key string, value json.RawMessage) {
 	if strings.HasPrefix(key, chunkBodyKeyPrefix) && strings.Contains(string(value), w.marker) {
-		w.once.Do(w.hook)
+		if w.fired.CompareAndSwap(false, true) {
+			w.hook()
+		}
 	}
 }
 
