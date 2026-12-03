@@ -42,11 +42,11 @@ declared.
 
 ## Listening and waking
 
-When a top-level interactive run declares channels, it listens to each
+When a top-level run declares channels, it listens to each
 `from: "app"` channel (unless declared `listen: false`) and to `_runtime`:
 their messages reach you as turns, shown as from the workspace's application,
 or from the runtime. A message on a channel declared `wake: true`, or on
-`_runtime`, wakes you while you wait for input. The answer to the
+`_runtime`, wakes you while you wait for input in an interactive run. The answer to the
 declaration lists what you listen to.
 
 A sub-agent, a run in the `stateful` context mode, or a run on a runtime
