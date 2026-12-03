@@ -87,3 +87,10 @@ export { loadFactEdges, EDGE_PAGE_CAP } from "./lib/edgePages";
 // typing their own wrappers.
 export type { MemoryDataSource } from "./components/MemoryViewRoot";
 export type { MemoryBrowseOptions } from "./lib/dataLayer";
+
+// Localization (RFC HQ). The bundles are subpath exports —
+// `@loomcycle/memory-view/locales/uk`, `…/ru` — and <MemoryView> takes `locale`,
+// `catalogs` and `overrides`, or inherits them from a LoomcycleI18nProvider.
+// The English and namespace are exported for a host that writes its own bundle.
+export type { MemoryViewLocale } from "./components/MemoryViewRoot";
+export { en as memoryViewEnglish, NAMESPACE as MEMORY_VIEW_NAMESPACE } from "./i18n/en";

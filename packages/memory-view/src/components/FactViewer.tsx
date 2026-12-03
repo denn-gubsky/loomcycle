@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import { useMvT } from "../i18n/text";
 import type { FactRow, MemoryScope } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
 import Splitter from "./Splitter";
@@ -30,14 +32,16 @@ export interface FactViewerProps {
 
 type ClassFilter = "" | "derived" | "evidential";
 
-const CLASSES: { value: ClassFilter; label: string; title: string }[] = [
-  { value: "", label: "all", title: "Every class of fact" },
-  { value: "derived", label: "derived", title: "Machine-distilled facts" },
-  { value: "evidential", label: "evidential", title: "Evidential facts — pinned sources" },
-];
+const CLASSES = [
+  { value: "", label: "facts.class.all", title: "facts.class.allTitle" },
+  { value: "derived", label: "facts.class.derived", title: "facts.class.derivedTitle" },
+  { value: "evidential", label: "facts.class.evidential", title: "facts.class.evidentialTitle" },
+] as const satisfies readonly { value: ClassFilter; label: string; title: string }[];
 
 export default function FactViewer({ scope = "user", scopeId, onRunConsolidation }: FactViewerProps) {
   const data = useMemoryData();
+  const t = useMvT();
+  const fmt = useFormat();
   const [facts, setFacts] = useState<FactRow[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -97,17 +101,17 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
   const addItems: ActionMenuItem[] = [
     {
       key: "remember",
-      label: "remember a fact…",
-      title: "Write down one sentence to remember, as you want it recorded",
+      label: t("facts.remember"),
+      title: t("facts.rememberTitle"),
       run: () => setRememberOpen(true),
     },
   ];
   if (onRunConsolidation) {
     addItems.push({
       key: "consolidate",
-      label: "run consolidation…",
+      label: t("facts.consolidate"),
       // Staging, not starting: the host previews the pass before anything spends tokens.
-      title: "Read this subject's unconsolidated chats and distil durable facts. Nothing runs until you confirm it.",
+      title: t("facts.consolidateTitle"),
       run: () => onRunConsolidation(scopeId ?? ""),
     });
   }
@@ -117,7 +121,7 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
   const list = (
     <div className="mv-pane">
       <div className="mv-toolbar">
-        <div className="mv-segmented" role="group" aria-label="Class">
+        <div className="mv-segmented" role="group" aria-label={t("facts.classGroup")}>
           {CLASSES.map((c) => (
             <button
               key={c.value || "all"}
@@ -125,48 +129,54 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
               aria-pressed={classFilter === c.value}
               className={classFilter === c.value ? "active" : undefined}
               onClick={() => setClassFilter(c.value)}
-              title={c.title}
+              title={t(c.title)}
             >
-              {c.label}
+              {t(c.label)}
             </button>
           ))}
         </div>
-        <div className="mv-segmented mv-toggles" role="group" aria-label="Include">
+        <div className="mv-segmented mv-toggles" role="group" aria-label={t("facts.includeGroup")}>
           <button
             type="button"
             aria-pressed={includeRetired}
             className={includeRetired ? "active" : undefined}
             onClick={() => setIncludeRetired(!includeRetired)}
-            title="Include retired (superseded) facts"
-            aria-label="Include retired facts"
+            title={t("facts.includeRetiredTitle")}
+            aria-label={t("facts.includeRetiredLabel")}
           >
-            retired
+            {t("facts.includeRetired")}
           </button>
           <button
             type="button"
             aria-pressed={includeRefuted}
             className={includeRefuted ? "active" : undefined}
             onClick={() => setIncludeRefuted(!includeRefuted)}
-            title="Include refused facts — withheld from recall, never deleted"
-            aria-label="Include refused facts"
+            title={t("facts.includeRefusedTitle")}
+            aria-label={t("facts.includeRefusedLabel")}
           >
-            refused
+            {t("facts.includeRefused")}
           </button>
         </div>
         <div className="mv-toolbar-actions">
-          <ActionMenu label="Add" items={addItems} />
-          <button type="button" className="mv-icon-btn" onClick={reload} title="Reload" aria-label="Reload">
+          <ActionMenu label={t("facts.add")} items={addItems} />
+          <button
+            type="button"
+            className="mv-icon-btn"
+            onClick={reload}
+            title={t("common.reload")}
+            aria-label={t("common.reload")}
+          >
             <MvIcon kind="reload" />
           </button>
-          <CollapseButton label="fact list" onClick={() => setListHidden(true)} />
+          <CollapseButton label={t("facts.collapse")} onClick={() => setListHidden(true)} />
         </div>
       </div>
       <div className="mv-find" role="search">
         <input
           type="search"
           className="mv-find-input"
-          placeholder="type (exact)…"
-          aria-label="Filter facts by type (exact)"
+          placeholder={t("facts.typePlaceholder")}
+          aria-label={t("facts.typeLabel")}
           value={typeInput}
           onChange={(e) => setTypeInput(e.target.value)}
         />
@@ -178,8 +188,8 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
             type="button"
             className="mv-icon-btn"
             onClick={() => setRememberOpen(false)}
-            aria-label="Close remember a fact"
-            title="Close"
+            aria-label={t("facts.closeRemember")}
+            title={t("common.close")}
           >
             <MvIcon kind="close" />
           </button>
@@ -188,9 +198,9 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
       <CoverageBar scope={scope} scopeId={scopeId} reloadKey={reloadKey} />
       <div className="mv-tree-box">
         {facts.length === 0 ? (
-          <div className="mv-tree-empty">{loading ? "loading…" : "no facts"}</div>
+          <div className="mv-tree-empty">{loading ? t("common.loading") : t("facts.none")}</div>
         ) : (
-          <ul className="etree" role="tree" aria-label="Facts" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("facts.tree")} onKeyDown={treeKeyDown}>
             {facts.map((f, i) => (
               <TreeItem
                 key={f.id}
@@ -209,7 +219,7 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
             ))}
             {truncated && (
               <li role="none" className="mv-tree-note">
-                more facts not shown — refine the filters
+                {t("facts.truncated")}
               </li>
             )}
           </ul>
@@ -220,14 +230,14 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
 
   const detail = (
     <div className="mv-pane">
-      {!selectedId && <div className="mv-empty">Pick a fact to inspect it.</div>}
+      {!selectedId && <div className="mv-empty">{t("facts.pick")}</div>}
       {selectedId && (
         <div className="mv-detail">
           <DetailHeader
             crumbs={[
-              { label: scope, title: `${scope} scope` },
+              { label: scope, title: t("common.scopeTitle", { scope }) },
               ...(scopeId ? [{ label: scopeId }] : []),
-              { label: "facts" },
+              { label: t("facts.crumb") },
               { label: selectedFact?.title || selectedId, title: selectedId },
             ]}
           />
@@ -256,9 +266,9 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
         onHandleDoubleClick={() => setListHidden(true)}
         leftRail={
           <PaneRail
-            label="fact list"
-            count={`${facts.length.toLocaleString("en-US")}${truncated ? "+" : ""}`}
-            countLabel={`${facts.length.toLocaleString("en-US")}${truncated ? "+" : ""} facts`}
+            label={t("facts.show")}
+            count={`${fmt.number(facts.length)}${truncated ? "+" : ""}`}
+            countLabel={t(truncated ? "facts.railCountFloor" : "facts.railCount", { count: facts.length })}
             onExpand={() => setListHidden(false)}
           />
         }
@@ -272,22 +282,23 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
 
 // FactMarks are a fact row's badges at its right edge: type, class, retired, refused.
 function FactMarks({ fact: f }: { fact: FactRow }) {
+  const t = useMvT();
   return (
     <span className="etree-marks">
       {f.type && (
-        <span className="fact-type-badge" title={`type: ${f.type}`}>
+        <span className="fact-type-badge" title={t("facts.typeTitle", { type: f.type })}>
           {f.type}
         </span>
       )}
       {f.entity.class === "evidential" && (
-        <span className="fact-class-badge fact-class-source" title="evidential — a pinned source">
-          source
+        <span className="fact-class-badge fact-class-source" title={t("facts.sourceTitle")}>
+          {t("badge.source")}
         </span>
       )}
-      {f.entity.retired && <span className="fact-retired-badge">retired</span>}
+      {f.entity.retired && <span className="fact-retired-badge">{t("badge.retired")}</span>}
       {factVerdict(f.entity).state === "withheld" && (
-        <span className="fact-verdict-badge fact-verdict-withheld" title="refused by a verdict — withheld, not deleted">
-          refused
+        <span className="fact-verdict-badge fact-verdict-withheld" title={t("facts.refusedTitle")}>
+          {t("badge.refused")}
         </span>
       )}
     </span>

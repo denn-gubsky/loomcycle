@@ -1,3 +1,5 @@
+import { Fragment, type ReactNode } from "react";
+import { useFormat } from "@loomcycle/i18n";
 import type {
   MemoryEmbedModelStats,
   MemoryEmbeddingMeta,
@@ -7,7 +9,8 @@ import type {
 } from "../types";
 import type { MemoryDataLayer } from "../lib/dataLayer";
 import { countLabel, keyPath } from "../lib/keyTree";
-import { formatTime, setTime } from "../lib/entryTime";
+import { setTime } from "../lib/entryTime";
+import { useMvT, type MvT } from "../i18n/text";
 import { DetailHeader, MetaGrid, type Crumb } from "./Pane";
 
 // The Entries tab's right pane, one view per kind of tree selection: a key
@@ -25,14 +28,20 @@ export interface CrumbBase {
   onSelectSubject: () => void;
 }
 
-function baseCrumbs(b: CrumbBase): Crumb[] {
-  return [{ label: b.scope, title: `${b.scope} scope` }, { label: b.subjectLabel, onClick: b.onSelectSubject }];
+function baseCrumbs(b: CrumbBase, t: MvT): Crumb[] {
+  return [
+    { label: b.scope, title: t("common.scopeTitle", { scope: b.scope }) },
+    { label: b.subjectLabel, onClick: b.onSelectSubject },
+  ];
 }
 
+// Time renders a wire timestamp in the page's locale, keeping the raw value
+// when it does not parse (shown rather than hidden: it is still data).
 function Time({ t }: { t: string }) {
+  const fmt = useFormat();
   return (
     <time dateTime={t} title={t}>
-      {formatTime(t)}
+      {fmt.dateTime(t)}
     </time>
   );
 }
@@ -52,10 +61,15 @@ export function EntryDetail({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const t = useMvT();
   const path = keyPath(entry.key);
   const crumbs: Crumb[] = [
-    ...baseCrumbs(base),
-    ...path.folders.map((f) => ({ label: f.name || "(empty)", title: f.prefix, onClick: () => onSelectFolder(f.prefix) })),
+    ...baseCrumbs(base, t),
+    ...path.folders.map((f) => ({
+      label: f.name || t("common.emptySegment"),
+      title: f.prefix,
+      onClick: () => onSelectFolder(f.prefix),
+    })),
     { label: path.leaf, title: entry.key },
   ];
   const expires = setTime(entry.expires_at);
@@ -68,11 +82,11 @@ export function EntryDetail({
         crumbs={crumbs}
         actions={
           <>
-            <button type="button" className="mv-btn mv-btn-primary" onClick={onEdit} title="Edit this entry">
-              Edit
+            <button type="button" className="mv-btn mv-btn-primary" onClick={onEdit} title={t("entry.editTitle")}>
+              {t("entry.edit")}
             </button>
-            <button type="button" className="mv-btn mv-btn-danger" onClick={onDelete} title="Delete this entry">
-              Delete
+            <button type="button" className="mv-btn mv-btn-danger" onClick={onDelete} title={t("entry.deleteTitle")}>
+              {t("entry.delete")}
             </button>
           </>
         }
@@ -80,15 +94,15 @@ export function EntryDetail({
       <div className="mv-detail-body">
         <MetaGrid
           rows={[
-            ["key", <code>{entry.key}</code>],
-            ["created", entry.created_at ? <Time t={entry.created_at} /> : null],
-            ["updated", entry.updated_at ? <Time t={entry.updated_at} /> : null],
-            ["expires", expires && <Time t={expires} />],
-            ["observed", observed && <Time t={observed} />],
-            ["valid from", validAt && <Time t={validAt} />],
-            ["valid until", invalidAt && <Time t={invalidAt} />],
+            [t("common.key"), <code>{entry.key}</code>],
+            [t("entry.created"), entry.created_at ? <Time t={entry.created_at} /> : null],
+            [t("entry.updated"), entry.updated_at ? <Time t={entry.updated_at} /> : null],
+            [t("entry.expires"), expires && <Time t={expires} />],
+            [t("entry.observed"), observed && <Time t={observed} />],
+            [t("entry.validFrom"), validAt && <Time t={validAt} />],
+            [t("entry.validUntil"), invalidAt && <Time t={invalidAt} />],
             [
-              "embedding",
+              t("entry.embedding"),
               embedding && (
                 <code>
                   {embedding.provider}/{embedding.model} · {embedding.dimension}d
@@ -97,7 +111,7 @@ export function EntryDetail({
             ],
           ]}
         />
-        <div className="mv-section-label">value</div>
+        <div className="mv-section-label">{t("common.value")}</div>
         <pre className="mv-json">{prettyJSON(entry.value)}</pre>
       </div>
     </div>
@@ -115,11 +129,16 @@ export function FolderDetail({
   count: { n: number; exact: boolean } | null;
   onSelectFolder: (prefix: string) => void;
 }) {
+  const t = useMvT();
   // keyPath of the prefix yields its own folders (the last one being this).
   const folders = keyPath(prefix).folders;
   const crumbs: Crumb[] = [
-    ...baseCrumbs(base),
-    ...folders.map((f) => ({ label: f.name || "(empty)", title: f.prefix, onClick: () => onSelectFolder(f.prefix) })),
+    ...baseCrumbs(base, t),
+    ...folders.map((f) => ({
+      label: f.name || t("common.emptySegment"),
+      title: f.prefix,
+      onClick: () => onSelectFolder(f.prefix),
+    })),
   ];
   return (
     <div className="mv-detail">
@@ -127,16 +146,11 @@ export function FolderDetail({
       <div className="mv-detail-body">
         <MetaGrid
           rows={[
-            ["prefix", <code>{prefix}</code>],
-            ["keys", count ? countLabel(count.n, count.exact) : null],
+            [t("folder.prefix"), <code>{prefix}</code>],
+            [t("folder.keys"), count ? countLabel(count.n, count.exact, "keys", t) : null],
           ]}
         />
-        {count && !count.exact && (
-          <p className="mv-note">
-            The listing stopped at its limit, so this is a floor. Type a longer prefix in the filter to
-            see the rest.
-          </p>
-        )}
+        {count && !count.exact && <p className="mv-note">{t("folder.floorNote")}</p>}
       </div>
     </div>
   );
@@ -168,30 +182,35 @@ export function SubjectDetail({
   m: SubjectMaintenance;
   onNewEntry: () => void;
 }) {
-  const crumbs: Crumb[] = [{ label: base.scope, title: `${base.scope} scope` }, { label: base.subjectLabel }];
+  const t = useMvT();
+  const fmt = useFormat();
+  const crumbs: Crumb[] = [
+    { label: base.scope, title: t("common.scopeTitle", { scope: base.scope }) },
+    { label: base.subjectLabel },
+  ];
   const embedded = m.embedStats !== null && m.embedStats.length > 0;
   return (
     <div className="mv-detail">
       <DetailHeader
         crumbs={crumbs}
         actions={
-          <button type="button" className="mv-btn" onClick={onNewEntry} title="Set a new memory entry here">
-            + New entry
+          <button type="button" className="mv-btn" onClick={onNewEntry} title={t("subject.newEntryTitle")}>
+            {t("subject.newEntry")}
           </button>
         }
       />
       <div className="mv-detail-body">
         <MetaGrid
           rows={[
-            ["keyspace", tenantWide ? "one keyspace, shared across the tenant" : null],
-            ["keys", summary ? countLabel(summary.key_count, true) : null],
-            ["size", summary ? formatBytes(summary.bytes) : null],
-            ["updated", summary && setTime(summary.updated_at) ? <Time t={summary.updated_at} /> : null],
+            [t("subject.keyspace"), tenantWide ? t("subject.oneKeyspace") : null],
+            [t("folder.keys"), summary ? countLabel(summary.key_count, true, "keys", t) : null],
+            [t("subject.size"), summary ? fmt.bytes(summary.bytes) : null],
+            [t("entry.updated"), summary && setTime(summary.updated_at) ? <Time t={summary.updated_at} /> : null],
           ]}
         />
-        <div className="mv-section-label">embeddings in the {base.scope} scope</div>
-        {m.embedStats === null && <p className="mv-note">not configured — vector search is not available.</p>}
-        {m.embedStats !== null && m.embedStats.length === 0 && <p className="mv-note">no embedded rows.</p>}
+        <div className="mv-section-label">{t("subject.embeddingsIn", { scope: base.scope })}</div>
+        {m.embedStats === null && <p className="mv-note">{t("subject.notConfigured")}</p>}
+        {m.embedStats !== null && m.embedStats.length === 0 && <p className="mv-note">{t("subject.noEmbedded")}</p>}
         {embedded && (
           <>
             <div className="embed-badge-row">
@@ -199,41 +218,43 @@ export function SubjectDetail({
                 <span
                   key={s.provider + "/" + s.model + "/" + s.dimension}
                   className="embed-badge"
-                  title={`${s.row_count} row(s) under this model, dim=${s.dimension}`}
+                  title={t("subject.embedBadgeTitle", { count: s.row_count, dim: String(s.dimension) })}
                 >
                   {s.provider}/{s.model}
-                  <span className="embed-badge-count">×{s.row_count}</span>
+                  <span className="embed-badge-count">×{fmt.number(s.row_count)}</span>
                 </span>
               ))}
             </div>
-            <div className="mv-section-label">maintenance for this {tenantWide ? "keyspace" : "subject"}</div>
+            <div className="mv-section-label">
+              {tenantWide ? t("subject.maintKeyspace") : t("subject.maintSubject")}
+            </div>
             <div className="mv-actions-row">
               <button
                 type="button"
                 className="mv-btn"
                 disabled={m.reembedBusy}
                 onClick={m.onReembedPlan}
-                title="See which rows would be re-embedded under the current embedder"
+                title={t("subject.reembedPlanTitle")}
               >
-                {m.reembedBusy ? "…" : "reembed plan"}
+                {m.reembedBusy ? "…" : t("subject.reembedPlan")}
               </button>
               <button
                 type="button"
                 className="mv-btn"
                 disabled={m.maintBusy}
                 onClick={() => m.onMaint("backfill", true)}
-                title="See which rows carry NO embedding — what enabling an embedder after the rows were written leaves behind"
+                title={t("subject.backfillPlanTitle")}
               >
-                {m.maintBusy ? "…" : "backfill plan"}
+                {m.maintBusy ? "…" : t("subject.backfillPlan")}
               </button>
               <button
                 type="button"
                 className="mv-btn"
                 disabled={m.maintBusy}
                 onClick={() => m.onMaint("purge", true)}
-                title="See which rows carry an embedding but have no indexable text to justify one"
+                title={t("subject.purgePlanTitle")}
               >
-                {m.maintBusy ? "…" : "purge plan"}
+                {m.maintBusy ? "…" : t("subject.purgePlan")}
               </button>
             </div>
           </>
@@ -269,29 +290,37 @@ function ReembedBanner(props: {
   onDismiss: () => void;
 }) {
   const { banner, busy, onCommit, onDismiss } = props;
+  const t = useMvT();
+  const fmt = useFormat();
+  const model = (
+    <code>
+      {banner.current_embedder.provider}/{banner.current_embedder.model}
+    </code>
+  );
   if (banner.dry_run) {
     return (
       <div className="reembed-banner reembed-dryrun">
         <div className="reembed-summary">
-          <strong>{banner.rows_to_reembed}</strong> row{banner.rows_to_reembed === 1 ? "" : "s"} would be re-embedded under{" "}
-          <code>{banner.current_embedder.provider}/{banner.current_embedder.model}</code>.
+          {t.rich("reembed.would", {
+            count: banner.rows_to_reembed,
+            n: <strong>{fmt.number(banner.rows_to_reembed)}</strong>,
+            model,
+          })}
         </div>
         {banner.sample_keys.length > 0 && (
           <div className="reembed-samples">
-            sample: {banner.sample_keys.slice(0, 8).map((k) => (
-              <code key={k}>{k}</code>
-            ))}
+            {t.rich("reembed.sample", { keys: codeList(banner.sample_keys) })}
             {banner.sample_keys_capped && <span className="meta">…</span>}
           </div>
         )}
         <div className="reembed-actions">
           {banner.rows_to_reembed > 0 && (
             <button onClick={onCommit} disabled={busy} className="reembed-commit-btn">
-              {busy ? "re-embedding…" : `commit (${banner.rows_to_reembed} row${banner.rows_to_reembed === 1 ? "" : "s"})`}
+              {busy ? t("reembed.reembedding") : t("reembed.commit", { count: banner.rows_to_reembed })}
             </button>
           )}
           <button onClick={onDismiss} disabled={busy} className="reembed-dismiss-btn">
-            dismiss
+            {t("reembed.dismiss")}
           </button>
         </div>
       </div>
@@ -300,25 +329,22 @@ function ReembedBanner(props: {
   return (
     <div className="reembed-banner reembed-realrun">
       <div className="reembed-summary">
-        re-embedded <strong>{banner.rows_reembedded}</strong>
-        {banner.rows_failed > 0 && (
-          <>
-            {" "}· <span className="meta-failed">{banner.rows_failed} failed</span>
-          </>
-        )}
-        {" "}under{" "}
-        <code>{banner.current_embedder.provider}/{banner.current_embedder.model}</code>.
+        {banner.rows_failed > 0
+          ? t.rich("reembed.doneFailed", {
+              n: <strong>{fmt.number(banner.rows_reembedded)}</strong>,
+              failed: (
+                <span className="meta-failed">{t("reembed.failedCount", { count: banner.rows_failed })}</span>
+              ),
+              model,
+            })
+          : t.rich("reembed.done", { n: <strong>{fmt.number(banner.rows_reembedded)}</strong>, model })}
       </div>
       {banner.failed_keys && banner.failed_keys.length > 0 && (
-        <div className="reembed-samples">
-          failed: {banner.failed_keys.slice(0, 8).map((k) => (
-            <code key={k}>{k}</code>
-          ))}
-        </div>
+        <div className="reembed-samples">{t.rich("reembed.failedKeys", { keys: codeList(banner.failed_keys) })}</div>
       )}
       <div className="reembed-actions">
         <button onClick={onDismiss} className="reembed-dismiss-btn">
-          dismiss
+          {t("reembed.dismiss")}
         </button>
       </div>
     </div>
@@ -348,40 +374,44 @@ function MaintenanceBanner({
   onCommit: () => void;
   onDismiss: () => void;
 }) {
+  const t = useMvT();
+  const fmt = useFormat();
   const dry = state.resp.dry_run;
+  const strong = (n: number) => <strong>{fmt.number(n)}</strong>;
+  // Independent clauses, joined with " · ": each is one message of its own.
+  const parts: ReactNode[] = [];
+  if (state.kind === "backfill") {
+    const r = state.resp;
+    parts.push(
+      t.rich(dry ? "maint.backfillCandidatesDry" : "maint.backfillCandidates", {
+        count: r.candidates,
+        n: strong(r.candidates),
+      }),
+    );
+    if (!dry) parts.push(t("maint.embedded", { count: r.embedded ?? 0 }));
+    if ((r.failed ?? 0) > 0) parts.push(t("maint.failed", { count: r.failed ?? 0 }));
+    if ((r.skipped_empty ?? 0) > 0) {
+      parts.push(t.rich("maint.skipped", { count: r.skipped_empty ?? 0, n: strong(r.skipped_empty ?? 0) }));
+    }
+    if (r.more) parts.push(t("maint.more"));
+  } else {
+    const r = state.resp;
+    parts.push(t.rich("maint.purgeStale", { count: r.scanned, n: strong(r.stale) }));
+    if (!dry) parts.push(t("maint.purged", { count: r.purged }));
+    if ((r.failed ?? 0) > 0) parts.push(t("maint.failed", { count: r.failed ?? 0 }));
+    if (r.truncated) {
+      parts.push(t.rich("maint.truncated", { stopped: <strong>{t("maint.truncatedStopped")}</strong> }));
+    }
+  }
   return (
     <div className={"reembed-banner " + (dry ? "reembed-dryrun" : "")}>
       <div className="reembed-summary">
-        {state.kind === "backfill" ? (
-          <>
-            <strong>{state.resp.candidates}</strong> row
-            {state.resp.candidates === 1 ? "" : "s"} carry no embedding
-            {dry ? " and would be embedded" : ` · embedded ${state.resp.embedded ?? 0}`}
-            {(state.resp.failed ?? 0) > 0 && <> · failed {state.resp.failed}</>}
-            {(state.resp.skipped_empty ?? 0) > 0 && (
-              <>
-                {" "}
-                · <strong>{state.resp.skipped_empty}</strong> have no text to embed and stay
-                candidates permanently
-              </>
-            )}
-            {state.resp.more && <> · the limit was reached, so another run has work</>}
-          </>
-        ) : (
-          <>
-            <strong>{state.resp.stale}</strong> of {state.resp.scanned} scanned row
-            {state.resp.scanned === 1 ? "" : "s"} carry an embedding with no text to justify it
-            {!dry && <> · purged {state.resp.purged}</>}
-            {(state.resp.failed ?? 0) > 0 && <> · failed {state.resp.failed}</>}
-            {state.resp.truncated && (
-              <>
-                {" "}
-                · <strong>the scan stopped at the limit</strong>, so this is not the whole
-                scope
-              </>
-            )}
-          </>
-        )}
+        {parts.map((p, i) => (
+          <Fragment key={i}>
+            {i > 0 && " · "}
+            {p}
+          </Fragment>
+        ))}
       </div>
       {state.resp.sample_keys && state.resp.sample_keys.length > 0 && (
         <ul className="reembed-samples">
@@ -400,21 +430,26 @@ function MaintenanceBanner({
       <div className="reembed-actions">
         {dry && (
           <button className="reembed-commit-btn" disabled={busy} onClick={onCommit}>
-            {state.kind === "backfill" ? "embed them" : "purge them"}
+            {state.kind === "backfill" ? t("maint.embedThem") : t("maint.purgeThem")}
           </button>
         )}
         <button className="reembed-dismiss-btn" disabled={busy} onClick={onDismiss}>
-          dismiss
+          {t("reembed.dismiss")}
         </button>
       </div>
     </div>
   );
 }
 
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+// codeList renders the first few keys of a sample, each as code.
+function codeList(keys: readonly string[]): ReactNode {
+  return (
+    <>
+      {keys.slice(0, 8).map((k) => (
+        <code key={k}>{k}</code>
+      ))}
+    </>
+  );
 }
 
 function prettyJSON(v: unknown): string {

@@ -13,6 +13,8 @@
 // data layer built from a client can implement the same optional hook and this
 // file becomes its transport rather than the only one.
 
+import { englishT, type MvT } from "../i18n/text";
+
 /** One change coordinate, exactly as the runtime's store.MemoryChange serialises. */
 export interface MemoryChangeRow {
   seq: number;
@@ -70,18 +72,15 @@ export interface EmbedderHealth {
  *  Kept as a pure function so the wording is testable and lives in one place — the
  *  same reason factVerdict exists rather than the components each deciding what a
  *  confidence means. */
-export function embedderNotice(e: EmbedderHealth | undefined): string {
+export function embedderNotice(e: EmbedderHealth | undefined, t: MvT = englishT): string {
   if (!e) return "";
   switch (e.state) {
     case "failing":
-      return (
-        `The embedder is failing (${e.failures} of ${e.calls} calls` +
-        (e.last_failure_kind ? `, last: ${e.last_failure_kind}` : "") +
-        `). Content is still being stored, but anything written now is NOT searchable — ` +
-        `run a backfill once it recovers.`
-      );
+      return e.last_failure_kind
+        ? t("embedder.failingKind", { failures: e.failures, calls: e.calls, kind: e.last_failure_kind })
+        : t("embedder.failing", { failures: e.failures, calls: e.calls });
     case "absent":
-      return "No embedder is configured, so nothing written is semantically searchable.";
+      return t("embedder.absent");
     case "untried":
       // NOT a warning. Normal for a runtime that has not embedded yet.
       return "";
@@ -276,10 +275,10 @@ export function matchesFilter(row: MemoryChangeRow, f: ChangeFilter): boolean {
 /** describeChange renders the coordinate a row names — the key for a memory write,
  *  the chunk for a document one. Never a value: the feed does not carry one, and a
  *  UI that showed an empty "value" column would imply it should. */
-export function describeChange(row: MemoryChangeRow): string {
+export function describeChange(row: MemoryChangeRow, t: MvT = englishT): string {
   if (row.key) return row.key;
-  if (row.chunk_id) return `chunk ${row.chunk_id.slice(0, 12)}`;
-  if (row.type === "memory.scope_deleted") return "(whole scope)";
+  if (row.chunk_id) return t("change.chunk", { id: row.chunk_id.slice(0, 12) });
+  if (row.type === "memory.scope_deleted") return t("change.wholeScope");
   return "—";
 }
 

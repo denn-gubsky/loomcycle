@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import type { Formatters } from "@loomcycle/i18n/catalog";
+import { useMvT } from "../i18n/text";
 import type { ChunkDetail, DocEdge, FactEntity, MemoryScope } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
 import { loadFactEdges } from "../lib/edgePages";
@@ -40,6 +43,8 @@ export default function ChunkDetailPanel({
   onLoaded,
 }: ChunkDetailPanelProps) {
   const data = useMemoryData();
+  const t = useMvT();
+  const fmt = useFormat();
   // Held in a ref so a host passing an inline callback does not re-fetch the
   // chunk on every render.
   const onLoadedRef = useRef(onLoaded);
@@ -117,7 +122,7 @@ export default function ChunkDetailPanel({
   }, [data, scope, scopeId, chunkId]);
 
   if (err) return <div className="err memory-err">{err}</div>;
-  if (!chunk) return <div className="empty">{loading ? "loading…" : "no chunk"}</div>;
+  if (!chunk) return <div className="empty">{loading ? t("common.loading") : t("chunk.none")}</div>;
 
   const ent = chunk.entity;
   // Supersession chain, split by direction. The backend records a supersede as
@@ -143,12 +148,12 @@ export default function ChunkDetailPanel({
   return (
     <div className="fact-detail">
       <div className="fact-detail-head">
-        <h4>{chunk.title || <span className="meta">(untitled)</span>}</h4>
+        <h4>{chunk.title || <span className="meta">{t("common.untitled")}</span>}</h4>
         <div className="fact-badges">
           {chunk.type && <span className="fact-type-badge">{chunk.type}</span>}
           {chunk.status && <span className="fact-status-badge">{chunk.status}</span>}
           {ent && <ClassBadge entity={ent} />}
-          {ent?.retired && <span className="fact-retired-badge">retired</span>}
+          {ent?.retired && <span className="fact-retired-badge">{t("badge.retired")}</span>}
         </div>
       </div>
 
@@ -158,49 +163,49 @@ export default function ChunkDetailPanel({
               are never read as the same thing. */}
           <div className="fact-axes">
             <div className="fact-axis">
-              <span className="fact-axis-label">world time</span>
+              <span className="fact-axis-label">{t("chunk.worldTime")}</span>
               <span className="fact-axis-range">
-                {fmtNanos(ent.valid_at)} <span className="fact-axis-arrow">→</span>{" "}
-                {ent.invalid_at !== undefined ? fmtNanos(ent.invalid_at) : <em>still true</em>}
+                {fmtNanos(fmt, ent.valid_at)} <span className="fact-axis-arrow">→</span>{" "}
+                {ent.invalid_at !== undefined ? fmtNanos(fmt, ent.invalid_at) : <em>{t("chunk.stillTrue")}</em>}
               </span>
             </div>
             <div className="fact-axis">
-              <span className="fact-axis-label">belief time</span>
+              <span className="fact-axis-label">{t("chunk.beliefTime")}</span>
               <span className="fact-axis-range">
-                {fmtNanos(ent.created_at)} <span className="fact-axis-arrow">→</span>{" "}
-                {ent.expired_at !== undefined ? fmtNanos(ent.expired_at) : <em>still believed</em>}
+                {fmtNanos(fmt, ent.created_at)} <span className="fact-axis-arrow">→</span>{" "}
+                {ent.expired_at !== undefined ? fmtNanos(fmt, ent.expired_at) : <em>{t("chunk.stillBelieved")}</em>}
               </span>
             </div>
           </div>
 
           <dl className="fact-provenance mv-meta-grid">
-            {fmtConfidence(ent.confidence) && (
+            {ent.confidence !== undefined && (
               <>
-                <dt>confidence</dt>
-                <dd>{fmtConfidence(ent.confidence)}</dd>
+                <dt>{t("chunk.confidence")}</dt>
+                <dd>{fmt.percent(ent.confidence, 0)}</dd>
               </>
             )}
             {ent.origin && (
               <>
-                <dt>origin</dt>
+                <dt>{t("chunk.origin")}</dt>
                 <dd><code>{ent.origin}</code></dd>
               </>
             )}
             {ent.natural_key && (
               <>
-                <dt>natural key</dt>
+                <dt>{t("chunk.naturalKey")}</dt>
                 <dd><code>{ent.natural_key}</code></dd>
               </>
             )}
             {ent.run_id && (
               <>
-                <dt>run</dt>
+                <dt>{t("chunk.run")}</dt>
                 <dd><code>{ent.run_id}</code></dd>
               </>
             )}
             {ent.session_id && (
               <>
-                <dt>session</dt>
+                <dt>{t("chunk.session")}</dt>
                 <dd><code>{ent.session_id}</code></dd>
               </>
             )}
@@ -210,26 +215,26 @@ export default function ChunkDetailPanel({
 
       {(supersededBy.length > 0 || supersedes.length > 0) && (
         <div className="fact-chain">
-          <div className="fact-chain-title">supersession chain</div>
+          <div className="fact-chain-title">{t("chunk.chain")}</div>
           {supersededBy.length > 0 && (
-            <EdgeList label="superseded by" refs={supersededBy} onNavigate={onNavigate} />
+            <EdgeList label={t("chunk.supersededBy")} refs={supersededBy} onNavigate={onNavigate} />
           )}
           {supersedes.length > 0 && (
-            <EdgeList label="supersedes" refs={supersedes} onNavigate={onNavigate} />
+            <EdgeList label={t("chunk.supersedes")} refs={supersedes} onNavigate={onNavigate} />
           )}
         </div>
       )}
 
       {related.length > 0 && (
         <div className="fact-chain">
-          <div className="fact-chain-title">related</div>
+          <div className="fact-chain-title">{t("chunk.related")}</div>
           <EdgeList refs={related} onNavigate={onNavigate} withKind />
         </div>
       )}
 
       {edgesIncomplete && (
         <div className="meta fact-edges-incomplete">
-          This fact&apos;s document has more links than the inspector loads; some may be missing above.
+          {t("chunk.edgesIncomplete")}
         </div>
       )}
 
@@ -247,7 +252,7 @@ export default function ChunkDetailPanel({
         onSave={judge}
       />
 
-      <div className="fact-body-label">body</div>
+      <div className="fact-body-label">{t("chunk.body")}</div>
       <pre className="fact-body">{chunk.body || ""}</pre>
     </div>
   );
@@ -280,55 +285,58 @@ function VerdictBlock({
   onCancel: () => void;
   onSave: (good: boolean) => void;
 }) {
+  const t = useMvT();
   if (!entity) return null;
   const v = factVerdict(entity);
   const a = factActions(v);
   return (
     <div className="fact-verdict" data-state={v.state}>
       <div className="fact-verdict-head">
-        <span className="fact-body-label">evidence</span>
-        <span className={"fact-verdict-badge fact-verdict-" + v.state}>{v.state}</span>
+        <span className="fact-body-label">{t("verdict.evidence")}</span>
+        <span className={"fact-verdict-badge fact-verdict-" + v.state}>{t(`verdict.state.${v.state}`)}</span>
       </div>
       {entity.source_quote ? (
         <blockquote className="fact-span">{entity.source_quote}</blockquote>
       ) : (
         <div className="fact-span fact-span-missing">
-          no source span — this fact cannot be verified by anyone
+          {t("verdict.noSpan")}
         </div>
       )}
       {v.reason && (
         <div className="fact-verdict-reason">
-          {v.byOperator ? "an operator" : v.judgedBy || "an earlier verdict"} said: {v.reason}
+          {v.byOperator
+            ? t("verdict.saidOperator", { reason: v.reason })
+            : v.judgedBy
+              ? t("verdict.saidBy", { who: v.judgedBy, reason: v.reason })
+              : t("verdict.saidEarlier", { reason: v.reason })}
         </div>
       )}
       <div className="fact-verdict-actions">
         {a.canMarkWrong && (
           <button type="button" disabled={saving} onClick={() => onArm(false)}>
-            mark wrong
+            {t("verdict.markWrong")}
           </button>
         )}
         {a.canMarkGood && (
           <button type="button" disabled={saving} onClick={() => onArm(true)}>
-            {v.state === "withheld" ? "restore" : "mark good"}
+            {v.state === "withheld" ? t("verdict.restore") : t("verdict.markGood")}
           </button>
         )}
       </div>
-      {arming && vouchNotice(entity) && (
-        <div className="fact-verdict-vouch">{vouchNotice(entity)}</div>
-      )}
+      {arming && vouchNotice(entity, t) && <div className="fact-verdict-vouch">{vouchNotice(entity, t)}</div>}
       {arming && (
         <div className="fact-verdict-form">
           <input
             autoFocus
             value={reason}
-            placeholder={arming.good ? "why is this right?" : "why is this wrong?"}
+            placeholder={arming.good ? t("verdict.whyRight") : t("verdict.whyWrong")}
             onChange={(e) => onReason(e.target.value)}
           />
           <button type="button" disabled={saving || !reason.trim()} onClick={() => onSave(arming.good)}>
-            save verdict
+            {t("verdict.save")}
           </button>
           <button type="button" onClick={onCancel}>
-            cancel
+            {t("verdict.cancel")}
           </button>
         </div>
       )}
@@ -339,14 +347,16 @@ function VerdictBlock({
 // ClassBadge — "evidential" facts are pinned SOURCES (retention-exempt); mark
 // them distinctly from machine-"derived" ones.
 function ClassBadge({ entity }: { entity: FactEntity }) {
+  const t = useMvT();
   if (!entity.class) return null;
   const isSource = entity.class === "evidential";
   return (
     <span
       className={"fact-class-badge" + (isSource ? " fact-class-source" : "")}
-      title={isSource ? "evidential — a pinned source, retention-exempt" : "derived — machine-distilled"}
+      title={isSource ? t("chunk.classSourceTitle") : t("chunk.classDerivedTitle")}
     >
-      {isSource ? "source" : entity.class}
+      {/* A class this build does not know is shown as the server named it. */}
+      {isSource ? t("badge.source") : entity.class === "derived" ? t("facts.class.derived") : entity.class}
     </span>
   );
 }
@@ -396,15 +406,10 @@ function EdgeList({
   );
 }
 
-// fmtNanos formats a unix-NANOSECOND timestamp as a human date. Nanos → ms is a
-// safe double divide (ms since epoch is well under 2^53). Undefined → em dash.
-function fmtNanos(n?: number): string {
+// fmtNanos formats a unix-NANOSECOND timestamp as a date and time in the
+// page's locale. Nanos → ms is a safe double divide (ms since epoch is well
+// under 2^53). Undefined → em dash.
+function fmtNanos(fmt: Formatters, n?: number): string {
   if (n === undefined) return "—";
-  return new Date(n / 1e6).toLocaleString();
-}
-
-// fmtConfidence renders a 0..1 confidence as a percentage, or null when absent.
-function fmtConfidence(c?: number): string | null {
-  if (c === undefined) return null;
-  return `${Math.round(c * 100)}%`;
+  return fmt.dateTime(n / 1e6);
 }

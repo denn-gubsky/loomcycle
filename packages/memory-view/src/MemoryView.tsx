@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from "react";
+import { LocaleScope } from "@loomcycle/i18n";
 import {
   MemoryViewRoot,
   useResolvedDataLayer,
   type MemoryDataSource,
+  type MemoryViewLocale,
 } from "./components/MemoryViewRoot";
+import { useMvT } from "./i18n/text";
 import MemoryConsole, { type EntriesTarget } from "./components/MemoryConsole";
 import FactViewer from "./components/FactViewer";
 import SearchPanel from "./components/SearchPanel";
@@ -20,7 +23,7 @@ import ChangeFeedPanel from "./components/ChangeFeedPanel";
 // `import "@loomcycle/memory-view/styles.css"`.
 export type MemoryTab = "entries" | "facts" | "search" | "activity";
 
-export interface MemoryViewProps extends MemoryDataSource {
+export interface MemoryViewProps extends MemoryDataSource, MemoryViewLocale {
   /** Theming. Set → the root carries data-theme; omit → inherit an ancestor's
    *  data-theme (dark is the default palette). */
   theme?: "light" | "dark";
@@ -42,16 +45,18 @@ export interface MemoryViewProps extends MemoryDataSource {
 }
 
 export default function MemoryView(props: MemoryViewProps) {
-  const { theme, defaultTab, onRunConsolidation, onOpenDocument } = props;
+  const { theme, defaultTab, onRunConsolidation, onOpenDocument, locale, catalogs, overrides } = props;
   const resolved = useResolvedDataLayer(props);
   return (
-    <MemoryViewRoot theme={theme} dataLayer={resolved}>
-      <MemoryTabs
-        defaultTab={defaultTab ?? "entries"}
-        onRunConsolidation={onRunConsolidation}
-        onOpenDocument={onOpenDocument}
-      />
-    </MemoryViewRoot>
+    <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+      <MemoryViewRoot theme={theme} lang={locale} dataLayer={resolved}>
+        <MemoryTabs
+          defaultTab={defaultTab ?? "entries"}
+          onRunConsolidation={onRunConsolidation}
+          onOpenDocument={onOpenDocument}
+        />
+      </MemoryViewRoot>
+    </LocaleScope>
   );
 }
 
@@ -70,6 +75,7 @@ function MemoryTabs({
   onRunConsolidation?: (scopeId: string) => void;
   onOpenDocument?: (documentId: string, chunkId: string, scope: string) => void;
 }) {
+  const t = useMvT();
   const [tab, setTab] = useState<MemoryTab>(defaultTab);
   // "Open in Entries" from Search or Activity: switch tabs and hand the console
   // the key. `n` remounts the console so a second open of the same key applies.
@@ -87,16 +93,16 @@ function MemoryTabs({
     <>
       <div className="memory-view-tabs" role="tablist">
         <TabButton tab="entries" active={tab} onSelect={pickTab}>
-          Entries
+          {t("tabs.entries")}
         </TabButton>
         <TabButton tab="facts" active={tab} onSelect={pickTab}>
-          Facts
+          {t("tabs.facts")}
         </TabButton>
         <TabButton tab="search" active={tab} onSelect={pickTab}>
-          Search
+          {t("tabs.search")}
         </TabButton>
         <TabButton tab="activity" active={tab} onSelect={pickTab}>
-          Activity
+          {t("tabs.activity")}
         </TabButton>
       </div>
       <div className="memory-view-tabpanel">

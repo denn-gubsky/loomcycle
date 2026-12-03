@@ -1,4 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import { useMvT } from "../i18n/text";
 import type { MemoryEmbeddingMeta, MemoryEntry, MemoryScopeIDSummary } from "../types";
 import { countLabel, formatCount, keyLevel, leafName, requestPrefix, type KeyLevel } from "../lib/keyTree";
 import { isComplete, type PagedListing } from "../lib/pagedListing";
@@ -127,6 +129,9 @@ export interface EntriesTreeProps {
 
 export default function EntriesTree(props: EntriesTreeProps) {
   const { subjects, listings, expanded, filter, selection, onToggle, onSelect, onLoadMore, emptyText } = props;
+  const t = useMvT();
+  const fmt = useFormat();
+  const num = (n: number) => fmt.number(n);
   if (subjects.length === 0) return <div className="mv-tree-empty">{emptyText}</div>;
 
   const renderLevel = (subject: string, prefix: string, depth: number): ReactNode => {
@@ -135,7 +140,7 @@ export default function EntriesTree(props: EntriesTreeProps) {
     if (r.kind === "missing") {
       return (
         <li role="none" className="mv-tree-note" style={noteStyle(depth)}>
-          loading…
+          {t("common.loading")}
         </li>
       );
     }
@@ -166,9 +171,9 @@ export default function EntriesTree(props: EntriesTreeProps) {
           }}
           tabbable={selected}
           icon={<MvIcon kind="folder" />}
-          name={f.name || "(empty)"}
+          name={f.name || t("common.emptySegment")}
           title={f.prefix}
-          count={<TreeCount text={formatCount(n, exact)} label={countLabel(n, exact)} />}
+          count={<TreeCount text={formatCount(n, exact, num)} label={countLabel(n, exact, "keys", t)} />}
         >
           {open ? renderLevel(subject, f.prefix, depth + 1) : undefined}
         </TreeItem>,
@@ -197,14 +202,14 @@ export default function EntriesTree(props: EntriesTreeProps) {
                 {emb && (
                   <span
                     className="mv-mark mv-mark-embed"
-                    title={`embedded with ${emb.provider}/${emb.model}, dim=${emb.dimension}`}
+                    title={t("tree.embTitle", { model: `${emb.provider}/${emb.model}`, dim: String(emb.dimension) })}
                   >
-                    emb
+                    {t("tree.emb")}
                   </span>
                 )}
                 {expires && (
-                  <span className="mv-mark mv-mark-ttl" title={`expires ${expires}`}>
-                    ttl
+                  <span className="mv-mark mv-mark-ttl" title={t("tree.ttlTitle", { time: expires })}>
+                    {t("tree.ttl")}
                   </span>
                 )}
               </span>
@@ -218,17 +223,17 @@ export default function EntriesTree(props: EntriesTreeProps) {
       rows.push(
         tail.loading ? (
           <li key="more" role="none" className="mv-tree-note" style={noteStyle(depth)}>
-            loading…
+            {t("common.loading")}
           </li>
         ) : tail.stalled || tail.next === undefined ? (
           // The server cannot read on past this page (it predates the cursor).
           <li key="more" role="none" className="mv-tree-note" style={noteStyle(depth)}>
-            more keys not shown — narrow with the filter
+            {t("tree.moreNotShown")}
           </li>
         ) : (
           <li key="more" role="none" className="mv-tree-note mv-tree-more" style={noteStyle(depth)}>
             <button type="button" className="mv-more-btn" onClick={() => onLoadMore(r.own!.id)}>
-              load more
+              {t("tree.loadMore")}
             </button>
           </li>
         ),
@@ -237,7 +242,7 @@ export default function EntriesTree(props: EntriesTreeProps) {
     if (rows.length === 0) {
       rows.push(
         <li key="none" role="none" className="mv-tree-note" style={noteStyle(depth)}>
-          {filter ? "no keys match the filter" : "no keys"}
+          {filter ? t("tree.noMatch") : t("tree.noKeys")}
         </li>,
       );
     }
@@ -245,7 +250,7 @@ export default function EntriesTree(props: EntriesTreeProps) {
   };
 
   return (
-    <ul className="etree" role="tree" aria-label="Memory entries" onKeyDown={treeKeyDown}>
+    <ul className="etree" role="tree" aria-label={t("tree.label")} onKeyDown={treeKeyDown}>
       {subjects.map((s, i) => {
         const node = subjectNode(s.id);
         const open = expanded.has(node);
@@ -267,7 +272,7 @@ export default function EntriesTree(props: EntriesTreeProps) {
             icon={<MvIcon kind="subject" />}
             name={s.label}
             title={s.label}
-            count={count && <TreeCount text={formatCount(count.n, count.exact)} label={countLabel(count.n, count.exact)} />}
+            count={count && <TreeCount text={formatCount(count.n, count.exact, num)} label={countLabel(count.n, count.exact, "keys", t)} />}
           >
             {open ? renderLevel(s.id, "", 1) : undefined}
           </TreeItem>

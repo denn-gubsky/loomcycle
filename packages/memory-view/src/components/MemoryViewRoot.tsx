@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import type { LoomcycleClient } from "@loomcycle/client";
+import type { LocaleProps } from "@loomcycle/i18n";
 import { createLoomcycleClient, type Connection } from "../lib/createClient";
 import {
   MemoryDataProvider,
@@ -8,6 +9,7 @@ import {
   type MemoryDataLayer,
   type MemoryBrowseOptions,
 } from "../lib/dataLayer";
+import { useMvT } from "../i18n/text";
 
 // MemoryDataSource is the data-source contract for the public <MemoryView> root.
 // Provide exactly one; precedence is dataLayer > client > connection. The default
@@ -23,6 +25,19 @@ export interface MemoryDataSource {
    *  the `connection` and `client` paths; a host supplying its own `dataLayer`
    *  has already decided, so it is ignored there. */
   browse?: MemoryBrowseOptions;
+}
+
+// MemoryViewLocale is the localization contract of the public root (RFC HQ): the
+// locale to render in, the bundles a host loaded (`@loomcycle/memory-view/
+// locales/uk`), and single-string overrides. Omit all three to inherit them from
+// a LoomcycleI18nProvider around the component; with neither, English.
+export interface MemoryViewLocale {
+  /** The locale to render in ("uk", "ru-RU"). The root carries it as `lang`. */
+  locale?: LocaleProps["locale"];
+  /** The catalog bundles to translate from, e.g. `@loomcycle/memory-view/locales/uk`. */
+  catalogs?: LocaleProps["catalogs"];
+  /** Single strings by full key: `{ "memory-view.tabs.entries": "Записи" }`. */
+  overrides?: LocaleProps["overrides"];
 }
 
 // useResolvedDataLayer picks the data layer from the source props once per
@@ -52,23 +67,32 @@ export function useResolvedDataLayer(src: MemoryDataSource): MemoryDataLayer | n
 // MemoryViewRoot renders the themeable `.loomcycle-memory-view` wrapper + provides
 // the data layer to the console. When no data source resolved, it shows an inline
 // error banner instead (so a misconfiguration is visible, not silent). The
-// component NEVER redirects on 401 — the host owns the auth flow.
+// component NEVER redirects on 401 — the host owns the auth flow. It renders
+// inside the root's LocaleScope, so the banner is in the root's language.
 export function MemoryViewRoot({
   theme,
+  lang,
   dataLayer,
   children,
 }: {
   theme?: "light" | "dark";
+  lang?: string;
   dataLayer: MemoryDataLayer | null;
   children: ReactNode;
 }) {
-  const themeAttr = theme ? { "data-theme": theme } : {};
+  const t = useMvT();
+  // The root says which language it renders in only when a locale was set on
+  // it; otherwise it inherits the page's (or an ancestor's) lang.
+  const themeAttr = { ...(theme ? { "data-theme": theme } : {}), ...(lang ? { lang } : {}) };
   if (!dataLayer) {
     return (
       <div className="loomcycle-memory-view" {...themeAttr}>
         <div className="error-banner">
-          @loomcycle/memory-view: provide a <code>connection</code>, <code>client</code>, or{" "}
-          <code>dataLayer</code> prop.
+          {t.rich("root.noSource", {
+            connection: <code>connection</code>,
+            client: <code>client</code>,
+            dataLayer: <code>dataLayer</code>,
+          })}
         </div>
       </div>
     );

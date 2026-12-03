@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import { useMvT } from "../i18n/text";
 import { useMemoryData } from "../lib/dataLayer";
 import {
   appendChange,
@@ -65,6 +67,8 @@ const changeId = (r: MemoryChangeRow) => `${r.type}:${r.seq}`;
 
 export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPanelProps) {
   const data = useMemoryData();
+  const t = useMvT();
+  const fmt = useFormat();
   const supported = typeof data.streamChanges === "function";
 
   const [buf, setBuf] = useState<ChangeBuffer>(emptyBuffer);
@@ -154,7 +158,7 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
     <div className="mv-pane">
       <div className="mv-toolbar">
         <FeedBadge state={state} paused={paused} />
-        <div className="mv-segmented" role="group" aria-label="Family">
+        <div className="mv-segmented" role="group" aria-label={t("changes.familyGroup")}>
           {(["", "memory", "documents"] as const).map((f) => (
             <button
               key={f || "both"}
@@ -163,7 +167,7 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
               className={filter.family === f ? "active" : undefined}
               onClick={() => setFilter((x) => ({ ...x, family: f }))}
             >
-              {f || "both"}
+              {t(`changes.family.${f || "both"}`)}
             </button>
           ))}
         </div>
@@ -171,9 +175,9 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
           className="mv-select"
           value={filter.scope}
           onChange={(e) => setFilter((f) => ({ ...f, scope: e.target.value as ChangeFilter["scope"] }))}
-          aria-label="Scope"
+          aria-label={t("changes.scopeLabel")}
         >
-          <option value="">any scope</option>
+          <option value="">{t("changes.anyScope")}</option>
           <option value="agent">agent</option>
           <option value="user">user</option>
           <option value="tenant">tenant</option>
@@ -184,8 +188,8 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
             className="mv-icon-btn"
             onClick={() => setPaused((p) => !p)}
             disabled={off}
-            aria-label={paused ? "Resume the feed" : "Pause the feed"}
-            title={paused ? "Resume" : "Pause"}
+            aria-label={paused ? t("changes.resumeLabel") : t("changes.pauseLabel")}
+            title={paused ? t("changes.resume") : t("changes.pause")}
           >
             <MvIcon kind={paused ? "play" : "pause"} />
           </button>
@@ -194,20 +198,20 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
             className="mv-icon-btn"
             onClick={() => setBuf(emptyBuffer)}
             disabled={!buf.rows.length}
-            aria-label="Clear the list"
-            title="Clear"
+            aria-label={t("changes.clearLabel")}
+            title={t("changes.clear")}
           >
             <MvIcon kind="clear" />
           </button>
-          <CollapseButton label="change list" onClick={() => setListHidden(true)} />
+          <CollapseButton label={t("changes.collapse")} onClick={() => setListHidden(true)} />
         </div>
       </div>
       <div className="mv-find" role="search">
         <input
           type="search"
           className="mv-find-input"
-          placeholder="filter by subject (scope_id)…"
-          aria-label="Filter by subject"
+          placeholder={t("changes.filterPlaceholder")}
+          aria-label={t("changes.filterLabel")}
           value={filter.scopeId}
           onChange={(e) => setFilter((f) => ({ ...f, scopeId: e.target.value }))}
         />
@@ -216,15 +220,10 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
       <Counters buf={buf} shown={visible.length} state={state} />
       <div className="mv-tree-box">
         {state === "unsupported" ? (
-          <div className="mv-tree-empty">
-            This build cannot tail the change feed: it needs a <code>connection</code> (base URL + fetch), which
-            a prebuilt client or a custom data layer does not expose. Nothing will arrive here; the runtime is
-            not the reason.
-          </div>
+          <div className="mv-tree-empty">{t.rich("changes.unsupported", { connection: <code>connection</code> })}</div>
         ) : state === "disabled" ? (
           <div className="mv-tree-empty">
-            The change feed is off in this runtime, so no write is being recorded and nothing will ever arrive
-            here. Set <code>{CHANGE_FEED_ENV}=1</code> and restart to turn it on.
+            {t.rich("changes.disabled", { setting: <code>{CHANGE_FEED_ENV}=1</code> })}
           </div>
         ) : state === "error" ? (
           <div className="mv-tree-empty mv-tree-err">{err}</div>
@@ -232,12 +231,12 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
           <div className="mv-tree-empty">
             {state === "live"
               ? buf.rows.length
-                ? "No change matches these filters."
-                : "Connected. Nothing has changed yet."
-              : "connecting…"}
+                ? t("changes.noMatch")
+                : t("changes.connectedEmpty")
+              : t("changes.badge.connecting")}
           </div>
         ) : (
-          <ul className="mv-list" role="listbox" aria-label="Changes" onKeyDown={onListKey}>
+          <ul className="mv-list" role="listbox" aria-label={t("changes.list")} onKeyDown={onListKey}>
             {visible.map((r, i) => (
               <ChangeRow
                 key={changeId(r)}
@@ -265,9 +264,9 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
         onHandleDoubleClick={() => setListHidden(true)}
         leftRail={
           <PaneRail
-            label="change list"
-            count={visible.length.toLocaleString("en-US")}
-            countLabel={`${visible.length.toLocaleString("en-US")} changes`}
+            label={t("changes.show")}
+            count={fmt.number(visible.length)}
+            countLabel={t("changes.railCount", { count: visible.length })}
             onExpand={() => setListHidden(false)}
           />
         }
@@ -277,7 +276,7 @@ export default function ChangeFeedPanel({ scopeId, onSelectEntry }: ChangeFeedPa
           {current ? (
             <ChangeDetail row={current} onSelectEntry={onSelectEntry} />
           ) : (
-            <div className="mv-empty">Pick a change to see what it names.</div>
+            <div className="mv-empty">{t("changes.pick")}</div>
           )}
         </div>
       </Splitter>
@@ -300,7 +299,7 @@ function opOf(row: MemoryChangeRow): Op {
   return "other";
 }
 
-const OP_LABEL: Record<Op, string> = { set: "set", delete: "del", other: "chg" };
+const OP_LABEL = { set: "changes.op.set", delete: "changes.op.delete", other: "changes.op.other" } as const;
 
 function ChangeRow({
   row,
@@ -313,14 +312,16 @@ function ChangeRow({
   tabbable: boolean;
   onSelect: () => void;
 }) {
+  const t = useMvT();
+  const fmt = useFormat();
   const op = opOf(row);
   const where = `${row.scope}${row.scope_id ? `/${row.scope_id}` : ""}`;
-  const what = describeChange(row);
+  const what = describeChange(row, t);
   return (
     <li
       role="option"
       aria-selected={selected}
-      aria-label={`${row.type} ${where} ${what} at ${row.at}`}
+      aria-label={t("changes.rowLabel", { type: row.type, where, what, at: row.at })}
       tabIndex={tabbable ? 0 : -1}
       data-id={changeId(row)}
       className="mv-change-row"
@@ -334,9 +335,11 @@ function ChangeRow({
       title={`${row.type} · ${where} › ${what}`}
     >
       <time className="mv-change-at" dateTime={row.at} title={row.at}>
-        {formatAt(row.at)}
+        {/* The wall-clock time only: a change feed is read for ordering and
+            recency, and a full stamp per row crowds out the coordinate. */}
+        {fmt.time(row.at, true)}
       </time>
-      <span className={`mv-mark mv-op mv-op-${op}`}>{OP_LABEL[op]}</span>
+      <span className={`mv-mark mv-op mv-op-${op}`}>{t(OP_LABEL[op])}</span>
       <span className="mv-change-coord">
         <span className="mv-change-where">{where}</span> › {what}
       </span>
@@ -355,31 +358,39 @@ function ChangeDetail({
   row: MemoryChangeRow;
   onSelectEntry?: ChangeFeedPanelProps["onSelectEntry"];
 }) {
+  const t = useMvT();
+  const fmt = useFormat();
   const family: ChangeFamily = isDocumentChange(row.type) ? "documents" : "memory";
   const keyed = family === "memory" && !!row.key;
-  const crumbs: Crumb[] = [{ label: row.scope }, { label: row.scope_id || (row.scope === "tenant" ? "tenant-wide" : "—") }];
+  const crumbs: Crumb[] = [
+    { label: row.scope },
+    { label: row.scope_id || (row.scope === "tenant" ? t("common.tenantWide") : "—") },
+  ];
   if (keyed) {
     const p = keyPath(row.key!);
-    crumbs.push(...p.folders.map((f) => ({ label: f.name || "(empty)", title: f.prefix })), { label: p.leaf, title: row.key });
+    crumbs.push(
+      ...p.folders.map((f) => ({ label: f.name || t("common.emptySegment"), title: f.prefix })),
+      { label: p.leaf, title: row.key },
+    );
   } else {
-    crumbs.push({ label: describeChange(row) });
+    crumbs.push({ label: describeChange(row, t) });
   }
   const extra = Object.entries(row as unknown as Record<string, unknown>).filter(([k]) => !KNOWN.has(k));
   const rows: [string, ReactNode][] = [
-    ["seq", String(row.seq)],
+    [t("changes.meta.seq"), String(row.seq)],
     [
-      "time",
+      t("changes.meta.time"),
       <time dateTime={row.at} title={row.at}>
-        {formatFull(row.at)}
+        {fmt.dateTime(row.at)}
       </time>,
     ],
-    ["type", <code>{row.type}</code>],
-    ["family", family],
-    ["scope", row.scope],
-    ["subject", row.scope_id ? <code>{row.scope_id}</code> : null],
-    ["key", row.key ? <code>{row.key}</code> : null],
-    ["chunk", row.chunk_id ? <code>{row.chunk_id}</code> : null],
-    ["tenant", row.tenant ? <code>{row.tenant}</code> : null],
+    [t("changes.meta.type"), <code>{row.type}</code>],
+    [t("changes.meta.family"), t(`changes.family.${family}`)],
+    [t("changes.meta.scope"), row.scope],
+    [t("changes.meta.subject"), row.scope_id ? <code>{row.scope_id}</code> : null],
+    [t("common.key"), row.key ? <code>{row.key}</code> : null],
+    [t("changes.meta.chunk"), row.chunk_id ? <code>{row.chunk_id}</code> : null],
+    [t("changes.meta.tenant"), row.tenant ? <code>{row.tenant}</code> : null],
     ...extra.map(([k, v]): [string, ReactNode] => [k, <code>{typeof v === "string" ? v : JSON.stringify(v)}</code>]),
   ];
   return (
@@ -393,14 +404,14 @@ function ChangeDetail({
               className="mv-btn"
               onClick={() => onSelectEntry(row.scope, row.scope_id, row.key!, opOf(row) === "delete")}
             >
-              Open in Entries
+              {t("common.openInEntries")}
             </button>
           ) : undefined
         }
       />
       <div className="mv-detail-body">
         <MetaGrid rows={rows} />
-        <p className="mv-note">The feed carries coordinates only, never values.</p>
+        <p className="mv-note">{t("changes.valueFree")}</p>
       </div>
     </div>
   );
@@ -411,7 +422,8 @@ function ChangeDetail({
 // and inventing "healthy" for it would be the same unchecked claim this panel exists
 // to avoid.
 function EmbedderNote({ health }: { health?: EmbedderHealth }) {
-  const notice = embedderNotice(health);
+  const t = useMvT();
+  const notice = embedderNotice(health, t);
   if (!notice) return null;
   return (
     <div className={"mv-list-meta" + (health?.state === "failing" ? " mv-list-warn" : "")}>
@@ -427,17 +439,11 @@ function EmbedderNote({ health }: { health?: EmbedderHealth }) {
 }
 
 function FeedBadge({ state, paused }: { state: FeedState; paused: boolean }) {
-  const label: Record<FeedState, string> = {
-    connecting: "connecting…",
-    live: "live",
-    disabled: "feed off",
-    unsupported: "unavailable",
-    error: "error",
-  };
+  const t = useMvT();
   const shown = paused && state !== "disabled" && state !== "unsupported" ? "paused" : state;
   return (
     <span className={`mv-badge mv-badge-${shown}`} role="status">
-      {shown === "paused" ? "paused" : label[state]}
+      {t(`changes.badge.${shown}`)}
     </span>
   );
 }
@@ -447,25 +453,12 @@ function FeedBadge({ state, paused }: { state: FeedState; paused: boolean }) {
 // happened" — the same silent-truncation trap as a capped scan reporting a clean
 // zero.
 function Counters({ buf, shown, state }: { buf: ChangeBuffer; shown: number; state: FeedState }) {
+  const t = useMvT();
   if (state !== "live" && buf.seen === 0) return null;
-  const parts = [`${shown} shown`];
-  if (buf.seen !== shown) parts.push(`${buf.seen} received`);
+  const parts = [t("changes.shown", { count: shown })];
+  if (buf.seen !== shown) parts.push(t("changes.received", { count: buf.seen }));
   if (buf.dropped > 0) {
-    parts.push(`${buf.dropped} older dropped (this view keeps the latest ${CHANGE_BUFFER_CAP})`);
+    parts.push(t("changes.dropped", { count: buf.dropped, cap: CHANGE_BUFFER_CAP }));
   }
   return <div className="mv-list-meta">{parts.join(" · ")}</div>;
-}
-
-// formatAt shows the wall-clock time only. A change feed is read for ordering and
-// recency, and a full RFC3339 stamp per row crowds out the coordinate that matters.
-// An unparseable value is shown verbatim rather than as "Invalid Date".
-function formatAt(at: string): string {
-  const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return at;
-  return d.toLocaleTimeString();
-}
-
-function formatFull(at: string): string {
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? at : d.toLocaleString();
 }
