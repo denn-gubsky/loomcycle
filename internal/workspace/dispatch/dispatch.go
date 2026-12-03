@@ -1226,6 +1226,10 @@ func (d *Dispatcher) Place(ctx context.Context, req PlaceRequest) ([]string, err
 			detail = "the run has no tenant, and only a local worker configured for the empty tenant (workspace.mode local, workspace.local.tenant unset, no authentication) serves one"
 		} else if !carriesAll && len(req.Toolchains) > 0 {
 			detail = toolchainDetail(req.Toolchains, offered)
+		} else if carriesAll && len(req.Labels) > 0 {
+			// A worker serves the tenant with the toolchains: what is
+			// missing is a label, so name it rather than the toolchains.
+			detail = labelDetail(req.Labels)
 		}
 		return nil, &OpError{Class: workspace.ClassNoWorker, Detail: detail}
 	}
@@ -1256,6 +1260,37 @@ func (d *Dispatcher) Place(ctx context.Context, req PlaceRequest) ([]string, err
 		out[i] = c.id
 	}
 	return out, nil
+}
+
+// labelDetail says which of the labels asked no worker serving the tenant
+// with the toolchains offers, in words a model can act on.
+func labelDetail(labels []string) string {
+	var says []string
+	for _, l := range labels {
+		switch l {
+		case workspace.LinkLabel:
+			says = append(says, "the link a workspace with channels needs (open it without channels, or ask the operator for a worker that gives it)")
+		case workspace.GitLabel:
+			says = append(says, "git workspaces")
+		default:
+			says = append(says, fmt.Sprintf("the %q label", l))
+		}
+	}
+	return "no attached workspace worker serving this tenant with the toolchains and engine asked offers " + strings.Join(says, ", or ")
+}
+
+// Lacks reports whether the worker workerID, attached to this replica,
+// lacks label l or the protocol l needs. A worker this replica does not
+// hold (attached to another, or between reconnects) is not known to lack
+// it: false. That fails open on purpose: refusing would refuse every
+// workspace whose worker sits on another replica. The cost is narrow: a
+// worker that reattaches without the label after a declaration passed
+// here carries nothing from the workspace's programs.
+func (d *Dispatcher) Lacks(workerID, l string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	w := d.workers[workerID]
+	return w != nil && (!slices.Contains(w.labels, l) || !w.speaksLabel(l))
 }
 
 // speaksLabel reports whether w's protocol carries what label l needs: a
