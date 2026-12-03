@@ -322,6 +322,8 @@ export type {
   ApplyOntologyRollbackResult,
   OntologyChangeAccepted,
   AcceptOntologyChangeResult,
+  OntologyDeclaredQuestionSource,
+  OntologyDeclaredQuestion,
   OntologyQuestionSource,
   OntologyQuestionResult,
   OntologyQuestionsRun,

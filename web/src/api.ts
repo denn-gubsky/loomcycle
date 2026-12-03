@@ -3962,6 +3962,25 @@ export interface OntologyScheme {
   locked?: boolean;
 }
 
+/** One `@expect` line of a competency question, as declared (RFC GQ P7.3). */
+export interface OntologyDeclaredQuestionSource {
+  form: "key" | "work" | "path";
+  value: string;
+  /** A work source's value split on its last `#`. */
+  work_key?: string;
+  anchor?: string;
+}
+
+/** One competency question of the Questions section, as declared (RFC GQ P7.3). */
+export interface OntologyDeclaredQuestion {
+  chunk_id?: string;
+  question: string;
+  /** The group headings above it, outermost first. */
+  groups?: string[];
+  sources?: OntologyDeclaredQuestionSource[];
+  issues?: string[];
+}
+
 /** One factor of a declared measure (RFC GM P8.1). */
 export interface OntologyMeasureFactor {
   name: string;
@@ -4123,6 +4142,12 @@ export interface OntologyResponse {
   // RFC GM P8.1 — filled only when the document declares a Measures section.
   /** The declared measures as written, each with in_force and its issues. */
   measures?: OntologyMeasure[];
+  // RFC GQ P7.3 — filled only when the document declares a Questions section, and only
+  // for the operator (a member's read leaves `questions` out of `sections` too).
+  /** The competency questions as declared, in document order. */
+  questions?: OntologyDeclaredQuestion[];
+  /** The Questions section's own issues (a proposal under it, too deep, the cap). */
+  question_issues?: string[];
   // RFC GQ P2.2 — the chunk of each tenant class and instance, by name as declared;
   // relations, schemes and concepts carry their own chunk_id.
   class_chunks?: Record<string, string>;

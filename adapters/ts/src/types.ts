@@ -2598,6 +2598,28 @@ export interface AcceptOntologyChangeResult {
   [key: string]: unknown;
 }
 
+/** One `@expect` line of a competency question, as declared (describe_ontology
+ *  `with_questions`, GET /v1/_ontology `questions`): nothing resolved. */
+export interface OntologyDeclaredQuestionSource {
+  form: "key" | "work" | "path";
+  /** The text after the form, as written. */
+  value: string;
+  /** A work source's value split on its last `#`. */
+  work_key?: string;
+  anchor?: string;
+}
+
+/** One competency question of the Questions section, as declared. */
+export interface OntologyDeclaredQuestion {
+  chunk_id?: string;
+  question: string;
+  /** The group headings above it, outermost first. */
+  groups?: string[];
+  sources?: OntologyDeclaredQuestionSource[];
+  /** The question's own issues (a malformed `@expect`, none at all). */
+  issues?: string[];
+}
+
 /** One `@expect` line of a competency question, as a run resolved it. */
 export interface OntologyQuestionSource {
   form: "key" | "work" | "path";
@@ -5412,6 +5434,12 @@ export type DocumentToolInput = {
    *  read, and the same for every reader; with `recomputing` (the members changed
    *  since the pass) only today's `members` is served until the next pass. */
   with_stats?: boolean;
+  /** describe_ontology: also list the Questions section's competency questions
+   *  as `questions` ({@link OntologyDeclaredQuestion}[]) and the section's own
+   *  issues as `question_issues`, as declared. The operator's read only: refused
+   *  (permission) from a run and from a member. Off by default; without it the
+   *  answer has no questions and no `questions` in `sections` (RFC GQ P7.3). */
+  with_questions?: boolean;
   /** get_document: also return `memberships` — what op=memberships answers for
    *  the document: its class chain, its concepts per taxonomy with each
    *  placement, and its folders. lineage: also return `memberships` {classes,

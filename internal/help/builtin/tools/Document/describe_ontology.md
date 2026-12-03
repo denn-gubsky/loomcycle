@@ -6,7 +6,8 @@ description: "Document op=describe_ontology — the tenant ontology in force, pa
 to act on the ontology, and it saves that code from parsing the document itself.
 It reads the tenant's ontology whatever `scope` the call names. Its other
 arguments, `with_counts` and `with_stats`, add how many documents each concept
-and class has, and the node statistics `node_stats` stored for them.
+and class has, and the node statistics `node_stats` stored for them;
+`with_questions` adds the competency questions, for an operator only.
 
 It describes what is **in force**, the way the runtime applies it. A draft ontology
 governs nothing, so it describes the standard classes and nothing else, and it
@@ -42,6 +43,10 @@ with `section: relations`, a concept with `section: schemes`, an instance with
   default; without it the answer is exactly what it is without the argument.
 - `with_stats` — `true` adds the member counts and the stored node statistics
   (see Node statistics below). Off by default, with the same guarantee.
+- `with_questions` — `true` adds the competency questions of the Questions
+  section (see Competency questions below). An operator's read: refused from a
+  run and from a member. Off by default; without it the answer names no
+  question, no question issue, and no `questions` section.
 - `scheme` — page one scheme's concepts instead of describing the whole
   ontology (see Paging a scheme below). Names a scheme of a confirmed ontology.
 - `after` — with `scheme`: the `next` of the page before, or a scheme's
@@ -379,8 +384,38 @@ A scheme kept in a scheme document can hold up to 50,000 concepts. With
 the same page with `GET /v1/_ontology/schemes/concepts?scheme=&after=&limit=`,
 which pages a draft ontology's schemes too.
 
+## Competency questions
+
+The Questions section (`@section questions`) holds the questions the knowledge
+base must answer, each with the documents that answer it (`@expect`). They are
+the operator's test of the ontology, not entries: they are never in a prompt, in
+`issues` or in the content version, and every Document read from a run leaves
+them out.
+
+`with_questions: true` lists them, for an operator only:
+
+- `questions` — in document order, each `{chunk_id, question, groups?,
+  sources?, issues?}`: `groups` are the group headings above it, outermost
+  first; each source is `{form, value, work_key?, anchor?}` with `form` one of
+  `key`, `work` and `path`, as written (nothing is resolved here); `issues` are
+  the question's own (a malformed `@expect`, a chunk id as a source, no
+  `@expect` at all).
+- `question_issues` — the section's own: a proposal under it, a chunk too deep,
+  the cap of 200 questions.
+- `sections` lists `questions` when the document declares the section.
+
+Without the flag none of these appear, and `sections` leaves `questions` out,
+whoever calls. The questions are read as written, whether or not the ontology
+is confirmed. To run them, use the plan's `run_questions`
+(`POST /v1/_ontology/plan`). The Ontology page reads them from
+`GET /v1/_ontology`, which carries `questions` and `question_issues` for the
+operator only.
+
 ## Errors
 
+- `with_questions` from a run, or off a run by anyone but the operator, is
+  refused with a permission error, and `with_questions` with `scheme` with a
+  validation error.
 - With `scheme`: a scheme that is not in force (or a draft ontology), a
   `limit` outside 1 to 500, and an `after` that names no concept of the scheme
   (the scheme changed since that page: start again without `after`) are
@@ -399,6 +434,16 @@ which pages a draft ontology's schemes too.
 
 ```json result
 {"exists": true, "document_id": "0b6f1e2a9c4d4e7f8a1b2c3d4e5f6a7b", "status": "confirmed", "confirmed": true, "version": 14, "content_version": "5f1c0a9e3b7d2468", "sections": ["classes", "relations", "instances"], "classes": [{"name": "Law", "parent": "Document", "source": "tenant", "kind": "document", "fields": [{"name": "title", "type": "text", "required": true}], "directives": {"anchor_grammar": "law-part", "citation_grammar": "law-ua", "definitions": "(?i)визначення термінів"}}], "relations": [{"name": "amends", "inverse": "amended_by", "domain": ["Law"], "range": ["Law"], "dated": true, "source": "tenant"}], "grammars": [{"name": "law-ua", "class": "Law", "patterns": ["Закон(?:у)? України № ?(?P<number>\\d+-[IVX]+)"], "resolve": "work_key=law:{number}", "used_as": ["citation"]}], "schemes": [], "instances": [{"name": "Acme Bank", "class": "organization", "alt": ["Acme"], "chunk_id": "5c2d8e1f0a3b4c6d9e7f1a2b3c4d5e6f", "registry_key": "organization:acme-bank", "subject_chunk_id": "9a8b7c6d5e4f40312a1b0c9d8e7f6a5b"}]}
+```
+
+With the competency questions, as an operator (other fields cut for brevity):
+
+```json
+{"op": "describe_ontology", "with_questions": true}
+```
+
+```json result
+{"exists": true, "status": "confirmed", "confirmed": true, "version": 9, "sections": ["classes", "questions"], "questions": [{"chunk_id": "4d3c2b1a0f9e48d7c6b5a4f3e2d1c0b9", "question": "Which document sets the retention period?", "groups": ["Retention"], "sources": [{"form": "key", "value": "policy:retention"}, {"form": "path", "value": "/policies/retention"}]}, {"chunk_id": "8e7f6a5b4c3d42e1f0a9b8c7d6e5f4a3", "question": "Is there a reporting duty?", "issues": ["a question needs at least one @expect"]}]}
 ```
 
 With member counts (a confirmed ontology with a `topics` scheme; other fields cut

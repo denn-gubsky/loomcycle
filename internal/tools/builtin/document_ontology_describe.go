@@ -132,7 +132,13 @@ type ontologyDescription struct {
 	// P8.1), each with its parts, whether it is in force and why not. Absent without
 	// such a section, so an answer from a document without one is unchanged.
 	Measures []memrank.OntologyMeasure `json:"measures,omitempty"`
-	Issues   []string                  `json:"issues,omitempty"`
+	// Questions are the Questions section's competency questions in document order, each
+	// with its own issues, and QuestionIssues the section's own (RFC GQ P7.3). Only with
+	// with_questions, which only the operator plane may ask: absent otherwise, so an
+	// answer without the flag is unchanged.
+	Questions      []memrank.OntologyQuestion `json:"questions,omitempty"`
+	QuestionIssues []string                   `json:"question_issues,omitempty"`
+	Issues         []string                   `json:"issues,omitempty"`
 
 	// ContentVersion names what the document's entries declare (RFC GQ P3): it changes
 	// when an entry is added, changed, retired, moved or removed, and not on a
@@ -158,6 +164,11 @@ func (d *Document) describeOntology(ctx context.Context, in docInput) (tools.Res
 		// and a caller asking for counts on it would otherwise get none without a word.
 		return errValidation("describe_ontology: with_counts and with_stats describe the whole ontology; they do not apply to a page of one scheme",
 			"Drop scheme to read the counts, or drop with_counts and with_stats to page the scheme's concepts."), nil
+	}
+	if in.WithQuestions {
+		if r := describeQuestionsRefusal(ctx, in); r != nil {
+			return *r, nil
+		}
 	}
 	key, mscope, err := d.ontologyTenantKey(ctx)
 	if err != nil {
@@ -195,8 +206,47 @@ func (d *Document) describeOntology(ctx context.Context, in docInput) (tools.Res
 		p := d.describeStats(ctx, key, read, &out)
 		d.describeSeries(ctx, key, read, p, &out)
 	}
+	describeQuestions(read, in.WithQuestions, &out)
 	cutDescribedSchemes(&out)
 	return jsonResult(out)
+}
+
+// describeQuestionsRefusal refuses with_questions to every caller but the operator plane
+// (RFC GQ P7.3), by the predicate that withholds the question chunks from every other
+// Document read (questionWithholdingFor): a run, or a person off it who is not the
+// operator, would otherwise read through describe what search and by-id reads keep from
+// it. nil when the call may go on.
+func describeQuestionsRefusal(ctx context.Context, in docInput) *tools.Result {
+	if in.Scheme != "" {
+		r := errValidation("describe_ontology: with_questions describes the whole ontology; it does not apply to a page of one scheme",
+			"Drop scheme to read the questions, or drop with_questions to page the scheme's concepts.")
+		return &r
+	}
+	if tools.IsOperatorPlane(ctx) {
+		return nil
+	}
+	r := errPermission("describe_ontology: permission: with_questions lists the competency questions, which only an operator reads; they are withheld from runs and members",
+		"Drop with_questions. An operator reads the questions on the Ontology page or with describe_ontology with_questions off the run.")
+	return &r
+}
+
+// describeQuestions lists the questions on the answer when asked, and otherwise takes the
+// Questions section out of the listed sections, so an answer without the flag names
+// neither the questions nor that the document declares any.
+func describeQuestions(read OntologyRead, with bool, out *ontologyDescription) {
+	if with {
+		// Copies: the read is shared through the ontology cache.
+		out.Questions = append([]memrank.OntologyQuestion(nil), read.Questions...)
+		out.QuestionIssues = append([]string(nil), read.QuestionIssues...)
+		return
+	}
+	kept := out.Sections[:0]
+	for _, s := range out.Sections {
+		if s != memrank.SectionQuestions {
+			kept = append(kept, s)
+		}
+	}
+	out.Sections = kept
 }
 
 // describeCounts adds with_counts' member counts: per concept, per scheme and per
