@@ -335,11 +335,11 @@ func TestLink_RemovalClosesTheAddress(t *testing.T) {
 func TestLink_AProcessGoesByItsOwnOpsFlag(t *testing.T) {
 	g := newLinkRig(t)
 	g.w.servers.setLinked("ws_a", true)
-	if got := g.w.linkEnv("ws_a", false); got != nil {
+	if got := g.w.linkEnv(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"), false); got != nil {
 		t.Errorf("an unlinked op in a workspace a cell marked linked got %v", got)
 	}
 	g.w.servers.setLinked("ws_a", false)
-	if got := g.w.linkEnv("ws_a", true); len(got) != 1 || !strings.HasPrefix(got[0], workspace.LinkURLEnv+"=http://127.0.0.1:") {
+	if got := g.w.linkEnv(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"), true); len(got) != 1 || !strings.HasPrefix(got[0], workspace.LinkURLEnv+"=http://127.0.0.1:") {
 		t.Errorf("a linked op in a workspace no cell marked got %v", got)
 	}
 }
@@ -373,10 +373,10 @@ func TestLink_NoAddressAfterClose(t *testing.T) {
 	g := newLinkRig(t)
 	g.w.servers.Close()
 	g.w.servers.setLinked("ws_a", true)
-	if _, err := g.w.linkURL("ws_a"); err == nil {
+	if _, err := g.w.linkURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a")); err == nil {
 		t.Fatal("linkURL made an address after Close")
 	}
-	if got := g.w.linkEnv("ws_a", true); got != nil {
+	if got := g.w.linkEnv(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"), true); got != nil {
 		t.Fatalf("a linked process after Close got %v", got)
 	}
 	g.w.servers.mu.Lock()

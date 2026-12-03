@@ -172,7 +172,7 @@ func (s *servers) Close() {
 		b.close()
 	}
 	for _, l := range links {
-		_ = l.srv.Close()
+		l.close()
 	}
 }
 
@@ -360,7 +360,7 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 	} else if w.log != nil {
 		w.log.Warn("workspace updates unavailable for a server", "workspace_id", id, "err", err)
 	}
-	env = append(env, w.linkEnv(id, linked)...)
+	env = append(env, w.linkEnv(ctx, id, real, linked)...)
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env, PathPrefix: w.linkPath(linked)})
 	if err != nil {
 		w.servers.remove(id, srv.info.Server)
