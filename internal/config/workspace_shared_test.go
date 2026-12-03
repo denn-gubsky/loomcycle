@@ -16,7 +16,7 @@ func loadWorkspaceShared(t *testing.T, yaml string, env map[string]string) (*Con
 		"LOOMCYCLE_ALICE_TOKEN", "LOOMCYCLE_BOB_TOKEN"} {
 		t.Setenv(k, "")
 	}
-	t.Setenv("LOOMCYCLE_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	t.Setenv("LOOMCYCLE_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=") // ggignore: a fixed test key ("0123456789abcdef…" in base64), not a secret
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
