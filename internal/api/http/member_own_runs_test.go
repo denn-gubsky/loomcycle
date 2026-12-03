@@ -27,6 +27,7 @@ import (
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // A person reads only their own conversations. A tenant member — isolated or
@@ -468,6 +469,7 @@ var memberRunRoutes = map[string]memberRoute{
 	"POST /v1/_channels/{name...}":                     {class: "hidden", body: censusUserChannelBody}, // system channels: operator-admin
 	"GET /v1/_teamdef/{team}/channels/{name}/peek":     {class: "hidden", query: "?user_id=bob"},
 	"POST /v1/_teamdef/{team}/channels/{name}/release": {class: "hidden", body: `{"user_id":"bob","count":1}`},
+	"GET /v1/_channels/_workspace/{id}/{name}/peek":    {class: "hidden"}, // a workspace's own channel: its owner's
 	// Definitions that carry the user their runs execute as.
 	"POST /v1/_scheduledef":                       {class: "hidden", body: censusScheduleAsBob},
 	"POST /v1/_webhookdef":                        {class: "hidden", body: censusWebhookAsAnyone},
@@ -575,6 +577,17 @@ func TestMemberRunRouteCensus_NoRouteHandsAMemberAnotherUsersRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := srv.PublishChannel(op, connector.ChannelPublishRequest{Channel: "inbox", Scope: "user", ScopeID: "bob", Payload: json.RawMessage(`{"secret":"` + treeCanary + `"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	// Bob's workspace, under the id {id} expands to, declaring the channel
+	// {name} expands to, with the canary on it.
+	if _, err := st.WorkspaceCreate(ctx, store.WorkspaceRow{ID: bobs.SessionID, TenantID: "acme", UserID: "bob", Name: "sim",
+		WorkerID: "w1", Engine: "host", OwnerRunID: bobs.ID, State: store.WorkspaceReady,
+		Channels: &store.WorkspaceChannels{"inbox": {From: store.WorkspaceChannelFromApp}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ChannelPublish(ctx, store.ChannelMessage{Channel: wsspec.StoredName(bobs.SessionID, "inbox"),
+		Scope: store.MemoryScopeTenant, TenantID: "acme", Payload: []byte(`{"secret":"` + treeCanary + `"}`)}, 100); err != nil {
 		t.Fatal(err)
 	}
 	sched, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "def_bobs", Name: "bobs", Version: 1, TenantID: "acme",
