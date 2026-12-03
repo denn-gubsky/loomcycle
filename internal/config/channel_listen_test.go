@@ -111,6 +111,29 @@ func TestInertToolGrants_ChannelWithWorkspaceLinkIsNotInert(t *testing.T) {
 	}
 }
 
+// A link grant reaches no channel when the agent cannot open a workspace of
+// its own to declare them on: without the Workspace tool, or without open,
+// its Channel is as dead as with no grant at all, and is still reported.
+func TestInertToolGrants_ChannelWithALinkItCannotUseIsInert(t *testing.T) {
+	for name, a := range map[string]AgentDef{
+		"no Workspace tool": {Tools: []string{"Channel"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}, Open: true, Link: true}},
+		"no open":           {Tools: []string{"Workspace", "Channel"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}, Link: true}},
+		"link alone":        {Tools: []string{"Workspace", "Channel"}, Workspace: &AgentWorkspace{Link: true}},
+	} {
+		inert := false
+		for _, g := range InertToolGrants(a) {
+			inert = inert || g.Tool == "Channel"
+		}
+		advised := false
+		for _, w := range agentGateWarnings("app", a) {
+			advised = advised || strings.Contains(w, "tools includes Channel")
+		}
+		if !inert || !advised {
+			t.Errorf("%s: inert=%v advised=%v, want both", name, inert, advised)
+		}
+	}
+}
+
 // A Channel tool with only a listen list is not an inert grant: listen is
 // one of its ops.
 func TestInertToolGrants_ChannelWithOnlyListenIsNotInert(t *testing.T) {

@@ -7627,7 +7627,7 @@ func agentGateWarnings(name string, a AgentDef) []string {
 	}
 	// A workspace.link grant makes Channel live with no allowlist: the agent's
 	// own workspace channels (@<workspace>/<name>) need none (RFC HL §2).
-	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 && len(a.Channels.Listen) == 0 && !a.Workspace.LinkGranted() {
+	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 && len(a.Channels.Listen) == 0 && !ownsWorkspaceChannels(a.Workspace, has) {
 		w = append(w, fmt.Sprintf("agent %q: tools includes Channel but channels.publish and channels.subscribe are both empty — every Channel op will default-deny", name))
 	}
 	w = append(w, cryptoGateWarnings(name, a, has(CryptoToolName))...)

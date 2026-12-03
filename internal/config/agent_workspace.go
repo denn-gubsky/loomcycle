@@ -104,6 +104,15 @@ func (w *AgentWorkspace) LinkGranted() bool {
 	return w != nil && w.Link
 }
 
+// ownsWorkspaceChannels reports whether an agent can reach channels of its
+// own workspaces with the Channel tool and no allowlist (RFC HL §2): it
+// declares them, which takes the link grant, on a workspace its own run
+// opened, which takes the Workspace tool and open. A link grant without
+// either reaches no channel, so it must not hide an inert Channel grant.
+func ownsWorkspaceChannels(w *AgentWorkspace, has func(string) bool) bool {
+	return w.LinkGranted() && w.Open && has("Workspace")
+}
+
 // Clone copies the block, never aliasing its op list.
 func (w *AgentWorkspace) Clone() *AgentWorkspace {
 	if w == nil {

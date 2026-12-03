@@ -485,7 +485,9 @@ skills:
       user. `Workspace op=channels name=sim channels={...}` replaces the
       declaration on a workspace already open; `{}` drops them all.
       Declare BEFORE you `exec`, `start` or `run_cell` the program: only a
-      process started after the declaration gets the address.
+      process started after the declaration gets the address. An interpreter
+      already running keeps its old environment; `reset_kernel` gives it the
+      address.
 
       ## The program's side
       The program finds its channels at `$LOOMCYCLE_LINK_URL`:
@@ -517,7 +519,8 @@ skills:
       you while you wait for the user. The answer to the declaration lists
       what you listen to.
 
-      Listening is OFF in the `stateful` context mode, which chat/local uses:
+      Listening is OFF in the `stateful` context mode, which chat/local uses
+      (and an `auto` agent resolves to when it is not run interactively):
       its declaration answers `listening: off` (`stateful`). There, read with
       `Channel op=await` (above) or `op=subscribe` instead. The same holds when
       the answer says `listening: off` for another reason (`not_top_level`,

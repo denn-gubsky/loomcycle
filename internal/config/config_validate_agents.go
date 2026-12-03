@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/agents"
@@ -256,8 +257,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	// a prepared path the bundle documents as inert until the operator turns
 	// workspace.link on (the chat bundle, RFC HL P3), as its expose grant is
 	// until workspace.expose: no advisory, as workspaceGrantWarnings does for
-	// a bundle's grant on an install with workspaces off.
-	if !c.bundledWorkspace[name] {
+	// a bundle's grant on an install with workspaces off. An agent the
+	// operator took the Workspace tool from is still advised, as there.
+	if !c.bundledWorkspace[name] || !slices.Contains(agent.Tools, "Workspace") {
 		c.Warnings = append(c.Warnings, workspaceLinkWarnings(name, agent, c.Workspace.Link)...)
 	}
 	if !c.Decision.Configured() {
