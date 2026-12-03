@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/agents"
@@ -252,7 +253,15 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	c.Warnings = append(c.Warnings, gitRemoteWarnings(name, agent, c.Env, c.bundledGitRemote[name])...)
 	c.Warnings = append(c.Warnings, c.workspaceGrantWarnings(name, agent)...)
 	c.Warnings = append(c.Warnings, workspaceEgressWarnings(name, agent, c.Workspace.Egress)...)
-	c.Warnings = append(c.Warnings, workspaceLinkWarnings(name, agent, c.Workspace.Link)...)
+	// A link grant an embedded bundle gave, unchanged by any operator layer, is
+	// a prepared path the bundle documents as inert until the operator turns
+	// workspace.link on (the chat bundle, RFC HL P3), as its expose grant is
+	// until workspace.expose: no advisory, as workspaceGrantWarnings does for
+	// a bundle's grant on an install with workspaces off. An agent the
+	// operator took the Workspace tool from is still advised, as there.
+	if !c.bundledWorkspace[name] || !slices.Contains(agent.Tools, "Workspace") {
+		c.Warnings = append(c.Warnings, workspaceLinkWarnings(name, agent, c.Workspace.Link)...)
+	}
 	if !c.Decision.Configured() {
 		for _, tool := range agent.Tools {
 			if tool == "Decision" {

@@ -80,6 +80,60 @@ func TestAgentFromDiscovered_CarriesChannelsListen(t *testing.T) {
 	}
 }
 
+// A Channel tool with no allowlist but a workspace.link grant is not inert:
+// the agent's own workspace channels (@<workspace>/<name>) need no allowlist
+// (RFC HL §2), so neither the run-start notice nor the boot advisory may say
+// every Channel call is refused.
+func TestInertToolGrants_ChannelWithWorkspaceLinkIsNotInert(t *testing.T) {
+	a := AgentDef{Tools: []string{"Workspace", "Channel"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}, Open: true, Link: true}}
+	for _, g := range InertToolGrants(a) {
+		if g.Tool == "Channel" {
+			t.Errorf("Channel reported inert: %s", g.Message)
+		}
+	}
+	for _, w := range agentGateWarnings("app", a) {
+		if strings.Contains(w, "tools includes Channel") {
+			t.Errorf("Channel advised as default-deny: %s", w)
+		}
+	}
+	// Without the link grant both stand.
+	a.Workspace.Link = false
+	advised := false
+	for _, w := range agentGateWarnings("app", a) {
+		advised = advised || strings.Contains(w, "tools includes Channel")
+	}
+	inert := false
+	for _, g := range InertToolGrants(a) {
+		inert = inert || g.Tool == "Channel"
+	}
+	if !advised || !inert {
+		t.Errorf("Channel with neither an allowlist nor workspace.link: advised=%v inert=%v, want both", advised, inert)
+	}
+}
+
+// A link grant reaches no channel when the agent cannot open a workspace of
+// its own to declare them on: without the Workspace tool, or without open,
+// its Channel is as dead as with no grant at all, and is still reported.
+func TestInertToolGrants_ChannelWithALinkItCannotUseIsInert(t *testing.T) {
+	for name, a := range map[string]AgentDef{
+		"no Workspace tool": {Tools: []string{"Channel"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}, Open: true, Link: true}},
+		"no open":           {Tools: []string{"Workspace", "Channel"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}, Link: true}},
+		"link alone":        {Tools: []string{"Workspace", "Channel"}, Workspace: &AgentWorkspace{Link: true}},
+	} {
+		inert := false
+		for _, g := range InertToolGrants(a) {
+			inert = inert || g.Tool == "Channel"
+		}
+		advised := false
+		for _, w := range agentGateWarnings("app", a) {
+			advised = advised || strings.Contains(w, "tools includes Channel")
+		}
+		if !inert || !advised {
+			t.Errorf("%s: inert=%v advised=%v, want both", name, inert, advised)
+		}
+	}
+}
+
 // A Channel tool with only a listen list is not an inert grant: listen is
 // one of its ops.
 func TestInertToolGrants_ChannelWithOnlyListenIsNotInert(t *testing.T) {
