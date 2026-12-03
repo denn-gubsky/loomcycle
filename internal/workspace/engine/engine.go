@@ -131,6 +131,12 @@ type Process interface {
 	// Stderr is the last bytes the program wrote to its standard error, for
 	// a program that died before it spoke.
 	Stderr() string
+	// ExitCode is the program's exit status once Done is closed: -1 for a
+	// program a signal ended, and for one not yet reaped. On the container
+	// engine it is what the engine's CLI reports for the program, where a
+	// signal reads as 128 plus its number (the CLI is not what was
+	// signalled).
+	ExitCode() int
 }
 
 // ErrRefused is a command the engine will not run, such as one whose program

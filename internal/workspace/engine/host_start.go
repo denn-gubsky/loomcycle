@@ -64,6 +64,9 @@ func (h *Host) Start(ctx context.Context, req StartRequest) (Process, error) {
 	safego.Go(context.WithoutCancel(ctx), "workspace.engine.host-wait", func() {
 		defer close(p.done)
 		_ = cmd.Wait()
+		// Read before done closes, so ExitCode needs no lock: done's close
+		// orders this write before every read after it.
+		p.code = exitCodeOf(cmd)
 		// What the program started and left in its group dies with it.
 		_ = procgroup.KillGroup(cmd)
 	})
@@ -76,12 +79,32 @@ type hostProcess struct {
 	stdout io.Reader
 	tail   *tailBuffer
 	done   chan struct{}
+	// code is the exit status, set before done closes.
+	code int
 }
 
 func (p *hostProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *hostProcess) Stdout() io.Reader     { return p.stdout }
 func (p *hostProcess) Done() <-chan struct{} { return p.done }
 func (p *hostProcess) Stderr() string        { return p.tail.String() }
+
+func (p *hostProcess) ExitCode() int {
+	select {
+	case <-p.done:
+		return p.code
+	default:
+		return -1
+	}
+}
+
+// exitCodeOf is a waited command's exit status: -1 when a signal ended it
+// (os.ProcessState.ExitCode's own answer) or when it was never reaped.
+func exitCodeOf(cmd *exec.Cmd) int {
+	if cmd.ProcessState == nil {
+		return -1
+	}
+	return cmd.ProcessState.ExitCode()
+}
 
 // Interrupt signals the driver alone, not its group: a server a cell
 // started in the background is not the cell, and keeps running.
