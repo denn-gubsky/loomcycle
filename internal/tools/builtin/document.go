@@ -4246,8 +4246,8 @@ func (d *Document) writeNewRootBody(ctx context.Context, key sqlmem.ScopeKey, ro
 // on the claimed revision, so a revision that landed since is left alone. The row's
 // columns go back only when row was read at the revision claimed from; otherwise the
 // revision alone does. Tags and a retire's cascade over the subtree are not undone.
-// Best-effort: the caller returns the body write's error either way.
-func (d *Document) undoChunkClaim(ctx context.Context, key sqlmem.ScopeKey, row chunkRow, claimed int, facetsChanged bool) {
+// Best-effort: the caller logs a failure and returns the body write's error either way.
+func (d *Document) undoChunkClaim(ctx context.Context, key sqlmem.ScopeKey, row chunkRow, claimed int, facetsChanged bool) error {
 	var err error
 	if row.Revision == claimed {
 		err = d.exec(ctx, key, `UPDATE chunks SET revision = ?, title = ?, type = ?, status = ?, valid_at = ?, invalid_at = ? WHERE id = ? AND revision = ?`,
@@ -4258,11 +4258,7 @@ func (d *Document) undoChunkClaim(ctx context.Context, key sqlmem.ScopeKey, row 
 	if err == nil && facetsChanged {
 		err = d.mirrorRootFacets(ctx, key, row.ID)
 	}
-	if err != nil {
-		// No error text: it can carry SQL detail, and the caller already returns the
-		// body write's error.
-		slog.WarnContext(ctx, "update_chunk: a failed update's revision claim could not be taken back", "chunk_id", row.ID)
-	}
+	return err
 }
 
 // writeChunkUpdate is update_chunk's write, once every check has passed.
@@ -4395,7 +4391,11 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 	// between the revision this update holds and the body it writes.
 	if hasBody || hasFields {
 		if err := d.writeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields); err != nil {
-			d.undoChunkClaim(context.WithoutCancel(ctx), key, row, *in.Revision, hasTitle || hasType || hasStatus)
+			if uerr := d.undoChunkClaim(context.WithoutCancel(ctx), key, row, *in.Revision, hasTitle || hasType || hasStatus); uerr != nil {
+				// No error text: it can carry SQL detail, and the body write's error
+				// is what the caller gets.
+				slog.WarnContext(ctx, "update_chunk: a failed update's revision claim could not be taken back", "tenant", key.Tenant, "chunk_id", in.ID)
+			}
 			return errFrom("update_chunk: body: "+err.Error(), err), nil
 		}
 		// A delete takes no lease: it removes the row, then the body. One that ran
