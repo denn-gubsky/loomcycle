@@ -3,8 +3,8 @@ package dispatch_test
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
