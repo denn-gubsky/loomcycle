@@ -406,3 +406,41 @@ func TestLinkRelay_AStartEndsWithItsCtxAndWithRemoval(t *testing.T) {
 		t.Fatal("the start did not end with the removal")
 	}
 }
+
+// The update relay's start, like the link relay's, ends with the caller's
+// ctx, and the workspace's removal cancels it rather than waiting it out.
+func TestUpdateRelay_AStartEndsWithItsCtxAndWithRemoval(t *testing.T) {
+	w, root := newTestWorker(t)
+	t.Cleanup(w.servers.Close)
+	w.engine = silentStarts{w.engine}
+	w.opt.Engine = workspace.EngineContainer
+	real := filepath.Join(root, "ws1")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := w.updateURL(ctx, "ws1", real); err == nil {
+		t.Fatal("a relay that never got ready gave an address")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("the start took %v past its ctx", d)
+	}
+	errc := make(chan error, 1)
+	go func() {
+		_, err := w.updateURL(context.Background(), "ws1", real)
+		errc <- err
+	}()
+	time.Sleep(300 * time.Millisecond) // the start is under way
+	start = time.Now()
+	w.servers.dropInbox("ws1")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("removal waited %v for a relay start", d)
+	}
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Fatal("a start cancelled by removal gave an address")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start did not end with the removal")
+	}
+}

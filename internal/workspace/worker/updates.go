@@ -79,6 +79,12 @@ type inbox struct {
 	stop func()
 	done <-chan struct{}
 	gone bool
+
+	// startMu guards closing and cancelStart: close cancels a relay start
+	// in progress, so it never waits out relayReady behind feedMu.
+	startMu     sync.Mutex
+	closing     bool
+	cancelStart context.CancelFunc
 }
 
 func newInbox() *inbox { return &inbox{ready: make(chan struct{}, 1)} }
@@ -135,6 +141,12 @@ func (b *inbox) pop() ([]byte, bool, int, int) {
 
 // close ends the feed; what was queued goes with the inbox.
 func (b *inbox) close() {
+	b.startMu.Lock()
+	b.closing = true
+	if b.cancelStart != nil {
+		b.cancelStart()
+	}
+	b.startMu.Unlock()
 	b.feedMu.Lock()
 	defer b.feedMu.Unlock()
 	b.gone = true
@@ -193,9 +205,26 @@ func (w *worker) updateURL(ctx context.Context, id, real string) (string, error)
 		done <-chan struct{}
 		err  error
 	)
+	// The start waits for the caller's ctx and for close, which cancels it;
+	// what it starts outlives both (the engines do not bind a started
+	// program to the ctx).
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	b.startMu.Lock()
+	if b.closing {
+		b.startMu.Unlock()
+		return "", errors.New("the workspace is being removed")
+	}
+	b.cancelStart = cancel
+	b.startMu.Unlock()
+	defer func() {
+		b.startMu.Lock()
+		b.cancelStart = nil
+		b.startMu.Unlock()
+	}()
 	deliver := func(ctx context.Context, p []byte) updateReply { return w.deliverUpdate(ctx, id, b, p) }
 	if w.opt.Engine == workspace.EngineContainer {
-		url, stop, done, err = w.relayUpdates(ctx, id, real, deliver)
+		url, stop, done, err = w.relayUpdates(sctx, id, real, deliver)
 	} else {
 		url, stop, done, err = hostUpdates(deliver)
 	}
@@ -427,6 +456,8 @@ func (w *worker) relayUpdates(ctx context.Context, id, real string, deliver func
 	case rd = <-got:
 	case <-time.After(relayReady):
 		rd.err = errors.New("the relay did not start in time")
+	case <-ctx.Done():
+		rd.err = ctx.Err()
 	}
 	if rd.err != nil {
 		stop()
