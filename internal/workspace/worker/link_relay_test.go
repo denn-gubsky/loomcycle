@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -8,9 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -137,37 +139,66 @@ func TestLinkRelay_AWaitingReadDoesNotHoldUpAPublish(t *testing.T) {
 	}
 }
 
-// Past maxLinkInFlight calls a call is answered 429 with Retry-After.
+// Past maxLinkInFlight calls the relay answers a call 429 with Retry-After
+// itself. The relay runs alone here, with a worker that never answers, so
+// every call it frames stays in flight.
 func TestLinkRelay_BoundsTheCallsInFlight(t *testing.T) {
-	g := newLinkRig(t)
-	base := relayLinkURL(t, g, "ws_a").String()
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer func() {
-		// The agent's message ends every waiting read.
-		_, _ = g.pub.Write(context.Background(), channels.WriteRequest{Channel: wsspec.StoredName("ws_a", "control"), TenantID: "acme", Scope: store.MemoryScopeTenant,
-			Payload: json.RawMessage(`{}`), PublishedBy: "alice"})
+	requirePython(t)
+	cmd := exec.Command("python3", "-I", "-c", linkRelaySource, strconv.Itoa(workspace.ChunkSize), strconv.Itoa(maxLinkInFlight))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	r := bufio.NewReader(stdout)
+	line, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, secret, ok := parseLinkRelayReady(line)
+	if !ok {
+		t.Fatalf("ready line %q", line)
+	}
+	// Count the frames the relay writes; none is answered.
+	framed := make(chan struct{}, 64)
+	go func() {
+		var head [9]byte
+		for {
+			if _, err := io.ReadFull(r, head[:]); err != nil {
+				return
+			}
+			if _, err := io.CopyN(io.Discard, r, int64(binary.BigEndian.Uint32(head[5:9]))); err != nil {
+				return
+			}
+			framed <- struct{}{}
+		}
 	}()
+	base := "http://127.0.0.1:" + strconv.Itoa(port) + "/" + secret
+	cl := &http.Client{Timeout: 60 * time.Second}
 	for range maxLinkInFlight {
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
-			_, _, _ = relayDo(t, http.MethodGet, base+"/read/control?wait_s=20", "", nil)
+			if resp, err := cl.Get(base + "/read/control?wait_s=30"); err == nil {
+				resp.Body.Close()
+			}
 		}()
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		code, h, body := relayDo(t, http.MethodGet, base+"/channels", "", nil)
-		if code == http.StatusTooManyRequests {
-			if h.Get("Retry-After") == "" || !strings.Contains(body, "rate_limited") {
-				t.Errorf("a 429 = %v %q", h, body)
-			}
-			return
+	for i := range maxLinkInFlight {
+		select {
+		case <-framed:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("only %d of %d calls reached the worker", i, maxLinkInFlight)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a call past %d in flight = %d %s, want 429", maxLinkInFlight, code, body)
-		}
-		time.Sleep(50 * time.Millisecond)
+	}
+	code, h, body := relayDo(t, http.MethodGet, base+"/channels", "", nil)
+	if code != http.StatusTooManyRequests || h.Get("Retry-After") == "" || !strings.Contains(body, "rate_limited") {
+		t.Fatalf("a call past %d in flight = %d %v %q, want 429 with Retry-After", maxLinkInFlight, code, h, body)
 	}
 }
 
