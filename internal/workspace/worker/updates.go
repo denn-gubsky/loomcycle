@@ -17,7 +17,6 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -384,9 +383,10 @@ const relayReady = 30 * time.Second
 
 // relayUpdates starts the update relay in workspace id's container session
 // and hands deliver each post it carries. The address is the session's own
-// loopback: nothing outside the session reaches it, so it carries no
-// secret. What the relay writes is read as untrusted: a frame over the size
-// bound, or anything else out of shape, ends it.
+// loopback, which nothing outside the session reaches, with a secret path
+// and a Host check against a page a browser in the session renders. What
+// the relay writes is read as untrusted: a frame over the size bound, or
+// anything else out of shape, ends it.
 func (w *worker) relayUpdates(ctx context.Context, id, real string, deliver func(context.Context, []byte) updateReply) (string, func(), <-chan struct{}, error) {
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: real,
 		Argv: []string{"python3", "-I", "-c", updateRelaySource, strconv.Itoa(workspace.MaxUpdateBytes)}})
@@ -394,24 +394,26 @@ func (w *worker) relayUpdates(ctx context.Context, id, real string, deliver func
 		return "", nil, nil, fmt.Errorf("starting the update relay: %w", err)
 	}
 	stop := func() { _ = p.Kill() }
-	r := bufio.NewReaderSize(p.Stdout(), 64)
+	r := bufio.NewReaderSize(p.Stdout(), maxLinkRelayReady)
 	type ready struct {
-		port int
-		err  error
+		port   int
+		secret string
+		err    error
 	}
 	got := make(chan ready, 1)
 	safego.Go(context.WithoutCancel(ctx), "workspace.worker.update-relay-ready", func() {
-		line, err := r.ReadString('\n')
+		line, err := r.ReadSlice('\n')
 		if err != nil {
-			got <- ready{err: err}
-			return
-		}
-		port, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(line, "P"), "\n"))
-		if err != nil || !strings.HasPrefix(line, "P") || port < 1 || port > 65535 {
 			got <- ready{err: errors.New("the relay did not say where it listens")}
 			return
 		}
-		got <- ready{port: port}
+		// The same "P<port> <secret>" line the link relay writes.
+		port, secret, ok := parseLinkRelayReady(string(line))
+		if !ok {
+			got <- ready{err: errors.New("the relay did not say where it listens")}
+			return
+		}
+		got <- ready{port: port, secret: secret}
 	})
 	var rd ready
 	select {
@@ -449,5 +451,5 @@ func (w *worker) relayUpdates(ctx context.Context, id, real string, deliver func
 			}
 		}
 	})
-	return "http://127.0.0.1:" + strconv.Itoa(rd.port) + "/", stop, p.Done(), nil
+	return "http://127.0.0.1:" + strconv.Itoa(rd.port) + "/" + rd.secret, stop, p.Done(), nil
 }
