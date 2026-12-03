@@ -138,6 +138,7 @@ LOOMCYCLE_GIT_PUSH_HOSTS="127.0.0.1:$FPORT" \
 LOOMCYCLE_GIT_AUTHOR_NAME="Loom Test" \
 LOOMCYCLE_GIT_AUTHOR_EMAIL="loom@example.com" \
 LOOMCYCLE_AUDIT_LOG_PATH="$TEST_DIR/audit.jsonl" \
+LOOMCYCLE_AUDIT_STORE=1 \
 SSL_CERT_FILE="$TEST_DIR/roots.pem" \
   ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
 PID=$!

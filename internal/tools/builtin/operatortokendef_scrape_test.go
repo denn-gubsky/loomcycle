@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // tenantOpCtx is a tenant operator of tenant "tnt" calling the tool, with the
@@ -466,5 +467,16 @@ func TestOperatorTokenDef_RecordsTheMintingTokenAndNoSyntheticAgent(t *testing.T
 	inRun := tools.WithRunID(base, "run_1")
 	if r := storedRow(t, st, mustOp(t, tool, inRun, `{"op":"create","name":"svc","tenant_id":"tnt","scopes":["runs:read"]}`)); r.CreatedByAgentID != "a_admin" {
 		t.Errorf("in-run create: created_by_agent_id = %q, want the run's agent", r.CreatedByAgentID)
+	}
+}
+
+// No token may be minted for the workspace application's publisher id (RFC
+// HL B6): a principal carrying it could pose as the application.
+func TestOperatorTokenDef_RefusesTheWorkspaceApplicationSubject(t *testing.T) {
+	tool, ctx, _, cleanup := operatorTokenDefFixture(t) // an admin, who may name any subject
+	defer cleanup()
+	res := execRaw(t, tool, ctx, `{"op":"create","name":"app","tenant_id":"acme","scopes":["runs:create"],"subject":"`+wsspec.PublisherApp+`"}`)
+	if !res.IsError || !strings.Contains(res.Text, "reserved") {
+		t.Fatalf("create: %s, want the subject refused as reserved", res.Text)
 	}
 }

@@ -109,3 +109,53 @@ func TestFlowControl_AStalledReaderHoldsOneStreamWindow(t *testing.T) {
 		t.Fatalf("a stalled reader let the sender put %d bytes in flight, want %d to %d", n, low, high)
 	}
 }
+
+// One connection to the worker endpoint carries at most MaxStreamsPerConn
+// streams at once: a client opening more waits for one to end, so a stolen
+// worker token cannot make the core hold a handler per stream it opens.
+func TestServerOptions_AConnectionHoldsAtMostMaxStreamsPerConn(t *testing.T) {
+	var live, peak atomic.Int64
+	desc := grpc.ServiceDesc{
+		ServiceName: "workerlink.test.Hold",
+		HandlerType: (*any)(nil),
+		Streams: []grpc.StreamDesc{{StreamName: "Hold", ClientStreams: true,
+			Handler: func(_ any, stream grpc.ServerStream) error {
+				n := live.Add(1)
+				defer live.Add(-1)
+				for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+				}
+				<-stream.Context().Done()
+				return nil
+			}}},
+	}
+	srv := grpc.NewServer(append(ServerOptions(), grpc.ForceServerCodec(rawCodec{}))...)
+	srv.RegisterService(&desc, struct{}{})
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient(l.Addr().String(), append(DialOptions(),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.ForceCodec(rawCodec{})))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for range MaxStreamsPerConn + 50 {
+		// A stream past the server's bound waits for quota; a short wait of
+		// its own ends the attempt, and a stream that opened lives on.
+		sctx, scancel := context.WithCancel(ctx)
+		giveUp := time.AfterFunc(20*time.Millisecond, scancel)
+		if _, err := conn.NewStream(sctx, &desc.Streams[0], "/workerlink.test.Hold/Hold"); err != nil || !giveUp.Stop() {
+			scancel()
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if p := peak.Load(); p > MaxStreamsPerConn {
+		t.Fatalf("one connection held %d streams at once, want at most %d", p, MaxStreamsPerConn)
+	}
+}
