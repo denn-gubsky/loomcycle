@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -93,7 +95,7 @@ func (w *worker) syncLinkMarker(id string) {
 	}
 	path := w.linkMarkerPath(id)
 	if running {
-		if err := os.WriteFile(path, nil, 0o600); err != nil && w.log != nil {
+		if err := writeMarker(path); err != nil && w.log != nil {
 			w.log.Warn("cannot record that a workspace runs a linked server; a restart will not report it lost", "workspace_id", id, "err", err)
 		}
 		return
@@ -101,6 +103,37 @@ func (w *worker) syncLinkMarker(id string) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) && w.log != nil {
 		w.log.Warn("cannot remove a workspace's linked-server marker; a restart may report it lost", "workspace_id", id, "err", err)
 	}
+}
+
+// writeMarker makes the empty marker file at path without following a link
+// there. The root is the worker's, but on the host engine a workspace's
+// process runs as the worker's user and could plant a symlink at a marker's
+// name, so that a plain write truncated whatever it points to. O_EXCL with
+// O_CREATE never follows a link at the last component; a marker already
+// there is kept when it is a plain file, and anything else in its place is
+// removed (the entry itself, never what it points to) and the marker made
+// again.
+func writeMarker(path string) error {
+	for range 2 {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return f.Close()
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		st, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if st.Mode().IsRegular() {
+			return nil
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	return errors.New("the marker's name was taken again while it was made")
 }
 
 func (s *servers) isClosed() bool {

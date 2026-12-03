@@ -257,3 +257,43 @@ func TestLinkNotices_SessionsToSeveralReplicasSendLostOnce(t *testing.T) {
 		t.Fatalf("four sessions sent %d lost notices, want one: %v", len(got), got)
 	}
 }
+
+// A marker is written without following a link at its name: a symlink a
+// workspace's process planted there is replaced by the marker, and the file
+// it pointed to is left as it was. An existing marker is kept.
+func TestWriteMarker_DoesNotFollowALinkAtItsName(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "precious")
+	if err := os.WriteFile(target, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "ws_a"+linkMarkerSuffix)
+	if err := os.Symlink(target, marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMarker(marker); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "keep me" {
+		t.Fatalf("the link's target after the write: %q, %v", b, err)
+	}
+	st, err := os.Lstat(marker)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("the marker: %v, %v; want a plain file", st, err)
+	}
+	if err := writeMarker(marker); err != nil {
+		t.Fatalf("writing an existing marker again: %v", err)
+	}
+	// A dangling link is not followed to make a file elsewhere either.
+	elsewhere := filepath.Join(dir, "made-elsewhere")
+	other := filepath.Join(dir, "ws_b"+linkMarkerSuffix)
+	if err := os.Symlink(elsewhere, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMarker(other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(elsewhere); !os.IsNotExist(err) {
+		t.Fatalf("a dangling link's target was made: %v", err)
+	}
+}
