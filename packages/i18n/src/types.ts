@@ -42,15 +42,27 @@ export type Vars = Readonly<Record<string, string | number>>;
 /** Values for `t.rich`: a placeholder may be any React node (a link, `<code>`). */
 export type RichVars = Readonly<Record<string, ReactNode>>;
 
-/** A host's own translator. It gets the full key ("explorer.tree.newFolder"), the
- *  variables, and the English message; returning undefined falls through to
- *  loomcycle's own resolution, so a host can translate some keys and not others. */
-export type Translate = (key: string, vars: Vars | undefined, english: Message | undefined) => string | undefined;
+/** What a host's translator is asked: the variables, the package's English
+ *  message, and the locale wanted at this point of the tree (an inner
+ *  LocaleScope can ask for another language than the host's own). An object, so
+ *  fields can be added without breaking a host's function. */
+export interface TranslateRequest {
+  readonly vars: Vars | undefined;
+  readonly english: Message | undefined;
+  readonly locale: Locale;
+}
 
-/** The host's wording for an error it recognizes, or undefined to keep the
- *  component's own (the error's message, or the site's fallback). */
-export type ErrorFormatter = (error: unknown) => string | undefined;
+/** A host's own translator. It gets the full key ("explorer.tree.newFolder") and
+ *  the request; returning undefined falls through to loomcycle's own resolution,
+ *  so a host can translate some keys and not others. Note that i18next's t()
+ *  returns the key for a key it lacks: guard it with i18n.exists(). */
+export type Translate = (key: string, request: TranslateRequest) => string | undefined;
 
-/** Called once per (locale, key) when a key resolves to English although the
- *  requested locale is not English — the signal of a missing translation. */
+/** The host's wording for an error it recognizes, in `locale`, or undefined to
+ *  keep the component's own (the error's message, or the site's fallback). */
+export type ErrorFormatter = (error: unknown, context: { readonly locale: Locale }) => string | undefined;
+
+/** Called once per (locale, key) and provider when a key resolves to English
+ *  although the requested locale is not English — the signal of a missing
+ *  translation. Called after render (in a microtask), so it may set state. */
 export type MissingHandler = (key: string, locale: Locale) => void;

@@ -43,17 +43,28 @@ Bridge to i18next. Returning `undefined` falls through to the bundled catalogs:
 <LoomcycleI18nProvider
   locale={i18n.language}
   catalogs={[explorerUk]}
-  translate={(key, vars) => (i18n.exists(key) ? i18n.t(key, vars) : undefined)}
+  translate={(key, { vars, locale }) => (i18n.exists(key, { lng: locale }) ? i18n.t(key, { ...vars, lng: locale }) : undefined)}
 >
 ```
 
+`translate` gets the full key and a request `{ vars, english, locale }`. The `locale` is the one wanted at that point of the tree, which an inner provider may change. Guard with `i18n.exists`: i18next returns the key itself for a key it lacks.
+
 Other props:
-- **`onMissing(key, locale)`:** reports each key that fell back to English.
-- **`formatError(error)`:** gives your own wording for runtime errors you recognize.
+- **`timeZone`:** the IANA zone dates are shown in. Set it when you render on the server, so the server and the browser print the same time.
+- **`onMissing(key, locale)`:** reports each key that fell back to English, once per provider, after render (it may set state).
+- **`formatError(error, { locale })`:** gives your own wording for runtime errors you recognize.
+
+Inline props are fine: `catalogs={[explorerUk]}` and an inline `translate` do not rebuild anything when their contents are unchanged.
 
 The core never reads `navigator.language` or `<html lang>`. Your application decides the language.
 
-Providers nest. An inner one inherits what it leaves unset and adds its bundles and overrides on top. Each top-level loomcycle component also accepts `locale`, `catalogs` and `overrides` props directly.
+Providers nest. An inner one inherits what it leaves unset and adds its bundles and overrides on top. Each top-level loomcycle component also accepts `locale`, `catalogs` and `overrides` props directly. Overrides apply in every locale; a page with several languages scopes them with a nested provider.
+
+Locale tags are matched without regard to case, and `uk_UA` is read as `uk-UA`. A regional tag falls back to its language (`uk-UA` → `uk`), then to English.
+
+### Next.js and server components
+
+`@loomcycle/i18n` is a client module (it is marked `"use client"`). The React-free part lives in `@loomcycle/i18n/catalog`: `defineBundle`, `formattersFor` and the types. Locale bundles import only from there, so a server component can import a bundle and pass it to a client provider.
 
 ## For a package author
 
@@ -64,10 +75,11 @@ export const en = {
   "tree.docCount": { one: "{count} document", other: "{count} documents" },
 } as const;
 
-// src/i18n/uk.ts — checked against en at compile time
-import { defineBundle } from "@loomcycle/i18n";
-import type { en } from "./en";
-export default defineBundle<typeof en>("explorer", "uk", {
+// src/i18n/uk.ts — checked against en at compile time: a missing key, an
+// extra key, or a string where English has a plural fails the typecheck
+import { defineBundle } from "@loomcycle/i18n/catalog";
+import { en } from "./en";
+export default defineBundle(en, "explorer", "uk", {
   "tree.newFolder": "Нова папка",
   "tree.docCount": { one: "{count} документ", few: "{count} документи", many: "{count} документів", other: "{count} документа" },
 });
@@ -88,12 +100,15 @@ How messages behave:
 - **Plain text only.** A message is never parsed as HTML; values are inserted as text.
 - **Numbers are formatted.** A number in `vars` uses the locale's number format. Pass a string to print one as-is, such as an id or a year.
 - **Missing values stay visible.** A placeholder with no value shows as `{name}` instead of disappearing.
+- **Plurals follow the message's language.** When a Ukrainian page falls back to the English text, the English form is chosen by English rules ("21 documents", not "21 document").
+- **Bad input never throws.** An unknown locale tag formats as English, an unknown time zone uses the runtime's, and a date that does not parse prints as given.
+- **Sizes are binary.** `bytes()` divides by 1024 and labels with Intl's kB / MB, as most file managers do.
 
 ### Tests
 
 `@loomcycle/i18n/testing` keeps the checks out of production bundles:
 
 - **`checkCatalog(en, uk.messages, "uk")`** checks keys, plural forms and placeholders. It also flags text left in English and warns about terms the glossary turned down.
-- **`findUntranslatedText(container)`** works on a component mounted in the pseudo-locale (`locale="en-XA"` with `pseudoBundle(namespace, en)`). It reports any text that never went through a catalog.
+- **`findUntranslatedText(container)`** works on a component mounted in the pseudo-locale (`locale="en-XA"` with `pseudoBundle(namespace, en)`). It reports any text that never went through a catalog. A dialog or menu rendered through a portal sits outside the container; pass `document.body` to include it.
 
 The glossary lives in the loomcycle document store at `/loomcycle/docs/i18n-glossary` and is mirrored in `src/glossary.json`.

@@ -63,6 +63,16 @@ describe("checkCatalog", () => {
     expect(warnings).toEqual(['f: "тека" was turned down in the glossary; use "папка"']);
   });
 
+  it("TestCheckCatalog_PluralCopiedFromEnglishIsStillEnglish", () => {
+    const copied = { ...goodUk, count: { one: "{count} run", few: "{count} runs", many: "{count} runs", other: "{count} runs" } };
+    expect(checkCatalog(en, copied, "uk").errors).toEqual(['count: still English ("{count} run")']);
+  });
+
+  it("TestCheckCatalog_PrototypeKeyIsNotInEnglish", () => {
+    const { errors } = checkCatalog(en, { ...goodUk, constructor: "x" } as Catalog, "uk");
+    expect(errors).toContain("constructor: not in the English catalog");
+  });
+
   it("TestCheckCatalog_SameAsEnglishAllowlist", () => {
     expect(checkCatalog({ name: "loomcycle" }, { name: "loomcycle" }, "ru", { sameAsEnglish: ["name"] }).errors).toEqual([]);
   });
@@ -77,6 +87,8 @@ describe("findUntranslatedText", () => {
         <h2>{t("title")}</h2>
         <input placeholder={t("hint")} aria-label="Search box" />
         <button>Refresh</button>
+        <input type="submit" value="Send" />
+        <p aria-description="Extra help" />
         <code>max_iterations</code>
         <span data-i18n-ignore>agent-name</span>
         <span>kb/docs/architecture</span>
@@ -96,6 +108,6 @@ describe("findUntranslatedText", () => {
     );
     const found = findUntranslatedText(host, { allow: [/kb\/docs\/\w+/] });
     act(() => root.unmount());
-    expect(found).toEqual(["Refresh", 'aria-label="Search box"']);
+    expect(found).toEqual(["Refresh", 'aria-label="Search box"', 'value="Send"', 'aria-description="Extra help"']);
   });
 });

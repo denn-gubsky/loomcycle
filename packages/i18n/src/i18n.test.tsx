@@ -13,6 +13,7 @@ import {
   pseudoLocalize,
   useErrorText,
   useFormat,
+  useI18nState,
   useLocale,
   useT,
   type Catalog,
@@ -28,7 +29,7 @@ const en = {
   "tree.danger": "Delete {name}?",
 } as const satisfies Catalog;
 
-const uk = defineBundle<typeof en>("explorer", "uk", {
+const uk = defineBundle(en, "explorer", "uk", {
   "tree.newFolder": "Нова папка",
   "tree.docCount": {
     one: "{count} документ",
@@ -40,7 +41,7 @@ const uk = defineBundle<typeof en>("explorer", "uk", {
   "tree.danger": "Видалити {name}?",
 });
 
-const ru = defineBundle<typeof en>("explorer", "ru", {
+const ru = defineBundle(en, "explorer", "ru", {
   "tree.newFolder": "Новая папка",
   "tree.docCount": {
     one: "{count} документ",
@@ -55,13 +56,18 @@ const ru = defineBundle<typeof en>("explorer", "ru", {
 // Compile-time checks: these lines must NOT type-check. `tsc --noEmit` (the
 // package's typecheck, run in CI) fails if any of them starts compiling.
 // @ts-expect-error a missing key
-defineBundle<typeof en>("explorer", "uk", { "tree.newFolder": "x", "tree.moved": "{path}", "tree.danger": "{name}" });
-defineBundle<typeof en>("explorer", "uk", {
+defineBundle(en, "explorer", "uk", { "tree.newFolder": "x", "tree.moved": "{path}", "tree.danger": "{name}" });
+defineBundle(en, "explorer", "uk", {
   "tree.newFolder": "x",
   // @ts-expect-error a string where English has a plural
   "tree.docCount": "x",
   "tree.moved": "{path}",
   "tree.danger": "{name}",
+});
+defineBundle(en, "explorer", "uk", {
+  ...uk.messages,
+  // @ts-expect-error a key English does not have
+  "tree.typo": "x",
 });
 
 const t = (locale: string, catalogs: CatalogBundle[] = [uk, ru], extra = {}) =>
@@ -94,6 +100,18 @@ describe("resolution", () => {
     expect(t("uk-UA")("tree.newFolder")).toBe("Нова папка");
   });
 
+  it("TestResolve_UnderscoreTagFindsTheCatalog", () => {
+    expect(t("uk_UA")("tree.newFolder")).toBe("Нова папка");
+    expect(norm(t("uk_UA")("tree.docCount", { count: 1234 }))).toBe("1 234 документи");
+  });
+
+  it("TestInterpolate_PrototypeNamesAreNotValues", () => {
+    const tr = makeT(buildState({}), "x", { m: "{constructor} {toString}" } as Catalog);
+    expect(tr.dynamic("m", "{constructor} {toString}", {})).toBe("{constructor} {toString}");
+    expect(tr.dynamic("absent", "x")).toBe("x");
+    expect(makeT(buildState({}), "x", {} as Catalog).dynamic("constructor", "fallback")).toBe("fallback");
+  });
+
   it("TestResolve_UnknownLocaleFallsBackToEnglish", () => {
     expect(t("de")("tree.newFolder")).toBe("New folder");
   });
@@ -112,11 +130,15 @@ describe("resolution", () => {
   it("TestResolve_HostTranslateGetsFullKeyVarsAndEnglish", () => {
     const translate = vi.fn(() => undefined);
     t("uk", [], { translate })("tree.moved", { path: "/x" });
-    expect(translate).toHaveBeenCalledWith("explorer.tree.moved", { path: "/x" }, "Moved to {path}");
+    expect(translate).toHaveBeenCalledWith("explorer.tree.moved", {
+      vars: { path: "/x" },
+      english: "Moved to {path}",
+      locale: "uk",
+    });
   });
 
   it("TestResolve_LaterBundleReplacesEarlierOne", () => {
-    const hostUk = defineBundle<typeof en>("explorer", "uk", { ...uk.messages, "tree.newFolder": "Свій варіант" } as never);
+    const hostUk: CatalogBundle = { ...uk, messages: { ...uk.messages, "tree.newFolder": "Свій варіант" } };
     expect(t("uk", [uk, hostUk])("tree.newFolder")).toBe("Свій варіант");
   });
 
@@ -133,13 +155,16 @@ describe("resolution", () => {
 });
 
 describe("onMissing", () => {
-  it("TestOnMissing_ReportsOncePerLocaleAndKey", () => {
+  it("TestOnMissing_ReportsOncePerLocaleAndKeyAfterRender", async () => {
     const onMissing = vi.fn();
     const state = buildState({ locale: "uk", catalogs: [], onMissing });
     const tr = makeT(state, "explorer", en);
     tr("tree.newFolder");
     tr("tree.newFolder");
     tr("tree.moved", { path: "/" });
+    // Deferred: a handler that sets state must not run during render.
+    expect(onMissing).not.toHaveBeenCalled();
+    await Promise.resolve();
     expect(onMissing.mock.calls).toEqual([
       ["explorer.tree.newFolder", "uk"],
       ["explorer.tree.moved", "uk"],
@@ -150,6 +175,25 @@ describe("onMissing", () => {
     const onMissing = vi.fn();
     makeT(buildState({ locale: "en-GB", onMissing }), "explorer", en)("tree.newFolder");
     expect(onMissing).not.toHaveBeenCalled();
+  });
+
+  it("TestOnMissing_ProviderReRenderDoesNotReportAgain", async () => {
+    const onMissing = vi.fn();
+    function Probe({ n }: { n: number }) {
+      return <span data-n={n}>{useT("explorer", en)("tree.newFolder")}</span>;
+    }
+    // Inline props, as a host writes them: a new catalogs array and a new
+    // handler on every render.
+    const tree = (n: number) => (
+      <LoomcycleI18nProvider locale="uk" catalogs={[]} onMissing={(k, l) => onMissing(k, l)}>
+        <Probe n={n} />
+      </LoomcycleI18nProvider>
+    );
+    render(tree(1));
+    act(() => root!.render(tree(2)));
+    act(() => root!.render(tree(3)));
+    await act(async () => {});
+    expect(onMissing.mock.calls).toEqual([["explorer.tree.newFolder", "uk"]]);
   });
 });
 
@@ -183,9 +227,15 @@ describe("plurals", () => {
     expect(t("en")("tree.docCount", { count: 1234 })).toBe("1,234 documents");
   });
 
-  it("TestPlural_MissingFormFallsBackToOther", () => {
-    // English has only one/other; in Ukrainian "few" is asked for and absent.
+  it("TestPlural_EnglishFallbackIsPluralizedAsEnglish", () => {
+    // No Ukrainian catalog: the English message is chosen by English rules.
+    // By Ukrainian rules 21 is "one", which would print "21 document".
     expect(t("uk", [])("tree.docCount", { count: 3 })).toBe("3 documents");
+    expect(t("uk", [])("tree.docCount", { count: 21 })).toBe("21 documents");
+  });
+
+  it("TestPlural_BaseLanguageCatalogUsesItsOwnRules", () => {
+    expect(t("uk-UA")("tree.docCount", { count: 21 })).toBe("21 документ");
   });
 });
 
@@ -229,7 +279,11 @@ describe("interpolation", () => {
         <Probe />
       </LoomcycleI18nProvider>,
     );
-    expect(translate).toHaveBeenCalledWith("explorer.tree.moved", { extra: "s" }, "Moved to {path}");
+    expect(translate).toHaveBeenCalledWith("explorer.tree.moved", {
+      vars: { extra: "s" },
+      english: "Moved to {path}",
+      locale: "en",
+    });
   });
 });
 
@@ -300,6 +354,61 @@ describe("provider", () => {
     );
     expect(el.querySelector("i")?.textContent).toBe("Потрібен план");
     expect(el.querySelector("b")?.textContent).toBe("boom");
+  });
+
+  it("TestProvider_InlinePropsKeepTheContextStable", () => {
+    const seen = new Set<unknown>();
+    function Probe() {
+      seen.add(useI18nState());
+      return null;
+    }
+    const tree = () => (
+      <LoomcycleI18nProvider locale="uk" catalogs={[uk]} overrides={{ "explorer.a": "b" }} translate={() => undefined}>
+        <Probe />
+      </LoomcycleI18nProvider>
+    );
+    render(tree());
+    act(() => root!.render(tree()));
+    expect(seen.size).toBe(1);
+  });
+
+  it("TestProvider_LatestTranslateIsCalled", () => {
+    function Probe() {
+      return <span>{useT("explorer", en)("tree.newFolder")}</span>;
+    }
+    const tree = (word: string) => (
+      <LoomcycleI18nProvider locale="uk" translate={() => word}>
+        <Probe />
+      </LoomcycleI18nProvider>
+    );
+    const el = render(tree("one"));
+    act(() => root!.render(tree("two")));
+    expect(el.textContent).toBe("two");
+  });
+
+  it("TestUseErrorText_FormatterGetsTheLocale", () => {
+    const formatError = vi.fn(() => undefined);
+    function Probe() {
+      return <span>{useErrorText()(new Error("x"))}</span>;
+    }
+    render(
+      <LoomcycleI18nProvider locale="ru" formatError={formatError}>
+        <Probe />
+      </LoomcycleI18nProvider>,
+    );
+    expect(formatError).toHaveBeenCalledWith(expect.any(Error), { locale: "ru" });
+  });
+
+  it("TestUseFormat_UsesTheProviderTimeZone", () => {
+    function Probe() {
+      return <span>{useFormat().time(Date.UTC(2026, 0, 15, 12, 0))}</span>;
+    }
+    const el = render(
+      <LoomcycleI18nProvider locale="uk" timeZone="Europe/Kyiv">
+        <Probe />
+      </LoomcycleI18nProvider>,
+    );
+    expect(el.textContent).toBe("14:00");
   });
 
   it("TestUseFormat_FollowsTheProviderLocale", () => {
@@ -377,6 +486,32 @@ describe("formatters", () => {
     expect(formattersFor("uk").date(at, "short")).toMatch(/^\d{2}\.\d{2}\.\d{2}$/);
     expect(formattersFor("ru").date(at, "short")).toMatch(/^\d{2}\.\d{2}\.\d{4}$/);
     expect(formattersFor("en").date(at, "short")).toMatch(/^\d{1,2}\/\d{1,2}\/\d{2}$/);
+  });
+
+  it("TestFormat_BytesCarryAtTheUnitBoundary", () => {
+    expect(formattersFor("en").bytes(1048575)).toBe("1 MB");
+    expect(formattersFor("en").bytes(1023)).toBe("1,023 byte");
+  });
+
+  it("TestFormat_RelativeRoundsUpIntoTheNextUnit", () => {
+    const now = at.getTime();
+    const en = formattersFor("en");
+    expect(en.relative(now - 59.6 * 1000, now)).toBe("1 minute ago");
+    expect(en.relative(now - 59.6 * 60_000, now)).toBe("1 hour ago");
+    expect(en.relative(now - 23.6 * 3600_000, now)).toBe("yesterday");
+    expect(en.relative(now - 10 * 86_400_000, now)).toBe("last week");
+    expect(en.relative(now - 400 * 86_400_000, now)).toBe("last year");
+  });
+
+  it("TestFormat_InvalidDateRendersInsteadOfThrowing", () => {
+    const f = formattersFor("uk");
+    expect(f.date("not a date")).toBe("not a date");
+    expect(f.dateTime(new Date(NaN))).toBe("");
+    expect(f.relative("garbage")).toBe("garbage");
+  });
+
+  it("TestFormat_UnknownTimeZoneDegrades", () => {
+    expect(() => formattersFor("en", "Mars/Olympus").date(at)).not.toThrow();
   });
 
   it("TestFormat_BadLocaleTagDegradesToEnglish", () => {

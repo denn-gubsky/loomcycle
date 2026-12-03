@@ -79,6 +79,12 @@ jobs:
         working-directory: packages/i18n
         run: npm ci
 
+      - name: Typecheck
+        working-directory: packages/i18n
+        # The catalog shape checks (missing / extra / wrong-shape keys) are
+        # compile-time @ts-expect-error lines: only tsc runs them.
+        run: npm run typecheck
+
       - name: Build
         working-directory: packages/i18n
         run: npm run build:lib

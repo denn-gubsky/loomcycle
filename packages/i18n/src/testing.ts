@@ -38,10 +38,11 @@ export function checkCatalog(english: Catalog, translation: Catalog, locale: str
   const rejected = (glossary as unknown as Record<string, { rejected?: { term: string; use: string }[] }>)[lang]?.rejected ?? [];
 
   for (const key of Object.keys(translation)) {
-    if (!(key in english)) errors.push(`${key}: not in the English catalog`);
+    // Own keys only: "constructor" is "in" every object.
+    if (!Object.hasOwn(english, key)) errors.push(`${key}: not in the English catalog`);
   }
   for (const [key, en] of Object.entries(english)) {
-    const tr = translation[key];
+    const tr = Object.hasOwn(translation, key) ? translation[key] : undefined;
     if (tr === undefined) {
       errors.push(`${key}: missing`);
       continue;
@@ -67,9 +68,12 @@ export function checkCatalog(english: Catalog, translation: Catalog, locale: str
       }
     }
     if (!same.has(key)) {
-      const enForms = forms(en);
+      // Still English when every translated form is one of the English forms,
+      // whichever category it sits under (a 4-form uk plural copied from a
+      // 2-form English one repeats "other" under few and many).
+      const enForms = new Set(forms(en));
       const trForms = forms(tr);
-      if (trForms.every((t, i) => t === enForms[i] || t === enForms[0]) && !enForms.every(nothingToTranslate)) {
+      if (trForms.every((t) => enForms.has(t)) && ![...enForms].every(nothingToTranslate)) {
         errors.push(`${key}: still English ("${trForms[0]}")`);
       }
     }
@@ -83,7 +87,7 @@ export interface UntranslatedOptions {
 }
 
 const SKIP_TAGS = new Set(["CODE", "PRE", "KBD", "SCRIPT", "STYLE", "SAMP"]);
-const ATTRS = ["title", "placeholder", "aria-label", "alt"];
+const ATTRS = ["title", "placeholder", "aria-label", "aria-description", "alt"];
 const ASCII_WORD = /[A-Za-z]{2,}/;
 
 function stripAllowed(s: string, allow: ReadonlyArray<string | RegExp>): string {
@@ -103,8 +107,11 @@ function skipped(el: Element | null): boolean {
  *  the pseudo-locale (`en-XA`): every catalog string comes out accented, so any
  *  remaining plain ASCII word is a literal that was never extracted. Text inside
  *  <code>, <pre> and elements marked `data-i18n-ignore` is identifiers and data,
- *  and is skipped. Returns the offending strings (visible text and the
- *  title / placeholder / aria-label / alt attributes). */
+ *  and is skipped. Returns the offending strings (visible text, the title /
+ *  placeholder / aria-label / aria-description / alt attributes, and the value
+ *  of a submit or button input). A component that renders through a portal
+ *  (a dialog, a menu) puts its text outside its container: pass
+ *  `document.body` to check it. */
 export function findUntranslatedText(root: Element, opts: UntranslatedOptions = {}): string[] {
   const allow = opts.allow ?? [];
   const found: string[] = [];
@@ -121,6 +128,12 @@ export function findUntranslatedText(root: Element, opts: UntranslatedOptions = 
     for (const a of ATTRS) {
       const v = el.getAttribute(a);
       if (v && ASCII_WORD.test(stripAllowed(v, allow))) found.push(`${a}="${v}"`);
+    }
+    // A button input's label is its value, never a text node.
+    const type = el.tagName === "INPUT" ? (el.getAttribute("type") ?? "").toLowerCase() : "";
+    if (type === "submit" || type === "button" || type === "reset") {
+      const v = (el as HTMLInputElement).value;
+      if (v && ASCII_WORD.test(stripAllowed(v, allow))) found.push(`value="${v}"`);
     }
   }
   return found;
