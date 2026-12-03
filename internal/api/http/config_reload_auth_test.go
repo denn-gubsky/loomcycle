@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // A reload that drops every principal must not move a running server into open
@@ -140,5 +141,44 @@ func TestReloadConfig_RaisingTheAuditRequirementNeedsTheStream(t *testing.T) {
 	s.SetAuditStreamRunning(true)
 	if _, err := s.ReloadConfig(context.Background(), false); err != nil || !s.cfg().ResolvedAuth.Strict() {
 		t.Fatalf("reload token→strict with the stream running: err=%v strict=%v", err, s.cfg().ResolvedAuth.Strict())
+	}
+}
+
+// A gate a reload removes takes the app sign-ins made through it along:
+// its families are revoked for good, so the gate coming back later does not
+// revive them. A dry run revokes nothing; a gate the reload keeps keeps its
+// sign-ins.
+func TestReloadConfig_ARemovedGateEndsItsAppSignIns(t *testing.T) {
+	s, st, _ := sessionTestServer(t, "legacy-secret")
+	s.SetAuditStreamRunning(true)
+	s.cfg().ResolvedAuth = config.AuthPolicy{Gates: []config.AuthGate{
+		{Name: "paste", Kind: "token", Label: "Access token"}, {Name: "idp", Kind: "oidc", Label: "IdP"}}}
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for _, gate := range []string{"paste", "idp"} {
+		if err := st.OAuthFamilyCreate(ctx, store.OAuthFamilyRow{FamilyID: "fam-" + gate, ClientID: "board", TenantID: "acme",
+			Subject: "alice", Gate: gate, CreatedAt: now, LastUsedAt: now, IdleExpiresAt: now.Add(time.Hour),
+			AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidate := &config.Config{ResolvedAuth: config.AuthPolicy{Gates: []config.AuthGate{
+		{Name: "paste", Kind: "token", Label: "Access token"}}}}
+	candidate.Env = s.cfg().Env
+	s.SetConfigReloader(func() (*config.Config, error) { return candidate, nil })
+	if _, err := s.ReloadConfig(ctx, true); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if fam, _ := st.OAuthFamilyGet(ctx, "fam-idp"); !fam.RevokedAt.IsZero() {
+		t.Fatalf("a dry run ended the removed gate's sign-in: %+v", fam)
+	}
+	if _, err := s.ReloadConfig(ctx, false); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if fam, _ := st.OAuthFamilyGet(ctx, "fam-idp"); fam.RevokedAt.IsZero() || fam.RevokeReason != oauthRevokeGateRemoved {
+		t.Fatalf("the removed gate's sign-in survived: %+v", fam)
+	}
+	if fam, _ := st.OAuthFamilyGet(ctx, "fam-paste"); !fam.RevokedAt.IsZero() {
+		t.Fatalf("the kept gate's sign-in was ended: %+v", fam)
 	}
 }

@@ -13,7 +13,7 @@ test/runtime/<feature>/
 
 ## Conventions
 
-- **Self-contained.** Each `run.sh` builds the binary, opens a fresh sqlite DB under `$(mktemp -d)`, boots loomcycle on a non-default port, and tears down on exit. No collisions with a running production loomcycle on the same host.
+- **Self-contained.** Each `run.sh` builds the binary, opens a fresh sqlite DB under `$(mktemp -d)`, boots loomcycle on a free port picked per run (`test/runtime/lib/ports.sh`: a boot that finds the port taken is retried on a fresh one, and ready means the suite's own server answers), and tears down on exit. No collisions with a running loomcycle or another suite on the same host — CI runs several jobs at once on one VM. (The suites that need a real provider key — channels, memory, user-tier, agent-def, evaluation, system-channels, context, context-help — still use fixed ports; they never run in CI.)
 - **Boot log + SSE streams kept on disk** at the printed `$TEST_DIR` path so failures are debuggable without re-running.
 - **Verdict is the last thing printed** — `PASS ✓` or `FAIL ✗`. Scripts exit non-zero on failure.
 - **Env vars sourced from the operator's shell.** Scripts don't read `.env.local` themselves; the operator runs `set -a; source .env.local; set +a; ./run.sh`. Keeps secrets out of any tracked file.

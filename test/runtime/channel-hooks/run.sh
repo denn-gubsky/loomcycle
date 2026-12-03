@@ -18,9 +18,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 TEST_DIR="$(mktemp -d -t loomcycle-chooks.XXXXXX)"
-PORT=18943
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   echo; echo "Test dir kept for inspection: $TEST_DIR"
@@ -28,24 +29,19 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 fail() { echo "FAIL ✗ — $1"; [[ -f "$TEST_DIR/boot.log" ]] && tail -20 "$TEST_DIR/boot.log"; exit 1; }
 api() { curl -sS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$@"; }
 
-boot() {
+start_server() {
   LOOMCYCLE_MOCK_ENABLED=1 \
   LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
   LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
   LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
     ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" >> "$TEST_DIR/boot.log" 2>&1 &
   PID=$!
-  for i in $(seq 1 50); do
-    curl -fsS "$BASE/healthz" >/dev/null 2>&1 && return 0
-    kill -0 "$PID" 2>/dev/null || fail "boot failed"
-    sleep 0.2
-  done
-  fail "not ready"
 }
+# A reboot takes a fresh port too: the old one may be another job's by now.
+boot() { boot_on_free_port "$TEST_DIR/boot.log" start_server || fail "boot failed"; }
 publish() { api -X POST "$BASE/v1/_channels/inbox/publish" -d "{\"payload\":$1}"; }
 peek_inbox() { api "$BASE/v1/_channels/inbox/peek?scope=global&max_messages=100"; }
 count() { python3 -c "import sys,json; print(len(json.load(sys.stdin).get('messages') or []))"; }
