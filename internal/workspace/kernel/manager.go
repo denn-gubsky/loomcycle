@@ -42,9 +42,14 @@ type Options struct {
 	Logger    *slog.Logger
 	// EnvFor, when set, is what a workspace's kernel is started with beside
 	// its driver's own environment: a linked workspace's link address (RFC
-	// HL §3). Asked when the kernel starts; a kernel keeps it until it is
-	// reset.
-	EnvFor func(workspace string) []string
+	// HL §3), for which a container worker may start a relay in dir, the
+	// workspace's directory. Asked when the kernel starts; a kernel keeps it
+	// until it is reset.
+	EnvFor func(ctx context.Context, workspace, dir string) []string
+	// PathFor, when set, is the folder a workspace's kernel gets first on
+	// its PATH (engine.StartRequest.PathPrefix): loomlink's, beside the
+	// link address EnvFor gives (RFC HL plan B13).
+	PathFor func(workspace string) string
 }
 
 // Request is one cell.
@@ -366,7 +371,10 @@ func (m *Manager) startKernel(ctx context.Context, req Request) (*proc, error) {
 	}
 	sr.Workspace, sr.Root, sr.Dir = req.Workspace, req.Dir, req.Dir
 	if m.opt.EnvFor != nil {
-		sr.Env = append(sr.Env, m.opt.EnvFor(req.Workspace)...)
+		sr.Env = append(sr.Env, m.opt.EnvFor(ctx, req.Workspace, req.Dir)...)
+	}
+	if m.opt.PathFor != nil {
+		sr.PathPrefix = m.opt.PathFor(req.Workspace)
 	}
 	k, err := start(ctx, m.opt.Engine, sr, m.opt.StartWait)
 	if err != nil {

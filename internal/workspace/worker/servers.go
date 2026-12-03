@@ -172,7 +172,7 @@ func (s *servers) Close() {
 		b.close()
 	}
 	for _, l := range links {
-		_ = l.srv.Close()
+		l.close()
 	}
 }
 
@@ -351,14 +351,17 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 	// Where it posts updates (await). A feed that cannot be made leaves the
 	// server without one, never without its start; the address is never
 	// logged.
+	// The latest start says whether the workspace's posts go to the core
+	// first (plan B12): set before this server can post.
+	w.servers.inboxFor(id).setLinked(linked)
 	var env []string
 	if u, err := w.updateURL(ctx, id, real); err == nil {
 		env = []string{workspace.UpdateURLEnv + "=" + u}
 	} else if w.log != nil {
 		w.log.Warn("workspace updates unavailable for a server", "workspace_id", id, "err", err)
 	}
-	env = append(env, w.linkEnv(id, linked)...)
-	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env})
+	env = append(env, w.linkEnv(ctx, id, real, linked)...)
+	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env, PathPrefix: w.linkPath(linked)})
 	if err != nil {
 		w.servers.remove(id, srv.info.Server)
 		if errors.Is(err, engine.ErrRefused) {

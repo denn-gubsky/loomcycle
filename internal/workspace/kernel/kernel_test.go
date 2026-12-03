@@ -302,7 +302,7 @@ func TestKernel_StartsWithTheEnvironmentEnvForGives(t *testing.T) {
 	f := newFixture(t)
 	var asked atomic.Value
 	f.m = NewManager(Options{Engine: &engine.Host{}, DriverDir: filepath.Join(f.root, ".drivers"), MarkDir: f.root,
-		EnvFor: func(id string) []string {
+		EnvFor: func(_ context.Context, id, _ string) []string {
 			asked.Store(id)
 			return []string{"LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s"}
 		}})
