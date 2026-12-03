@@ -76,6 +76,24 @@ const (
 	// in which a stream is held before the core knows its worker. Every
 	// worker presents the one token, so the bound is the endpoint's.
 	maxPendingStreams = 256
+	// DefaultMaxWorkers bounds the workers attached at once. Every worker
+	// presents the one token, so without it the token could attach any number
+	// of distinct workers, each holding its slots plus workStreamSlack Work
+	// streams. The pool has no configured size for remote workers; twice the
+	// largest local pool conversion.local.workers admits (64) leaves room for
+	// a full local pool, as many remote workers, and workers attaching again
+	// while their old stream is yet to end. At most 128 x (64 + 8) Work
+	// streams then.
+	DefaultMaxWorkers = 128
+	// attachBurst attaches may come at once; after them, one per
+	// attachEvery, as on the workspace endpoint, where they are paced per
+	// token grant. Here the one token is the grant, so the pace is the
+	// endpoint's. A worker attaches once per connection and retries a
+	// refused attach after its backoff, so a remote pool starting together
+	// meets the pace only past the burst, and then waits a second per
+	// worker. The runtime's own children are not paced (RegisterLocal).
+	attachBurst = 20
+	attachEvery = time.Second
 )
 
 // Options configure a Dispatcher.
@@ -114,6 +132,9 @@ type Options struct {
 	// its first frame; zero is DefaultFirstFrameWait. A test seam, not a
 	// setting.
 	FirstFrameWait time.Duration
+	// MaxWorkers is how many workers may be attached at once; zero is
+	// DefaultMaxWorkers. A test seam, not a setting.
+	MaxWorkers int
 }
 
 // Dispatcher is the worker endpoint and the pool behind it.
@@ -156,6 +177,12 @@ type streamBounds struct {
 	// refused counts the streams refused at a bound, by "<stream>/<reason>";
 	// nil until one is.
 	refused map[string]uint64
+	// paced is the endpoint's attach allowance: tokens refill one per
+	// attachEvery up to attachBurst.
+	paced struct {
+		tokens float64
+		at     time.Time
+	}
 }
 
 type worker struct {
@@ -218,13 +245,18 @@ func New(opt Options) *Dispatcher {
 	if opt.FirstFrameWait <= 0 {
 		opt.FirstFrameWait = DefaultFirstFrameWait
 	}
+	if opt.MaxWorkers <= 0 {
+		opt.MaxWorkers = DefaultMaxWorkers
+	}
 	log := opt.Logger
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Dispatcher{opt: opt, log: log.With("component", "conversion-dispatcher"),
+	d := &Dispatcher{opt: opt, log: log.With("component", "conversion-dispatcher"),
 		workers: map[string]*worker{}, quarantine: map[string]time.Time{}, outcomes: map[string]uint64{},
 		held: map[string]int{}, crashes: map[string][]time.Time{}, refusedUntil: map[string]time.Time{}, now: time.Now}
+	d.streams.paced.tokens, d.streams.paced.at = attachBurst, time.Now()
+	return d
 }
 
 // Register adds the conversion worker service to srv. The runtime builds the
@@ -233,6 +265,52 @@ func New(opt Options) *Dispatcher {
 func (d *Dispatcher) Register(srv grpc.ServiceRegistrar) {
 	workerpb.RegisterWorkerServiceServer(srv, d)
 }
+
+// RegisterLocal adds the conversion worker service to srv, the server of the
+// runtime's private socket its own children attach to (conversion.mode
+// local). Their attaches are not paced: the runtime starts them itself, and
+// a pool of more children than the burst would otherwise fill one a second.
+// The bound on attached workers holds for them as for any.
+func (d *Dispatcher) RegisterLocal(srv grpc.ServiceRegistrar) {
+	workerpb.RegisterWorkerServiceServer(srv, localService{d: d})
+}
+
+// localKey marks the context of a stream the private socket serves. Only
+// localService sets it, and only RegisterLocal registers localService, so a
+// stream from the network endpoint can never carry it, whatever the worker
+// sends.
+type localKey struct{}
+
+func isLocal(ctx context.Context) bool { return ctx.Value(localKey{}) != nil }
+
+// localService is the conversion worker service on the private socket: the
+// dispatcher's own, each stream's context marked as local.
+type localService struct {
+	workerpb.UnimplementedWorkerServiceServer
+	d *Dispatcher
+}
+
+func (l localService) Attach(s workerpb.WorkerService_AttachServer) error {
+	return l.d.Attach(localAttach{s, context.WithValue(s.Context(), localKey{}, true)})
+}
+
+func (l localService) Work(s workerpb.WorkerService_WorkServer) error {
+	return l.d.Work(localWork{s, context.WithValue(s.Context(), localKey{}, true)})
+}
+
+type localAttach struct {
+	workerpb.WorkerService_AttachServer
+	ctx context.Context
+}
+
+func (s localAttach) Context() context.Context { return s.ctx }
+
+type localWork struct {
+	workerpb.WorkerService_WorkServer
+	ctx context.Context
+}
+
+func (s localWork) Context() context.Context { return s.ctx }
 
 // Serve serves the conversion worker service alone on l, on a server of its
 // own built as the runtime builds the endpoint's, until Stop: an endpoint for
@@ -339,6 +417,21 @@ func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
 	if err != nil {
 		return err
 	}
+	// Paced after the first frame: before it the pending bound holds the
+	// stream, and an attach that never says hello admits nothing. The
+	// runtime's own children (the private socket) are not paced.
+	allowed := true
+	if !isLocal(stream.Context()) {
+		d.mu.Lock()
+		if allowed = d.attachAllowedLocked(time.Now()); !allowed {
+			d.refuseLocked("attach", "paced")
+		}
+		d.mu.Unlock()
+	}
+	if !allowed {
+		// Not a refusal for good: the worker retries after its backoff.
+		return status.Errorf(codes.ResourceExhausted, "workers attach too often (%d at once, then one a second); try again later", attachBurst)
+	}
 	hello := first.GetHello()
 	if hello == nil {
 		return status.Error(codes.InvalidArgument, "the first Attach frame must be Hello")
@@ -361,6 +454,13 @@ func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
 	if _, dup := d.workers[id]; dup {
 		d.mu.Unlock()
 		return status.Errorf(codes.AlreadyExists, "a worker named %q is already attached", id)
+	}
+	if len(d.workers) >= d.opt.MaxWorkers {
+		d.refuseLocked("attach", "over_workers")
+		d.mu.Unlock()
+		// The worker retries after its backoff, and gets in once another
+		// one has detached.
+		return status.Errorf(codes.ResourceExhausted, "%d conversion workers are attached already; no more are held", d.opt.MaxWorkers)
 	}
 	d.workers[id] = w
 	d.mu.Unlock()
@@ -573,6 +673,19 @@ func (d *Dispatcher) untakeLocked(s *slot) {
 		delete(d.held, s.tenant)
 	}
 	s.taken, s.tenant = false, ""
+}
+
+// attachAllowedLocked takes one attach from the endpoint's allowance, or
+// reports that it has none left.
+func (d *Dispatcher) attachAllowedLocked(now time.Time) bool {
+	p := &d.streams.paced
+	p.tokens = min(attachBurst, p.tokens+float64(now.Sub(p.at))/float64(attachEvery))
+	p.at = now
+	if p.tokens < 1 {
+		return false
+	}
+	p.tokens--
+	return true
 }
 
 // refuseLocked counts a stream refused at a bound.

@@ -112,6 +112,7 @@ type PoolStats struct {
 	// the workers the dispatcher started again.
 	Deaths, Respawns uint64
 	// StreamsRefused counts the worker streams refused at a bound, by
-	// "<stream>/<reason>".
+	// "<stream>/<reason>": stream attach or work; reason over_limit,
+	// pending, no_first_frame, paced or over_workers.
 	StreamsRefused map[string]uint64
 }
