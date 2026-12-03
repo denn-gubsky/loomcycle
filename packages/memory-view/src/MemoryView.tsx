@@ -4,7 +4,7 @@ import {
   useResolvedDataLayer,
   type MemoryDataSource,
 } from "./components/MemoryViewRoot";
-import MemoryConsole from "./components/MemoryConsole";
+import MemoryConsole, { type EntriesTarget } from "./components/MemoryConsole";
 import FactViewer from "./components/FactViewer";
 import SearchPanel from "./components/SearchPanel";
 import ChangeFeedPanel from "./components/ChangeFeedPanel";
@@ -34,14 +34,23 @@ export interface MemoryViewProps extends MemoryDataSource {
    *  does not have. Omitting it hides the affordance entirely rather than rendering a
    *  link to nowhere. */
   onRunConsolidation?: (scopeId: string) => void;
+  /** Offer "open in Documents" on a search hit that is a document chunk, calling
+   *  this with the chunk's document, the chunk, and the scope it was found in.
+   *  A callback for the same reason as onRunConsolidation: the route is the host's.
+   *  Omitting it hides the action. */
+  onOpenDocument?: (documentId: string, chunkId: string, scope: string) => void;
 }
 
 export default function MemoryView(props: MemoryViewProps) {
-  const { theme, defaultTab, onRunConsolidation } = props;
+  const { theme, defaultTab, onRunConsolidation, onOpenDocument } = props;
   const resolved = useResolvedDataLayer(props);
   return (
     <MemoryViewRoot theme={theme} dataLayer={resolved}>
-      <MemoryTabs defaultTab={defaultTab ?? "entries"} onRunConsolidation={onRunConsolidation} />
+      <MemoryTabs
+        defaultTab={defaultTab ?? "entries"}
+        onRunConsolidation={onRunConsolidation}
+        onOpenDocument={onOpenDocument}
+      />
     </MemoryViewRoot>
   );
 }
@@ -49,37 +58,52 @@ export default function MemoryView(props: MemoryViewProps) {
 // MemoryTabs renders the tab bar + the active panel. It lives INSIDE
 // <MemoryViewRoot> so every panel reads the same injected data layer via
 // useMemoryData(). The Facts/Search panels default to scope "user"; the console
-// owns its own scope selection internally, so nothing is threaded down (the
-// panels are independent browse surfaces, not a shared selection).
+// owns its own scope selection internally. The panels are independent browse
+// surfaces, not a shared selection — the one thing passed between them is an
+// "open in Entries" key, which selects it once.
 function MemoryTabs({
   defaultTab,
   onRunConsolidation,
+  onOpenDocument,
 }: {
   defaultTab: MemoryTab;
   onRunConsolidation?: (scopeId: string) => void;
+  onOpenDocument?: (documentId: string, chunkId: string, scope: string) => void;
 }) {
   const [tab, setTab] = useState<MemoryTab>(defaultTab);
+  // "Open in Entries" from Search or Activity: switch tabs and hand the console
+  // the key. `n` remounts the console so a second open of the same key applies.
+  const [target, setTarget] = useState<{ t: EntriesTarget; n: number } | null>(null);
+  const openInEntries = (scope: string, scopeId: string, key: string, gone = false) => {
+    setTarget((p) => ({ t: { scope, scopeId, key, gone }, n: (p?.n ?? 0) + 1 }));
+    setTab("entries");
+  };
+  // A tab picked by hand starts clean; a stale target would reselect its key.
+  const pickTab = (t: MemoryTab) => {
+    setTarget(null);
+    setTab(t);
+  };
   return (
     <>
       <div className="memory-view-tabs" role="tablist">
-        <TabButton tab="entries" active={tab} onSelect={setTab}>
+        <TabButton tab="entries" active={tab} onSelect={pickTab}>
           Entries
         </TabButton>
-        <TabButton tab="facts" active={tab} onSelect={setTab}>
+        <TabButton tab="facts" active={tab} onSelect={pickTab}>
           Facts
         </TabButton>
-        <TabButton tab="search" active={tab} onSelect={setTab}>
+        <TabButton tab="search" active={tab} onSelect={pickTab}>
           Search
         </TabButton>
-        <TabButton tab="activity" active={tab} onSelect={setTab}>
+        <TabButton tab="activity" active={tab} onSelect={pickTab}>
           Activity
         </TabButton>
       </div>
       <div className="memory-view-tabpanel">
-        {tab === "entries" && <MemoryConsole />}
+        {tab === "entries" && <MemoryConsole key={target?.n ?? 0} target={target?.t} />}
         {tab === "facts" && <FactViewer onRunConsolidation={onRunConsolidation} />}
-        {tab === "search" && <SearchPanel />}
-        {tab === "activity" && <ChangeFeedPanel />}
+        {tab === "search" && <SearchPanel onSelectEntry={openInEntries} onOpenDocument={onOpenDocument} />}
+        {tab === "activity" && <ChangeFeedPanel onSelectEntry={openInEntries} />}
       </div>
     </>
   );

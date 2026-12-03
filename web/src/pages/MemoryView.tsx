@@ -44,6 +44,14 @@ export default function MemoryViewPage() {
       // no preview is a surprise, and a pass is the most expensive thing this console
       // can begin.
       onRunConsolidation={(scopeId) => navigate(consolidationRunHref(scopeId || undefined))}
+      // The document deep link (/documents/:id?scope=&chunk=) opens on the hit's
+      // chunk. It browses as the topbar's subject, so a hit found under another
+      // subject opens only when that subject is the one in focus.
+      onOpenDocument={(documentId, chunkId, scope) =>
+        navigate(
+          `/documents/${encodeURIComponent(documentId)}?scope=${encodeURIComponent(scope)}&chunk=${encodeURIComponent(chunkId)}`,
+        )
+      }
     />
   );
 }

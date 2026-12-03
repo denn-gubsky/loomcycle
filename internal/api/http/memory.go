@@ -59,6 +59,10 @@ type memoryEntriesResponse struct {
 	ScopeID   string              `json:"scope_id"`
 	Entries   []store.MemoryEntry `json:"entries"`
 	Truncated bool                `json:"truncated"`
+	// NextAfter is the `after` that reads the next page; set only when
+	// Truncated. It can be past the last entry shown, when rows the caller may
+	// not read were left out of this page.
+	NextAfter string `json:"next_after,omitempty"`
 	// EmbeddingMetadata is populated only when the request sets
 	// ?include_embedding_metadata=true (RFC I MR-6 / Decision 4). It is a
 	// per-key map (key → {provider, model, dimension}) so the /ui/memory
@@ -143,7 +147,7 @@ func (s *Server) handleListMemoryScopeIDs(w http.ResponseWriter, r *http.Request
 }
 
 // handleListMemoryEntries serves
-// GET /v1/_memory/scopes/{scope}/{scope_id}/keys?prefix=&limit=.
+// GET /v1/_memory/scopes/{scope}/{scope_id}/keys?prefix=&limit=&after=.
 func (s *Server) handleListMemoryEntries(w http.ResponseWriter, r *http.Request) {
 	if s.store == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "store_unavailable",
@@ -181,10 +185,30 @@ func (s *Server) handleListMemoryEntries(w http.ResponseWriter, r *http.Request)
 	// tenant scope reads the single tenant-wide keyspace (store scope_id ""); the
 	// path placeholder is dropped. agent/user keep their scope_id.
 	storeScopeID := adminMemoryStoreScopeID(scope, scopeID)
-	entries, truncated, err := s.store.MemoryList(r.Context(), tenantID, store.MemoryScope(scope), storeScopeID, prefix, limit)
+	// after pages past a key (keyset, key order). Without it the listing is the
+	// first page only, so a subject whose first thousand keys share one prefix
+	// hid every key after them from a browser; with it a client can skip past a
+	// large group or read on.
+	after := r.URL.Query().Get("after")
+	var (
+		entries   []store.MemoryEntry
+		truncated bool
+		err       error
+	)
+	if after == "" {
+		entries, truncated, err = s.store.MemoryList(r.Context(), tenantID, store.MemoryScope(scope), storeScopeID, prefix, limit)
+	} else {
+		entries, truncated, err = s.memoryListPage(r.Context(), tenantID, store.MemoryScope(scope), storeScopeID, prefix, after, limit)
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
+	}
+	// The last key read, taken before the filters below drop rows the caller
+	// may not see, so the next page starts after it rather than repeating them.
+	nextAfter := ""
+	if truncated && len(entries) > 0 {
+		nextAfter = entries[len(entries)-1].Key
 	}
 	if !browse.documents {
 		kept := entries[:0]
@@ -223,6 +247,7 @@ func (s *Server) handleListMemoryEntries(w http.ResponseWriter, r *http.Request)
 		ScopeID:   storeScopeID,
 		Entries:   entries,
 		Truncated: truncated,
+		NextAfter: nextAfter,
 	}
 	// RFC I MR-6: optional per-key embedding metadata for the /ui/memory
 	// introspection view. Best-effort + non-fatal — a backend without
@@ -733,3 +758,19 @@ var (
 	errEmbedderUnconfigured    = errors.New("embedder not configured on this loomcycle instance")
 	errStoreVectorsUnsupported = errors.New("store does not support vectors (use pgvector or sqlite-vec build)")
 )
+
+// memoryListPage reads one page of live keys under prefix after the key after.
+// The store's keyset listing reports no truncation, so a full page is followed
+// by a one-row probe: "truncated" then means a key really follows, never just
+// that the page happened to be full.
+func (s *Server) memoryListPage(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, prefix, after string, limit int) ([]store.MemoryEntry, bool, error) {
+	rows, err := s.store.MemoryListAfter(ctx, tenantID, scope, scopeID, prefix, after, limit)
+	if err != nil || len(rows) < limit {
+		return rows, false, err
+	}
+	more, err := s.store.MemoryListAfter(ctx, tenantID, scope, scopeID, prefix, rows[len(rows)-1].Key, 1)
+	if err != nil {
+		return nil, false, err
+	}
+	return rows, len(more) > 0, nil
+}

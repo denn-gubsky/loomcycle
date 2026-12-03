@@ -394,6 +394,88 @@ func TestHandleListMemoryEntries_PrefixFilter(t *testing.T) {
 	}
 }
 
+// listEntriesPage lists alice's user keys with the given query string.
+func listEntriesPage(t *testing.T, s *Server, query string) memoryEntriesResponse {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys?"+query, nil)
+	req.SetPathValue("scope", "user")
+	req.SetPathValue("scope_id", "alice")
+	rec := httptest.NewRecorder()
+	s.handleListMemoryEntries(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp memoryEntriesResponse
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func memoryEntryKeys(es []store.MemoryEntry) []string {
+	out := make([]string, len(es))
+	for i, e := range es {
+		out[i] = e.Key
+	}
+	return out
+}
+
+func TestHandleListMemoryEntries_AfterPagesThroughEveryKeyInOrder(t *testing.T) {
+	s := memoryAdminFixture(t)
+	for _, k := range []string{"a1", "a2", "b1", "c1"} {
+		if err := s.store.MemorySet(t.Context(), "", store.MemoryScopeUser, "alice", k, []byte(`1`), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// alice: a1 a2 b1 c1 tone voice. Page by two from the first listing on.
+	var got []string
+	query := "limit=2"
+	for i := 0; i < 5; i++ {
+		page := listEntriesPage(t, s, query)
+		got = append(got, memoryEntryKeys(page.Entries)...)
+		if !page.Truncated {
+			if page.NextAfter != "" {
+				t.Errorf("last page next_after = %q, want empty", page.NextAfter)
+			}
+			break
+		}
+		if page.NextAfter == "" {
+			t.Fatalf("truncated page %d has no next_after", i)
+		}
+		query = "limit=2&after=" + page.NextAfter
+	}
+	want := []string{"a1", "a2", "b1", "c1", "tone", "voice"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("paged keys = %v, want %v", got, want)
+	}
+}
+
+func TestHandleListMemoryEntries_AfterSkipsPastAGroup(t *testing.T) {
+	s := memoryAdminFixture(t)
+	for _, k := range []string{"cache:1", "cache:2", "cache:3", "prefs/x"} {
+		if err := s.store.MemorySet(t.Context(), "", store.MemoryScopeUser, "alice", k, []byte(`1`), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A browser that has seen the cache: group asks for what follows it.
+	page := listEntriesPage(t, s, "after=cache%3A%EF%BF%BF")
+	if got := strings.Join(memoryEntryKeys(page.Entries), ","); got != "prefs/x,tone,voice" {
+		t.Errorf("after the cache: group = %s, want prefs/x,tone,voice", got)
+	}
+	if page.Truncated {
+		t.Errorf("truncated = true with every remaining key returned")
+	}
+}
+
+func TestHandleListMemoryEntries_AfterAFullLastPageIsNotTruncated(t *testing.T) {
+	s := memoryAdminFixture(t)
+	// tone, voice remain after "t": a page of exactly two must not claim more.
+	page := listEntriesPage(t, s, "limit=2&after=t")
+	if len(page.Entries) != 2 || page.Truncated {
+		t.Errorf("page = %v truncated=%v, want 2 entries, not truncated", memoryEntryKeys(page.Entries), page.Truncated)
+	}
+}
+
 func TestHandleGetMemoryEntry_RoundTrip(t *testing.T) {
 	s := memoryAdminFixture(t)
 	req := httptest.NewRequest("GET", "/v1/_memory/scopes/agent/qa-agent/keys/warnings", nil)

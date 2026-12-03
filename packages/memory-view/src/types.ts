@@ -59,6 +59,11 @@ export interface MemoryEmbeddingMeta {
 // assignable to this, so the default data layer maps straight through.
 export interface MemoryEntriesResponse extends ClientMemoryEntriesResponse {
   embedding_metadata?: Record<string, MemoryEmbeddingMeta>;
+  /** On a truncated page: the last key the server READ, which can lie past the
+   *  last entry returned (rows the caller may not see are dropped after the
+   *  read). Pass it as `after` to read on. Absent from runtimes before the
+   *  `after` cursor. */
+  next_after?: string;
 }
 
 // ---- P4b: the entity/fact tier (RFC BL P4c + RFC BV) ------------------------
