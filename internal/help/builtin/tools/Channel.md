@@ -54,6 +54,14 @@ prefix (`findings/*` matches `findings/alpha`, not `findings`).
 Call `{"op":"list_channels"}` to see your allowlists, and
 `Context {"op":"channels"}` to see every declared channel with its scope.
 
+## Your workspace's channels
+
+A workspace you opened may declare channels for the programs you run in it
+(the `Workspace` tool, `op=channels`). Name one as `@<workspace>/<name>`,
+for example `@sim/done`: no allowlist applies, only your run reaches it, and
+the declaration says whether you publish on it or read it. Read
+`{"op":"help","topic":"Channel/workspace-channels"}`.
+
 ## Scope is fixed by the channel, not by you
 
 **There is no `scope` argument.** Each channel's definition declares its scope,

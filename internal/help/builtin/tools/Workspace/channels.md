@@ -28,6 +28,10 @@ released, and when a durable one is parked: the next run declares again.
 Declaring needs the `workspace.link` grant and an operator who turned
 `workspace.link` on. It is not offered over the MCP server.
 
+You use the channels with the `Channel` tool as `@<workspace>/<name>`; your
+programs reach them at `LOOMCYCLE_LINK_URL`. Topic `workspace-channels`
+(also `Channel/workspace-channels`) covers both sides.
+
 ## Arguments
 
 - `name` (required) — the workspace, your own.
