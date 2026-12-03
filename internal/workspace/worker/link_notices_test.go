@@ -90,7 +90,7 @@ func TestLinkNotices_ALinkedServersOwnEndIsReportedExited(t *testing.T) {
 }
 
 // RFC HL acceptance 4 on the worker: a linked server killed by another
-// command, not by stop, is reported exited with code -1.
+// command, not by stop, is reported exited with code 137 (128 plus SIGKILL).
 func TestLinkNotices_AServerKilledOutsideStopIsReportedExited(t *testing.T) {
 	g := newLinkRig(t)
 	sid := g.startServer(t, "ws_a", true, "echo $$ > pid; exec sleep 600")
@@ -106,8 +106,8 @@ func TestLinkNotices_AServerKilledOutsideStopIsReportedExited(t *testing.T) {
 	g.execOutput(t, "ws_a", false, "kill -9 "+pid)
 	var got []map[string]any
 	waitFor(t, "an exited notice", func() bool { got = g.notices(t, "ws_a"); return len(got) > 0 })
-	if len(got) != 1 || got[0]["notice"] != wsspec.NoticeExited || got[0]["server"] != sid || got[0]["exit_code"] != float64(-1) {
-		t.Fatalf("_runtime = %v, want one exited of %s, code -1", got, sid)
+	if len(got) != 1 || got[0]["notice"] != wsspec.NoticeExited || got[0]["server"] != sid || got[0]["exit_code"] != float64(128+9) {
+		t.Fatalf("_runtime = %v, want one exited of %s, code 137", got, sid)
 	}
 }
 

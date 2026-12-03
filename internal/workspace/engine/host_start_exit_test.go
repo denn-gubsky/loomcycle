@@ -10,7 +10,8 @@ import (
 )
 
 // A started program's exit status is its own once it is reaped: the code it
-// exited with, -1 when a signal ended it, and -1 while it still runs (RFC HL
+// exited with, 128 plus the signal's number when a signal ended it (as the
+// container engine's CLI reports it), and -1 while it still runs (RFC HL
 // §4: a server's exited notice carries it).
 func TestHostStart_ExitCodeIsTheProgramsStatusOnceReaped(t *testing.T) {
 	h := &Host{}
@@ -22,9 +23,10 @@ func TestHostStart_ExitCodeIsTheProgramsStatusOnceReaped(t *testing.T) {
 	}{
 		{command: "exit 0", want: 0},
 		{command: "exit 3", want: 3},
-		{command: "sleep 60", kill: true, want: -1},
+		{command: "sleep 60", kill: true, want: 128 + 9},
 		// A signal the program sends itself: no Kill from the engine.
-		{command: "kill -9 $$", want: -1},
+		{command: "kill -9 $$", want: 128 + 9},
+		{command: "kill -TERM $$", want: 128 + 15},
 	} {
 		p, err := h.Start(context.Background(), StartRequest{Workspace: "ws1", Root: dir, Dir: dir, Command: c.command})
 		if err != nil {

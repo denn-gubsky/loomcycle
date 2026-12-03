@@ -109,7 +109,7 @@ func (f *fixture) do(t *testing.T, r store.WorkspaceRow, op string, args any) []
 
 // RFC HL P2 acceptance 4: a job killed outside stop is reported exited.
 // The agent starts a server in a workspace that declares channels; another
-// command kills it; the run's _runtime channel says exited, code -1.
+// command kills it; the run's _runtime channel says exited, code 137 (128 plus SIGKILL).
 func TestLinkNotices_AServerKilledOutsideStopIsReportedExited(t *testing.T) {
 	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
 	f.wireLink(t)
@@ -131,8 +131,8 @@ func TestLinkNotices_AServerKilledOutsideStopIsReportedExited(t *testing.T) {
 	}
 	f.do(t, r, workspace.OpExec, workspace.ExecArgs{Command: "kill -9 $(cat pid)", TimeoutMS: 10_000})
 	got := f.waitNotices(t, r.ID, 1)
-	if len(got) != 1 || got[0]["notice"] != wsspec.NoticeExited || got[0]["server"] != info.Server || got[0]["exit_code"] != float64(-1) || got[0]["output_tail"] != "started\n" {
-		t.Fatalf("_runtime = %v, want one exited of %s, code -1, tail started", got, info.Server)
+	if len(got) != 1 || got[0]["notice"] != wsspec.NoticeExited || got[0]["server"] != info.Server || got[0]["exit_code"] != float64(128+9) || got[0]["output_tail"] != "started\n" {
+		t.Fatalf("_runtime = %v, want one exited of %s, code 137, tail started", got, info.Server)
 	}
 }
 

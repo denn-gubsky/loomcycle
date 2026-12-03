@@ -116,8 +116,8 @@ func (p *containerProcess) Done() <-chan struct{} { return p.done }
 func (p *containerProcess) Stderr() string        { return p.tail.String() }
 
 // ExitCode is the CLI's status, which `exec` makes the program's: a program
-// a signal ended in the session reads as 128 plus the signal. -1 when the
-// CLI client itself was ended by a signal (Kill ends it too).
+// a signal ended in the session reads as 128 plus the signal, and so does
+// the CLI client itself ended by a signal (Kill ends it too).
 func (p *containerProcess) ExitCode() int {
 	select {
 	case <-p.done:

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 
 	"github.com/denn-gubsky/loomcycle/internal/hostenv"
 	"github.com/denn-gubsky/loomcycle/internal/procgroup"
@@ -97,11 +98,17 @@ func (p *hostProcess) ExitCode() int {
 	}
 }
 
-// exitCodeOf is a waited command's exit status: -1 when a signal ended it
-// (os.ProcessState.ExitCode's own answer) or when it was never reaped.
+// exitCodeOf is a waited command's exit status. A command a signal ended
+// reads as 128 plus the signal's number, the shell's convention and what a
+// container engine's CLI reports for its program, so both engines answer
+// alike (os.ProcessState.ExitCode itself says -1). -1 only when it was
+// never reaped.
 func exitCodeOf(cmd *exec.Cmd) int {
 	if cmd.ProcessState == nil {
 		return -1
+	}
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
 	}
 	return cmd.ProcessState.ExitCode()
 }
