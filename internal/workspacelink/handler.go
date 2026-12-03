@@ -279,12 +279,13 @@ func readAnswer(msgs []store.ChannelMessage, next, from string) Answer {
 	if err != nil {
 		return refusal(http.StatusInternalServerError, "failed", "the cursor could not be encoded")
 	}
+	// The keys in the order the map-encoded answer had: cursor first.
 	body := make([]byte, 0, size+len(cursor)+32)
-	body = append(body, `{"messages":[`...)
-	body = append(body, bytes.Join(parts, []byte(","))...)
-	body = append(body, `],"cursor":`...)
+	body = append(body, `{"cursor":`...)
 	body = append(body, cursor...)
-	body = append(body, '}')
+	body = append(body, `,"messages":[`...)
+	body = append(body, bytes.Join(parts, []byte(","))...)
+	body = append(body, `]}`...)
 	return Answer{Status: http.StatusOK, Body: body}
 }
 
