@@ -74,4 +74,36 @@ describe("WorkspaceMessages", () => {
     await settle();
     expect(el.textContent).toContain("No messages.");
   });
+  it("drops a next page answered after another channel was chosen", async () => {
+    let releaseA: (() => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/a/peek") && url.includes("from_cursor=")) {
+          // A's next page answers only after B is shown.
+          await new Promise<void>((r) => (releaseA = r));
+          return new Response(JSON.stringify({ workspace_id: "ws_1", workspace: "sim", channel: "a", messages: [msg("late_a")] }), { status: 200 });
+        }
+        const ch = url.includes("/a/peek") ? "a" : "b";
+        const page = { workspace_id: "ws_1", workspace: "sim", channel: ch, messages: [msg(`first_${ch}`)], next_cursor: `cur_${ch}` };
+        return new Response(JSON.stringify(page), { status: 200 });
+      }),
+    );
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    await act(async () => root!.render(<WorkspaceMessages workspaceID="ws_1" channel="a" />));
+    await settle();
+    const next = [...el.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Next"));
+    await act(async () => next!.click());
+    await act(async () => root!.render(<WorkspaceMessages workspaceID="ws_1" channel="b" />));
+    await settle();
+    expect(el.textContent).toContain("first_b");
+    expect(el.textContent).not.toContain("first_a");
+    await act(async () => releaseA!());
+    await settle();
+    expect(el.textContent).not.toContain("late_a");
+    expect(el.textContent).toContain("first_b");
+  });
 });

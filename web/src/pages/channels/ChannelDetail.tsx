@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { peekChannel, peekWorkspaceChannel, type ChannelDescriptor, type ChannelMessageItem } from "../../api";
 import { DetailHeader, MetaGrid } from "../../components/console/parts";
 import { AwaitForm, BroadcastForm, PublishForm, ReleaseForm } from "./forms";
@@ -229,9 +229,16 @@ export function WorkspaceMessages({ workspaceID, channel }: { workspaceID: strin
   const [loading, setLoading] = useState(false);
   // Bumped by Reload: read again from the first page.
   const [reloadKey, setReloadKey] = useState(0);
+  // Each first-page load starts a generation; a next page answered for an
+  // earlier one (another channel, or before a reload) is dropped, so two
+  // channels' pages never mix and a cursor never crosses channels.
+  const gen = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    gen.current += 1;
+    setMessages([]);
+    setNext(undefined);
     setLoading(true);
     setErr(null);
     peekWorkspaceChannel(workspaceID, channel, { maxMessages: PEEK })
@@ -253,14 +260,17 @@ export function WorkspaceMessages({ workspaceID, channel }: { workspaceID: strin
 
   const more = () => {
     if (!next) return;
+    const mine = gen.current;
     setLoading(true);
     peekWorkspaceChannel(workspaceID, channel, { maxMessages: PEEK, fromCursor: next })
       .then((r) => {
+        if (gen.current !== mine) return;
         setMessages((cur) => [...cur, ...(r.messages ?? [])]);
         setNext(r.next_cursor);
         setLoading(false);
       })
       .catch((e: Error) => {
+        if (gen.current !== mine) return;
         setErr(e.message);
         setLoading(false);
       });
