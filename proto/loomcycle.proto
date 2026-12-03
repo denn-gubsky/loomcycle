@@ -391,6 +391,33 @@ service Loomcycle {
   // Mirrors POST /v1/_ontology/rollback.
   rpc ApplyOntologyRollback(ApplyOntologyRollbackRequest) returns (ApplyOntologyRollbackResponse);
 
+  // AcceptOntologyChange accepts an open change or retire proposal of the
+  // tenant ontology: the change it carries is applied to the entry it names
+  // through the ontology's own guards, as POST /v1/_ontology/proposals with
+  // action accept applies it. A proposal of any other kind (an add, a
+  // subject, a scheme) is refused (INVALID_ARGUMENT not_a_change_proposal):
+  // accept it with POST /v1/_ontology/proposals.
+  //
+  // Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+  // whose reason is the code HTTP returns: not_a_proposal (NOT_FOUND),
+  // not_pending, entry_locked, rename_job_pending and target_changed
+  // (FAILED_PRECONDITION), invalid_proposal (INVALID_ARGUMENT). What HTTP's
+  // 409 body carries beside the code is in the ErrorInfo's metadata:
+  // `fingerprint` (the ontology's current one) on plan_required and
+  // plan_stale (FAILED_PRECONDITION), and `applied` (the writes made, as
+  // HTTP's JSON array) on partially_applied (FAILED_PRECONDITION). The plan's
+  // own refusals (forbidden, unavailable, invalid_request) map as
+  // PlanOntology's.
+  //
+  // With run_questions the competency questions run immediately before the
+  // accept writes and again once it applied (questions_run). A refused
+  // accept answers no run, and a failed run before it refuses it
+  // (UNAVAILABLE unavailable) with nothing written.
+  //
+  // Mirrors POST /v1/_ontology/proposals (action accept) for a change or
+  // retire proposal.
+  rpc AcceptOntologyChange(AcceptOntologyChangeRequest) returns (AcceptOntologyChangeResponse);
+
   // ListOntologyReleases lists the tenant ontology's releases — the copies
   // taken when it was confirmed and on each applied or rolled-back change,
   // the newest 50 kept — newest first. It writes nothing.
@@ -2817,6 +2844,11 @@ message PlanOntologyRequest {
   // Whose ontology. Only an admin may name a tenant; for anyone else it is
   // the caller's own.
   string tenant = 2;
+  // Run the competency questions against the ontology as it stands, counting
+  // the changes' retires and deletes against their sources, and answer in
+  // PlanOntologyResponse.questions (RFC GQ P7.4). With it, changes may be
+  // empty: a plan of the ontology as it stands.
+  bool run_questions = 3;
 }
 
 // OntologyPlanEntry names an entry: its chunk, its name, its section
@@ -2908,6 +2940,54 @@ message OntologyRollbackReport {
 message ApplyOntologyRollbackResponse {
   string tenant = 1;
   OntologyRollbackReport rollback = 2;
+  // Present only when the request asked for run_questions.
+  OntologyQuestionsCompare questions_run = 3;
+}
+
+message AcceptOntologyChangeRequest {
+  // Whose ontology. Only an admin may name a tenant; for anyone else it is
+  // the caller's own.
+  string tenant = 1;
+  // The open change or retire proposal's chunk id.
+  string chunk_id = 2;
+  // The fingerprint of a plan of the proposal ({op: proposal, id}), needed
+  // when the plan classes the change destroys or stales.
+  string plan_fingerprint = 3;
+  // Run the competency questions before and after the accept, and answer
+  // both in AcceptOntologyChangeResponse.questions_run (RFC GQ P7.4b).
+  bool run_questions = 4;
+}
+
+// OntologyChangeAccepted says what accepting a change or retire proposal
+// applied to the entry it names (HTTP's `change_accepted`).
+message OntologyChangeAccepted {
+  // The proposal's chunk id, and the entry's chunk id and name.
+  string proposal = 1;
+  string target = 2;
+  string target_name = 3;
+  // What the entry is: class, relation, scheme, concept, instance.
+  string kind = 4;
+  // The proposal's op: change or retire.
+  string op = 5;
+  // What was written to the entry: retire, rename, move, edit.
+  repeated string applied = 6;
+  // The plan's highest risk over the changes (destroys | stales | none),
+  // what it found resting on them by kind of dependent (summed), and whether
+  // every scope was counted.
+  string risk = 7;
+  map<string, int32> counts = 8;
+  bool complete = 9;
+  // The other open proposals of the same entry and op, rejected.
+  repeated string superseded = 10;
+  repeated string warnings = 11;
+  // The class_merge job a retire with merge_into started, as its first slice
+  // left it; absent for every other change.
+  OntologyJobStatus job = 12;
+}
+
+message AcceptOntologyChangeResponse {
+  string tenant = 1;
+  OntologyChangeAccepted change_accepted = 2;
   // Present only when the request asked for run_questions.
   OntologyQuestionsCompare questions_run = 3;
 }
@@ -3125,6 +3205,9 @@ message PlanOntologyResponse {
   // the fingerprint it moves only when an in-force entry does; empty when the
   // ontology could not be read whole.
   string content_version = 9;
+  // The run of the competency questions (HTTP's `questions`), present only
+  // when the request asked for run_questions.
+  OntologyQuestionsRun questions = 10;
 }
 
 // OntologyRelease is the header of one complete release of the tenant
