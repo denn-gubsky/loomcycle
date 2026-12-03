@@ -60,29 +60,46 @@ func TestTables_ATableWithNoRowsCountsItsColumns(t *testing.T) {
 // Wide tables: naming many columns, and joining two tables whose columns
 // all clash, are linear in the columns. Done by scanning the names per
 // column they took billions of comparisons, uncharged, for 50,000 columns.
-// The bound is a wall time with a wide margin both ways.
+//
+// The check is a ratio, not a wall time: the same expression on 4 times the
+// columns must take well under 16 times as long (linear is about 4x; the
+// quadratic form is 16x). A wall bound could not tell the two apart on a
+// shared CI runner: linear work took 0.3 s under -race on a quiet machine but
+// 2 to 6 s under load (2026-12-03), while the quadratic form took 4 to 5 s
+// without -race. Load slows both sizes alike, and the fastest of three runs
+// of each size drops a passing stall.
 func TestTables_WideTablesAreLinearInTheirColumns(t *testing.T) {
-	const n = 49_999
-	header := make([]string, n)
-	for j := range header {
-		header[j] = "c" + strconv.Itoa(j)
+	const big, small = 49_999, 12_499 // big/small = 4
+	vars := func(n int) map[string]json.RawMessage {
+		header := make([]string, n)
+		for j := range header {
+			header[j] = "c" + strconv.Itoa(j)
+		}
+		text, _ := json.Marshal("k," + strings.Join(header, ",") + "\n1," + strings.Repeat("2,", n-1) + "2")
+		names, _ := json.Marshal(header)
+		return map[string]json.RawMessage{"s": text, "names": names}
 	}
-	text, _ := json.Marshal("k," + strings.Join(header, ",") + "\n1," + strings.Repeat("2,", n-1) + "2")
-	names, _ := json.Marshal(header)
-	vars := map[string]json.RawMessage{"s": text, "names": names}
+	bigVars, smallVars := vars(big), vars(small)
+	fastest := func(expr string, v map[string]json.RawMessage) time.Duration {
+		best := time.Duration(1<<63 - 1)
+		for range 3 {
+			start := time.Now()
+			if _, err := evalWithin(context.Background(), Request{Expr: expr, Vars: v}, time.Minute); err != nil {
+				t.Fatalf("%s: %v", expr, err)
+			}
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
 	for _, expr := range []string{
 		`t = csv(s); size(join(t, t, "k"))`,
 		`t = csv(s); [size(select(t, names)), size(select(t, reverse(names)))]`,
 	} {
-		start := time.Now()
-		r, err := evalWithin(context.Background(), Request{Expr: expr, Vars: vars}, time.Minute)
-		if err != nil {
-			t.Fatalf("%s: %v", expr, err)
-		}
-		// Linear work takes about 0.3 s under -race; the quadratic form
-		// took 4 to 5 s without it.
-		if d := time.Since(start); d > 2*time.Second {
-			t.Errorf("%s took %v (%s)", expr, d, r.Text)
+		b, sm := fastest(expr, bigVars), fastest(expr, smallVars)
+		t.Logf("%s: %d columns %v, %d columns %v (%.1fx)", expr, big, b, small, sm, float64(b)/float64(sm))
+		// 8 sits halfway (on a log scale) between linear's 4 and quadratic's 16.
+		if ratio := float64(b) / float64(sm); ratio > 8 {
+			t.Errorf("%s: %d columns took %v, %d took %v: %.1fx for 4x the columns, want linear (about 4x)", expr, big, b, small, sm, ratio)
 		}
 	}
 }
