@@ -803,6 +803,27 @@ type ChannelWorkspace struct {
 	Schema       json.RawMessage `json:"schema,omitempty"`
 }
 
+// WorkspaceChannelPeekResult is a page of a workspace's own channel, as
+// GET /v1/_channels/_workspace/{id}/{name}/peek reads it: oldest first, and
+// NextCursor ("" on the last page) to read on from. Reading moves no cursor.
+type WorkspaceChannelPeekResult struct {
+	WorkspaceID string                    `json:"workspace_id"`
+	Workspace   string                    `json:"workspace"`
+	Channel     string                    `json:"channel"`
+	Messages    []WorkspaceChannelMessage `json:"messages"`
+	NextCursor  string                    `json:"next_cursor,omitempty"`
+}
+
+// WorkspaceChannelMessage is one message of a workspace's channel.
+// PublishedBy is who wrote it: _workspace_app (the application), _system
+// (the runtime) or the agent's user.
+type WorkspaceChannelMessage struct {
+	ID          string          `json:"id"`
+	Value       json.RawMessage `json:"value"`
+	PublishedAt string          `json:"published_at"`
+	PublishedBy string          `json:"published_by,omitempty"`
+}
+
 // ChannelSourceWorkspace tags a workspace's own channel in a channel
 // listing. Agents (MCP) and n8n (gRPC) are never shown these: neither can
 // address one.

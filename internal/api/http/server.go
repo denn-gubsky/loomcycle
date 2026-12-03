@@ -3943,6 +3943,9 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("POST /v1/_channels/{name}/publish", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdminChannelPublish))))
 	mux.Handle("POST /v1/_channels/{name}/subscribe", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdminChannelSubscribe))))
 	mux.Handle("GET /v1/_channels/{name}/peek", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdminChannelPeek))))
+	// A workspace's own channel, read-only, by workspace id and name (RFC HL
+	// §2): the stored _ws/ name stays refused by the peek above.
+	mux.Handle("GET /v1/_channels/_workspace/{id}/{name}/peek", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWorkspaceChannelPeek))))
 	mux.Handle("POST /v1/_channels/{name}/ack", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdminChannelAck))))
 	mux.Handle("POST /v1/_channels/{name}/purge", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleChannelPurge))))
 	// RFC CY: release held messages on a `hold:` channel. Allowed on yaml
