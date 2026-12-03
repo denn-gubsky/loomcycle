@@ -156,7 +156,7 @@ func TestOntologyAPI_BindIsForOperators(t *testing.T) {
 		"an isolated user":     {TenantID: mi.Tenant, Subject: "u", Scopes: []string{auth.ScopeUser}},
 		"a run-plane operator": {TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}, Restrictions: auth.Restrictions{Agents: []string{"judge"}}},
 	} {
-		_, err := s.BindSubjectPrincipal(auth.WithPrincipal(context.Background(), p), connector.BindSubjectPrincipalRequest{Subject: dup, Principal: "u-ada"})
+		_, err := s.BindSubjectPrincipal(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), connector.BindSubjectPrincipalRequest{Subject: dup, Principal: "u-ada"})
 		if connector.SubjectBindCode(err) != "forbidden" {
 			t.Errorf("%s: err = %v, want forbidden", what, err)
 		}
@@ -175,12 +175,12 @@ func TestOntologyAPI_BindIsForOperators(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	noWrite := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}, Effective: eff})
+	noWrite := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}, Effective: eff})
 	if code, out := s.postBind(t, noWrite, mi.Tenant, dup, "u-ada"); code != http.StatusForbidden || out["code"] != "forbidden" {
 		t.Errorf("an operator who may not write the subject = %d %v, want 403 forbidden", code, out)
 	}
 
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}})
 	if res, err := s.BindSubjectPrincipal(op, connector.BindSubjectPrincipalRequest{Tenant: "elsewhere", Subject: dup, Principal: "u-ada"}); err != nil || res.Tenant != mi.Tenant {
 		t.Errorf("a tenant operator naming another tenant: %+v %v, want its own tenant's bind", res, err)
 	}

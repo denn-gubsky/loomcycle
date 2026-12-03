@@ -11,6 +11,7 @@ import (
 	"time"
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
@@ -29,7 +30,7 @@ func heldRunServer(t *testing.T, bound time.Duration) (*Server, connector.SpawnR
 	t.Helper()
 	s, gate := newGatedBatchServer(t, 8)
 	s.cfg().Env.BatchJoinTimeout = bound
-	held := batchOne(t, s, context.Background(), "detach", 0, keyed("held", "u1"))
+	held := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "detach", 0, keyed("held", "u1"))
 	if held.Status != "running" || held.RunID == "" {
 		t.Fatalf("held run = %+v, want a fresh running run", held)
 	}
@@ -99,7 +100,7 @@ func TestSpawnRunBatch_JoinOnAHeldKeyEndsAtTheServerBound(t *testing.T) {
 	s, held, gate := heldRunServer(t, 300*time.Millisecond)
 
 	res, took := joinWithin(t, func() connector.BatchSpawnResult {
-		res, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{keyed("held", "u1")}})
+		res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{keyed("held", "u1")}})
 		if err != nil {
 			t.Errorf("SpawnRunBatch: %v", err)
 		}
@@ -120,7 +121,7 @@ func TestSpawnRunBatch_JoinOnAHeldKeyEndsAtTheServerBound(t *testing.T) {
 func TestSpawnRunBatch_TimeoutMSReplacesTheServerBound(t *testing.T) {
 	s, held, _ := heldRunServer(t, time.Hour)
 	res, took := joinWithin(t, func() connector.BatchSpawnResult {
-		res, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{TimeoutMS: 200, Spawns: []connector.SpawnRunRequest{keyed("held", "u1")}})
+		res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{TimeoutMS: 200, Spawns: []connector.SpawnRunRequest{keyed("held", "u1")}})
 		if err != nil {
 			t.Errorf("SpawnRunBatch: %v", err)
 		}
@@ -137,7 +138,7 @@ func TestSpawnRunBatch_TimeoutMSReplacesTheServerBound(t *testing.T) {
 // its deadline, and the held run goes on.
 func TestSpawnRunBatch_ACallerDeadlineEndsTheJoinBeforeTheBound(t *testing.T) {
 	s, held, _ := heldRunServer(t, time.Hour)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 200*time.Millisecond)
 	defer cancel()
 	res, took := joinWithin(t, func() connector.BatchSpawnResult {
 		res, err := s.SpawnRunBatch(ctx, connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{keyed("held", "u1")}})
@@ -169,7 +170,7 @@ func TestSpawnRunBatch_AFreshChildOutlivesTheServerBound(t *testing.T) {
 		default:
 		}
 	})
-	callerCtx, callerDone := context.WithCancel(context.Background())
+	callerCtx, callerDone := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	defer callerDone()
 
 	res, _ := joinWithin(t, func() connector.BatchSpawnResult {
@@ -210,7 +211,7 @@ func TestSpawnRunBatch_ACallerThatLeavesStillEndsAFreshChild(t *testing.T) {
 		default:
 		}
 	})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	time.AfterFunc(200*time.Millisecond, cancel)
 	res, _ := joinWithin(t, func() connector.BatchSpawnResult {
 		res, err := s.SpawnRunBatch(ctx, connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{
@@ -250,7 +251,7 @@ func TestSpawnRunBatch_TimeoutMSCancelsAFreshChildAndSaysSo(t *testing.T) {
 	})
 
 	res, _ := joinWithin(t, func() connector.BatchSpawnResult {
-		res, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{TimeoutMS: 3000, Spawns: []connector.SpawnRunRequest{
+		res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{TimeoutMS: 3000, Spawns: []connector.SpawnRunRequest{
 			{Agent: "r", UserID: "u1", Segments: oneUserSeg("a")},
 			{Agent: "r", UserID: "u1", Segments: oneUserSeg("b")},
 		}})
@@ -285,7 +286,7 @@ func TestSpawnRunBatch_TimeoutMSCancelsAFreshChildAndSaysSo(t *testing.T) {
 func TestSpawnRunBatch_ABatchThatFinishesInsideTheBoundIsUnchanged(t *testing.T) {
 	s := newBatchTestServer(t, &latchProvider{dwell: 5 * time.Millisecond}, 8)
 	s.cfg().Env.BatchJoinTimeout = 10 * time.Second
-	res, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{
+	res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{
 		{Agent: "r", Segments: oneUserSeg("a")},
 		{Agent: "r", Segments: oneUserSeg("b")},
 	}})
@@ -325,7 +326,7 @@ func TestMCPSpawnRuns_JoinOnAHeldKeyEndsAtTheServerBound(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_runs","arguments":{"spawns":[{"agent":"r","user_id":"u1","idempotency_key":"held","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}]}}}` + "\n"
 	res, _ := joinWithin(t, func() connector.BatchSpawnResult {
 		var stdout bytes.Buffer
-		if err := mcpSrv.Serve(context.Background(), strings.NewReader(in), &stdout); err != nil {
+		if err := mcpSrv.Serve(authz.WithMode(context.Background(), authz.ModeCompat), strings.NewReader(in), &stdout); err != nil {
 			t.Errorf("Serve: %v", err)
 		}
 		var resp loommcp.Response

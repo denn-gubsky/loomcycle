@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -114,7 +115,7 @@ func seedSearchRow(t *testing.T, vs *searchVectorStore, tenant, scopeID, key, va
 func postMemorySearch(s *Server, tenant, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/_memory/search", strings.NewReader(body)).
-		WithContext(auth.WithPrincipal(context.Background(), auth.Principal{
+		WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeAdmin},
 		}))
 	s.handleMemorySearch(rec, req)

@@ -128,7 +128,7 @@ func allowDocumentsSet(t *testing.T, subject string) *authz.Effective {
 func searchAs(t *testing.T, s *Server, p auth.Principal, body string) (int, map[string]any, []byte) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/v1/_memory/search", strings.NewReader(body)).
-		WithContext(auth.WithPrincipal(context.Background(), p))
+		WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 	rec := httptest.NewRecorder()
 	s.handleMemorySearch(rec, req)
 	var out map[string]any
@@ -316,7 +316,7 @@ func TestMemorySearchEndpoint_ACLCheckFailureFailsTheSearch(t *testing.T) {
 	c := newACLSearchCorpus(t)
 	base := c.s.store.(*originSearchStore)
 	for name, p := range limitedCallers(t) {
-		ctx, cancel := context.WithCancel(auth.WithPrincipal(context.Background(), p))
+		ctx, cancel := context.WithCancel(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 		c.s.store = &cancelAfterSearch{originSearchStore: base, cancel: cancel}
 		req := httptest.NewRequest(http.MethodPost, "/v1/_memory/search", strings.NewReader(aclSearchBody)).WithContext(ctx)
 		rec := httptest.NewRecorder()

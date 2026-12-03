@@ -112,7 +112,7 @@ func (f *browseFixture) call(t *testing.T, p auth.Principal, method, target, bod
 	mux.HandleFunc("GET /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", f.srv.handleGetMemoryEntry)
 	mux.HandleFunc("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", f.srv.handlePutMemoryEntry)
 	mux.HandleFunc("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", f.srv.handleDeleteMemoryEntry)
-	ctx, cancel := context.WithTimeout(auth.WithPrincipal(context.Background(), p), 2*time.Second)
+	ctx, cancel := context.WithTimeout(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), 2*time.Second)
 	defer cancel()
 	req := httptest.NewRequest(method, target, strings.NewReader(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
@@ -541,7 +541,7 @@ func TestMemorySearchEndpoint_AMemberCannotSearchAnotherUsersScope(t *testing.T)
 		`{"query":"audit","scope":"tenant","top_k":50,"documents_scope":"user","documents_scope_id":"alice"}`,
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/v1/_memory/search", strings.NewReader(body)).
-			WithContext(auth.WithPrincipal(context.Background(), bob))
+			WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), bob))
 		rec := httptest.NewRecorder()
 		c.s.handleMemorySearch(rec, req)
 		if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "supplier audit") {
@@ -597,7 +597,7 @@ func TestBrowse_AMemoryBrowseGrantDoesNotReadDocuments(t *testing.T) {
 	c := newACLSearchCorpus(t)
 	search := func(p auth.Principal, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/_memory/search", strings.NewReader(body)).
-			WithContext(auth.WithPrincipal(context.Background(), p))
+			WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 		rec := httptest.NewRecorder()
 		c.s.handleMemorySearch(rec, req)
 		return rec

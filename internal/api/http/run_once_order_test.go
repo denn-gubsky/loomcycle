@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -44,7 +45,7 @@ func TestRunOnce_PhasesRunInTheirSecurityOrder(t *testing.T) {
 		defer mu.Unlock()
 		got = append(got, phase)
 	}
-	if err := srv.RunOnce(context.Background(), runner.RunInput{
+	if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: "worker", AgentID: "a_order",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 	}, runner.RunCallbacks{}); err != nil {

@@ -162,6 +162,11 @@ type Server struct {
 	// reload whose posture requires it is refused without it (it opens only
 	// at boot).
 	auditStream bool
+	// mintPostureMu holds the audit-stream posture check and the token
+	// insert together on a server without the stream (AuditStreamMintGuard),
+	// so concurrent mints of different names cannot all count the same
+	// principals and all pass.
+	mintPostureMu sync.Mutex
 	// auditUnrecorded counts, per action, the access-reducing changes made
 	// although their audit record could not be written ahead
 	// (loomcycle_audit_unrecorded_total); guarded by auditUnrecordedMu.

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -25,7 +26,7 @@ import (
 // leftRun files a running row with no loop behind it, as a crash leaves one.
 func leftRun(t *testing.T, st store.Store, identity store.RunIdentity) store.Run {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := st.CreateSession(ctx, identity.TenantID, "child", identity.UserID)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +148,7 @@ func TestUnheldRun_AClusterEndsARowOnlyWhenItsReplicaIsRecordedGone(t *testing.T
 func TestUnheldRun_ACancelledPausedChildIsNotResumedLater(t *testing.T) {
 	srv := newResidentTestServer(t)
 	srv.unheldRunGrace = time.Nanosecond
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	parent := leftRun(t, srv.store, store.RunIdentity{AgentID: "a_parent"})
 	child := leftRun(t, srv.store, store.RunIdentity{AgentID: "a_paused_child", ParentAgentID: parent.AgentID, ParentRunID: parent.ID})
 	below := leftRun(t, srv.store, store.RunIdentity{AgentID: "a_below", ParentAgentID: child.AgentID, ParentRunID: child.ID})
@@ -190,7 +191,7 @@ func TestUnheldRun_ACancelledPausedChildIsNotResumedLater(t *testing.T) {
 func TestUnheldRun_AWalksMembersEndWithIt(t *testing.T) {
 	srv := newResidentTestServer(t)
 	srv.unheldRunGrace = time.Nanosecond
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	starter := leftRun(t, srv.store, store.RunIdentity{AgentID: "a_starter"})
 	walk := leftRun(t, srv.store, store.RunIdentity{AgentID: "team:rev", ParentRunID: starter.ID})
 	member := leftRun(t, srv.store, store.RunIdentity{AgentID: "a_member", ParentAgentID: starter.AgentID, ParentRunID: walk.ID})
@@ -224,7 +225,7 @@ func TestUnheldRun_AWalksMembersEndWithIt(t *testing.T) {
 func TestUnheldRun_TheCancelRoutesEndARunWhoseReplicaIsGone(t *testing.T) {
 	_, b := twoReplicas(t, echoProvider{}, echoConfig(), false)
 	b.unheldRunGrace = time.Nanosecond
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	byRun := leftRun(t, b.store, store.RunIdentity{AgentID: "a_gone_by_run", ReplicaID: "replica-a"})
 	if _, _, err := b.CancelTurn(ctx, byRun.ID, "stop it"); !errors.Is(err, connector.ErrRunNotInFlight) {

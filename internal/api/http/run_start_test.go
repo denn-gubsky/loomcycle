@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -32,7 +33,7 @@ func TestRunOnce_RateAdmittedStartIsNotCountedTwice(t *testing.T) {
 	g := newGoldenServer(t, goldenOpts{})
 	p := auth.Principal{TenantID: "acme", Subject: "dev", Scopes: []string{auth.ScopeRunsCreate},
 		Restrictions: auth.Restrictions{Rate: &auth.RateLimit{PerMinute: 1, Burst: 1}}}
-	ctx := auth.WithPrincipal(context.Background(), p)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 	if err := g.srv.admitPrincipalRate(ctx); err != nil {
 		t.Fatalf("the caller's own count: %v", err)
 	}
@@ -131,7 +132,7 @@ func TestHandleMessages_QueuedContinuationSeesATurnTakenWhileItWaited(t *testing
 	r.until(t, "queued", 1)
 
 	// Another replica's turn on the session, written while this one waits.
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	other, err := g.st.CreateRun(ctx, sid, store.RunIdentity{AgentID: "a_other_replica"})
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +283,7 @@ func TestRestartQueuedRuns_ContinuationRunsHoldingTheClusterLock(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	locker := newFakeClusterLocker()
 	s.sessionLockPG = locker
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := s.store.CreateSession(ctx, "acme", "r", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +326,7 @@ func TestRunOnce_AContinuationAcrossReplicasIsBusyWhileAnotherReplicaHoldsTheSes
 		t.Errorf("across replicas: err = %v, want ErrSessionBusy", err)
 	}
 	in.SessionLockAcrossReplicas = false
-	if err := g.srv.RunOnce(context.Background(), in, runner.RunCallbacks{}); err != nil {
+	if err := g.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, runner.RunCallbacks{}); err != nil {
 		t.Errorf("this replica only: err = %v, want the run to start", err)
 	}
 }

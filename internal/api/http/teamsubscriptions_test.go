@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 )
@@ -22,7 +23,7 @@ const subStarterGraph = `{"entry":"wave","states":[` +
 // test can build states the tool would refuse to author.
 func seedTeam(t *testing.T, srv *Server, name, defJSON string, promote, retired bool) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	def, err := teamgraph.Parse([]byte(defJSON))
 	if err != nil {
 		t.Fatalf("parse fixture: %v", err)
@@ -196,7 +197,7 @@ func TestDriveTeamSubscription_WorkOnTheSourceStartsAWalk(t *testing.T) {
 	srv, cleanup := channelFanFixture(t)
 	defer cleanup()
 	seedTeam(t, srv, "triage", subStarterGraph, true, false)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	subs, _ := srv.listTeamSubscriptions(ctx)
 	if len(subs) != 1 {

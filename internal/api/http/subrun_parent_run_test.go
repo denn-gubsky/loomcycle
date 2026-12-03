@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -80,7 +81,7 @@ func spawnParentChildStore(t *testing.T, parentAgentID, agentInput string, child
 		t.Fatalf("status = %d, body=%s", resp.StatusCode, body)
 	}
 
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	parent, err := st.GetRunByAgentID(ctx, parentAgentID)
 	if err != nil {
 		t.Fatalf("parent row: %v", err)
@@ -122,7 +123,7 @@ func TestSubAgent_ParallelSpawnChildrenRecordTheParentRunID(t *testing.T) {
 // child's — stamping the parent must not leak it into tools.RunID.
 func TestPrepareSubRun_ChildRowRecordsTheParentRunID(t *testing.T) {
 	h := newReviewHarness(t)
-	parent := tools.WithRunID(context.Background(), "r_parent")
+	parent := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent")
 	prep, err := h.srv.prepareSubRunValues(parent, "writer", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +194,7 @@ func TestTeamDefRun_MembersRecordTheWalkRunAsParent(t *testing.T) {
 func TestOpenTeamWalkRun_RecordsTheCallingRunAsParent(t *testing.T) {
 	srv, cleanup := channelFanFixture(t)
 	defer cleanup()
-	caller := tools.WithRunID(substrateAdminCtx(context.Background()), "r_caller")
+	caller := tools.WithRunID(substrateAdminCtx(authz.WithMode(context.Background(), authz.ModeCompat)), "r_caller")
 	walkCtx, runID, finish, err := srv.openTeamWalkRun(caller, builtin.WalkRunSpec{Name: "triage"})
 	if err != nil {
 		t.Fatalf("openTeamWalkRun: %v", err)
@@ -241,7 +242,7 @@ func TestResumePausedRuns_ResumedChildKeepsItsParentRunID(t *testing.T) {
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}},
 	}}
 	srv, _ := makeServer(t, prov, cfg)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "", "resumer", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +288,7 @@ func TestResumePausedRuns_ResumedChildKeepsItsParentRunID(t *testing.T) {
 // a top-level run's reads omit it.
 func TestRunReads_CarryTheParentRunID(t *testing.T) {
 	srv, _ := makeServer(t, &scriptedProvider{}, makeBaseConfig())
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "", "default", "alice")
 	if err != nil {
 		t.Fatal(err)

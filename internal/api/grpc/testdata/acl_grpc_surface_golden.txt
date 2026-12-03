@@ -1,5 +1,6 @@
 A2AAgentDef	substrate:tenant	false	read def:a2a/*
 A2AServerCardDef	substrate:tenant	false	read def:a2aserver/*
+AcceptOntologyChange	substrate:tenant	false	write document:*
 AckChannel	channel:publish	false	ack channel:*
 AclBinding	substrate:tenant	false	read def:acl/*
 AclDef	substrate:tenant	false	read def:acl/*

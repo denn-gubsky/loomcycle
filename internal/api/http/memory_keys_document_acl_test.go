@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 )
 
@@ -21,7 +22,7 @@ func memoryKeyRequest(t *testing.T, s *Server, p auth.Principal, path string) *h
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/_memory/scopes/{scope}/{scope_id}/keys", s.handleListMemoryEntries)
 	mux.HandleFunc("GET /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", s.handleGetMemoryEntry)
-	req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(auth.WithPrincipal(context.Background(), p))
+	req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	return rec

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
@@ -139,7 +140,7 @@ func TestTeamDefRun_WalkPausedAtABreakpointIsInterrupted(t *testing.T) {
 			}
 		}, "completed"},
 		{"cancelled", func(h *walkHarness, walkID, _ string) {
-			if stopped, _, err := h.srv.cancelTeamWalk(alicePrincipal(context.Background()), walkID, "stop"); !stopped || err != nil {
+			if stopped, _, err := h.srv.cancelTeamWalk(alicePrincipal(authz.WithMode(context.Background(), authz.ModeCompat)), walkID, "stop"); !stopped || err != nil {
 				t.Fatalf("cancel: stopped=%v err=%v", stopped, err)
 			}
 		}, "cancelled"},
@@ -197,7 +198,7 @@ func getRunAwaited(t *testing.T, h *walkHarness, runID string) string {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, "/v1/runs/"+runID, nil)
 	r.SetPathValue("run_id", runID)
-	r = r.WithContext(alicePrincipal(r.Context()))
+	r = r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat)))
 	rr := httptest.NewRecorder()
 	h.srv.handleGetRun(rr, r)
 	if rr.Code != http.StatusOK {
@@ -231,7 +232,7 @@ func TestTeamDefRun_RefusedWalkClosesItsRun(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef",
 		strings.NewReader(`{"op":"run","name":"solo","input":"go","breakpoints":["nosuch"]}`))
 	r.Header.Set("Content-Type", "application/json")
-	r = r.WithContext(alicePrincipal(r.Context()))
+	r = r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat)))
 	rr := httptest.NewRecorder()
 	h.srv.handleSubstrateTeamDef(rr, r)
 	if !strings.Contains(rr.Body.String(), "has no state") {

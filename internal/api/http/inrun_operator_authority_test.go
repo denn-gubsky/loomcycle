@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -81,7 +82,7 @@ func TestRunOnce_AnAdminStartedRunsToolCallsCarryARunID(t *testing.T) {
 	probe := &runCtxProbeTool{}
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{probe}, concurrency.New(8, 8, 5*time.Second), st)
 
-	admin := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
+	admin := auth.WithPrincipal(authz.WithMode(t.Context(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
 	seg := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}}
 	if err := srv.RunOnce(admin, runner.RunInput{Agent: "parent", Segments: seg}, runner.RunCallbacks{}); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -108,7 +109,7 @@ func TestRunOnce_AnAdminStartedRunsToolCallsCarryARunID(t *testing.T) {
 // The HTTP operator plane is off-run: an admin's own call there keeps
 // operator authority.
 func TestSubstrateAdminCtx_AnAdminsOwnCallCarriesNoRunID(t *testing.T) {
-	admin := auth.WithPrincipal(context.Background(), auth.Principal{Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
+	admin := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
 	if id := tools.RunID(substrateAdminCtx(admin)); id != "" {
 		t.Errorf("the HTTP operator plane's ctx carries run id %q", id)
 	}

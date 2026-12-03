@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -47,7 +48,7 @@ func continuationServer(t *testing.T, wrap func(store.Store) store.Store) (*Serv
 // without the no-user-scope bit a trigger's run carries.
 func seedSession(t *testing.T, srv *Server, noUserScope bool) store.Session {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "", "resumer", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +69,7 @@ func seedSession(t *testing.T, srv *Server, noUserScope bool) store.Session {
 func continueBoth(t *testing.T, srv *Server, sess store.Session) []string {
 	t.Helper()
 	seg := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go on"}}}}
-	if err := srv.RunOnce(context.Background(), runner.RunInput{SessionID: sess.ID, AgentID: "a_cont_runonce", Segments: seg}, runner.RunCallbacks{}); err != nil {
+	if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{SessionID: sess.ID, AgentID: "a_cont_runonce", Segments: seg}, runner.RunCallbacks{}); err != nil {
 		t.Fatalf("RunOnce continuation: %v", err)
 	}
 	ts := httptest.NewServer(srv.Mux())

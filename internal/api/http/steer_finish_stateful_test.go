@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -100,7 +101,7 @@ func TestRunOnce_AStatefulRunSentAMessageDuringItsFinalStepAnswersIt(t *testing.
 	var texts []string
 	done := make(chan error, 1)
 	go func() {
-		done <- srv.RunOnce(context.Background(), runner.RunInput{
+		done <- srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 			Agent: "writer", UserID: "u1",
 			Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 		}, runner.RunCallbacks{

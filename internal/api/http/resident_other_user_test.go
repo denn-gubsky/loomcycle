@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -45,7 +46,7 @@ func TestResidentChild_ATurnFromAWithheldParentWithholdsTheChild(t *testing.T) {
 	for _, withheld := range []bool{false, true} {
 		srv, prov := residentScopeServer(t)
 		latch := new(atomic.Bool)
-		parent := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+		parent := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 			AgentID: "a_parent", TenantID: "acme", UserID: "alice", UserScopeWithheld: latch,
 		})
 		childID, _, _, err := srv.openResidentChild(parent, "child", "start", "", 0, 0)

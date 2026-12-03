@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -267,7 +268,7 @@ func TestConfiguredRun_CapAndAgentIDReservation(t *testing.T) {
 // whoever starts it.
 func TestConfiguredRun_TenantGateAndIdentityAtStart(t *testing.T) {
 	srv, _, _, st := configuredServer(t, 4)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, _ := st.CreateSession(ctx, "acme", "agent", "alice")
 	d := `{"agent":"agent","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]}`
 	run, err := st.CreateConfiguredRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_acme", TenantID: "acme", UserID: "alice", Isolated: true}, json.RawMessage(d))
@@ -534,7 +535,7 @@ func TestConfiguredRun_AStartRacedByAPatchIsRefusedAndKeepsTheEdit(t *testing.T)
 	if code, b := do(t, "PATCH", ts.URL+"/v1/runs/"+c.RunID, `{"prompt":"edited while queued"}`); code != 200 {
 		t.Fatalf("PATCH = %d %s", code, b)
 	}
-	err = srv.RunOnce(context.Background(), in, runner.RunCallbacks{})
+	err = srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, runner.RunCallbacks{})
 	if !errors.Is(err, runner.ErrDraftChanged) {
 		t.Fatalf("start built from the pre-PATCH draft = %v, want ErrDraftChanged", err)
 	}
@@ -571,7 +572,7 @@ func TestConnectorGetRun_ReturnsAConfiguredRunsDraft(t *testing.T) {
 	if got.Status != "configured" || !strings.Contains(string(got.Draft), "draft me") || !strings.Contains(string(got.Draft), "temperature") {
 		t.Errorf("get_run on a draft = status %q draft %s, want the draft", got.Status, got.Draft)
 	}
-	other := auth.WithPrincipal(context.Background(), auth.Principal{Subject: "u2", Scopes: []string{auth.ScopeUser}})
+	other := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: "u2", Scopes: []string{auth.ScopeUser}})
 	if _, err := srv.GetRun(other, c.AgentID); err == nil {
 		t.Error("an isolated member read another user's draft through get_run")
 	}

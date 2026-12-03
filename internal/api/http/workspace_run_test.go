@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
@@ -153,7 +154,7 @@ func TestWorkspaceRun_ReleasedWhenItsOwnerEnds(t *testing.T) {
 
 	t.Run("completed", func(t *testing.T) {
 		f := newWSRunFixture(t, agents, &scriptedProvider{scripts: append(opened, wsDone)})
-		if err := f.srv.RunOnce(context.Background(), f.input("builder"), f.callbacks()); err != nil {
+		if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("builder"), f.callbacks()); err != nil {
 			t.Fatal(err)
 		}
 		check(t, f)
@@ -161,13 +162,13 @@ func TestWorkspaceRun_ReleasedWhenItsOwnerEnds(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		f := newWSRunFixture(t, agents, &scriptedProvider{scripts: append(opened,
 			[]providers.Event{{Type: providers.EventError, Error: "the provider broke"}})})
-		_ = f.srv.RunOnce(context.Background(), f.input("builder"), f.callbacks())
+		_ = f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("builder"), f.callbacks())
 		check(t, f)
 	})
 	t.Run("cancelled", func(t *testing.T) {
 		prov := &blockingAfterScript{scriptedProvider: scriptedProvider{scripts: opened}}
 		f := newWSRunFixture(t, agents, prov)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 		done := make(chan error, 1)
 		go func() { done <- f.srv.RunOnce(ctx, f.input("builder"), f.callbacks()) }()
 		waitUntil(t, "the exec result", func() bool { return len(f.results()) >= 2 })
@@ -214,7 +215,9 @@ func TestWorkspaceRun_AParkedRunKeepsItsWorkspaceUntilItEnds(t *testing.T) {
 	in.Interactive = true
 	// RunOnce of an interactive run returns when the run ends.
 	done := make(chan error, 1)
-	go func() { done <- f.srv.RunOnce(context.Background(), in, f.callbacks()) }()
+	go func() {
+		done <- f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, f.callbacks())
+	}()
 	waitUntil(t, "the exec result", func() bool { return len(f.results()) >= 2 })
 	dir := pwdOf(t, f.results()[1])
 	// Parked: the model ended its turn and the run waits for input.
@@ -258,7 +261,7 @@ func TestWorkspaceRun_ASubAgentIsHeldToItsParentsGrant(t *testing.T) {
 		wsCall("p1", `{"op":"list"}`),
 		wsDone, // parent
 	}})
-	if err := f.srv.RunOnce(context.Background(), f.input("parent"), f.callbacks()); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("parent"), f.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	// The child's tool results are on its own run, not the parent's stream.
@@ -317,7 +320,7 @@ func TestWorkspaceRun_AResumedSubRunIsHeldToItsParentsGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "bob", AgentID: "a_child", TenantID: "acme", RootRunID: "r1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "bob", AgentID: "a_child", TenantID: "acme", RootRunID: "r1"})
 	ctx = tools.WithRunPolicy(tools.WithRunID(ctx, run.ID), tools.RunPolicy{Tools: []string{"Workspace"}, Workspace: *pol})
 	var tool tools.Tool
 	for _, tl := range f.srv.tools {
@@ -358,7 +361,7 @@ func TestWorkspaceRun_APreHookSeesTheOpAndCanRefuseIt(t *testing.T) {
 	}))
 	t.Cleanup(gate.Close)
 	register(t, f.srv, &hooks.Hook{Owner: "ops", Name: "gate", Phase: hooks.PhasePre, Tools: []string{"Workspace"}, CallbackURL: gate.URL})
-	if err := f.srv.RunOnce(context.Background(), f.input("builder"), f.callbacks()); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("builder"), f.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	res := f.results()
@@ -404,7 +407,7 @@ function run(input) {
 			final += ev.Text
 		}
 	}
-	if err := f.srv.RunOnce(context.Background(), f.input("coder"), cb); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("coder"), cb); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(f.results()); n != 3 {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 )
@@ -76,7 +77,7 @@ func TestWorkspaceRun_ASpawnForkIsTheChildsOwnCopy(t *testing.T) {
 		wsCall("p5", `{"op":"read","name":"work","path":"notes.txt"}`),
 		wsDone, // parent
 	}})
-	if err := f.srv.RunOnce(context.Background(), f.input("parent"), f.callbacks()); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("parent"), f.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	children := f.runIDsOf(t, "worker")
@@ -146,7 +147,7 @@ func TestWorkspaceRun_ASpawnForkThatCannotBeMadeStartsNoTurn(t *testing.T) {
 			agentCall("p2", tc.spawn),
 			wsDone, // parent; the child takes no turn
 		}})
-		if err := f.srv.RunOnce(context.Background(), f.input("parent"), f.callbacks()); err != nil {
+		if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("parent"), f.callbacks()); err != nil {
 			t.Fatal(err)
 		}
 		res := f.results()
@@ -165,7 +166,7 @@ func TestWorkspaceRun_ASpawnForkThatCannotBeMadeStartsNoTurn(t *testing.T) {
 		agentCall("n2", `{"name":"worker","prompt":"x","workspaces":[{"fork":"work"}]}`),
 		wsDone,
 	}})
-	if err := g.srv.RunOnce(context.Background(), g.input("noopen"), g.callbacks()); err != nil {
+	if err := g.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), g.input("noopen"), g.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	res := g.results()
@@ -251,7 +252,7 @@ func TestWorkspaceRun_AFanOutOfThreeGivesThreeForksEachPinnedToItsChild(t *testi
 			Workspace: &config.AgentWorkspace{Ops: []string{"read", "write"}}},
 	}
 	f := newWSRunFixture(t, agents, &fanOutProvider{})
-	if err := f.srv.RunOnce(context.Background(), f.input("parent"), f.callbacks()); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("parent"), f.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	children := f.runIDsOf(t, "worker")

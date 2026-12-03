@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -69,7 +70,7 @@ func TestSpawnRunBatch_QueueFullChildNamesTheBound(t *testing.T) {
 	for i := range spawns {
 		spawns[i] = connector.SpawnRunRequest{Agent: "r", Segments: oneUserSeg("x")}
 	}
-	res, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{Spawns: spawns})
+	res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{Spawns: spawns})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,6 +30,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	meminject "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -253,17 +254,17 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 // / plan_stale with the current fingerprint as a field of the body. Nothing is written
 // on a refusal. 409 partially_applied is not a refusal: the update was written and the
 // move was not; the body's `applied` says what was, and it is recorded. A change that
-// was applied is recorded (ontology_change_applied).
+// was applied is recorded (ontology_change_applied). The write itself is
+// applyChangeAccept, which the connector's AcceptOntologyChange shares
+// (ontology_accept.go).
 func (s *Server) acceptChangeProposal(w http.ResponseWriter, r *http.Request, doc *builtin.Document, dctx context.Context,
 	tenant, chunkID, planFingerprint string, q ontologyQuestionsAround) {
-	_, rep, err := doc.AcceptChangeProposal(dctx, "tenant", chunkID, planFingerprint)
+	rep, questions, err := s.applyChangeAccept(r.Context(), doc, dctx, tenant, chunkID, planFingerprint, q)
 	if err != nil {
 		// Refused, or applied in part: no questions run is answered.
-		s.answerChangeAcceptError(w, r, tenant, rep, err)
+		writeChangeAcceptError(w, err)
 		return
 	}
-	s.recordOntologyChange(r, tenant, rep)
-	questions := q.after(dctx, doc)
 	resp, err := s.ontologyState(r.Context(), tenant)
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
@@ -274,14 +275,19 @@ func (s *Server) acceptChangeProposal(w http.ResponseWriter, r *http.Request, do
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// answerChangeAcceptError answers a change accept that did not complete: a refusal that
-// wrote nothing, or a write that went part of the way (recorded, with what was applied).
-func (s *Server) answerChangeAcceptError(w http.ResponseWriter, r *http.Request, tenant string, rep builtin.ChangeAcceptReport, err error) {
-	var planRefusal *builtin.ChangePlanRefusal
-	switch {
-	case errors.Is(err, builtin.ErrChangePartiallyApplied):
-		s.recordOntologyChange(r, tenant, rep)
-		applied := rep.Applied
+// writeChangeAcceptError answers a change accept that did not complete, as
+// changeAcceptRefusal named it (a refusal that wrote nothing, or a write that went part
+// of the way): each refusal with its HTTP status and body, and anything else as a 500
+// carrying the error's text, as this route always has.
+func writeChangeAcceptError(w http.ResponseWriter, err error) {
+	var ref *connector.OntologyAcceptRefusal
+	if !errors.As(err, &ref) {
+		writeJSONError(w, http.StatusInternalServerError, "ontology_write_failed", err.Error())
+		return
+	}
+	switch ref.Code {
+	case connector.AcceptPartiallyApplied:
+		applied := ref.Applied
 		if applied == nil {
 			applied = []string{}
 		}
@@ -289,36 +295,25 @@ func (s *Server) answerChangeAcceptError(w http.ResponseWriter, r *http.Request,
 			Code    string   `json:"code"`
 			Error   string   `json:"error"`
 			Applied []string `json:"applied"`
-		}{"partially_applied", err.Error(), applied})
-	case errors.As(err, &planRefusal):
+		}{ref.Code, ref.Message, applied})
+	case connector.AcceptPlanRequired, connector.AcceptPlanStale:
 		writeJSONErrorBody(w, http.StatusConflict, struct {
 			Code        string `json:"code"`
 			Error       string `json:"error"`
 			Fingerprint string `json:"fingerprint"`
-		}{planRefusal.Code, planRefusal.Message, planRefusal.Fingerprint})
-	case errors.Is(err, builtin.ErrChangeProposalInvalid):
-		writeJSONError(w, http.StatusUnprocessableEntity, "invalid_proposal", err.Error())
-	case errors.Is(err, builtin.ErrChangeEntryLocked):
-		writeJSONError(w, http.StatusConflict, "entry_locked", err.Error())
-	case errors.Is(err, builtin.ErrChangeRenameJobPending):
-		writeJSONError(w, http.StatusConflict, "rename_job_pending", err.Error())
-	case errors.Is(err, builtin.ErrChangeTargetChanged):
-		writeJSONError(w, http.StatusConflict, "target_changed", err.Error())
-	case len(rep.Applied) > 0:
-		// Applied, then something after it failed (the proposal's removal): recorded, and
-		// the error says what is left to do.
-		s.recordOntologyChange(r, tenant, rep)
-		writeJSONError(w, http.StatusInternalServerError, "ontology_write_failed", err.Error())
+		}{ref.Code, ref.Message, ref.Fingerprint})
+	case connector.AcceptInvalid:
+		writeJSONError(w, http.StatusUnprocessableEntity, ref.Code, ref.Message)
 	default:
-		writeJSONError(w, http.StatusInternalServerError, "ontology_write_failed", err.Error())
+		writeJSONError(w, http.StatusConflict, ref.Code, ref.Message)
 	}
 }
 
 // recordOntologyChange logs an applied change and writes its audit record. A failed
 // write is logged, not returned: the change is applied either way, and the entry's
 // revision history records it too.
-func (s *Server) recordOntologyChange(r *http.Request, tenant string, rep builtin.ChangeAcceptReport) {
-	slog.InfoContext(r.Context(), "ontology change applied", "tenant", tenant, "proposal", rep.Proposal,
+func (s *Server) recordOntologyChange(ctx context.Context, tenant string, rep builtin.ChangeAcceptReport) {
+	slog.InfoContext(ctx, "ontology change applied", "tenant", tenant, "proposal", rep.Proposal,
 		"entry", rep.Target, "op", rep.Op, "applied", rep.Applied, "risk", rep.Risk)
 	if s.reviewAudit == nil {
 		return
@@ -326,11 +321,11 @@ func (s *Server) recordOntologyChange(r *http.Request, tenant string, rep builti
 	ev := audit.Event{Action: "ontology_change_applied", TargetTenant: tenant, TargetName: rep.TargetName,
 		OntologyProposalID: rep.Proposal, OntologyEntryID: rep.Target, OntologyOp: rep.Op, OntologyApplied: rep.Applied,
 		OntologyPlanRisk: rep.Risk, OntologyPlanCounts: rep.Counts}
-	if p, ok := auth.PrincipalFromContext(r.Context()); ok {
+	if p, ok := auth.PrincipalFromContext(ctx); ok {
 		ev.ActorTenant, ev.ActorSubject, ev.ActorTokenSuffix = p.TenantID, p.Subject, p.TokenSuffix
 	}
 	if err := s.reviewAudit.Record(ev); err != nil {
-		slog.ErrorContext(r.Context(), "audit: ontology change record failed", "proposal", rep.Proposal, "err", err)
+		slog.ErrorContext(ctx, "audit: ontology change record failed", "proposal", rep.Proposal, "err", err)
 	}
 }
 

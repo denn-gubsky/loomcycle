@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -64,7 +65,7 @@ func strictLimitsConfig() *config.Config {
 func strictLimitsServer(t *testing.T, prov providers.Provider, strict bool) *Server {
 	t.Helper()
 	srv, _ := makeServer(t, prov, strictLimitsConfig())
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if err := srv.store.TokenLimitPut(ctx, store.TokenLimitRow{Scope: "operator", HardLimit: i64p(100), UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +243,7 @@ func TestStrictLimits_ARunStartedOffHTTPOverItsBudgetStops(t *testing.T) {
 	}
 	srv := strictLimitsServer(t, prov, true)
 	var streamed []string
-	err := srv.RunOnce(context.Background(), runner.RunInput{
+	err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: "parent", AgentID: "a_once", UserID: "alice",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "x"}}}},
 	}, runner.RunCallbacks{OnEvent: func(ev providers.Event) {
@@ -271,7 +272,7 @@ func TestStrictLimits_ARunStartedOffHTTPOverItsBudgetStops(t *testing.T) {
 func TestStrictLimits_AResumedRunOverItsBudgetMakesNoModelCall(t *testing.T) {
 	for _, strict := range []bool{true, false} {
 		srv, prov, runID, envelope := restoreResumeServer(t)
-		ctx := context.Background()
+		ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 		seedOperatorUsage(t, srv, 1000)
 		if err := srv.store.TokenLimitPut(ctx, store.TokenLimitRow{Scope: "operator", HardLimit: i64p(500), UpdatedAt: time.Now()}); err != nil {
 			t.Fatal(err)

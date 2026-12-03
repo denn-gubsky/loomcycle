@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -262,7 +263,7 @@ func TestResourceOverride_CapLookupPrefersTheRunsOwnCap(t *testing.T) {
 func TestResourceOverride_RunOnceAppliesTheBudget(t *testing.T) {
 	srv, _, prov, _ := routedServer(t)
 
-	err := srv.RunOnce(context.Background(), runner.RunInput{
+	err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent:     "router",
 		MaxTokens: 777,
 		Segments: []loop.PromptSegment{

@@ -26,7 +26,7 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"Erasing that user then finds the subject, reports it, clears the binding and announces `erased` — the subject itself is never deleted. " +
 	"One user per subject (clear a binding before binding another user) and one subject per user. The user must be registered in the tenant (any status). " +
 	"Returns {tenant, document_id, root_chunk_id, natural_key, path, principal, previous, changed}. " +
-	"op=plan says what changes to the ontology's entries WOULD do before any is made, and writes nothing: pass changes, 1 to 50 of {op, entry, name?, parent?, body?}, " +
+	"op=plan says what changes to the ontology's entries WOULD do before any is made, and writes nothing: pass changes, 1 to 50 of {op, entry, name?, parent?, body?} (or none with run_questions: a plan of the ontology as it stands), " +
 	"where op is retire, rename (needs name), move (needs parent: an entry of the same section, or the section), edit (needs body: the entry's new body) or delete, and entry is the entry's chunk id (from describe_ontology or the ontology document). " +
 	"A change may instead be {op: proposal, id}: an open proposal by its chunk id. A change or retire proposal plans as the direct changes accepting it makes (each carrying proposal: the id), checked again as accepting would; an add proposal plans as op add, risk none. Proposals and direct changes in one call are planned together, under one fingerprint. " +
 	"{op: merge, entry, into} plans merging the class entry into the class into (both leaf classes in force, not retired): a retire proposal with merge_into plans as it, and carries job with kind class_merge — the rename job's steps toward into's name and the collisions in every scope, any of which refuses the accept; a relation or instance merge is refused (listed_only). {op: unretire, entry} plans clearing a retired entry's status (risk none). {op: release, seq}, the call's only change, plans rolling the ontology back to release seq: the direct changes that make it declare what the release declared (rename, edit, move, retire, unretire of entries in both; delete of an entry added since, retire when something rests on it; {op: add, seq, entry} of an entry only in the release), each carrying release: seq. An operator applies it with op=rollback (or POST /v1/_ontology/rollback) and the plan's fingerprint. " +
@@ -37,6 +37,11 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"Returns {tenant, fingerprint, content_version, changes, issues, new_issues, scopes_counted, scopes_skipped, complete}: issues are the ontology's advisories as it would read after every change, new_issues those it does not report now, and complete is false when some scope was not counted (the other-scope counts are then a floor). " +
 	"The fingerprint names the ontology the plan was computed against. " +
 	"content_version names what the ontology in force declares now, before the changes: it moves only when an in-force entry is added, changed, retired, moved or removed, never on a proposal, a review rule or a reorder. " +
+	"With run_questions: true the plan also runs the competency questions (the ontology's Questions section) against the tenant scope as it stands and adds questions: {ran, pass, fail, unresolved, not_run, complete, top_documents, backend, unavailable, issues, note, questions: [{chunk_id, question, groups, result (pass, fail, unresolved, not_run), sources: [{form, value, document_id, rank, issue, out_of_force}], out_of_force, would_fail}]}: " +
+	"a question passes when one of its expected sources is among the first top_documents documents a search for it returns; out_of_force marks a source resting on what the planned retires and deletes take out of force, and would_fail a passing question every source of which in the top documents is out of force. It has its own time budget (questions not reached are not_run, as are all with no embedder) and stores nothing. " +
+	"op=accept accepts an open change or retire proposal (chunk_id: its chunk id): the change it carries is applied to the entry it names through the ontology's own guards, as the Ontology page's accept applies it. Pass plan_fingerprint, the fingerprint of a plan of {op: proposal, id} (op=plan), when that plan classes the change destroys or stales. " +
+	"Returns {tenant, change_accepted: {proposal, target, target_name, kind, op, applied, risk, counts, complete, superseded, warnings, job}}: applied lists what was written to the entry (retire, rename, move, edit), superseded the other open proposals of the same entry and op, now rejected, and job the class_merge job a retire with merge_into started. " +
+	"With run_questions: true the competency questions are run immediately before the accept writes and again once it applied, and the answer adds questions_run, shaped as op=rollback's. A refused accept answers no run; nothing is stored. An add, subject or scheme proposal is not accepted here (not_a_change_proposal): accept it on the Ontology page (POST /v1/_ontology/proposals). " +
 	"op=releases lists the ontology's releases, newest first: the copies taken when it was confirmed (reason confirm), when an accepted change was applied (apply) or rolled back (rollback), and before either when it had moved without one (catch_up); the newest 50 are kept. " +
 	"Returns {tenant, releases: [{seq, content_version, fingerprint, reason, actor, created_at, entries, redacted}]}; redacted is true once a subject erasure changed the release, whose content_version stays as recorded. " +
 	"op=release_diff compares release from with release to, or with the ontology as it stands when to is omitted, entry by entry. A rename keeps the entry's chunk, so it is one changed entry, never an add and a remove; proposals, the Review section, section headers and sibling order are not compared. " +
@@ -52,6 +57,7 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"A refusal is {code, error}. merge_subjects: same_subject, not_a_subject, subject_not_in_scope, already_merged, principal_conflict, forbidden, merge_conflict. " +
 	"bind_principal: subject_not_found, not_a_subject, binding_conflict (names the subject that holds the binding), principal_not_found, forbidden, invalid_request, unavailable. " +
 	"plan: invalid_request (also a proposal accepting would refuse as it stands), invalid_body (over 64 KiB), entry_not_found (no in-force entry by that id, no open proposal by that id, or no ontology), forbidden, unavailable. " +
+	"accept: not_a_proposal (no proposal by that chunk_id in the tenant's ontology), not_pending (the proposal was rejected), not_a_change_proposal, plan_required and plan_stale (each with fingerprint, the ontology's current one; nothing was written), invalid_proposal (the stored proposal fails its checks), entry_locked, rename_job_pending, target_changed, partially_applied (with applied, the writes made), invalid_request (no chunk_id), forbidden, unavailable (also: the questions run before the accept failed, and nothing was written), ontology_write_failed. " +
 	"releases and release_diff: invalid_request (a from or to that is not a release's number), release_not_found (no such release, or no ontology to compare with), forbidden, unavailable. " +
 	"rollback: plan_required and plan_stale (each with fingerprint, the ontology's current one; nothing was written), rename_job_pending, entry_locked, partially_applied (with applied, the writes made before one was refused), invalid_request (a seq that is not a release's number, or a write refused before anything was written), entry_not_found (no such release, or no ontology), forbidden, unavailable, ontology_write_failed. " +
 	"job and resume_job: job_not_found (resume: no unfinished job, or not the one id names), job_busy (resume: a class rename or concept move is being checked or carried out right now), invalid_request (resume: no id, or an id that is not a string), forbidden, unavailable. " +
@@ -62,7 +68,7 @@ const ontologyToolSchema = `{
 	"type": "object",
 	"required": ["op"],
 	"properties": {
-		"op":        {"type": "string", "enum": ["merge_subjects", "bind_principal", "plan", "rollback", "releases", "release_diff", "job", "resume_job"], "description": "merge_subjects (needs duplicate and survivor), bind_principal (needs subject and principal), plan (needs changes), rollback (needs seq and plan_fingerprint), releases, release_diff (needs from), job, or resume_job (needs id)."},
+		"op":        {"type": "string", "enum": ["merge_subjects", "bind_principal", "plan", "accept", "rollback", "releases", "release_diff", "job", "resume_job"], "description": "merge_subjects (needs duplicate and survivor), bind_principal (needs subject and principal), plan (needs changes, or run_questions alone), accept (needs chunk_id), rollback (needs seq and plan_fingerprint), releases, release_diff (needs from), job, or resume_job (needs id)."},
 		"duplicate": {"type": "string", "description": "merge_subjects: the subject that goes: its document id or natural key."},
 		"survivor":  {"type": "string", "description": "merge_subjects: the subject that stays and receives the duplicate's facts and statements: its document id or natural key."},
 		"subject":   {"type": "string", "description": "bind_principal: the subject to bind or clear: its document id, root chunk id or natural key."},
@@ -84,8 +90,9 @@ const ontologyToolSchema = `{
 		"from":      {"type": "integer", "minimum": 1, "description": "release_diff (required): the earlier release's sequence number (seq from releases)."},
 		"to":        {"type": "integer", "minimum": 1, "description": "release_diff: the later release's sequence number. Omit it to compare with the ontology as it stands now."},
 		"seq":       {"type": "integer", "minimum": 1, "description": "rollback (required): the release to roll back to."},
-		"plan_fingerprint": {"type": "string", "description": "rollback (required): the fingerprint of the plan of {op: release, seq} (op=plan)."},
-		"run_questions": {"type": "boolean", "description": "rollback: run the competency questions before and after the rollback and answer both in questions_run."},
+		"chunk_id":  {"type": "string", "description": "accept (required): the open change or retire proposal's chunk id."},
+		"plan_fingerprint": {"type": "string", "description": "rollback (required): the fingerprint of the plan of {op: release, seq} (op=plan). accept: the fingerprint of a plan of {op: proposal, id}, needed when that plan classes the change destroys or stales."},
+		"run_questions": {"type": "boolean", "description": "plan: run the competency questions and answer in questions. accept and rollback: run them before and after the write and answer both in questions_run."},
 		"id":        {"type": "string", "description": "resume_job (required): the job's id from op=job; the resume is refused unless that job is still the unfinished one."},
 		"tenant":    {"type": "string", "description": "Admin only: whose ontology. Ignored for a tenant operator, which always acts on its own tenant."}
 	}
@@ -120,6 +127,10 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 		Seq             json.RawMessage `json:"seq"`
 		PlanFingerprint string          `json:"plan_fingerprint"`
 		RunQuestions    bool            `json:"run_questions"`
+
+		// accept: the change or retire proposal's chunk id (plan_fingerprint and
+		// run_questions as rollback's).
+		ChunkID string `json:"chunk_id"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &p); err != nil {
@@ -165,7 +176,8 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 					fmt.Errorf(`expected changes: [{"op": "retire|rename|move|edit|delete", "entry": "<chunk id>", …} or {"op": "proposal", "id": "<proposal chunk id>"}]: %w`, err)), nil
 			}
 		}
-		res, err := env.connector.PlanOntology(ctx, connector.PlanOntologyRequest{Tenant: p.Tenant, Changes: changes})
+		res, err := env.connector.PlanOntology(ctx, connector.PlanOntologyRequest{Tenant: p.Tenant, Changes: changes,
+			RunQuestions: p.RunQuestions})
 		if err != nil {
 			code := connector.OntologyPlanCode(err)
 			if code == "" {
@@ -208,6 +220,14 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 			return ontologyRollbackRefusal(err), nil
 		}
 		return toolResultJSON(res), nil
+	case "accept":
+		res, err := env.connector.AcceptOntologyChange(ctx, connector.AcceptOntologyChangeRequest{
+			Tenant: p.Tenant, ChunkID: p.ChunkID, PlanFingerprint: p.PlanFingerprint, RunQuestions: p.RunQuestions,
+		})
+		if err != nil {
+			return ontologyAcceptRefusal(err), nil
+		}
+		return toolResultJSON(res), nil
 	case "job":
 		res, err := env.connector.GetOntologyJob(ctx, connector.GetOntologyJobRequest{Tenant: p.Tenant})
 		if err != nil {
@@ -231,8 +251,8 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 		}
 		return toolResultJSON(res), nil
 	}
-	return toolErrValidation(`ontology: unknown op "`+p.Op+`" (must be merge_subjects, bind_principal, plan, rollback, releases, release_diff, job or resume_job)`,
-		"pass op merge_subjects, bind_principal, plan, rollback, releases, release_diff, job or resume_job"), nil
+	return toolErrValidation(`ontology: unknown op "`+p.Op+`" (must be merge_subjects, bind_principal, plan, accept, rollback, releases, release_diff, job or resume_job)`,
+		"pass op merge_subjects, bind_principal, plan, accept, rollback, releases, release_diff, job or resume_job"), nil
 }
 
 // ontologyRollbackRefusal renders a rollback that did not complete as HTTP's 409
@@ -255,6 +275,33 @@ func ontologyRollbackRefusal(err error) *loommcp.CallToolResult {
 		applied := ref.Applied
 		if applied == nil {
 			applied = []connector.OntologyRollbackStep{}
+		}
+		body["applied"] = applied
+	}
+	b, _ := json.Marshal(body)
+	return toolErr(string(b))
+}
+
+// ontologyAcceptRefusal renders an accept that did not complete as HTTP's error body:
+// {code, error} with fingerprint (plan_required, plan_stale) or applied
+// (partially_applied). The plan's own refusals carry their codes; an internal
+// failure carries no text, as the gRPC twin.
+func ontologyAcceptRefusal(err error) *loommcp.CallToolResult {
+	var ref *connector.OntologyAcceptRefusal
+	if !errors.As(err, &ref) {
+		if code := connector.OntologyPlanCode(err); code != "" {
+			return ontologyRefusal("accept", code, err)
+		}
+		return ontologyRefusal("accept", "ontology_write_failed", errors.New("the accept could not be applied; see the server log"))
+	}
+	body := map[string]any{"code": ref.Code, "error": ref.Message}
+	switch ref.Code {
+	case connector.AcceptPlanRequired, connector.AcceptPlanStale:
+		body["fingerprint"] = ref.Fingerprint
+	case connector.AcceptPartiallyApplied:
+		applied := ref.Applied
+		if applied == nil {
+			applied = []string{}
 		}
 		body["applied"] = applied
 	}

@@ -805,3 +805,24 @@ func TestFilter_ANon101AnswerIsNeverRelayedAsHTML(t *testing.T) {
 		}
 	}
 }
+
+// Every answer the filter gives carries its marker, forwarded or refused, so
+// a worker probing its DOCKER_HOST can tell the filter from the daemon.
+func TestFilter_EveryAnswerCarriesTheFilterMarker(t *testing.T) {
+	h := newHarness(t)
+	for name, path := range map[string]string{
+		"a forwarded ping":    "/_ping",
+		"a forwarded version": "/v" + engine.DockerAPIVersion + "/version",
+		"a refused request":   "/v" + engine.DockerAPIVersion + "/containers/loomcycle-rt-1/json",
+		"an unversioned path": "/info",
+	} {
+		resp, err := http.Get(h.url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := resp.Header.Get(MarkerHeader); got != MarkerValue {
+			t.Errorf("%s (%d): %s = %q, want %q", name, resp.StatusCode, MarkerHeader, got, MarkerValue)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -104,7 +105,7 @@ func oneUserSeg(text string) []loop.PromptSegment {
 // child is spawned (so a bare server with no provider/store suffices).
 func TestSpawnRunBatch_RejectsMalformed(t *testing.T) {
 	s := &Server{}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	if _, err := s.SpawnRunBatch(ctx, connector.BatchSpawnRequest{}); err == nil {
 		t.Error("empty batch: want error, got nil")
@@ -152,7 +153,7 @@ func TestSpawnRunBatch_FanOutConcurrentAndInEnvelopeError(t *testing.T) {
 		{Agent: "r", Segments: oneUserSeg("e")},
 	}}
 
-	res, err := s.SpawnRunBatch(context.Background(), req)
+	res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), req)
 	if err != nil {
 		t.Fatalf("SpawnRunBatch: %v", err)
 	}
@@ -238,7 +239,7 @@ func oneSegment() []loop.PromptSegment {
 // two of them and POST /v1/runs:batch performs no per-child validation at all.
 func TestSpawnRunBatch_RefusesAChildWithNoPrompt(t *testing.T) {
 	s := &Server{}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	_, err := s.SpawnRunBatch(ctx, connector.BatchSpawnRequest{
 		Spawns: []connector.SpawnRunRequest{
@@ -293,7 +294,7 @@ func newGatedBatchServer(t *testing.T, maxRuns int) (*Server, chan struct{}) {
 // after the caller has gone: the call's ctx ending does not cancel them.
 func TestSpawnRunBatch_DetachReturnsHandlesAndRunsOutliveTheCaller(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 8)
-	ctx, cancelCaller := context.WithCancel(context.Background())
+	ctx, cancelCaller := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 
 	res, err := s.SpawnRunBatch(ctx, connector.BatchSpawnRequest{
 		Mode: "detach",
@@ -340,7 +341,7 @@ func TestSpawnRunBatch_DetachReturnsHandlesAndRunsOutliveTheCaller(t *testing.T)
 func TestSpawnRunBatch_DetachedChildHoldsItsSlotUntilCancelled(t *testing.T) {
 	s, _ := newGatedBatchServer(t, 2)
 
-	res, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{
+	res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{
 		Mode:   "detach",
 		Spawns: []connector.SpawnRunRequest{{Agent: "r", Segments: oneUserSeg("a")}},
 	})
@@ -410,7 +411,7 @@ func TestRunsBatch_HTTPEndpointDetach(t *testing.T) {
 func TestSpawnRunBatch_DetachQueuedChildOutlivesTheCaller(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 1, time.Minute)
-	first, err := s.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{
+	first, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{
 		Mode:   "detach",
 		Spawns: []connector.SpawnRunRequest{{Agent: "r", Segments: oneUserSeg("holds the only slot")}},
 	})
@@ -418,7 +419,7 @@ func TestSpawnRunBatch_DetachQueuedChildOutlivesTheCaller(t *testing.T) {
 		t.Fatalf("first batch = %+v, %v; want a running child", first, err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 200*time.Millisecond)
 	defer cancel()
 	type outcome struct {
 		res connector.BatchSpawnResult

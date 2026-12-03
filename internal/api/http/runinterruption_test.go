@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -192,7 +193,7 @@ func TestRunInterruption_ARunCannotGrantTheTool(t *testing.T) {
 		}},
 		{"RunOnce", func(t *testing.T, srv *Server, _ *httptest.Server) (string, string) {
 			var sid, rid string
-			err := srv.RunOnce(context.Background(), runner.RunInput{
+			err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 				Agent:        "plain",
 				Segments:     []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 				Interruption: &config.AgentInterruptionACL{Enabled: true},
@@ -231,14 +232,14 @@ func TestRunInterruption_EverySpawnPathCarriesIt(t *testing.T) {
 		start func(t *testing.T, srv *Server, ts *httptest.Server)
 	}{
 		{"connector SpawnRun (MCP spawn_run, gRPC batch)", func(t *testing.T, srv *Server, _ *httptest.Server) {
-			if _, err := srv.SpawnRun(context.Background(), connector.SpawnRunRequest{
+			if _, err := srv.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{
 				Agent: "asker", Segments: segs, Interruption: narrowedToApproval(),
 			}); err != nil {
 				t.Fatalf("SpawnRun: %v", err)
 			}
 		}},
 		{"RunOnce (gRPC run, MCP streaming spawn)", func(t *testing.T, srv *Server, _ *httptest.Server) {
-			if err := srv.RunOnce(context.Background(), runner.RunInput{
+			if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 				Agent: "asker", Segments: segs, Interruption: narrowedToApproval(),
 			}, runner.RunCallbacks{}); err != nil {
 				t.Fatalf("RunOnce: %v", err)
@@ -277,7 +278,7 @@ func TestRunInterruption_EverySpawnPathCarriesIt(t *testing.T) {
 func parkedAskerRun(t *testing.T) (*Server, *httptest.Server, *askingProvider, store.Run) {
 	t.Helper()
 	srv, ts, prov, st := interruptionServer(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := st.CreateSession(ctx, "", "asker", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -336,7 +337,7 @@ func TestRunInterruption_RetuneReachesAParkedRunAtItsNextOperatorTurn(t *testing
 // from the record rather than reverting to the definition.
 func TestRunInterruption_ResumeKeepsTheRunsBlock(t *testing.T) {
 	srv, _, prov, st := interruptionServer(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := st.CreateSession(ctx, "", "asker", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +446,7 @@ func TestInterruptionPolicyForRun_NarrowsAndNeverGrants(t *testing.T) {
 func TestOverrideInheritance_ChildKeepsTheParentsInterruptionNarrowing(t *testing.T) {
 	srv := routingServer(t)
 	parentRec := runConfigRecord{Interruption: &config.AgentInterruptionACL{}}
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Overrides: tools.RunOverridesValue{
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Overrides: tools.RunOverridesValue{
 		Record: parentRec.marshal(), AgentName: "router",
 	}})
 	_, cfg := srv.inheritOverridesForChild(ctx, config.AgentDef{Tier: "middle"}, runConfigRecord{}, "", "router")

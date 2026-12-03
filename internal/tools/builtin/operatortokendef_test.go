@@ -894,9 +894,9 @@ func TestOperatorTokenDef_CreateRefusedWhenItWouldNeedTheAuditStream(t *testing.
 	sink := &recordingSink{}
 	tool.Audit = sink
 	var asked []string
-	tool.MintNeedsAuditStream = func(_ context.Context, tenant, name string) error {
+	tool.MintNeedsAuditStream = func(_ context.Context, tenant, name string) (func(), error) {
 		asked = append(asked, tenant+"/"+name)
-		return fmt.Errorf("set LOOMCYCLE_SECRET_KEY and restart")
+		return nil, fmt.Errorf("set LOOMCYCLE_SECRET_KEY and restart")
 	}
 	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bob","tenant_id":"acme","subject":"bob","scopes":["runs:read"]}`))
 	if err != nil {

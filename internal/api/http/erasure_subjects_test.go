@@ -45,7 +45,7 @@ func boundSubjectFixture(t *testing.T) (s *Server, mi memInject, docID string, s
 }
 
 func erasurePrincipal(tenant string, eff *authz.Effective) context.Context {
-	return auth.WithPrincipal(context.Background(), auth.Principal{
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: tenant, Subject: "operator", Scopes: []string{auth.ScopeTenant}, Effective: eff,
 	})
 }

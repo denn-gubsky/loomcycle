@@ -736,3 +736,119 @@ async def test_rollback_ontology_refusal_carries_the_code_and_its_metadata(code,
     assert ei.value.reason == reason
     assert ei.value.fingerprint == fingerprint
     assert ei.value.applied == applied
+
+
+class _AcceptStub:
+    def __init__(self, questions: bool = False):
+        self.req = None
+        self.questions = questions
+
+    async def AcceptOntologyChange(self, req, metadata=None):
+        self.req = req
+        resp = pb.AcceptOntologyChangeResponse(
+            tenant="acme",
+            change_accepted=pb.OntologyChangeAccepted(
+                proposal="p1", target="c1", target_name="Memo", kind="class", op="retire",
+                applied=["retire"], risk="stales", counts={"documents": 3}, complete=True,
+                superseded=["p2"], warnings=["w"], job=_pb_job(),
+            ),
+        )
+        if self.questions:
+            resp.questions_run.CopyFrom(pb.OntologyQuestionsCompare(
+                before=pb.OntologyQuestionsRun(ran=1, complete=True, top_documents=10, backend="in_process", **{"pass": 1}),
+                after=pb.OntologyQuestionsRun(ran=1, complete=True, top_documents=10, backend="in_process", fail=1),
+                stopped_passing=[pb.OntologyQuestionChange(chunk_id="q1", question="Who approves leave?", result="fail")],
+            ))
+        return resp
+
+
+@pytest.mark.asyncio
+async def test_accept_ontology_change_sends_the_request_and_returns_the_report():
+    stub = _AcceptStub()
+    got = await _client(stub).accept_ontology_change("p1", plan_fingerprint="f" * 64, tenant="globex")
+    assert (stub.req.chunk_id, stub.req.plan_fingerprint, stub.req.tenant, stub.req.run_questions) == (
+        "p1", "f" * 64, "globex", False,
+    )
+    assert got == {
+        "tenant": "acme",
+        "change_accepted": {
+            "proposal": "p1", "target": "c1", "target_name": "Memo", "kind": "class", "op": "retire",
+            "applied": ["retire"], "risk": "stales", "counts": {"documents": 3}, "complete": True,
+            "superseded": ["p2"], "warnings": ["w"], "job": _JOB,
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_accept_ontology_change_run_questions_sends_the_flag_and_reads_questions_run():
+    stub = _AcceptStub(questions=True)
+    got = await _client(stub).accept_ontology_change("p1", run_questions=True)
+    assert stub.req.run_questions is True
+    qr = got["questions_run"]
+    assert qr["before"]["pass"] == 1 and qr["after"]["fail"] == 1
+    assert qr["stopped_passing"] == [{"chunk_id": "q1", "question": "Who approves leave?", "result": "fail"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "status", "reason", "meta", "fingerprint", "applied"),
+    [
+        (grpc.StatusCode.FAILED_PRECONDITION, 9, "plan_required", {"fingerprint": "e" * 64}, "e" * 64, []),
+        (grpc.StatusCode.FAILED_PRECONDITION, 9, "partially_applied", {"applied": '["edit"]'}, "", ["edit"]),
+        (grpc.StatusCode.NOT_FOUND, 5, "not_a_proposal", {}, "", []),
+        (grpc.StatusCode.INVALID_ARGUMENT, 3, "not_a_change_proposal", {}, "", []),
+    ],
+)
+async def test_accept_ontology_change_refusal_carries_the_code_and_its_metadata(code, status, reason, meta, fingerprint, applied):
+    trailing = grpc.aio.Metadata()
+    trailing.add("grpc-status-details-bin", _status_with_metadata(status, "refused", reason, meta))
+    err = grpc.aio.AioRpcError(
+        code=code,
+        initial_metadata=grpc.aio.Metadata(),
+        trailing_metadata=trailing,
+        details="refused",
+        debug_error_string="",
+    )
+
+    class _Refusing:
+        async def AcceptOntologyChange(self, req, metadata=None):
+            raise err
+
+    with pytest.raises(LoomcycleError) as ei:
+        await _client(_Refusing()).accept_ontology_change("p1")
+    assert ei.value.reason == reason
+    assert ei.value.fingerprint == fingerprint
+    assert ei.value.applied == applied
+
+
+@pytest.mark.asyncio
+async def test_plan_ontology_run_questions_sends_the_flag_and_reads_questions():
+    class _Plan:
+        def __init__(self, questions: bool):
+            self.req = None
+            self.questions = questions
+
+        async def PlanOntology(self, req, metadata=None):
+            self.req = req
+            resp = pb.PlanOntologyResponse(tenant="acme", fingerprint="fp", complete=True)
+            if self.questions:
+                resp.questions.CopyFrom(pb.OntologyQuestionsRun(
+                    ran=1, fail=1, complete=True, top_documents=10, backend="in_process",
+                    questions=[pb.OntologyQuestionResult(
+                        chunk_id="q1", question="Who approves leave?", result="pass", out_of_force=True, would_fail=True,
+                        sources=[pb.OntologyQuestionSource(form="path", value="/kb/leave", document_id="d1", rank=2)],
+                    )],
+                ))
+            return resp
+
+    stub = _Plan(questions=True)
+    got = await _client(stub).plan_ontology([], run_questions=True)
+    assert stub.req.run_questions is True and len(stub.req.changes) == 0
+    q = got["questions"]
+    assert q["fail"] == 1 and q["questions"][0]["would_fail"] is True
+    assert q["questions"][0]["sources"][0]["rank"] == 2
+
+    plain = _Plan(questions=False)
+    got = await _client(plain).plan_ontology([{"op": "retire", "entry": "c1"}])
+    assert plain.req.run_questions is False
+    assert "questions" not in got

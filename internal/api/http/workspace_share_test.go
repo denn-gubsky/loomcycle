@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 )
@@ -73,7 +74,7 @@ func TestWorkspaceRun_SpawnTimeSharesReachTheChildBeforeItsFirstTurn(t *testing.
 	}})
 	in := f.input("parent")
 	in.AgentID = "ag_parent"
-	if err := f.srv.RunOnce(context.Background(), in, f.callbacks()); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, f.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	got := f.childResults(t, "reviewer")
@@ -115,7 +116,7 @@ func TestWorkspaceRun_ASpawnShareThatCannotBeMadeStartsNoTurn(t *testing.T) {
 		agentCall("p1", `{"name":"reviewer","prompt":"review","workspaces":[{"name":"missing","access":"read"}]}`),
 		wsDone, // parent; the child takes no turn, so no script is spent on it
 	}})
-	if err := f.srv.RunOnce(context.Background(), f.input("parent"), f.callbacks()); err != nil {
+	if err := f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), f.input("parent"), f.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	res := f.results()
@@ -131,7 +132,7 @@ func TestWorkspaceRun_ASpawnShareThatCannotBeMadeStartsNoTurn(t *testing.T) {
 		agentCall("n2", `{"name":"reviewer","prompt":"review","workspaces":[{"name":"work","access":"read"}]}`),
 		wsDone,
 	}})
-	if err := g.srv.RunOnce(context.Background(), g.input("noshare"), g.callbacks()); err != nil {
+	if err := g.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), g.input("noshare"), g.callbacks()); err != nil {
 		t.Fatal(err)
 	}
 	res = g.results()

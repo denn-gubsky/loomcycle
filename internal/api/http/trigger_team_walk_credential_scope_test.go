@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -43,7 +44,7 @@ func TestStartTeamWalk_MembersInheritTheTriggersNoUserScope(t *testing.T) {
 		h.srv.SetTeamDefTool(&builtin.TeamDef{Store: h.st})
 		seedTenantTeam(t, h.st, "acme", "pr-review", varsTeam)
 
-		runID, err := h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{
+		runID, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{
 			Team: "pr-review", Input: "the payload", TenantID: "acme", UserID: "u-42",
 			CredentialsNoUserScope: noUserScope,
 		})

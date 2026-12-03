@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 )
@@ -24,7 +25,7 @@ func TestConfiguredRun_StartedByAnotherUserWithholdsTheCreatorsScope(t *testing.
 		{"bob", ouBob, true},
 	} {
 		srv, prov := otherUserServer(t, true)
-		draft, err := srv.CreateConfiguredRun(auth.WithPrincipal(context.Background(), ouAlice), connector.ConfiguredRunRequest{
+		draft, err := srv.CreateConfiguredRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), ouAlice), connector.ConfiguredRunRequest{
 			SpawnRunRequest: connector.SpawnRunRequest{Agent: "resumer", Segments: []loop.PromptSegment{
 				{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "do it"}}},
 			}},
@@ -32,7 +33,7 @@ func TestConfiguredRun_StartedByAnotherUserWithholdsTheCreatorsScope(t *testing.
 		if err != nil {
 			t.Fatalf("%s: create the draft: %v", tc.name, err)
 		}
-		if _, err := srv.StartConfiguredRun(auth.WithPrincipal(context.Background(), tc.starter), draft.RunID, connector.RunSecrets{}); err != nil {
+		if _, err := srv.StartConfiguredRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), tc.starter), draft.RunID, connector.RunSecrets{}); err != nil {
 			t.Fatalf("%s: start: %v", tc.name, err)
 		}
 		calls := prov.calls()
@@ -58,7 +59,7 @@ func TestConfiguredRun_EditedByAnotherUserWithholdsTheCreatorsScope(t *testing.T
 		{"bob", ouBob, true},
 	} {
 		srv, prov := otherUserServer(t, true)
-		alice := auth.WithPrincipal(context.Background(), ouAlice)
+		alice := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), ouAlice)
 		draft, err := srv.CreateConfiguredRun(alice, connector.ConfiguredRunRequest{
 			SpawnRunRequest: connector.SpawnRunRequest{Agent: "resumer", Segments: []loop.PromptSegment{
 				{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "do it"}}},
@@ -67,7 +68,7 @@ func TestConfiguredRun_EditedByAnotherUserWithholdsTheCreatorsScope(t *testing.T
 		if err != nil {
 			t.Fatalf("%s: create the draft: %v", tc.name, err)
 		}
-		if _, err := srv.UpdateConfiguredRun(auth.WithPrincipal(context.Background(), tc.editor), draft.RunID, json.RawMessage(`{"prompt":"do something else"}`)); err != nil {
+		if _, err := srv.UpdateConfiguredRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), tc.editor), draft.RunID, json.RawMessage(`{"prompt":"do something else"}`)); err != nil {
 			t.Fatalf("%s: edit: %v", tc.name, err)
 		}
 		if _, err := srv.StartConfiguredRun(alice, draft.RunID, connector.RunSecrets{}); err != nil {

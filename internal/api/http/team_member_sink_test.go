@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
@@ -33,7 +34,7 @@ func structuredMemberServer(t *testing.T) *Server {
 // header: that line is the Agent tool's, for a parent model's transcript.
 func TestTeamMember_ReportsItsBareAnswerAndStructuredResult(t *testing.T) {
 	srv := structuredMemberServer(t)
-	res, err := srv.runTeamMember(context.Background(), "agent", teamrun.Prompt{Input: "go"}, "")
+	res, err := srv.runTeamMember(authz.WithMode(context.Background(), authz.ModeCompat), "agent", teamrun.Prompt{Input: "go"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestTeamWalk_StarterSinkCarriesTheMembersBareAnswerAndStructured(t *testing
 		Prompt: &teamgraph.StarterPrompt{Input: teamrun.StarterMessageSlot},
 		Sink:   &teamgraph.StarterSink{Channel: "out"},
 	}}
-	out, err := r.RunHandler(context.Background(), st, &teamrun.Task{Input: "go", WalkID: "wlk_sink"})
+	out, err := r.RunHandler(authz.WithMode(context.Background(), authz.ModeCompat), st, &teamrun.Task{Input: "go", WalkID: "wlk_sink"})
 	if err != nil {
 		t.Fatalf("starter: %v", err)
 	}
@@ -201,7 +202,7 @@ func rejectHeldMember(t *testing.T, h *reviewHarness) (string, teamrun.SinkMessa
 	}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.RunHandler(context.Background(), st, &teamrun.Task{Input: "go", WalkID: "wlk_reject"})
+		_, err := r.RunHandler(authz.WithMode(context.Background(), authz.ModeCompat), st, &teamrun.Task{Input: "go", WalkID: "wlk_reject"})
 		done <- err
 	}()
 

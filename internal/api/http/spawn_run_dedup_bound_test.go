@@ -10,6 +10,7 @@ import (
 	"time"
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -36,7 +37,7 @@ func spawnWithin(t *testing.T, call func() connector.SpawnRunResult) (connector.
 func TestSpawnRun_OnAHeldKeyEndsAtTheServerBound(t *testing.T) {
 	s, held, _ := heldRunServer(t, 300*time.Millisecond)
 	res, took := spawnWithin(t, func() connector.SpawnRunResult {
-		r, err := s.SpawnRun(context.Background(), keyed("held", "u1"))
+		r, err := s.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), keyed("held", "u1"))
 		if err != nil {
 			t.Errorf("SpawnRun: %v", err)
 		}
@@ -57,7 +58,7 @@ func TestMCPSpawnRun_OnAHeldKeyEndsAtTheServerBound(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_run","arguments":{"agent":"r","user_id":"u1","idempotency_key":"held","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}}}` + "\n"
 	res, _ := spawnWithin(t, func() connector.SpawnRunResult {
 		var stdout bytes.Buffer
-		if err := mcpSrv.Serve(context.Background(), strings.NewReader(in), &stdout); err != nil {
+		if err := mcpSrv.Serve(authz.WithMode(context.Background(), authz.ModeCompat), strings.NewReader(in), &stdout); err != nil {
 			t.Errorf("Serve: %v", err)
 		}
 		var resp loommcp.Response
@@ -84,7 +85,7 @@ func TestMCPSpawnRun_OnAHeldKeyEndsAtTheServerBound(t *testing.T) {
 // and is not reported as the join's timeout.
 func TestSpawnRun_ACallerDeadlineEndsTheWaitBeforeTheServerBound(t *testing.T) {
 	s, held, _ := heldRunServer(t, time.Hour)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 300*time.Millisecond)
 	defer cancel()
 	res, took := spawnWithin(t, func() connector.SpawnRunResult {
 		r, _ := s.SpawnRun(ctx, keyed("held", "u1"))
@@ -102,7 +103,7 @@ func TestSpawnRun_ACallerDeadlineEndsTheWaitBeforeTheServerBound(t *testing.T) {
 // The server bound off (0): only the caller ends the wait, as before.
 func TestSpawnRun_NoServerBoundLeavesTheWaitToTheCaller(t *testing.T) {
 	s, held, _ := heldRunServer(t, 0)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 300*time.Millisecond)
 	defer cancel()
 	res, took := spawnWithin(t, func() connector.SpawnRunResult {
 		r, _ := s.SpawnRun(ctx, keyed("held", "u1"))

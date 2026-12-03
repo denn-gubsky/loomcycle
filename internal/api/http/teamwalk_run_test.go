@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -122,7 +123,7 @@ func TestOpenTeamWalkRun_DetachSurvivesTheRequestCtx(t *testing.T) {
 }
 
 func tenantOperatorCtx(tenant string) context.Context {
-	return auth.WithPrincipal(context.Background(), auth.Principal{
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeTenant},
 	})
 }

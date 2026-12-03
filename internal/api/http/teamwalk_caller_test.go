@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -142,6 +143,8 @@ func (h *walkHarness) postTeamDef(withPrincipal func(context.Context) context.Co
 	h.t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
+	// Stamped as the auth middleware stamps a request, open mode included.
+	r = r.WithContext(authz.WithMode(r.Context(), authz.ModeCompat))
 	if withPrincipal != nil {
 		r = r.WithContext(withPrincipal(r.Context()))
 	}
@@ -272,7 +275,7 @@ func TestTeamDefRun_HTTPWalkPauseBelongsToTheCallerAndResolves(t *testing.T) {
 				t.Errorf("alice's inbox = %+v (%v), want the walk's pause", inbox, err)
 			}
 
-			evil := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "evil", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
+			evil := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "evil", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
 			if _, err := h.srv.ResolveInterrupt(evil, walkID, pending.InterruptID, "", "abort", "", ""); !errors.Is(err, connector.ErrInterruptNotFound) {
 				t.Errorf("another tenant resolving the pause: err = %v, want not found", err)
 			}
