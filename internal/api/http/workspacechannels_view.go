@@ -156,3 +156,11 @@ func (s *Server) handleWorkspaceChannelPeek(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
+
+// channelPeekRoutes registers the read-only peeks: a declared channel's by
+// its name, and a workspace's own channel by workspace id and name (RFC HL
+// §2). The stored _ws/ name stays refused by the first.
+func (s *Server) channelPeekRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /v1/_channels/{name}/peek", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdminChannelPeek))))
+	mux.Handle("GET /v1/_channels/_workspace/{id}/{name}/peek", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWorkspaceChannelPeek))))
+}
