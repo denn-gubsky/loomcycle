@@ -1,31 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { AuditEvent, ListEventsResponse, listEvents } from "../api";
+import Splitter from "../components/Splitter";
+import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { isWarnType, PAGE_SIZE, pageInfo, payloadPretty, payloadPreview, rowTime, toRFC3339 } from "./audit/model";
 
-// AuditView — v0.8.21 cross-session event log.
+// AuditView is the cross-session event log (/audit), laid out as the two-pane
+// console of the other pages: one page of events on the left, newest first, with
+// the type and time filters above it and the pager below; the selected event on
+// the right with its ids and its payload.
 //
-// Why a separate view (not "the transcript page, but bigger"): the
-// per-session transcript answers "what did THIS run do?". Audit
-// answers "across every run, what tool calls happened in the last
-// hour?" or "show me every `error` event yesterday." Different
-// query shape; different UI primitives (filter toolbar, pagination,
-// no agent-tree hierarchy).
+// Why a separate view (not "the transcript page, but bigger"): the per-session
+// transcript answers "what did THIS run do?". Audit answers "across every run,
+// what tool calls happened in the last hour?" or "show me every `error` event
+// yesterday."
 //
-// Pagination is offset-based (server clamps limit to 500) — fine for
-// the audit-view scale we have today. Cursor-based pagination is a
-// future migration if event tables grow into millions.
+// Pagination is offset-based (the server clamps limit to 500) — fine at today's
+// scale; cursor paging is a future migration if the events table grows into
+// millions.
 
-const PAGE_SIZE = 50;
-
-// Well-known event types loomcycle emits. The dropdown lists these
-// for discoverability; the user can also type a free-form value (the
-// server filters on exact string match). Kept in sync with
-// internal/providers/provider.go EventType constants.
+// Well-known event types loomcycle emits. The type box lists these for
+// discoverability; any other value can be typed (the server filters on an exact
+// match). Kept in sync with internal/providers/provider.go EventType constants.
 //
-// Note on "hook calls": hooks are dispatched synchronously by the
-// loop and do not emit a dedicated `hook_*` event type. Their
-// audit footprint is the side-effects they produce — most notably
-// `host_widened` when a Pre-hook grants `allow_hosts`. Filter on
-// `host_widened` to see all hook-driven URL widenings.
+// Note on "hook calls": hooks are dispatched synchronously by the loop and do not
+// emit a dedicated `hook_*` event type. Their audit footprint is the side-effects
+// they produce — most notably `host_widened` when a Pre-hook grants `allow_hosts`.
 const COMMON_TYPES = [
   "text",
   "thinking",
@@ -46,25 +46,16 @@ const COMMON_TYPES = [
   "interruption_pending",
 ];
 
-// toRFC3339 converts an <input type="datetime-local"> value (which is
-// "YYYY-MM-DDTHH:MM" in local time) to the RFC3339 the server expects.
-// Empty in → empty out (the caller skips the param entirely).
-function toRFC3339(local: string): string {
-  if (!local) return "";
-  const d = new Date(local);
-  if (isNaN(d.getTime())) return "";
-  return d.toISOString();
-}
-
 export default function AuditView() {
-  const [filterType, setFilterType] = useState<string>("");
-  const [from, setFrom] = useState<string>("");
-  const [to, setTo] = useState<string>("");
-  const [offset, setOffset] = useState<number>(0);
+  const [filterType, setFilterType] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [offset, setOffset] = useState(0);
   const [resp, setResp] = useState<ListEventsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.audit.collapsed.tree");
 
   const params = useMemo(
     () => ({
@@ -80,8 +71,7 @@ export default function AuditView() {
   const fetchPage = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await listEvents(params);
-      setResp(r);
+      setResp(await listEvents(params));
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -91,216 +81,232 @@ export default function AuditView() {
   }, [params]);
 
   useEffect(() => {
-    fetchPage();
+    void fetchPage();
   }, [fetchPage]);
 
-  // Reset offset to 0 whenever a filter dimension changes — paging
-  // into "page 4 of the old result set" makes no sense once the set
-  // itself moves.
+  // A filter change moves the result set, so paging restarts at its first page.
   useEffect(() => {
     setOffset(0);
   }, [filterType, from, to]);
 
   const total = resp?.total ?? 0;
-  const events = resp?.events ?? [];
-  const page = Math.floor(offset / PAGE_SIZE) + 1;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const events = useMemo(() => resp?.events ?? [], [resp]);
+  const pg = pageInfo(offset, total);
+  const selected = events.find((e) => e.seq === selectedSeq);
 
-  return (
-    <div className="audit-view">
-      <div className="audit-toolbar">
-        <div className="audit-toolbar-row">
-          <label>
-            type
-            <input
-              list="audit-event-types"
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
-              placeholder="(any)"
-            />
-            <datalist id="audit-event-types">
-              {COMMON_TYPES.map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
-          </label>
-          <label>
-            from
-            <input
-              type="datetime-local"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-            />
-          </label>
-          <label>
-            to
-            <input
-              type="datetime-local"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-            />
-          </label>
+  // Open on the newest event of each page; keep the selection while it is on it.
+  useEffect(() => {
+    if (selected || events.length === 0) return;
+    setSelectedSeq(events[0]!.seq);
+  }, [events, selected]);
+
+  const filtered = Boolean(filterType || from || to);
+  const now = new Date();
+
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <input
+          className="audit-type-input"
+          list="audit-event-types"
+          value={filterType}
+          onChange={(e) => setFilterType(e.target.value)}
+          placeholder="any type"
+          aria-label="Event type"
+          title="Show only events of this type"
+        />
+        <datalist id="audit-event-types">
+          {COMMON_TYPES.map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
+        <div className="console-toolbar-actions">
           <button
             type="button"
-            onClick={() => {
-              setFilterType("");
-              setFrom("");
-              setTo("");
-            }}
-            className="audit-clear"
-            disabled={!filterType && !from && !to}
+            className="console-btn console-icon-btn"
+            onClick={() => void fetchPage()}
+            title="Reload this page of events"
+            aria-label="Reload this page of events"
           >
-            clear
+            ↻
           </button>
-          <button type="button" onClick={fetchPage} className="audit-refresh">
-            ↻ refresh
-          </button>
-        </div>
-        <div className="audit-status">
-          {loading ? (
-            <span className="spin">loading…</span>
-          ) : (
-            <span>
-              {total.toLocaleString()} event{total === 1 ? "" : "s"} · page {page} of {totalPages}
-            </span>
-          )}
+          <CollapseButton label="event list" onClick={() => setTreeHidden(true)} />
         </div>
       </div>
-
-      {err && <div className="err">{err}</div>}
-
-      <div className="audit-table">
-        <div className="audit-row audit-head">
-          <div>time</div>
-          <div>type</div>
-          <div>session / run</div>
-          <div>payload</div>
-        </div>
-        {events.length === 0 && !loading && (
-          <div className="empty">no events match the current filter.</div>
-        )}
-        {events.map((ev) => (
-          <AuditRow
-            key={ev.seq}
-            ev={ev}
-            expanded={expanded.has(ev.seq)}
-            onToggle={() =>
-              setExpanded((prev) => {
-                const next = new Set(prev);
-                if (next.has(ev.seq)) next.delete(ev.seq);
-                else next.add(ev.seq);
-                return next;
-              })
-            }
-          />
-        ))}
-      </div>
-
-      <div className="audit-pager">
+      <div className="console-find audit-range" role="search">
+        <label>
+          from
+          <input type="datetime-local" aria-label="From time" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label>
+          to
+          <input type="datetime-local" aria-label="To time" value={to} onChange={(e) => setTo(e.target.value)} />
+        </label>
         <button
           type="button"
-          disabled={offset === 0}
-          onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+          className="console-btn"
+          disabled={!filtered}
+          onClick={() => {
+            setFilterType("");
+            setFrom("");
+            setTo("");
+          }}
+          title="Clear the type and time filters"
         >
-          ← prev
+          Clear
         </button>
-        <span>
-          page {page} of {totalPages}
+      </div>
+      <div className="console-tree-box">
+        {events.length === 0 ? (
+          <p className="console-tree-note">
+            {loading ? "loading…" : filtered ? "no events match the filters" : "no events recorded yet"}
+          </p>
+        ) : (
+          <ul className="etree audit-list" role="tree" aria-label="Events" onKeyDown={treeKeyDown}>
+            {events.map((ev) => {
+              const isSel = ev.seq === selectedSeq;
+              return (
+                <TreeItem
+                  key={ev.seq}
+                  depth={0}
+                  expandable={false}
+                  expanded={false}
+                  onToggle={() => {}}
+                  selected={isSel}
+                  onSelect={() => setSelectedSeq(ev.seq)}
+                  tabbable={isSel}
+                  title={`${ev.type} · ${new Date(ev.timestamp).toLocaleString()} · run ${ev.run_id}`}
+                  name={
+                    <span className="audit-line">
+                      <span className="audit-line-type">{ev.type}</span>
+                      <span className="audit-line-preview">{payloadPreview(ev.payload, ev.type)}</span>
+                    </span>
+                  }
+                  marks={
+                    isWarnType(ev.type) ? (
+                      <span className="etree-marks">
+                        <span className="console-warn-mark" title={ev.type}>
+                          !
+                        </span>
+                      </span>
+                    ) : undefined
+                  }
+                  count={<span className="etree-count">{rowTime(ev.timestamp, now)}</span>}
+                />
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      <div className="console-pager">
+        <button
+          type="button"
+          className="console-btn"
+          disabled={!pg.hasPrev}
+          onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+          aria-label="Newer events"
+        >
+          ‹ newer
+        </button>
+        <span className="console-tree-count">
+          {loading ? "loading…" : `${total.toLocaleString()} event${total === 1 ? "" : "s"} · page ${pg.page} of ${pg.pages}`}
         </span>
         <button
           type="button"
-          disabled={offset + PAGE_SIZE >= total}
+          className="console-btn"
+          disabled={!pg.hasNext}
           onClick={() => setOffset(offset + PAGE_SIZE)}
+          aria-label="Older events"
         >
-          next →
+          older ›
         </button>
       </div>
     </div>
   );
+
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Audit</h2>
+        <span className="settings-muted">every event every run recorded, newest first</span>
+      </div>
+      {err && <div className="settings-error">{err}</div>}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={440}
+        minLeftWidth={280}
+        minRightWidth={380}
+        storageKey="loomcycle.split.audit"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="event list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">
+          {selected ? (
+            <EventDetail ev={selected} onFilterType={setFilterType} />
+          ) : (
+            <div className="console-detail">
+              <DetailHeader crumbs={[{ label: "Audit" }]} />
+              <div className="console-detail-body">
+                <p className="settings-help">
+                  Every event a run records lands here: model text, tool calls and results, usage, errors, fallbacks,
+                  host widenings and channel traffic. Filter by type or time on the left and pick an event to see its
+                  payload.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </Splitter>
+    </div>
+  );
 }
 
-function AuditRow({
-  ev,
-  expanded,
-  onToggle,
-}: {
-  ev: AuditEvent;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const preview = useMemo(() => {
-    try {
-      const s = JSON.stringify(ev.payload);
-      return s.length > 120 ? s.slice(0, 120) + "…" : s;
-    } catch {
-      return "(unprintable)";
-    }
-  }, [ev.payload]);
-
-  const pretty = useMemo(() => {
-    try {
-      return JSON.stringify(ev.payload, null, 2);
-    } catch {
-      return String(ev.payload);
-    }
-  }, [ev.payload]);
-
+function EventDetail({ ev, onFilterType }: { ev: AuditEvent; onFilterType: (t: string) => void }) {
+  const pretty = useMemo(() => payloadPretty(ev.payload), [ev.payload]);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
-  const copy = async (e: React.MouseEvent) => {
-    e.stopPropagation();
+  useEffect(() => setCopyState("idle"), [ev.seq]);
+
+  const copy = async () => {
     try {
       await navigator.clipboard.writeText(pretty);
       setCopyState("copied");
-      setTimeout(() => setCopyState("idle"), 1200);
     } catch {
       setCopyState("error");
-      setTimeout(() => setCopyState("idle"), 1500);
     }
+    setTimeout(() => setCopyState("idle"), 1200);
   };
 
+  const when = new Date(ev.timestamp);
   return (
-    <>
-      <div className={`audit-row ${expanded ? "expanded" : ""}`} onClick={onToggle}>
-        <div title={ev.timestamp}>{new Date(ev.timestamp).toLocaleString()}</div>
-        <div>
-          <span className={`audit-type type-${ev.type}`}>{ev.type}</span>
-        </div>
-        <div className="audit-ids">
-          <span title={ev.session_id}>{ev.session_id.slice(0, 12)}…</span>
-          <span className="muted"> / </span>
-          <span title={ev.run_id}>{ev.run_id.slice(0, 12)}…</span>
-        </div>
-        <div className="audit-preview">{preview}</div>
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={[{ label: ev.type, title: `Show only ${ev.type} events`, onClick: () => onFilterType(ev.type) }, { label: `#${ev.seq}` }]}
+        actions={
+          <>
+            <button type="button" onClick={() => void copy()} title="Copy the payload as JSON">
+              {copyState === "copied" ? "Copied" : copyState === "error" ? "Copy failed" : "Copy payload"}
+            </button>
+            <Link className="console-btn" to={`/agents?run=${encodeURIComponent(ev.run_id)}`} title="Open the run that recorded this event">
+              Open run
+            </Link>
+          </>
+        }
+      />
+      <div className="console-detail-body">
+        <MetaGrid
+          rows={[
+            ["type", <span key="t">{ev.type}</span>],
+            ["time", isNaN(when.getTime()) ? ev.timestamp : `${when.toLocaleString()} (${ev.timestamp})`],
+            ["seq", String(ev.seq)],
+            ["run", <code key="r">{ev.run_id}</code>],
+            ["session", <code key="s">{ev.session_id}</code>],
+          ]}
+        />
+        <div className="console-section-label">payload</div>
+        <pre className="audit-payload">{pretty}</pre>
       </div>
-      {expanded && (
-        <div className="audit-detail">
-          <button
-            type="button"
-            className={`copy-btn ${
-              copyState === "copied"
-                ? "copy-state-copied"
-                : copyState === "error"
-                ? "copy-state-error"
-                : ""
-            }`}
-            onClick={copy}
-          >
-            {copyState === "copied" ? "✓ copied" : copyState === "error" ? "✗" : "⧉ copy"}
-          </button>
-          <div className="audit-detail-meta">
-            <span>
-              <strong>seq</strong> {ev.seq}
-            </span>
-            <span>
-              <strong>session_id</strong> {ev.session_id}
-            </span>
-            <span>
-              <strong>run_id</strong> {ev.run_id}
-            </span>
-          </div>
-          <pre className="audit-detail-payload">{pretty}</pre>
-        </div>
-      )}
-    </>
+    </div>
   );
 }

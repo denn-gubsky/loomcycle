@@ -23,6 +23,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 # ─── Test isolation ─────────────────────────────────────────────────
 # Fresh data dir + token + port so this test never collides with a
@@ -41,7 +43,6 @@ cleanup() {
 
 export LOOMCYCLE_DATA_DIR="$TEST_DIR/data"
 export LOOMCYCLE_AGENTS_ROOT="$SCRIPT_DIR/agents"
-export LOOMCYCLE_LISTEN_ADDR="127.0.0.1:18787"
 export LOOMCYCLE_AUTH_TOKEN="test-token-$(date +%s)"
 # Forward whatever GEMINI_API_KEY the operator has in their shell.
 if [[ -z "${GEMINI_API_KEY:-}" ]]; then
@@ -68,33 +69,17 @@ echo "[1/6] Building bin/loomcycle..."
 go build -o bin/loomcycle ./cmd/loomcycle
 
 # ─── 2. Boot loomcycle in background ────────────────────────────────
-echo "[2/6] Booting loomcycle at $LOOMCYCLE_LISTEN_ADDR (config: $SCRIPT_DIR/loomcycle.yaml)..."
-./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$BOOT_LOG" 2>&1 &
-LOOMCYCLE_PID=$!
-
-# Wait up to 10 s for /healthz to respond.
-READY=0
-for i in $(seq 1 50); do
-  if curl -fsS "http://$LOOMCYCLE_LISTEN_ADDR/healthz" > /dev/null 2>&1; then
-    echo "      ready after ~$((i * 200))ms"
-    READY=1
-    break
-  fi
-  if ! kill -0 "$LOOMCYCLE_PID" 2>/dev/null; then
-    echo "ERROR: loomcycle exited during boot. Boot log:" >&2
-    cat "$BOOT_LOG" >&2
-    exit 1
-  fi
-  sleep 0.2
-done
-
-if [[ "$READY" != "1" ]]; then
-  # Boot taking longer than 10 s (cold-start probes on a slow
-  # network). Fail loudly so the cause is visible.
-  echo "ERROR: loomcycle did not become ready within ~10 s. Boot log so far:" >&2
-  cat "$BOOT_LOG" >&2
-  exit 1
-fi
+echo "[2/6] Booting loomcycle on a free port (config: $SCRIPT_DIR/loomcycle.yaml)..."
+# boot_on_free_port picks PORT (a fresh one on each retry) before calling
+# start_server; LOOMCYCLE_LISTEN_ADDR stays exported for the steps below.
+start_server() {
+  export LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT"
+  ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$BOOT_LOG" 2>&1 &
+  LOOMCYCLE_PID=$!
+  PID=$LOOMCYCLE_PID
+}
+boot_on_free_port "$BOOT_LOG" start_server || exit 1
+echo "      ready at $LOOMCYCLE_LISTEN_ADDR"
 
 # ─── 3. Surface the boot log lines that matter ──────────────────────
 echo "[3/6] Boot-log highlights (channels + agents):"
