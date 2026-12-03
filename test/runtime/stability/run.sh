@@ -74,6 +74,13 @@ adm -X POST "$BASE/v1/_webhookdef" -d '{
     "auth":{"kind":"hmac","header":"X-Hub-Signature-256","signing_secret_env":"LOOMCYCLE_WH_SECRET","delivery_id_header":"X-Delivery-Id"},
     "rate_limit":{"requests_per_minute":100000,"burst":1000}}}' > "$TEST_DIR/wh.json"
 grep -q '"def_id"' "$TEST_DIR/wh.json" || fail "webhook create failed: $(cat "$TEST_DIR/wh.json")"
+# A def is owned by its author's tenant, and a tenant's webhook answers on
+# /v1/_webhooks/{tenant}/{name}; the bare route is the shared "" tenant's. The
+# legacy LOOMCYCLE_AUTH_TOKEN principal's tenant is "default", so that is where
+# this def lands (same as test/runtime/webhooks/run.sh).
+OWNER=$(sed -n 's/.*"tenant_id":"\([^"]*\)".*/\1/p' "$TEST_DIR/wh.json")
+if [[ -n "$OWNER" ]]; then HOOK_URL="$BASE/v1/_webhooks/$OWNER/soak"; else HOOK_URL="$BASE/v1/_webhooks/soak"; fi
+echo "  delivering to $HOOK_URL"
 
 rss_kb() { ps -o rss= -p "$PID" 2>/dev/null | tr -d ' '; }
 
@@ -94,7 +101,7 @@ while :; do
   WB="{\"goal\":\"soak-$OPS\"}"
   C=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" \
         -H "X-Hub-Signature-256: sha256=$(sign "$WB")" -H "X-Delivery-Id: soak-$NOW-$OPS" \
-        --data-binary "$WB" "$BASE/v1/_webhooks/soak" 2>/dev/null || echo 000)
+        --data-binary "$WB" "$HOOK_URL" 2>/dev/null || echo 000)
   if [[ "$C" = "202" ]]; then OPS=$((OPS+1)); else ERR=$((ERR+1)); fi
 
   # (c) bounded Memory K/V churn — rotating fixed key set + periodic delete.
