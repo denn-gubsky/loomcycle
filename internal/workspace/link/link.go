@@ -51,6 +51,7 @@ func Write(dir string) (string, error) {
 	if err := os.WriteFile(tmp, source, 0o700); err != nil {
 		return "", fmt.Errorf("writing loomlink: %w", err)
 	}
+	// #nosec G302 -- a program the worker's own user runs: owner-only, executable
 	if err := os.Chmod(tmp, 0o700); err != nil {
 		_ = os.Remove(tmp)
 		return "", fmt.Errorf("writing loomlink: %w", err)
