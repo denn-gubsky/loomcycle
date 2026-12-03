@@ -15,7 +15,9 @@ import (
 	"unicode/utf8"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -269,7 +271,7 @@ func TestWriteMarker_DoesNotFollowALinkAtItsName(t *testing.T) {
 	}
 	marker := filepath.Join(dir, "ws_a"+linkMarkerSuffix)
 	if err := os.Symlink(target, marker); err != nil {
-		t.Fatal(err)
+		t.Skipf("cannot make a symlink here: %v", err)
 	}
 	if err := writeMarker(marker); err != nil {
 		t.Fatal(err)
@@ -295,5 +297,49 @@ func TestWriteMarker_DoesNotFollowALinkAtItsName(t *testing.T) {
 	}
 	if _, err := os.Lstat(elsewhere); !os.IsNotExist(err) {
 		t.Fatalf("a dangling link's target was made: %v", err)
+	}
+}
+
+// failFirstLink is a live connection whose first Link call fails with an
+// error that is not the connection's (Internal), and whose later ones go
+// through.
+type failFirstLink struct {
+	workspacepb.WorkspaceServiceClient
+	mu    sync.Mutex
+	calls int
+}
+
+func (c *failFirstLink) Link(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[workspacepb.LinkStart, workspacepb.LinkAnswer], error) {
+	c.mu.Lock()
+	c.calls++
+	first := c.calls == 1
+	c.mu.Unlock()
+	if first {
+		return nil, status.Error(codes.Internal, "the handler failed")
+	}
+	return c.WorkspaceServiceClient.Link(ctx, opts...)
+}
+
+// One notice failing on a live connection (not a refusal, not the
+// connection's own failure) is put back for the next attach, and the pass
+// goes on to the rest: no other session may come to send them.
+func TestLinkNotices_AFailedNoticeDoesNotStrandTheOthers(t *testing.T) {
+	g := newLinkRig(t)
+	g.w.lost.mu.Lock()
+	g.w.lost.ids = map[string]bool{"ws_a": true, "ws_b": true}
+	g.w.lost.mu.Unlock()
+	c := &failFirstLink{WorkspaceServiceClient: g.w.links.pick()}
+	g.w.sendLostNotices(g.w.outgoing(context.Background()), c, slog.Default())
+	c.mu.Lock()
+	calls := c.calls
+	c.mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("the pass made %d notice calls, want 2: the failed one must not end it", calls)
+	}
+	g.w.lost.mu.Lock()
+	pending := len(g.w.lost.ids)
+	g.w.lost.mu.Unlock()
+	if pending != 1 {
+		t.Fatalf("%d ids pending after the pass, want the failed one alone", pending)
 	}
 }

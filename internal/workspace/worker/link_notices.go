@@ -13,6 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
@@ -208,12 +211,16 @@ func (w *worker) sendExited(id string, n wsspec.ExitedNotice) {
 
 // sendLostNotices sends lost for each workspace whose marker the worker
 // found when it started, over a connection just attached. A worker attached
-// to several replicas runs one session each, all calling this at once: each
-// id is claimed (taken from the pending set) before it is sent, so one
-// session sends it. A notice the core answers (or refuses: the workspace is
-// gone or no longer this worker's) is done, and its marker made to say what
-// runs now; one that did not get through, or that the core could not
-// publish, is put back for the next attach.
+// to several replicas runs one session each, all calling this at once: the
+// pass claims the ids pending when it starts (takes them out of the set), so
+// one session sends each. A notice the core answers is done, and so is one
+// it refuses (the workspace is gone or no longer this worker's): replicas
+// share one store, so every replica would answer the same, and the id is
+// dropped for every session. Either way its marker is made to say what runs
+// now. A notice that failed otherwise (a timeout, a fault of the handler, a
+// 5xx) is put back for the next attach, and the pass goes on to the rest; a
+// connection that failed (Unavailable, or the session ending) puts back the
+// rest too and ends the pass.
 //
 // At least once, not exactly once: the marker goes only after the answer,
 // so a worker stopped between the core's publish and the marker's removal
@@ -223,26 +230,26 @@ func (w *worker) sendLostNotices(ctx context.Context, client workspacepb.Workspa
 	if err != nil {
 		return
 	}
-	for {
+	ids := w.lost.claimAll()
+	for i, id := range ids {
 		if ctx.Err() != nil {
-			return
-		}
-		id, ok := w.lost.claim()
-		if !ok {
+			w.lost.putBack(ids[i:]...)
 			return
 		}
 		ans, err := w.callNotice(ctx, client, id, body)
 		switch {
+		case err != nil && (status.Code(err) == codes.Unavailable || ctx.Err() != nil):
+			log.Info("the connection failed while reporting linked workspaces lost; trying at the next attach", "workspace_id", id, "err", err)
+			w.lost.putBack(ids[i:]...)
+			return
 		case err != nil && !refused(err):
 			log.Info("cannot report a linked workspace lost yet; trying at the next attach", "workspace_id", id, "err", err)
 			w.lost.putBack(id)
-			// The connection is failing: the rest wait for the next attach
-			// too, rather than each failing in turn.
-			return
+			continue
 		case err == nil && ans.GetStatus() >= 500:
 			log.Info("the runtime could not publish a linked workspace's lost yet; trying at the next attach", "workspace_id", id, "status", ans.GetStatus())
 			w.lost.putBack(id)
-			return
+			continue
 		case err != nil:
 			log.Info("the runtime refused a linked workspace's lost; not sending it again", "workspace_id", id, "err", err)
 		case ans.GetStatus() < 300:
@@ -254,25 +261,29 @@ func (w *worker) sendLostNotices(ctx context.Context, client workspacepb.Workspa
 	}
 }
 
-// claim takes one pending id out of the set, so no other session sends it.
-func (l *lostNotices) claim() (string, bool) {
+// claimAll takes every pending id out of the set, so no other session sends
+// them; a put-back id waits for the next pass rather than this one.
+func (l *lostNotices) claimAll() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	ids := make([]string, 0, len(l.ids))
 	for id := range l.ids {
-		delete(l.ids, id)
-		return id, true
+		ids = append(ids, id)
 	}
-	return "", false
+	l.ids = nil
+	return ids
 }
 
-// putBack returns a claimed id whose notice did not get through.
-func (l *lostNotices) putBack(id string) {
+// putBack returns claimed ids whose notices did not get through.
+func (l *lostNotices) putBack(ids ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.ids == nil {
 		l.ids = map[string]bool{}
 	}
-	l.ids[id] = true
+	for _, id := range ids {
+		l.ids[id] = true
+	}
 }
 
 // callNotice sends one notice for workspace id as a Link stream and returns
