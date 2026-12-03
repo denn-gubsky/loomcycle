@@ -1,3 +1,7 @@
+# PAUSED 2026-12-03 to 2026-12-17: every version-update entry below has
+# open-pull-requests-limit: 0, so Dependabot opens no version-update PRs while
+# the team ships. Security updates are a separate repository setting and still
+# open. To resume, restore each entry's limit from the comment above it.
 # Dependency version updates (RFC ES #11, P5c).
 #
 # Version updates run monthly: each version-update pull request runs the whole
@@ -56,7 +60,8 @@ updates:
       - /internal/providers
     schedule:
       interval: monthly
-    open-pull-requests-limit: 10
+    # Paused 2026-12-03 to 2026-12-17: restore 10.
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "chore(deps)"
     ignore:
@@ -99,7 +104,8 @@ updates:
       - /cloud-deployment/landing
     schedule:
       interval: monthly
-    open-pull-requests-limit: 10
+    # Paused 2026-12-03 to 2026-12-17: restore 10.
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "chore(deps)"
     ignore:
@@ -139,7 +145,8 @@ updates:
     directory: /adapters/python
     schedule:
       interval: monthly
-    open-pull-requests-limit: 3
+    # Paused 2026-12-03 to 2026-12-17: restore 3.
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -154,7 +161,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
-    open-pull-requests-limit: 5
+    # Paused 2026-12-03 to 2026-12-17: restore 5.
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -173,7 +181,8 @@ updates:
       - /deploy/bridges
     schedule:
       interval: monthly
-    open-pull-requests-limit: 5
+    # Paused 2026-12-03 to 2026-12-17: restore 5.
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "chore(deps)"
     ignore:
@@ -193,7 +202,8 @@ updates:
       - /examples/observability/grafana-tempo
     schedule:
       interval: monthly
-    open-pull-requests-limit: 5
+    # Paused 2026-12-03 to 2026-12-17: restore 5.
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "chore(deps)"
     ignore:
