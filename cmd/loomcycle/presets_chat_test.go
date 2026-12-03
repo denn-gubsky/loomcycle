@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/skillmatch"
 )
 
 // chatBundleConfig loads base + the chat bundle the way an operator selects it
@@ -199,6 +200,60 @@ func TestChatBundle_AgentsWriteTheTenantPlane(t *testing.T) {
 			if !has(agent.SqlScopes, scope) {
 				t.Errorf("%s sql_scopes %v lacks %q", name, agent.SqlScopes, scope)
 			}
+		}
+	}
+	if found == 0 {
+		t.Fatal("no chat/* agents found — the bundle was renamed and this test now checks nothing")
+	}
+}
+
+// TestChatBundle_AgentsCarryWorkspaceChannels pins RFC HL P3: every chat agent
+// may declare channels on a workspace it opens and use them, and the inline
+// playbook skill reaches it.
+//
+// Each half is needed. Without `workspace.link` a declaration is refused
+// `not_granted`; without `Channel` the agent can declare channels it then has no
+// tool to read; and a skill whose `tools` exceed the agent's, or that the agent's
+// `skills:` allowlist does not admit, is refused at invoke. The agents must also
+// carry NO channel allowlist: their own workspace channels need none, and the
+// owner ruled they do not listen to shared channels.
+func TestChatBundle_AgentsCarryWorkspaceChannels(t *testing.T) {
+	const skill = "chat/workspace-channels"
+	cfg := chatBundleConfig(t)
+	sk, ok := cfg.Skills[skill]
+	if !ok {
+		t.Fatalf("inline skill %q missing from cfg.Skills", skill)
+	}
+	for _, marker := range []string{"LOOMCYCLE_LINK_URL", "loomlink publish", "op\": \"peek", "@sim/control", "_runtime", "exited", "lost", "throttled", "untrusted", "stateful", "op=await"} {
+		if !strings.Contains(sk.Body, marker) {
+			t.Errorf("skill %q body does not cover %q", skill, marker)
+		}
+	}
+	found := 0
+	for name, agent := range cfg.Agents {
+		if !strings.HasPrefix(name, "chat/") {
+			continue
+		}
+		found++
+		if !hasToolPreset(agent.Tools, "Channel") {
+			t.Errorf("%s lacks the Channel tool; tools=%v", name, agent.Tools)
+		}
+		if agent.Workspace == nil || !agent.Workspace.Link {
+			t.Errorf("%s lacks the workspace.link grant; workspace=%+v", name, agent.Workspace)
+		}
+		if acl := agent.Channels; len(acl.Publish)+len(acl.Subscribe)+len(acl.Listen) > 0 {
+			t.Errorf("%s carries a channels allowlist %+v; its own workspace channels need none", name, acl)
+		}
+		for _, tool := range sk.Tools {
+			if !hasToolPreset(agent.Tools, tool) {
+				t.Errorf("%s cannot invoke %q: the skill needs %q, which the agent is not granted", name, skill, tool)
+			}
+		}
+		if !skillmatch.Allowed(agent.Skills, skill) {
+			t.Errorf("%s: skills allowlist %v does not admit %q", name, agent.Skills, skill)
+		}
+		if !strings.Contains(agent.SystemPrompt, skill) {
+			t.Errorf("%s: the prompt never points at the %q skill", name, skill)
 		}
 	}
 	if found == 0 {
