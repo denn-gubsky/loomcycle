@@ -13,6 +13,7 @@ import {
   type ExplorerDataLayer,
 } from "../lib/dataLayer";
 import { CardCacheProvider } from "./AnnotationCard";
+import { useExT } from "../i18n/text";
 
 // ExplorerDataSource is the data-source contract shared by both public roots
 // (<PathExplorer> / <DocumentViewer>). Provide exactly one; precedence is
@@ -96,6 +97,8 @@ function ExplorerFrame({
   dataLayer: ExplorerDataLayer | null;
   children: ReactNode;
 }) {
+  // Inside LocaleScope, so the banner below is in the root's language.
+  const t = useExT();
   // The root says which language it renders in only when a locale was set on
   // it; otherwise it inherits the page's (or an ancestor's) lang.
   const themeAttr = { ...(theme ? { "data-theme": theme } : {}), ...(lang ? { lang } : {}) };
@@ -103,8 +106,11 @@ function ExplorerFrame({
     return (
       <div className="loomcycle-explorer" {...themeAttr}>
         <div className="error-banner">
-          @loomcycle/explorer: provide a <code>connection</code>, <code>client</code>, or{" "}
-          <code>dataLayer</code> prop.
+          {t.rich("root.noSource", {
+            connection: <code>connection</code>,
+            client: <code>client</code>,
+            dataLayer: <code>dataLayer</code>,
+          })}
         </div>
       </div>
     );

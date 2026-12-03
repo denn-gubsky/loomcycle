@@ -62,10 +62,12 @@ import { CollapseButton, PaneIcon, PaneRail } from "./components/Pane";
 import { CardBody, documentCard, type CardSpec } from "./components/AnnotationCard";
 import { shortcutApplies, usePersistedFlag } from "./lib/persisted";
 import { useNarrow } from "./lib/useNarrow";
+import { useExT } from "./i18n/text";
+import type { EnKey } from "./i18n/en";
 import {
   NO_FILTER,
   autoOpen,
-  coverageLabel,
+  coverageMessage,
   filterActive,
   filterChoices,
   filterTree,
@@ -91,6 +93,14 @@ import {
 const NAME_RE = /^[A-Za-z0-9._-]+$/;
 
 const SCOPES: PathScope[] = ["user", "agent", "tenant"];
+
+// An entry kind's word in the detail pane; an unknown kind shows as it is.
+const KIND_KEYS: Record<string, EnKey> = {
+  directory: "data.kind.directory",
+  document: "data.kind.document",
+  volume_mount: "data.kind.volume_mount",
+  memory_entry: "data.kind.memory_entry",
+};
 
 // Where the tree's collapsed state is remembered, beside its splitter width.
 const TREE_KEY = "loomcycle.explorer.collapsed.paths";
@@ -239,6 +249,7 @@ function PathExplorerBody({
   canEditAnnotations,
 }: PathExplorerBodyProps) {
   const data: ExplorerDataLayer = useExplorerData();
+  const t = useExT();
 
   const [scope, setScope] = useState<PathScope>(defaultScope ?? "user");
   const [internalSelected, setInternalSelected] = useState<string | undefined>(undefined);
@@ -640,11 +651,11 @@ function PathExplorerBody({
   const storedLabel = !selected
     ? undefined
     : selected.kind !== "directory"
-      ? "yes"
+      ? t("data.storedYes")
       : stored?.path === selected.fullPath
         ? stored.explicit
-          ? "yes"
-          : "implicit (no entry)"
+          ? t("data.storedYes")
+          : t("data.storedImplicit")
         : undefined;
 
   // The directory new items are created under: the selected directory, the
@@ -705,31 +716,31 @@ function PathExplorerBody({
 
   const newFolder = useCallback(() => {
     setModal({
-      title: `New folder in ${currentDirLabel}`,
-      fields: [{ key: "name", label: "Folder name", placeholder: "e.g. launches" }],
-      submitLabel: "Create",
+      title: t("create.folderTitle", { dir: currentDirLabel }),
+      fields: [{ key: "name", label: t("create.folderName"), placeholder: t("create.folderPlaceholder") }],
+      submitLabel: t("create.submit"),
       onSubmit: async (v) => {
         const name = v.name.trim();
-        if (!NAME_RE.test(name)) throw new Error("name may contain only [A-Za-z0-9._-]");
+        if (!NAME_RE.test(name)) throw new Error(t("create.badName"));
         const p = joinPath(currentDir, name);
         await data.pathMkdir(p, scope, browse);
         await invalidate(p).catch(report);
         setSelected(p);
       },
     });
-  }, [data, invalidate, currentDir, currentDirLabel, scope, browse, report, setSelected]);
+  }, [data, invalidate, currentDir, currentDirLabel, scope, browse, report, setSelected, t]);
 
   const newDocument = useCallback(() => {
     setModal({
-      title: `New document in ${currentDirLabel}`,
+      title: t("create.documentTitle", { dir: currentDirLabel }),
       fields: [
-        { key: "name", label: "Path name", placeholder: "e.g. launch-plan" },
-        { key: "title", label: "Title", placeholder: "e.g. Launch Plan" },
+        { key: "name", label: t("create.pathName"), placeholder: t("create.pathPlaceholder") },
+        { key: "title", label: t("create.docTitle"), placeholder: t("create.docTitlePlaceholder") },
       ],
-      submitLabel: "Create",
+      submitLabel: t("create.submit"),
       onSubmit: async (v) => {
         const name = v.name.trim();
-        if (!NAME_RE.test(name)) throw new Error("name may contain only [A-Za-z0-9._-]");
+        if (!NAME_RE.test(name)) throw new Error(t("create.badName"));
         const title = v.title.trim() || name;
         const p = joinPath(currentDir, name);
         await data.documentCreate(title, p, scope, browse);
@@ -737,17 +748,17 @@ function PathExplorerBody({
         setSelected(p);
       },
     });
-  }, [data, invalidate, currentDir, currentDirLabel, scope, browse, report, setSelected]);
+  }, [data, invalidate, currentDir, currentDirLabel, scope, browse, report, setSelected, t]);
 
   const renameSelected = useCallback(() => {
     if (!selected) return;
     setModal({
-      title: `Rename / move ${selected.fullPath}`,
-      fields: [{ key: "to", label: "New path", value: selected.fullPath }],
-      submitLabel: "Move",
+      title: t("move.title", { path: selected.fullPath }),
+      fields: [{ key: "to", label: t("move.newPath"), value: selected.fullPath }],
+      submitLabel: t("move.submit"),
       onSubmit: async (v) => {
         const to = v.to.trim();
-        if (!to.startsWith("/")) throw new Error("path must start with /");
+        if (!to.startsWith("/")) throw new Error(t("move.badPath"));
         await data.pathMv(selected.fullPath, to, scope, browse);
         await Promise.all([
           invalidate(selected.fullPath, { dropSubtree: true }),
@@ -756,7 +767,7 @@ function PathExplorerBody({
         setSelected(to);
       },
     });
-  }, [data, invalidate, selected, scope, browse, report, setSelected]);
+  }, [data, invalidate, selected, scope, browse, report, setSelected, t]);
 
   const deleteSelected = useCallback(() => {
     if (!selected) return;
@@ -764,14 +775,13 @@ function PathExplorerBody({
       const ref = selected.resourceRef as { document_id?: string } | undefined;
       const id = ref?.document_id;
       setModal({
-        title: `Delete document ${selected.fullPath}`,
-        message:
-          "This deletes the document, all its chunks, and its path entry. This cannot be undone.",
+        title: t("data.deleteDocTitle", { path: selected.fullPath }),
+        message: t("data.deleteDocMessage"),
         fields: [],
-        submitLabel: "Delete",
+        submitLabel: t("data.deleteSubmit"),
         danger: true,
         onSubmit: async () => {
-          if (!id) throw new Error("this document dirent has no document_id");
+          if (!id) throw new Error(t("data.noDocumentId"));
           await data.documentDelete(id, scope, browse);
           await invalidate(selected.fullPath).catch(report);
           setSelected(undefined);
@@ -792,21 +802,20 @@ function PathExplorerBody({
       try {
         subtree = await listSubtree(data, target.fullPath, scope, browse);
       } catch (e) {
-        setErr(`could not list ${target.fullPath} for delete: ${e instanceof Error ? e.message : String(e)}`);
+        setErr(t("data.listFailed", { path: target.fullPath, error: e instanceof Error ? e.message : String(e) }));
         return;
       }
       const docIds = documentIdsOf(subtree);
       setModal({
-        title: `Delete branch ${target.fullPath}`,
+        title: t("data.deleteBranchTitle", { path: target.fullPath }),
         message:
           subtree.length === 0
-            ? "This removes the (empty) folder."
-            : `This removes the folder and everything under it` +
-              (docIds.length > 0
-                ? ` — including ${docIds.length} document(s), whose chunks are deleted.`
-                : "."),
+            ? t("data.deleteEmptyFolder")
+            : docIds.length > 0
+              ? t("data.deleteBranchDocs", { count: docIds.length })
+              : t("data.deleteBranch"),
         fields: [],
-        submitLabel: "Delete",
+        submitLabel: t("data.deleteSubmit"),
         danger: true,
         onSubmit: async () => {
           for (const id of docIds) {
@@ -818,7 +827,7 @@ function PathExplorerBody({
         },
       });
     })();
-  }, [data, invalidate, selected, scope, browse, report, setSelected]);
+  }, [data, invalidate, selected, scope, browse, report, setSelected, t]);
 
   const mutable = selected && (selected.kind === "directory" || selected.kind === "document");
 
@@ -830,14 +839,14 @@ function PathExplorerBody({
     if (selected.kind === "document") {
       const id = (selected.resourceRef as { document_id?: string } | undefined)?.document_id;
       if (!id) {
-        setErr("this document entry has no document_id");
+        setErr(t("data.noDocumentIdEntry"));
         return;
       }
       setTransfer({ documentId: id, fromPath: selected.fullPath });
       return;
     }
     setTransfer({ underPath: selected.fullPath, fromPath: selected.fullPath });
-  }, [selected]);
+  }, [selected, t]);
   // After a real copy or move: a move took the selection out of this scope; a
   // copy into this scope added names under the new path.
   const transferDone = useCallback(
@@ -991,7 +1000,11 @@ function PathExplorerBody({
   const crumbCard = useCallback(
     (segment: string, isDocument: boolean): CardSpec | undefined => {
       const node = findNode(tree, segment);
-      if (!isDocument) return node ? nodeCard(node, summaries) : { title: segment.slice(segment.lastIndexOf("/") + 1), type: "folder", path: segment };
+      if (!isDocument) {
+        return node
+          ? nodeCard(node, summaries, t("tree.folderType"))
+          : { title: segment.slice(segment.lastIndexOf("/") + 1), type: t("tree.folderType"), path: segment };
+      }
       if (!view?.documentId) return undefined;
       const s = node ? documentSummaryOf(node, summaries) : undefined;
       return documentCard(
@@ -1001,7 +1014,7 @@ function PathExplorerBody({
         s ? { type: s.type, status: s.status, brief: s.brief ?? "" } : undefined,
       );
     },
-    [tree, summaries, view?.documentId, view?.title, data, scope, browse],
+    [tree, summaries, view?.documentId, view?.title, data, scope, browse, t],
   );
 
   // Keyboard: "[" folds the tree, "/" opens the search line.
@@ -1023,7 +1036,9 @@ function PathExplorerBody({
 
   // The folder's annotation: its `_annotation` document's summary is the
   // folder's card, shown as the detail pane's content.
-  const folderCard = selected?.kind === "directory" ? nodeCard(selected, summaries) : undefined;
+  const folderCard = selected?.kind === "directory" ? nodeCard(selected, summaries, t("tree.folderType")) : undefined;
+  const kindLabel = (kind: string) => (KIND_KEYS[kind] ? t(KIND_KEYS[kind]) : kind);
+  const coverageNote = coverageMessage(findMode, coverage, findMode === "search" ? searchBase : "");
 
   return (
     <>
@@ -1040,7 +1055,7 @@ function PathExplorerBody({
           leftRail={
             <PaneRail
               side="left"
-              label="Path tree"
+              label={t("tree.pathTree")}
               icon="tree"
               shortcut="["
               onExpand={() => setTreeHidden(false)}
@@ -1053,7 +1068,7 @@ function PathExplorerBody({
                   reload, and the edge's collapse control. The subject is the
                   topbar's, and the folder a new item goes into is named by the
                   create dialog. */}
-              <div className="paths-scope" role="group" aria-label="Scope">
+              <div className="paths-scope" role="group" aria-label={t("scope.label")}>
                 {SCOPES.map((s) => (
                   <button
                     key={s}
@@ -1061,31 +1076,31 @@ function PathExplorerBody({
                     aria-pressed={scope === s}
                     className={scope === s ? "active" : undefined}
                     onClick={() => setScope(s)}
-                    title={`Browse the ${s} scope`}
+                    title={t(`scope.browse.${s}`)}
                   >
-                    {s}
+                    {t(`scope.${s}`)}
                   </button>
                 ))}
               </div>
               {renderNavigator && (
-                <div className="paths-nav-switch" role="group" aria-label="Navigator">
+                <div className="paths-nav-switch" role="group" aria-label={t("nav.label")}>
                   <button
                     type="button"
                     aria-pressed={!starsOn}
                     className={!starsOn ? "active" : undefined}
                     onClick={() => setNavMode("tree")}
-                    title="Browse the Path tree"
+                    title={t("nav.treeTitle")}
                   >
-                    tree
+                    {t("nav.tree")}
                   </button>
                   <button
                     type="button"
                     aria-pressed={starsOn}
                     className={starsOn ? "active" : undefined}
                     onClick={() => setNavMode("stars")}
-                    title="Browse the scope as a 3D star map"
+                    title={t("nav.starsTitle")}
                   >
-                    stars
+                    {t("nav.stars")}
                   </button>
                 </div>
               )}
@@ -1098,24 +1113,24 @@ function PathExplorerBody({
                     aria-controls="paths-find"
                     aria-keyshortcuts="/"
                     onClick={() => (findOpen ? closeFind() : openFind())}
-                    title="Search and filter the tree (/)"
-                    aria-label="Search and filter the tree"
+                    title={t("find.toggleTitle")}
+                    aria-label={t("find.toggleLabel")}
                   >
                     <PaneIcon kind="search" />
                   </button>
                 )}
                 {!starsOn && <CreateMenu dir={currentDirLabel} onNewFolder={newFolder} onNewDocument={newDocument} />}
-                <button type="button" onClick={() => void refresh()} title="Reload the tree" aria-label="Reload the tree">
+                <button type="button" onClick={() => void refresh()} title={t("tree.reload")} aria-label={t("tree.reload")}>
                   ↻
                 </button>
                 {!starsOn && (
-                  <CollapseButton label="Path tree" side="left" shortcut="[" onClick={() => setTreeHidden(true)} />
+                  <CollapseButton label={t("tree.pathTree")} side="left" shortcut="[" onClick={() => setTreeHidden(true)} />
                 )}
               </div>
             </div>
             {findOpen && !starsOn && (
               <div className="paths-find" id="paths-find" role="search">
-                <div className="paths-find-mode" role="group" aria-label="Search or filter">
+                <div className="paths-find-mode" role="group" aria-label={t("find.modeLabel")}>
                   {(["search", "filter"] as const).map((m) => (
                     <button
                       key={m}
@@ -1127,7 +1142,7 @@ function PathExplorerBody({
                         setHitAt(0);
                       }}
                     >
-                      {m}
+                      {t(m === "search" ? "find.mode.search" : "find.mode.filter")}
                     </button>
                   ))}
                 </div>
@@ -1136,8 +1151,8 @@ function PathExplorerBody({
                   className="paths-find-input"
                   type="search"
                   value={findMode === "search" ? query : filter.name}
-                  placeholder={findMode === "search" ? "Find a name" : "Name"}
-                  aria-label={findMode === "search" ? "Find a name in the tree" : "Filter by name"}
+                  placeholder={findMode === "search" ? t("find.searchPlaceholder") : t("find.namePlaceholder")}
+                  aria-label={findMode === "search" ? t("find.searchLabel") : t("find.nameLabel")}
                   aria-describedby="paths-find-note"
                   onChange={(e) => {
                     const v = e.target.value;
@@ -1165,8 +1180,8 @@ function PathExplorerBody({
                       className="paths-find-field"
                       type="search"
                       value={filter.type}
-                      placeholder="any type"
-                      aria-label="Filter by type"
+                      placeholder={t("find.typePlaceholder")}
+                      aria-label={t("find.typeLabel")}
                       list={`${listId}-types`}
                       autoComplete="off"
                       spellCheck={false}
@@ -1187,8 +1202,8 @@ function PathExplorerBody({
                       className="paths-find-field"
                       type="search"
                       value={filter.status}
-                      placeholder="any status"
-                      aria-label="Filter by status"
+                      placeholder={t("find.statusPlaceholder")}
+                      aria-label={t("find.statusLabel")}
                       list={`${listId}-statuses`}
                       autoComplete="off"
                       spellCheck={false}
@@ -1210,17 +1225,18 @@ function PathExplorerBody({
                 <span className="paths-find-note" id="paths-find-note" role="status">
                   {findMode === "search" && query.trim() !== "" && (
                     <span className="paths-find-count">
-                      {hits.length === 0 ? "no match" : `${Math.min(hitAt, hits.length - 1) + 1} of ${hits.length}`}
+                      {hits.length === 0
+                        ? t("find.noMatch")
+                        : t("find.position", { at: Math.min(hitAt, hits.length - 1) + 1, total: hits.length })}
                     </span>
                   )}
                   {/* An empty filter filters nothing, and whether the runtime
                       would filter the whole tree is only known once it has
                       answered one, so the line waits for a filter. */}
-                  {(findMode === "search" || filtering) && coverageLabel(findMode, coverage)}
-                  {findMode === "search" && searchBase !== "" && ` under ${searchBase}`}
-                  {typeWidened > 0 && ` · ${filter.type} with ${typeWidened} subtype${typeWidened === 1 ? "" : "s"}`}
+                  {(findMode === "search" || filtering) && t(coverageNote.key, coverageNote.vars)}
+                  {typeWidened > 0 && ` · ${t("find.typeWidened", { type: filter.type, count: typeWidened })}`}
                 </span>
-                <button type="button" className="paths-find-close" onClick={closeFind} aria-label="Close search">
+                <button type="button" className="paths-find-close" onClick={closeFind} aria-label={t("find.close")}>
                   <PaneIcon kind="close" />
                 </button>
               </div>
@@ -1278,9 +1294,9 @@ function PathExplorerBody({
                     ) : (
                       <span
                         className="paths-doc-path paths-doc-unfiled"
-                        title="Opened by id — no entry for this document was found in the Path tree"
+                        title={t("data.notInTreeTitle")}
                       >
-                        <em>not in the tree</em>
+                        <em>{t("data.notInTree")}</em>
                       </span>
                     )
                   }
@@ -1298,7 +1314,7 @@ function PathExplorerBody({
             ) : selected ? (
               <div className="paths-detail">
                 <h2>
-                  <span className="paths-detail-kind">{selected.kind}</span>
+                  <span className="paths-detail-kind">{kindLabel(selected.kind)}</span>
                   <code>{selected.fullPath}</code>
                 </h2>
                 {/* A folder's content is its card (RFC GZ): its _annotation's
@@ -1309,11 +1325,11 @@ function PathExplorerBody({
                   </div>
                 )}
                 <dl className="paths-detail-meta">
-                  <dt>scope</dt>
-                  <dd>{scope}</dd>
+                  <dt>{t("data.scope")}</dt>
+                  <dd>{t(`scope.${scope}`)}</dd>
                   {storedLabel && (
                     <>
-                      <dt>stored</dt>
+                      <dt>{t("data.stored")}</dt>
                       <dd>{storedLabel}</dd>
                     </>
                   )}
@@ -1321,35 +1337,35 @@ function PathExplorerBody({
                 {mutable ? (
                   <div className="paths-detail-actions">
                     <button type="button" onClick={renameSelected}>
-                      rename / move
+                      {t("data.rename")}
                     </button>
                     {canTransfer && (
-                      <button type="button" onClick={transferSelected} title="Copy or move to another scope">
-                        copy / move to…
+                      <button type="button" onClick={transferSelected} title={t("data.transferTitle")}>
+                        {t("data.transfer")}
                       </button>
                     )}
                     {selectedAnnotation && (
                       <button
                         type="button"
                         onClick={() => setSelected(selectedAnnotation.fullPath)}
-                        title="Open the folder's annotation document to edit it"
+                        title={t("data.editAnnotationTitle")}
                       >
-                        edit folder annotation
+                        {t("data.editAnnotation")}
                       </button>
                     )}
                     <button type="button" className="danger" onClick={deleteSelected}>
-                      delete
+                      {t("data.delete")}
                     </button>
                   </div>
                 ) : (
                   <p className="paths-readonly">
-                    Read-only — {selected.kind} entries are managed by their own tool.
+                    {t("data.readOnly", { kind: kindLabel(selected.kind) })}
                   </p>
                 )}
               </div>
             ) : (
               <div className="empty">
-                <p>Select a path on the left, or create a folder / document.</p>
+                <p>{t("data.selectHint")}</p>
               </div>
             )}
           </div>
@@ -1381,6 +1397,7 @@ function PromptModal({ state, onClose }: { state: ModalState; onClose: () => voi
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const t = useExT();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -1403,10 +1420,10 @@ function PromptModal({ state, onClose }: { state: ModalState; onClose: () => voi
           <h3>{state.title}</h3>
           <div className="modal-buttons modal-buttons-top">
             <button type="button" onClick={onClose} disabled={busy}>
-              cancel
+              {t("data.cancel")}
             </button>
             <button type="submit" className={state.danger ? "danger" : "primary"} disabled={busy}>
-              {busy ? "working…" : state.submitLabel}
+              {busy ? t("data.working") : state.submitLabel}
             </button>
           </div>
         </div>

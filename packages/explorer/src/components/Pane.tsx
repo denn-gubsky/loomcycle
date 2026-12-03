@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useExT } from "../i18n/text";
 
 // The collapsible panes' shared parts (RFC GZ). The Path tree, the chunk
 // outline and the side panel all collapse the same way: a labelled button on
@@ -79,7 +80,8 @@ const PANE_PATHS: Record<PaneIconKind, ReactNode> = {
 };
 
 // CollapseButton hides a pane. `shortcut` is the key that does the same, in
-// the aria-keyshortcuts form.
+// the aria-keyshortcuts form. `label` is the pane's name, already in the
+// reader's language; the button's own words come from the catalog.
 export function CollapseButton({
   label,
   side,
@@ -91,13 +93,14 @@ export function CollapseButton({
   onClick: () => void;
   shortcut?: string;
 }) {
+  const t = useExT();
   return (
     <button
       type="button"
       className="pane-collapse"
       onClick={onClick}
-      aria-label={`Collapse the ${label}`}
-      title={`Collapse the ${label}${shortcut ? ` (${shortcut})` : ""}`}
+      aria-label={t("pane.collapse", { label })}
+      title={shortcut ? t("pane.collapseShortcut", { label, shortcut }) : t("pane.collapse", { label })}
       aria-keyshortcuts={shortcut}
     >
       <PaneIcon kind={side === "left" ? "collapse-left" : "collapse-right"} />
@@ -126,15 +129,19 @@ export function PaneRail({
   shortcut?: string;
   side: "left" | "right";
 }) {
-  const counted = count !== undefined && countLabel ? `, ${count} ${countLabel}` : "";
+  const t = useExT();
   return (
     <div className={`pane-rail pane-rail-${side}`}>
       <button
         type="button"
         className="pane-rail-button"
         onClick={onExpand}
-        aria-label={`Show the ${label}${counted}`}
-        title={`Show the ${label}${shortcut ? ` (${shortcut})` : ""}`}
+        aria-label={
+          count !== undefined && countLabel
+            ? t("pane.showCounted", { label, count, countLabel })
+            : t("pane.show", { label })
+        }
+        title={shortcut ? t("pane.showShortcut", { label, shortcut }) : t("pane.show", { label })}
         aria-keyshortcuts={shortcut}
         aria-expanded={false}
       >

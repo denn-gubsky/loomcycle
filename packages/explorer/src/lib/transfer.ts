@@ -3,7 +3,21 @@
 // move_documents). Pure: the request the dialog sends and the lines it shows,
 // kept apart from the component so both are tested without a DOM.
 
+import { buildState, makeT } from "@loomcycle/i18n";
 import type { DocScope } from "../types";
+import { NAMESPACE, en, type EnKey } from "../i18n/en";
+
+// The dialog's words come from the catalog. The pure functions here say which
+// message and with what (TransferMessage); the dialog renders them with its
+// translator, and the string forms (transferProblem, transferSummary) render
+// them in English, as the tests and any other caller read them.
+type Vars = Readonly<Record<string, string | number>>;
+export type TransferMessage = { key: EnKey; vars?: Vars };
+// A summary line; `code` marks a line of identifiers (a refused document, a
+// relation left outside the set), shown as code.
+export type TransferLine = TransferMessage & { code?: boolean };
+type Translate = (key: EnKey, vars?: Vars) => string;
+const englishT: Translate = makeT(buildState({}), NAMESPACE, en);
 
 export type TransferOp = "copy" | "move";
 
@@ -78,67 +92,100 @@ export function transferInput(r: TransferRequest): Record<string, unknown> {
   return input;
 }
 
-// transferProblem is why a request cannot be sent, or null.
-export function transferProblem(r: TransferRequest): string | null {
+// transferProblemMessage is why a request cannot be sent, or null.
+export function transferProblemMessage(r: TransferRequest): TransferMessage | null {
   const to = r.to.trim();
-  if (!to.startsWith("/")) return "the new path must start with /";
-  if (r.op === "move" && r.toScope === r.scope) {
-    return "a move goes to another scope; to rename within this one, use rename / move";
-  }
+  if (!to.startsWith("/")) return { key: "transfer.problem.slash" };
+  if (r.op === "move" && r.toScope === r.scope) return { key: "transfer.problem.moveSameScope" };
   if (r.op === "copy" && r.toScope === r.scope && trimSlash(to) === trimSlash(r.from)) {
-    return "a copy into the same scope needs a new path";
+    return { key: "transfer.problem.copySamePath" };
   }
   return null;
 }
 
-// transferSummary is the lines the dialog shows for an answer: what will happen
-// (a dry run) or what did (a real call), then what stands in the way.
-export function transferSummary(op: TransferOp, res: TransferResult): string[] {
+// transferProblem is transferProblemMessage as text.
+export function transferProblem(r: TransferRequest, t: Translate = englishT): string | null {
+  const m = transferProblemMessage(r);
+  return m ? t(m.key, m.vars) : null;
+}
+
+// transferLines is the lines the dialog shows for an answer: what will happen
+// (a dry run) or what did (a real call), then what stands in the way. `parts`
+// is filled by transferLineText, which renders the counts it lists.
+export function transferLines(op: TransferOp, res: TransferResult): TransferLine[] {
   const c = res.counts ?? {};
   const n = c.documents ?? 0;
-  const verb = op === "copy" ? "copied" : "moved";
-  const lines: string[] = [];
-  const parts = `${c.chunks ?? 0} parts, ${c.revisions ?? 0} revisions, ${c.statements ?? 0} relations, ${c.assets ?? 0} images`;
+  const lines: TransferLine[] = [];
   if (res.dry_run) {
-    lines.push(`${n} ${plural(n, "document")} would be ${verb}: ${parts}.`);
-    if (res.to_finish?.length) {
-      lines.push(`${res.to_finish.length} ${plural(res.to_finish.length, "document")} left by an earlier interrupted move will be finished.`);
-    }
+    lines.push({ key: op === "copy" ? "transfer.sum.wouldCopy" : "transfer.sum.wouldMove", vars: { count: n } });
+    if (res.to_finish?.length) lines.push({ key: "transfer.sum.toFinish", vars: { count: res.to_finish.length } });
   } else if (op === "move") {
-    const m = res.moved?.length ?? 0;
-    lines.push(`${m} ${plural(m, "document")} moved: ${parts}.`);
+    lines.push({ key: "transfer.sum.moved", vars: { count: res.moved?.length ?? 0 } });
   } else {
-    lines.push(`${n} ${plural(n, "document")} copied: ${parts}.`);
+    lines.push({ key: "transfer.sum.copied", vars: { count: n } });
   }
   const refused = res.refused_count ?? res.refused?.length ?? 0;
   if (refused > 0) {
-    lines.push(`${refused} ${plural(refused, "document")} refused:`);
-    for (const r of res.refused ?? []) lines.push(`  ${r.document_id}: ${r.code}${r.detail ? ` — ${r.detail}` : ""}`);
+    lines.push({ key: "transfer.sum.refused", vars: { count: refused } });
+    for (const r of res.refused ?? []) {
+      lines.push(
+        r.detail
+          ? { key: "transfer.sum.refusedLineDetail", vars: { id: r.document_id, code: r.code, detail: r.detail }, code: true }
+          : { key: "transfer.sum.refusedLine", vars: { id: r.document_id, code: r.code }, code: true },
+      );
+    }
   }
   if (res.dangling_count > 0) {
-    if (op === "copy") {
-      lines.push(`${res.dangling_count} ${plural(res.dangling_count, "relation")} to documents outside the set stay behind.`);
-    } else if (res.dropped !== undefined) {
-      lines.push(`${res.dropped} ${plural(res.dropped, "relation")} to documents outside the set were dropped.`);
-    } else if (res.blocked_by === "dangling_relations") {
-      lines.push(
-        `${res.dangling_count} ${plural(res.dangling_count, "relation")} join these documents to ones outside the set. ` +
-          "A relation cannot span two scopes: include the other documents, or drop these relations.",
-      );
-    } else {
-      lines.push(`${res.dangling_count} ${plural(res.dangling_count, "relation")} to documents outside the set will be dropped.`);
+    const count = res.dangling_count;
+    if (op === "copy") lines.push({ key: "transfer.sum.staysBehind", vars: { count } });
+    else if (res.dropped !== undefined) lines.push({ key: "transfer.sum.dropped", vars: { count: res.dropped } });
+    else if (res.blocked_by === "dangling_relations") lines.push({ key: "transfer.sum.blocked", vars: { count } });
+    else lines.push({ key: "transfer.sum.willDrop", vars: { count } });
+    for (const d of res.dangling ?? []) {
+      lines.push({
+        key: "transfer.sum.danglingLine",
+        vars: { kind: d.kind, from: d.from, to: d.to, outside: d.outside },
+        code: true,
+      });
     }
-    for (const d of res.dangling ?? []) lines.push(`  ${d.kind}: ${d.from} → ${d.to} (outside: ${d.outside})`);
   }
   for (const u of res.unfinished ?? []) {
-    lines.push(`not finished: ${u.document_id}: ${u.code}${u.detail ? ` — ${u.detail}` : ""}. Run the move again.`);
+    lines.push(
+      u.detail
+        ? { key: "transfer.sum.unfinishedDetail", vars: { id: u.document_id, code: u.code, detail: u.detail } }
+        : { key: "transfer.sum.unfinished", vars: { id: u.document_id, code: u.code } },
+    );
   }
-  for (const f of res.name_failures ?? []) lines.push(`no name ${f.path} for ${f.document_id}: ${f.error}`);
-  if (res.body_failures) lines.push(`${res.body_failures} ${plural(res.body_failures, "body", "bodies")} could not be written.`);
+  for (const f of res.name_failures ?? []) {
+    lines.push({ key: "transfer.sum.noName", vars: { path: f.path, id: f.document_id, error: f.error } });
+  }
+  if (res.body_failures) lines.push({ key: "transfer.sum.bodyFailures", vars: { count: res.body_failures } });
   if (res.statements_failed) {
-    lines.push(`${res.statements_failed} ${plural(res.statements_failed, "relation")} could not be written${res.statement_error ? `: ${res.statement_error}` : ""}.`);
+    lines.push(
+      res.statement_error
+        ? { key: "transfer.sum.statementsFailedError", vars: { count: res.statements_failed, error: res.statement_error } }
+        : { key: "transfer.sum.statementsFailed", vars: { count: res.statements_failed } },
+    );
   }
   return lines;
+}
+
+// transferLineText renders one line: a line whose message names {parts} gets
+// the answer's counts, each with its own plural.
+export function transferLineText(line: TransferLine, res: TransferResult, t: Translate = englishT): string {
+  const c = res.counts ?? {};
+  const parts = [
+    t("transfer.parts.chunks", { count: c.chunks ?? 0 }),
+    t("transfer.parts.revisions", { count: c.revisions ?? 0 }),
+    t("transfer.parts.relations", { count: c.statements ?? 0 }),
+    t("transfer.parts.images", { count: c.assets ?? 0 }),
+  ].join(", ");
+  return t(line.key, { ...line.vars, parts });
+}
+
+// transferSummary is the lines in English, a code line indented by two spaces.
+export function transferSummary(op: TransferOp, res: TransferResult, t: Translate = englishT): string[] {
+  return transferLines(op, res).map((l) => (l.code ? "  " : "") + transferLineText(l, res, t));
 }
 
 // transferBlocked: the real call would be refused as the dry run stands.
@@ -154,8 +201,4 @@ function trimSlash(p: string): string {
   let end = t.length;
   while (end > 1 && t[end - 1] === "/") end--;
   return t.slice(0, end);
-}
-
-function plural(n: number, one: string, many = one + "s"): string {
-  return n === 1 ? one : many;
 }

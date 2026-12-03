@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useExT } from "../i18n/text";
 
 // CreateMenu is the Path header's one "+" button (RFC GZ): a small menu that
 // creates a folder or a document in `dir`. The create dialog it opens names
@@ -11,9 +12,10 @@ export interface CreateMenuProps {
 }
 
 export default function CreateMenu({ dir, onNewFolder, onNewDocument }: CreateMenuProps) {
+  const t = useExT();
   const items = [
-    { key: "folder", label: "folder", title: `New folder in ${dir}`, run: onNewFolder },
-    { key: "document", label: "document", title: `New document in ${dir}`, run: onNewDocument },
+    { key: "folder", label: t("create.folder"), title: t("create.folderTitle", { dir }), run: onNewFolder },
+    { key: "document", label: t("create.document"), title: t("create.documentTitle", { dir }), run: onNewDocument },
   ];
   const [openAt, setOpenAt] = useState<number | null>(null);
   const open = openAt !== null;
@@ -59,8 +61,8 @@ export default function CreateMenu({ dir, onNewFolder, onNewDocument }: CreateMe
         ref={buttonRef}
         type="button"
         className={open ? "active" : undefined}
-        title={`New folder or document in ${dir}`}
-        aria-label="New"
+        title={t("create.menuTitle", { dir })}
+        aria-label={t("create.new")}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -78,7 +80,7 @@ export default function CreateMenu({ dir, onNewFolder, onNewDocument }: CreateMe
         +
       </button>
       {open && (
-        <div className="paths-create-list" role="menu" id={menuId} aria-label="New">
+        <div className="paths-create-list" role="menu" id={menuId} aria-label={t("create.new")}>
           {items.map((item, i) => (
             <button
               key={item.key}

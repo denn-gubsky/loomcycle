@@ -1,4 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
+import { buildState, makeT, useFormat } from "@loomcycle/i18n";
+import { NAMESPACE, en, type EnKey } from "../i18n/en";
+import { useExT } from "../i18n/text";
 import type { DirListing, DirMap } from "../lib/lazyPathTree";
 import type { PathEntry } from "../types";
 import type { CardSpec } from "./AnnotationCard";
@@ -88,17 +91,44 @@ export function folderDocuments(e: PathEntry): number | undefined {
 
 // formatCount is the count slot's text: exact below 10,000 (the runtime's cap),
 // and a capped count as "10k+" — the runtime stopped counting there, so the
-// number is a floor, not a total.
-export function formatCount(n: number, capped?: boolean): string {
+// number is a floor, not a total. `num` writes an exact number (the reader's
+// locale in the tree; en-US by default).
+export function formatCount(n: number, capped?: boolean, num: (n: number) => string = enNumber): string {
   if (capped) return `${n >= 1000 ? `${Math.floor(n / 1000)}k` : n}+`;
-  return n >= 10000 ? `${Math.floor(n / 1000)}k` : n.toLocaleString("en-US");
+  return n >= 10000 ? `${Math.floor(n / 1000)}k` : num(n);
 }
 
-// countLabel is the count's accessible name: the number in full, and what it
-// counts (under a filter, the documents that match).
-export function countLabel(n: number, capped: boolean | undefined, filtered: boolean | undefined): string {
-  const what = filtered ? (n === 1 && !capped ? "matching document" : "matching documents") : n === 1 && !capped ? "document" : "documents";
-  return `${n.toLocaleString("en-US")}${capped ? " or more" : ""} ${what}`;
+const enNumber = (n: number) => n.toLocaleString("en-US");
+
+type Vars = Readonly<Record<string, string | number>>;
+type Translate = (key: EnKey, vars?: Vars) => string;
+const englishT: Translate = makeT(buildState({}), NAMESPACE, en);
+
+// countMessage is the count's accessible name: the number in full, and what it
+// counts (under a filter, the documents that match). countLabel is its text.
+export function countMessage(
+  n: number,
+  capped: boolean | undefined,
+  filtered: boolean | undefined,
+): { key: EnKey; vars: Vars } {
+  const key: EnKey = filtered
+    ? capped
+      ? "tree.count.matchingCapped"
+      : "tree.count.matching"
+    : capped
+      ? "tree.count.documentsCapped"
+      : "tree.count.documents";
+  return { key, vars: { count: n } };
+}
+
+export function countLabel(
+  n: number,
+  capped: boolean | undefined,
+  filtered: boolean | undefined,
+  t: Translate = englishT,
+): string {
+  const m = countMessage(n, capped, filtered);
+  return t(m.key, m.vars);
 }
 
 // The icon of each entry kind; an unknown kind draws as a document.
@@ -153,11 +183,12 @@ export interface PathTreeProps {
 
 // nodeCard is a row's annotation card: what the tree already knows — the
 // document summaries it loads, and a folder's brief from its `_annotation`.
-export function nodeCard(node: PathNode, summaries?: Map<string, DocSummary>): CardSpec {
+// `folderType` is the word a folder's card shows for its type.
+export function nodeCard(node: PathNode, summaries?: Map<string, DocSummary>, folderType = "folder"): CardSpec {
   const summary = documentSummaryOf(node, summaries);
   return {
     title: summary?.title || node.name,
-    type: node.kind === "directory" ? "folder" : summary?.type,
+    type: node.kind === "directory" ? folderType : summary?.type,
     status: summary?.status,
     path: node.fullPath,
     brief: nodeBrief(node, summaries),
@@ -165,11 +196,12 @@ export function nodeCard(node: PathNode, summaries?: Map<string, DocSummary>): C
 }
 
 export default function PathTree(props: PathTreeProps) {
+  const t = useExT();
   const { tree, root } = props;
   if (!root || (!root.loaded && root.loading)) {
     return (
       <div className="empty">
-        <p>Loading…</p>
+        <p>{t("tree.loading")}</p>
       </div>
     );
   }
@@ -177,9 +209,7 @@ export default function PathTree(props: PathTreeProps) {
     return (
       <div className="empty">
         <p>
-          {props.filtered
-            ? "Nothing in this tree matches the filter."
-            : "This tree is empty. Create a folder or document to begin."}
+          {props.filtered ? t("tree.emptyFiltered") : t("tree.empty")}
         </p>
       </div>
     );
@@ -189,7 +219,7 @@ export default function PathTree(props: PathTreeProps) {
   const tabStop =
     props.selectedPath && isDrawn(top, props.expanded, props.selectedPath) ? props.selectedPath : top[0]?.fullPath;
   return (
-    <ul className="etree path-tree" role="tree" aria-label="Path tree" onKeyDown={treeKeyDown}>
+    <ul className="etree path-tree" role="tree" aria-label={t("tree.pathTree")} onKeyDown={treeKeyDown}>
       {top.map((n) => (
         <PathTreeNode key={n.fullPath} node={n} depth={0} tabStop={tabStop} {...props} />
       ))}
@@ -209,6 +239,7 @@ function ListingRows({
   onRetry,
   filtered,
 }: { dir: string; listing?: DirListing; depth?: number } & PathTreeProps) {
+  const t = useExT();
   const rows: ReactNode[] = [];
   // Indented as the directory's children are (the root's rows at depth 0).
   const indent = { "--etree-depth": depth === undefined ? 0 : depth + 1 } as CSSProperties;
@@ -217,23 +248,23 @@ function ListingRows({
   if (!listing || (listing.loading && listing.entries.length === 0)) {
     rows.push(
       <li key="status" className="path-status" role="none" style={indent}>
-        <span className="path-implicit">loading…</span>
+        <span className="path-implicit">{t("tree.dirLoading")}</span>
       </li>,
     );
   } else if (listing.error) {
     rows.push(
       <li key="status" className="path-status" role="none" style={indent}>
         {/* The root's failure is already the banner above the tree. */}
-        {dir !== "" && <span className="path-err">failed to load: {listing.error}</span>}{" "}
+        {dir !== "" && <span className="path-err">{t("tree.loadFailed", { error: listing.error })}</span>}{" "}
         <button type="button" className="path-more" onClick={() => onRetry(dir)}>
-          retry
+          {t("tree.retry")}
         </button>
       </li>,
     );
   } else if (listing.loaded && shown === 0 && !listing.nextCursor && dir !== "") {
     rows.push(
       <li key="status" className="path-status" role="none" style={indent}>
-        <span className="path-implicit">{filtered ? "no match" : "empty"}</span>
+        <span className="path-implicit">{filtered ? t("tree.noMatch") : t("tree.dirEmpty")}</span>
       </li>,
     );
   }
@@ -250,11 +281,11 @@ function ListingRows({
               its cursor means "maybe more", not "this many more". */}
           {listing.loading
             ? filtered
-              ? "looking…"
-              : "loading…"
+              ? t("tree.looking")
+              : t("tree.dirLoading")
             : filtered
-              ? "Look for more matches"
-              : `Load more (${listing.entries.length} shown)`}
+              ? t("tree.lookMore")
+              : t("tree.loadMore", { count: listing.entries.length })}
         </button>
       </li>,
     );
@@ -302,6 +333,8 @@ function PathTreeNode(props: { node: PathNode; depth: number; tabStop?: string }
     searchCurrent,
     filtered,
   } = props;
+  const t = useExT();
+  const format = useFormat();
   // A directory opens, and so does a document with names beneath it (RFC GC):
   // its caret lists them while the row still opens the document. Children are
   // unknown until listed, so the caret is live even before then.
@@ -322,7 +355,7 @@ function PathTreeNode(props: { node: PathNode; depth: number; tabStop?: string }
       rowClassName={
         searchCurrent === node.fullPath ? "search-hit search-current" : hit ? "search-hit" : filterMark
       }
-      card={nodeCard(node, summaries)}
+      card={nodeCard(node, summaries, t("tree.folderType"))}
       count={
         // The slot is on every folder row and stays empty until the runtime
         // sends a count (RFC HA); a document with names below it shows one
@@ -331,10 +364,10 @@ function PathTreeNode(props: { node: PathNode; depth: number; tabStop?: string }
           <span
             className={`etree-count${node.documentsCapped ? " capped" : ""}`}
             aria-label={
-              node.documents !== undefined ? countLabel(node.documents, node.documentsCapped, filtered) : undefined
+              node.documents !== undefined ? countLabel(node.documents, node.documentsCapped, filtered, t) : undefined
             }
           >
-            {node.documents !== undefined ? formatCount(node.documents, node.documentsCapped) : undefined}
+            {node.documents !== undefined ? formatCount(node.documents, node.documentsCapped, format.number) : undefined}
           </span>
         ) : undefined
       }
