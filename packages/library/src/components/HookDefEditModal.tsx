@@ -9,8 +9,10 @@ import {
 import type { DefRow } from "../types";
 import { useLibraryData } from "../lib/dataLayer";
 import { useErrorText } from "../lib/errorText";
+import { editText, type EditMessage } from "../lib/editText";
 import { forkOverlay, sourceHookOverlay } from "../lib/hookDefOverlay";
-import { explainServerError } from "./LibraryEditModal";
+import { explainServerErrorOf } from "./LibraryEditModal";
+import { useLibT } from "../i18n/text";
 
 // HookDefEditModal creates or forks a HookDef: one hook, stored once and named
 // wherever it is used (an agent's hooks, a tool's own hooks, a team). Every
@@ -24,21 +26,22 @@ export interface HookDefEditModalProps {
   onSaved: (row: DefRow) => void;
 }
 
-// hookDefProblem reports what would stop the save, or null.
-export function hookDefProblem(name: string, v: DefValue): string | null {
+// hookDefProblemOf reports what would stop the save, or null. The name and
+// header checks are def-fields' own, and so is their wording (passed as text).
+export function hookDefProblemOf(name: string, v: DefValue): EditMessage | null {
   const n = nameProblem(name.trim());
-  if (n) return n;
-  if (typeof v.event !== "string" || v.event === "") return "choose the event this hook answers";
+  if (n) return { text: n };
+  if (typeof v.event !== "string" || v.event === "") return { key: "hookEdit.problem.event" };
   const body = (v.body ?? {}) as { kind?: string; code?: string; url?: string; headers?: Record<string, string> };
-  if (body.kind !== "code-js" && body.kind !== "http") return "choose the body kind: code-js or http";
+  if (body.kind !== "code-js" && body.kind !== "http") return { key: "hookEdit.problem.bodyKind" };
   if (body.kind === "code-js") {
-    if (!body.code?.trim()) return "a code-js body needs code defining hook(ev)";
-    if (body.url || body.headers) return "a code-js body takes no url or headers";
+    if (!body.code?.trim()) return { key: "hookEdit.problem.codeNeedsCode" };
+    if (body.url || body.headers) return { key: "hookEdit.problem.codeTakesNoUrl" };
   } else {
-    if (!body.url?.startsWith("http://") && !body.url?.startsWith("https://")) return "an http body needs an http:// or https:// url";
-    if (body.code) return "an http body takes no code";
+    if (!body.url?.startsWith("http://") && !body.url?.startsWith("https://")) return { key: "hookEdit.problem.httpNeedsUrl" };
+    if (body.code) return { key: "hookEdit.problem.httpTakesNoCode" };
     const h = headersProblem(body.headers);
-    if (h) return h;
+    if (h) return { text: h };
   }
   return null;
 }
@@ -46,6 +49,7 @@ export function hookDefProblem(name: string, v: DefValue): string | null {
 export default function HookDefEditModal({ mode, forkSource, onClose, onSaved }: HookDefEditModalProps) {
   const data = useLibraryData();
   const errorText = useErrorText();
+  const t = useLibT();
   const [name, setName] = useState(forkSource?.name ?? "");
   const source = sourceHookOverlay(forkSource?.definition);
   const [value, setValue] = useState<DefValue>(source);
@@ -54,9 +58,9 @@ export default function HookDefEditModal({ mode, forkSource, onClose, onSaved }:
   const [err, setErr] = useState<string | null>(null);
 
   const submit = async () => {
-    const problem = hookDefProblem(name, value);
+    const problem = hookDefProblemOf(name, value);
     if (problem) {
-      setErr(problem);
+      setErr(editText(problem, t));
       return;
     }
     setErr(null);
@@ -68,7 +72,7 @@ export default function HookDefEditModal({ mode, forkSource, onClose, onSaved }:
           : await data.forkDef("hookdef", name.trim(), forkOverlay(source, value), promote, forkSource?.def_id);
       onSaved(row);
     } catch (e) {
-      setErr(errorText(e, explainServerError));
+      setErr(errorText(e, (x) => editText(explainServerErrorOf(x), t)));
     } finally {
       setSubmitting(false);
     }
@@ -77,10 +81,16 @@ export default function HookDefEditModal({ mode, forkSource, onClose, onSaved }:
   return (
     <div className="modal-overlay" onClick={submitting ? undefined : onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
-        <h3>{mode === "create" ? "New hook" : `Fork ${forkSource?.name ?? "hook"}`}</h3>
+        <h3>
+          {mode === "create"
+            ? t("hookEdit.titleNew")
+            : forkSource?.name != null
+              ? t("hookEdit.titleFork", { name: forkSource.name })
+              : t("hookEdit.titleForkUnnamed")}
+        </h3>
 
         <div className="library-form-row">
-          <label htmlFor="lib-hook-name">name</label>
+          <label htmlFor="lib-hook-name">{t("edit.name")}</label>
           <input
             id="lib-hook-name" type="text" value={name} placeholder="deny-internal-http"
             disabled={mode === "fork" || submitting} autoFocus={mode === "create"}
@@ -102,16 +112,16 @@ export default function HookDefEditModal({ mode, forkSource, onClose, onSaved }:
           <label>
             <input type="checkbox" checked={promote} disabled={submitting}
               onChange={(e) => setPromote(e.target.checked)} />{" "}
-            Promote immediately (set as active version)
+            {t("edit.promote")}
           </label>
         </div>
 
         {err && <div className="modal-err">{err}</div>}
 
         <div className="modal-buttons">
-          <button type="button" onClick={onClose} disabled={submitting}>Cancel</button>
+          <button type="button" onClick={onClose} disabled={submitting}>{t("edit.cancel")}</button>
           <button type="button" className="primary" onClick={submit} disabled={submitting}>
-            {submitting ? "Saving…" : mode === "create" ? "Create" : "Save fork"}
+            {submitting ? t("edit.saving") : mode === "create" ? t("edit.submit.create") : t("edit.submit.fork")}
           </button>
         </div>
       </div>

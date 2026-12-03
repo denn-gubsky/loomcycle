@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import type { DefRow, LibraryEntry, SubstrateKind } from "../types";
+import { useFormat, type TFunction } from "@loomcycle/i18n";
+import type { DefRow, LibraryEntry } from "../types";
+import type { en } from "../i18n/en";
+import { useLibT } from "../i18n/text";
 import { useLibraryData } from "../lib/dataLayer";
 import { useErrorText } from "../lib/errorText";
 import Splitter from "./Splitter";
@@ -24,12 +27,14 @@ import { DetailHeader, MetaGrid, TreeItem, treeKeyDown } from "./console";
 // (Library calls listAgents / listSkills / etc.); version lineage
 // refreshes on selection change via the injected data layer.
 
+// The substrate kinds the Library browses; each has its own texts (the list's
+// name, its empty states, the "+ New" tooltip) under tree.<kind>.*.
+export type LineageKind = "agentdef" | "skilldef" | "mcpserverdef" | "hookdef";
+
 export interface LineagePanelProps {
-  // Substrate kind used in the listDefVersionsByName data call. Covers
-  // the original three plus the v0.24.0 Integrations families.
-  kind: SubstrateKind;
-  // Human-readable label for the empty-state copy.
-  kindLabel: string;
+  // Substrate kind used in the listDefVersionsByName data call and to pick
+  // the kind's texts.
+  kind: LineageKind;
   // Unified entries — fetched by the parent so the polling
   // strategy stays uniform with other admin pages.
   entries: LibraryEntry[];
@@ -68,7 +73,6 @@ export interface LineagePanelProps {
 
 export default function LineagePanel({
   kind,
-  kindLabel,
   entries,
   splitterStorageKey,
   renderDefinition,
@@ -84,6 +88,9 @@ export default function LineagePanel({
 }: LineagePanelProps) {
   const data = useLibraryData();
   const errorText = useErrorText();
+  const t = useLibT();
+  const f = useFormat();
+  const kindLabel = t(`tree.${kind}.label` as const);
   const [selectedName, setSelectedName] = useState<string>(() =>
     entries.length > 0 ? entries[0]!.name : "",
   );
@@ -263,7 +270,7 @@ export default function LineagePanel({
           onSelect={() => setSelectedName(e.name)}
           tabbable={isSel}
           name={n.label}
-          title={`${e.name} — ${entryCountLabel(e)}${contextWindowLabel(e.context_window) ? ` · context ${contextWindowLabel(e.context_window)}` : ""}`}
+          title={`${e.name} — ${entryCountLabel(e, t)}${contextWindowLabel(e.context_window) ? ` · ${t("tree.entryContext", { size: contextWindowLabel(e.context_window)! })}` : ""}`}
           marks={<EntryMarks e={e} />}
           count={
             e.in_substrate && e.active_def_id && !e.active_retired ? (
@@ -285,32 +292,32 @@ export default function LineagePanel({
     <Splitter storageKey={splitterStorageKey} defaultLeftWidth={320} minLeftWidth={220} minRightWidth={360}>
       <div className="console-pane lib-left">
         <div className="console-toolbar">
-          <div className="console-segmented" role="group" aria-label="Source">
-            {(["all", "dynamic", "static"] as const).map((t) => (
+          <div className="console-segmented" role="group" aria-label={t("tree.source")}>
+            {(["all", "dynamic", "static"] as const).map((tf) => (
               <button
-                key={t}
+                key={tf}
                 type="button"
-                className={typeFilter === t ? "active" : undefined}
-                aria-pressed={typeFilter === t}
-                onClick={() => setTypeFilter(t)}
-                title={t === "dynamic" ? "Only entries the runtime holds" : t === "static" ? "Only entries the yaml declares" : "Every entry"}
+                className={typeFilter === tf ? "active" : undefined}
+                aria-pressed={typeFilter === tf}
+                onClick={() => setTypeFilter(tf)}
+                title={t(`tree.${tf}Title` as const)}
               >
-                {t}
+                {t(`tree.${tf}` as const)}
               </button>
             ))}
           </div>
           <div className="console-toolbar-actions">
-            <label className="lib-check" title="Hide retired / inactive entries">
-              <input type="checkbox" checked={hideRetired} onChange={(e) => setHideRetired(e.target.checked)} /> hide retired
+            <label className="lib-check" title={t("tree.hideRetiredTitle")}>
+              <input type="checkbox" checked={hideRetired} onChange={(e) => setHideRetired(e.target.checked)} /> {t("tree.hideRetired")}
             </label>
             {onImport && (
-              <button type="button" className="console-btn" onClick={onImport} title="Import Claude Code skills / MCP servers">
-                Import…
+              <button type="button" className="console-btn" onClick={onImport} title={t("tree.importTitle")}>
+                {t("tree.import")}
               </button>
             )}
             {onCreateNew && (
-              <button type="button" className="console-btn console-primary" onClick={onCreateNew} title={`New ${newCtaLabel(kind)}`}>
-                + New
+              <button type="button" className="console-btn console-primary" onClick={onCreateNew} title={t(`tree.${kind}.new` as const)}>
+                {t("tree.new")}
               </button>
             )}
           </div>
@@ -318,20 +325,19 @@ export default function LineagePanel({
         <div className="console-find" role="search">
           <input
             type="search"
-            placeholder="filter (doc/ = doc/*)…"
+            placeholder={t("tree.filter")}
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            aria-label="Filter by name"
+            aria-label={t("tree.filterLabel")}
           />
         </div>
         <div className="console-tree-box">
           {entries.length === 0 ? (
             <p className="console-tree-note">
-              No {kindLabel} declared yet. Use the substrate admin API (POST /v1/_{kind})
-              {kind === "hookdef" ? "" : " or add one to loomcycle.yaml"}.
+              {t(`tree.${kind}.empty` as const, { route: `POST /v1/_${kind}` })}
             </p>
           ) : visibleEntries.length === 0 ? (
-            <p className="console-tree-note">No {kindLabel.toLowerCase()} match the current filter.</p>
+            <p className="console-tree-note">{t(`tree.${kind}.noMatch` as const)}</p>
           ) : (
             <ul className="etree" role="tree" aria-label={kindLabel} onKeyDown={treeKeyDown}>
               {renderNodes(nameTree, 0)}
@@ -349,9 +355,9 @@ export default function LineagePanel({
                   <button
                     type="button"
                     onClick={() => onRediscover(selectedName)}
-                    title={`Re-run ${selectedName}'s tools/list handshake and refresh cached tools`}
+                    title={t("lineage.rediscoverTitle", { name: selectedName })}
                   >
-                    Rediscover tools
+                    {t("lineage.rediscover")}
                   </button>
                 )}
                 {shown && onEditRow && (
@@ -359,23 +365,23 @@ export default function LineagePanel({
                     type="button"
                     className={shownStatic || shownActive ? "console-primary" : undefined}
                     onClick={() => onEditRow(shown)}
-                    title={shownStatic ? "First fork bootstraps a v1 from yaml, then attaches this fork as v2." : "Fork a new version from this one"}
+                    title={shownStatic ? t("lineage.editStaticTitle") : t("lineage.editTitle")}
                   >
-                    {shownStatic ? "Edit (forks from yaml)" : `Edit v${shown.version}`}
+                    {shownStatic ? t("lineage.editStatic") : t("lineage.editVersion", { version: shown.version })}
                   </button>
                 )}
                 {shown && onCloneRow && (
                   <button
                     type="button"
                     onClick={() => onCloneRow(shown)}
-                    title="Clone into a NEW agent — seeds a create you can edit, including adding tools (unlike Edit/fork, which can only narrow)"
+                    title={t("lineage.cloneTitle")}
                   >
-                    Clone
+                    {t("lineage.clone")}
                   </button>
                 )}
                 {shown && onPromoteRow && !shownActive && !shownStatic && !shown.retired && (
-                  <button type="button" onClick={() => onPromoteRow(shown)} title="Set this version as the active one">
-                    Promote
+                  <button type="button" onClick={() => onPromoteRow(shown)} title={t("lineage.promoteTitle")}>
+                    {t("lineage.promote")}
                   </button>
                 )}
                 {shown && onRetireRow && !shownStatic && !shown.retired && (
@@ -384,24 +390,20 @@ export default function LineagePanel({
                     className="danger"
                     onClick={() => onRetireRow(shown)}
                     title={
-                      shownActive
-                        ? "Retire the active version (leaves the entry with no active version until you promote another)"
-                        : "Retire this inactive version (stays in lineage; agents stop seeing it)"
+                      shownActive ? t("lineage.retireActiveTitle") : t("lineage.retireTitle")
                     }
                   >
-                    Retire
+                    {t("lineage.retire")}
                   </button>
                 )}
               </>
             }
           />
           <div className="console-detail-body">
-            {versionsErr && <div className="error-banner">Failed to load: {versionsErr}</div>}
+            {versionsErr && <div className="error-banner">{t("lineage.loadFailed", { error: versionsErr })}</div>}
             {!selectedEntry ? (
               <p className="lib-help">
-                {entries.length === 0
-                  ? `No ${kindLabel} yet.`
-                  : `Select one of the ${kindLabel} on the left to see its definition and versions.`}
+                {entries.length === 0 ? t(`tree.${kind}.none` as const) : t(`tree.${kind}.select` as const)}
               </p>
             ) : (
               <>
@@ -410,38 +412,37 @@ export default function LineagePanel({
                   {contextWindowLabel(selectedEntry.context_window) && (
                     <span
                       className="console-mark"
-                      title="The context window a run of this agent starts with: its provider's window, lowered by the agent's own max_context_tokens"
+                      title={t("lineage.contextWindowTitle")}
                     >
-                      context window {contextWindowLabel(selectedEntry.context_window)}
+                      {t("lineage.contextWindow", { size: contextWindowLabel(selectedEntry.context_window)! })}
                     </span>
                   )}
-                  {versionsLoading && <span className="console-mark">loading…</span>}
+                  {versionsLoading && <span className="console-mark">{t("lineage.loading")}</span>}
                 </div>
                 {shown && (
                   <>
                     <div className="lib-shown">
-                      <span className="lib-shown-version">{shownStatic ? "static base" : `v${shown.version}`}</span>
-                      {shownActive && <span className="def-chip def-chip-active">active ★</span>}
-                      {shownStatic && !!effectiveDefID && <span className="def-chip def-chip-effective">effective</span>}
-                      {shown.retired && <span className="def-chip def-chip-retired">retired</span>}
+                      <span className="lib-shown-version">{shownStatic ? t("lineage.staticBase") : `v${shown.version}`}</span>
+                      {shownActive && <span className="def-chip def-chip-active">{t("lineage.active")}</span>}
+                      {shownStatic && !!effectiveDefID && <span className="def-chip def-chip-effective">{t("lineage.effective")}</span>}
+                      {shown.retired && <span className="def-chip def-chip-retired">{t("lineage.retired")}</span>}
                     </div>
                     <MetaGrid
                       rows={[
                         ["def_id", shownStatic ? null : <code key="d">{shown.def_id}</code>],
-                        ["forked from", shown.parent_def_id ? <code key="p">{shown.parent_def_id}</code> : null],
-                        ["created", shown.created_at ? new Date(shown.created_at).toLocaleString() : null],
-                        ["content", shown.content_sha256 ? <code key="c" title={shown.content_sha256}>{shown.content_sha256.slice(0, 20)}…</code> : null],
+                        [t("lineage.forkedFrom"), shown.parent_def_id ? <code key="p">{shown.parent_def_id}</code> : null],
+                        [t("lineage.created"), shown.created_at ? f.dateTime(shown.created_at) : null],
+                        [t("lineage.content"), shown.content_sha256 ? <code key="c" title={shown.content_sha256}>{shown.content_sha256.slice(0, 20)}…</code> : null],
                       ]}
                     />
-                    <div className="console-section-label">definition</div>
+                    <div className="console-section-label">{t("lineage.definition")}</div>
                     <div className="lib-definition">{renderDefinition(shown)}</div>
                   </>
                 )}
                 {versions.length > 0 && (
                   <>
                     <div className="console-section-label">
-                      versions {versions.length}
-                      {versions.length > 1 ? " — select one to show it" : ""}
+                      {t(versions.length > 1 ? "lineage.versionsHeadingSelect" : "lineage.versionsHeading", { count: versions.length })}
                     </div>
                     <LineageTree
                       tree={tree}
@@ -464,15 +465,16 @@ export default function LineagePanel({
 // EntryMarks are a list row's marks: where the entry comes from and any problem
 // with its active version. `all` adds the version count, for the detail's summary.
 function EntryMarks({ e, all }: { e: LibraryEntry; all?: boolean }) {
-  const source = e.in_static && e.in_substrate ? "static + dynamic" : e.in_static ? "static" : "dynamic";
+  const t = useLibT();
+  const source = t(e.in_static && e.in_substrate ? "tree.mark.staticDynamic" : e.in_static ? "tree.mark.static" : "tree.mark.dynamic");
   const inactive = e.in_substrate && !e.in_static && !e.active_def_id && e.live_version_count === 0;
   return (
     <span className="etree-marks">
       {(all || e.in_static) && <span className="console-mark">{source}</span>}
-      {all && e.in_substrate && <span className="console-mark">{entryCountLabel(e)}</span>}
-      {e.in_substrate && e.active_retired && <span className="console-mark console-mark-warn">active retired</span>}
-      {inactive && <span className="console-mark console-mark-warn">inactive</span>}
-      {e.in_substrate && !e.active_def_id && !inactive && <span className="console-mark console-mark-warn">no active</span>}
+      {all && e.in_substrate && <span className="console-mark">{entryCountLabel(e, t)}</span>}
+      {e.in_substrate && e.active_retired && <span className="console-mark console-mark-warn">{t("tree.mark.activeRetired")}</span>}
+      {inactive && <span className="console-mark console-mark-warn">{t("tree.mark.inactive")}</span>}
+      {e.in_substrate && !e.active_def_id && !inactive && <span className="console-mark console-mark-warn">{t("tree.mark.noActive")}</span>}
     </span>
   );
 }
@@ -507,31 +509,14 @@ function entryRetired(e: LibraryEntry): boolean {
   );
 }
 
-function newCtaLabel(kind: SubstrateKind): string {
-  switch (kind) {
-    case "agentdef": return "Agent";
-    case "skilldef": return "Skill";
-    case "mcpserverdef": return "MCP Server";
-    case "webhookdef": return "Webhook";
-    case "a2aservercarddef": return "A2A Server Card";
-    case "a2aagentdef": return "A2A Agent";
-    case "memorybackenddef": return "Memory Backend";
-    case "hookdef": return "Hook";
-    // VolumeDef is FLAT (no lineage); the Volumes tab uses its own flat table,
-    // not LineagePanel, so this label is never rendered for it. The arm keeps
-    // the switch exhaustive over SubstrateKind.
-    case "volumedef": return "Volume";
-  }
-}
-
-function entryCountLabel(e: LibraryEntry): string {
-  if (!e.in_substrate) return "static only";
+function entryCountLabel(e: LibraryEntry, t: TFunction<typeof en>): string {
+  if (!e.in_substrate) return t("lineage.staticOnly");
   const n = e.version_count;
-  const base = `${n} version${n === 1 ? "" : "s"}`;
+  const base = t("lineage.versions", { count: n });
   // When some versions are retired, show the live count too so the operator
   // sees how many are still usable (e.g. "3 versions · 1 live").
   if (e.live_version_count !== undefined && e.live_version_count < n) {
-    return `${base} · ${e.live_version_count} live`;
+    return t("lineage.liveCount", { versions: base, live: e.live_version_count });
   }
   return base;
 }

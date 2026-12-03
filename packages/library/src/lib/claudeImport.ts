@@ -11,8 +11,28 @@
 // js-yaml v4 `load` is the SAFE loader — DEFAULT_SCHEMA has no code-execution
 // tags (the unsafe schema is opt-in). Matches LibraryEditModal's usage.
 import { load as yamlLoad } from "js-yaml";
+import { buildState, makeT } from "@loomcycle/i18n";
 
+import { NAMESPACE, en, type EnKey } from "../i18n/en";
 import type { LibraryEntry } from "../types";
+
+// ImportMessage is what the parser and the preview report: a catalog key and
+// its values, so the modal shows it in the page's language (this file has no
+// React and cannot call the translator hook). importText gives its text.
+export interface ImportMessage {
+  key: EnKey;
+  vars?: Readonly<Record<string, string | number>>;
+}
+
+const englishT = makeT(buildState({}), NAMESPACE, en);
+
+/** The message as text, through `t` (a translator, or English by default). */
+export function importText(
+  m: ImportMessage,
+  t: (key: EnKey, vars?: Readonly<Record<string, string | number>>) => string = englishT,
+): string {
+  return t(m.key, m.vars);
+}
 
 export type ImportKind = "skill" | "mcp-server";
 export type Transport = "http" | "streamable-http" | "stdio";
@@ -35,15 +55,15 @@ export interface ImportCandidate {
   secretRefs: string[];
   /** ${FOO}→${LOOMCYCLE_FOO} rewrites applied (for the preview). */
   envRewrites: EnvRewrite[];
-  warnings: string[];
+  warnings: ImportMessage[];
 }
 
 export interface ParseResult {
   candidates: ImportCandidate[];
   /** Fatal errors — the input could not be parsed into any candidate. */
-  errors: string[];
+  errors: ImportMessage[];
   /** Non-fatal, source-level notes (e.g. an unmapped `registries` block). */
-  warnings: string[];
+  warnings: ImportMessage[];
 }
 
 // ---- name sanitization -------------------------------------------------
@@ -115,7 +135,7 @@ function coerceStringList(v: unknown): string[] {
 export function parseSkillMarkdown(
   text: string,
   fallbackName?: string,
-): { candidate?: ImportCandidate; error?: string } {
+): { candidate?: ImportCandidate; error?: ImportMessage } {
   const norm = text.replace(/\r\n/g, "\n");
   let fm: SkillFrontmatter = {};
   let body = norm;
@@ -133,25 +153,25 @@ export function parseSkillMarkdown(
         const parsed = yamlLoad(fmText);
         if (parsed && typeof parsed === "object") fm = parsed as SkillFrontmatter;
       } catch (e) {
-        return { error: `frontmatter is not valid YAML: ${e instanceof Error ? e.message : String(e)}` };
+        return { error: { key: "import.parse.badYaml", vars: { detail: e instanceof Error ? e.message : String(e) } } };
       }
     }
   }
 
-  const warnings: string[] = [];
+  const warnings: ImportMessage[] = [];
   const originalName = String(fm.name ?? fallbackName ?? "").trim();
   const name = sanitizeDefName(originalName);
   if (!name) {
-    return { error: "skill has no usable name — add a `name:` frontmatter field or set one below." };
+    return { error: { key: "import.parse.noName" } };
   }
   if (name !== originalName && originalName) {
-    warnings.push(`name sanitized: "${originalName}" → "${name}"`);
+    warnings.push({ key: "import.parse.sanitized", vars: { from: originalName, to: name } });
   }
   if (!body.trim()) {
-    return { error: `skill "${name}" has an empty body — the substrate refuses empty skills.` };
+    return { error: { key: "import.parse.emptyBody", vars: { name } } };
   }
   if (body.length > 100 * 1024) {
-    warnings.push("body is large (>100KB) — may exceed the 128 KiB skill body cap.");
+    warnings.push({ key: "import.parse.largeBody" });
   }
 
   const tools = coerceStringList(fm["allowed-tools"] ?? fm.tools);
@@ -212,20 +232,24 @@ function looksLikeServerMap(o: Record<string, unknown>): boolean {
 // parseMcpJson maps an mcp.json / .mcp.json to per-server mcpserverdef
 // candidates. Accepts both `{ mcpServers: {...} }` and a bare `{ name: {...} }`.
 export function parseMcpJson(text: string): ParseResult {
-  const errors: string[] = [];
-  const warnings: string[] = [];
+  const errors: ImportMessage[] = [];
+  const warnings: ImportMessage[] = [];
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(text) as Record<string, unknown>;
   } catch (e) {
-    return { candidates: [], errors: [`not valid JSON: ${e instanceof Error ? e.message : String(e)}`], warnings: [] };
+    return {
+      candidates: [],
+      errors: [{ key: "import.parse.badJson", vars: { detail: e instanceof Error ? e.message : String(e) } }],
+      warnings: [],
+    };
   }
   if (!obj || typeof obj !== "object") {
-    return { candidates: [], errors: ["expected a JSON object of MCP servers"], warnings: [] };
+    return { candidates: [], errors: [{ key: "import.parse.notObject" }], warnings: [] };
   }
 
   if ("registries" in obj) {
-    warnings.push("`registries` block ignored — loomcycle has no remote-registry surface (airgapped-friendly).");
+    warnings.push({ key: "import.parse.registries" });
   }
 
   let servers: Record<string, unknown>;
@@ -236,7 +260,7 @@ export function parseMcpJson(text: string): ParseResult {
   } else {
     return {
       candidates: [],
-      errors: ['no MCP servers found (expected a "mcpServers" object or a bare name→server map)'],
+      errors: [{ key: "import.parse.noServers" }],
       warnings,
     };
   }
@@ -245,17 +269,17 @@ export function parseMcpJson(text: string): ParseResult {
   for (const [rawName, rawSpec] of Object.entries(servers)) {
     if (rawName === "mcpServers" || rawName === "registries") continue;
     if (!rawSpec || typeof rawSpec !== "object") {
-      warnings.push(`server "${rawName}": skipped (not an object)`);
+      warnings.push({ key: "import.parse.serverNotObject", vars: { name: rawName } });
       continue;
     }
     const spec = rawSpec as RawMcpServer;
-    const warns: string[] = [];
+    const warns: ImportMessage[] = [];
     const name = sanitizeDefName(rawName, { mcp: true });
     if (!name) {
-      warnings.push(`server "${rawName}": skipped (name has no usable characters)`);
+      warnings.push({ key: "import.parse.serverNoName", vars: { name: rawName } });
       continue;
     }
-    if (name !== rawName) warns.push(`name sanitized: "${rawName}" → "${name}"`);
+    if (name !== rawName) warns.push({ key: "import.parse.sanitized", vars: { from: rawName, to: name } });
 
     const transport = detectTransport(spec);
     const overlay: Record<string, unknown> = { transport };
@@ -270,7 +294,7 @@ export function parseMcpJson(text: string): ParseResult {
 
     if (transport === "stdio") {
       if (!spec.command) {
-        warnings.push(`server "${rawName}": stdio server has no command — skipped.`);
+        warnings.push({ key: "import.parse.stdioNoCommand", vars: { name: rawName } });
         continue;
       }
       overlay.command = collect(String(spec.command));
@@ -283,7 +307,7 @@ export function parseMcpJson(text: string): ParseResult {
       }
     } else {
       if (!spec.url) {
-        warnings.push(`server "${rawName}": http server has no url — skipped.`);
+        warnings.push({ key: "import.parse.httpNoUrl", vars: { name: rawName } });
         continue;
       }
       overlay.url = collect(String(spec.url));
@@ -310,7 +334,7 @@ export function parseMcpJson(text: string): ParseResult {
   }
 
   if (candidates.length === 0 && errors.length === 0) {
-    errors.push("no importable MCP servers found.");
+    errors.push({ key: "import.parse.noImportable" });
   }
   return { candidates, errors, warnings };
 }
@@ -376,8 +400,8 @@ export interface PreviewRow {
   action: PreviewAction;
   /** For fork: the parent def to hang off (omit → bootstrap-from-static). */
   parentDefId?: string;
-  note?: string; // why fork / why blocked
-  warnings: string[]; // candidate warnings + resolution + capability warnings
+  note?: ImportMessage; // why fork / why blocked
+  warnings: ImportMessage[]; // candidate warnings + resolution + capability warnings
 }
 
 export interface ResolveOpts {
@@ -415,26 +439,24 @@ export function resolvePreview(
         return {
           candidate: c,
           action: "blocked",
-          note: "stdio import is off. Set LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1 (host RCE — operator opt-in), or declare it in yaml mcp_servers:.",
+          note: { key: "import.check.stdioOff" },
           warnings,
         };
       }
       if (c.transport === "stdio") {
-        warnings.push("⚠ stdio runs an arbitrary command on the loomcycle host (RCE-class trust).");
+        warnings.push({ key: "import.check.stdioRce" });
       }
       if (c.transport !== "stdio" && !opts.httpAllowlistConfigured) {
-        warnings.push("no http host allowlist is configured — this will 422 unless the operator lists the host.");
+        warnings.push({ key: "import.check.noAllowlist" });
       }
       if (c.secretRefs.length > 0) {
-        warnings.push(
-          `needs host env: ${c.secretRefs.join(", ")} — a tenant can't set these; ask your operator to provision them (the ref is stored, never the value).`,
-        );
+        warnings.push({ key: "import.check.hostEnv", vars: { vars: c.secretRefs.join(", ") } });
       }
     }
 
     let action: PreviewAction = "create";
     let parentDefId: string | undefined;
-    let note: string | undefined;
+    let note: ImportMessage | undefined;
 
     if (hit) {
       if (c.kind === "skill") {
@@ -442,11 +464,9 @@ export function resolvePreview(
           action = "fork";
           parentDefId =
             hit.active_def_id && !hit.active_def_id.startsWith("static:") ? hit.active_def_id : undefined;
-          note = hit.in_static
-            ? "a skill of this name is defined in yaml — importing forks a tenant version over it."
-            : "an active version exists — importing adds a new version (fork).";
+          note = { key: hit.in_static ? "import.check.skillInYaml" : "import.check.activeExists" };
         } else if (reclaimable(hit)) {
-          note = "a retired version of this name exists — importing reclaims it (new version).";
+          note = { key: "import.check.reclaims" };
         }
       } else {
         // MCP: a tenant MAY create a per-tenant override of a static-named
@@ -454,12 +474,12 @@ export function resolvePreview(
         if (hit.active_def_id && !reclaimable(hit)) {
           action = "fork";
           parentDefId = !hit.active_def_id.startsWith("static:") ? hit.active_def_id : undefined;
-          note = "an active version exists — importing adds a new version (fork).";
+          note = { key: "import.check.activeExists" };
         } else if (hit.in_static && opts.isTenant) {
-          note = "a server of this name is defined in yaml — importing creates a per-tenant override.";
+          note = { key: "import.check.serverOverride" };
         } else if (hit.in_static && !opts.isTenant) {
           action = "fork";
-          note = "a server of this name is defined in yaml — importing forks a version over it.";
+          note = { key: "import.check.serverInYaml" };
         }
       }
     }

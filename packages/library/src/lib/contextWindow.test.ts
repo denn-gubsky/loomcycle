@@ -45,7 +45,6 @@ describe("LineagePanel", () => {
         value: data,
         children: createElement(LineagePanel, {
           kind: "agentdef",
-          kindLabel: "agents",
           entries,
           splitterStorageKey: "t",
           renderDefinition: () => null,

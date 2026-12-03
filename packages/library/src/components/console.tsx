@@ -1,4 +1,5 @@
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
+import { useLibT } from "../i18n/text";
 
 // The two-pane console parts the loomcycle Web UI draws its pages with — tree row,
 // keyboard, detail header and meta grid — on the same global class names
@@ -34,6 +35,7 @@ export function TreeItem({
   className?: string;
   children?: ReactNode;
 }) {
+  const t = useLibT();
   const isOpen = expandable && expanded;
   return (
     <li
@@ -49,7 +51,7 @@ export function TreeItem({
           type="button"
           className="etree-caret"
           tabIndex={-1}
-          aria-label={isOpen ? "collapse" : "expand"}
+          aria-label={t(isOpen ? "tree.collapse" : "tree.expand")}
           aria-expanded={expandable ? isOpen : undefined}
           disabled={!expandable}
           onClick={(e) => {
@@ -132,9 +134,10 @@ export interface Crumb {
 }
 
 export function DetailHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: ReactNode }) {
+  const t = useLibT();
   return (
     <div className="console-detail-header">
-      <nav className="console-crumbs" aria-label="Breadcrumb">
+      <nav className="console-crumbs" aria-label={t("tree.breadcrumb")}>
         <ol>
           {crumbs.map((c, i) => {
             const last = i === crumbs.length - 1;

@@ -13,8 +13,10 @@ import {
 import type { DefRow, LibraryEntry, SubstrateKind } from "../types";
 import { useLibraryData } from "../lib/dataLayer";
 import { useErrorText } from "../lib/errorText";
+import { editText, type EditMessage } from "../lib/editText";
 import { keepHookRemovals } from "../lib/hookDefOverlay";
-import { maskedSecretProblem } from "../lib/maskedSecrets";
+import { maskedSecretProblemOf } from "../lib/maskedSecrets";
+import { useLibT } from "../i18n/text";
 
 // LibraryEditModal — Library admin UI.
 //
@@ -45,7 +47,7 @@ import { maskedSecretProblem } from "../lib/maskedSecrets";
 // On submit, calls createDef() or forkDef() depending on `mode`. On
 // refusal (substrate returns 422), the thrown jsonFetch error contains
 // the `{code:"tool_refused", error:"<human text>", tool:"..."}` envelope
-// — explainServerError() pattern-matches the text and renders a friendlier
+// — explainServerErrorOf() pattern-matches the text and renders a friendlier
 // message above the action buttons.
 //
 // Visual structure mirrors AnswerModal in InterruptInbox.tsx — same
@@ -97,6 +99,11 @@ interface ModelCandidate {
 const AGENT_TIER_SLOTS = ["low", "middle", "high"] as const;
 type TierSlot = (typeof AGENT_TIER_SLOTS)[number];
 
+// The runtime's own numbers the form quotes: config.Sampling.Validate()'s cap
+// on stop sequences, and the fan-out default when max_concurrent_children is 0.
+const MAX_STOP_SEQUENCES = 8;
+const RUNTIME_MAX_CONCURRENT_CHILDREN = 4;
+
 export default function LibraryEditModal({
   kind,
   mode,
@@ -108,6 +115,7 @@ export default function LibraryEditModal({
 }: LibraryEditModalProps) {
   const data = useLibraryData();
   const errorText = useErrorText();
+  const t = useLibT();
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
 
@@ -297,14 +305,9 @@ export default function LibraryEditModal({
       : entries.map(([key, value]) => ({ key, value }));
   });
 
-  const titlePrefix =
-    mode === "create" ? "Create" : mode === "clone" ? "Clone" : "Edit (fork)";
-  const titleLabel =
-    kind === "agent"
-      ? "agent"
-      : kind === "skill"
-        ? "skill"
-        : "MCP server";
+  // One key per (mode, kind): the verb governs the noun's case in uk/ru, so
+  // the two halves cannot be translated apart.
+  const title = t(`edit.title.${mode}.${kind === "mcp-server" ? "mcp" : kind}`);
 
   // ESC closes the modal — small UX nicety matching standard dialog
   // behaviour. Submitting blocks the close path so a mid-flight save
@@ -324,8 +327,8 @@ export default function LibraryEditModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [submitting]);
 
-  const validateLocal = (): string | null => {
-    if (!name.trim()) return "Name is required.";
+  const validateLocal = (): EditMessage | null => {
+    if (!name.trim()) return { key: "edit.problem.nameRequired" };
     if ((mode === "create" || mode === "clone") && existingNames) {
       const hit = existingNames.find((e) => e.name === name.trim());
       // A name is reclaimable when it has NO live active version and isn't
@@ -340,7 +343,7 @@ export default function LibraryEditModal({
         !hit.in_static &&
         (!hit.active_def_id || hit.active_retired === true);
       if (hit && !reclaimable) {
-        return `An entry named "${name.trim()}" already exists. Use Edit (fork) on its row instead.`;
+        return { key: "edit.problem.nameTaken", vars: { name: name.trim() } };
       }
     }
     // The list surface edits the overlay directly, so its values are checked
@@ -350,7 +353,7 @@ export default function LibraryEditModal({
     // negative that buildOverlay would silently drop).
     // Hooks live in the overlay on both surfaces (the form edits them there too).
     if (kind === "agent") {
-      const hookErr = hooksProblem(listOverlay);
+      const hookErr = hooksProblemOf(listOverlay);
       if (hookErr) return hookErr;
     }
     if (kind === "agent" && surface === "list") {
@@ -371,7 +374,7 @@ export default function LibraryEditModal({
         if (raw.trim() === "") continue; // empty = unset = OK
         const n = Number(raw);
         if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
-          return `${label} must be a non-negative integer (got "${raw}").`;
+          return { key: "edit.problem.nonNegativeInteger", vars: { field: label, value: raw } };
         }
       }
       // A code-js agent's behaviour IS its inline body — refuse an empty
@@ -379,7 +382,7 @@ export default function LibraryEditModal({
       // local check is a clearer message). Only enforced for code-js so
       // LLM agents are unaffected.
       if (provider.trim() === "code-js" && !codeBody.trim()) {
-        return "code_body is required for a code-js agent.";
+        return { key: "edit.problem.codeBodyRequired" };
       }
       // Per-tier model rows: trim + drop empty pairs at submit time;
       // here just refuse partial rows (provider without model or
@@ -389,7 +392,7 @@ export default function LibraryEditModal({
           const p = cand.provider.trim();
           const m = cand.model.trim();
           if ((p && !m) || (!p && m)) {
-            return `tier "${slot}": every model row needs both provider AND model (or leave both blank).`;
+            return { key: "edit.problem.tierPartialRow", vars: { tier: slot } };
           }
         }
       }
@@ -410,25 +413,25 @@ export default function LibraryEditModal({
       if (sampErr) return sampErr;
     }
     if (kind === "skill") {
-      if (!skillBody.trim()) return "Skill body is required (substrate refuses empty bodies).";
+      if (!skillBody.trim()) return { key: "edit.problem.skillBodyRequired" };
     }
     if (kind === "mcp-server") {
       const masked =
         mcpTransport === "stdio"
-          ? maskedSecretProblem({ env: mcpEnv })
-          : maskedSecretProblem({ url: mcpUrl, headers: mcpHeaders });
+          ? maskedSecretProblemOf({ env: mcpEnv })
+          : maskedSecretProblemOf({ url: mcpUrl, headers: mcpHeaders });
       if (masked) return masked;
       if (mcpTransport === "stdio") {
-        if (!mcpCommand.trim()) return "Command is required for a stdio server.";
+        if (!mcpCommand.trim()) return { key: "edit.problem.commandRequired" };
       } else {
-        if (!mcpUrl.trim()) return "URL is required.";
+        if (!mcpUrl.trim()) return { key: "edit.problem.urlRequired" };
         try {
           const u = new URL(mcpUrl.trim());
           if (u.protocol !== "http:" && u.protocol !== "https:") {
-            return "URL protocol must be http or https.";
+            return { key: "edit.problem.urlProtocol" };
           }
         } catch {
-          return "URL is not a valid http(s) URI.";
+          return { key: "edit.problem.urlInvalid" };
         }
       }
     }
@@ -634,7 +637,7 @@ export default function LibraryEditModal({
   const handleSubmit = async () => {
     const localErr = validateLocal();
     if (localErr) {
-      setSubmitErr(localErr);
+      setSubmitErr(editText(localErr, t));
       return;
     }
     setSubmitErr(null);
@@ -686,7 +689,7 @@ export default function LibraryEditModal({
       }
       onSaved(row);
     } catch (e) {
-      setSubmitErr(errorText(e, explainServerError));
+      setSubmitErr(errorText(e, (err) => editText(explainServerErrorOf(err), t)));
     } finally {
       setSubmitting(false);
     }
@@ -699,19 +702,19 @@ export default function LibraryEditModal({
         onClick={(e) => e.stopPropagation()}
       >
         <h3>
-          {titlePrefix} {titleLabel}
+          {title}
           {mode === "fork" && forkSource?.def_id?.startsWith("static:") && (
             <span
               className="library-modal-bootstrap-hint"
-              title="The first fork of a yaml-static entry auto-bootstraps a v1 lineage root from cfg before attaching this fork as v2."
+              title={t("edit.forksFromYamlTitle")}
             >
-              {" "}— forks from yaml
+              {" "}{t("edit.forksFromYaml")}
             </span>
           )}
         </h3>
 
         <div className="library-form-row">
-          <label htmlFor="lib-name">name</label>
+          <label htmlFor="lib-name">{t("edit.name")}</label>
           <input
             id="lib-name"
             type="text"
@@ -724,20 +727,20 @@ export default function LibraryEditModal({
         </div>
 
         <div className="library-form-row">
-          <label htmlFor="lib-desc">description</label>
+          <label htmlFor="lib-desc">{t("edit.description")}</label>
           <input
             id="lib-desc"
             type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             disabled={submitting}
-            placeholder="short summary"
+            placeholder={t("edit.descriptionPlaceholder")}
           />
         </div>
 
         {kind === "agent" && (
           <div className="library-form-row library-surface-switch">
-            <div className="library-surface-tabs" role="tablist" aria-label="Edit surface">
+            <div className="library-surface-tabs" role="tablist" aria-label={t("edit.surface.label")}>
               <button
                 type="button"
                 role="tab"
@@ -746,7 +749,7 @@ export default function LibraryEditModal({
                 onClick={showForm}
                 disabled={submitting}
               >
-                Form
+                {t("edit.surface.form")}
               </button>
               <button
                 type="button"
@@ -756,13 +759,13 @@ export default function LibraryEditModal({
                 onClick={showList}
                 disabled={submitting}
               >
-                All parameters
+                {t("edit.surface.list")}
               </button>
             </div>
             <span className="library-modal-field-hint">
               {surface === "form"
-                ? "The common fields. Switch for every parameter this agent has."
-                : `Every parameter, ${agentDefRegistry.fields.length - 1} of them, with a hint each. Empty = inherited.`}
+                ? t("edit.surface.formHint")
+                : t("edit.surface.listHint", { count: agentDefRegistry.fields.length - 1 })}
             </span>
           </div>
         )}
@@ -884,7 +887,7 @@ export default function LibraryEditModal({
               onChange={(e) => setPromote(e.target.checked)}
               disabled={submitting}
             />{" "}
-            Promote immediately (set as active version)
+            {t("edit.promote")}
           </label>
         </div>
 
@@ -892,7 +895,7 @@ export default function LibraryEditModal({
 
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("edit.cancel")}
           </button>
           <button
             type="button"
@@ -901,12 +904,12 @@ export default function LibraryEditModal({
             disabled={submitting}
           >
             {submitting
-              ? "Saving…"
+              ? t("edit.saving")
               : mode === "create"
-                ? "Create"
+                ? t("edit.submit.create")
                 : mode === "clone"
-                  ? "Clone"
-                  : "Save fork"}
+                  ? t("edit.submit.clone")
+                  : t("edit.submit.fork")}
           </button>
         </div>
       </div>
@@ -970,6 +973,7 @@ interface AgentFieldsProps {
 }
 
 function AgentFields(props: AgentFieldsProps) {
+  const t = useLibT();
   const addCandidate = (slot: TierSlot) => {
     props.setModelsByTier({
       ...props.modelsByTier,
@@ -1000,18 +1004,15 @@ function AgentFields(props: AgentFieldsProps) {
         // grid (v0.11.6) meant an operator forking just to tweak
         // system_prompt would Save without ever seeing the warning.
         <div className="library-models-warning">
-          ⚠ This definition has custom tier name
-          {props.droppedCustomTiers.length === 1 ? "" : "s"}{" "}
-          <code>{props.droppedCustomTiers.join(", ")}</code> that this
-          modal does not render. The substrate's overlay merge does a
-          full replacement of <code>models</code>, so if any standard
-          tier (low / middle / high) below has a candidate, those
-          custom tiers will be dropped from the fork. Edit via yaml to
-          preserve them.
+          {t.rich("edit.agent.customTiers", {
+            count: props.droppedCustomTiers.length,
+            tiers: <code>{props.droppedCustomTiers.join(", ")}</code>,
+            models: <code>models</code>,
+          })}
         </div>
       )}
       <div className="library-form-row library-form-row-quad">
-        <label htmlFor="lib-provider">provider</label>
+        <label htmlFor="lib-provider">{t("edit.agent.provider")}</label>
         <input
           id="lib-provider"
           type="text"
@@ -1020,7 +1021,7 @@ function AgentFields(props: AgentFieldsProps) {
           disabled={props.submitting}
           placeholder="anthropic"
         />
-        <label htmlFor="lib-model">model</label>
+        <label htmlFor="lib-model">{t("edit.agent.model")}</label>
         <input
           id="lib-model"
           type="text"
@@ -1031,7 +1032,7 @@ function AgentFields(props: AgentFieldsProps) {
         />
       </div>
       <div className="library-form-row library-form-row-quad">
-        <label htmlFor="lib-tier">tier</label>
+        <label htmlFor="lib-tier">{t("edit.agent.tier")}</label>
         <input
           id="lib-tier"
           type="text"
@@ -1040,7 +1041,7 @@ function AgentFields(props: AgentFieldsProps) {
           disabled={props.submitting}
           placeholder="standard"
         />
-        <label htmlFor="lib-effort">effort</label>
+        <label htmlFor="lib-effort">{t("edit.agent.effort")}</label>
         <input
           id="lib-effort"
           type="text"
@@ -1053,9 +1054,9 @@ function AgentFields(props: AgentFieldsProps) {
 
       <div className="library-form-row">
         <label htmlFor="lib-system-prompt">
-          system prompt
+          {t("edit.agent.systemPrompt")}
           <span className="library-modal-field-hint">
-            {" "}— freetext markdown; raw newlines preserved
+            {" "}{t("edit.agent.systemPromptHint")}
           </span>
         </label>
         <textarea
@@ -1066,16 +1067,16 @@ function AgentFields(props: AgentFieldsProps) {
           disabled={props.submitting}
           rows={10}
           spellCheck={false}
-          placeholder="You are a researcher. Follow these rules…"
+          placeholder={t("edit.agent.systemPromptPlaceholder")}
         />
       </div>
 
       {props.provider.trim() === "code-js" && (
         <div className="library-form-row">
           <label htmlFor="lib-code-body">
-            code body
+            {t("edit.agent.codeBody")}
             <span className="library-modal-field-hint">
-              {" "}— inline JavaScript orchestrator (RFC J)
+              {" "}{t("edit.agent.codeBodyHint")}
             </span>
           </label>
           <textarea
@@ -1093,9 +1094,9 @@ function AgentFields(props: AgentFieldsProps) {
 
       <div className="library-form-row">
         <label htmlFor="lib-tools">
-          tools
+          {t("edit.tools")}
           <span className="library-modal-field-hint">
-            {" "}— comma-separated tool names (Read, WebFetch, Memory…)
+            {" "}{t("edit.agent.toolsHint")}
           </span>
         </label>
         <input
@@ -1110,11 +1111,10 @@ function AgentFields(props: AgentFieldsProps) {
 
       <div className="library-form-row">
         <label htmlFor="lib-skills">
-          skills
+          {t("edit.agent.skills")}
           <span className="library-modal-field-hint">
-            {" "}— pattern allowlist for on-demand skills (governs list / use /
-            author): e.g. <code>doc/*</code> allows only doc/* skills,{" "}
-            <code>-*</code> forbids all. Empty = allow all.
+            {" "}
+            {t.rich("edit.agent.skillsHint", { allowOnly: <code>doc/*</code>, denyAll: <code>-*</code> })}
           </span>
         </label>
         <input
@@ -1136,7 +1136,7 @@ function AgentFields(props: AgentFieldsProps) {
           value={props.maxTokens}
           onChange={(e) => props.setMaxTokens(e.target.value)}
           disabled={props.submitting}
-          placeholder="0 = default"
+          placeholder={t("edit.agent.zeroDefault")}
         />
         <label htmlFor="lib-max-iterations">max_iterations</label>
         <input
@@ -1146,7 +1146,7 @@ function AgentFields(props: AgentFieldsProps) {
           value={props.maxIterations}
           onChange={(e) => props.setMaxIterations(e.target.value)}
           disabled={props.submitting}
-          placeholder="0 = default"
+          placeholder={t("edit.agent.zeroDefault")}
         />
       </div>
 
@@ -1159,7 +1159,7 @@ function AgentFields(props: AgentFieldsProps) {
           value={props.maxContextTokens}
           onChange={(e) => props.setMaxContextTokens(e.target.value)}
           disabled={props.submitting}
-          placeholder="0 = provider default"
+          placeholder={t("edit.agent.zeroProviderDefault")}
         />
         <label htmlFor="lib-internal">internal</label>
         <div className="library-checkbox-group">
@@ -1171,17 +1171,16 @@ function AgentFields(props: AgentFieldsProps) {
               onChange={(e) => props.setInternal(e.target.checked)}
               disabled={props.submitting}
             />{" "}
-            maintenance plumbing
+            {t("edit.agent.internalCheckbox")}
           </label>
         </div>
       </div>
       <p className="library-modal-field-hint">
-        <code>max_context_tokens</code> is the INPUT window, not the output cap —
-        on a local model it sets that agent&rsquo;s own <code>num_ctx</code>, so a
-        smaller window is a cheaper, faster call. <code>internal</code> keeps the
-        agent&rsquo;s sessions out of the chat surfaces, which is also what stops a
-        consolidation pass reading them back as material; it can be turned ON here
-        but not off — clearing it needs a new def.
+        {t.rich("edit.agent.contextHint", {
+          maxContext: <code>max_context_tokens</code>,
+          numCtx: <code>num_ctx</code>,
+          internal: <code>internal</code>,
+        })}
       </p>
 
       <div className="library-form-row library-form-row-quad">
@@ -1193,7 +1192,7 @@ function AgentFields(props: AgentFieldsProps) {
           value={props.memoryQuotaBytes}
           onChange={(e) => props.setMemoryQuotaBytes(e.target.value)}
           disabled={props.submitting}
-          placeholder="0 = use global default"
+          placeholder={t("edit.agent.zeroGlobalDefault")}
         />
         <label>memory_scopes</label>
         <div className="library-checkbox-group">
@@ -1232,9 +1231,7 @@ function AgentFields(props: AgentFieldsProps) {
         <label htmlFor="lib-max-concurrent-children">
           max_concurrent_children
           <span className="library-modal-field-hint">
-            {" "}— cap on Agent.parallel_spawn fan-out from this agent;
-            0 = use runtime default (4). Sequential Agent.spawn is
-            unaffected.
+            {" "}{t("edit.agent.maxChildrenHint", { n: RUNTIME_MAX_CONCURRENT_CHILDREN })}
           </span>
         </label>
         <input
@@ -1244,16 +1241,15 @@ function AgentFields(props: AgentFieldsProps) {
           value={props.maxConcurrentChildren}
           onChange={(e) => props.setMaxConcurrentChildren(e.target.value)}
           disabled={props.submitting}
-          placeholder="0 = default"
+          placeholder={t("edit.agent.zeroDefault")}
         />
       </div>
 
       <div className="library-form-row">
         <label htmlFor="lib-providers">
-          providers
+          {t("edit.agent.providers")}
           <span className="library-modal-field-hint">
-            {" "}— comma-separated priority list; overrides library
-            ProviderPriority when set
+            {" "}{t("edit.agent.providersHint")}
           </span>
         </label>
         <input
@@ -1268,11 +1264,9 @@ function AgentFields(props: AgentFieldsProps) {
 
       <div className="library-form-row">
         <label>
-          models (per-tier)
+          {t("edit.agent.models")}
           <span className="library-modal-field-hint">
-            {" "}— per-tier candidate list; model may be a literal model name
-            or an alias from the top-level models: map (e.g. local-gemma);
-            leave a tier empty to inherit from the library Tiers map
+            {" "}{t("edit.agent.modelsHint")}
           </span>
         </label>
         <div className="library-models-grid">
@@ -1286,19 +1280,19 @@ function AgentFields(props: AgentFieldsProps) {
                   onClick={() => addCandidate(slot)}
                   disabled={props.submitting}
                 >
-                  + add candidate
+                  {t("edit.agent.addCandidate")}
                 </button>
               </div>
               {props.modelsByTier[slot].length === 0 && (
                 <span className="library-modal-field-hint">
-                  (inherits library default)
+                  {t("edit.agent.inheritsDefault")}
                 </span>
               )}
               {props.modelsByTier[slot].map((c, i) => (
                 <div key={i} className="library-models-candidate-row">
                   <input
                     type="text"
-                    placeholder="provider"
+                    placeholder={t("edit.agent.provider")}
                     value={c.provider}
                     onChange={(e) =>
                       updateCandidate(slot, i, { provider: e.target.value })
@@ -1307,7 +1301,7 @@ function AgentFields(props: AgentFieldsProps) {
                   />
                   <input
                     type="text"
-                    placeholder="model or alias"
+                    placeholder={t("edit.agent.modelOrAlias")}
                     value={c.model}
                     onChange={(e) =>
                       updateCandidate(slot, i, { model: e.target.value })
@@ -1318,7 +1312,7 @@ function AgentFields(props: AgentFieldsProps) {
                     type="button"
                     onClick={() => removeCandidate(slot, i)}
                     disabled={props.submitting}
-                    title="remove"
+                    title={t("edit.remove")}
                   >
                     ×
                   </button>
@@ -1331,10 +1325,9 @@ function AgentFields(props: AgentFieldsProps) {
 
       <div className="library-form-row">
         <label>
-          sampling
+          {t("edit.agent.sampling")}
           <span className="library-modal-field-hint">
-            {" "}— per-agent LLM sampling; blank = provider default,
-            0 = explicit (temperature 0 is deterministic)
+            {" "}{t("edit.agent.samplingHint")}
           </span>
         </label>
       </div>
@@ -1347,7 +1340,7 @@ function AgentFields(props: AgentFieldsProps) {
           value={props.sampTemperature}
           onChange={(e) => props.setSampTemperature(e.target.value)}
           disabled={props.submitting}
-          placeholder="blank = default; 0 = deterministic"
+          placeholder={t("edit.agent.temperaturePlaceholder")}
         />
         <label htmlFor="lib-samp-top-p">top_p</label>
         <input
@@ -1380,7 +1373,7 @@ function AgentFields(props: AgentFieldsProps) {
           value={props.sampSeed}
           onChange={(e) => props.setSampSeed(e.target.value)}
           disabled={props.submitting}
-          placeholder="reproducibility (OpenAI/Gemini/Ollama)"
+          placeholder={t("edit.agent.seedPlaceholder")}
         />
       </div>
       <div className="library-form-row library-form-row-quad">
@@ -1409,7 +1402,7 @@ function AgentFields(props: AgentFieldsProps) {
         <label htmlFor="lib-samp-stop">
           stop
           <span className="library-modal-field-hint">
-            {" "}— comma-separated stop sequences (max 8)
+            {" "}{t("edit.agent.stopHint", { max: MAX_STOP_SEQUENCES })}
           </span>
         </label>
         <input
@@ -1432,13 +1425,14 @@ function SkillFields(props: {
   setBody: (v: string) => void;
   submitting: boolean;
 }) {
+  const t = useLibT();
   return (
     <>
       <div className="library-form-row">
         <label htmlFor="lib-skill-tools">
-          tools
+          {t("edit.tools")}
           <span className="library-modal-field-hint">
-            {" "}— comma-separated; must be a subset of the calling agent's tools
+            {" "}{t("edit.skill.toolsHint")}
           </span>
         </label>
         <input
@@ -1451,7 +1445,7 @@ function SkillFields(props: {
         />
       </div>
       <div className="library-form-row">
-        <label htmlFor="lib-skill-body">body (markdown — required)</label>
+        <label htmlFor="lib-skill-body">{t("edit.skill.body")}</label>
         <textarea
           id="lib-skill-body"
           className="library-prompt-textarea mono"
@@ -1460,7 +1454,7 @@ function SkillFields(props: {
           disabled={props.submitting}
           rows={12}
           spellCheck={false}
-          placeholder="# Skill instructions in markdown…"
+          placeholder={t("edit.skill.bodyPlaceholder")}
         />
       </div>
     </>
@@ -1477,6 +1471,7 @@ function KVGrid(props: {
   valuePlaceholder: string;
   submitting: boolean;
 }) {
+  const t = useLibT();
   const update = (i: number, patch: Partial<{ key: string; value: string }>) => {
     const next = [...props.rows];
     next[i] = { ...next[i]!, ...patch };
@@ -1500,7 +1495,7 @@ function KVGrid(props: {
           onClick={add}
           disabled={props.submitting}
         >
-          + add row
+          {t("edit.mcp.addRow")}
         </button>
       </label>
       <div className="library-headers-grid">
@@ -1524,7 +1519,7 @@ function KVGrid(props: {
               type="button"
               onClick={() => remove(i)}
               disabled={props.submitting}
-              title="remove"
+              title={t("edit.remove")}
             >
               ×
             </button>
@@ -1551,11 +1546,12 @@ function McpFields(props: {
   stdioAllowed: boolean;
   submitting: boolean;
 }) {
+  const t = useLibT();
   const isStdio = props.transport === "stdio";
   return (
     <>
       <div className="library-form-row">
-        <label>transport</label>
+        <label>{t("edit.mcp.transport")}</label>
         <div className="library-radio-group">
           <label>
             <input
@@ -1593,7 +1589,7 @@ function McpFields(props: {
             </label>
           ) : (
             <span className="library-radio-note">
-              stdio disabled (operator sets LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1)
+              {t("edit.mcp.stdioDisabled", { setting: ALLOW_DYNAMIC_STDIO })}
             </span>
           )}
         </div>
@@ -1602,9 +1598,9 @@ function McpFields(props: {
         <>
           <div className="library-form-row">
             <label htmlFor="lib-mcp-command">
-              command
+              {t("edit.mcp.command")}
               <span className="library-modal-field-hint">
-                {" "}— runs on the loomcycle host (arbitrary command, RCE-class trust)
+                {" "}{t("edit.mcp.commandHint")}
               </span>
             </label>
             <input
@@ -1618,8 +1614,8 @@ function McpFields(props: {
           </div>
           <div className="library-form-row">
             <label htmlFor="lib-mcp-args">
-              args
-              <span className="library-modal-field-hint"> — comma-separated</span>
+              {t("edit.mcp.args")}
+              <span className="library-modal-field-hint"> {t("edit.mcp.commaSeparated")}</span>
             </label>
             <input
               id="lib-mcp-args"
@@ -1631,18 +1627,18 @@ function McpFields(props: {
             />
           </div>
           <KVGrid
-            label="env"
+            label={t("edit.mcp.env")}
             rows={props.env}
             setRows={props.setEnv}
             keyPlaceholder="ENV_NAME"
-            valuePlaceholder="value (e.g. ${LOOMCYCLE_X_TOKEN})"
+            valuePlaceholder={t("edit.mcp.valueExample", { example: "${LOOMCYCLE_X_TOKEN}" })}
             submitting={props.submitting}
           />
         </>
       ) : (
         <>
           <div className="library-form-row">
-            <label htmlFor="lib-mcp-url">url</label>
+            <label htmlFor="lib-mcp-url">{t("edit.mcp.url")}</label>
             <input
               id="lib-mcp-url"
               type="text"
@@ -1653,11 +1649,11 @@ function McpFields(props: {
             />
           </div>
           <KVGrid
-            label="headers"
+            label={t("edit.mcp.headers")}
             rows={props.headers}
             setRows={props.setHeaders}
-            keyPlaceholder="header-name"
-            valuePlaceholder="value (e.g. Bearer ${LOOMCYCLE_X_TOKEN})"
+            keyPlaceholder={t("edit.mcp.headerName")}
+            valuePlaceholder={t("edit.mcp.valueExample", { example: "Bearer ${LOOMCYCLE_X_TOKEN}" })}
             submitting={props.submitting}
           />
         </>
@@ -1898,22 +1894,30 @@ function pickSamplingStop(def: unknown): string[] {
 // number input is an affordance, not a guard — a pasted value reaches state.
 // hooksProblem names the first hook entry the runtime would refuse, with where
 // it is, so the save stops beside the fix instead of on a server error.
-export function hooksProblem(ov: DefValue): string | null {
+// The entry's own problem is def-fields' wording (English in def-fields 0.5.0),
+// carried as a value; only the "where" around it is this package's.
+export function hooksProblemOf(ov: DefValue): EditMessage | null {
   for (const [event, list] of Object.entries(asEventHooks(ov.hooks))) {
     for (const e of list) {
       const p = entryProblem(e);
-      if (p) return `hooks · ${event}: ${p}`;
+      if (p) return { key: "edit.problem.hook", vars: { event, problem: p } };
     }
   }
   for (const [tool, ev] of Object.entries(asToolHooks(ov.tool_hooks))) {
     for (const [event, list] of Object.entries(ev)) {
       for (const e of list) {
         const p = entryProblem(e);
-        if (p) return `tool hooks · ${tool} ${event}: ${p}`;
+        if (p) return { key: "edit.problem.toolHook", vars: { tool, event, problem: p } };
       }
     }
   }
   return null;
+}
+
+/** hooksProblem is hooksProblemOf in English. */
+export function hooksProblem(ov: DefValue): string | null {
+  const p = hooksProblemOf(ov);
+  return p ? editText(p) : null;
 }
 
 // AgentHooksFields is the form surface's hooks section. Hooks are not form-owned
@@ -1934,17 +1938,18 @@ function AgentHooksFields({
     else next[key] = v;
     setValue(next);
   };
+  const t = useLibT();
   return (
     <>
       <div className="library-form-row">
-        <label>hooks</label>
+        <label>{t("edit.agent.hooks")}</label>
         <div className="loomcycle-def-fields library-hooks-control">
           <HookEventsControl value={value.hooks} events={AGENT_HOOK_EVENTS} hookNames={hookNames}
             disabled={submitting} onChange={(v) => setKey("hooks", v)} />
         </div>
       </div>
       <div className="library-form-row">
-        <label>tool hooks</label>
+        <label>{t("edit.agent.toolHooks")}</label>
         <div className="loomcycle-def-fields library-hooks-control">
           <ToolHooksControl value={value.tool_hooks} tools={tools} hookNames={hookNames}
             disabled={submitting} onChange={(v) => setKey("tool_hooks", v)} />
@@ -1954,7 +1959,7 @@ function AgentHooksFields({
   );
 }
 
-function validateAgentOverlay(ov: DefValue): string | null {
+function validateAgentOverlay(ov: DefValue): EditMessage | null {
   const ints: string[] = [
     "max_tokens",
     "max_context_tokens",
@@ -1967,11 +1972,11 @@ function validateAgentOverlay(ov: DefValue): string | null {
     if (raw.trim() === "") continue;
     const n = Number(raw);
     if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
-      return `${key} must be a non-negative integer (got "${raw}").`;
+      return { key: "edit.problem.nonNegativeInteger", vars: { field: key, value: raw } };
     }
   }
   if (pickString(ov, "provider") === "code-js" && !pickString(ov, "code_body").trim()) {
-    return "code_body is required for a code-js agent.";
+    return { key: "edit.problem.codeBodyRequired" };
   }
   return validateSampling({
     temperature: pickNestedNumberAsString(ov, "sampling", "temperature"),
@@ -1995,30 +2000,30 @@ function validateSampling(v: {
   presence_penalty: string;
   seed: string;
   stop: string;
-}): string | null {
+}): EditMessage | null {
   const range = (
     raw: string,
     label: string,
     lo: number,
     hi: number,
-  ): string | null => {
+  ): EditMessage | null => {
     const t = raw.trim();
     if (t === "") return null;
     const n = Number(t);
-    if (!Number.isFinite(n)) return `${label} must be a number (got "${raw}").`;
-    if (n < lo || n > hi) return `${label} must be between ${lo} and ${hi}.`;
+    if (!Number.isFinite(n)) return { key: "edit.problem.notNumber", vars: { field: label, value: raw } };
+    if (n < lo || n > hi) return { key: "edit.problem.outOfRange", vars: { field: label, min: lo, max: hi } };
     return null;
   };
   const intMin = (
     raw: string,
     label: string,
     lo: number,
-  ): string | null => {
+  ): EditMessage | null => {
     const t = raw.trim();
     if (t === "") return null;
     const n = Number(t);
-    if (!Number.isInteger(n)) return `${label} must be an integer (got "${raw}").`;
-    if (n < lo) return `${label} must be ≥ ${lo}.`;
+    if (!Number.isInteger(n)) return { key: "edit.problem.notInteger", vars: { field: label, value: raw } };
+    if (n < lo) return { key: "edit.problem.belowMin", vars: { field: label, min: lo } };
     return null;
   };
   return (
@@ -2029,9 +2034,9 @@ function validateSampling(v: {
     range(v.presence_penalty, "presence_penalty", -2, 2) ??
     (v.seed.trim() === "" || Number.isInteger(Number(v.seed))
       ? null
-      : `seed must be an integer (got "${v.seed}").`) ??
-    (parseCommaList(v.stop).length > 8
-      ? "stop accepts at most 8 sequences."
+      : { key: "edit.problem.notInteger", vars: { field: "seed", value: v.seed } }) ??
+    (parseCommaList(v.stop).length > MAX_STOP_SEQUENCES
+      ? { key: "edit.problem.tooManyStops", vars: { count: MAX_STOP_SEQUENCES } }
       : null)
   );
 }
@@ -2046,7 +2051,7 @@ function parseCommaList(s: string): string[] {
     .filter((t) => t.length > 0);
 }
 
-// explainServerError unwraps the jsonFetch thrown-Error message —
+// explainServerErrorOf unwraps the jsonFetch thrown-Error message —
 // `<status> <statusText>: {"code":"tool_refused","error":"...","tool":"X"}`
 // — and maps the inner human-text to a friendlier message via substring
 // matching. Falls back to the raw text when the pattern doesn't match.
@@ -2057,7 +2062,15 @@ function parseCommaList(s: string): string[] {
 // matching on stable substrings ("matches a static cfg.", "not allowed",
 // etc.) keeps the UI useful without forcing a substrate-side error-code
 // taxonomy redesign.
-export function explainServerError(e: unknown): string {
+
+// The operator settings the messages name: identifiers, passed as values so
+// no translation can alter them.
+const ALLOW_DYNAMIC_STDIO = "LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1";
+const HOST_ALLOWLIST = "LOOMCYCLE_HTTP_HOST_ALLOWLIST";
+
+/** A catalog message for a refusal
+ *  it recognizes, else the runtime's own text (data, shown as it came). */
+export function explainServerErrorOf(e: unknown): EditMessage {
   const raw = e instanceof Error ? e.message : String(e);
   // jsonFetch throws "<status> <statusText>: <body>"; pull the JSON body
   const jsonIdx = raw.indexOf("{");
@@ -2083,39 +2096,39 @@ export function explainServerError(e: unknown): string {
     innerText.includes("matches a static cfg.") ||
     innerText.includes("matches a static SKILL.md entry")
   ) {
-    return "An entry with this name is defined in yaml. Pick a different name.";
+    return { key: "edit.server.staticName" };
   }
   // Fork-with-no-parent surfaces internal env var names + path text
   // ("LOOMCYCLE_SKILLS_ROOT unset", "static cfg.Agents entry") in the
   // raw fallback. Catch it explicitly so operators see Create vs Edit
   // guidance instead of a confusing config dump.
   if (innerText.includes("has neither a DB version nor a static")) {
-    return "No existing version found for this name. Use Create instead of Edit.";
+    return { key: "edit.server.noVersion" };
   }
   if (innerText.includes("not configured (no Store backend)")) {
-    return "Substrate is not configured. Set up a store backend in loomcycle.yaml.";
+    return { key: "edit.server.noStore" };
   }
   if (innerText.includes("not configured (no Config")) {
-    return "Substrate is not configured. Operator's root config is missing.";
+    return { key: "edit.server.noConfig" };
   }
   if (innerText.includes("not allowed for dynamic registration")) {
-    return "stdio MCP servers require the operator to set LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1 (host RCE opt-in), or declare the server in yaml mcp_servers:.";
+    return { key: "edit.server.stdioNotAllowed", vars: { setting: ALLOW_DYNAMIC_STDIO } };
   }
   if (innerText.includes("tools") && innerText.includes("widen")) {
-    return "Fork can't add tools beyond the calling agent's ceiling. Trim tools.";
+    return { key: "edit.server.toolsWiden" };
   }
   if (innerText.includes("body is required") || innerText.includes("empty")) {
-    return "Body cannot be empty.";
+    return { key: "edit.server.emptyBody" };
   }
   if (innerText.includes("not a valid http")) {
-    return "URL is not a valid http(s) URI.";
+    return { key: "edit.problem.urlInvalid" };
   }
   if (innerText.includes("not in") && innerText.includes("HOST_ALLOWLIST")) {
-    return "URL host is not in LOOMCYCLE_HTTP_HOST_ALLOWLIST. Add it to operator yaml first.";
+    return { key: "edit.server.hostNotAllowed", vars: { setting: HOST_ALLOWLIST } };
   }
   if (innerText.includes("missing required field")) {
-    return innerText;
+    return { text: innerText };
   }
   // Fallback — surface the raw inner text from the substrate tool.
-  return innerText || raw;
+  return { text: innerText || raw };
 }
