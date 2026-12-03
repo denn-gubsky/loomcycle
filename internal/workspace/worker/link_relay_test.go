@@ -19,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -356,5 +357,52 @@ func TestLinkRelay_ParsesOnlyItsReadyLine(t *testing.T) {
 		if _, _, ok := parseLinkRelayReady(line); ok {
 			t.Errorf("parsed %q", line)
 		}
+	}
+}
+
+// silentStarts is a host engine whose started programs never say where they
+// listen: a relay start that waits until its deadline.
+type silentStarts struct{ engine.Engine }
+
+func (s silentStarts) Start(ctx context.Context, req engine.StartRequest) (engine.Process, error) {
+	req.Argv, req.Command = []string{"sleep", "60"}, ""
+	return s.Engine.Start(ctx, req)
+}
+
+// A relay start ends with the caller's ctx, and the workspace's removal
+// does not wait out the start: it cancels it.
+func TestLinkRelay_AStartEndsWithItsCtxAndWithRemoval(t *testing.T) {
+	w, root := newTestWorker(t)
+	t.Cleanup(w.servers.Close)
+	w.engine = silentStarts{w.engine}
+	w.opt.Engine = workspace.EngineContainer
+	real := filepath.Join(root, "ws1")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := w.linkURL(ctx, "ws1", real); err == nil {
+		t.Fatal("a relay that never got ready gave an address")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("the start took %v past its ctx", d)
+	}
+	errc := make(chan error, 1)
+	go func() {
+		_, err := w.linkURL(context.Background(), "ws1", real)
+		errc <- err
+	}()
+	time.Sleep(300 * time.Millisecond) // the start is under way
+	start = time.Now()
+	w.servers.dropLink("ws1")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("removal waited %v for a relay start", d)
+	}
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Fatal("a start cancelled by removal gave an address")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start did not end with the removal")
 	}
 }

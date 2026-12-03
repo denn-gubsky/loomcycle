@@ -68,11 +68,22 @@ type linkServer struct {
 	stop func()
 	done <-chan struct{}
 	gone bool
+	// startMu guards closing and cancelStart: close cancels a start in
+	// progress, so it never waits out relayReady behind mu.
+	startMu     sync.Mutex
+	closing     bool
+	cancelStart context.CancelFunc
 }
 
 // close ends the address for good: its workspace is gone or the worker is
 // closing.
 func (l *linkServer) close() {
+	l.startMu.Lock()
+	l.closing = true
+	if l.cancelStart != nil {
+		l.cancelStart()
+	}
+	l.startMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.gone = true
@@ -217,13 +228,30 @@ func (w *worker) linkURL(ctx context.Context, id, real string) (string, error) {
 			return l.url, nil
 		}
 	}
+	// The start waits for the caller's ctx and for close, which cancels it.
+	// What it starts outlives both: the engines do not bind a started
+	// program to the ctx.
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	l.startMu.Lock()
+	if l.closing {
+		l.startMu.Unlock()
+		return "", errLinkClosed
+	}
+	l.cancelStart = cancel
+	l.startMu.Unlock()
+	defer func() {
+		l.startMu.Lock()
+		l.cancelStart = nil
+		l.startMu.Unlock()
+	}()
 	var (
 		u    string
 		stop func()
 		done <-chan struct{}
 	)
 	if w.opt.Engine == workspace.EngineContainer {
-		u, stop, done, err = w.relayLink(ctx, id, real)
+		u, stop, done, err = w.relayLink(sctx, id, real)
 	} else {
 		u, stop, done, err = w.hostLink(id)
 	}

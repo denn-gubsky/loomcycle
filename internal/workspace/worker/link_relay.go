@@ -107,6 +107,8 @@ func (w *worker) relayLink(ctx context.Context, id, real string) (string, func()
 	case rd = <-got:
 	case <-time.After(relayReady):
 		rd.err = errors.New("the relay did not start in time")
+	case <-ctx.Done():
+		rd.err = ctx.Err()
 	}
 	if rd.err != nil {
 		stop()
