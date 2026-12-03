@@ -93,7 +93,7 @@ func quoteTenant(t string) string {
 // ?tenant= IS HONOURED FOR AN ADMIN, which it was not. The tenant came from the
 // caller's principal alone, so an admin inspecting another tenant's scope measured
 // their OWN and got zeros — indistinguishable from an unembedded scope. A tenant
-// operator is still confined to its own tenant (principalTenantScope ignores the
+// operator is still confined to its own tenant (adminFocusedTenant ignores the
 // override), so this widens nothing.
 //
 // AGGREGATES ACROSS EVERY scope_id in the (tenant, scope) partition — there is no
@@ -117,11 +117,12 @@ func (s *Server) handleMemoryEmbedStats(w http.ResponseWriter, r *http.Request) 
 			"scope must be one of: agent, user, tenant")
 		return
 	}
-	// principalTenantScope keeps a non-admin confined to its own tenant while letting an
+	// adminFocusedTenant keeps a non-admin confined to its own tenant while letting an
 	// admin name one. Unlike the destructive sweeps this is a READ, so an admin naming
-	// none is not refused — it resolves to the default partition and the response says
-	// so, which is the ambiguity this endpoint used to have.
-	tenant, _ := s.principalTenantScope(r.Context(), r.URL.Query().Get("tenant"))
+	// none is not refused — it measures the caller's OWN tenant, the partition the PUT
+	// ?embed=true route on this same surface writes to. It used to resolve to the ""
+	// partition instead, so an admin that had just embedded rows read models:[].
+	tenant := s.adminFocusedTenant(r.Context(), r.URL.Query().Get("tenant"))
 	stats, err := s.store.MemoryEmbedStats(r.Context(), tenant, store.MemoryScope(scope))
 	if err != nil {
 		// Vector-unsupported can also surface here from refusal-stub
