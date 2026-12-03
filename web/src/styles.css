@@ -9463,6 +9463,57 @@ button.danger:disabled {
   cursor: not-allowed;
 }
 
+/* Erasure (/erasure): the subject lookup in the report pane's toolbar, a tier count
+   that stays behind, the stale-report note and the erase step at the detail's foot. */
+.erasure-lookup input {
+  flex: 1 1 8rem;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+}
+.etree-count.erasure-count-warn {
+  color: var(--lc-running);
+  font-weight: 600;
+}
+.console-tree-note.erasure-stale {
+  color: var(--lc-running);
+}
+.erasure-kind-current dt,
+.erasure-kind-current dd {
+  font-weight: 600;
+  color: var(--fg);
+}
+.erasure-notes {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-sm);
+}
+.console-section-label.erasure-erase-label {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--lc-danger);
+}
+.erasure-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+.erasure-confirm label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--lc-text-sm);
+  color: var(--fg-soft);
+}
+.erasure-confirm input {
+  height: 28px;
+  padding: 2px 8px;
+  min-width: 14rem;
+}
+
 /* Schedules (/schedules): a row's state dot, the detail's summary line. */
 .sched-dot {
   display: inline-block;
