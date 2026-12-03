@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
@@ -161,17 +162,23 @@ func (s *Server) ListChannels(ctx context.Context) (connector.ListChannelsRespon
 // workspaceChannelDescriptors lists the workspaces' own channels (RFC HL §2)
 // for the Channels page: each declared channel of every workspace that
 // declares any, and its _runtime, with the messages its tenant holds. A
-// tenant operator sees its own tenant's workspaces, a caller who sees every
-// tenant all of them. The orphan pass above never lists a _ws/ name, so a
+// tenant operator sees its own tenant's workspaces, a member only its own,
+// a caller who sees every tenant all of them. The orphan pass above never lists a _ws/ name, so a
 // channel whose workspace is gone (the sweeper's to drop) is listed nowhere.
 func (s *Server) workspaceChannelDescriptors(ctx context.Context, ix statsIndex, tenantID string, all bool) ([]connector.ChannelDescriptor, error) {
 	rows, err := s.store.WorkspaceListDeclaringChannels(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// A member token sees only its own workspaces, as it sees only its own
+	// runs: the rows name the owner run, its channels and their activity.
+	p, pok := auth.PrincipalFromContext(ctx)
 	var out []connector.ChannelDescriptor
 	for _, row := range rows {
 		if !all && row.TenantID != tenantID {
+			continue
+		}
+		if !auth.OwnedRowVisible(p, pok, row.TenantID, row.UserID) {
 			continue
 		}
 		add := func(name string, ch store.WorkspaceChannel, from string) {

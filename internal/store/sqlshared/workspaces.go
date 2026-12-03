@@ -417,9 +417,10 @@ func WorkspaceListPrincipalOwned(ctx context.Context, q Querier) ([]store.Worksp
 }
 
 // WorkspaceListDeclaringChannels returns the rows whose channels column holds
-// a declaration. The column is NULL on every row that never declared, so the
-// IS NOT NULL keeps the scan to the few that did; a stored value that decodes
-// to none ("{}", "null") is dropped after the read, as every read treats it.
+// a declaration (NULL on every row that never declared); a stored value that
+// decodes to none ("{}", "null") is dropped after the read, as every read
+// treats it. No index covers channels, so it scans the workspaces table: it
+// holds live rows only, so that stays small.
 func WorkspaceListDeclaringChannels(ctx context.Context, q Querier) ([]store.WorkspaceRow, error) {
 	d := q.Dialect()
 	rows, err := q.Query(ctx,

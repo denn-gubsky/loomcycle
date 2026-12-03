@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -115,5 +117,31 @@ func TestListChannels_ListsEachWorkspacesChannelsToItsTenant(t *testing.T) {
 		if c.Source == connector.ChannelSourceWorkspace {
 			t.Errorf("WithoutWorkspaceChannels kept %s", c.Name)
 		}
+	}
+}
+
+// A member token sees only its own workspaces' channels, as it sees only its
+// own runs; the tenant operator sees every member's.
+func TestListChannels_AMemberSeesOnlyItsOwnWorkspaces(t *testing.T) {
+	srv, st := channelHooksFixture(t)
+	declareWorkspace(t, st, "acme", "ws_a", 1) // alice's
+	member := func(user string) context.Context {
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: user, Scopes: []string{auth.ScopeRunsCreate}})
+	}
+	for user, want := range map[string]bool{"alice": true, "bob": false} {
+		resp, err := srv.ListChannels(member(user))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findChannel(t, resp, "_ws/ws_a/done"); ok != want {
+			t.Errorf("member %s lists alice's workspace channel: %v, want %v", user, ok, want)
+		}
+	}
+	resp, err := srv.ListChannels(tenantCtx("acme"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findChannel(t, resp, "_ws/ws_a/done"); !ok {
+		t.Error("the tenant operator does not list alice's workspace channel")
 	}
 }
