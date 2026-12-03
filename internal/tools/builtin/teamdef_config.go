@@ -165,6 +165,11 @@ func (t *TeamDef) reconcileConfigTeam(ctx context.Context, name string, team con
 	if err != nil {
 		return err
 	}
+	// The configuration's own write, at boot: never the member plane, so the
+	// guard passes; it is called so every pointer write goes through it.
+	if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "config", "", name); err != nil {
+		return err
+	}
 	if err := t.Store.TeamDefSetActive(ctx, "", name, created.DefID, configTeamAuthor, t.promoter(ctx)); err != nil {
 		return err
 	}

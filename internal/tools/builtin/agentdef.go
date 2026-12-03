@@ -590,7 +590,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 		resp := rowResponse(active, true)
 		resp["deduplicated"] = true
 		if in.RetireOthers {
-			if err := a.memberActivationGuard(ctx, "create", tenantID, in.Name); err != nil {
+			if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "create", tenantID, in.Name); err != nil {
 				return errResult(err.Error()), nil
 			}
 			retired, err := a.setActive(ctx, tenantID, in.Name, active.DefID, ident.AgentID, true)
@@ -630,7 +630,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 		// RunIdentityValue today; carried via the run ctx separately.
 	}
 	if in.Promote == nil || *in.Promote {
-		if err := a.memberActivationGuard(ctx, "create", tenantID, in.Name); err != nil {
+		if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "create", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -866,7 +866,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
 	}
 	if in.Promote != nil && *in.Promote {
-		if err := a.memberActivationGuard(ctx, "fork", tenantID, in.Name); err != nil {
+		if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "fork", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -999,6 +999,11 @@ func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyVa
 	if row.OperatorAuthored && !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx) {
 		return errResult(fmt.Sprintf("retire: version %q of %q is an operator's; an operator retires it", row.DefID, row.Name)), nil
 	}
+	if *in.Retired {
+		if err := a.guardRetireOfActive(ctx, row); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 	if err := a.Store.AgentDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -1045,7 +1050,7 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 	if err := a.admitOverrideLockChange(ctx, "promote", ident.TenantID, row.Name, target); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := a.memberActivationGuard(ctx, "promote", ident.TenantID, row.Name); err != nil {
+	if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "promote", ident.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// RFC N: promote within the agent's own tenant. AgentDefSetActive
@@ -1086,7 +1091,14 @@ func checkRetireOthers(in agentDefInput) error {
 // The retirement is held to the retire op's rule that a member's off-run call
 // may not retire an operator's version (RFC FY Part B): the store refuses the
 // whole call, pointer included, when one would be.
+//
+// Each caller asks memberPromoteGuard before it writes a version, so a refusal
+// writes nothing; the guard is asked again here so that no path to the pointer
+// can skip it (RFC HP §3).
 func (a *AgentDef) setActive(ctx context.Context, tenantID, name, defID, agentID string, retireOthers bool) ([]string, error) {
+	if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "promote", tenantID, name); err != nil {
+		return nil, err
+	}
 	if !retireOthers {
 		return nil, a.Store.AgentDefSetActive(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx))
 	}

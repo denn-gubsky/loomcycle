@@ -42,7 +42,7 @@ func TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter(t *testi
 	root := filepath.Join("..", "..", "..")
 	fset := token.NewFileSet()
 	found := map[string]int{}
-	var bad []string
+	var bad, unguarded []string
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -62,28 +62,39 @@ func TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter(t *testi
 			if err != nil {
 				return err
 			}
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
+			for _, decl := range f.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				writes := false
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					if _, guarded := promoterSetActive[sel.Sel.Name]; !guarded {
+						return true
+					}
+					writes = true
+					found[sel.Sel.Name]++
+					back := promoterArgFromEnd[sel.Sel.Name]
+					if back == 0 {
+						back = 1
+					}
+					if len(call.Args) < back || !isDerivedPromoter(sel.Sel.Name, call.Args[len(call.Args)-back]) {
+						bad = append(bad, fset.Position(call.Pos()).String()+" "+sel.Sel.Name)
+					}
 					return true
+				})
+				if writes && !callsFunc(fn.Body, "memberPromoteGuard") {
+					unguarded = append(unguarded, fset.Position(fn.Pos()).String()+" "+fn.Name.Name)
 				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				if _, guarded := promoterSetActive[sel.Sel.Name]; !guarded {
-					return true
-				}
-				found[sel.Sel.Name]++
-				back := promoterArgFromEnd[sel.Sel.Name]
-				if back == 0 {
-					back = 1
-				}
-				if len(call.Args) < back || !isDerivedPromoter(sel.Sel.Name, call.Args[len(call.Args)-back]) {
-					bad = append(bad, fset.Position(call.Pos()).String()+" "+sel.Sel.Name)
-				}
-				return true
-			})
+			}
 			return nil
 		})
 		if err != nil {
@@ -93,6 +104,13 @@ func TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter(t *testi
 	sort.Strings(bad)
 	for _, b := range bad {
 		t.Errorf("%s: the promoter is not derived from ctx (pass tools.AuthorDefPromoter(ctx))", b)
+	}
+	// RFC HP §3: a function that writes an active pointer asks the member
+	// promote guard itself, so no promote path — a new op included — reaches
+	// the write without it. The guard is a no-op off the member plane.
+	sort.Strings(unguarded)
+	for _, u := range unguarded {
+		t.Errorf("%s writes an active pointer without calling memberPromoteGuard", u)
 	}
 	for name, least := range promoterSetActive {
 		if found[name] < least {
@@ -142,5 +160,60 @@ func TestDefPromoterCensus_TheTeamPromoterReadsTheDerivedHolder(t *testing.T) {
 	}
 	if !calls {
 		t.Error("TeamDef.promoter no longer records the holder from tools.AuthorDefPromoter")
+	}
+}
+
+// callsFunc reports whether body calls the package function or method name.
+func callsFunc(body ast.Node, name string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return !found
+		}
+		switch fun := call.Fun.(type) {
+		case *ast.Ident:
+			found = found || fun.Name == name
+		case *ast.SelectorExpr:
+			found = found || fun.Sel.Name == name
+		}
+		return !found
+	})
+	return found
+}
+
+// nameFreeingOps are the ops that free a held name without writing a pointer
+// (the next create then takes it), and the call each must make to ask the
+// member promote guard (RFC HP §1).
+var nameFreeingOps = []struct{ file, fn, guard string }{
+	{"agentdef.go", "execRetire", "guardRetireOfActive"}, // retiring the active version clears the pointer
+	{"agentdef_activation.go", "guardRetireOfActive", "memberPromoteGuard"},
+	{"hookdef.go", "execDelete", "memberPromoteGuard"},
+	{"teamdef.go", "execDelete", "memberPromoteGuard"},
+}
+
+// TestDefPromoterCensus_EveryNameFreeingOpAsksTheGuard: a delete, or a retire
+// that clears the pointer, leaves the name held by nobody, so it must ask the
+// same holder question as a promote, or it launders a colleague's name.
+func TestDefPromoterCensus_EveryNameFreeingOpAsksTheGuard(t *testing.T) {
+	for _, op := range nameFreeingOps {
+		f, err := parser.ParseFile(token.NewFileSet(), op.file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := false
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name.Name != op.fn {
+				continue
+			}
+			seen = true
+			if !callsFunc(fn.Body, op.guard) {
+				t.Errorf("%s %s no longer calls %s", op.file, op.fn, op.guard)
+			}
+		}
+		if !seen {
+			t.Errorf("%s has no %s: follow the rename", op.file, op.fn)
+		}
 	}
 }

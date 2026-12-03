@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -57,11 +58,16 @@ func TestTeamDef_AMemberCannotTakeOverAnOperatorsTeam(t *testing.T) {
 	if after, err := tool.Store.TeamDefGetActive(context.Background(), "", "review"); err != nil || after.DefID != before.DefID {
 		t.Errorf("the active team moved: %s → %s (%v)", before.DefID, after.DefID, err)
 	}
-	// The member's own team: create, fork, promote as before.
-	if res := teamOp(t, tool, member, "create", "mine", body); res.IsError {
+	// The member's own team: create, fork, promote as before. It needs a
+	// signed-in member in a tenant: a promote with no subject is nobody's,
+	// which no member holds afterwards (RFC HP), and tenant "" is the shared
+	// tier, which is the operator's.
+	signedIn := tools.WithCallerTier(auth.WithPrincipal(localAuthorCtx("acme", []string{"any"}, []string{"*"}),
+		auth.Principal{TenantID: "acme", Subject: "dev", Scopes: []string{auth.ScopeRunsCreate}}), tools.TierMember)
+	if res := teamOp(t, tool, signedIn, "create", "mine", body); res.IsError {
 		t.Fatalf("member create: %s", res.Text)
 	}
-	if res := exec(member, `{"op":"fork","name":"mine","promote":true,"overlay":{}}`); res.IsError {
+	if res := exec(signedIn, `{"op":"fork","name":"mine","promote":true,"overlay":{}}`); res.IsError {
 		t.Errorf("a member could not fork and promote its own team: %s", res.Text)
 	}
 }

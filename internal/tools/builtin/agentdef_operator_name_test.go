@@ -87,12 +87,11 @@ func TestOperatorNameGuards_FailClosedOnAStoreError(t *testing.T) {
 	faulty := activeFaultStore{st}
 	member := tools.WithCallerTier(memberPrincipalCtx(t, "acme"), tools.TierMember)
 	a := &AgentDef{Store: faulty, Cfg: &config.Config{}}
-	if err := a.memberActivationGuard(member, "promote", "acme", "linker"); err == nil {
-		t.Error("the agent activation guard passed on a store error")
+	if err := memberPromoteGuard(member, faulty, defFamilyAgent, a.staticAgent, "promote", "acme", "linker"); err == nil {
+		t.Error("the agent promote guard passed on a store error")
 	}
-	team := &TeamDef{Store: faulty}
-	if err := team.memberTeamActivationGuard(member, "promote", "acme", "review"); err == nil {
-		t.Error("the team activation guard passed on a store error")
+	if err := memberPromoteGuard(member, faulty, defFamilyTeam, nil, "promote", "acme", "review"); err == nil {
+		t.Error("the team promote guard passed on a store error")
 	}
 	req := connector.RegisterAgentRequest{Name: "linker", SystemPrompt: "x", Tools: []string{"Read"}}
 	if err := CheckRegisteredAgent(memberPrincipalCtx(t, "acme"), &config.Config{}, faulty, req, req.Tools); err == nil {

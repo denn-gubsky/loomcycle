@@ -63,8 +63,8 @@ import (
 // A fork by a member is judged with NO base: the forked version's grants are
 // its author's, not the member's, so a member's fork may carry only what the
 // member could grant itself (an operator-grade field must be emptied), and the
-// member may not make it the active version of an operator's agent
-// (memberActivationGuard).
+// member may not make it the active version of a name another holds
+// (memberPromoteGuard).
 var memberCeilingClass = map[string]string{
 	"tools":                   "rules: invoke",
 	"ceilVolumes":             "rules: mount volume",
