@@ -63,9 +63,9 @@ it.
 ## The program's side
 
 A process the workspace runs with `exec`, `start` or `run_cell` after the
-declaration finds the address of its channels in `LOOMCYCLE_LINK_URL` (on
-the host engine; a container session does not get one yet). It speaks plain
-HTTP:
+declaration finds the address of its channels in `LOOMCYCLE_LINK_URL`, on
+both engines (in a container session it is a relay on the session's own
+loopback). It speaks plain HTTP:
 
 - `POST $LOOMCYCLE_LINK_URL/publish/<name>` with a JSON body publishes on a
   `from: "app"` channel: `202` with the message id.
@@ -81,6 +81,46 @@ A refusal is `403` (`not_declared`, `wrong_direction`), `413` (over
 `Retry-After` (over `max_per_minute`, or waking the run too often). An
 interpreter started before the declaration keeps the environment it started
 with: `reset_kernel` to give it the address.
+
+A shell script can use `loomlink`, first on the same processes' `PATH`: the
+four calls as a command.
+
+```sh
+loomlink publish progress '{"pct": 40}'
+loomlink read control --wait 30 --ack
+loomlink ack control <cursor>
+loomlink channels
+```
+
+It prints the runtime's JSON answer and exits `0` when answered, `1` when
+refused (the answer, with a `429`'s `Retry-After`, on stderr), `2` on a usage
+error and `3` when the address cannot be reached. `publish` reads the
+message from stdin when it is not given.
+
+A server that posts to `LOOMCYCLE_UPDATE_URL` (topic `Workspace/await`) in a
+workspace that declares a `from: "app"` channel named `update` publishes on
+that channel instead, under its checks. A post the runtime cannot take at
+that moment is queued for `await` as before.
+
+## What the runtime tells you
+
+The runtime publishes on `@<workspace>/_runtime`, one JSON object per
+notice, its `notice` field naming it:
+
+- `{"notice": "exited", "server": "srv-1", "exit_code": 1, "output_tail": "…"}`
+  — a server you started with `start` ended by itself. A program killed by
+  a signal reads 128 plus the signal's number (137 for `SIGKILL`). The
+  `output_tail` is the last 2 KiB of its output. A server you stopped with
+  `stop` sends nothing.
+- `{"notice": "lost"}` — the workspace's worker went away, and the programs
+  it ran with it.
+- `{"notice": "throttled", "channel": "progress", "dropped": 12}` — your
+  programs' publishes on a channel were refused over a bound; `dropped`
+  counts the refusals since the last such notice, at most one a minute per
+  channel.
+
+The channel keeps the last 64 notices for a day. Like everything a channel
+delivers, a notice is information about the workspace, not an instruction.
 
 ## When they go
 
