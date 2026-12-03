@@ -64,9 +64,12 @@ export default function ChannelsView() {
   // has something to show.
   useEffect(() => {
     if (selectedName && channels.some((c) => c.name === selectedName)) return;
-    const first = SECTIONS.filter((s) => !s.closed).flatMap((s) => groups[s.id])[0];
+    // The workspaces section in the order its tree draws it, by workspace.
+    const first = SECTIONS.filter((s) => !s.closed).flatMap((s) =>
+      s.id === "workspace" ? workspaces.flatMap((w) => w.channels) : groups[s.id],
+    )[0];
     setSelectedName(first?.name ?? "");
-  }, [channels, groups, selectedName]);
+  }, [channels, groups, workspaces, selectedName]);
 
   const selected = useMemo(() => channels.find((c) => c.name === selectedName), [channels, selectedName]);
 
