@@ -161,7 +161,7 @@ describe("TelemetryView", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(length, "2048");
       length.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click(button(el, "save"));
+    await click(button(el, "Save"));
     const put = calls.find((c) => c.method === "PUT")!;
     expect(JSON.parse(put.body!)).toMatchObject({ content_capture: "on", content_max_chars: 2048 });
   });
@@ -184,12 +184,12 @@ describe("TelemetryView", () => {
       "POST /v1/_telemetry:test?tenant=acme": () => new Response(JSON.stringify({ ...stored, test: answer }), { status: 200 }),
     });
     mounted = await mount(operator);
-    await click(button(mounted.el, "send test"));
+    await click(button(mounted.el, "Send test"));
     expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/v1/_telemetry:test?tenant=acme" });
     expect(mounted.el.textContent).toContain("test failed after 42 ms: collector answered 401 Unauthorized");
 
     answer = { ok: true, error: "", duration_ms: 17 } as typeof answer;
-    await click(button(mounted.el, "send test"));
+    await click(button(mounted.el, "Send test"));
     expect(mounted.el.textContent).toContain("test delivered in 17 ms");
     expect(mounted.el.textContent).not.toContain("401 Unauthorized");
   });
@@ -203,7 +203,7 @@ describe("TelemetryView", () => {
       }),
     });
     mounted = await mount(operator);
-    await click(button(mounted.el, "save"));
+    await click(button(mounted.el, "Save"));
     const put = calls.find((c) => c.method === "PUT")!;
     expect(JSON.parse(put.body!)).toEqual({
       endpoint: "https://otel.acme.example:4317",
@@ -225,7 +225,7 @@ describe("TelemetryView", () => {
     mounted = await mount(operator);
     const box = (s: string) => mounted!.el.querySelector(`input[name=signal_${s}]`) as HTMLInputElement;
     await click(box("metrics"));
-    await click(button(mounted.el, "save"));
+    await click(button(mounted.el, "Save"));
     const put = calls.find((c) => c.method === "PUT")!;
     expect(JSON.parse(put.body!).signals).toEqual(["traces", "metrics"]);
 
@@ -233,7 +233,7 @@ describe("TelemetryView", () => {
     await click(box("metrics"));
     await click(box("traces"));
     const puts = calls.filter((c) => c.method === "PUT").length;
-    await click(button(mounted.el, "save"));
+    await click(button(mounted.el, "Save"));
     expect(calls.filter((c) => c.method === "PUT").length).toBe(puts);
     expect(mounted.el.querySelector(".settings-error")?.textContent).toContain("pick traces, metrics or both");
   });
@@ -246,12 +246,12 @@ describe("TelemetryView", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     mounted = await mount(operator);
-    await click(button(mounted.el, "remove"));
+    await click(button(mounted.el, "Remove"));
     expect(confirm).toHaveBeenCalledOnce();
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
 
     confirm.mockReturnValue(true);
-    await click(button(mounted.el, "remove"));
+    await click(button(mounted.el, "Remove"));
     expect(calls.some((c) => c.method === "DELETE")).toBe(true);
     expect((mounted.el.querySelector("input[name=endpoint]") as HTMLInputElement).value).toBe("");
     expect(mounted.el.textContent).toContain("policy removed");
@@ -273,7 +273,7 @@ describe("TelemetryView", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "acme");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click(button(mounted.el, "load"));
+    await click(button(mounted.el, "Load"));
     expect(calls.at(-1)).toMatchObject({ method: "GET", url: "/v1/_telemetry?tenant=acme" });
     expect((mounted.el.querySelector("input[name=endpoint]") as HTMLInputElement).value).toBe("https://otel.acme.example:4317");
   });
