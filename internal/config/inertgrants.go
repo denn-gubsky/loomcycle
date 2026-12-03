@@ -90,8 +90,10 @@ func InertToolGrants(a AgentDef) []InertToolGrant {
 				g.tool, g.gate, g.tool, g.gate, g.fix),
 		})
 	}
-	// Channel: granted, but neither side of the ACL carries anything.
-	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 && len(a.Channels.Listen) == 0 {
+	// Channel: granted, but neither side of the ACL carries anything, and no
+	// workspace.link grant lets it reach the agent's own workspace channels,
+	// which need no allowlist (RFC HL §2).
+	if has("Channel") && len(a.Channels.Publish) == 0 && len(a.Channels.Subscribe) == 0 && len(a.Channels.Listen) == 0 && !a.Workspace.LinkGranted() {
 		out = append(out, InertToolGrant{
 			Tool: "Channel", Gate: "channels",
 			Message: "`Channel` is in this agent's tools but `channels.publish` and `channels.subscribe` are both empty, so every Channel call is refused. Set one, or drop the tool.",

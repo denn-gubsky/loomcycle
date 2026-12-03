@@ -98,6 +98,12 @@ func (w *AgentWorkspace) Grants() bool {
 	return w != nil && (len(w.Ops) > 0 || w.Open)
 }
 
+// LinkGranted reports whether the block grants link: declaring channels on
+// a workspace, which the Channel tool then reaches with no allowlist.
+func (w *AgentWorkspace) LinkGranted() bool {
+	return w != nil && w.Link
+}
+
 // Clone copies the block, never aliasing its op list.
 func (w *AgentWorkspace) Clone() *AgentWorkspace {
 	if w == nil {
