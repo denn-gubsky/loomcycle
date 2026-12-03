@@ -38,6 +38,7 @@ fail() { echo "FAIL ✗ — $1"; exit 1; }
 
 echo "[1/6] build + boot (postgres + pgvector + stub embedder)"
 go build -o bin/loomcycle ./cmd/loomcycle
+CONFIG="$SCRIPT_DIR/loomcycle.yaml"   # step 5 reboots on a copy naming another embedder model
 start_server() {
   LOOMCYCLE_MOCK_ENABLED=1 \
   LOOMCYCLE_EMBEDDER_STUB=1 \
@@ -48,7 +49,7 @@ start_server() {
   LOOMCYCLE_AGENTS_ROOT="$SCRIPT_DIR/agents" \
   LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
   LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-    ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+    ./bin/loomcycle --config "$CONFIG" >> "$TEST_DIR/boot.log" 2>&1 &
   PID=$!
 }
 boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
@@ -85,8 +86,50 @@ echo "  dedup_dropped=$DROPPED"
 [[ "$DROPPED" -ge 1 ]] || fail "dedup dropped $DROPPED near-duplicates (want >= 1)"
 
 echo "[5/6] reembed dry_run is safe + reports a plan"
-adm -X POST "$BASE/v1/_memory/reembed?dry_run=true" > "$TEST_DIR/reembed.json" 2>/dev/null || true
-echo "  reembed: $(cat "$TEST_DIR/reembed.json" | head -c 200)"
+# The route needs the scope and scope_id, and an admin token (the legacy
+# LOOMCYCLE_AUTH_TOKEN is one) must name the tenant. The PUTs above landed in
+# the caller's own tenant, which for the legacy token is "default".
+REEMBED_TENANT="${REEMBED_TENANT:-default}"
+reembed_dry() {
+  adm -X POST "$BASE/v1/_memory/reembed?scope=user&scope_id=$SCOPE_ID&tenant=$REEMBED_TENANT&dry_run=true"
+}
+# check_plan FILE MODEL WANT_ROWS WANT_KEYS — the dry-run plan names this scope,
+# the configured embedder, and exactly the rows stored under another model.
+check_plan() {
+  python3 -I - "$1" "$SCOPE_ID" "$2" "$3" "$4" <<'PY' || fail "reembed dry run: $(cat "$1")"
+import json, sys
+path, scope_id, model, want_rows, want_keys = sys.argv[1:]
+d = json.load(open(path))
+problems = []
+if d.get("dry_run") is not True: problems.append("dry_run is not true")
+if d.get("scope") != "user" or d.get("scope_id") != scope_id: problems.append("wrong scope")
+if d.get("current_embedder", {}).get("provider") != "stub": problems.append("embedder provider is not stub")
+if d.get("current_embedder", {}).get("model") != model: problems.append("embedder model is not " + model)
+if d.get("rows_to_reembed") != int(want_rows): problems.append("rows_to_reembed %s, want %s" % (d.get("rows_to_reembed"), want_rows))
+keys = sorted(d.get("sample_keys") or [])
+want = sorted(k for k in want_keys.split(",") if k)
+if keys != want: problems.append("sample_keys %s, want %s" % (keys, want))
+if problems:
+    print("  " + "; ".join(problems))
+    sys.exit(1)
+PY
+}
+# Under the embedder that wrote the rows, nothing needs re-embedding.
+reembed_dry > "$TEST_DIR/reembed-same.json" || fail "reembed dry run refused: $(cat "$TEST_DIR/reembed-same.json")"
+echo "  same model:  $(head -c 300 "$TEST_DIR/reembed-same.json")"
+check_plan "$TEST_DIR/reembed-same.json" stub-deterministic-v1 0 ""
+# Reboot with another embedder model on the same database: all four rows are
+# now stored under an old model, so the plan must list exactly them.
+kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true
+sed 's/stub-deterministic-v1/stub-deterministic-v2/' "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/loomcycle-v2.yaml"
+CONFIG="$TEST_DIR/loomcycle-v2.yaml"
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
+reembed_dry > "$TEST_DIR/reembed-new.json" || fail "reembed dry run refused: $(cat "$TEST_DIR/reembed-new.json")"
+echo "  new model:   $(head -c 300 "$TEST_DIR/reembed-new.json")"
+check_plan "$TEST_DIR/reembed-new.json" stub-deterministic-v2 4 k1,k2,k3,k4
+# A dry run writes nothing: asking again finds the same four rows still stale.
+reembed_dry > "$TEST_DIR/reembed-again.json" || fail "reembed dry run refused: $(cat "$TEST_DIR/reembed-again.json")"
+check_plan "$TEST_DIR/reembed-again.json" stub-deterministic-v2 4 k1,k2,k3,k4
 
 echo "[6/6] sanity: the distinct row (k4) is still retrievable"
 adm "$BASE/v1/_memory/scopes/user/$SCOPE_ID/keys/k4" | grep -q "paris" || fail "distinct entry k4 missing"
