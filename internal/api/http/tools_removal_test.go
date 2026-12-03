@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
@@ -23,7 +24,7 @@ func TestPrepareSubRun_ChildWithContextRemovedDoesNotHoldContext(t *testing.T) {
 	h := newReviewHarness(t)
 	h.srv.tools = append(h.srv.tools, namedTool{"Read"}, namedTool{"Context"})
 	h.srv.cfg().Agents["child"] = config.AgentDef{Model: "stub-model", SystemPrompt: "c", Tools: []string{"*", "-Context"}}
-	prep, err := h.srv.prepareSubRunValues(tools.WithRunID(context.Background(), "r_parent"), "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
+	prep, err := h.srv.prepareSubRunValues(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"), "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +43,7 @@ func TestPrepareSubRun_ChildWithContextRemovedDoesNotHoldContext(t *testing.T) {
 // list it already refuses.
 func TestRegisterAgent_ToolRemovalIsValidatedAndHonoured(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	reg := func(name string, list ...string) error {
 		_, err := h.srv.RegisterAgent(ctx, connector.RegisterAgentRequest{Name: name, SystemPrompt: "x", Tools: list})
 		return err
@@ -79,7 +80,7 @@ func TestRunToolset_StoredVersionWithContextRemovedDoesNotHoldContext(t *testing
 		if !ok {
 			t.Fatalf("definition %s did not decode", definition)
 		}
-		got, _ := h.srv.runToolset(context.Background(), context.Background(), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
+		got, _ := h.srv.runToolset(authz.WithMode(context.Background(), authz.ModeCompat), authz.WithMode(context.Background(), authz.ModeCompat), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
 		return toolNames(got)
 	}
 	if got := toolset(`{"tools":["Read"]}`); !slices.Contains(got, "Context") {

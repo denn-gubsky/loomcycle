@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -119,7 +120,7 @@ func newWalkCluster(t *testing.T) *walkCluster {
 	c := &walkCluster{h: h, a: a, b: b, ackTimeout: 3 * time.Second}
 
 	bp := &memBackplane{subs: map[string][]chan coord.Event{}}
-	ctx, stop := context.WithCancel(context.Background())
+	ctx, stop := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	t.Cleanup(stop)
 	for _, r := range []struct {
 		srv *Server

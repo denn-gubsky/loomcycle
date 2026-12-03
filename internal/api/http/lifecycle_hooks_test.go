@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -119,7 +120,7 @@ func TestResume_DoesNotRunAgentStartAgain(t *testing.T) {
 	if _, err := srv.testHooks().Register(&hooks.Hook{OperatorConfig: true, Owner: "ops", Name: "once", Phase: hooks.PhaseAgentStart, CallbackURL: hook.URL}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := st.CreateSession(ctx, "", "worker", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +162,7 @@ func TestSubAgent_ARejectedChildIsAnErrorToItsParent(t *testing.T) {
 	if _, err := h.srv.testHooks().Register(&hooks.Hook{OperatorConfig: true, Owner: "ops", Name: "hold", Phase: hooks.PhaseAgentStop, CallbackURL: hook.URL}); err != nil {
 		t.Fatal(err)
 	}
-	out, _, runID, err := h.srv.runSubAgent(context.Background(), "writer", "", "write the plan", "")
+	out, _, runID, err := h.srv.runSubAgent(authz.WithMode(context.Background(), authz.ModeCompat), "writer", "", "write the plan", "")
 	if err == nil || !strings.Contains(err.Error(), "was rejected") {
 		t.Fatalf("output %q, err %v; want the rejection as an error", out, err)
 	}

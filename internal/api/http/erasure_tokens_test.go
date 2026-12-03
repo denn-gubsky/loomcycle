@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -25,7 +26,7 @@ func erasureTokenFixture(t *testing.T) (*Server, store.Store, context.Context, m
 	ops := auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}
 	seedUser(t, st, "acme", "alice", "isolated", "active")
 	minted := mintFor(t, s, ops, "alice", "")
-	ctx := auth.WithPrincipal(context.Background(), ops)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), ops)
 	if _, err := st.AclBindingPut(ctx, store.AclBindingRow{TenantID: "acme", ACLName: "token-list", SubjectKind: "token", SubjectID: minted.DefID}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,7 @@ func TestErasure_LeavesAPrivilegedTokenAndSaysSo(t *testing.T) {
 	s, st := tokenAuthServer(t, "legacy")
 	s.SetEraseAudit(&recordingSink{})
 	seedToken(t, st, "lc_privileged_for_alice", "acme", "alice", []string{auth.ScopeTenant}, time.Time{})
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 
 	rep, err := s.ErasureReport(ctx, "acme", "alice")
 	if err != nil {

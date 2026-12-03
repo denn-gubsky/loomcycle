@@ -61,7 +61,7 @@ func reviewMember(t *testing.T, tenant string, rules ...authz.Rule) context.Cont
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: "bob",
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "bob",
 		Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, Effective: eff})
 }
 
@@ -111,7 +111,7 @@ func TestStatementReviewAPI_RulingAndRevertWriteOneAuditRecordEach(t *testing.T)
 	sink := &recordingSink{}
 	s.SetStatementReviewAudit(sink)
 	seed := seedReviewQueue(t, s, mi)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", TokenSuffix: "x9", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", TokenSuffix: "x9", Scopes: []string{auth.ScopeTenant}})
 
 	// A dry run is not audited.
 	if code, out := s.postReview(t, op, "/v1/_statements/rule", map[string]any{"action": "reject", "reason": "x", "ids": []string{seed.board}}); code != http.StatusOK || len(sink.events) != 0 {
@@ -146,7 +146,7 @@ func TestStatementReviewAPI_DemoteIsAnOperatorsAuditedAct(t *testing.T) {
 	sink := &recordingSink{}
 	s.SetStatementReviewAudit(sink)
 	seed := seedReviewQueue(t, s, mi)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	s.ruleBoth(t, op, map[string]any{"action": "accept", "ids": []string{seed.board, seed.kb}})
 
 	reviewer := reviewMember(t, mi.Tenant, authz.Rule{Effect: authz.Allow, Actions: []string{"review"}, Resources: []string{"document:tenant:/**"}})
@@ -200,7 +200,7 @@ func TestStatementReviewAPI_IsolatedUsersAndRunPlaneTokensAreRefused(t *testing.
 		"an isolated user":     {TenantID: mi.Tenant, Subject: "u", Scopes: []string{auth.ScopeUser}},
 		"a run-plane operator": {TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}, Restrictions: auth.Restrictions{Agents: []string{"judge"}}},
 	} {
-		ctx := auth.WithPrincipal(context.Background(), p)
+		ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 		if _, err := s.ListReviewQueue(ctx, connector.ListReviewQueueRequest{}); connector.StatementReviewCode(err) != "forbidden" {
 			t.Errorf("%s: queue err = %v, want forbidden", what, err)
 		}
@@ -213,7 +213,7 @@ func TestStatementReviewAPI_IsolatedUsersAndRunPlaneTokensAreRefused(t *testing.
 func TestStatementReviewAPI_QueueTakesItsFiltersFromTheQuery(t *testing.T) {
 	s, mi := ontologyFixture(t)
 	seed := seedReviewQueue(t, s, mi)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	code, out := s.getQueue(t, ctx, "from_under_path=/board&created_after="+time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
 	if code != http.StatusOK || len(out["statements"].([]any)) != 1 || !strings.Contains(fmt.Sprint(out["statements"]), seed.board) || out["tenant"] != mi.Tenant {
 		t.Errorf("filtered queue = %d %v", code, out)
@@ -232,7 +232,7 @@ func TestStatementReviewAPI_QueueTakesItsFiltersFromTheQuery(t *testing.T) {
 func TestStatementReviewAPI_ATenantOperatorReviewsItsOwnTenant(t *testing.T) {
 	s, mi := ontologyFixture(t)
 	seedReviewQueue(t, s, mi)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	res, err := s.ListReviewQueue(op, connector.ListReviewQueueRequest{Tenant: "elsewhere"})
 	if err != nil || res.Tenant != mi.Tenant || len(res.Statements) != 2 {
 		t.Errorf("a tenant operator naming another tenant: %+v %v, want its own tenant's queue", res, err)
@@ -244,7 +244,7 @@ func TestStatementReviewAPI_ATenantOperatorReviewsItsOwnTenant(t *testing.T) {
 func TestStatementReviewAPI_RuleFilterTakesTimeBoundsAsNumberOrText(t *testing.T) {
 	s, mi := ontologyFixture(t)
 	seedReviewQueue(t, s, mi)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	hourAgo := time.Now().Add(-time.Hour)
 	for _, bound := range []any{hourAgo.UnixNano(), fmt.Sprint(hourAgo.UnixNano()), hourAgo.UTC().Format(time.RFC3339)} {
 		code, out := s.postReview(t, op, "/v1/_statements/rule", map[string]any{"action": "accept", "filter": map[string]any{"created_after": bound}})
@@ -261,7 +261,7 @@ func TestStatementReviewAPI_RuleFilterTakesTimeBoundsAsNumberOrText(t *testing.T
 // than a page with neither, which reads as "not summarized".
 func TestStatementReviewAPI_SummaryOfAnEmptyQueueCarriesItsZeroCounts(t *testing.T) {
 	s, mi := ontologyFixture(t)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	code, out := s.getQueue(t, op, "summarize=true")
 	if code != http.StatusOK || out["total"] != float64(0) || fmt.Sprint(out["summary"]) != "[]" {
 		t.Errorf("empty summary = %d %v, want summary [] and total 0", code, out)
@@ -276,7 +276,7 @@ func TestStatementReviewAPI_SummaryOfAnEmptyQueueCarriesItsZeroCounts(t *testing
 func TestStatementReviewAPI_QueueTakesTheExactSelectorsAndGroupsCarryTheirFilter(t *testing.T) {
 	s, mi := ontologyFixture(t)
 	seed := seedReviewQueue(t, s, mi)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	code, out := s.getQueue(t, op, "from_path_prefix=/board/reg&kind_exact=cites&method_exact=manual")
 	if code != http.StatusOK || len(out["statements"].([]any)) != 1 || !strings.Contains(fmt.Sprint(out["statements"]), seed.board) {
 		t.Errorf("exact selectors = %d %v, want the /board proposal", code, out)
@@ -333,7 +333,7 @@ func TestStatementReviewAPI_ApplyPolicyIsAnOperatorsAuditedAct(t *testing.T) {
 	sink := &recordingSink{}
 	s.SetStatementReviewAudit(sink)
 	seedReviewQueue(t, s, mi)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	apply := func(ctx context.Context, body map[string]any) (int, map[string]any) {
 		b, _ := json.Marshal(body)
 		req := httptest.NewRequest(http.MethodPost, "/v1/_statements/apply_policy", strings.NewReader(string(b))).WithContext(ctx)

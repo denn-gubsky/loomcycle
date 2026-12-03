@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -21,7 +22,7 @@ func TestRunOnce_PersistsBothDeliveryKeysAndRefusesAnAltDuplicate(t *testing.T) 
 		"worker": {Model: "stub-model", Tools: []string{}, SystemPrompt: "static"},
 	}
 	srv, st, _ := spawnCeilingServer(t, cfg, &recordingScriptedProvider{defaultS: endTurn()}, nil)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	run := func(agentID, key, alt string) error {
 		return srv.RunOnce(ctx, runner.RunInput{
 			Agent: "worker", AgentID: agentID, IdempotencyKey: key, DeliveryAltKey: alt,
@@ -61,7 +62,7 @@ func TestRunOnce_AnAdmitRefusalStopsTheRunBeforeItsFirstModelCall(t *testing.T) 
 	}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
 	srv, st, _ := spawnCeilingServer(t, cfg, prov, nil)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	refusal := errors.New("its claim was taken over")
 	var registered, admitted string
 	err := srv.RunOnce(ctx, runner.RunInput{

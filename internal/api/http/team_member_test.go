@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -22,7 +23,7 @@ import (
 // run did its work and returns no error.
 func TestTeamMember_ReportsItsTerminalStatus(t *testing.T) {
 	h := newReviewHarness(t)
-	res, err := h.srv.runTeamMember(context.Background(), "writer", teamrun.Prompt{Input: "go"}, "")
+	res, err := h.srv.runTeamMember(authz.WithMode(context.Background(), authz.ModeCompat), "writer", teamrun.Prompt{Input: "go"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func memberUnderReview(t *testing.T, h *reviewHarness) (string, <-chan teamrun.S
 	t.Helper()
 	// A walk's members run under the walk's identity; the user is what lets
 	// the test find the run.
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = teamrun.WithReviewArming(ctx, func(context.Context) bool { return true })
 	done := make(chan teamrun.SpawnResult, 1)
 	go func() {
@@ -148,7 +149,7 @@ func TestTerminalStatusOf_MatchesTheWrittenRow(t *testing.T) {
 // the member rejected, and the walk is told so.
 func TestTeamMember_WalkDeadlineExpiresTheHold(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := teamrun.WithReviewArming(context.Background(), func(context.Context) bool { return true })
+	ctx := teamrun.WithReviewArming(authz.WithMode(context.Background(), authz.ModeCompat), func(context.Context) bool { return true })
 	ctx = teamrun.WithReviewTTL(ctx, func() time.Duration { return 150 * time.Millisecond })
 	res, err := h.srv.runTeamMember(ctx, "writer", teamrun.Prompt{Input: "write the plan"}, "")
 	if err != nil {
@@ -190,7 +191,7 @@ func (h *reviewHarness) heldUntil(runID string) time.Duration {
 func TestTeamMember_ReadsTheWalksDeadlineAtEachHold(t *testing.T) {
 	h := newReviewHarness(t)
 	var ttl atomic.Int64 // none when the member starts
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = teamrun.WithReviewArming(ctx, func(context.Context) bool { return true })
 	ctx = teamrun.WithReviewTTL(ctx, func() time.Duration { return time.Duration(ttl.Load()) })
 	done := make(chan teamrun.SpawnResult, 1)
@@ -240,7 +241,7 @@ func TestTeamMember_RejectedStatusMatchesTheStore(t *testing.T) {
 // nobody will give.
 func TestTeamMember_WalkAbortClosesAHeldMember(t *testing.T) {
 	h := newReviewHarness(t)
-	walkCtx, abort := context.WithCancel(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"}))
+	walkCtx, abort := context.WithCancel(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"}))
 	ctx := teamrun.WithReviewArming(walkCtx, func(context.Context) bool { return true })
 	done := make(chan teamrun.SpawnResult, 1)
 	go func() {
@@ -270,7 +271,7 @@ func TestTeamMember_WalkAbortClosesAHeldMember(t *testing.T) {
 // run record, which is all a restored member has to go on: its walk is gone.
 func TestTeamMember_RecordsItsReviewArmingForAResume(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = teamrun.WithReviewArming(ctx, func(context.Context) bool { return true })
 	ctx = teamrun.WithReviewTTL(ctx, func() time.Duration { return time.Hour })
 	done := make(chan teamrun.SpawnResult, 1)
@@ -302,7 +303,7 @@ func TestTeamMember_RecordsItsReviewArmingForAResume(t *testing.T) {
 // A member the walk never arms leaves its record as it was.
 func TestTeamMember_UnarmedMemberRecordsNoReview(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := teamrun.WithReviewArming(context.Background(), func(context.Context) bool { return false })
+	ctx := teamrun.WithReviewArming(authz.WithMode(context.Background(), authz.ModeCompat), func(context.Context) bool { return false })
 	res, err := h.srv.runTeamMember(ctx, "writer", teamrun.Prompt{Input: "go"}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +319,7 @@ func TestTeamMember_UnarmedMemberRecordsNoReview(t *testing.T) {
 func TestTeamMember_ReportsItsHoldToTheWalksClock(t *testing.T) {
 	h := newReviewHarness(t)
 	holds := make(chan bool, 4)
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = teamrun.WithReviewArming(ctx, func(context.Context) bool { return true })
 	ctx = teamrun.WithHoldObserver(ctx, func(held bool) { holds <- held })
 	done := make(chan teamrun.SpawnResult, 1)

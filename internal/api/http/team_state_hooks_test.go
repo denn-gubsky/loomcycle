@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -50,7 +51,7 @@ func memberCtxIn(t *testing.T, callerTenant string, operatorAuthored bool) conte
 	}, teamrun.WithTeamSource("triage", "acme"), teamrun.WithOperatorAuthored(operatorAuthored))
 	st := teamgraph.State{ID: "fetch", Handler: teamgraph.Handler{Kind: teamgraph.HandlerAgent, Agent: "writer",
 		ToolHooks: hooks.ToolHooks{"WebFetch": {hooks.PhasePre: {{Ref: "url-gate"}}}}}}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "root", TenantID: callerTenant})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "root", TenantID: callerTenant})
 	if _, err := r.RunHandler(ctx, st, &teamrun.Task{Input: "go"}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func resumedSet(t *testing.T, h *reviewHarness, run store.Run) *hooks.Set {
 	if !ok || rec.PinnedHooks == nil {
 		t.Fatalf("the run recorded no hooks: %s", run.RunConfig)
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: run.UserID, TenantID: run.TenantID})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: run.UserID, TenantID: run.TenantID})
 	def, found := h.srv.lookupAgent(ctx, run.TenantID, run.Agent)
 	if !found {
 		t.Fatalf("agent %s not found", run.Agent)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -39,7 +40,7 @@ func TestSpawnRunBatch_ReportsEachChildAsItSettles(t *testing.T) {
 			seen[i] = r.RunID
 		},
 	}
-	res, err := s.SpawnRunBatch(context.Background(), req)
+	res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), req)
 	mu.Lock()
 	returned = true
 	mu.Unlock()

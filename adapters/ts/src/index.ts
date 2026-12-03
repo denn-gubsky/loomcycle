@@ -320,6 +320,8 @@ export type {
   OntologyRollbackStep,
   OntologyRollbackReport,
   ApplyOntologyRollbackResult,
+  OntologyChangeAccepted,
+  AcceptOntologyChangeResult,
   OntologyQuestionSource,
   OntologyQuestionResult,
   OntologyQuestionsRun,

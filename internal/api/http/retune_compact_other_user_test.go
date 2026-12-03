@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -23,13 +24,13 @@ func TestRetune_ByAnotherUserWithholdsTheRunUsersScope(t *testing.T) {
 	} {
 		srv, prov := otherUserServer(t, true)
 		run := parkedChatOf(t, srv)
-		if err := srv.RetuneRun(auth.WithPrincipal(context.Background(), tc.principal), run.ID, connector.RunOverrides{MaxTokens: 512}); err != nil {
+		if err := srv.RetuneRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), tc.principal), run.ID, connector.RunOverrides{MaxTokens: 512}); err != nil {
 			t.Fatalf("%s: RetuneRun: %v", tc.name, err)
 		}
 		if row, _ := srv.store.GetRun(context.Background(), run.ID); row.CredentialsNoUserScope != tc.withhold {
 			t.Errorf("%s: after the retune the row's credentials_no_user_scope = %t, want %t", tc.name, row.CredentialsNoUserScope, tc.withhold)
 		}
-		if _, err := srv.SteerRun(auth.WithPrincipal(context.Background(), ouAlice), run.ID, "carry on", "api"); err != nil {
+		if _, err := srv.SteerRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), ouAlice), run.ID, "carry on", "api"); err != nil {
 			t.Fatalf("%s: SteerRun: %v", tc.name, err)
 		}
 		waitFor(t, "the next turn's model call", func() bool { return len(prov.calls()) > 0 })
@@ -65,7 +66,7 @@ func TestCompactAndRecap_ByAnotherUserWithholdTheUsersScope(t *testing.T) {
 			prov := &scopeRecorder{Provider: scripted}
 			srv.providers = &stubResolver{p: prov}
 			sessID, runID := seedConversation(t, srv, true)
-			ctx := auth.WithPrincipal(context.Background(), auth.Principal{Subject: tc.subject, Scopes: []string{auth.ScopeTenant}})
+			ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: tc.subject, Scopes: []string{auth.ScopeTenant}})
 			if err := call(ctx, srv, sessID, runID); err != nil {
 				t.Fatalf("%s %s: %v", tc.name, what, err)
 			}

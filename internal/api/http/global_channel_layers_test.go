@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 func adminCtx(tenant string) context.Context {
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: "root", Scopes: []string{auth.ScopeAdmin}})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "root", Scopes: []string{auth.ScopeAdmin}})
 }
 
 // A global channel is split by tenant over a shared operator layer: what a

@@ -612,6 +612,10 @@ func (m *parityMock) ApplyOntologyRollback(context.Context, connector.ApplyOntol
 	return connector.ApplyOntologyRollbackResult{}, nil
 }
 
+func (m *parityMock) AcceptOntologyChange(context.Context, connector.AcceptOntologyChangeRequest) (connector.AcceptOntologyChangeResult, error) {
+	return connector.AcceptOntologyChangeResult{}, nil
+}
+
 func (m *parityMock) ListReviewQueue(context.Context, connector.ListReviewQueueRequest) (connector.ListReviewQueueResult, error) {
 	return connector.ListReviewQueueResult{}, nil
 }

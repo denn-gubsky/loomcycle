@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -49,7 +50,7 @@ func TestFixedAgent_EveryOverrideIsRefusedForEveryCaller(t *testing.T) {
 
 func TestFixedAgent_EveryOtherOverridePathIsRefused(t *testing.T) {
 	s, ts, st := restrictedFixtureServer(t)
-	ctx := t.Context()
+	ctx := authz.WithMode(t.Context(), authz.ModeCompat)
 	admin := auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
 	refused := func(what string, err error) {
 		t.Helper()
@@ -166,7 +167,7 @@ func TestFixedAgent_APinnedVersionsOwnLockDecides(t *testing.T) {
 		t.Fatal(err)
 	}
 	spawn := func(defID string, override bool) error {
-		ctx := tools.WithRunIdentity(t.Context(), tools.RunIdentityValue{UserID: "alice", AgentID: "a_acme_parent", TenantID: "acme"})
+		ctx := tools.WithRunIdentity(authz.WithMode(t.Context(), authz.ModeCompat), tools.RunIdentityValue{UserID: "alice", AgentID: "a_acme_parent", TenantID: "acme"})
 		if override {
 			off := false
 			ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.CompactionOverride = &config.Compaction{Enabled: &off} })
@@ -186,7 +187,7 @@ func TestFixedAgent_APinnedVersionsOwnLockDecides(t *testing.T) {
 
 	// A resident child is a run driven interactively, which is one of the
 	// locked settings.
-	ctx := tools.WithRunIdentity(t.Context(), tools.RunIdentityValue{UserID: "alice", AgentID: "a_acme_parent", TenantID: "acme"})
+	ctx := tools.WithRunIdentity(authz.WithMode(t.Context(), authz.ModeCompat), tools.RunIdentityValue{UserID: "alice", AgentID: "a_acme_parent", TenantID: "acme"})
 	if _, err := f.srv.prepareSubRun(ctx, "worker", "", "hi", "def_worker_locked", true, func(providers.Event) {}); !errors.Is(err, runner.ErrOverrideNotAllowed) {
 		t.Errorf("a resident spawn of the locked version: err = %v, want it refused", err)
 	}
@@ -198,7 +199,7 @@ func TestFixedAgent_APinnedVersionsOwnLockDecides(t *testing.T) {
 func TestFixedAgent_ALockedDefinitionInheritsNoOverrides(t *testing.T) {
 	srv := routingServer(t)
 	parentRec := runConfigRecord{Routing: &routingOverride{Model: "model-b"}}
-	ctx := tools.WithRunPolicy(t.Context(), tools.RunPolicy{Overrides: tools.RunOverridesValue{Record: parentRec.marshal(), AgentName: "router"}})
+	ctx := tools.WithRunPolicy(authz.WithMode(t.Context(), authz.ModeCompat), tools.RunPolicy{Overrides: tools.RunOverridesValue{Record: parentRec.marshal(), AgentName: "router"}})
 
 	locked := false
 	got, cfg := srv.inheritOverridesForChild(ctx, config.AgentDef{Tier: "middle", AllowOverrides: &locked}, runConfigRecord{}, "", "router")
@@ -208,7 +209,7 @@ func TestFixedAgent_ALockedDefinitionInheritsNoOverrides(t *testing.T) {
 	// What only takes away is still passed down: a run told not to ask a
 	// person must not ask one through a locked copy of itself.
 	narrowed := runConfigRecord{Routing: &routingOverride{Model: "model-b"}, Interruption: &config.AgentInterruptionACL{}}
-	nctx := tools.WithRunPolicy(t.Context(), tools.RunPolicy{Overrides: tools.RunOverridesValue{Record: narrowed.marshal(), AgentName: "router"}})
+	nctx := tools.WithRunPolicy(authz.WithMode(t.Context(), authz.ModeCompat), tools.RunPolicy{Overrides: tools.RunOverridesValue{Record: narrowed.marshal(), AgentName: "router"}})
 	if _, ncfg := srv.inheritOverridesForChild(nctx, config.AgentDef{Tier: "middle", AllowOverrides: &locked}, runConfigRecord{}, "", "router"); ncfg.Interruption == nil {
 		t.Error("a locked child dropped its parent's interruption narrowing")
 	}

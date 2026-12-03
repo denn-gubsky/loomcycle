@@ -79,6 +79,7 @@ const (
 	Loomcycle_BindSubjectPrincipal_FullMethodName  = "/loomcycle.v1.Loomcycle/BindSubjectPrincipal"
 	Loomcycle_PlanOntology_FullMethodName          = "/loomcycle.v1.Loomcycle/PlanOntology"
 	Loomcycle_ApplyOntologyRollback_FullMethodName = "/loomcycle.v1.Loomcycle/ApplyOntologyRollback"
+	Loomcycle_AcceptOntologyChange_FullMethodName  = "/loomcycle.v1.Loomcycle/AcceptOntologyChange"
 	Loomcycle_ListOntologyReleases_FullMethodName  = "/loomcycle.v1.Loomcycle/ListOntologyReleases"
 	Loomcycle_DiffOntologyReleases_FullMethodName  = "/loomcycle.v1.Loomcycle/DiffOntologyReleases"
 	Loomcycle_GetOntologyJob_FullMethodName        = "/loomcycle.v1.Loomcycle/GetOntologyJob"
@@ -475,6 +476,32 @@ type LoomcycleClient interface {
 	//
 	// Mirrors POST /v1/_ontology/rollback.
 	ApplyOntologyRollback(ctx context.Context, in *ApplyOntologyRollbackRequest, opts ...grpc.CallOption) (*ApplyOntologyRollbackResponse, error)
+	// AcceptOntologyChange accepts an open change or retire proposal of the
+	// tenant ontology: the change it carries is applied to the entry it names
+	// through the ontology's own guards, as POST /v1/_ontology/proposals with
+	// action accept applies it. A proposal of any other kind (an add, a
+	// subject, a scheme) is refused (INVALID_ARGUMENT not_a_change_proposal):
+	// accept it with POST /v1/_ontology/proposals.
+	//
+	// Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+	// whose reason is the code HTTP returns: not_a_proposal (NOT_FOUND),
+	// not_pending, entry_locked, rename_job_pending and target_changed
+	// (FAILED_PRECONDITION), invalid_proposal (INVALID_ARGUMENT). What HTTP's
+	// 409 body carries beside the code is in the ErrorInfo's metadata:
+	// `fingerprint` (the ontology's current one) on plan_required and
+	// plan_stale (FAILED_PRECONDITION), and `applied` (the writes made, as
+	// HTTP's JSON array) on partially_applied (FAILED_PRECONDITION). The plan's
+	// own refusals (forbidden, unavailable, invalid_request) map as
+	// PlanOntology's.
+	//
+	// With run_questions the competency questions run immediately before the
+	// accept writes and again once it applied (questions_run). A refused
+	// accept answers no run, and a failed run before it refuses it
+	// (UNAVAILABLE unavailable) with nothing written.
+	//
+	// Mirrors POST /v1/_ontology/proposals (action accept) for a change or
+	// retire proposal.
+	AcceptOntologyChange(ctx context.Context, in *AcceptOntologyChangeRequest, opts ...grpc.CallOption) (*AcceptOntologyChangeResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -1391,6 +1418,16 @@ func (c *loomcycleClient) ApplyOntologyRollback(ctx context.Context, in *ApplyOn
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ApplyOntologyRollbackResponse)
 	err := c.cc.Invoke(ctx, Loomcycle_ApplyOntologyRollback_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *loomcycleClient) AcceptOntologyChange(ctx context.Context, in *AcceptOntologyChangeRequest, opts ...grpc.CallOption) (*AcceptOntologyChangeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AcceptOntologyChangeResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_AcceptOntologyChange_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2349,6 +2386,32 @@ type LoomcycleServer interface {
 	//
 	// Mirrors POST /v1/_ontology/rollback.
 	ApplyOntologyRollback(context.Context, *ApplyOntologyRollbackRequest) (*ApplyOntologyRollbackResponse, error)
+	// AcceptOntologyChange accepts an open change or retire proposal of the
+	// tenant ontology: the change it carries is applied to the entry it names
+	// through the ontology's own guards, as POST /v1/_ontology/proposals with
+	// action accept applies it. A proposal of any other kind (an add, a
+	// subject, a scheme) is refused (INVALID_ARGUMENT not_a_change_proposal):
+	// accept it with POST /v1/_ontology/proposals.
+	//
+	// Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+	// whose reason is the code HTTP returns: not_a_proposal (NOT_FOUND),
+	// not_pending, entry_locked, rename_job_pending and target_changed
+	// (FAILED_PRECONDITION), invalid_proposal (INVALID_ARGUMENT). What HTTP's
+	// 409 body carries beside the code is in the ErrorInfo's metadata:
+	// `fingerprint` (the ontology's current one) on plan_required and
+	// plan_stale (FAILED_PRECONDITION), and `applied` (the writes made, as
+	// HTTP's JSON array) on partially_applied (FAILED_PRECONDITION). The plan's
+	// own refusals (forbidden, unavailable, invalid_request) map as
+	// PlanOntology's.
+	//
+	// With run_questions the competency questions run immediately before the
+	// accept writes and again once it applied (questions_run). A refused
+	// accept answers no run, and a failed run before it refuses it
+	// (UNAVAILABLE unavailable) with nothing written.
+	//
+	// Mirrors POST /v1/_ontology/proposals (action accept) for a change or
+	// retire proposal.
+	AcceptOntologyChange(context.Context, *AcceptOntologyChangeRequest) (*AcceptOntologyChangeResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -2944,6 +3007,9 @@ func (UnimplementedLoomcycleServer) PlanOntology(context.Context, *PlanOntologyR
 }
 func (UnimplementedLoomcycleServer) ApplyOntologyRollback(context.Context, *ApplyOntologyRollbackRequest) (*ApplyOntologyRollbackResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplyOntologyRollback not implemented")
+}
+func (UnimplementedLoomcycleServer) AcceptOntologyChange(context.Context, *AcceptOntologyChangeRequest) (*AcceptOntologyChangeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AcceptOntologyChange not implemented")
 }
 func (UnimplementedLoomcycleServer) ListOntologyReleases(context.Context, *ListOntologyReleasesRequest) (*ListOntologyReleasesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOntologyReleases not implemented")
@@ -3844,6 +3910,24 @@ func _Loomcycle_ApplyOntologyRollback_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).ApplyOntologyRollback(ctx, req.(*ApplyOntologyRollbackRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_AcceptOntologyChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcceptOntologyChangeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).AcceptOntologyChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_AcceptOntologyChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).AcceptOntologyChange(ctx, req.(*AcceptOntologyChangeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5089,6 +5173,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApplyOntologyRollback",
 			Handler:    _Loomcycle_ApplyOntologyRollback_Handler,
+		},
+		{
+			MethodName: "AcceptOntologyChange",
+			Handler:    _Loomcycle_AcceptOntologyChange_Handler,
 		},
 		{
 			MethodName: "ListOntologyReleases",

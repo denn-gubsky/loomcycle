@@ -243,6 +243,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.ApplyOntologyRollbackRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.ApplyOntologyRollbackResponse.FromString,
                 _registered_method=True)
+        self.AcceptOntologyChange = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/AcceptOntologyChange',
+                request_serializer=loomcycle__pb2.AcceptOntologyChangeRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.AcceptOntologyChangeResponse.FromString,
+                _registered_method=True)
         self.ListOntologyReleases = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/ListOntologyReleases',
                 request_serializer=loomcycle__pb2.ListOntologyReleasesRequest.SerializeToString,
@@ -1086,6 +1091,37 @@ class LoomcycleServicer:
         (UNAVAILABLE unavailable) with nothing written.
 
         Mirrors POST /v1/_ontology/rollback.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AcceptOntologyChange(self, request, context):
+        """AcceptOntologyChange accepts an open change or retire proposal of the
+        tenant ontology: the change it carries is applied to the entry it names
+        through the ontology's own guards, as POST /v1/_ontology/proposals with
+        action accept applies it. A proposal of any other kind (an add, a
+        subject, a scheme) is refused (INVALID_ARGUMENT not_a_change_proposal):
+        accept it with POST /v1/_ontology/proposals.
+
+        Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+        whose reason is the code HTTP returns: not_a_proposal (NOT_FOUND),
+        not_pending, entry_locked, rename_job_pending and target_changed
+        (FAILED_PRECONDITION), invalid_proposal (INVALID_ARGUMENT). What HTTP's
+        409 body carries beside the code is in the ErrorInfo's metadata:
+        `fingerprint` (the ontology's current one) on plan_required and
+        plan_stale (FAILED_PRECONDITION), and `applied` (the writes made, as
+        HTTP's JSON array) on partially_applied (FAILED_PRECONDITION). The plan's
+        own refusals (forbidden, unavailable, invalid_request) map as
+        PlanOntology's.
+
+        With run_questions the competency questions run immediately before the
+        accept writes and again once it applied (questions_run). A refused
+        accept answers no run, and a failed run before it refuses it
+        (UNAVAILABLE unavailable) with nothing written.
+
+        Mirrors POST /v1/_ontology/proposals (action accept) for a change or
+        retire proposal.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2092,6 +2128,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.ApplyOntologyRollback,
                     request_deserializer=loomcycle__pb2.ApplyOntologyRollbackRequest.FromString,
                     response_serializer=loomcycle__pb2.ApplyOntologyRollbackResponse.SerializeToString,
+            ),
+            'AcceptOntologyChange': grpc.unary_unary_rpc_method_handler(
+                    servicer.AcceptOntologyChange,
+                    request_deserializer=loomcycle__pb2.AcceptOntologyChangeRequest.FromString,
+                    response_serializer=loomcycle__pb2.AcceptOntologyChangeResponse.SerializeToString,
             ),
             'ListOntologyReleases': grpc.unary_unary_rpc_method_handler(
                     servicer.ListOntologyReleases,
@@ -3510,6 +3551,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/ApplyOntologyRollback',
             loomcycle__pb2.ApplyOntologyRollbackRequest.SerializeToString,
             loomcycle__pb2.ApplyOntologyRollbackResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AcceptOntologyChange(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/AcceptOntologyChange',
+            loomcycle__pb2.AcceptOntologyChangeRequest.SerializeToString,
+            loomcycle__pb2.AcceptOntologyChangeResponse.FromString,
             options,
             channel_credentials,
             insecure,

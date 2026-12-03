@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -38,7 +39,7 @@ func TestPrepareSubRun_StepsRunInTheirSecurityOrder(t *testing.T) {
 			got = append(got, phase)
 		}
 	}
-	parent := tools.WithRunID(context.Background(), "r_parent")
+	parent := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent")
 	prep, err := h.srv.prepareSubRunValues(parent, "writer", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 	if err != nil {
 		t.Fatal(err)

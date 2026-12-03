@@ -2556,6 +2556,48 @@ export interface ApplyOntologyRollbackResult {
   questions_run?: OntologyQuestionsCompare;
 }
 
+/** What accepting a change or retire proposal applied to the entry it
+ *  names (the accept's `change_accepted`). */
+export interface OntologyChangeAccepted {
+  /** The proposal's chunk id. */
+  proposal: string;
+  /** The entry's chunk id and name. */
+  target: string;
+  target_name: string;
+  /** What the entry is: class, relation, scheme, concept, instance. */
+  kind: string;
+  /** The proposal's op. */
+  op: string;
+  /** What was written to the entry: retire, rename, move, edit. */
+  applied: string[];
+  /** The plan's highest risk over the changes. */
+  risk: "destroys" | "stales" | "none";
+  /** What the plan found resting on them, by kind of dependent (summed). */
+  counts?: Record<string, number>;
+  /** Whether every scope was counted. */
+  complete: boolean;
+  /** The other open proposals of the same entry and op, now rejected. */
+  superseded?: string[];
+  warnings?: string[];
+  /** The class_merge job a retire with `merge_into` started, as its first
+   *  slice left it. */
+  job?: OntologyJobStatus;
+}
+
+/** Result of {@link LoomcycleClient.acceptOntologyChange}: the ontology's
+ *  state after the accept (as GET /v1/_ontology answers it, untyped here),
+ *  with what the accept applied. */
+export interface AcceptOntologyChangeResult {
+  tenant: string;
+  /** What accepting a change or retire proposal applied; absent when the
+   *  chunk was a proposal of another kind, which the route accepts too. */
+  change_accepted?: OntologyChangeAccepted;
+  /** Present only with `runQuestions`: the competency questions run before
+   *  and after the accept (RFC GQ P7.4b). */
+  questions_run?: OntologyQuestionsCompare;
+  [key: string]: unknown;
+}
+
 /** One `@expect` line of a competency question, as a run resolved it. */
 export interface OntologyQuestionSource {
   form: "key" | "work" | "path";
@@ -2739,6 +2781,10 @@ export interface PlanOntologyResult {
   /** False when some user or agent scope was not counted; the other-scope
    *  counts are then a floor. */
   complete: boolean;
+  /** Present only with `runQuestions`: the run of the competency questions
+   *  against the ontology as it stands, the planned retires and deletes
+   *  counted against their sources (RFC GQ P7.4). */
+  questions?: OntologyQuestionsRun;
 }
 
 /** The header of one complete release of the tenant ontology: a copy taken

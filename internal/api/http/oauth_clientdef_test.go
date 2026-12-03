@@ -11,16 +11,17 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // RFC FL §5.10 and §5.11: runtime clients (ClientDef) and the tenant fence.
 
 func clientOperatorCtx(tenant, subject string) context.Context {
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: subject, Scopes: []string{auth.ScopeTenant}})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: subject, Scopes: []string{auth.ScopeTenant}})
 }
 
 func clientAdminCtx() context.Context {
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "default", Subject: "root", Scopes: []string{auth.ScopeAdmin}})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "default", Subject: "root", Scopes: []string{auth.ScopeAdmin}})
 }
 
 func boardClient(redirects ...string) map[string]any {
@@ -97,7 +98,7 @@ func TestClientDef_TenantOperatorIsConfinedToItsOwnTenant(t *testing.T) {
 		}
 	}
 	// A member (no substrate:tenant) registers nothing.
-	member := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "m", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}})
+	member := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "m", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}})
 	if ok, _, _ := clientDefCall(t, f.s, member, map[string]any{"op": "create", "name": "m-app", "client": boardClient()}); ok {
 		t.Fatal("a member registered a client")
 	}

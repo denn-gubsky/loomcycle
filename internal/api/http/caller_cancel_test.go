@@ -12,6 +12,7 @@ import (
 	"time"
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -47,7 +48,7 @@ func TestRuns_ClientDisconnectMidTurnRecordsCancelled(t *testing.T) {
 	ts := httptest.NewServer(s.Mux())
 	defer ts.Close()
 
-	ctx, disconnect := context.WithCancel(context.Background())
+	ctx, disconnect := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	defer disconnect()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/v1/runs", strings.NewReader(
 		`{"agent":"r","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`))
@@ -99,7 +100,7 @@ func TestMCPSpawnRun_TransportTimeoutMidTurnRecordsCancelled(t *testing.T) {
 	mcpSrv := lcmcp.New(lcmcp.Config{Connector: s, Logger: slog.New(slog.DiscardHandler)})
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_run","arguments":{"agent":"r","user_id":"u1","timeout_ms":300,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}}}` + "\n"
 	var stdout bytes.Buffer
-	if err := mcpSrv.Serve(context.Background(), strings.NewReader(in), &stdout); err != nil {
+	if err := mcpSrv.Serve(authz.WithMode(context.Background(), authz.ModeCompat), strings.NewReader(in), &stdout); err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
 	var resp loommcp.Response
@@ -125,7 +126,7 @@ func TestMCPSpawnRun_TransportTimeoutMidTurnRecordsCancelled(t *testing.T) {
 // cancelled.
 func TestConnectorSpawnRun_CallerDeadlineMidTurnRecordsCancelled(t *testing.T) {
 	s, _ := newGatedBatchServer(t, 8)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 300*time.Millisecond)
 	defer cancel()
 	res, err := s.SpawnRun(ctx, connector.SpawnRunRequest{Agent: "r", UserID: "u1", Segments: oneUserSeg("go")})
 	if err != nil {
@@ -142,7 +143,7 @@ func TestConnectorSpawnRun_CallerDeadlineMidTurnRecordsCancelled(t *testing.T) {
 func TestFinishRunWithCancel_CallerDeadlineRecordsCancelled(t *testing.T) {
 	for _, topLevel := range []bool{true, false} {
 		srv, runID := newRunForFinishTest(t)
-		runCtx, cancelFn := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		runCtx, cancelFn := context.WithDeadline(authz.WithMode(context.Background(), authz.ModeCompat), time.Now().Add(-time.Second))
 		cancelFn()
 		srv.finishRunWithCancel(context.Background(), runCtx, runID, loop.RunResult{StopReason: "cancelled"}, context.DeadlineExceeded, runStateMeta{RunID: runID, IsTopLevel: topLevel})
 		assertCallerCancelled(t, srv.store, runID, "caller deadline exceeded")
@@ -205,7 +206,7 @@ func TestRuns_APICancelMidTurnEndsWithOneErrorFrame(t *testing.T) {
 // records — not the mid-turn cancel exit's "cancelled".
 func TestFinishRunWithCancel_WallLimitCutRecordsWallLimit(t *testing.T) {
 	srv, runID := newRunForFinishTest(t)
-	runCtx, cancelFn := context.WithCancelCause(context.Background())
+	runCtx, cancelFn := context.WithCancelCause(authz.WithMode(context.Background(), authz.ModeCompat))
 	defer cancelFn(nil)
 	res, runErr := loop.Run(runCtx, loop.RunOptions{
 		Provider: &gatedProvider{text: "partial", gate: make(chan struct{})}, Model: "stub-model", MaxWallSeconds: 1,

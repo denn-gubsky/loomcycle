@@ -596,6 +596,49 @@ type OntologyRollbackRefusal struct {
 
 func (e *OntologyRollbackRefusal) Error() string { return e.Message }
 
+// A change accept that did not complete (Connector.AcceptOntologyChange,
+// OntologyAcceptRefusal.Code): HTTP's codes for POST /v1/_ontology/proposals. The
+// plan's own refusals — a caller that may not accept, no SQL Memory, no chunk id
+// — are the ErrOntologyPlan* sentinels instead.
+const (
+	// AcceptNotAProposal — no proposal with that chunk id in the tenant's
+	// ontology (HTTP 404). "Not a proposal here" and "does not exist" are one
+	// answer.
+	AcceptNotAProposal = "not_a_proposal"
+	// AcceptNotPending — the proposal is no longer open (rejected).
+	AcceptNotPending = "not_pending"
+	// AcceptNotAChange — an open proposal that is not a change or retire
+	// proposal (an add, a subject, a scheme): accepted only through POST
+	// /v1/_ontology/proposals, whose answer is the ontology's whole state.
+	AcceptNotAChange = "not_a_change_proposal"
+	// AcceptPlanRequired / AcceptPlanStale — no fingerprint, or not the
+	// ontology's current one; the refusal carries the current one.
+	AcceptPlanRequired = "plan_required"
+	AcceptPlanStale    = "plan_stale"
+	// AcceptInvalid — the stored proposal fails its checks (HTTP 422).
+	AcceptInvalid = "invalid_proposal"
+	// AcceptEntryLocked, AcceptRenameJobPending, AcceptTargetChanged — refused
+	// with nothing written (HTTP 409).
+	AcceptEntryLocked      = "entry_locked"
+	AcceptRenameJobPending = "rename_job_pending"
+	AcceptTargetChanged    = "target_changed"
+	// AcceptPartiallyApplied — the update was written and a later write was
+	// not; the refusal lists what was applied.
+	AcceptPartiallyApplied = "partially_applied"
+)
+
+// OntologyAcceptRefusal is a change accept that did not complete, with what every
+// transport answers about it beside the code: Fingerprint (plan_required,
+// plan_stale) and Applied (partially_applied).
+type OntologyAcceptRefusal struct {
+	Code        string
+	Message     string
+	Fingerprint string
+	Applied     []string
+}
+
+func (e *OntologyAcceptRefusal) Error() string { return e.Message }
+
 // Reviewing statements in bulk (Connector.ListReviewQueue, RuleStatements,
 // RevertRuling). Each is returned wrapped WithMessage; StatementReviewCode
 // names the sentinel for the wire.

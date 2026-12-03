@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -93,7 +94,7 @@ func TestParentContext_RuntimeFieldsDroppedAtEveryIngress(t *testing.T) {
 		}},
 		// gRPC and MCP create a draft through the connector, not handleRuns.
 		{"configured run via connector (gRPC / MCP)", func(t *testing.T, srv *Server, _ *httptest.Server, st store.Store) string {
-			ctx := context.Background()
+			ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 			c, err := srv.CreateConfiguredRun(ctx, connector.ConfiguredRunRequest{SpawnRunRequest: connector.SpawnRunRequest{
 				Agent: "agent", UserID: "u1", ParentContext: forgedParentContext(),
 				Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "hi"}}}},
@@ -112,7 +113,7 @@ func TestParentContext_RuntimeFieldsDroppedAtEveryIngress(t *testing.T) {
 		// RunOnce is the seam gRPC Run/Continue/SpawnRunBatch, the MCP spawn_run
 		// streaming path and every connector SpawnRun share.
 		{"RunOnce (gRPC / MCP / connector)", func(t *testing.T, srv *Server, _ *httptest.Server, st store.Store) string {
-			err := srv.RunOnce(context.Background(), runner.RunInput{
+			err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 				Agent: "agent", AgentID: "pc-once", ParentContext: forgedParentContext(),
 				Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "hi"}}}},
 			}, runner.RunCallbacks{})
@@ -152,7 +153,7 @@ func runIDByAgentID(t *testing.T, st store.Store, agentID string) string {
 // must still reach the stored row.
 func TestSubRun_StillStampsWaveAndBoardFields(t *testing.T) {
 	srv, _, _, st := configuredServer(t, 4)
-	ctx := store.WithWaveTask(context.Background(), store.WaveTask{WalkID: "r_walk", WaveID: "wav_1", Index: 2})
+	ctx := store.WithWaveTask(authz.WithMode(context.Background(), authz.ModeCompat), store.WaveTask{WalkID: "r_walk", WaveID: "wav_1", Index: 2})
 	ctx = store.WithBoardTask(ctx, store.BoardTask{Scope: "user", ChunkID: "c1", DocumentID: "d1"})
 	_, _, runID, err := srv.runSubAgent(ctx, "agent", "", "go", "")
 	if err != nil {

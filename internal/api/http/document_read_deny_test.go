@@ -37,7 +37,7 @@ func deleteMemoryKey(t *testing.T, s *Server, p auth.Principal, path string) *ht
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", s.handleDeleteMemoryEntry)
-	req := httptest.NewRequest(http.MethodDelete, path, nil).WithContext(auth.WithPrincipal(context.Background(), p))
+	req := httptest.NewRequest(http.MethodDelete, path, nil).WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	return rec
@@ -149,7 +149,7 @@ func TestMaintenanceRoutes_AreNotOnTheMemberPath(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/v1/_document/project?scope=user"+c.query, nil).
-			WithContext(auth.WithPrincipal(context.Background(), c.who))
+			WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), c.who))
 		srv.handleDocumentProject(rec, req)
 		if got := rec.Code == http.StatusForbidden; got != c.want {
 			t.Errorf("%s project%s: %d %s, want refused=%v", c.who.Subject, c.query, rec.Code, rec.Body.String(), c.want)

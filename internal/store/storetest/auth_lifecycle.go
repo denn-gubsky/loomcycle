@@ -271,6 +271,49 @@ func testUISessionRevokeCredentialEndsOnlyThatCredentialsSessions(t *testing.T, 
 	}
 }
 
+// UISessionRevokeSubjectGate ends exactly the subject's live sessions made
+// through that gate: not its sessions through another gate, and not another
+// subject's or tenant's through the same gate.
+func testUISessionRevokeSubjectGateEndsOnlyThatGatesSessions(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	now := time.Now()
+	mk := func(hash, tenant, subject, gate string) store.UISessionRow {
+		r := mkUISession(hash, now)
+		r.TenantID, r.Subject, r.Gate = tenant, subject, gate
+		return r
+	}
+	rows := []store.UISessionRow{
+		mk("g1", "acme", "alice", "teams"),
+		mk("g2", "acme", "alice", "teams"),
+		mk("g-ended", "acme", "alice", "teams"),
+		mk("g-other-gate", "acme", "alice", "entra"),
+		mk("g-other-subject", "acme", "bob", "teams"),
+		mk("g-other-tenant", "other", "alice", "teams"),
+	}
+	for _, r := range rows {
+		if err := s.UISessionCreate(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.UISessionRevoke(ctx, "g-ended", now); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.UISessionRevokeSubjectGate(ctx, "acme", "alice", "teams", now)
+	if err != nil || n != 2 {
+		t.Fatalf("revoke subject gate = %d, %v; want the two live sessions", n, err)
+	}
+	for _, r := range rows {
+		got, err := s.UISessionGet(ctx, r.SessionHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := r.SessionHash == "g1" || r.SessionHash == "g2" || r.SessionHash == "g-ended"
+		if ended := !got.RevokedAt.IsZero(); ended != want {
+			t.Errorf("session %s revoked = %v, want %v", r.SessionHash, ended, want)
+		}
+	}
+}
+
 // UISessionRevokeSubject ends exactly that subject's live sessions.
 func testUISessionRevokeSubjectEndsOnlyThatSubjectsSessions(t *testing.T, s store.Store) {
 	ctx := context.Background()

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -43,7 +44,7 @@ var calcToolLists = []struct {
 
 func toolsetOf(t *testing.T, h *reviewHarness, def config.AgentDef) []string {
 	t.Helper()
-	got, _ := h.srv.runToolset(context.Background(), context.Background(), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
+	got, _ := h.srv.runToolset(authz.WithMode(context.Background(), authz.ModeCompat), authz.WithMode(context.Background(), authz.ModeCompat), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
 	return toolNames(got)
 }
 
@@ -87,7 +88,7 @@ func TestRunToolset_RuntimeCreatedAgentHoldsCalcUnlessRemoved(t *testing.T) {
 func TestRunToolset_RegisteredAgentHoldsCalcUnlessRemoved(t *testing.T) {
 	h := newReviewHarness(t)
 	h.srv.tools = append(h.srv.tools, namedTool{"Read"}, namedTool{"Calc"})
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for i, tc := range calcToolLists[:2] { // "*" is stripped by register_agent's privileged-tool rule
 		name := []string{"reg-plain", "reg-lean"}[i]
 		desc, err := h.srv.RegisterAgent(ctx, connector.RegisterAgentRequest{Name: name, SystemPrompt: "x", Tools: tc.tools})
@@ -112,7 +113,7 @@ func TestPrepareSubRun_ChildHoldsCalcUnlessRemoved(t *testing.T) {
 	h.srv.tools = append(h.srv.tools, namedTool{"Read"}, namedTool{"Calc"})
 	for _, tc := range calcToolLists {
 		h.srv.cfg().Agents["child"] = config.AgentDef{Model: "stub-model", SystemPrompt: "c", Tools: tc.tools}
-		prep, err := h.srv.prepareSubRunValues(tools.WithRunID(context.Background(), "r_parent"), "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
+		prep, err := h.srv.prepareSubRunValues(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"), "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}

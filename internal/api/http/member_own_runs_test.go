@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -46,7 +47,7 @@ func tenantMemberCtx(t *testing.T, tenant, subject string) context.Context {
 	if auth.IsIsolated(p, true) || auth.HasScope(p.Scopes, auth.ScopeTenant) {
 		t.Fatal("a tenant-mode member must be neither isolated nor a tenant operator for this test to mean anything")
 	}
-	return auth.WithPrincipal(context.Background(), p)
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 }
 
 // ownRunsFixture seeds four finished runs, each with a prompt, an answer, a

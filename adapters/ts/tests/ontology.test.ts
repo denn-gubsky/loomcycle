@@ -520,6 +520,77 @@ describe("ontology rollback", () => {
     expect(plain.questions_run).toBeUndefined();
   });
 
+  it("planOntology sends run_questions only when asked and reads questions typed", async () => {
+    const plan = {
+      tenant: "acme", fingerprint: "f".repeat(64), changes: [], issues: [], new_issues: [],
+      scopes_counted: 0, scopes_skipped: 0, complete: true,
+    };
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        ...plan,
+        questions: {
+          ran: 1, pass: 1, fail: 0, unresolved: 0, not_run: 0, complete: true, top_documents: 10,
+          backend: "in_process", issues: [],
+          questions: [{
+            chunk_id: "q1", question: "Who approves leave?", result: "pass",
+            sources: [{ form: "path", value: "/kb/leave", document_id: "d1", rank: 2, out_of_force: true }],
+            out_of_force: true, would_fail: true,
+          }],
+        },
+      }),
+      jsonResponse(plan),
+    ]);
+    const res = await client.planOntology([], { runQuestions: true });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({ changes: [], run_questions: true });
+    expect(res.questions!.questions[0]!.would_fail).toBe(true);
+    expect(res.questions!.questions[0]!.sources[0]!.rank).toBe(2);
+
+    const plain = await client.planOntology([{ op: "retire", entry: "c1" }]);
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({ changes: [{ op: "retire", entry: "c1" }] });
+    expect(plain.questions).toBeUndefined();
+  });
+
+  it("acceptOntologyChange POSTs an accept of the chunk and reads change_accepted and questions_run typed", async () => {
+    const run = {
+      ran: 1, pass: 1, fail: 0, unresolved: 0, not_run: 0, complete: true, top_documents: 10,
+      backend: "in_process", issues: [], questions: [],
+    };
+    const accepted = {
+      proposal: "p1", target: "c1", target_name: "Memo", kind: "class", op: "retire",
+      applied: ["retire"], risk: "none", complete: true,
+    };
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        tenant: "acme", confirmed: true, change_accepted: accepted,
+        questions_run: { before: run, after: run, stopped_passing: [] },
+      }),
+      jsonResponse({ tenant: "acme", change_accepted: accepted }),
+    ]);
+    const res = await client.acceptOntologyChange("p1", { planFingerprint: "f".repeat(64), runQuestions: true, tenant: "globex" });
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/proposals?tenant=globex");
+    expect(call[1]!.method).toBe("POST");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({
+      chunk_id: "p1", action: "accept", plan_fingerprint: "f".repeat(64), run_questions: true,
+    });
+    expect(res.change_accepted!.applied).toEqual(["retire"]);
+    expect(res.questions_run!.after!.pass).toBe(1);
+
+    const plain = await client.acceptOntologyChange("p1");
+    expect(JSON.parse(fetchMock.mock.calls[1]![1]!.body as string)).toEqual({ chunk_id: "p1", action: "accept" });
+    expect(plain.questions_run).toBeUndefined();
+  });
+
+  it("acceptOntologyChange throws plan_required with the server's code", async () => {
+    const { client } = makeClient([
+      jsonResponse({ code: "plan_required", error: "accept: plan_required: …", fingerprint: "e".repeat(64) }, 409),
+    ]);
+    const err = await client.acceptOntologyChange("p1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LoomcycleError);
+    expect((err as LoomcycleError).status).toBe(409);
+    expect((err as LoomcycleError).code).toBe("plan_required");
+  });
+
   it("rollbackOntology throws plan_stale with the current fingerprint in its body", async () => {
     const { client } = makeClient([
       jsonResponse({ code: "plan_stale", error: "rollback: plan_stale: …", fingerprint: "e".repeat(64) }, 409),

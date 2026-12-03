@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -20,7 +21,7 @@ import (
 // session, for a continuation to continue.
 func finishedSession(t *testing.T, s *Server, gate chan struct{}) string {
 	t.Helper()
-	first := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("first turn")})
+	first := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("first turn")})
 	_, runID := first.ids(t)
 	gate <- struct{}{}
 	if err := first.wait(t); err != nil {
@@ -53,7 +54,7 @@ func TestHandleMessages_QueuedContinuationStreamsWhileItWaits(t *testing.T) {
 	s.sem = concurrency.New(1, 8, 0)
 	sessionID := finishedSession(t, s, gate)
 
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
 	holder.ids(t)
 
 	ts := httptest.NewServer(s.Mux())
@@ -137,7 +138,7 @@ func TestHandleMessages_CancelledWhileQueuedEndsCancelled(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
 	sessionID := finishedSession(t, s, gate)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
 	ts := httptest.NewServer(s.Mux())

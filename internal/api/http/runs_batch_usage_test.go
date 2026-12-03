@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -70,7 +71,7 @@ var twoCallRunUsage = providers.Usage{InputTokens: 300, OutputTokens: 30, CacheR
 // figures differ from the run's.
 func TestSpawnRunBatch_UsageIsTheRunsCumulativeUsage(t *testing.T) {
 	s := newTwoCallServer(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	res, err := s.SpawnRunBatch(ctx, connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{
 		{Agent: "r", Segments: oneUserSeg("a")},
 		{Agent: "r", Segments: oneUserSeg("b")},
@@ -104,7 +105,7 @@ func TestSpawnRunBatch_UsageIsTheRunsCumulativeUsage(t *testing.T) {
 // the fold, and had the same defect.
 func TestSpawnRun_UsageIsTheRunsCumulativeUsage(t *testing.T) {
 	s := newTwoCallServer(t)
-	r, err := s.SpawnRun(context.Background(), connector.SpawnRunRequest{Agent: "r", Segments: oneUserSeg("a")})
+	r, err := s.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{Agent: "r", Segments: oneUserSeg("a")})
 	if err != nil || r.Usage == nil {
 		t.Fatalf("SpawnRun: %v (usage %v, status %q, err %q)", err, r.Usage, r.Status, r.Error)
 	}

@@ -4144,6 +4144,23 @@ var errChunkUpdateConflict = errors.New("update_chunk: revision conflict")
 // chunk. A holder keeps the lease for one transaction and one body write.
 const chunkUpdateLeaseWait = 10 * time.Second
 
+// errChunkUpdateBusy: another writer held the chunk's update lease past the wait.
+var errChunkUpdateBusy = errors.New("another update of this chunk is in progress; re-read the chunk and retry")
+
+type chunkUpdateLeaseHeldKey struct{}
+
+// withChunkUpdateLeaseHeld marks ctx as already holding chunkID's update lease, for a
+// caller that takes it before update_chunk's own write: the lease is not
+// re-entrant, so the update must not take it again.
+func withChunkUpdateLeaseHeld(ctx context.Context, chunkID string) context.Context {
+	return context.WithValue(ctx, chunkUpdateLeaseHeldKey{}, chunkID)
+}
+
+func chunkUpdateLeaseHeld(ctx context.Context, chunkID string) bool {
+	held, _ := ctx.Value(chunkUpdateLeaseHeldKey{}).(string)
+	return held != "" && held == chunkID
+}
+
 // holdChunkUpdateLease takes the lease that serialises updates of one chunk from the
 // revision claim to the body write. It carries principalLeasePrefix, which the lease
 // op refuses, so no caller can hold it and stall the chunk's updates. The returned
@@ -4167,7 +4184,7 @@ func (d *Document) holdChunkUpdateLease(ctx context.Context, key sqlmem.ScopeKey
 			}, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, errors.New("another update of this chunk is in progress; re-read the chunk and retry")
+			return nil, errChunkUpdateBusy
 		}
 		select {
 		case <-ctx.Done():
@@ -4186,9 +4203,13 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 	// lands after it: without this lease a second writer that read the revision just
 	// claimed could claim the next one and write its body first, and this write's
 	// late body would then overwrite it (code review 2026-11-29, F-5).
-	release, err := d.holdChunkUpdateLease(ctx, key, in.ID)
-	if err != nil {
-		return errFrom("update_chunk: "+err.Error(), err), nil
+	release := func() {}
+	if !chunkUpdateLeaseHeld(ctx, in.ID) {
+		r, err := d.holdChunkUpdateLease(ctx, key, in.ID)
+		if err != nil {
+			return errFrom("update_chunk: "+err.Error(), err), nil
+		}
+		release = r
 	}
 	defer release()
 	_, hasBody := present["body"]
@@ -4230,7 +4251,7 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 	// through d.query/d.exec: a SQLite scope has one connection, which the open
 	// transaction holds.
 	conflict := false
-	err = d.withSqlTxn(ctx, key, func(txnID string) error {
+	err := d.withSqlTxn(ctx, key, func(txnID string) error {
 		if writesForbidden(ctx) {
 			return errNoWrites
 		}

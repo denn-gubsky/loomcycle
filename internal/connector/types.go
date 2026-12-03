@@ -1765,6 +1765,53 @@ type ApplyOntologyRollbackResult struct {
 	QuestionsRun *OntologyQuestionsCompare `json:"questions_run,omitempty"`
 }
 
+// AcceptOntologyChangeRequest accepts an open change or retire proposal of the
+// tenant ontology (RFC GQ P4.2): the change it carries is applied to the entry it
+// names. PlanFingerprint is the fingerprint of a plan of the proposal, needed when
+// that plan classes the change destroys or stales. Tenant: only an admin may name
+// one.
+type AcceptOntologyChangeRequest struct {
+	Tenant          string `json:"tenant,omitempty"`
+	ChunkID         string `json:"chunk_id"`
+	PlanFingerprint string `json:"plan_fingerprint,omitempty"`
+	// RunQuestions runs the competency questions immediately before the accept
+	// writes and again once it applied, and answers both
+	// (AcceptOntologyChangeResult.QuestionsRun, RFC GQ P7.4b). A refused accept
+	// answers no run.
+	RunQuestions bool `json:"run_questions,omitempty"`
+}
+
+// OntologyChangeAcceptReport says what accepting a change or retire proposal did.
+type OntologyChangeAcceptReport struct {
+	Proposal   string `json:"proposal"`
+	Target     string `json:"target"`
+	TargetName string `json:"target_name"`
+	Kind       string `json:"kind"`
+	Op         string `json:"op"`
+	// Applied lists what was written to the target: retire, rename, move, edit.
+	Applied []string `json:"applied"`
+	// Risk is the plan's highest risk over the changes; Counts what it found resting
+	// on them (by kind of dependent, summed); Complete whether every scope was counted.
+	Risk     string         `json:"risk"`
+	Counts   map[string]int `json:"counts,omitempty"`
+	Complete bool           `json:"complete"`
+	// Superseded are the other open proposals of the same target and op, rejected.
+	Superseded []string `json:"superseded,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
+	// Job is the class_merge job a retire with merge_into started (RFC GQ P7.10), as
+	// its first slice left it; absent for every other change.
+	Job *OntologyJobStatus `json:"job,omitempty"`
+}
+
+// AcceptOntologyChangeResult is an applied change accept. ChangeAccepted is the
+// field HTTP's accept answers beside the ontology's state.
+type AcceptOntologyChangeResult struct {
+	Tenant         string                     `json:"tenant"`
+	ChangeAccepted OntologyChangeAcceptReport `json:"change_accepted"`
+	// QuestionsRun is present only when the request asked for it.
+	QuestionsRun *OntologyQuestionsCompare `json:"questions_run,omitempty"`
+}
+
 // PlanOntologyResult is a plan. It wrote nothing. Fingerprint identifies the
 // ontology it was computed against (a later change that destroys or stales
 // will be asked for it). Issues are the advisories of the ontology as it would

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -138,7 +139,7 @@ func (h *channelHarness) seed(defID, name, defJSON string) store.TeamScope {
 	if err != nil {
 		h.t.Fatalf("parse fixture: %v", err)
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	row, err := h.st.TeamDefCreate(ctx, store.TeamDefRow{
 		DefID: defID, Name: name, TenantID: "acme", Definition: json.RawMessage(defJSON), ContentSHA256: teamgraph.Sign(name, def),
 	})
@@ -162,7 +163,7 @@ func (h *channelHarness) teamDef(as func(context.Context) context.Context, body 
 	h.t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r = r.WithContext(as(r.Context()))
+	r = r.WithContext(as(authz.WithMode(r.Context(), authz.ModeCompat)))
 	rr := httptest.NewRecorder()
 	h.srv.handleSubstrateTeamDef(rr, r)
 	var out map[string]any
@@ -438,7 +439,7 @@ func TestChannelTool_NoOtherAgentReachesATeamsChannel(t *testing.T) {
 			t.Errorf("%s: a global agent inside the team published: %s", k, res.Text)
 		}
 		// The same agent outside any team.
-		if err := h.srv.RunOnce(acmeUser("alice")(context.Background()), runInputFor("g-"+k), noCallbacks); err != nil {
+		if err := h.srv.RunOnce(acmeUser("alice")(authz.WithMode(context.Background(), authz.ModeCompat)), runInputFor("g-"+k), noCallbacks); err != nil {
 			t.Fatalf("%s: run outside a team: %v", k, err)
 		}
 		if res := h.prov.lastResult(t); !res.IsError {
@@ -478,7 +479,7 @@ func TestListChannels_HidesATeamsOwnChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.walk(acmeUser("alice"), "triage", "go") // and its sink has written too
-	admin := auth.WithPrincipal(context.Background(), auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}})
+	admin := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}})
 	for who, ctx := range map[string]context.Context{"tenant": acmeUser("alice")(context.Background()), "admin": admin} {
 		resp, err := h.srv.ListChannels(ctx)
 		if err != nil {

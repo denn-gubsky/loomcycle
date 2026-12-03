@@ -268,7 +268,7 @@ func TestTeamSubscription_APointerPromotedBeforeTheOwnerWasRecordedWalksAsBefore
 // operator to promote again — that would not change anything.
 func TestTeamSubscription_APromoteWithNoSubjectRecordsNobody(t *testing.T) {
 	e := subscriptionFixture(t, true, map[string][][]providers.Event{"worker": {probeTurn("tu_open"), endTurn()}})
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme"})
 	if res, err := e.srv.TeamDef(ctx, json.RawMessage(`{"op":"promote","def_id":"`+e.defID+`"}`)); err != nil || res.IsError {
 		t.Fatalf("promote: %v %s", err, res.Text)
 	}
