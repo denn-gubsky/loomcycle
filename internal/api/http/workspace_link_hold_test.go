@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -188,10 +189,10 @@ func TestWorkspaceHold_ARunningLinkedAppHoldsTheParkedRunUntilMaxHold(t *testing
 			cb.OnRegistered = func(_, runID, _, _ string) { runIDs <- runID }
 			done := make(chan error, 1)
 			started := time.Now()
-			go func() { done <- f.srv.RunOnce(context.Background(), in, cb) }()
+			go func() { done <- f.srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, cb) }()
 			runID := <-runIDs
 			waitUntil(t, "the open result", func() bool { return len(f.results()) >= 1 })
-			ctx := context.Background()
+			ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 			rows, err := f.st.WorkspaceListByOwnerRun(ctx, "acme", runID)
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("the run's workspaces = %v, %v", rows, err)

@@ -281,6 +281,17 @@ type Connector interface {
 	// ErrOntologyPlan* sentinels. Reachable via POST /v1/_ontology/rollback.
 	ApplyOntologyRollback(ctx context.Context, req ApplyOntologyRollbackRequest) (ApplyOntologyRollbackResult, error)
 
+	// AcceptOntologyChange accepts an open change or retire proposal of the
+	// tenant ontology (RFC GQ P4.2, its transports in P7.5): the change is
+	// applied to the entry it names through the ontology's own guards,
+	// refused unless the request carries a current plan's fingerprint when
+	// the plan classes it destroys or stales. Operator-only on every
+	// transport. A proposal of another kind is refused (AcceptNotAChange).
+	// An accept that did not complete is an *OntologyAcceptRefusal; the
+	// plan's own refusals wrap the ErrOntologyPlan* sentinels. Reachable via
+	// POST /v1/_ontology/proposals (action accept).
+	AcceptOntologyChange(ctx context.Context, req AcceptOntologyChangeRequest) (AcceptOntologyChangeResult, error)
+
 	// ListReviewQueue lists a document scope's statements awaiting review
 	// (status proposed unless the filter names another), narrowed by the queue
 	// filters, or with req.Summarize their counts grouped by kind × method ×

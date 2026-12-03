@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -16,7 +17,7 @@ import (
 // middleware does in production).
 func principalReq(method, target string, p auth.Principal) *http.Request {
 	req := httptest.NewRequest(method, target, nil)
-	return req.WithContext(auth.WithPrincipal(req.Context(), p))
+	return req.WithContext(auth.WithPrincipal(authz.WithMode(req.Context(), authz.ModeCompat), p))
 }
 
 func TestWhoami_AdminTenantOpen(t *testing.T) {
@@ -52,8 +53,8 @@ func TestWhoami_AdminTenantOpen(t *testing.T) {
 
 func TestPrincipalTenantScopeAndVisible(t *testing.T) {
 	s, _ := tokenAuthServer(t, "legacy")
-	adminCtx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Scopes: []string{auth.ScopeAdmin}})
-	tenantCtx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Scopes: []string{auth.ScopeRunsRead}})
+	adminCtx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Scopes: []string{auth.ScopeAdmin}})
+	tenantCtx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Scopes: []string{auth.ScopeRunsRead}})
 
 	// Admin: wire tenant honored; unset = all.
 	if tid, all := s.principalTenantScope(adminCtx, "focus"); tid != "focus" || all {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -32,7 +33,7 @@ func TestRuns_ADuplicateKeyStreamsTheExistingRun(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1) // one slot: a second run could not be admitted
 	ts := httptest.NewServer(s.Mux())
 	t.Cleanup(ts.Close)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	type result struct {
 		status int
@@ -122,7 +123,7 @@ func TestRuns_ARequestRefusedByTheIndexStreamsTheWinner(t *testing.T) {
 	s.store = blind
 	ts := httptest.NewServer(s.Mux())
 	t.Cleanup(ts.Close)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	first := batchOne(t, s, ctx, "detach", 0, keyed("ccq-score:c1:abc", "u1"))
 
 	done := make(chan string, 1)

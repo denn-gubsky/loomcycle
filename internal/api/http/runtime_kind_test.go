@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -65,7 +66,7 @@ func TestCallerCannotLabelItsTextAsRunMetadata(t *testing.T) {
 		defer st.Close()
 		srv := New(cfg, &stubResolver{p: rec}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 		in := runner.RunInput{Agent: "agent", Segments: forged, PayloadMetadata: map[string]any{"repo": "acme/app"}}
-		if err := srv.RunOnce(context.Background(), in, runner.RunCallbacks{}); err != nil {
+		if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, runner.RunCallbacks{}); err != nil {
 			t.Fatalf("RunOnce: %v", err)
 		}
 		check(t, userTexts(t, rec), true)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -38,7 +39,7 @@ func pinTenantFixture(t *testing.T) *versionFixture {
 // spawnPinnedFromAcme spawns worker, pinned to defID, from a parent in acme.
 func spawnPinnedFromAcme(t *testing.T, f *versionFixture, defID string) (string, error) {
 	t.Helper()
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		UserID: "alice", AgentID: "a_acme_parent", TenantID: "acme",
 	})
 	_, _, runID, err := f.srv.runSubAgent(ctx, "worker", "", "hi", defID)

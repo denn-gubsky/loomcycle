@@ -86,6 +86,8 @@ var twins = map[string][]Twin{
 	"PlanOntology":         {{Method: http.MethodPost, Path: "/v1/_ontology/plan"}},
 	// Rolling the ontology back to a release.
 	"ApplyOntologyRollback": {{Method: http.MethodPost, Path: "/v1/_ontology/rollback"}},
+	// Accepting a change or retire proposal.
+	"AcceptOntologyChange": {{Method: http.MethodPost, Path: "/v1/_ontology/proposals"}},
 	// Its releases and its rename job.
 	"ListOntologyReleases": {{Method: http.MethodGet, Path: "/v1/_ontology/releases"}},
 	"DiffOntologyReleases": {{Method: http.MethodGet, Path: "/v1/_ontology/releases/diff"}},

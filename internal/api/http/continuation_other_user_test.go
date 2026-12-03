@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -91,7 +92,7 @@ func otherUserServer(t *testing.T, authed bool) (*Server, *scopeRecorder) {
 // ouAliceSession is an ordinary chat of alice's in tenant acme: no trigger.
 func ouAliceSession(t *testing.T, srv *Server) store.Session {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "acme", "resumer", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +148,7 @@ func TestContinuation_ByAnotherUserWithholdsTheSessionUsersScope(t *testing.T) {
 	} {
 		srv, prov := otherUserServer(t, tc.authed)
 		sess := ouAliceSession(t, srv)
-		ctx := context.Background()
+		ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 		if tc.principal != nil {
 			ctx = auth.WithPrincipal(ctx, *tc.principal)
 		}
@@ -190,7 +191,7 @@ func TestContinuation_ByAnotherUserWithholdsTheSessionUsersScope(t *testing.T) {
 func TestContinuation_AnotherUsersOwnPerRunCredentialsStillReachTheRun(t *testing.T) {
 	srv, prov := otherUserServer(t, true)
 	sess := ouAliceSession(t, srv)
-	ctx := auth.WithPrincipal(context.Background(), ouBob)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), ouBob)
 	seg := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go on"}}}}
 	if err := srv.RunOnce(ctx, runner.RunInput{SessionID: sess.ID, Segments: seg, UserCredentials: map[string]string{"tok": "bobs-own-token"}}, runner.RunCallbacks{}); err != nil {
 		t.Fatal(err)
@@ -206,7 +207,7 @@ func TestContinuation_AnotherUsersOwnPerRunCredentialsStillReachTheRun(t *testin
 func parkedChatOf(t *testing.T, srv *Server) store.Run {
 	t.Helper()
 	srv.SetSteerRegistry(steer.NewRegistry(0))
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "acme", "resumer", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +249,7 @@ func TestSteer_ByAnotherUserWithholdsTheRunUsersScope(t *testing.T) {
 	} {
 		srv, prov := otherUserServer(t, true)
 		run := parkedChatOf(t, srv)
-		if _, err := srv.SteerRun(auth.WithPrincipal(context.Background(), tc.principal), run.ID, "carry on", "api"); err != nil {
+		if _, err := srv.SteerRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), tc.principal), run.ID, "carry on", "api"); err != nil {
 			t.Fatalf("%s: SteerRun: %v", tc.name, err)
 		}
 		waitFor(t, "the steered turn's model call", func() bool { return len(prov.calls()) > 0 })

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -67,7 +68,7 @@ func TestRunOnce_CredentialsNoUserScopeReachesTheRunAndItsSubAgents(t *testing.T
 		}
 		probe := &scopeProbe{}
 		srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{probe}, concurrency.New(4, 4, time.Second), st)
-		err = srv.RunOnce(context.Background(), runner.RunInput{
+		err = srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 			Agent: "parent", TenantID: "acme", UserID: "bob", CredentialsNoUserScope: want,
 			Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "start"}}}},
 		}, runner.RunCallbacks{})

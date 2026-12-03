@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -114,7 +115,7 @@ var seedSeq int
 // exchange per turn pair, and its title and summary when given.
 func seedPreloadChat(t *testing.T, srv *Server, tenant, user, agent, title, summary string, turns ...string) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, tenant, agent, user)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +154,7 @@ func runChat(t *testing.T, srv *Server, in runner.RunInput) {
 	if in.Segments == nil {
 		in.Segments = []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "hello again"}}}}
 	}
-	if err := srv.RunOnce(context.Background(), in, runner.RunCallbacks{}); err != nil {
+	if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), in, runner.RunCallbacks{}); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 }

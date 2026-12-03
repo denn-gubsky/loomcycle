@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/webhook"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -165,7 +166,7 @@ func TestTeamLocalWebhook_ClosesWhenTheWalkFailsOrIsCancelled(t *testing.T) {
 	h.seed("tdf_hooked_2", "hooked", hookedTeamJSON("tenant", 30000, ""))
 	runID = h.detach(acmeUser("alice"), "hooked")
 	h.waitArmed(1)
-	alice := acmeUser("alice")(context.Background())
+	alice := acmeUser("alice")(authz.WithMode(context.Background(), authz.ModeCompat))
 	if stopped, isWalk, err := h.srv.cancelTeamWalk(alice, runID, "enough"); !stopped || !isWalk || err != nil {
 		t.Fatalf("cancel the walk: stopped=%v walk=%v err=%v", stopped, isWalk, err)
 	}
@@ -378,7 +379,7 @@ func TestArmWalkTriggers_RefusesWebhooksItCannotOpen(t *testing.T) {
 	}{
 		"another tenant's walk": {tools.WithRunIdentity(schedWalkCtx(sc, "r_a", "alice"),
 			tools.RunIdentityValue{AgentID: "team:hooked", TenantID: "globex", UserID: "alice"}), raw},
-		"outside every walk":             {tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: "alice"}), raw},
+		"outside every walk":             {tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "alice"}), raw},
 		"a user channel with no mapping": {schedWalkCtx(sc, "r_a", "alice"), userRaw},
 	} {
 		if _, err := h.srv.armWalkTriggers(tc.ctx, mustTeamDef(t, tc.raw)); err == nil {

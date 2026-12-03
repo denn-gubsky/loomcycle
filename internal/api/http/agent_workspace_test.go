@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -77,7 +78,7 @@ func TestRunOnce_WorkspaceNarrowsFromParentToSubAgent(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	probe := &workspaceProbe{}
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{probe}, concurrency.New(4, 4, time.Second), st)
-	if err := srv.RunOnce(context.Background(), runner.RunInput{
+	if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: "parent", TenantID: "acme", UserID: "bob",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "start"}}}},
 	}, runner.RunCallbacks{}); err != nil {

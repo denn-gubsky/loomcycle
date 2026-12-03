@@ -229,7 +229,7 @@ func TestOntologyProposals_PartiallyAppliedAcceptIsAnsweredAndRecorded(t *testin
 	rep := builtin.ChangeAcceptReport{Proposal: "p1", Target: "c1", TargetName: "Provision", Op: "edit", Applied: []string{"edit"}}
 	err := fmt.Errorf("%w: applied edit to \"Provision\", then the move was refused", builtin.ErrChangePartiallyApplied)
 	rec := httptest.NewRecorder()
-	s.answerChangeAcceptError(rec, httptest.NewRequest(http.MethodPost, "/v1/_ontology/proposals", nil), "t1", rep, err)
+	writeChangeAcceptError(rec, s.changeAcceptRefusal(context.Background(), "t1", rep, err))
 	var out struct {
 		Code    string   `json:"code"`
 		Applied []string `json:"applied"`

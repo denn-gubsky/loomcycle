@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/decision"
@@ -176,6 +177,8 @@ func (e *decisionRunEnv) runAs(p *auth.Principal, agent string) (runID string, r
 	e.t.Helper()
 	body := fmt.Sprintf(`{"agent":%q,"user_id":"u1","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`, agent)
 	req := httptest.NewRequest(http.MethodPost, "/v1/runs", strings.NewReader(body))
+	// Stamped as the auth middleware stamps a request, open mode included.
+	req = req.WithContext(authz.WithMode(req.Context(), authz.ModeCompat))
 	if p != nil {
 		req = req.WithContext(auth.WithPrincipal(req.Context(), *p))
 	}
@@ -424,7 +427,7 @@ func TestDecisionTool_AResumedRestrictedRunGetsNoCall(t *testing.T) {
 			e := newDecisionRunEnv(t, true, map[string]config.AgentDef{
 				"router": {Provider: "scripted", Model: "stub-model", Tools: []string{"Decision"}, SystemPrompt: "route"},
 			}, [][]providers.Event{toolCall("tu_1", "Decision", decisionCall)})
-			ctx := context.Background()
+			ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 			sess, err := e.store.CreateSession(ctx, "", "router", "alice")
 			if err != nil {
 				t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -122,7 +123,7 @@ func TestAdmitPrincipalRate_CountsOnlyACallersOwnStarts(t *testing.T) {
 	s := &Server{runRate: newRunRateLimiter(nil)}
 	one := auth.Principal{TenantID: "acme", Subject: "dev", Scopes: []string{auth.ScopeUser},
 		Restrictions: auth.Restrictions{Rate: &auth.RateLimit{PerMinute: 1, Burst: 1}}}
-	ctx := auth.WithPrincipal(context.Background(), one)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), one)
 	if err := s.admitPrincipalRate(ctx); err != nil {
 		t.Fatalf("the first start: %v", err)
 	}
@@ -383,7 +384,7 @@ func TestRateLimit_EveryIntakeTakesFromTheCallersRate(t *testing.T) {
 // carries the wait as the HTTP one does.
 func TestRateLimitedToken_ADraftOverTheConnectorIsOneStart(t *testing.T) {
 	s, _, _ := restrictedFixtureServer(t)
-	ctx := auth.WithPrincipal(t.Context(), auth.Principal{TenantID: "acme", Subject: "drafter",
+	ctx := auth.WithPrincipal(authz.WithMode(t.Context(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "drafter",
 		Scopes:       []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},
 		Restrictions: auth.Restrictions{Rate: &auth.RateLimit{PerMinute: 1, Burst: 2}}})
 	draft := func() error {

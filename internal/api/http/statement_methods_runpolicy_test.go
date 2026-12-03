@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -15,7 +16,7 @@ import (
 // A sub-agent holds its own definition's grant, never its parent's.
 func TestAgentRunPolicy_StatementMethodsOnlyForACodeJSAgent(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	code, _ := h.srv.agentRunPolicy(ctx, config.AgentDef{Provider: "code-js", StatementMethods: []string{"rule", "extractor"}}, "linker", runPolicySource{})
 	if got := strings.Join(code.StatementMethods, ","); got != "rule,extractor" {
 		t.Errorf("code-js run: StatementMethods = %q, want rule,extractor", got)
@@ -34,7 +35,7 @@ func TestAgentRunPolicy_StatementMethodsOnlyForACodeJSAgent(t *testing.T) {
 // without it: the grant reads every scope's signals, and only code may hold it.
 func TestAgentRunPolicy_OntologyGrantOnlyForACodeJSAgent(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	code, _ := h.srv.agentRunPolicy(ctx, config.AgentDef{Provider: "code-js", StatementMethods: []string{"ontology"}}, "kb/ontologist", runPolicySource{})
 	if got := strings.Join(code.StatementMethods, ","); got != "ontology" {
 		t.Errorf("code-js run: StatementMethods = %q, want ontology", got)

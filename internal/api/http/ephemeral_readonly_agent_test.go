@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -20,7 +21,7 @@ import (
 // marked under an unmarked parent.
 func TestEphemeralReadOnly_DefinitionMarksAndChildNeverUnmarks(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	unmarked, _ := h.srv.agentRunPolicy(ctx, config.AgentDef{}, "a", runPolicySource{})
 	if !unmarked.EphemeralWritable {
 		t.Error("an agent without the setting was marked")

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -20,7 +21,7 @@ func erasePost(t *testing.T, srv *Server, tenant string, body map[string]any) (*
 	b, _ := json.Marshal(body)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/_erasure?tenant="+tenant, bytes.NewReader(b)).
-		WithContext(auth.WithPrincipal(context.Background(), auth.Principal{
+		WithContext(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: tenant, Subject: "root", Scopes: []string{auth.ScopeAdmin},
 		}))
 	srv.handleErasureExecute(rec, req)

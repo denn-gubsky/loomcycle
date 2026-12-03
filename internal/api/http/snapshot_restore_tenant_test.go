@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -79,7 +80,7 @@ func TestRestoreSnapshot_TenantReadsItsRestoredRunByID(t *testing.T) {
 	getAs := func(p auth.Principal) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/v1/runs/"+runID, http.NoBody)
 		req.SetPathValue("run_id", runID)
-		req = req.WithContext(auth.WithPrincipal(req.Context(), p))
+		req = req.WithContext(auth.WithPrincipal(authz.WithMode(req.Context(), authz.ModeCompat), p))
 		rec := httptest.NewRecorder()
 		srv.handleGetRun(rec, req)
 		return rec

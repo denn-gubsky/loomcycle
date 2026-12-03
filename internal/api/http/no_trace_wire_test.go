@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -74,7 +75,7 @@ func TestNoTraceWire_TheRequestFieldMakesANoTraceRun(t *testing.T) {
 func TestNoTraceWire_TheConnectorAndABatchChildCarryIt(t *testing.T) {
 	srv, dbPath := makeServer(t, canaryAnswer(), noTraceConfig())
 	segs := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "q " + canary}}}}
-	res, err := srv.SpawnRun(context.Background(), connector.SpawnRunRequest{Agent: "child", AgentID: "a_conn", UserID: "alice", Segments: segs, Retention: "none"})
+	res, err := srv.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{Agent: "child", AgentID: "a_conn", UserID: "alice", Segments: segs, Retention: "none"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestNoTraceWire_TheConnectorAndABatchChildCarryIt(t *testing.T) {
 	if !strings.Contains(res.FinalText, canary) {
 		t.Errorf("SpawnRun's answer = %q, want the run's answer", res.FinalText)
 	}
-	batch, err := srv.SpawnRunBatch(context.Background(), connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{
+	batch, err := srv.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{Spawns: []connector.SpawnRunRequest{
 		{Agent: "child", AgentID: "a_b0", UserID: "alice", Segments: segs, Retention: "none"},
 		{Agent: "child", AgentID: "a_b1", UserID: "alice", Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "plain"}}}}},
 	}})
@@ -108,7 +109,7 @@ func TestNoTraceWire_TheConnectorAndABatchChildCarryIt(t *testing.T) {
 func TestNoTraceWire_ATokenMakesEveryRunItStartsNoTrace(t *testing.T) {
 	answer := []providers.Event{{Type: providers.EventText, Text: "answer " + canary}, spend("end_turn", 2)}
 	s, ts, st := restrictedFixtureServer(t, answer, answer)
-	ctx := t.Context()
+	ctx := authz.WithMode(t.Context(), authz.ModeCompat)
 
 	// The request asks for the default; the token decides.
 	body := `{"agent":"other","agent_id":"a_tok","retention":"default","segments":[{"role":"user","content":[{"type":"trusted-text","text":"q ` + canary + `"}]}]}`

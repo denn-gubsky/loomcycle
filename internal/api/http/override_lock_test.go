@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 )
@@ -97,7 +98,7 @@ func TestLockedToken_TheAllowListPermitsOnlyWhatItNames(t *testing.T) {
 // continuation, a draft, a batch child, and a retune of a run that is going.
 func TestLockedToken_EveryOtherOverridePathIsHeldToThePolicy(t *testing.T) {
 	s, ts, st := restrictedFixtureServer(t)
-	ctx := t.Context()
+	ctx := authz.WithMode(t.Context(), authz.ModeCompat)
 
 	sess, err := st.CreateSession(ctx, "acme", "other", "dev")
 	if err != nil {
@@ -259,7 +260,7 @@ func TestOverridesSetIn_ReadsEveryShapeAndPromotedFields(t *testing.T) {
 // override somebody else wrote into it.
 func TestLockedToken_DraftCreateAndEditAreHeldToThePolicy(t *testing.T) {
 	s, _, _ := restrictedFixtureServer(t)
-	ctx := t.Context()
+	ctx := authz.WithMode(t.Context(), authz.ModeCompat)
 	principal := func(r auth.Restrictions) auth.Principal {
 		return auth.Principal{TenantID: "acme", Subject: "dev", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, Restrictions: r}
 	}

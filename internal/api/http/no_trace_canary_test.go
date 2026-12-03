@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -82,7 +83,7 @@ func canaryBackends() []canaryBackend {
 			if dsn == "" {
 				t.Skip("LOOMCYCLE_TEST_PG_DSN not set; the postgres half of the canary runs in the CI job \"Go (Postgres tiers)\"")
 			}
-			ctx := context.Background()
+			ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 			schema := fmt.Sprintf("canary_%d_%d", time.Now().UnixNano()%1_000_000, canarySchemaCounter.Add(1))
 			admin, err := pgxpool.New(ctx, dsn)
 			if err != nil {
@@ -199,7 +200,7 @@ func canaryScenarios() []canaryScenario {
 		}, post},
 		{"the run is cancelled in the middle of a model call", func() providers.Provider { return &canaryHangProvider{started: make(chan struct{})} },
 			func(t *testing.T, srv *Server) {
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 				prov := srv.providers.(*stubResolver).p.(*canaryHangProvider)
 				done := make(chan error, 1)
 				go func() {

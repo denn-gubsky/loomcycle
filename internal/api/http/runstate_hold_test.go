@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -289,7 +290,7 @@ func TestStreamUserRunStates_WalkFilterReceivesAMembersHold(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	memberCtx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	memberCtx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	memberCtx = teamrun.WithReviewArming(memberCtx, func(context.Context) bool { return true })
 	memberCtx = store.WithWaveTask(memberCtx, store.WaveTask{WalkID: "r_walk", WaveID: "w1", Index: 0})
 	done := make(chan teamrun.SpawnResult, 1)

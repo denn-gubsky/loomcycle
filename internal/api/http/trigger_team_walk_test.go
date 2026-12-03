@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
@@ -97,7 +98,7 @@ func TestStartTeamWalk_StartsADetachedWalkAsTheInputsIdentityWithItsVars(t *test
 	h := newTriggerWalkHarness(t)
 	seedTenantTeam(t, h.st, "acme", "pr-review", varsTeam)
 
-	runID, err := h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{
+	runID, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{
 		Team: "pr-review", Input: "the payload",
 		Vars:     map[string]string{"repo": "loomcycle"}, // pr is left to the team's default
 		TenantID: "acme", UserID: "u-42",
@@ -159,9 +160,9 @@ func TestStartTeamWalk_OnlyTheInputsTenantIsSearchedWhateverIsOnCtx(t *testing.T
 	seedTenantTeam(t, h.st, "globex", "pr-review", varsTeam)
 
 	globexAdmin := auth.WithPrincipal(
-		tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "globex", UserID: "root"}),
+		tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "globex", UserID: "root"}),
 		auth.Principal{TenantID: "globex", Subject: "root", Scopes: []string{auth.ScopeAdmin}})
-	for name, ctx := range map[string]context.Context{"a bare ctx": context.Background(), "a globex admin on ctx": globexAdmin} {
+	for name, ctx := range map[string]context.Context{"a bare ctx": authz.WithMode(context.Background(), authz.ModeCompat), "a globex admin on ctx": globexAdmin} {
 		_, err := h.srv.StartTeamWalk(ctx, runner.TeamWalkInput{Team: "pr-review", TenantID: "acme"})
 		if !errors.Is(err, runner.ErrTeamNotStartable) {
 			t.Errorf("%s: err = %v, want ErrTeamNotStartable for a team acme does not have", name, err)
@@ -194,7 +195,7 @@ const localAgentTeam = `{"entry":"a","local":{"agents":{"w":{"model":"stub-model
 func TestStartTeamWalk_ASharedTeamStartsInTheInputsTenantUnlessItDeclaresItsOwnAgents(t *testing.T) {
 	h := newTriggerWalkHarness(t)
 	seedTenantTeam(t, h.st, "", "pr-review", varsTeam)
-	runID, err := h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", UserID: "u-1"})
+	runID, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", UserID: "u-1"})
 	if err != nil {
 		t.Fatalf("StartTeamWalk of a shared team: %v", err)
 	}
@@ -203,7 +204,7 @@ func TestStartTeamWalk_ASharedTeamStartsInTheInputsTenantUnlessItDeclaresItsOwnA
 	}
 
 	seedTenantTeam(t, h.st, "", "own-agents", localAgentTeam)
-	_, err = h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{Team: "own-agents", TenantID: "acme"})
+	_, err = h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{Team: "own-agents", TenantID: "acme"})
 	if !errors.Is(err, runner.ErrTeamNotStartable) || !strings.Contains(err.Error(), "shared team") {
 		t.Errorf("err = %v, want ErrTeamNotStartable naming a shared team", err)
 	}
@@ -238,7 +239,7 @@ func TestStartTeamWalk_ATeamOrVarsThatCannotStartAreRefusedAndStartNothing(t *te
 		t.Run(c.name, func(t *testing.T) {
 			h := newTriggerWalkHarness(t)
 			c.setup(h)
-			_, err := h.srv.StartTeamWalk(context.Background(), c.in)
+			_, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), c.in)
 			if !errors.Is(err, runner.ErrTeamNotStartable) {
 				t.Fatalf("err = %v, want ErrTeamNotStartable", err)
 			}
@@ -264,7 +265,7 @@ func TestStartTeamWalk_AdmissionRefusalsKeepTheirSentinels(t *testing.T) {
 		one := int64(1)
 		h.srv.limits.PutLimit(store.TokenLimitRow{TenantID: "acme", Scope: "tenant", HardLimit: &one})
 		h.srv.limits.Add("acme", "u-1", 5)
-		_, err := h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", UserID: "u-1"})
+		_, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", UserID: "u-1"})
 		if !errors.Is(err, runner.ErrTokenLimitExceeded) {
 			t.Fatalf("err = %v, want ErrTokenLimitExceeded", err)
 		}
@@ -280,7 +281,7 @@ func TestStartTeamWalk_AdmissionRefusalsKeepTheirSentinels(t *testing.T) {
 		if _, err := mgr.Pause(context.Background(), time.Second); err != nil {
 			t.Fatalf("pause: %v", err)
 		}
-		_, err := h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme"})
+		_, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme"})
 		if !errors.Is(err, runner.ErrRuntimePaused) {
 			t.Fatalf("err = %v, want ErrRuntimePaused", err)
 		}
@@ -291,7 +292,7 @@ func TestStartTeamWalk_AdmissionRefusalsKeepTheirSentinels(t *testing.T) {
 	t.Run("a user id no run could carry", func(t *testing.T) {
 		h := newTriggerWalkHarness(t)
 		seedTenantTeam(t, h.st, "acme", "pr-review", varsTeam)
-		_, err := h.srv.StartTeamWalk(context.Background(), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", UserID: "../../etc"})
+		_, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", UserID: "../../etc"})
 		if !errors.Is(err, runner.ErrInvalidArgument) {
 			t.Fatalf("err = %v, want ErrInvalidArgument", err)
 		}
@@ -305,7 +306,7 @@ func TestStartTeamWalk_ADeliveryKeyStartsOneWalk(t *testing.T) {
 	seedTenantTeam(t, h.st, "acme", "pr-review", varsTeam)
 	in := runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", IdempotencyKey: "wh:acme/pr:d-1", DeliveryAltKey: "wh:acme/pr:body-1"}
 
-	first, err := h.srv.StartTeamWalk(context.Background(), in)
+	first, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), in)
 	if err != nil {
 		t.Fatalf("StartTeamWalk: %v", err)
 	}
@@ -317,7 +318,7 @@ func TestStartTeamWalk_ADeliveryKeyStartsOneWalk(t *testing.T) {
 		}
 	}
 
-	if _, err := h.srv.StartTeamWalk(context.Background(), in); !errors.Is(err, store.ErrDuplicateIdempotencyKey) {
+	if _, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), in); !errors.Is(err, store.ErrDuplicateIdempotencyKey) {
 		t.Fatalf("second start with the same keys: err = %v, want ErrDuplicateIdempotencyKey", err)
 	}
 	if n := len(h.prov.seen()); n != 1 {
@@ -331,7 +332,7 @@ func TestStartTeamWalk_ADeliveryKeyStartsOneWalk(t *testing.T) {
 func TestOpenTeamWalkRun_TheWalkCtxDoesNotCarryTheDeliveryKeysOn(t *testing.T) {
 	h := newTriggerWalkHarness(t)
 	start := &triggerWalkStart{idempotencyKey: "wh:acme/pr:d-9"}
-	ctx := triggerWalkCtx(context.Background(), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme"}, start)
+	ctx := triggerWalkCtx(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme"}, start)
 	if triggerWalkStartFrom(ctx) != start {
 		t.Fatal("the start is not on the trigger's own ctx")
 	}

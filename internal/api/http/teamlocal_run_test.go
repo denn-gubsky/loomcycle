@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -236,7 +237,7 @@ func (h *localHarness) seedTeamVersion(defID, name, defJSON string, promote bool
 	if err != nil {
 		h.t.Fatalf("parse fixture: %v", err)
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	row, err := h.st.TeamDefCreate(ctx, store.TeamDefRow{
 		DefID: defID, Name: name, TenantID: "acme", Definition: json.RawMessage(defJSON), ContentSHA256: teamgraph.Sign(name, def),
 	})
@@ -256,7 +257,7 @@ func (h *localHarness) teamDef(body string) (int, map[string]any) {
 	h.t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r = r.WithContext(alicePrincipal(r.Context()))
+	r = r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat)))
 	rr := httptest.NewRecorder()
 	h.srv.handleSubstrateTeamDef(rr, r)
 	var out map[string]any
@@ -329,7 +330,7 @@ func TestTeamWalk_MemberRunsTheTeamsOwnAgentUnderItsFullName(t *testing.T) {
 		t.Errorf("final_output = %v", out["final_output"])
 	}
 	// It exists nowhere but in the team.
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for _, name := range []string{"reviewer", "sdlc/reviewer"} {
 		if _, err := h.st.AgentDefGetActive(ctx, "acme", name); err == nil {
 			t.Errorf("running a team's own agent wrote an AgentDef named %q", name)
@@ -419,7 +420,7 @@ func TestRun_OutsideATeamBareNameIsTheGlobalAgent(t *testing.T) {
 
 // runOnce starts a top-level run of agent as alice, or continues sessionID.
 func (h *localHarness) runOnce(agent, sessionID string) error {
-	return h.srv.RunOnce(alicePrincipal(context.Background()), runner.RunInput{
+	return h.srv.RunOnce(alicePrincipal(authz.WithMode(context.Background(), authz.ModeCompat)), runner.RunInput{
 		Agent: agent, SessionID: sessionID,
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
 	}, runner.RunCallbacks{})
@@ -437,7 +438,7 @@ func TestRun_TeamsOwnAgentIsUnknownOutsideItsTeam(t *testing.T) {
 		}
 		body := `{"agent":"` + name + `","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`
 		r := httptest.NewRequest(http.MethodPost, "/v1/runs", strings.NewReader(body))
-		r = r.WithContext(alicePrincipal(r.Context()))
+		r = r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat)))
 		rr := httptest.NewRecorder()
 		h.srv.handleRuns(rr, r)
 		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "unknown agent") {
@@ -623,7 +624,7 @@ func TestResumedRun_WhoseTeamVersionIsGoneFailsWithoutRunning(t *testing.T) {
 	h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./solo", map[string]string{"solo": "LOCAL solo"}), true)
 	h.walk("sdlc")
 	run := h.runsByAgent()["sdlc/solo"]
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if deleted, err := h.st.TeamDefDelete(ctx, "acme", "sdlc"); err != nil || !deleted {
 		t.Fatalf("delete team: %v %v", deleted, err)
 	}
@@ -686,7 +687,7 @@ func TestContinuation_OfATeamsOwnAgentStaysInTheTeamVersionItStartedUnder(t *tes
 // version defID, leaves: still running, its record naming the team version.
 func (h *localHarness) pausedLocalRun(defID, local string) store.Run {
 	h.t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	agent := "sdlc/" + local
 	sess, err := h.st.CreateSession(ctx, "acme", agent, "alice")
 	if err != nil {
@@ -712,7 +713,7 @@ func TestResumedRun_WhoseTeamVersionCannotBeReadStaysPaused(t *testing.T) {
 	h := newLocalHarness(t)
 	defID := h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./solo", map[string]string{"solo": "LOCAL solo"}), true)
 	run := h.pausedLocalRun(defID, "solo")
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	h.st.faulty.Store(true)
 	if n, warnings := h.srv.ResumePausedRuns(ctx); n != 0 || len(warnings) != 1 {
@@ -743,7 +744,7 @@ func TestResumedRun_WhoseTeamVersionWasDeletedIsFailed(t *testing.T) {
 	h := newLocalHarness(t)
 	defID := h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./solo", map[string]string{"solo": "LOCAL solo"}), true)
 	run := h.pausedLocalRun(defID, "solo")
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, err := h.st.TeamDefDelete(ctx, "acme", "sdlc"); err != nil {
 		t.Fatal(err)
 	}
@@ -887,7 +888,7 @@ func TestContinuation_RefusedWhenTheSessionsTeamVersionIsRetired(t *testing.T) {
 		body := `{"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`
 		r := httptest.NewRequest(http.MethodPost, "/v1/sessions/"+sessionID+"/messages", strings.NewReader(body))
 		r.SetPathValue("id", sessionID)
-		r = r.WithContext(alicePrincipal(r.Context()))
+		r = r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat)))
 		rr := httptest.NewRecorder()
 		h.srv.handleMessages(rr, r)
 		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "retired") {
@@ -966,7 +967,7 @@ func TestResumedRun_StaysPausedWhenTheSharedNameCheckCannotBeMade(t *testing.T) 
 	h := newLocalHarness(t)
 	defID := h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./solo", map[string]string{"solo": "LOCAL solo"}), true)
 	run := h.pausedLocalRun(defID, "solo")
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	h.st.agentsFaulty.Store(true)
 
 	if n, warnings := h.srv.ResumePausedRuns(ctx); n != 0 || len(warnings) != 1 {
@@ -1013,7 +1014,7 @@ func TestTeamScope_NamingAnotherTenantsTeamReachesNoneOfItsAgents(t *testing.T) 
 		t.Errorf("an acme run in its own team's scope: %q, %v", runName, err)
 	}
 	// And a paused run so recorded is failed, never resumed.
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := h.st.CreateSession(ctx, "globex", "sdlc/solo", "mallory")
 	if err != nil {
 		t.Fatal(err)
@@ -1048,7 +1049,7 @@ func TestTeamWalk_AnotherTenantsTeamWithItsOwnAgentsIsRefusedUpFront(t *testing.
 	plain := h.seedTeamVersion("tdf_plain_1", "plain", teamWith("helper", nil), true)
 	asAdmin := func(defID string) map[string]any {
 		r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(`{"op":"run","def_id":"`+defID+`","input":"go"}`))
-		r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{TenantID: "ops", Subject: "root", Scopes: []string{auth.ScopeAdmin}}))
+		r = r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{TenantID: "ops", Subject: "root", Scopes: []string{auth.ScopeAdmin}}))
 		rr := httptest.NewRecorder()
 		h.srv.handleSubstrateTeamDef(rr, r)
 		var out map[string]any

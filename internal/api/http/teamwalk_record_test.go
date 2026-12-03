@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -126,7 +127,7 @@ func TestTeamWalkRecord_AnInBandWalkByDefIDRecordsThePinnedVersion(t *testing.T)
 	}
 	forkAndPromote(t, h.st, "acme", "solo", v1.DefID, agentOnlyTeamV2)
 
-	caller := tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	caller := tools.WithRunID(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		AgentID: "a_caller", UserID: "alice", TenantID: "acme",
 	}), "r_caller")
 	res, err := h.srv.teamDefTool.Execute(caller, json.RawMessage(`{"op":"run","def_id":"`+v1.DefID+`","input":"go"}`))

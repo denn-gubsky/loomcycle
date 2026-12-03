@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channelhooks"
 	"github.com/denn-gubsky/loomcycle/internal/codehook"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -35,7 +36,7 @@ func codeDef(body string) hooks.Def {
 }
 
 func tenantCtx(tenant string) context.Context {
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeTenant}})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeTenant}})
 }
 
 func onChannel(refs ...string) hooks.EventHooks {

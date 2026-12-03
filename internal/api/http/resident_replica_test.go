@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -344,13 +345,13 @@ func TestResidentElsewhere_TheStoreAnswersOnlyWhomTheChildWould(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range residentStrangers {
-		caller := tools.WithRunIdentity(context.Background(), c.id)
+		caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 		if _, _, err := b.pollResidentChild(caller, runID, 0); err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Errorf("%s: poll elsewhere %v, want a bare not-found", c.name, err)
 		}
 	}
 	for _, c := range residentPeers {
-		caller := tools.WithRunIdentity(context.Background(), c.id)
+		caller := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), c.id)
 		if out, _, err := b.pollResidentChild(caller, runID, 0); err != nil || out != "reply to start" {
 			t.Errorf("%s: poll elsewhere %q %v, want the child", c.name, out, err)
 		}

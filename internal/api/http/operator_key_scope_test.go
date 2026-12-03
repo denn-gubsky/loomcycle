@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -100,7 +101,7 @@ func restrictedPrincipal() auth.Principal {
 
 func postRun(srv *Server, p auth.Principal, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/v1/runs", strings.NewReader(body))
-	req = req.WithContext(auth.WithPrincipal(req.Context(), p))
+	req = req.WithContext(auth.WithPrincipal(authz.WithMode(req.Context(), authz.ModeCompat), p))
 	rr := httptest.NewRecorder()
 	srv.handleRuns(rr, req)
 	return rr
@@ -340,7 +341,7 @@ func TestOperatorKeyScope_GatewayRefusesRestrictedPrincipal(t *testing.T) {
 
 	body := `{"model":"km","messages":[{"role":"user","content":"hi"}],"loomcycle_provider":"scripted"}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
-	req = req.WithContext(auth.WithPrincipal(req.Context(), restrictedPrincipal()))
+	req = req.WithContext(auth.WithPrincipal(authz.WithMode(req.Context(), authz.ModeCompat), restrictedPrincipal()))
 	rr := httptest.NewRecorder()
 	srv.handleOpenAICompatChat(rr, req)
 
@@ -371,7 +372,7 @@ func TestOperatorKeyScope_GatewayAllowsScopedPrincipal(t *testing.T) {
 		Scopes: []string{auth.ScopeRunsCreate, auth.ScopeProvidersOperatorKey}}
 	body := `{"model":"km","messages":[{"role":"user","content":"hi"}],"loomcycle_provider":"scripted"}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
-	req = req.WithContext(auth.WithPrincipal(req.Context(), scoped))
+	req = req.WithContext(auth.WithPrincipal(authz.WithMode(req.Context(), authz.ModeCompat), scoped))
 	rr := httptest.NewRecorder()
 	srv.handleOpenAICompatChat(rr, req)
 

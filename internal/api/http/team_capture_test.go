@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 )
@@ -23,7 +24,7 @@ func captureThenUse(t *testing.T, answer, path string) (sent, bound string) {
 	second := teamgraph.State{ID: "use", Handler: teamgraph.Handler{
 		Kind: teamgraph.HandlerAgent, Agent: "writer", InputTemplate: "Captured: ${var.v}."}}
 	for _, st := range []teamgraph.State{first, second} {
-		if _, err := r.RunHandler(context.Background(), st, task); err != nil {
+		if _, err := r.RunHandler(authz.WithMode(context.Background(), authz.ModeCompat), st, task); err != nil {
 			t.Fatalf("state %q: %v", st.ID, err)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -184,7 +185,7 @@ func TestPerUserQuota_TriggerRunCountsUnderItsOwnTenant(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- srv.RunOnce(context.Background(), runner.RunInput{
+		done <- srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 			Agent:    "default",
 			TenantID: "acme",
 			UserID:   "u1",

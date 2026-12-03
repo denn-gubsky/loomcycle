@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -62,7 +63,7 @@ func TestHandleMemory_TenantIsolation(t *testing.T) {
 	s := memoryAdminFixture(t)
 
 	withTenant := func(r *http.Request, tenant string) *http.Request {
-		return r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{
+		return r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{
 			TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeAdmin},
 		}))
 	}
@@ -122,7 +123,7 @@ func TestHandleMemory_TenantOperatorConfined(t *testing.T) {
 
 	// A tenant operator: ScopeTenant, NOT ScopeAdmin, confined to "acme".
 	op := func(r *http.Request) *http.Request {
-		return r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{
+		return r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant},
 		}))
 	}
@@ -168,7 +169,7 @@ func TestHandleMemory_AdminMayFocusAnotherTenant(t *testing.T) {
 	}
 	// A super-admin whose OWN tenant is "acme".
 	admin := func(r *http.Request) *http.Request {
-		return r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{
+		return r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin},
 		}))
 	}
@@ -213,7 +214,7 @@ func TestHandleMemory_TenantScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := func(r *http.Request) *http.Request {
-		return r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{
+		return r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeAdmin},
 		}))
 	}

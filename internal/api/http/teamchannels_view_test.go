@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -22,7 +23,7 @@ import (
 func (h *channelHarness) get(as func(context.Context) context.Context, path string) (int, map[string]any) {
 	h.t.Helper()
 	r := httptest.NewRequest(http.MethodGet, path, nil)
-	r = r.WithContext(as(r.Context()))
+	r = r.WithContext(as(authz.WithMode(r.Context(), authz.ModeCompat)))
 	rr := httptest.NewRecorder()
 	switch {
 	case strings.HasSuffix(strings.SplitN(path, "?", 2)[0], "/peek"):
@@ -184,7 +185,7 @@ func TestTeamChannels_TheStoredNameStaysUnaddressable(t *testing.T) {
 	h := newChannelHarness(t, nil)
 	h.seed("tdf_intake_1", "intake", intakeTeam(`{"scope":"tenant"}`))
 	h.walk(acmeUser("alice"), "intake", "x")
-	ctx := acmeUser("alice")(context.Background())
+	ctx := acmeUser("alice")(authz.WithMode(context.Background(), authz.ModeCompat))
 	for _, name := range []string{"_team/intake/events", "./events"} {
 		_, err := h.srv.PeekChannel(ctx, connector.ChannelPeekRequest{Channel: name, Scope: "tenant"})
 		if !errors.Is(err, connector.ErrChannelNotDeclared) {
@@ -208,7 +209,7 @@ func TestTeamChannels_DeclaredInSaysWhichVersionSpeaksForAChannel(t *testing.T) 
 	h := newChannelHarness(t, nil)
 	sc := h.seed("tdf_v1", "evolving", intakeTeam(`{"scope":"tenant","max_messages":5}`))
 	h.walk(acmeUser("alice"), "evolving", "from v1")
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	// v2, active, declares a different channel and drops `events`.
 	v2 := `{"entry":"form","local":{"channels":{"later":{"scope":"tenant"}}},
@@ -305,7 +306,7 @@ func TestTeamChannels_AMemberNeedsTheChannelReadScope(t *testing.T) {
 func (h *channelHarness) release(as func(context.Context) context.Context, team, name, body string) (int, map[string]any) {
 	h.t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef/"+team+"/channels/"+name+"/release", strings.NewReader(body))
-	r = r.WithContext(as(r.Context()))
+	r = r.WithContext(as(authz.WithMode(r.Context(), authz.ModeCompat)))
 	r.SetPathValue("team", team)
 	r.SetPathValue("name", name)
 	rr := httptest.NewRecorder()
@@ -425,7 +426,7 @@ func TestTeamChannels_AReleaseWorksAfterTheTeamStoppedHolding(t *testing.T) {
 	h := newChannelHarness(t, nil)
 	sc := h.seed("tdf_v1", "relaxed", intakeTeam(`{"scope":"tenant","hold":true}`))
 	h.walk(acmeUser("alice"), "relaxed", "held under v1")
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	row, err := h.st.TeamDefCreate(ctx, store.TeamDefRow{DefID: "tdf_v2", Name: "relaxed", Version: 2, TenantID: "acme", ParentDefID: sc.DefID,
 		Definition: json.RawMessage(intakeTeam(`{"scope":"tenant"}`))})
 	if err != nil {

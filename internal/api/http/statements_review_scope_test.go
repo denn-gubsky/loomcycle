@@ -77,7 +77,7 @@ func TestStatementReviewAPI_AnOperatorReviewsAnotherSubjectsUserScope(t *testing
 	sink := &recordingSink{}
 	s.SetStatementReviewAudit(sink)
 	stmt := seedUserProposal(t, s, mi.Tenant, "bob")
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 
 	if code, out := s.getQueue(t, op, "scope=user"); code != http.StatusOK || len(out["statements"].([]any)) != 0 {
 		t.Fatalf("the operator's own user queue = %d %v, want empty", code, out)
@@ -142,7 +142,7 @@ func TestStatementReviewAPI_AMemberMayNotNameAnotherSubject(t *testing.T) {
 func TestStatementReviewAPI_ScopeIDNeverCrossesTenants(t *testing.T) {
 	s, mi := ontologyFixture(t)
 	stmt := seedUserProposal(t, s, "globex", "dave")
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	if code, out := s.getQueue(t, op, "scope=user&scope_id=dave&tenant=globex"); code != http.StatusForbidden || out["code"] != "forbidden" {
 		t.Errorf("a tenant operator's queue of another tenant's subject = %d %v, want 403 forbidden", code, out)
 	}
@@ -162,7 +162,7 @@ func TestStatementReviewAPI_ScopeIDNeverCrossesTenants(t *testing.T) {
 	if got := s.userStatementStatus(t, "globex", "dave", stmt); got != "proposed" {
 		t.Errorf("globex/dave's statement = %s", got)
 	}
-	admin := auth.WithPrincipal(context.Background(), auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}})
+	admin := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}})
 	if code, out := s.getQueue(t, admin, "scope=user&scope_id=dave&tenant=globex"); code != http.StatusOK || !strings.Contains(fmt.Sprint(out["statements"]), stmt) {
 		t.Errorf("an admin's queue of globex/dave = %d %v", code, out)
 	}
@@ -171,7 +171,7 @@ func TestStatementReviewAPI_ScopeIDNeverCrossesTenants(t *testing.T) {
 // scope_id names a user scope: with the tenant scope it is refused.
 func TestStatementReviewAPI_ScopeIDNeedsTheUserScope(t *testing.T) {
 	s, mi := ontologyFixture(t)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	if _, err := s.ListReviewQueue(op, connector.ListReviewQueueRequest{ScopeID: "bob"}); connector.StatementReviewCode(err) != "invalid_request" {
 		t.Errorf("scope_id with the tenant scope: %v, want invalid_request", err)
 	}
@@ -183,7 +183,7 @@ func TestStatementReviewAPI_ScopeIDNeedsTheUserScope(t *testing.T) {
 // every review route, an operator's request included.
 func TestStatementReviewAPI_ScopeIDIsNeverAPath(t *testing.T) {
 	s, mi := ontologyFixture(t)
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	for _, bad := range []string{"../alice", "alice/..", "a/b", `a\b`, "..", "a\x00b"} {
 		if _, err := s.ListReviewQueue(op, connector.ListReviewQueueRequest{Scope: "user", ScopeID: bad}); connector.StatementReviewCode(err) != "invalid_request" {
 			t.Errorf("queue scope_id %q: %v, want invalid_request", bad, err)

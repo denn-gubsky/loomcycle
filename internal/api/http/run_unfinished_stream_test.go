@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -81,7 +82,7 @@ func TestRuns_UnfinishedProviderStreamRecordsRunFailed(t *testing.T) {
 func TestSpawnRun_UnfinishedProviderStreamEnvelopeIsFailed(t *testing.T) {
 	srv, _ := newStubProviderServer(t, &stubProvider{})
 
-	res, err := srv.SpawnRun(context.Background(), connector.SpawnRunRequest{
+	res, err := srv.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{
 		Agent:    "default",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "hi"}}}},
 	})
@@ -104,7 +105,7 @@ func TestSpawnRun_FinishedProviderStreamStillCompletes(t *testing.T) {
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 5, OutputTokens: 1}},
 	}})
 
-	res, err := srv.SpawnRun(context.Background(), connector.SpawnRunRequest{
+	res, err := srv.SpawnRun(authz.WithMode(context.Background(), authz.ModeCompat), connector.SpawnRunRequest{
 		Agent:    "default",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "hi"}}}},
 	})

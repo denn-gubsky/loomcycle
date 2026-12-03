@@ -41,7 +41,7 @@ func serverAgentTool(t *testing.T, s *Server) *builtin.AgentTool {
 func TestPrepareSubRun_ChildFansOutNoWiderThanItsOwnDefinition(t *testing.T) {
 	h := newReviewHarness(t)
 	h.srv.cfg().Agents["child"] = config.AgentDef{Model: "stub-model", SystemPrompt: "c", Tools: []string{"Agent"}, MaxConcurrentChildren: 2}
-	parent := tools.UpdateRunPolicy(tools.WithRunID(context.Background(), "r_parent"), func(rp *tools.RunPolicy) { rp.FanoutCap = 8 })
+	parent := tools.UpdateRunPolicy(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"), func(rp *tools.RunPolicy) { rp.FanoutCap = 8 })
 	prep, err := h.srv.prepareSubRunValues(parent, "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestPrepareSubRun_SpawnCompactionOverrideIsConsumedByTheChild(t *testing.T)
 	cfg.Agents["child"] = config.AgentDef{Model: "stub-model", SystemPrompt: "c", Tools: []string{"Agent"}}
 	cfg.Agents["locked"] = config.AgentDef{Model: "stub-model", SystemPrompt: "l", AllowOverrides: &locked}
 	keep := 3
-	parent := tools.UpdateRunPolicy(tools.WithRunID(context.Background(), "r_parent"), func(rp *tools.RunPolicy) { rp.CompactionOverride = &config.Compaction{KeepLastN: &keep} })
+	parent := tools.UpdateRunPolicy(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"), func(rp *tools.RunPolicy) { rp.CompactionOverride = &config.Compaction{KeepLastN: &keep} })
 	prep, err := h.srv.prepareSubRunValues(parent, "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestPrepareSubRun_SpawnCompactionOverrideIsConsumedByTheChild(t *testing.T)
 func TestPrepareSubRun_ParallelSpawnIndexStopsAtTheChild(t *testing.T) {
 	h := newReviewHarness(t)
 	h.srv.cfg().Agents["child"] = config.AgentDef{Model: "stub-model", SystemPrompt: "c", Tools: []string{"Agent"}}
-	parent := tools.UpdateRunPolicy(tools.UpdateRunPolicy(tools.WithRunID(context.Background(), "r_parent"), func(rp *tools.RunPolicy) { rp.SpawnIndex = 3 + 1 }), func(rp *tools.RunPolicy) { rp.SpawnTimeoutMs = 500 })
+	parent := tools.UpdateRunPolicy(tools.UpdateRunPolicy(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"), func(rp *tools.RunPolicy) { rp.SpawnIndex = 3 + 1 }), func(rp *tools.RunPolicy) { rp.SpawnTimeoutMs = 500 })
 	prep, err := h.srv.prepareSubRunValues(parent, "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestPrepareSubRun_LockedChildKeepsTheHostListNarrowOnly(t *testing.T) {
 	h := newReviewHarness(t)
 	locked := false
 	h.srv.cfg().Agents["child"] = config.AgentDef{Model: "stub-model", SystemPrompt: "c", Tools: []string{"Agent"}, AllowOverrides: &locked}
-	parent := tools.UpdateRunPolicy(tools.WithRunID(context.Background(), "r_parent"), func(rp *tools.RunPolicy) {
+	parent := tools.UpdateRunPolicy(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"), func(rp *tools.RunPolicy) {
 		rp.Hosts = tools.HostPolicyValue{AllowedHosts: []string{"api.example.com"}, HasList: true}
 	})
 	prep, err := h.srv.prepareSubRunValues(parent, "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
@@ -185,7 +185,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 	// withholds one of the child's tools and drops its keyspace — and must
 	// bind it the same once the child resumes with no parent to inherit from.
 	callerACL := subRunParityCallerACL(t, h)
-	parent := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1", AgentID: "a_parent", RootRunID: "r_parent"})
+	parent := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1", AgentID: "a_parent", RootRunID: "r_parent"})
 	parent = authz.WithTransport(authz.WithMode(parent, authz.ModeCompat), "http")
 	parent = tools.WithRunID(parent, "r_parent")
 	parent = tools.WithRunPolicy(parent, tools.RunPolicy{
@@ -216,7 +216,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 	if !ok {
 		t.Fatal("the sub-run wrote no configuration record")
 	}
-	resumeCtx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: run.UserID, TenantID: run.TenantID, Isolated: run.Isolated})
+	resumeCtx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: run.UserID, TenantID: run.TenantID, Isolated: run.Isolated})
 	// Resolved by name, as resume resolves it.
 	resolved, _, err := h.srv.resolveAgentName(resumeCtx, run.TenantID, run.Agent, nameFromAgentTool)
 	if err != nil {
@@ -271,7 +271,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 // tool and its user keyspace.
 func subRunParityCallerACL(t *testing.T, h *reviewHarness) *authz.Effective {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, err := h.st.AclDefPut(ctx, store.AclDefRow{Name: "u1-limits", Rules: json.RawMessage(`[
 		{"effect":"deny","actions":["invoke"],"resources":["tool:Agent","tool:Recall"]},
 		{"effect":"deny","actions":["read"],"resources":["memory:user"]}]`)}); err != nil {
@@ -297,7 +297,7 @@ func TestPrepareSubRun_ChildKeepsItsOwnFanoutCapUnderAnUncappedParent(t *testing
 	h := newReviewHarness(t)
 	cfg := h.srv.cfg()
 	cfg.Agents["child"] = config.AgentDef{Model: "stub-model", SystemPrompt: "c", Tools: []string{"Agent"}, MaxConcurrentChildren: 2}
-	prep, err := h.srv.prepareSubRunValues(tools.WithRunID(context.Background(), "r_parent"), "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
+	prep, err := h.srv.prepareSubRunValues(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"), "child", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestResume_SubRunKeepsItsOwnFanoutCapUnderAnUncappedParent(t *testing.T) {
 	run := store.Run{ID: "r_child", Agent: "child", ParentRunID: "r_parent", UserID: "u1"}
 	rec := runConfigRecord{Spawn: &spawnRecord{}} // FanoutCap 0: the parent had none
 	def := config.AgentDef{Model: "stub-model", MaxConcurrentChildren: 2}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	if got := h.srv.resumedPolicySource(ctx, run, rec, def).FanoutCap; got != 2 {
 		t.Errorf("the resumed sub-run's fan-out cap is %d; its definition allows 2", got)
 	}
@@ -336,7 +336,7 @@ func resumedRunCtx(t *testing.T, h *reviewHarness, runID string) context.Context
 	if !ok {
 		t.Fatalf("run %s wrote no configuration record", runID)
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		UserID: run.UserID, TenantID: run.TenantID, AgentID: run.AgentID, SessionID: run.SessionID, Isolated: run.Isolated,
 	})
 	ctx = tools.WithAgentName(ctx, run.Agent)
@@ -358,7 +358,7 @@ func resumedRunCtx(t *testing.T, h *reviewHarness, runID string) context.Context
 // a person as often as its definition allows, where its live twin could not.
 func TestResume_ChainGrandchildOfTheRootsDefinitionKeepsItsNarrowing(t *testing.T) {
 	h := newReviewHarness(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	cfg := h.srv.cfg()
 	cfg.Agents["A"] = config.AgentDef{
 		Model: "stub-model", SystemPrompt: "a", Tools: []string{"Agent", "Interruption"},
@@ -418,7 +418,7 @@ func TestResume_SubRunWithNoRecordedOfferOffersItsOwnRecord(t *testing.T) {
 	h := newReviewHarness(t)
 	run := store.Run{ID: "r_child", Agent: "child", ParentRunID: "r_parent", UserID: "u1"}
 	rec := runConfigRecord{Spawn: &spawnRecord{}, Interruption: &config.AgentInterruptionACL{Enabled: true, MaxPending: 1}}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	got := h.srv.resumedPolicySource(ctx, run, rec, config.AgentDef{Model: "stub-model"}).Overrides
 	want := tools.RunOverridesValue{Record: rec.marshal(), AgentName: "child", RunID: "r_child"}
 	if !reflect.DeepEqual(got, want) {

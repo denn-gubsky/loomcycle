@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
@@ -207,7 +208,7 @@ func TestTeamLocalSchedule_StopsWhenTheWalkIsCancelled(t *testing.T) {
 
 	runID := h.detach(acmeUser("alice"), "clocked")
 	clock.waitAfters(t, 1)
-	alice := acmeUser("alice")(context.Background())
+	alice := acmeUser("alice")(authz.WithMode(context.Background(), authz.ModeCompat))
 	if stopped, isWalk, err := h.srv.cancelTeamWalk(alice, runID, "enough"); !stopped || !isWalk || err != nil {
 		t.Fatalf("cancel the walk: stopped=%v walk=%v err=%v", stopped, isWalk, err)
 	}
@@ -220,7 +221,7 @@ func TestTeamLocalSchedule_StopsWhenTheWalkIsCancelled(t *testing.T) {
 // schedWalkCtx is a ctx shaped like a walk's: the team's scope, a run id, and the
 // run identity of a user in tenant acme.
 func schedWalkCtx(sc store.TeamScope, runID, user string) context.Context {
-	ctx := store.WithTeamScope(context.Background(), sc)
+	ctx := store.WithTeamScope(authz.WithMode(context.Background(), authz.ModeCompat), sc)
 	ctx = tools.WithRunID(ctx, runID)
 	ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: user, Scopes: []string{auth.ScopeTenant}})
 	return tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "team:clocked", TenantID: "acme", UserID: user})
@@ -347,7 +348,7 @@ func TestArmWalkTriggers_RefusesAScheduleThatCouldNeverPublish(t *testing.T) {
 		"no user for a user-scoped channel": schedWalkCtx(sc, "r_a", ""),
 		"another tenant's walk": tools.WithRunIdentity(schedWalkCtx(sc, "r_a", "alice"),
 			tools.RunIdentityValue{AgentID: "team:clocked", TenantID: "globex", UserID: "alice"}),
-		"outside every walk": tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: "alice"}),
+		"outside every walk": tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "alice"}),
 	} {
 		if _, err := h.srv.armWalkTriggers(ctx, def); err == nil {
 			t.Errorf("%s: want a refusal", what)

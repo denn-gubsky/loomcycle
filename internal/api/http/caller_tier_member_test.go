@@ -41,7 +41,7 @@ func tierFixture(t *testing.T) (*Server, memInject) {
 
 // tierOperator is a tenant operator of tenant acting as subject.
 func tierOperator(tenant, subject string) context.Context {
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: subject, Scopes: []string{auth.ScopeTenant}})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: subject, Scopes: []string{auth.ScopeTenant}})
 }
 
 // tierMember is a non-isolated member of tenant: the scopes a tenant-mode user
@@ -63,7 +63,7 @@ func tierMember(t *testing.T, tenant, subject string) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: subject, Scopes: scopes, Effective: eff})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: subject, Scopes: scopes, Effective: eff})
 }
 
 // postDocument drives POST /v1/_document as the principal on ctx, with query as
@@ -374,7 +374,9 @@ func TestLease_AMemberLeasesOnlyItsOwnUserScope(t *testing.T) {
 func TestCallerTier_EachPrincipalGetsItsTier(t *testing.T) {
 	isolated, _ := auth.GrantableUserScopes("isolated")
 	memberScopes, _ := auth.GrantableUserScopes("tenant")
-	as := func(p auth.Principal) context.Context { return auth.WithPrincipal(context.Background(), p) }
+	as := func(p auth.Principal) context.Context {
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
+	}
 	for _, c := range []struct {
 		name  string
 		ctx   context.Context

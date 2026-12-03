@@ -84,6 +84,10 @@ type copyDoc struct {
 	// resumed: a move's target already holds this document's rows, written by
 	// an earlier call of the same move that did not finish.
 	resumed bool
+	// copiedRev: each source chunk's revision the target's row and body agree
+	// with, once settleCopiedChunks has settled it. A move removes the source only
+	// while every chunk is still at it.
+	copiedRev map[string]int
 }
 
 // copyPlan is a call's set after every check.
@@ -662,6 +666,8 @@ func (d *Document) farEndDocuments(ctx context.Context, p *copyPlan, acl *docACL
 func (d *Document) writeCopy(ctx context.Context, p *copyPlan) {
 	var done []*copyDoc
 	for _, doc := range p.docs {
+		// Before the rows are read: what settleCopiedChunks compares against.
+		pre := d.sourceChunkState(ctx, p.src, doc.chunks)
 		if err := d.copyDocumentRows(ctx, p, doc); err != nil {
 			// The error goes back to the caller in the refusal's detail, not to
 			// the log: it can quote row values.
@@ -672,7 +678,8 @@ func (d *Document) writeCopy(ctx context.Context, p *copyPlan) {
 			}
 			continue
 		}
-		d.copyDocumentBodies(ctx, p, doc)
+		d.copyDocumentBodies(ctx, p, doc, doc.chunks)
+		d.settleCopiedChunks(ctx, p, doc, pre)
 		// A move names its target only once the source is gone.
 		if !p.move {
 			for _, t := range doc.targets {
@@ -777,6 +784,7 @@ type copyTable struct {
 // copyInsert is one row to write into the target, already re-pointed.
 type copyInsert struct {
 	stmt string
+	cols []string
 	vals []any
 }
 
@@ -819,6 +827,7 @@ func (d *Document) readTableRows(ctx context.Context, src, dst sqlmem.ScopeKey, 
 		}
 		out = append(out, copyInsert{
 			stmt: `INSERT INTO ` + t.name + ` (` + strings.Join(cols, ", ") + `) VALUES (` + placeholders(len(cols)) + `)`,
+			cols: cols,
 			vals: vals,
 		})
 		return nil
@@ -848,11 +857,12 @@ func (d *Document) copyRows(ctx context.Context, key sqlmem.ScopeKey, stmt, orde
 	}
 }
 
-// copyDocumentBodies writes each chunk's body and derived units into the target
-// and indexes them there. The provenance a body carries (an imported document's
+// copyDocumentBodies writes the body and derived units of each of chunks (doc's,
+// all of them or the ones settleCopiedChunks redoes) into the target and indexes
+// them there. The provenance a body carries (an imported document's
 // origin and source) goes with it; the root also records where it was copied
 // from.
-func (d *Document) copyDocumentBodies(ctx context.Context, p *copyPlan, doc *copyDoc) {
+func (d *Document) copyDocumentBodies(ctx context.Context, p *copyPlan, doc *copyDoc, chunks []string) {
 	tenant := direntTenant(ctx)
 	srcID, dstID := docMemScopeID(p.srcMem, p.src), docMemScopeID(p.dstMem, p.dst)
 	root := ""
@@ -860,13 +870,13 @@ func (d *Document) copyDocumentBodies(ctx context.Context, p *copyPlan, doc *cop
 		root = asStr(res.Rows[0][0])
 	}
 	types := map[string]string{}
-	for _, batch := range batchesOf(doc.chunks, copyBatch) {
+	for _, batch := range batchesOf(chunks, copyBatch) {
 		_ = d.copyRows(ctx, p.src, `SELECT id, coalesce(type, '') FROM chunks WHERE id IN (`+placeholders(len(batch))+`)`, "id", anySlice(batch), func(_ []string, r []any) error {
 			types[asStr(r[0])] = asStr(r[1])
 			return nil
 		})
 	}
-	for _, c := range doc.chunks {
+	for _, c := range chunks {
 		nc := p.chunkMap[c]
 		key := chunkBodyKey(c)
 		entry, err := d.Store.MemoryGet(ctx, tenant, p.srcMem, srcID, key)
@@ -925,8 +935,8 @@ func (d *Document) copyDocumentBodies(ctx context.Context, p *copyPlan, doc *cop
 	}
 	// The copied annotations' search rows, written in the target like the units:
 	// the records came over with the chunk tables.
-	newIDs := make([]string, 0, len(doc.chunks))
-	for _, c := range doc.chunks {
+	newIDs := make([]string, 0, len(chunks))
+	for _, c := range chunks {
 		newIDs = append(newIDs, p.chunkMap[c])
 	}
 	if recs, err := d.annotationRecordsFor(ctx, p.dst, newIDs); err == nil {
