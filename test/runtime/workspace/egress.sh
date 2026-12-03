@@ -35,6 +35,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 ENGINE="${EGRESS_ENGINE:-host}"
 skip() {
@@ -63,8 +65,6 @@ case "$ENGINE" in
 esac
 
 TEST_DIR="$(cd "$(mktemp -d -t loomcycle-wsegress.XXXXXX)" && pwd -P)"
-PORT=18961
-WPORT=18962
 PIDS=()
 cleanup() {
   for p in "${PIDS[@]:-}"; do
@@ -76,7 +76,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 DATA="$TEST_DIR/data"
 ROOT="$DATA/workspaces"
 VOL="$TEST_DIR/vol"
@@ -127,9 +126,11 @@ ENDPOINT=""
 if [[ "$ENGINE" == container ]]; then
   GRANT_ENGINE=", engine: container"
   MODE=remote
-  ENDPOINT="worker_endpoint: { listen: 127.0.0.1:$WPORT }"
 fi
 CODE="$(sed 's/^/      /' "$SCRIPT_DIR/egress/agent.js")"
+# The config names a port picked at boot, so each boot attempt writes it.
+write_config() {
+[[ "$ENGINE" == container ]] && ENDPOINT="worker_endpoint: { listen: 127.0.0.1:$WPORT }"
 cat > "$TEST_DIR/loomcycle.yaml" <<YAML
 provider_priority: [mock]
 tiers:
@@ -162,29 +163,30 @@ $CODE
     code: |
 $CODE
 YAML
+}
 
 echo "[1/7] build + boot (engine $ENGINE, workspace.mode $MODE)"
 go build -o bin/loomcycle ./cmd/loomcycle
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_DATA_DIR="$DATA" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-LOOMCYCLE_SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')" \
-LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST="127.0.0.1/32,127.0.0.2/32" \
-LOOMCYCLE_AUDIT_LOG_PATH="$TEST_DIR/audit.jsonl" \
-LOOMCYCLE_AUDIT_STORE=1 \
-LOOMCYCLE_WORKSPACE_HOST_EGRESS=1 \
-${CORE_ENV[@]+"${CORE_ENV[@]}"} \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for _ in $(seq 1 100); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+# One key for every boot attempt: an attempt that lost its port may have
+# stored data sealed with it.
+SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')"
+start_server() {
+  write_config
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_DATA_DIR="$DATA" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+  LOOMCYCLE_SECRET_KEY="$SECRET_KEY" \
+  LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST="127.0.0.1/32,127.0.0.2/32" \
+  LOOMCYCLE_AUDIT_LOG_PATH="$TEST_DIR/audit.jsonl" \
+  LOOMCYCLE_AUDIT_STORE=1 \
+  LOOMCYCLE_WORKSPACE_HOST_EGRESS=1 \
+  ${CORE_ENV[@]+"${CORE_ENV[@]}"} \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server WPORT || exit 1
 
 # api POSTs a JSON body to a /v1 path with a bearer and prints the answer.
 api() { curl -fsS -X POST -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "$3" "$BASE$2"; }

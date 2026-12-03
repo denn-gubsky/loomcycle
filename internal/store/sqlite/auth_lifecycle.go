@@ -355,6 +355,17 @@ func (s *Store) UISessionRevokeSubject(ctx context.Context, tenantID, subject st
 	return int(n), err
 }
 
+// UISessionRevokeSubjectGate implements store.UISessionStore.
+func (s *Store) UISessionRevokeSubjectGate(ctx context.Context, tenantID, subject, gate string, at time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE ui_sessions SET revoked_at = ?
+		WHERE tenant_id = ? AND subject = ? AND gate = ? AND revoked_at IS NULL`, at.UnixNano(), tenantID, subject, gate)
+	if err != nil {
+		return 0, fmt.Errorf("ui session revoke subject gate: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // UISessionRevokeCredential implements store.UISessionStore.
 func (s *Store) UISessionRevokeCredential(ctx context.Context, tenantID, subject, credKind, credRef string, at time.Time) (int, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE ui_sessions SET revoked_at = ?
