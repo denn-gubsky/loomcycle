@@ -477,9 +477,47 @@ export const registry: Catalog = {
   "agentdef.git_remote.unsetMeans": "немає — лише локальні репозиторії",
   "agentdef.workspace.label": "Робочий простір",
   "agentdef.workspace.hint":
-    "Дозвіл агента на робочий простір у вигляді JSON-об’єкта: ops (список із read, write, exec), open (true дозволяє відкривати власні робочі простори), share (true дозволяє ділитися своїм робочим простором з іншим запуском того самого користувача), templates (true дозволяє зберігати й видаляти шаблони робочих просторів), roots (true дозволяє відкривати робочий простір на папці власного комп’ютера користувача, яку надає його персональний воркер), link (true дозволяє оголошувати канали на відкритому ним робочому просторі, через які застосунки робочого простору надсилають йому повідомлення; потребує ввімкненого workspace.link), egress (назви маршрутів вихідного трафіку, через які відкритий ним робочий простір може виходити в мережу, наприклад [pypi, pypi-files]) і engine (host або container: найменш ізольований рушій, який він приймає). Субагент має лише те, що має й батьківський агент.",
-  "agentdef.workspace.placeholder": "{\"ops\": [\"read\", \"write\", \"exec\"], \"open\": true}",
+    "Дозвіл агента на робочий простір. Субагент має лише те, що має й батьківський агент.",
   "agentdef.workspace.unsetMeans": "немає доступу до робочого простору",
+  "agentdef.workspace.ops.label": "Операції",
+  "agentdef.workspace.ops.hint":
+    "Що він може робити в робочому просторі: read, write і exec.",
+  "agentdef.workspace.ops.placeholder": "read",
+  "agentdef.workspace.open.label": "Відкриття",
+  "agentdef.workspace.open.hint":
+    "Дозволяє відкривати власні робочі простори.",
+  "agentdef.workspace.share.label": "Спільний доступ",
+  "agentdef.workspace.share.hint":
+    "Дозволяє ділитися своїм робочим простором з іншим запуском того самого користувача.",
+  "agentdef.workspace.expose.label": "Показ сторінок",
+  "agentdef.workspace.expose.hint":
+    "Дозволяє показувати своєму користувачеві в його чаті сторінку, яку віддає його сервер; потребує ввімкненого workspace.expose.",
+  "agentdef.workspace.templates.label": "Шаблони",
+  "agentdef.workspace.templates.hint":
+    "Дозволяє зберігати й видаляти шаблони робочих просторів.",
+  "agentdef.workspace.connect.label": "Підключення",
+  "agentdef.workspace.connect.hint":
+    "Дозволяє надсилати запити на порти, відкриті іншим запуском, через спільний доступ, наданий із connect.",
+  "agentdef.workspace.durable.label": "Довготривалий",
+  "agentdef.workspace.durable.hint":
+    "Дозволяє відкривати довготривалий робочий простір, що зберігається після завершення запуску; потребує ввімкненого workspace.durable.",
+  "agentdef.workspace.roots.label": "Локальні папки",
+  "agentdef.workspace.roots.hint":
+    "Дозволяє відкривати робочий простір на папці власного комп’ютера користувача, яку надає його персональний воркер.",
+  "agentdef.workspace.link.label": "Зв’язок",
+  "agentdef.workspace.link.hint":
+    "Дозволяє оголошувати канали на відкритому ним робочому просторі, через які застосунки робочого простору надсилають йому повідомлення; потребує ввімкненого workspace.link.",
+  "agentdef.workspace.egress.label": "Маршрути вихідного трафіку",
+  "agentdef.workspace.egress.hint":
+    "Маршрути вихідного трафіку, через які відкритий ним робочий простір може виходити в мережу, наприклад pypi, pypi-files.",
+  "agentdef.workspace.egress.placeholder": "pypi",
+  "agentdef.workspace.engine.label": "Рушій",
+  "agentdef.workspace.engine.hint":
+    "Найменш ізольований рушій, який він приймає: host приймає будь-який рушій, container — лише контейнер.",
+  "agentdef.workspace.toolchains.label": "Набори інструментів",
+  "agentdef.workspace.toolchains.hint":
+    "Набори інструментів, які мусить мати кожен відкритий ним робочий простір, на додачу до тих, що він запитує.",
+  "agentdef.workspace.toolchains.placeholder": "python",
   "agentdef.statement_methods.label": "Методи тверджень",
   "agentdef.statement_methods.hint":
     "Що запуски агента можуть робити з твердженнями документів: rule (зв’язок знайшов його код), extractor (зв’язок знайшла модель, якою він керує) і judge — лише для агента code-js; link одразу приймає його зв’язки link_chunks у тенанті замість подання їх на перевірку; remember дозволяє викликати Document remember. Субагент має лише методи власного визначення.",

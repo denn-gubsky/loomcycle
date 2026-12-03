@@ -482,9 +482,47 @@ export const registry: Catalog = {
   "agentdef.git_remote.unsetMeans": "нет — только локальные репозитории",
   "agentdef.workspace.label": "Рабочее пространство",
   "agentdef.workspace.hint":
-    "Разрешение агента на рабочее пространство в виде JSON-объекта: ops (список из read, write, exec), open (true позволяет открывать собственные рабочие пространства), share (true позволяет делиться своим рабочим пространством с другим запуском того же пользователя), templates (true позволяет сохранять и удалять шаблоны рабочих пространств), roots (true позволяет открывать рабочее пространство в папке на собственном компьютере пользователя, предоставленной его персональным воркером), link (true позволяет объявлять каналы в открытом им рабочем пространстве, через которые приложения этого рабочего пространства пишут ему; требует включенного workspace.link), egress (имена маршрутов исходящего трафика, через которые открытое им рабочее пространство может выходить в сеть, например [pypi, pypi-files]) и engine (host или container: наименее изолирующий движок, который он принимает). Субагент имеет только то, что есть и у его родителя.",
-  "agentdef.workspace.placeholder": "{\"ops\": [\"read\", \"write\", \"exec\"], \"open\": true}",
+    "Разрешение агента на рабочее пространство. Субагент имеет только то, что есть и у его родителя.",
   "agentdef.workspace.unsetMeans": "нет доступа к рабочему пространству",
+  "agentdef.workspace.ops.label": "Операции",
+  "agentdef.workspace.ops.hint":
+    "Что он может делать в рабочем пространстве: read, write и exec.",
+  "agentdef.workspace.ops.placeholder": "read",
+  "agentdef.workspace.open.label": "Открытие",
+  "agentdef.workspace.open.hint":
+    "Позволяет открывать собственные рабочие пространства.",
+  "agentdef.workspace.share.label": "Общий доступ",
+  "agentdef.workspace.share.hint":
+    "Позволяет делиться своим рабочим пространством с другим запуском того же пользователя.",
+  "agentdef.workspace.expose.label": "Показ страниц",
+  "agentdef.workspace.expose.hint":
+    "Позволяет показывать своему пользователю в его чате страницу, которую отдаёт его сервер; требует включенного workspace.expose.",
+  "agentdef.workspace.templates.label": "Шаблоны",
+  "agentdef.workspace.templates.hint":
+    "Позволяет сохранять и удалять шаблоны рабочих пространств.",
+  "agentdef.workspace.connect.label": "Подключение",
+  "agentdef.workspace.connect.hint":
+    "Позволяет отправлять запросы на порты, открытые другим запуском, через общий доступ, предоставленный с connect.",
+  "agentdef.workspace.durable.label": "Долговременное",
+  "agentdef.workspace.durable.hint":
+    "Позволяет открывать долговременное рабочее пространство, которое сохраняется после завершения запуска; требует включенного workspace.durable.",
+  "agentdef.workspace.roots.label": "Локальные папки",
+  "agentdef.workspace.roots.hint":
+    "Позволяет открывать рабочее пространство в папке на собственном компьютере пользователя, предоставленной его персональным воркером.",
+  "agentdef.workspace.link.label": "Связь",
+  "agentdef.workspace.link.hint":
+    "Позволяет объявлять каналы в открытом им рабочем пространстве, через которые приложения этого рабочего пространства пишут ему; требует включенного workspace.link.",
+  "agentdef.workspace.egress.label": "Маршруты исходящего трафика",
+  "agentdef.workspace.egress.hint":
+    "Маршруты исходящего трафика, через которые открытое им рабочее пространство может выходить в сеть, например pypi, pypi-files.",
+  "agentdef.workspace.egress.placeholder": "pypi",
+  "agentdef.workspace.engine.label": "Движок",
+  "agentdef.workspace.engine.hint":
+    "Наименее изолирующий движок, который он принимает: host принимает любой движок, container — только контейнер.",
+  "agentdef.workspace.toolchains.label": "Наборы инструментов",
+  "agentdef.workspace.toolchains.hint":
+    "Наборы инструментов, которые должны быть в каждом открытом им рабочем пространстве, в дополнение к тем, что он запрашивает.",
+  "agentdef.workspace.toolchains.placeholder": "python",
   "agentdef.statement_methods.label": "Методы утверждений",
   "agentdef.statement_methods.hint":
     "Что запуски агента могут делать с утверждениями документов: rule (связь нашел его код), extractor (ее нашла модель, которой он управляет) и judge — только для агента code-js; link делает его вызовы link_chunks в области тенанта сразу принятыми, а не отправленными на проверку; remember позволяет вызывать Document remember. Субагент имеет только методы собственного определения.",
