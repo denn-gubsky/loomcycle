@@ -277,7 +277,7 @@ func Run(ctx context.Context, opt Options) error {
 	// says kernel_restarted (RFC GW §5.7). A host worker writes the drivers
 	// it carries into its root; a session image carries its own copies
 	// (Dockerfile.workspace), at a path only the session sees.
-	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log, EnvFor: w.kernelLinkEnv}
+	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log, EnvFor: w.kernelLinkEnv, PathFor: w.kernelLinkPath}
 	if opt.Engine == workspace.EngineContainer {
 		kopt.Drivers = &kernel.Drivers{Python: kernel.ImageDriversDir + "/python_driver.py", Node: kernel.ImageDriversDir + "/node_driver.js"}
 	}
@@ -394,6 +394,10 @@ type worker struct {
 	// mech is the checkpoint mechanism probed at start (RFC GW §5.4);
 	// empty copies.
 	mech string
+	// loomlinkMu guards loomlinkBin, the folder the host engine's copy of
+	// loomlink was written to (link.go), once written.
+	loomlinkMu  sync.Mutex
+	loomlinkBin string
 	// rootMu guards bound, the workspace ids bound to a root on a personal
 	// worker (RFC GW §4.5), id → root name.
 	rootMu sync.Mutex

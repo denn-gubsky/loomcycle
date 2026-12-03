@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+# loomlink: a workspace application's link to its agent (RFC HL §3).
+#
+# The four calls of the address in LOOMCYCLE_LINK_URL, as a command for a
+# shell script:
+#
+#   loomlink publish <channel> [<json>]   publish one message on a from: app
+#                                         channel (the message is read from
+#                                         stdin when not given)
+#   loomlink read <channel> [--wait S] [--limit N] [--cursor C] [--ack]
+#                                         the next messages of a from: agent
+#                                         channel, waiting up to S seconds
+#                                         (at most 60); --ack commits the
+#                                         cursor after printing them
+#   loomlink ack <channel> <cursor>       commit the cursor a read answered
+#   loomlink channels                     the workspace's declaration
+#
+# The runtime's JSON answer is printed on stdout. Exit status: 0 answered,
+# 1 refused (the answer, with a 429's Retry-After, goes to stderr), 2 a
+# usage error, 3 the address could not be reached.
+#
+# The address is the session's or the host's loopback: no proxy is ever
+# asked, whatever the environment names.
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ENV = "LOOMCYCLE_LINK_URL"
+USAGE = """usage:
+  loomlink publish <channel> [<json>]
+  loomlink read <channel> [--wait S] [--limit N] [--cursor C] [--ack]
+  loomlink ack <channel> <cursor>
+  loomlink channels
+"""
+
+
+class Refused(Exception):
+    def __init__(self, code, body, retry_after):
+        Exception.__init__(self, code)
+        self.code, self.body, self.retry_after = code, body, retry_after
+
+
+class Unreachable(Exception):
+    pass
+
+
+def call(base, method, path, body=None, timeout=30):
+    req = urllib.request.Request(base + path, data=body, method=method)
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise Refused(e.code, e.read(), e.headers.get("Retry-After"))
+    except (urllib.error.URLError, OSError) as e:
+        raise Unreachable(str(e))
+
+
+def seg(channel):
+    return urllib.parse.quote(channel, safe="")
+
+
+def usage(msg=None):
+    if msg:
+        sys.stderr.write("loomlink: " + msg + "\n")
+    sys.stderr.write(USAGE)
+    return 2
+
+
+def out(b):
+    sys.stdout.write(b.decode("utf-8", "replace").rstrip("\n") + "\n")
+    sys.stdout.flush()
+
+
+def read_flags(args):
+    flags = {"wait": "0", "limit": "", "cursor": "", "ack": False}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--ack":
+            flags["ack"] = True
+            i += 1
+            continue
+        if a in ("--wait", "--limit", "--cursor") and i + 1 < len(args):
+            flags[a[2:]] = args[i + 1]
+            i += 2
+            continue
+        raise ValueError("unknown flag " + a)
+    for k in ("wait", "limit"):
+        if flags[k] and not flags[k].isdigit():
+            raise ValueError("--%s takes a whole number" % k)
+    return flags
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        return usage()
+    base = os.environ.get(ENV, "").rstrip("/")
+    if not base:
+        sys.stderr.write("loomlink: %s is not set: this process is not in a linked workspace\n" % ENV)
+        return 2
+    cmd, args = argv[0], argv[1:]
+    try:
+        if cmd == "publish":
+            if len(args) not in (1, 2):
+                return usage("publish takes a channel and a message")
+            msg = args[1].encode() if len(args) == 2 else sys.stdin.buffer.read()
+            out(call(base, "POST", "/publish/" + seg(args[0]), msg))
+        elif cmd == "read":
+            if not args:
+                return usage("read takes a channel")
+            try:
+                f = read_flags(args[1:])
+            except ValueError as e:
+                return usage(str(e))
+            q = {"wait_s": f["wait"]}
+            if f["limit"]:
+                q["limit"] = f["limit"]
+            if f["cursor"]:
+                q["cursor"] = f["cursor"]
+            wait = int(f["wait"])
+            body = call(base, "GET", "/read/" + seg(args[0]) + "?" + urllib.parse.urlencode(q), timeout=wait + 30)
+            out(body)
+            if f["ack"]:
+                ans = json.loads(body)
+                if ans.get("messages"):
+                    call(base, "POST", "/ack/" + seg(args[0]), json.dumps({"cursor": ans["cursor"]}).encode())
+        elif cmd == "ack":
+            if len(args) != 2:
+                return usage("ack takes a channel and a cursor")
+            out(call(base, "POST", "/ack/" + seg(args[0]), json.dumps({"cursor": args[1]}).encode()))
+        elif cmd == "channels":
+            if args:
+                return usage("channels takes nothing")
+            out(call(base, "GET", "/channels"))
+        else:
+            return usage("unknown command " + cmd)
+    except Refused as e:
+        detail = e.body.decode("utf-8", "replace").strip()
+        if e.retry_after:
+            detail += " (Retry-After: %s)" % e.retry_after
+        sys.stderr.write("loomlink: %d %s\n" % (e.code, detail))
+        return 1
+    except Unreachable as e:
+        sys.stderr.write("loomlink: the link could not be reached: %s\n" % e)
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

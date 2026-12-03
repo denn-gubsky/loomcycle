@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/link"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -118,6 +120,35 @@ func (w *worker) linkEnv(id string, linked bool) []string {
 // that set the workspace's flag (setLinked), so the flag is that cell's.
 func (w *worker) kernelLinkEnv(id string) []string {
 	return w.linkEnv(id, w.servers.isLinked(id))
+}
+
+// kernelLinkPath is kernel.Options.PathFor, read as kernelLinkEnv is.
+func (w *worker) kernelLinkPath(id string) string {
+	return w.linkPath(w.servers.isLinked(id))
+}
+
+// linkPath is the folder a linked process gets first on its PATH: on the
+// host engine, loomlink's, written into the worker's root on first use
+// (plan B13). A container session's image carries loomlink on its own
+// PATH. A copy that cannot be written leaves the process without the
+// command, never without its start.
+func (w *worker) linkPath(linked bool) string {
+	if !linked || w.opt.Engine != workspace.EngineHost {
+		return ""
+	}
+	w.loomlinkMu.Lock()
+	defer w.loomlinkMu.Unlock()
+	if w.loomlinkBin == "" {
+		bin, err := link.Write(filepath.Join(w.opt.Root, driversDir))
+		if err != nil {
+			if w.log != nil {
+				w.log.Warn("loomlink unavailable for a linked process", "err", err)
+			}
+			return ""
+		}
+		w.loomlinkBin = bin
+	}
+	return w.loomlinkBin
 }
 
 // errLinkClosed refuses an address once the worker is closing.

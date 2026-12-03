@@ -361,7 +361,7 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 		w.log.Warn("workspace updates unavailable for a server", "workspace_id", id, "err", err)
 	}
 	env = append(env, w.linkEnv(id, linked)...)
-	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env})
+	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env, PathPrefix: w.linkPath(linked)})
 	if err != nil {
 		w.servers.remove(id, srv.info.Server)
 		if errors.Is(err, engine.ErrRefused) {

@@ -97,7 +97,7 @@ func newLinkRig(t *testing.T) *linkRig {
 	}
 	w := &worker{opt: Options{Token: linkWorkerToken, ID: "w1", Root: root, Engine: workspace.EngineHost, Capacity: 4, IdleStreams: 1},
 		log: slog.Default(), engine: &engine.Host{}}
-	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.kernelLinkEnv})
+	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.kernelLinkEnv, PathFor: w.kernelLinkPath})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -535,5 +535,31 @@ func TestLinkUpdate_TheContainerRelayCarriesALinkedPost(t *testing.T) {
 	}
 	if a := awaitUpdate(t, g.w, "ws_a", 200*time.Millisecond); !a.TimedOut {
 		t.Errorf("await took a linked post: %+v", a)
+	}
+}
+
+// On the host engine a linked process finds loomlink first on its PATH and
+// reaches its workspace's channels with it; an unlinked one finds no
+// loomlink of the worker's.
+func TestLink_ALinkedProcessRunsLoomlinkFromItsPath(t *testing.T) {
+	requirePython(t)
+	g := newLinkRig(t)
+	if got := g.execOutput(t, "ws_a", true, `loomlink publish done '{"via":"loomlink"}' && echo ok`); !strings.HasSuffix(got, "ok") {
+		t.Fatalf("loomlink publish: %q", got)
+	}
+	if got := g.channelHolds(t, "ws_a", "done"); len(got) != 1 || got[0] != `{"via":"loomlink"}` {
+		t.Fatalf("_ws/ws_a/done holds %q", got)
+	}
+	if got := g.execOutput(t, "ws_a", true, "loomlink channels"); !strings.Contains(got, `"control"`) {
+		t.Errorf("loomlink channels: %q", got)
+	}
+	// A kernel started by a linked cell finds it too.
+	a := g.op(t, "ws_a", workspace.OpRunCell, true, workspace.RunCellArgs{Kernel: kernel.Python, Code: "import shutil\nshutil.which('loomlink') is not None", TimeoutMS: 10_000, GraceMS: 2_000})
+	if a.class != "" || !strings.Contains(string(a.output), "True") {
+		t.Errorf("a linked kernel's PATH: %s %s %s", a.class, a.detail, a.output)
+	}
+	got := g.execOutput(t, "ws_b", false, `command -v loomlink || echo none`)
+	if strings.HasPrefix(got, g.w.opt.Root) {
+		t.Errorf("an unlinked exec found the worker's loomlink at %q", got)
 	}
 }
