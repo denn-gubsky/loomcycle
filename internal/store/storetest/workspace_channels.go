@@ -179,6 +179,9 @@ func RunWorkspaceChannelsStoredNone(t *testing.T, s store.Store, writeRaw func(t
 		if err != nil || got.Channels != nil {
 			t.Fatalf("stored %q reads %#v, %v; want none", raw, got.Channels, err)
 		}
+		if listed := declaringIDs(t, s); listed[row.ID] {
+			t.Errorf("stored %q is listed as declaring channels", raw)
+		}
 		if ok, err := s.WorkspaceSetChannels(ctx, "acme", row.ID, got.Channels, decl); err != nil || !ok {
 			t.Errorf("a set from none over stored %q = %v, %v; want true", raw, ok, err)
 			continue
@@ -197,5 +200,65 @@ func RunWorkspaceChannelsStoredNone(t *testing.T, s store.Store, writeRaw func(t
 	}
 	if ok, err := s.WorkspaceSetChannels(ctx, "other", row.ID, nil, decl); err != nil || ok {
 		t.Errorf("another tenant's set from none = %v, %v; want false", ok, err)
+	}
+}
+
+// declaringIDs is the set of ids WorkspaceListDeclaringChannels returns.
+func declaringIDs(t *testing.T, s store.Store) map[string]bool {
+	t.Helper()
+	rows, err := s.WorkspaceListDeclaringChannels(context.Background())
+	if err != nil {
+		t.Fatalf("list declaring channels: %v", err)
+	}
+	out := map[string]bool{}
+	for _, r := range rows {
+		if r.Channels == nil {
+			t.Errorf("%s is listed with no declaration", r.ID)
+		}
+		out[r.ID] = true
+	}
+	return out
+}
+
+// testWorkspaceListDeclaringChannelsTakesEveryTenantAndState: the rows that
+// declare channels are listed whatever their tenant and state, with their
+// declaration; a row that never declared, or whose declaration was cleared,
+// is not.
+func testWorkspaceListDeclaringChannelsTakesEveryTenantAndState(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	decl := sampleWorkspaceChannels()
+	a := mkWorkspace("ws_d1", "acme", "run-1", "sim", "w1")
+	a.Channels = decl
+	createWorkspace(t, s, a)
+	b := mkWorkspace("ws_d2", "other", "run-2", "sim", "w1")
+	b.Channels = decl
+	createWorkspace(t, s, b)
+	createWorkspace(t, s, mkWorkspace("ws_d3", "acme", "run-1", "plain", "w1"))
+	c := mkWorkspace("ws_d4", "acme", "run-1", "cleared", "w1")
+	c.Channels = decl
+	createWorkspace(t, s, c)
+	if ok, err := s.WorkspaceSetChannels(ctx, "acme", "ws_d4", decl, nil); err != nil || !ok {
+		t.Fatalf("clear ws_d4: %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceSetState(ctx, "other", "ws_d2", store.WorkspaceOpening, store.WorkspaceLost); err != nil || !ok {
+		t.Fatalf("mark ws_d2 lost: %v, %v", ok, err)
+	}
+
+	rows, err := s.WorkspaceListDeclaringChannels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.TenantID+"/"+r.ID)
+		if r.Channels == nil || !reflect.DeepEqual(*r.Channels, *decl) {
+			t.Errorf("%s channels = %#v, want %#v", r.ID, r.Channels, decl)
+		}
+	}
+	if want := []string{"acme/ws_d1", "other/ws_d2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("listed %v, want %v", got, want)
+	}
+	if len(rows) == 2 && rows[1].State != store.WorkspaceLost {
+		t.Errorf("ws_d2 state = %s, want lost", rows[1].State)
 	}
 }

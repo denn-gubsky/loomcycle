@@ -416,6 +416,30 @@ func WorkspaceListPrincipalOwned(ctx context.Context, q Querier) ([]store.Worksp
 	return collectWorkspaces(d, rows)
 }
 
+// WorkspaceListDeclaringChannels returns the rows whose channels column holds
+// a declaration. The column is NULL on every row that never declared, so the
+// IS NOT NULL keeps the scan to the few that did; a stored value that decodes
+// to none ("{}", "null") is dropped after the read, as every read treats it.
+func WorkspaceListDeclaringChannels(ctx context.Context, q Querier) ([]store.WorkspaceRow, error) {
+	d := q.Dialect()
+	rows, err := q.Query(ctx,
+		`SELECT `+workspaceCols+` FROM workspaces WHERE channels IS NOT NULL ORDER BY tenant_id, name, id`)
+	if err != nil {
+		return nil, fmt.Errorf("workspace list declaring channels: %w", err)
+	}
+	all, err := collectWorkspaces(d, rows)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, r := range all {
+		if r.Channels != nil {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 func WorkspaceTouchUsed(ctx context.Context, q Querier, tenantID, id string, at time.Time) error {
 	d := q.Dialect()
 	if _, err := q.Exec(ctx, `UPDATE workspaces SET last_used_at = ? WHERE tenant_id = ? AND id = ?`,
