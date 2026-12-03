@@ -60,6 +60,15 @@ func (r *startedRun) ids(t *testing.T) (agentID, runID string) {
 	case ids := <-r.registered:
 		return ids[0], ids[1]
 	case err := <-r.done:
+		// A fast run can be both registered and done by the time we look,
+		// and select picks a ready case at random: prefer the registration
+		// and hand the result back for wait.
+		select {
+		case ids := <-r.registered:
+			r.done <- err
+			return ids[0], ids[1]
+		default:
+		}
 		t.Fatalf("run ended before it was registered: %v", err)
 	case <-time.After(3 * time.Second):
 		t.Fatal("run was never registered")
@@ -322,4 +331,21 @@ func TestHandleRuns_AdmissionRejectAnswers429(t *testing.T) {
 	}
 	gate <- struct{}{}
 	_ = holder.wait(t)
+}
+
+// A run that registered and already finished before ids looked is still
+// reported registered, and its result stays for wait: select picks among
+// ready cases at random, so this flaked on a loaded runner.
+func TestStartedRunIDs_RegisteredAndDoneRunReportsItsIDs(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		r := &startedRun{registered: make(chan [2]string, 1), done: make(chan error, 1)}
+		r.registered <- [2]string{"a", "r"}
+		r.done <- nil
+		if a, id := r.ids(t); a != "a" || id != "r" {
+			t.Fatalf("ids = %q, %q, want a, r", a, id)
+		}
+		if err := r.wait(t); err != nil {
+			t.Fatalf("wait: %v", err)
+		}
+	}
 }
