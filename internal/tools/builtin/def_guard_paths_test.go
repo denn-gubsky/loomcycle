@@ -71,7 +71,14 @@ func guardPathFamilies(t *testing.T) []guardPathFamily {
 			return count(len(r), err)
 		}, base: localAuthorCtx("acme", []string{"any"}, []string{"*"}), exec: run(agent),
 			overlay: `{"system_prompt":"p","tools":["Read"]}`, other: `{"system_prompt":"q","tools":["Read"]}`,
-			extra: []func(string, string) string{func(id, _ string) string { return `{"op":"retire","def_id":"` + id + `","retired":true}` }}},
+			extra: []func(string, string) string{
+				// A create whose content is the active version's takes the
+				// dedup path, which with retire_others re-sets the pointer.
+				func(_, n string) string {
+					return `{"op":"create","name":"` + n + `","retire_others":true,"overlay":{"system_prompt":"p","tools":["Read"]}}`
+				},
+				func(id, _ string) string { return `{"op":"retire","def_id":"` + id + `","retired":true}` },
+			}},
 		{name: "skill", versions: func(n string) int {
 			r, err := skill.Store.SkillDefListByName(context.Background(), n)
 			return count(len(r), err)
