@@ -35,7 +35,8 @@ const linkWorkerToken = "tok-link-worker"
 
 // linkRig is a dispatcher answering Link streams with the real handler over
 // a SQLite channel store, and a host worker attached to it holding ws_a, a
-// workspace that declares channels, and ws_b, one that does not.
+// workspace that declares channels (an update channel among them), ws_b,
+// one that does not, and ws_c, one that declares channels but no update.
 type linkRig struct {
 	d   *dispatch.Dispatcher
 	w   *worker
@@ -52,13 +53,18 @@ func newLinkRig(t *testing.T) *linkRig {
 	t.Cleanup(func() { _ = st.Close() })
 	bus := channels.NewBus()
 	pub := &channels.StorePublisher{Store: st, Bus: bus}
-	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{"done":{"from":"app","wake":true},"control":{"from":"agent"}}`), 8)
+	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{"done":{"from":"app","wake":true},"control":{"from":"agent"},"update":{"from":"app"}}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declC, err := workspacelink.ParseDeclaration(json.RawMessage(`{"done":{"from":"app"}}`), 8)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := &rowStore{rows: []store.WorkspaceRow{
 		{ID: "ws_a", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-a", State: store.WorkspaceReady, Channels: &decl},
 		{ID: "ws_b", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-b", State: store.WorkspaceReady},
+		{ID: "ws_c", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-c", State: store.WorkspaceReady, Channels: &declC},
 	}}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -84,7 +90,7 @@ func newLinkRig(t *testing.T) *linkRig {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	root := t.TempDir()
-	for _, id := range []string{"ws_a", "ws_b"} {
+	for _, id := range []string{"ws_a", "ws_b", "ws_c"} {
 		if err := os.Mkdir(filepath.Join(root, id), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -402,5 +408,132 @@ func TestLink_AReadQueryValueIsBoundedBeforeItIsNarrowed(t *testing.T) {
 		if ok != tc.ok || (ok && got != tc.want) {
 			t.Errorf("queryInt(%q, 16) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// updatePostTo starts a server in id, linked or not as its op says, and
+// posts body to the update address the workspace's servers find.
+func (g *linkRig) updatePostTo(t *testing.T, id string, linked bool, body string) (int, string) {
+	t.Helper()
+	if a := g.op(t, id, workspace.OpServerStart, linked, workspace.ServerStartArgs{Command: "sleep 60"}); a.class != "" {
+		t.Fatalf("start: %s %s", a.class, a.detail)
+	}
+	u, err := g.w.updateURL(context.Background(), id, filepath.Join(g.w.opt.Root, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return post(t, u, []byte(body))
+}
+
+func (g *linkRig) channelHolds(t *testing.T, id, name string) []string {
+	t.Helper()
+	msgs, err := g.st.ChannelPeek(context.Background(), "acme", wsspec.StoredName(id, name), store.MemoryScopeTenant, "", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, m := range msgs {
+		if m.PublishedByUserID != wsspec.PublisherApp {
+			t.Errorf("%s/%s holds a message published by %q", id, name, m.PublishedByUserID)
+		}
+		out = append(out, string(m.Payload))
+	}
+	return out
+}
+
+// In a linked workspace a post to the update address is a publish on its
+// declared update channel (RFC HL D9, plan B12), as the application, under
+// the channel's checks; await gets nothing of it.
+func TestLinkUpdate_ALinkedPostPublishesOnTheUpdateChannel(t *testing.T) {
+	g := newLinkRig(t)
+	code, body := g.updatePostTo(t, "ws_a", true, `{"clicked":"ok"}`)
+	if code != http.StatusAccepted || !strings.Contains(body, `"id"`) {
+		t.Fatalf("a linked post = %d %q, want 202 with the message id", code, body)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 1 || got[0] != `{"clicked":"ok"}` {
+		t.Fatalf("_ws/ws_a/update holds %q, want the post", got)
+	}
+	if a := awaitUpdate(t, g.w, "ws_a", 200*time.Millisecond); !a.TimedOut {
+		t.Errorf("await took a post the channel took: %+v", a)
+	}
+	// The channel's checks hold, and the refusal is the core's.
+	u, err := g.w.updateURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := post(t, u, []byte("not json")); code != http.StatusUnprocessableEntity || !strings.Contains(body, "invalid_message") {
+		t.Errorf("a non-JSON linked post = %d %q, want 422 invalid_message", code, body)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 1 {
+		t.Errorf("a refused post was published: %q", got)
+	}
+}
+
+// Where the core says the workspace has no update channel to publish on, a
+// post is queued for await as before the link: a workspace that declares
+// channels but not update, one that declares none, and a workspace whose
+// latest server start was not linked.
+func TestLinkUpdate_WithoutAnUpdateChannelAPostGoesToAwait(t *testing.T) {
+	for _, c := range []struct {
+		name, id string
+		linked   bool
+	}{
+		{"declares no update channel", "ws_c", true},
+		{"declares no channels", "ws_b", true},
+		{"the latest start was unlinked", "ws_a", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newLinkRig(t)
+			if code, body := g.updatePostTo(t, c.id, c.linked, "as before"); code != http.StatusAccepted || body != "" {
+				t.Fatalf("post = %d %q, want a bare 202", code, body)
+			}
+			if a := awaitUpdate(t, g.w, c.id, 5*time.Second); updateText(a) != "as before" {
+				t.Fatalf("await = %+v, want the post", a)
+			}
+			if got := g.channelHolds(t, c.id, wsspec.UpdateChannel); len(got) != 0 {
+				t.Errorf("the update channel holds %q", got)
+			}
+		})
+	}
+}
+
+// A linked post the core cannot be asked about is refused for a retry, never
+// queued: whether the channel takes it is the core's to say.
+func TestLinkUpdate_ALinkedPostWithNoRuntimeIsRefusedNotQueued(t *testing.T) {
+	w, _ := newTestWorker(t)
+	t.Cleanup(w.servers.Close)
+	b := w.servers.inboxFor("ws1")
+	b.setLinked(true)
+	rep := w.deliverUpdate(context.Background(), "ws1", b, []byte(`{}`))
+	if rep.code != http.StatusServiceUnavailable || rep.retryAfter == 0 {
+		t.Fatalf("a linked post with no runtime = %+v, want 503 with Retry-After", rep)
+	}
+	if a := awaitUpdate(t, w, "ws1", 100*time.Millisecond); !a.TimedOut {
+		t.Errorf("the post was queued: %+v", a)
+	}
+}
+
+// Through the container engine's update relay (run here as a host process)
+// a linked post publishes too; a refusal reaches the application as 429,
+// the only refusal the relay can say.
+func TestLinkUpdate_TheContainerRelayCarriesALinkedPost(t *testing.T) {
+	requirePython(t)
+	g := newLinkRig(t)
+	g.w.opt.Engine = workspace.EngineContainer
+	if code, _ := g.updatePostTo(t, "ws_a", true, `{"n":1}`); code != http.StatusAccepted {
+		t.Fatalf("a linked post through the relay = %d, want 202", code)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 1 || got[0] != `{"n":1}` {
+		t.Fatalf("_ws/ws_a/update holds %q, want the post", got)
+	}
+	u, err := g.w.updateURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := post(t, u, []byte("not json")); code != http.StatusTooManyRequests {
+		t.Errorf("a refused linked post through the relay = %d, want 429", code)
+	}
+	if a := awaitUpdate(t, g.w, "ws_a", 200*time.Millisecond); !a.TimedOut {
+		t.Errorf("await took a linked post: %+v", a)
 	}
 }

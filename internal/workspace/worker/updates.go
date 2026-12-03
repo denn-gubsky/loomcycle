@@ -25,6 +25,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // A workspace's updates (RFC GW §5.3, P9 plan §3.4, owner ruling D-P9-66):
@@ -42,6 +44,13 @@ import (
 //
 // The path is a credential: it is put in the servers' environment only,
 // compared in constant time, and never logged, answered or recorded.
+//
+// In a linked workspace (RFC HL D9, plan B12) a post goes to the core first,
+// as the Link call update: the core publishes it on the workspace's update
+// channel when the workspace declares one from: app, and answers
+// not_declared otherwise, when the post is queued here as before. The
+// container relay can only answer 202 or 429, so any other refusal reaches
+// the application there as 429.
 
 // updateSecretBytes is the secret path's length: 256 bits.
 const updateSecretBytes = 32
@@ -54,6 +63,9 @@ type inbox struct {
 	mu      sync.Mutex
 	q       [][]byte
 	dropped int
+	// linked is what the latest server start said of the workspace
+	// (OpStart.link): whether a post goes to the core first.
+	linked bool
 	// ready holds a token whenever q may be non-empty: a push leaves one,
 	// an await takes it.
 	ready chan struct{}
@@ -84,6 +96,18 @@ func (b *inbox) push(p []byte) bool {
 	default:
 	}
 	return true
+}
+
+func (b *inbox) setLinked(on bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.linked = on
+}
+
+func (b *inbox) isLinked() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.linked
 }
 
 // pop takes the oldest update, how many still wait, and the drops since the
@@ -168,10 +192,11 @@ func (w *worker) updateURL(ctx context.Context, id, real string) (string, error)
 		done <-chan struct{}
 		err  error
 	)
+	deliver := func(ctx context.Context, p []byte) updateReply { return w.deliverUpdate(ctx, id, b, p) }
 	if w.opt.Engine == workspace.EngineContainer {
-		url, stop, done, err = w.relayUpdates(ctx, id, real, b)
+		url, stop, done, err = w.relayUpdates(ctx, id, real, deliver)
 	} else {
-		url, stop, done, err = hostUpdates(b)
+		url, stop, done, err = hostUpdates(deliver)
 	}
 	if err != nil {
 		return "", err
@@ -180,8 +205,67 @@ func (w *worker) updateURL(ctx context.Context, id, real string) (string, error)
 	return url, nil
 }
 
-// hostUpdates serves b on a loopback port of its own with a secret path.
-func hostUpdates(b *inbox) (string, func(), <-chan struct{}, error) {
+// updateReply is what a post to the update address is answered: a status,
+// with 429 the seconds to wait, and the core's JSON when the core answered.
+type updateReply struct {
+	code       int
+	retryAfter uint32
+	body       []byte
+}
+
+// updateLinkTimeout bounds how long a linked post waits for the core.
+const updateLinkTimeout = 30 * time.Second
+
+// deliverUpdate takes one post p to workspace id's update address: to the
+// core first when the workspace is linked (plan B12), else, or when the core
+// says the workspace declares no update channel, into b for await.
+func (w *worker) deliverUpdate(ctx context.Context, id string, b *inbox, p []byte) updateReply {
+	if b.isLinked() {
+		ctx, cancel := context.WithTimeout(ctx, updateLinkTimeout)
+		defer cancel()
+		ans, err := w.linkCall(ctx, &workspacepb.LinkStart{WorkerId: w.opt.ID, WorkspaceId: id, Call: wsspec.LinkCallUpdate, Body: p})
+		if err != nil {
+			// Not queued: whether the workspace declares the channel
+			// is the core's to say, so the application tries again.
+			return updateReply{code: http.StatusServiceUnavailable, retryAfter: 1}
+		}
+		if !queueForAwait(ans) {
+			code := int(ans.GetStatus())
+			if code < 100 || code > 599 {
+				code = http.StatusBadGateway
+			}
+			return updateReply{code: code, retryAfter: ans.GetRetryAfterS(), body: ans.GetBody()}
+		}
+	}
+	if !b.push(p) {
+		return updateReply{code: http.StatusTooManyRequests}
+	}
+	return updateReply{code: http.StatusAccepted}
+}
+
+// queueForAwait reports whether the core's answer to an update call means
+// the workspace has no update channel to publish on: the post then goes to
+// await, as before the link.
+func queueForAwait(ans *workspacepb.LinkAnswer) bool {
+	if ans.GetStatus() != http.StatusForbidden {
+		return false
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(ans.GetBody(), &e) != nil {
+		return false
+	}
+	switch e.Error {
+	case "not_declared", "not_linked", "link_off":
+		return true
+	}
+	return false
+}
+
+// hostUpdates serves the posts deliver takes on a loopback port of its own
+// with a secret path.
+func hostUpdates(deliver func(context.Context, []byte) updateReply) (string, func(), <-chan struct{}, error) {
 	var raw [updateSecretBytes]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", nil, nil, err
@@ -204,7 +288,7 @@ func hostUpdates(b *inbox) (string, func(), <-chan struct{}, error) {
 				rw.WriteHeader(http.StatusMethodNotAllowed)
 				return
 			}
-			acceptUpdate(rw, http.MaxBytesReader(rw, r.Body, workspace.MaxUpdateBytes), b)
+			acceptUpdate(rw, r, http.MaxBytesReader(rw, r.Body, workspace.MaxUpdateBytes), deliver)
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -222,9 +306,10 @@ func hostUpdates(b *inbox) (string, func(), <-chan struct{}, error) {
 	return "http://127.0.0.1:" + strconv.Itoa(port) + "/" + secret, func() { _ = srv.Close() }, done, nil
 }
 
-// acceptUpdate reads one update's body (bounded by the caller) and queues
-// it: 202, or 413 past the size bound, or 429 when the queue is full.
-func acceptUpdate(rw http.ResponseWriter, body io.Reader, b *inbox) {
+// acceptUpdate reads one update's body (bounded by the caller) and delivers
+// it: 202, or 413 past the size bound, or 429 when the queue is full, or
+// what the core answered a linked post.
+func acceptUpdate(rw http.ResponseWriter, r *http.Request, body io.Reader, deliver func(context.Context, []byte) updateReply) {
 	p, err := io.ReadAll(body)
 	if err != nil {
 		var tooBig *http.MaxBytesError
@@ -235,11 +320,15 @@ func acceptUpdate(rw http.ResponseWriter, body io.Reader, b *inbox) {
 		rw.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if !b.push(p) {
-		rw.WriteHeader(http.StatusTooManyRequests)
-		return
+	rep := deliver(r.Context(), p)
+	if rep.retryAfter > 0 {
+		rw.Header().Set("Retry-After", strconv.FormatUint(uint64(rep.retryAfter), 10))
 	}
-	rw.WriteHeader(http.StatusAccepted)
+	if rep.body != nil {
+		rw.Header().Set("Content-Type", "application/json")
+	}
+	rw.WriteHeader(rep.code)
+	_, _ = rw.Write(rep.body)
 }
 
 // awaitOp waits for workspace id's next update, up to the op's timeout.
@@ -292,11 +381,11 @@ var updateRelaySource string
 const relayReady = 30 * time.Second
 
 // relayUpdates starts the update relay in workspace id's container session
-// and feeds b from it. The address is the session's own loopback: nothing
+// and hands deliver each post it carries. The address is the session's own loopback: nothing
 // outside the session reaches it, so it carries no secret. What the relay
 // writes is read as untrusted: a frame over the size bound, or anything
 // else out of shape, ends it.
-func (w *worker) relayUpdates(ctx context.Context, id, real string, b *inbox) (string, func(), <-chan struct{}, error) {
+func (w *worker) relayUpdates(ctx context.Context, id, real string, deliver func(context.Context, []byte) updateReply) (string, func(), <-chan struct{}, error) {
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: real,
 		Argv: []string{"python3", "-I", "-c", updateRelaySource, strconv.Itoa(workspace.MaxUpdateBytes)}})
 	if err != nil {
@@ -347,8 +436,10 @@ func (w *worker) relayUpdates(ctx context.Context, id, real string, b *inbox) (s
 			if _, err := io.ReadFull(r, body); err != nil {
 				return
 			}
+			// The relay says only 202 or 429: anything but a
+			// delivered post is 429 to the application.
 			ack := []byte("A")
-			if !b.push(body) {
+			if deliver(context.Background(), body).code != http.StatusAccepted {
 				ack = []byte("F")
 			}
 			if _, err := p.Stdin().Write(ack); err != nil {

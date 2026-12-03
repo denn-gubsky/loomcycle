@@ -351,6 +351,9 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 	// Where it posts updates (await). A feed that cannot be made leaves the
 	// server without one, never without its start; the address is never
 	// logged.
+	// The latest start says whether the workspace's posts go to the core
+	// first (plan B12): set before this server can post.
+	w.servers.inboxFor(id).setLinked(linked)
 	var env []string
 	if u, err := w.updateURL(ctx, id, real); err == nil {
 		env = []string{workspace.UpdateURLEnv + "=" + u}

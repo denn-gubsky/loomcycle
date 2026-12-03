@@ -259,12 +259,46 @@ func (w *worker) serveLink(rw http.ResponseWriter, r *http.Request, id, path str
 		}
 		start.Cursor = in.Cursor
 	}
-	client := w.links.pick()
-	if client == nil {
-		linkText(rw, http.StatusServiceUnavailable, "unavailable", "the workspace worker is not attached to the runtime; try again")
+	ans, err := w.linkCall(r.Context(), start)
+	if err != nil {
+		var refused *linkUnavailable
+		if errors.As(err, &refused) {
+			linkText(rw, refused.code, "unavailable", refused.reason)
+			return
+		}
+		linkText(rw, http.StatusBadGateway, "unavailable", "the runtime cannot be reached")
 		return
 	}
-	ctx, cancel := context.WithCancel(w.outgoing(r.Context()))
+	code := int(ans.GetStatus())
+	if code < 100 || code > 599 {
+		code = http.StatusBadGateway
+	}
+	rw.Header().Set("Content-Type", "application/json")
+	if n := ans.GetRetryAfterS(); n > 0 {
+		rw.Header().Set("Retry-After", strconv.FormatUint(uint64(n), 10))
+	}
+	rw.WriteHeader(code)
+	_, _ = rw.Write(ans.GetBody())
+}
+
+// linkUnavailable is a call the runtime did not answer: code is the status
+// the application is answered, reason the detail it reads.
+type linkUnavailable struct {
+	code   int
+	reason string
+}
+
+func (e *linkUnavailable) Error() string { return e.reason }
+
+// linkCall carries one call to the core as one Link stream over the worker's
+// newest connection and returns the core's answer. A call the core did not
+// answer is a *linkUnavailable.
+func (w *worker) linkCall(ctx context.Context, start *workspacepb.LinkStart) (*workspacepb.LinkAnswer, error) {
+	client := w.links.pick()
+	if client == nil {
+		return nil, &linkUnavailable{code: http.StatusServiceUnavailable, reason: "the workspace worker is not attached to the runtime; try again"}
+	}
+	ctx, cancel := context.WithCancel(w.outgoing(ctx))
 	defer cancel()
 	s, err := client.Link(ctx)
 	if err == nil {
@@ -282,19 +316,9 @@ func (w *worker) serveLink(rw http.ResponseWriter, r *http.Request, id, path str
 		if st, ok := status.FromError(err); ok && st.Message() != "" {
 			reason = "the runtime refused the call: " + st.Message()
 		}
-		linkText(rw, http.StatusBadGateway, "unavailable", reason)
-		return
+		return nil, &linkUnavailable{code: http.StatusBadGateway, reason: reason}
 	}
-	code := int(ans.GetStatus())
-	if code < 100 || code > 599 {
-		code = http.StatusBadGateway
-	}
-	rw.Header().Set("Content-Type", "application/json")
-	if n := ans.GetRetryAfterS(); n > 0 {
-		rw.Header().Set("Retry-After", strconv.FormatUint(uint64(n), 10))
-	}
-	rw.WriteHeader(code)
-	_, _ = rw.Write(ans.GetBody())
+	return ans, nil
 }
 
 // queryInt reads a query value from 0 to most; empty is 0.
