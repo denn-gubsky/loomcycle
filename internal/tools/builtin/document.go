@@ -4244,25 +4244,94 @@ func (d *Document) writeNewRootBody(ctx context.Context, key sqlmem.ScopeKey, ro
 	return write()
 }
 
+// chunkClaimPrior is what update_chunk's claim transaction changed besides the chunk's
+// own row, read inside that transaction before the change, so a failed body write can
+// put it back.
+type chunkClaimPrior struct {
+	// tagsReplaced: the call replaced the chunk's tags with wroteTags; oldTags is the
+	// set before.
+	tagsReplaced bool
+	oldTags      []string
+	wroteTags    []string
+	// retired: the descendants a retire's cascade retired, at their status and
+	// revision before it (the cascade moved each revision by one).
+	retired []chunkStatusPrior
+}
+
+type chunkStatusPrior struct {
+	id, status string
+	revision   int
+}
+
 // undoChunkClaim takes back update_chunk's claim of revision claimed+1 when its body
 // write failed after the claim committed: without it the chunk would read as the new
-// revision (with its new title, type, status and validity) over the old body. Guarded
-// on the claimed revision, so a revision that landed since is left alone. The row's
-// columns go back only when row was read at the revision claimed from; otherwise the
-// revision alone does. Tags and a retire's cascade over the subtree are not undone.
+// revision (with its new title, type, status, validity and tags, and a retire's
+// subtree retired) over the old body. Guarded on the claimed revision, so when a
+// revision landed since nothing is taken back. The row's columns go back only when
+// row was read at the revision claimed from; otherwise the revision alone does. The
+// old tags go back only while the chunk still carries exactly the set this update
+// wrote (a tag write moves no revision), and each retired descendant only while it is
+// still retired at the revision the cascade gave it. One transaction.
 // Best-effort: the caller logs a failure and returns the body write's error either way.
-func (d *Document) undoChunkClaim(ctx context.Context, key sqlmem.ScopeKey, row chunkRow, claimed int, facetsChanged bool) error {
-	var err error
-	if row.Revision == claimed {
-		err = d.exec(ctx, key, `UPDATE chunks SET revision = ?, title = ?, type = ?, status = ?, valid_at = ?, invalid_at = ? WHERE id = ? AND revision = ?`,
-			claimed, row.Title, nullIfEmpty(row.Type), nullIfEmpty(row.Status), int64Arg(row.ValidAt), int64Arg(row.InvalidAt), row.ID, claimed+1)
-	} else {
-		err = d.exec(ctx, key, `UPDATE chunks SET revision = ? WHERE id = ? AND revision = ?`, claimed, row.ID, claimed+1)
+func (d *Document) undoChunkClaim(ctx context.Context, key sqlmem.ScopeKey, row chunkRow, claimed int, facetsChanged bool, prior chunkClaimPrior) error {
+	return d.withSqlTxn(ctx, key, func(txnID string) error {
+		exec := func(stmt string, args ...any) error { return d.execTxn(ctx, txnID, stmt, args...) }
+		stmt, args := `UPDATE chunks SET revision = ? WHERE id = ? AND revision = ?`, []any{claimed, row.ID, claimed + 1}
+		if row.Revision == claimed {
+			stmt = `UPDATE chunks SET revision = ?, title = ?, type = ?, status = ?, valid_at = ?, invalid_at = ? WHERE id = ? AND revision = ?`
+			args = []any{claimed, row.Title, nullIfEmpty(row.Type), nullIfEmpty(row.Status), int64Arg(row.ValidAt), int64Arg(row.InvalidAt), row.ID, claimed + 1}
+		}
+		res, err := d.docSQL().ExecTxn(ctx, txnID, d.docSQL().Rebind(stmt), args, 0)
+		if err != nil {
+			return err
+		}
+		if res.RowsAffected == 0 {
+			return nil // a newer revision landed: it owns the chunk's state now
+		}
+		if prior.tagsReplaced {
+			cur, err := d.queryTxn(ctx, txnID, `SELECT tag FROM chunk_tags WHERE chunk_id = ?`, row.ID)
+			if err != nil {
+				return err
+			}
+			now := make([]string, 0, len(cur.Rows))
+			for _, r := range cur.Rows {
+				now = append(now, asStr(r[0]))
+			}
+			if sameStringSet(now, prior.wroteTags) {
+				if err := replaceChunkTagsWith(exec, row.ID, prior.oldTags); err != nil {
+					return err
+				}
+			}
+		}
+		for _, c := range prior.retired {
+			if err := exec(`UPDATE chunks SET status = ?, revision = ? WHERE id = ? AND revision = ? AND status = ?`,
+				nullIfEmpty(c.status), c.revision, c.id, c.revision+1, memrank.OntologyStatusRetired); err != nil {
+				return err
+			}
+		}
+		if facetsChanged {
+			return mirrorRootFacetsWith(exec, row.ID)
+		}
+		return nil
+	})
+}
+
+// sameStringSet reports whether a and b hold the same strings, ignoring order and
+// repeats.
+func sameStringSet(a, b []string) bool {
+	in := func(x, y []string) bool {
+		m := make(map[string]bool, len(y))
+		for _, s := range y {
+			m[s] = true
+		}
+		for _, s := range x {
+			if !m[s] {
+				return false
+			}
+		}
+		return true
 	}
-	if err == nil && facetsChanged {
-		err = d.mirrorRootFacets(ctx, key, row.ID)
-	}
-	return err
+	return in(a, b) && in(b, a)
 }
 
 // writeChunkUpdate is update_chunk's write, once every check has passed.
@@ -4322,10 +4391,12 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 	// through d.query/d.exec: a SQLite scope has one connection, which the open
 	// transaction holds.
 	conflict := false
+	var prior chunkClaimPrior
 	err := d.withSqlTxn(ctx, key, func(txnID string) error {
 		if writesForbidden(ctx) {
 			return errNoWrites
 		}
+		prior = chunkClaimPrior{}
 		exec := func(stmt string, args ...any) error { return d.execTxn(ctx, txnID, stmt, args...) }
 		// Claim the update ATOMICALLY first: the guarded bump only matches if the
 		// revision is still what we read. If a concurrent writer raced us, it
@@ -4360,6 +4431,17 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 			}
 		}
 		if hasStatus && retiring {
+			// What the cascade changes is read first, so a failed body write can undo it.
+			if len(retireSubtree) > 0 {
+				ph, args := inPlaceholders(retireSubtree)
+				res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, ''), revision FROM chunks WHERE id IN (`+ph+`)`, args...)
+				if err != nil {
+					return err
+				}
+				for _, r := range res.Rows {
+					prior.retired = append(prior.retired, chunkStatusPrior{id: asStr(r[0]), status: asStr(r[1]), revision: asInt(r[2])})
+				}
+			}
 			if err := retireChunksWith(exec, in.ID, retireSubtree); err != nil {
 				return err
 			}
@@ -4371,6 +4453,14 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 		// Replace-set the chunk's tags only when `tags` was supplied — a present `[]`
 		// clears, an absent key leaves them untouched (same presence rule as above).
 		if _, has := present["tags"]; has {
+			res, err := d.queryTxn(ctx, txnID, `SELECT tag FROM chunk_tags WHERE chunk_id = ?`, in.ID)
+			if err != nil {
+				return fmt.Errorf("tags: %w", err)
+			}
+			prior.tagsReplaced, prior.wroteTags = true, sanitizeTags(in.Tags)
+			for _, r := range res.Rows {
+				prior.oldTags = append(prior.oldTags, asStr(r[0]))
+			}
 			if err := replaceChunkTagsWith(exec, in.ID, in.Tags); err != nil {
 				return fmt.Errorf("tags: %w", err)
 			}
@@ -4395,7 +4485,7 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 	// between the revision this update holds and the body it writes.
 	if hasBody || hasFields {
 		if err := d.writeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields); err != nil {
-			if uerr := d.undoChunkClaim(context.WithoutCancel(ctx), key, row, *in.Revision, hasTitle || hasType || hasStatus); uerr != nil {
+			if uerr := d.undoChunkClaim(context.WithoutCancel(ctx), key, row, *in.Revision, hasTitle || hasType || hasStatus, prior); uerr != nil {
 				// No error text: it can carry SQL detail, and the body write's error
 				// is what the caller gets.
 				slog.WarnContext(ctx, "update_chunk: a failed update's revision claim could not be taken back", "tenant", key.Tenant, "chunk_id", in.ID)
