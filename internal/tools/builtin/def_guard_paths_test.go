@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -92,7 +93,7 @@ func guardPathFamilies(t *testing.T) []guardPathFamily {
 		{name: "mcp_server", versions: func(n string) int {
 			r, err := mcp.Store.MCPServerDefListByName(context.Background(), n)
 			return count(len(r), err)
-		}, base: tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http"}), exec: run(mcp),
+		}, base: tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_http"}), exec: run(mcp),
 			overlay: `{"transport":"http","url":"https://n8n.example.com/mcp"}`, other: `{"transport":"http","url":"https://internal.example/mcp"}`},
 		{name: "team", versions: func(n string) int {
 			r, err := team.Store.TeamDefListByName(context.Background(), n)
