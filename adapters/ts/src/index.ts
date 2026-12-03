@@ -561,6 +561,7 @@ export type {
   UserInputPayload,
   // n8n RFC Phase 0 (v0.9.x)
   ChannelDescriptor,
+  ChannelWorkspace,
   ListChannelsResponse,
   RunStateEvent,
   RunStateStreamClose,

@@ -6272,7 +6272,31 @@ export interface ChannelDescriptor {
   /** v0.11.5: "yaml" (operator yaml — immutable from this surface),
    *  "runtime" (substrate — CRUD-mutable), "orphan" (no declaration,
    *  only orphan messages). */
-  source?: "yaml" | "runtime" | "orphan" | string;
+  source?: "yaml" | "runtime" | "orphan" | "document" | "workspace" | string;
+  /** Set on a workspace's own channel (source "workspace"): which
+   *  workspace declared it, and how. Such a channel is read and written only
+   *  by the run that opened the workspace and the workspace's application. */
+  workspace?: ChannelWorkspace;
+}
+
+/** A workspace's own channel in a channel listing. The agent names it
+ *  `@<name>/<channel>`; it is stored as `_ws/<id>/<channel>`. */
+export interface ChannelWorkspace {
+  id: string;
+  name: string;
+  /** Only to a caller who sees every tenant. */
+  tenant_id?: string;
+  state: string;
+  owner_run_id?: string;
+  channel: string;
+  /** "app" (the application publishes), "agent" (the agent publishes) or
+   *  "runtime" (the runtime's notices, on _runtime). */
+  from: "app" | "agent" | "runtime" | string;
+  wake?: boolean;
+  listen?: boolean;
+  max_per_minute?: number;
+  max_bytes?: number;
+  schema?: unknown;
 }
 
 /** Response shape for {@link LoomcycleClient.listChannels}. */
