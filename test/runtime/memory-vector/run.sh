@@ -16,6 +16,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 if [[ -z "${LOOMCYCLE_TEST_PG_DSN:-}" ]]; then
   echo "SKIP — set LOOMCYCLE_TEST_PG_DSN to a Postgres with the 'vector' extension to run the memory-vector suite (sqlite-vec is stubbed)."
@@ -23,7 +25,6 @@ if [[ -z "${LOOMCYCLE_TEST_PG_DSN:-}" ]]; then
 fi
 
 TEST_DIR="$(mktemp -d -t loomcycle-memory-vector.XXXXXX)"
-PORT=18935
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   echo; echo "Test dir kept for inspection: $TEST_DIR"
@@ -32,28 +33,25 @@ trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
 SCOPE_ID="dv-$$-$(date +%s)"   # unique so re-runs against the same DB don't collide
-BASE="http://127.0.0.1:$PORT"
 adm() { curl -fsS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$@"; }
 fail() { echo "FAIL ✗ — $1"; exit 1; }
 
 echo "[1/6] build + boot (postgres + pgvector + stub embedder)"
 go build -o bin/loomcycle ./cmd/loomcycle
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_EMBEDDER_STUB=1 \
-LOOMCYCLE_PG_DSN="$LOOMCYCLE_TEST_PG_DSN" \
-LOOMCYCLE_PGVECTOR_ENABLED=1 \
-LOOMCYCLE_PG_AUTOMIGRATE=1 \
-LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
-LOOMCYCLE_AGENTS_ROOT="$SCRIPT_DIR/agents" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-  ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-for i in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && break
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
+start_server() {
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_EMBEDDER_STUB=1 \
+  LOOMCYCLE_PG_DSN="$LOOMCYCLE_TEST_PG_DSN" \
+  LOOMCYCLE_PGVECTOR_ENABLED=1 \
+  LOOMCYCLE_PG_AUTOMIGRATE=1 \
+  LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
+  LOOMCYCLE_AGENTS_ROOT="$SCRIPT_DIR/agents" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+    ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
 grep -qi "embedder: stub" "$TEST_DIR/boot.log" || echo "  (note: stub embedder line not found in boot.log — check $TEST_DIR/boot.log)"
 
 put_embed() { adm -X PUT "$BASE/v1/_memory/scopes/user/$SCOPE_ID/keys/$1?embed=true" -d "{\"value\":$2}"; }
