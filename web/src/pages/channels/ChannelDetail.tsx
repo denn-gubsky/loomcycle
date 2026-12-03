@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { peekChannel, type ChannelDescriptor, type ChannelMessageItem } from "../../api";
+import { peekChannel, peekWorkspaceChannel, type ChannelDescriptor, type ChannelMessageItem } from "../../api";
 import { DetailHeader, MetaGrid } from "../../components/console/parts";
 import { AwaitForm, BroadcastForm, PublishForm, ReleaseForm } from "./forms";
 import { MessageList } from "./MessageList";
@@ -8,9 +8,10 @@ import { SECTIONS, displayName, editable, readOnly, sectionOf } from "./sections
 // ChannelDetail is the Channels console's right pane: one header line (the section,
 // the channel, then its actions), what the channel is, and tabs — the recent
 // messages first, then a form each to publish, broadcast and await, and on a hold
-// channel, to release. A workspace's own channel shows its declaration only: it is
-// read and written by the run that opened the workspace and its application, and
-// the page's peek, which addresses a declared channel, cannot name it.
+// channel, to release. A workspace's own channel shows its declaration and its
+// messages, read-only: it is written only by the run that opened the workspace and
+// the workspace's application, and read here by the workspace's id and the
+// channel's name, never by its stored _ws/ name.
 
 type Tab = "messages" | "publish" | "broadcast" | "await" | "release";
 
@@ -111,7 +112,7 @@ export default function ChannelDetail({
         {ws && (
           <p className="settings-help">
             Declared by workspace {ws.name} for the run that opened it and the workspace's application. Only they
-            read and write it, so this page shows it without its messages.
+            write it; this page reads its messages and moves no cursor.
           </p>
         )}
         <MetaGrid
@@ -139,6 +140,8 @@ export default function ChannelDetail({
             ["newest", channel.newest_visible_at ? <time dateTime={channel.newest_visible_at}>{channel.newest_visible_at}</time> : null],
           ]}
         />
+
+        {ws && <WorkspaceMessages workspaceID={ws.id} channel={ws.channel} />}
 
         {tabs.length > 0 && (
           <>
@@ -215,4 +218,70 @@ function workspaceRows(c: ChannelDescriptor): [string, ReactNode][] {
     ["max bytes", w.max_bytes ? String(w.max_bytes) : null],
     ["schema", w.schema !== undefined ? <code>{JSON.stringify(w.schema)}</code> : null],
   ];
+}
+
+// WorkspaceMessages reads a workspace channel's messages a page at a time,
+// oldest first, each page after the last. Read-only: nothing here acks.
+export function WorkspaceMessages({ workspaceID, channel }: { workspaceID: string; channel: string }) {
+  const [messages, setMessages] = useState<ChannelMessageItem[]>([]);
+  const [next, setNext] = useState<string | undefined>(undefined);
+  const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  // Bumped by Reload: read again from the first page.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setErr(null);
+    peekWorkspaceChannel(workspaceID, channel, { maxMessages: PEEK })
+      .then((r) => {
+        if (cancelled) return;
+        setMessages(r.messages ?? []);
+        setNext(r.next_cursor);
+        setLoading(false);
+      })
+      .catch((e: Error) => {
+        if (cancelled) return;
+        setErr(e.message);
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceID, channel, reloadKey]);
+
+  const more = () => {
+    if (!next) return;
+    setLoading(true);
+    peekWorkspaceChannel(workspaceID, channel, { maxMessages: PEEK, fromCursor: next })
+      .then((r) => {
+        setMessages((cur) => [...cur, ...(r.messages ?? [])]);
+        setNext(r.next_cursor);
+        setLoading(false);
+      })
+      .catch((e: Error) => {
+        setErr(e.message);
+        setLoading(false);
+      });
+  };
+
+  return (
+    <section aria-label="Messages">
+      <div className="channel-peek-head">
+        <span className="channel-peek-note">oldest first, {PEEK} at a time — a read, which moves no cursor</span>
+        <button type="button" className="console-btn" onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
+          {loading ? "loading…" : "Reload"}
+        </button>
+      </div>
+      {err && <div className="error-banner">Reading the messages failed: {err}</div>}
+      {!err && !loading && messages.length === 0 && <p className="settings-help">No messages.</p>}
+      {messages.length > 0 && <MessageList messages={messages} />}
+      {next && (
+        <button type="button" className="console-btn" onClick={more} disabled={loading}>
+          Next {PEEK}
+        </button>
+      )}
+    </section>
+  );
 }

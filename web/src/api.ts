@@ -1957,6 +1957,9 @@ export interface ChannelMessageItem {
   id: string;
   value: unknown;
   published_at: string;
+  // A workspace channel's page names who wrote each message: _workspace_app
+  // (the application), _system (the runtime) or the agent's user.
+  published_by?: string;
 }
 
 export interface ChannelPeekResponse {
@@ -2748,6 +2751,31 @@ export function peekChannel(
   const qs = q.toString();
   return jsonFetch<ChannelPeekResponse>(
     `/v1/_channels/${encodeURIComponent(name)}/peek${qs ? "?" + qs : ""}`,
+  );
+}
+
+// A page of a workspace's own channel (RFC HL), oldest first, read by the
+// workspace's id and the channel's name in it — never by its stored _ws/ name,
+// which the peek above refuses. Reading moves no cursor.
+export interface WorkspaceChannelPeekResponse {
+  workspace_id: string;
+  workspace: string;
+  channel: string;
+  messages: ChannelMessageItem[];
+  next_cursor?: string;
+}
+
+export function peekWorkspaceChannel(
+  workspaceID: string,
+  channel: string,
+  opts: { maxMessages?: number; fromCursor?: string } = {},
+): Promise<WorkspaceChannelPeekResponse> {
+  const q = new URLSearchParams();
+  if (opts.maxMessages !== undefined) q.set("max_messages", String(opts.maxMessages));
+  if (opts.fromCursor) q.set("from_cursor", opts.fromCursor);
+  const qs = q.toString();
+  return jsonFetch<WorkspaceChannelPeekResponse>(
+    `/v1/_channels/_workspace/${encodeURIComponent(workspaceID)}/${encodeURIComponent(channel)}/peek${qs ? "?" + qs : ""}`,
   );
 }
 

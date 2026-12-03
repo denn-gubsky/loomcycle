@@ -8,7 +8,7 @@ const render = (c: ChannelDescriptor) =>
   renderToStaticMarkup(createElement(ChannelDetail, { channel: c, onEdit: () => {}, onDelete: () => {} }));
 
 describe("ChannelDetail", () => {
-  it("shows a workspace's channel read-only: its declaration, no tabs and no actions", () => {
+  it("shows a workspace's channel read-only: its declaration and messages, no tabs and no actions", () => {
     const html = render({
       name: "_ws/ws_1/done",
       source: "workspace",
@@ -20,6 +20,7 @@ describe("ChannelDetail", () => {
     expect(html).toContain("@sim/done");
     expect(html).toContain("_ws/ws_1/done");
     expect(html).toContain("wakes the run");
+    expect(html).toContain('aria-label="Messages"');
     expect(html).not.toContain('role="tab"');
     expect(html).not.toContain(">Edit<");
     expect(html).not.toContain(">Delete<");
