@@ -92,7 +92,13 @@ files the ones two runs agree on as proposals, with quoted evidence, for the
 operator to accept or reject. With `{"mode": "bootstrap"}`, on an ontology
 that still declares only seed classes, it does the same and, when few rows
 carry a type, also asks the writer for classes from a sample of document
-briefs, filing at most ten a pass.
+briefs, filing at most ten a pass. With `{"signals": "maintain"}` it looks
+after an ontology in force instead. It reads the opt-in signals of
+`ontology_signals`: recurring subjects, undeclared fields, near-duplicate
+classes and unused entries. It then reports the instance adds, field edits,
+merges and retirements a pass would propose: at most 4, 2, 2 and 2, ten in
+all. It calls no model and writes nothing. Maintain takes report mode only
+for now. Maintain with propose or bootstrap is refused.
 
 ## Facts and subjects
 

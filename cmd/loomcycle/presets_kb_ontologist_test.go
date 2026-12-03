@@ -218,6 +218,14 @@ func runOntologistWith(t *testing.T, f *ontFixture, code string, p tools.RunPoli
 func runOntologistAs(t *testing.T, f *ontFixture, code string, p tools.RunPolicy, input string, model tools.Tool, runID string) ontRun {
 	t.Helper()
 	doc := &ontCounting{Tool: f.d}
+	r := runOntologistThrough(t, doc, code, p, input, model, runID)
+	r.docCalls = doc.n.Load()
+	return r
+}
+
+// runOntologistThrough runs code with doc as its Document tool.
+func runOntologistThrough(t *testing.T, doc tools.Tool, code string, p tools.RunPolicy, input string, model tools.Tool, runID string) ontRun {
+	t.Helper()
 	set := []tools.Tool{doc, model}
 	disp := tools.NewDispatcher(set)
 	disp.SetToolModes(p.ToolModes)
@@ -238,7 +246,7 @@ func runOntologistAs(t *testing.T, f *ontFixture, code string, p tools.RunPolicy
 		t.Fatalf("report: %v\n%s", err, res.FinalText)
 	}
 	t.Logf("report: %s", res.FinalText)
-	return ontRun{report: rep, text: res.FinalText, docCalls: doc.n.Load()}
+	return ontRun{report: rep, text: res.FinalText}
 }
 
 func ontShippedPolicy(t *testing.T) tools.RunPolicy {
@@ -429,6 +437,8 @@ func TestKBOntologist_RefusesBadInput(t *testing.T) {
 		`{"mode":"propose","x":1}`: "unknown field",
 		`{"scope":"user"}`:         "scope must be tenant",
 		`{"colour":"red"}`:         "unknown field",
+		`{"signals":"prune"}`:      "signals must be build or maintain",
+		`{"signals":["maintain"]}`: "signals must be build or maintain",
 	} {
 		r := runOntologist(t, f, ontShippedPolicy(t), in)
 		if r.report["status"] != "refused" || r.docCalls != 0 || r.modelCall != 0 || !strings.Contains(fmt.Sprint(r.report["reason"]), reason) {

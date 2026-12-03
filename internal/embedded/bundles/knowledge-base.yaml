@@ -7840,6 +7840,9 @@ agents:
   # operator accepts or rejects. Bootstrap mode does the same for an
   # ontology that declares only seed classes and, when few rows carry a
   # type, also asks the writer for classes from a sample of document briefs.
+  # With signals "maintain" (report mode only, RFC GQ P7.11) it reads the
+  # instances, fields, merges and retirements an ontology in force could
+  # take, and says which a pass would propose; no model call, no write.
   kb/ontologist:
     provider: code-js
     # The tool ceiling, and the whole of it: Document for describe_ontology,
@@ -7904,6 +7907,21 @@ agents:
       //            a meaning is filed. The pass files at most ten in all,
       //            then stops for review; the next run continues. An
       //            ontology with a class of the tenant's own is refused.
+      //
+      // SIGNALS (the run input's "signals", RFC GQ P7.11):
+      //   build    (the default) the modes above: the types and kinds the
+      //            corpus uses and no entry declares.
+      //   maintain keeps an ontology in force up to date from the four opt-in
+      //            signals of ontology_signals: recurring subjects (an
+      //            instance add), undeclared fields (a class edit with
+      //            add_fields), near-duplicate classes (a retire merged into
+      //            the survivor) and unused entries (a retire). Report mode
+      //            only for now: it says what each signal found and the
+      //            proposals a pass would file, within the per-pass caps
+      //            (instances 4, fields 2, merges 2, retirements 2, ten in
+      //            all). It calls no model and writes nothing. Maintain with
+      //            bootstrap is refused; maintain with propose is refused
+      //            until it is built.
       //
       // ENFORCED STRUCTURALLY (not asked for):
       //   * the run input is parsed strictly; an unknown field or a bad value
@@ -7990,14 +8008,23 @@ agents:
         brief_scan: 2000,
         brief_sample: 60,
         brief_chars: 300,
-        brief_title_chars: 120
+        brief_title_chars: 120,
+        // Maintain signals. The four opt-in lists of ontology_signals, and
+        // the most proposals of each kind one pass would file (ten in all,
+        // the runtime's per-run cap). Starting values, not measured ones.
+        maintain_signals: ["recurring_subjects", "undeclared_fields", "near_duplicates", "unused_entries"],
+        maintain_caps: { instances: 4, fields: 2, merges: 2, retirements: 2 },
+        // The most fields one class edit adds (the runtime's own bound).
+        max_add_fields: 20
       };
 
-      var ALLOWED_FIELDS = { mode: true, scope: true };
+      var ALLOWED_FIELDS = { mode: true, signals: true, scope: true };
 
       var USAGE = "Pass a JSON object: {\"mode\": \"report\" (the default; no model call, no write), \"propose\" " +
         "(asks kb/ontology-writer and files proposals) or \"bootstrap\" (the same for an ontology of seed classes only, " +
-        "with classes from document briefs), \"scope\": \"tenant\"}.";
+        "with classes from document briefs), \"signals\": \"build\" (the default: types and kinds nothing declares) " +
+        "or \"maintain\" (instances, fields, merges and retirements for an ontology in force; report mode only), " +
+        "\"scope\": \"tenant\"}.";
 
       // A writer reply holding no JSON object, told apart from a failed run.
       var BAD_REPLY = { bad_reply: true };
@@ -8012,7 +8039,9 @@ agents:
         }
         var st = newState(parsed.value);
         try {
-          if (st.opts.mode === "propose") {
+          if (st.opts.signals === "maintain") {
+            maintainReport(st);
+          } else if (st.opts.mode === "propose") {
             proposePass(st);
           } else if (st.opts.mode === "bootstrap") {
             bootstrapPass(st);
@@ -8054,6 +8083,19 @@ agents:
           }
           o.mode = v.mode;
         }
+        o.signals = "build";
+        if (v.signals !== undefined) {
+          if (v.signals !== "build" && v.signals !== "maintain") {
+            return { error: "signals must be build or maintain" };
+          }
+          o.signals = v.signals;
+        }
+        if (o.signals === "maintain" && o.mode === "bootstrap") {
+          return { error: "signals maintain does not take bootstrap mode: bootstrap starts an ontology, maintain keeps one in force" };
+        }
+        if (o.signals === "maintain" && o.mode === "propose") {
+          return { error: "signals maintain takes report mode only: maintain propose is not built yet" };
+        }
         if (v.scope !== undefined && v.scope !== "tenant") {
           return { error: "scope must be tenant: the ontology is the tenant's" };
         }
@@ -8071,6 +8113,9 @@ agents:
           // the writer named from them.
           boot: { typed_rows: 0, briefs_read: 0, briefs_sent: 0, outcome: "", classes: [], steps: [] },
           signals: null,
+          // Maintain signals: what ontology_signals found, and the merges
+          // held back from the maintain rank.
+          maint: null, not_filed: [],
           backlog: { open: 0, read: 0, check: "complete" },
           considered: 0,
           dropped: { proposed: 0, rejected: 0, below_floor: 0, bad_name: 0, cap: 0 },
@@ -8164,9 +8209,11 @@ agents:
       }
 
       // readBacklog counts this agent's own open proposals in the ontology
-      // document. describe_ontology lists no proposal and query_chunks no
-      // fields, so the open chunks are listed and each is read until the
-      // stop is reached or the read budget is spent.
+      // document: add proposals (entry_proposal) and change proposals
+      // (change_proposal), which maintain passes file. describe_ontology
+      // lists no proposal and query_chunks no fields, so the open chunks are
+      // listed and each is read until the stop is reached or the read budget
+      // is spent.
       function readBacklog(st) {
         var b = st.backlog;
         if (st.ontology.document_id === "") { return; }
@@ -8179,7 +8226,8 @@ agents:
           if (b.read >= CONFIG.backlog_reads) { b.check = "partial"; break; }
           b.read++;
           var c = call(st, { op: "get_chunk", id: cs[i].id });
-          var m = isPlainObject(c) && isPlainObject(c.fields) ? c.fields.entry_proposal : null;
+          var fs = isPlainObject(c) && isPlainObject(c.fields) ? c.fields : {};
+          var m = isPlainObject(fs.entry_proposal) ? fs.entry_proposal : fs.change_proposal;
           if (isPlainObject(m) && isPlainObject(m.filed_by) && m.filed_by.agent === CONFIG.self_agent) {
             b.open++;
           }
@@ -8846,6 +8894,219 @@ agents:
         st.filed++;
       }
 
+      // ------------------------------------------------------------------ maintain
+
+      // maintainReport reads the ontology in force and the four maintain
+      // signals and says which proposals a maintain pass would file, within
+      // the per-pass caps. It calls no model and writes nothing; like build
+      // report mode it takes no lease, which only a filing pass needs.
+      function maintainReport(st) {
+        if (readOntology(st) && readMaintainSignals(st)) {
+          readBacklog(st);
+          rankMaintain(st);
+        }
+      }
+
+      // readMaintainSignals asks ontology_signals for the four opt-in lists,
+      // which answer ids and counts only. The runtime refuses the op as it
+      // refuses the build signals, and that is reported unreadable.
+      function readMaintainSignals(st) {
+        var s;
+        try {
+          s = call(st, { op: "ontology_signals", signals: CONFIG.maintain_signals });
+        } catch (e) {
+          st.status = "unreadable";
+          st.failure = clip(errText(e), 300);
+          return false;
+        }
+        if (!isPlainObject(s)) { st.status = "unreadable"; return false; }
+        var rs = isPlainObject(s.recurring_subjects) ? s.recurring_subjects : {};
+        var uf = isPlainObject(s.undeclared_fields) ? s.undeclared_fields : {};
+        var nd = isPlainObject(s.near_duplicates) ? s.near_duplicates : {};
+        var ue = isPlainObject(s.unused_entries) ? s.unused_entries : {};
+        st.maint = {
+          complete: s.complete === true, scopes_counted: num(s.scopes_counted), scopes_skipped: num(s.scopes_skipped),
+          subjects: arrayOf(rs.subjects), subjects_truncated: rs.truncated === true,
+          fields: arrayOf(uf.classes), fields_complete: uf.complete === true, fields_scanned: num(uf.classes_scanned),
+          fields_truncated: uf.truncated === true,
+          pairs: arrayOf(nd.classes), pairs_complete: nd.complete === true, pairs_truncated: nd.truncated === true,
+          relation_pairs: arrayOf(nd.relations).length, instance_pairs: arrayOf(nd.instances).length,
+          unused: arrayOf(ue.entries), unused_complete: ue.complete === true, unused_checked: num(ue.checked),
+          unused_truncated: ue.truncated === true
+        };
+        return true;
+      }
+
+      // rankMaintain turns the four lists into the proposals a pass would
+      // file: per kind, the largest first, at most its cap. An entry is the
+      // target of one proposal only (the runtime refuses a second open
+      // change of it): merges claim their two classes first, then
+      // retirements, then field edits. A merge whose classes share an
+      // identity value would be refused by the merge job, so it is held
+      // under not_filed and takes no place.
+      function rankMaintain(st) {
+        var m = st.maint;
+        var d = { bad_entry: 0, collisions: 0, same_target: 0, cap: 0 };
+        st.dropped = d;
+        var targets = {};
+        var picked = { instances: [], fields: [], merges: [], retirements: [] };
+
+        var merges = [];
+        for (var i = 0; i < m.pairs.length; i++) {
+          var p = m.pairs[i];
+          var r = isPlainObject(p) && isPlainObject(p.retire) ? p.retire : null;
+          var into = isPlainObject(p) && isPlainObject(p.merge_into) ? p.merge_into : null;
+          if (r === null || into === null || !isID(r.chunk_id) || !isID(into.chunk_id) || !goodName(r["class"]) ||
+              !goodName(into["class"]) || r.chunk_id === into.chunk_id) { d.bad_entry++; continue; }
+          var o = { kind: "merge", section: "classes", change: "retire", signal: "near_duplicate",
+                    entry: r.chunk_id, "class": r["class"], merge_into: into["class"], merge_into_entry: into.chunk_id,
+                    match: typeof p.match === "string" ? clip(p.match, 16) : "", field_overlap: num(p.field_overlap),
+                    identity_collisions: num(p.identity_collisions), rows: num(r.rows), dependents: num(r.dependents),
+                    merge_into_rows: num(into.rows), merge_into_dependents: num(into.dependents) };
+          if (o.identity_collisions > 0) {
+            d.collisions++;
+            st.not_filed.push({ kind: "merge", entry: o.entry, "class": o["class"], merge_into: o.merge_into,
+                                merge_into_entry: o.merge_into_entry, identity_collisions: o.identity_collisions,
+                                reason: "collisions" });
+            continue;
+          }
+          merges.push(o);
+        }
+        // The pair whose field sets overlap the most first.
+        merges.sort(function (a, b) {
+          if (a.field_overlap !== b.field_overlap) { return b.field_overlap - a.field_overlap; }
+          return a.entry < b.entry ? -1 : (a.entry > b.entry ? 1 : 0);
+        });
+        takeMaintain(st, merges, "merges", picked, targets, function (o) { return [o.entry, o.merge_into_entry]; });
+
+        var retires = [];
+        for (var u = 0; u < m.unused.length; u++) {
+          var e = m.unused[u];
+          if (!isPlainObject(e) || !isID(e.chunk_id) || (e.kind !== "class" && e.kind !== "relation" && e.kind !== "instance")) {
+            d.bad_entry++;
+            continue;
+          }
+          retires.push({ kind: "retire", section: e.kind === "class" ? "classes" : (e.kind === "relation" ? "relations" : "instances"),
+                         change: "retire", signal: "unused", entry: e.chunk_id, entry_kind: e.kind, age_days: num(e.age_days) });
+        }
+        // The longest unused first.
+        retires.sort(function (a, b) {
+          if (a.age_days !== b.age_days) { return b.age_days - a.age_days; }
+          return a.entry < b.entry ? -1 : (a.entry > b.entry ? 1 : 0);
+        });
+        takeMaintain(st, retires, "retirements", picked, targets, function (o) { return [o.entry]; });
+
+        var edits = [];
+        for (var c = 0; c < m.fields.length; c++) {
+          var k = m.fields[c];
+          if (!isPlainObject(k) || !isID(k.chunk_id) || !goodName(k["class"])) { d.bad_entry++; continue; }
+          var add = [], top = 0;
+          var fs = arrayOf(k.fields);
+          for (var f = 0; f < fs.length && add.length < CONFIG.max_add_fields; f++) {
+            var fl = fs[f];
+            if (!isPlainObject(fl) || !goodName(fl.name) || (fl.type !== "text" && fl.type !== "number" && fl.type !== "date")) {
+              d.bad_entry++;
+              continue;
+            }
+            add.push({ name: fl.name, type: fl.type, chunks: num(fl.chunks), documents: num(fl.documents) });
+            if (num(fl.chunks) > top) { top = num(fl.chunks); }
+          }
+          if (add.length === 0) { continue; }
+          edits.push({ rank: top, out: { kind: "fields", section: "classes", change: "edit", signal: "undeclared_field",
+                                         entry: k.chunk_id, "class": k["class"], rows: num(k.rows), sampled: num(k.sampled),
+                                         add_fields: add } });
+        }
+        // The class whose most-carried field is on the most chunks first.
+        edits.sort(function (a, b) {
+          if (a.rank !== b.rank) { return b.rank - a.rank; }
+          return a.out["class"] < b.out["class"] ? -1 : (a.out["class"] > b.out["class"] ? 1 : 0);
+        });
+        var editsOut = [];
+        for (var t = 0; t < edits.length; t++) { editsOut.push(edits[t].out); }
+        takeMaintain(st, editsOut, "fields", picked, targets, function (o) { return [o.entry]; });
+
+        var adds = [];
+        for (var s = 0; s < m.subjects.length; s++) {
+          var sj = m.subjects[s];
+          if (!isPlainObject(sj) || !isID(sj.document_id) || !isID(sj.root_chunk_id) || !goodName(sj["class"])) {
+            d.bad_entry++;
+            continue;
+          }
+          // Filed, in propose mode, under the subject's title: the report
+          // carries the subject's ids only.
+          adds.push({ kind: "instance", section: "instances", signal: "recurring_subject", parent: sj["class"],
+                      document_id: sj.document_id, root_chunk_id: sj.root_chunk_id, documents: num(sj.documents),
+                      statements: num(sj.statements) });
+        }
+        // The subject the most other documents point at first.
+        adds.sort(function (a, b) {
+          if (a.documents !== b.documents) { return b.documents - a.documents; }
+          if (a.statements !== b.statements) { return b.statements - a.statements; }
+          return a.document_id < b.document_id ? -1 : (a.document_id > b.document_id ? 1 : 0);
+        });
+        takeMaintain(st, adds, "instances", picked, targets, function (o) { return [o.document_id]; });
+
+        st.considered = merges.length + d.collisions + retires.length + editsOut.length + adds.length;
+        // Reported in the plan's order, and never more than the pass files.
+        var order = ["instances", "fields", "merges", "retirements"];
+        for (var g = 0; g < order.length; g++) {
+          for (var q = 0; q < picked[order[g]].length; q++) {
+            if (st.candidates.length >= CONFIG.max_filed) { d.cap++; continue; }
+            st.candidates.push(picked[order[g]][q]);
+          }
+        }
+      }
+
+      // takeMaintain keeps the ranked proposals of one kind up to its cap,
+      // skipping one whose target another proposal of the pass already has.
+      function takeMaintain(st, list, kind, picked, targets, keysOf) {
+        for (var i = 0; i < list.length; i++) {
+          var keys = keysOf(list[i]);
+          var taken = false;
+          for (var k = 0; k < keys.length; k++) {
+            if (hasOwn(targets, keys[k])) { taken = true; }
+          }
+          if (taken) { st.dropped.same_target++; continue; }
+          if (picked[kind].length >= CONFIG.maintain_caps[kind]) { st.dropped.cap++; continue; }
+          for (var j = 0; j < keys.length; j++) { targets[keys[j]] = true; }
+          picked[kind].push(list[i]);
+        }
+      }
+
+      // maintainOut is a maintain report: what each signal found, the caps
+      // and the proposals a pass would file. Ids, names, counts and fixed
+      // words only, never a title or a body.
+      function maintainOut(st, out) {
+        out.pass = "maintain";
+        if (st.maint === null) { return out; }
+        var m = st.maint, fields = 0;
+        for (var i = 0; i < m.fields.length; i++) {
+          if (isPlainObject(m.fields[i])) { fields += arrayOf(m.fields[i].fields).length; }
+        }
+        out.signals = {
+          complete: m.complete, scopes_counted: m.scopes_counted, scopes_skipped: m.scopes_skipped,
+          recurring_subjects: { listed: m.subjects.length, truncated: m.subjects_truncated },
+          undeclared_fields: { complete: m.fields_complete, classes_scanned: m.fields_scanned, classes: m.fields.length,
+                               fields: fields, truncated: m.fields_truncated },
+          // Relation and instance pairs are counted only: no merge of them is
+          // filed.
+          near_duplicates: { complete: m.pairs_complete, classes: m.pairs.length, relations: m.relation_pairs,
+                             instances: m.instance_pairs, truncated: m.pairs_truncated },
+          unused_entries: { complete: m.unused_complete, checked: m.unused_checked, listed: m.unused.length,
+                            truncated: m.unused_truncated }
+        };
+        if (st.status !== "complete") { return out; }
+        out.backlog = { open: st.backlog.open, stop_at: CONFIG.backlog_stop, read: st.backlog.read, check: st.backlog.check };
+        out.caps = { instances: CONFIG.maintain_caps.instances, fields: CONFIG.maintain_caps.fields,
+                     merges: CONFIG.maintain_caps.merges, retirements: CONFIG.maintain_caps.retirements, total: CONFIG.max_filed };
+        out.considered = st.considered;
+        out.dropped = st.dropped;
+        out.candidates = st.candidates;
+        out.not_filed = st.not_filed;
+        out.next_pass = nextPass(st);
+        return out;
+      }
+
       // ------------------------------------------------------------------ report
 
       // nextPass says what a propose pass would do now: stop at the backlog,
@@ -8872,6 +9133,7 @@ agents:
           if (st.stopped !== "") { out.stopped = st.stopped; }
           out.filed = st.filed;
         }
+        if (st.opts.signals === "maintain") { return maintainOut(st, out); }
         if (st.opts.mode === "bootstrap" && st.boot.steps.length > 0) { out.operator_steps = st.boot.steps; }
         if (st.signals === null) { return out; }
         var invalid = 0;
@@ -8913,6 +9175,8 @@ agents:
       function isID(v) { return typeof v === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(v); }
 
       function num(v) { return typeof v === "number" && isFinite(v) ? v : 0; }
+
+      function arrayOf(v) { return isArray(v) ? v : []; }
 
       function stringsOf(v) {
         var out = [];
