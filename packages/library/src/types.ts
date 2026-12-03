@@ -5,9 +5,8 @@
 // injected LoomcycleClient / LibraryDataLayer instead (see lib/dataLayer).
 
 // SubstrateKind is the op-discriminated substrate family. The Library only
-// drives agentdef / skilldef / mcpserverdef, but the full union is kept so
-// LineagePanel's exhaustive `newCtaLabel` switch (and any host that reuses
-// these types) stays complete.
+// drives agentdef / skilldef / mcpserverdef / hookdef (LineagePanel's
+// LineageKind), but the full union is kept for any host that reuses these types.
 export type SubstrateKind =
   | "agentdef"
   | "skilldef"

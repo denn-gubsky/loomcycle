@@ -5,12 +5,16 @@ import { useLibraryData } from "../lib/dataLayer";
 import { useErrorText } from "../lib/errorText";
 import {
   detectKind,
+  importText,
   parseSource,
   resolvePreview,
   type ImportCandidate,
+  type ImportMessage,
   type PreviewRow,
 } from "../lib/claudeImport";
-import { explainServerError } from "./LibraryEditModal";
+import { useLibT } from "../i18n/text";
+import { explainServerErrorOf } from "./LibraryEditModal";
+import { editText } from "../lib/editText";
 
 // LocalAgentSeed is what "Use with a local LLM" hands back to LibraryView to
 // prefill an agent-create modal (RFC AU §"Use with a local LLM").
@@ -47,12 +51,14 @@ interface RowResult {
 export default function ImportModal(props: ImportModalProps) {
   const data = useLibraryData();
   const errorText = useErrorText();
+  const t = useLibT();
+  const msgText = (m: ImportMessage) => importText(m, t);
   const [step, setStep] = useState<Step>("source");
   const [text, setText] = useState("");
   const [filename, setFilename] = useState<string | undefined>(undefined);
   const [sourceKind, setSourceKind] = useState<SourceKind>("auto");
-  const [parseErrors, setParseErrors] = useState<string[]>([]);
-  const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+  const [parseErrors, setParseErrors] = useState<ImportMessage[]>([]);
+  const [parseWarnings, setParseWarnings] = useState<ImportMessage[]>([]);
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [results, setResults] = useState<Record<number, RowResult>>({});
   const [committing, setCommitting] = useState(false);
@@ -76,9 +82,7 @@ export default function ImportModal(props: ImportModalProps) {
   const doParse = () => {
     const kind = sourceKind === "auto" ? detectKind(text, filename) : sourceKind;
     if (kind === "unknown") {
-      setParseErrors([
-        "Could not tell if this is a SKILL.md or an mcp.json — pick the type below.",
-      ]);
+      setParseErrors([{ key: "import.source.unknownKind" }]);
       setParseWarnings([]);
       return;
     }
@@ -108,7 +112,7 @@ export default function ImportModal(props: ImportModalProps) {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]!;
       if (row.action === "blocked") {
-        next[i] = { status: "skipped", message: row.note };
+        next[i] = { status: "skipped", message: row.note && msgText(row.note) };
         setResults({ ...next });
         continue;
       }
@@ -125,7 +129,7 @@ export default function ImportModal(props: ImportModalProps) {
         }
         next[i] = { status: "ok" };
       } catch (e) {
-        next[i] = { status: "error", message: errorText(e, explainServerError) };
+        next[i] = { status: "error", message: errorText(e, (err) => editText(explainServerErrorOf(err), t)) };
       }
       setResults({ ...next });
     }
@@ -143,17 +147,20 @@ export default function ImportModal(props: ImportModalProps) {
   return (
     <div className="modal-overlay" onClick={committing ? undefined : props.onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Import Claude Code skill / MCP server</h3>
+        <h3>{t("import.title")}</h3>
 
         {step === "source" && (
           <>
             <p className="library-modal-field-hint">
-              Paste or upload a <code>SKILL.md</code> or an{" "}
-              <code>mcp.json</code> / <code>.mcp.json</code>. Everything imports
-              into <strong>your tenant's</strong> storage.
+              {t.rich("import.source.hint", {
+                skill: <code>SKILL.md</code>,
+                mcp: <code>mcp.json</code>,
+                dotMcp: <code>.mcp.json</code>,
+                tenant: <strong>{t("import.source.tenant")}</strong>,
+              })}
             </p>
             <div className="library-form-row">
-              <label htmlFor="import-file">upload a file</label>
+              <label htmlFor="import-file">{t("import.source.upload")}</label>
               <input
                 id="import-file"
                 type="file"
@@ -163,7 +170,7 @@ export default function ImportModal(props: ImportModalProps) {
               />
             </div>
             <div className="library-form-row">
-              <label htmlFor="import-text">…or paste the content</label>
+              <label htmlFor="import-text">{t("import.source.paste")}</label>
               <textarea
                 id="import-text"
                 className="library-prompt-textarea mono"
@@ -174,12 +181,12 @@ export default function ImportModal(props: ImportModalProps) {
                 }}
                 rows={12}
                 spellCheck={false}
-                placeholder={"---\nname: my-skill\ndescription: …\nallowed-tools: [WebFetch]\n---\n# Instructions…"}
+                placeholder={t("import.source.placeholder")}
                 disabled={committing}
               />
             </div>
             <div className="library-form-row">
-              <label>type</label>
+              <label>{t("import.source.type")}</label>
               <div className="library-radio-group">
                 {(["auto", "skill", "mcp"] as SourceKind[]).map((k) => (
                   <label key={k}>
@@ -190,24 +197,24 @@ export default function ImportModal(props: ImportModalProps) {
                       onChange={() => setSourceKind(k)}
                       disabled={committing}
                     />{" "}
-                    {k === "auto" ? "auto-detect" : k === "skill" ? "skill" : "mcp config"}
+                    {t(k === "auto" ? "import.source.auto" : k === "skill" ? "import.source.skill" : "import.source.mcp")}
                   </label>
                 ))}
               </div>
             </div>
             {parseErrors.map((e, i) => (
               <div key={i} className="modal-err">
-                {e}
+                {msgText(e)}
               </div>
             ))}
             {parseWarnings.map((w, i) => (
               <div key={i} className="library-models-warning">
-                {w}
+                {msgText(w)}
               </div>
             ))}
             <div className="modal-buttons">
               <button type="button" onClick={props.onClose}>
-                Cancel
+                {t("import.cancel")}
               </button>
               <button
                 type="button"
@@ -215,7 +222,7 @@ export default function ImportModal(props: ImportModalProps) {
                 onClick={doParse}
                 disabled={!text.trim()}
               >
-                Preview →
+                {t("import.previewButton")}
               </button>
             </div>
           </>
@@ -224,12 +231,11 @@ export default function ImportModal(props: ImportModalProps) {
         {step === "preview" && (
           <>
             <p className="library-modal-field-hint">
-              {importable} of {rows.length} will be imported. Edit a name to
-              avoid a collision; blocked rows are skipped.
+              {t("import.preview.hint", { importable, total: rows.length })}
             </p>
             {parseWarnings.map((w, i) => (
               <div key={i} className="library-models-warning">
-                {w}
+                {msgText(w)}
               </div>
             ))}
             <div className="import-preview-list">
@@ -244,7 +250,7 @@ export default function ImportModal(props: ImportModalProps) {
                 >
                   <div className="import-row-head">
                     <span className={`import-action-badge import-action-${row.action}`}>
-                      {row.action}
+                      {t(`import.action.${row.action}` as const)}
                     </span>
                     <span className="def-pill mono">{row.candidate.kind}</span>
                     {row.candidate.transport && (
@@ -258,10 +264,10 @@ export default function ImportModal(props: ImportModalProps) {
                       disabled={committing}
                     />
                   </div>
-                  {row.note && <div className="import-row-note">{row.note}</div>}
+                  {row.note && <div className="import-row-note">{msgText(row.note)}</div>}
                   {row.warnings.map((w, j) => (
                     <div key={j} className="import-row-warning">
-                      {w}
+                      {msgText(w)}
                     </div>
                   ))}
                 </div>
@@ -269,7 +275,7 @@ export default function ImportModal(props: ImportModalProps) {
             </div>
             <div className="modal-buttons">
               <button type="button" onClick={() => setStep("source")} disabled={committing}>
-                ← Back
+                {t("import.back")}
               </button>
               <button
                 type="button"
@@ -277,7 +283,7 @@ export default function ImportModal(props: ImportModalProps) {
                 onClick={commit}
                 disabled={committing || importable === 0}
               >
-                Import {importable} →
+                {t("import.commit", { count: importable })}
               </button>
             </div>
           </>
@@ -310,16 +316,13 @@ export default function ImportModal(props: ImportModalProps) {
 
             {!committing && (importedSkills.length > 0 || importedMcp.length > 0) && (
               <div className="library-models-warning">
-                {importedMcp.length > 0 ? (
-                  <>
-                    Local models run skills fine, but small local models may{" "}
-                    <strong>silently ignore MCP tool calls</strong> — use a
-                    tool-capable model (<code>local-medium</code> /{" "}
-                    <code>local-coder</code>) or a cloud model.
-                  </>
-                ) : (
-                  <>Skills run on any local model.</>
-                )}
+                {importedMcp.length > 0
+                  ? t.rich("import.local.mcpWarning", {
+                      ignore: <strong>{t("import.local.ignore")}</strong>,
+                      medium: <code>local-medium</code>,
+                      coder: <code>local-coder</code>,
+                    })
+                  : t("import.local.skillsOnly")}
               </div>
             )}
 
@@ -336,7 +339,7 @@ export default function ImportModal(props: ImportModalProps) {
                       })
                     }
                   >
-                    Use with a local LLM →
+                    {t("import.useLocal")}
                   </button>
                 )}
               <button
@@ -345,7 +348,7 @@ export default function ImportModal(props: ImportModalProps) {
                 onClick={props.onClose}
                 disabled={committing}
               >
-                Done
+                {t("import.done")}
               </button>
             </div>
           </>

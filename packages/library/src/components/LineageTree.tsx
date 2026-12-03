@@ -1,4 +1,5 @@
 import type { DefRow } from "../types";
+import { useLibT } from "../i18n/text";
 
 // LineageTree renders an entry's versions, parent → child, as a compact tree in
 // the Library's detail pane: one line per version (v3, the static base) with its
@@ -46,6 +47,7 @@ export interface LineageTreeProps {
 }
 
 export default function LineageTree({ tree, activeDefID, effectiveDefID, selectedDefID, onSelect }: LineageTreeProps) {
+  const t = useLibT();
   const rows: { node: LineageNode; depth: number }[] = [];
   const walk = (nodes: LineageNode[], depth: number) => {
     for (const n of nodes) {
@@ -55,7 +57,7 @@ export default function LineageTree({ tree, activeDefID, effectiveDefID, selecte
   };
   walk(tree, 0);
   return (
-    <ul className="lib-versions" role="listbox" aria-label="Versions">
+    <ul className="lib-versions" role="listbox" aria-label={t("lineage.versionsLabel")}>
       {rows.map(({ node, depth }) => {
         const row = node.row;
         const isStatic = row.version === 0 && row.def_id.startsWith("static:");
@@ -70,16 +72,16 @@ export default function LineageTree({ tree, activeDefID, effectiveDefID, selecte
               title={row.def_id}
             >
               {depth > 0 && <span className="lib-version-branch" aria-hidden="true">└</span>}
-              <span className="lib-version-n">{isStatic ? "static" : `v${row.version}`}</span>
-              {row.def_id === activeDefID && <span className="def-chip def-chip-active">active ★</span>}
+              <span className="lib-version-n">{isStatic ? t("lineage.static") : `v${row.version}`}</span>
+              {row.def_id === activeDefID && <span className="def-chip def-chip-active">{t("lineage.active")}</span>}
               {isStatic && !!effectiveDefID && row.def_id === effectiveDefID && (
-                <span className="def-chip def-chip-effective" title="No dynamic version is active — runs resolve to this static base.">
-                  effective
+                <span className="def-chip def-chip-effective" title={t("lineage.effectiveTitle")}>
+                  {t("lineage.effective")}
                 </span>
               )}
-              {row.retired && <span className="def-chip def-chip-retired">retired</span>}
-              {row.bootstrapped_from_static && <span className="def-chip def-chip-bootstrap">bootstrapped</span>}
-              <span className="lib-version-id">{isStatic ? "from yaml" : shortDefID(row.def_id)}</span>
+              {row.retired && <span className="def-chip def-chip-retired">{t("lineage.retired")}</span>}
+              {row.bootstrapped_from_static && <span className="def-chip def-chip-bootstrap">{t("lineage.bootstrapped")}</span>}
+              <span className="lib-version-id">{isStatic ? t("lineage.fromYaml") : shortDefID(row.def_id)}</span>
               {row.created_at && <span className="lib-version-when">{row.created_at.slice(0, 10)}</span>}
             </button>
           </li>

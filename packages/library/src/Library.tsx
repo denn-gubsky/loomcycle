@@ -18,6 +18,7 @@ import ImportModal, { type LocalAgentSeed } from "./components/ImportModal";
 import HookDefEditModal from "./components/HookDefEditModal";
 import { LocaleScope, type LocaleProps } from "@loomcycle/i18n";
 import { ErrorFormatterProvider, useErrorText, type ErrorFormatter } from "./lib/errorText";
+import { useLibT } from "./i18n/text";
 
 // Library is the embeddable Introspection surface — three sub-tabs over the
 // AgentDef / SkillDef / MCPServerDef substrates. Each sub-tab uses the shared
@@ -208,6 +209,7 @@ function LibraryBody({
 }: LibraryBodyProps) {
   const data = useLibraryData();
   const errorText = useErrorText();
+  const t = useLibT();
 
   // Three independent unified entry lists. Polled in parallel.
   const [agents, setAgents] = useState<LibraryEntry[]>([]);
@@ -352,15 +354,13 @@ function LibraryBody({
       await data.promoteDef(tabSubstrate, row.def_id);
       refreshNow();
     } catch (e) {
-      setErr(`Promote failed: ${errorText(e)}`);
+      setErr(t("actions.promoteFailed", { error: errorText(e) }));
       onError?.(e);
     }
   };
   const handleRetire = async (row: DefRow) => {
     if (
-      !window.confirm(
-        `Retire ${row.name} v${row.version}? It stays in lineage but agents stop seeing it as active.`,
-      )
+      !window.confirm(t("actions.retireConfirm", { name: row.name, version: row.version }))
     ) {
       return;
     }
@@ -368,28 +368,28 @@ function LibraryBody({
       await data.retireDef(tabSubstrate, row.def_id);
       refreshNow();
     } catch (e) {
-      setErr(`Retire failed: ${errorText(e)}`);
+      setErr(t("actions.retireFailed", { error: errorText(e) }));
       onError?.(e);
     }
   };
   const handleRediscover = async (name: string) => {
-    if (!window.confirm(`Rediscover tools for ${name}? This forks a new version with the refreshed snapshot.`)) {
+    if (!window.confirm(t("actions.rediscoverConfirm", { name }))) {
       return;
     }
     try {
       await data.rediscoverMcpServerDef(name);
       refreshNow();
     } catch (e) {
-      setErr(`Rediscover failed: ${errorText(e)}`);
+      setErr(t("actions.rediscoverFailed", { error: errorText(e) }));
       onError?.(e);
     }
   };
 
   const tabLabel: Record<LibraryTab, string> = {
-    agents: "Agents",
-    skills: "Skills",
-    mcp: "MCP Servers",
-    hooks: "Hooks",
+    agents: t("tabs.agents"),
+    skills: t("tabs.skills"),
+    mcp: t("tabs.mcp"),
+    hooks: t("tabs.hooks"),
   };
   const tabCount: Record<LibraryTab, number> = {
     agents: agents.length,
@@ -401,28 +401,27 @@ function LibraryBody({
   return (
     <div className="library-view">
       <div className="library-subtabs">
-        {tabsList.map((t) => (
+        {tabsList.map((tb) => (
           <button
-            key={t}
+            key={tb}
             type="button"
             className={
-              activeTab === t
+              activeTab === tb
                 ? "library-subtab library-subtab-active"
                 : "library-subtab"
             }
-            onClick={() => selectTab(t)}
+            onClick={() => selectTab(tb)}
           >
-            {tabLabel[t]}{" "}
-            <span className="library-subtab-count">{tabCount[t]}</span>
+            {tabLabel[tb]}{" "}
+            <span className="library-subtab-count">{tabCount[tb]}</span>
           </button>
         ))}
       </div>
-      {err && <div className="error-banner">Failed to load library: {err}</div>}
+      {err && <div className="error-banner">{t("tabs.loadFailed", { error: err })}</div>}
       <div className="library-content">
         {activeTab === "agents" && (
           <LineagePanel
             kind="agentdef"
-            kindLabel="agents"
             entries={agents}
             splitterStorageKey="loomcycle.library.agents.split"
             renderDefinition={renderAgentDefinition}
@@ -438,7 +437,6 @@ function LibraryBody({
         {activeTab === "skills" && (
           <LineagePanel
             kind="skilldef"
-            kindLabel="skills"
             entries={skills}
             splitterStorageKey="loomcycle.library.skills.split"
             renderDefinition={renderSkillDefinition}
@@ -453,7 +451,6 @@ function LibraryBody({
         {activeTab === "mcp" && (
           <LineagePanel
             kind="mcpserverdef"
-            kindLabel="MCP servers"
             entries={mcps}
             splitterStorageKey="loomcycle.library.mcp.split"
             renderDefinition={renderMcpDefinition}
@@ -469,7 +466,6 @@ function LibraryBody({
         {activeTab === "hooks" && (
           <LineagePanel
             kind="hookdef"
-            kindLabel="hooks"
             entries={hookDefs}
             splitterStorageKey="loomcycle.library.hooks.split"
             renderDefinition={renderHookDefinition}
@@ -655,6 +651,7 @@ function workspaceGrantLines(w: AgentDefBody["workspace"]): string[] | undefined
 // Library exists for and did not answer. Only non-empty gates render, so an
 // agent with none looks exactly as it did before.
 function AgentGrants({ body }: { body: AgentDefBody }) {
+  const t = useLibT();
   const scopeGates: Array<[string, string[] | undefined]> = [
     ["memory_scopes", body.memory_scopes],
     ["sql_scopes", body.sql_scopes],
@@ -699,7 +696,7 @@ function AgentGrants({ body }: { body: AgentDefBody }) {
       ))}
       {shownFlags.length > 0 && (
         <div className="def-field">
-          <span className="def-field-label">flags</span>
+          <span className="def-field-label">{t("def.flags")}</span>
           <div className="def-pill-row">
             {shownFlags.map(([label]) => (
               <span key={label} className="def-pill mono">{label}</span>
@@ -777,6 +774,12 @@ interface MCPServerDefBody {
 }
 
 function renderMcpDefinition(row: DefRow) {
+  return <McpDefinition row={row} />;
+}
+
+// A component (not a plain render function) so its texts can use the translator.
+function McpDefinition({ row }: { row: DefRow }) {
+  const t = useLibT();
   const body = (row.definition as MCPServerDefBody) ?? {};
   return (
     <div className="def-body">
@@ -853,14 +856,11 @@ function renderMcpDefinition(row: DefRow) {
           </div>
         ) : (
           <div className="def-tool-empty">
-            no tools cached yet — this is normal, not an error. Tools are
-            discovered on the first agent call that needs this server
-            (lazy registration), or eagerly when you run{" "}
-            <code>rediscover</code>. An empty list here does{" "}
-            <strong>not</strong> mean the server is down: a server that was
-            unreachable at boot self-heals on first use. If calls actually
-            fail, check the loomcycle log for{" "}
-            <code>mcp[{"<name>"}]: handshake failed</code>.
+            {t.rich("def.mcp.noTools", {
+              rediscover: <code>rediscover</code>,
+              not: <strong>{t("def.mcp.noToolsNot")}</strong>,
+              log: <code>mcp[{"<name>"}]: handshake failed</code>,
+            })}
           </div>
         )}
       </div>
@@ -874,8 +874,9 @@ function renderMcpDefinition(row: DefRow) {
 // result with empty/missing name fields — a visible signal instead of a blank
 // pill that looks like a render bug.
 function MCPToolEntry({ tool, index }: { tool: MCPDiscoveredTool; index: number }) {
+  const t = useLibT();
   const [open, setOpen] = useState(false);
-  const label = tool.name && tool.name.length > 0 ? tool.name : `(unnamed tool #${index})`;
+  const label = tool.name && tool.name.length > 0 ? tool.name : t("def.mcp.unnamedTool", { index });
   return (
     <div className="def-tool-entry">
       <button
@@ -928,6 +929,11 @@ interface HookDefBody {
 }
 
 function renderHookDefinition(row: DefRow) {
+  return <HookDefinition row={row} />;
+}
+
+function HookDefinition({ row }: { row: DefRow }) {
+  const t = useLibT();
   const d = (row.definition as HookDefBody) ?? {};
   const headers = Object.entries(d.body?.headers ?? {});
   return (
@@ -953,15 +959,17 @@ function renderHookDefinition(row: DefRow) {
         </div>
       )}
       <div className="def-field">
-        <span className="def-field-label">on failure</span>
+        <span className="def-field-label">{t("def.hook.onFailure")}</span>
         <span>
-          fail {d.fail_mode ?? "open"}
-          {d.timeout_ms ? ` · timeout ${d.timeout_ms} ms` : ""}
+          {d.timeout_ms
+            ? // A string, so the English reads as before ("5000", not "5,000").
+              t("def.hook.failTimeout", { mode: d.fail_mode ?? "open", ms: String(d.timeout_ms) })
+            : t("def.hook.fail", { mode: d.fail_mode ?? "open" })}
         </span>
       </div>
       {d.body?.kind === "http" && (
         <div className="def-field">
-          <span className="def-field-label">webhook</span>
+          <span className="def-field-label">{t("def.hook.webhook")}</span>
           <span className="mono">{d.body.url}</span>
         </div>
       )}
