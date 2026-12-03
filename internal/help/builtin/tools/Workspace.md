@@ -54,7 +54,7 @@ reason.
 
 | op | What it does | Main arguments |
 |---|---|---|
-| `open` | open (or return) a workspace of this run, empty or from a template; `lifetime: durable` keeps it for your next run | `name`, `toolchain`, `egress`, `template`, `lifetime` |
+| `open` | open (or return) a workspace of this run, empty or from a template; `lifetime: durable` keeps it for your next run | `name`, `toolchain`, `egress`, `template`, `lifetime`, `channels` |
 | `list` | this run's workspaces | — |
 | `status` | its state, and whether its directory is on the worker | `name` |
 | `release` | delete it now (a durable one is kept for your next run unless `discard`) | `name`, `discard` |
@@ -68,6 +68,7 @@ reason.
 | `expose` | show the page your server serves on a port to your user, in their chat | `name`, `port`, `title`, `kind` |
 | `unexpose` | withdraw that page | `name`, `port` |
 | `await` | the next update your application posted from its page (what the person did), once; or `timed_out` | `name`, `timeout_s` |
+| `channels` | replace the channels it declares: the messaging between you and its programs (topic `workspace-channels`) | `name`, `channels` |
 | `read` | a file's text | `name`, `path`, `offset`, `limit`, `line_numbers` |
 | `view` | look at a picture (PNG, JPEG, GIF, WebP) | `name`, `path` |
 | `screenshot` | look at the page your running server serves on a port, in a headless browser | `name`, `port`, `path`, `width`, `height` |

@@ -30,6 +30,8 @@ func (s *Server) ListChannels(ctx context.Context, _ *loomcyclepb.ListChannelsRe
 	// n8n picks a channel to publish to or await; a document's change feed is
 	// neither, and there is one per document ever edited.
 	resp.Channels = connector.WithoutDocumentFeeds(resp.Channels)
+	// Nor is a workspace's own channel: its opening run's and its application's.
+	resp.Channels = connector.WithoutWorkspaceChannels(resp.Channels)
 	out := &loomcyclepb.ListChannelsResponse{
 		Channels: make([]*loomcyclepb.ChannelDescriptor, 0, len(resp.Channels)),
 	}

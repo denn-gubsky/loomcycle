@@ -75,6 +75,15 @@ RUN set -eux; \
 RUN install -d -m 0755 /opt/loomcycle /opt/loomcycle/drivers
 COPY --chmod=0644 internal/workspace/kernel/drivers/python_driver.py internal/workspace/kernel/drivers/node_driver.js /opt/loomcycle/drivers/
 
+# loomlink (RFC HL §3, ruling 9): the command a linked workspace's processes
+# reach their link with, one python3 file, first on the session's PATH. A
+# container worker reports the link label only when its probe finds it here
+# (engine.Container.ProbeLink). Root-owned and read-only like the drivers;
+# the folder is made first for the reason given above.
+RUN install -d -m 0755 /opt/loomcycle/bin
+COPY --chmod=0755 internal/workspace/link/loomlink /opt/loomcycle/bin/loomlink
+ENV PATH=/opt/loomcycle/bin:$PATH
+
 # matplotlib draws without a display, and its config and font cache go to
 # the workspace: the root is read-only in a session, and HOME is /workspace.
 ENV MPLBACKEND=Agg \

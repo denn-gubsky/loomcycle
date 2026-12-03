@@ -4,14 +4,15 @@ import Splitter from "../components/Splitter";
 import ChannelEditModal from "../components/ChannelEditModal";
 import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import ChannelDetail from "./channels/ChannelDetail";
-import { SECTIONS, groupChannels, type ChannelSection } from "./channels/sections";
+import { SECTIONS, displayName, groupChannels, groupWorkspaces, type ChannelSection } from "./channels/sections";
 
 // The Channels page (/channels): the operator-declared channels as the two-pane
 // console of the Documents, Memory, Ontology, Review and Schedules pages — the
 // channels on the left in sections by where they come from (runtime, yaml, the
-// runtime's own _system/*, orphans, and the document change feeds, closed), the
-// selected one on the right: what it is, its recent messages, and a tab each to
-// publish, broadcast, await and release.
+// workspaces' own under each workspace, the runtime's own _system/*, orphans, and
+// the document change feeds, closed), the selected one on the right: what it is,
+// its recent messages, and a tab each to publish, broadcast, await and release. A
+// workspace's channel is shown read-only.
 
 const REFRESH_MS = 10_000;
 
@@ -24,6 +25,8 @@ export default function ChannelsView() {
   const [closed, setClosed] = useState<ReadonlySet<ChannelSection>>(
     () => new Set(SECTIONS.filter((s) => s.closed).map((s) => s.id)),
   );
+  // Workspaces folded in the "workspaces" section, by id; each starts open.
+  const [closedWs, setClosedWs] = useState<ReadonlySet<string>>(() => new Set());
   const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.channels.collapsed.tree");
   const [modalState, setModalState] = useState<{ kind: "create" } | { kind: "edit"; channel: ChannelDescriptor } | null>(
     null,
@@ -54,20 +57,31 @@ export default function ChannelsView() {
   }, [refreshTick]);
 
   const groups = useMemo(() => groupChannels(channels, filter), [channels, filter]);
+  const workspaces = useMemo(() => groupWorkspaces(groups.workspace), [groups]);
   const filtering = filter.trim() !== "";
 
   // Select the first channel of the first open section on load, so the right pane
   // has something to show.
   useEffect(() => {
     if (selectedName && channels.some((c) => c.name === selectedName)) return;
-    const first = SECTIONS.filter((s) => !s.closed).flatMap((s) => groups[s.id])[0];
+    // The workspaces section in the order its tree draws it, by workspace.
+    const first = SECTIONS.filter((s) => !s.closed).flatMap((s) =>
+      s.id === "workspace" ? workspaces.flatMap((w) => w.channels) : groups[s.id],
+    )[0];
     setSelectedName(first?.name ?? "");
-  }, [channels, groups, selectedName]);
+  }, [channels, groups, workspaces, selectedName]);
 
   const selected = useMemo(() => channels.find((c) => c.name === selectedName), [channels, selectedName]);
 
   const toggle = (id: ChannelSection) =>
     setClosed((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const toggleWs = (id: string) =>
+    setClosedWs((cur) => {
       const n = new Set(cur);
       if (n.has(id)) n.delete(id);
       else n.add(id);
@@ -150,14 +164,45 @@ export default function ChannelsView() {
                   </span>
                 }
               >
-                {rows.map((c) => (
-                  <ChannelRow
-                    key={c.name}
-                    c={c}
-                    selected={c.name === selectedName}
-                    onSelect={() => setSelectedName(c.name)}
-                  />
-                ))}
+                {sec.id === "workspace"
+                  ? workspaces.map((w) => (
+                      <TreeItem
+                        key={w.id}
+                        depth={1}
+                        expandable
+                        expanded={filtering || !closedWs.has(w.id)}
+                        onToggle={() => toggleWs(w.id)}
+                        selected={false}
+                        onSelect={() => toggleWs(w.id)}
+                        tabbable={false}
+                        name={w.label}
+                        title={w.title}
+                        count={
+                          <span className="etree-count" aria-label={`${w.channels.length} channels`}>
+                            {w.channels.length.toLocaleString("en-US")}
+                          </span>
+                        }
+                      >
+                        {w.channels.map((c) => (
+                          <ChannelRow
+                            key={c.name}
+                            c={c}
+                            depth={2}
+                            selected={c.name === selectedName}
+                            onSelect={() => setSelectedName(c.name)}
+                          />
+                        ))}
+                      </TreeItem>
+                    ))
+                  : rows.map((c) => (
+                      <ChannelRow
+                        key={c.name}
+                        c={c}
+                        depth={1}
+                        selected={c.name === selectedName}
+                        onSelect={() => setSelectedName(c.name)}
+                      />
+                    ))}
               </TreeItem>
             );
           })}
@@ -229,9 +274,20 @@ export default function ChannelsView() {
   );
 }
 
-// ChannelRow is one channel on one line: its name, marks (hold, held, hooks), and
-// its message count on the right.
-function ChannelRow({ c, selected, onSelect }: { c: ChannelDescriptor; selected: boolean; onSelect: () => void }) {
+// ChannelRow is one channel on one line: its name, marks (hold, held, hooks; for a
+// workspace's channel who publishes and whether it wakes), and its message count
+// on the right.
+function ChannelRow({
+  c,
+  depth,
+  selected,
+  onSelect,
+}: {
+  c: ChannelDescriptor;
+  depth: number;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const marks: { text: string; warn?: boolean; title: string }[] = [];
   if (c.hold) {
     const held = c.held_count ?? 0;
@@ -241,18 +297,31 @@ function ChannelRow({ c, selected, onSelect }: { c: ChannelDescriptor; selected:
     marks.push({ text: `${c.awaiting_hooks_count} awaiting hooks`, warn: true, title: "Waiting for the channel's hooks" });
   }
   if (c.scope === "user" || c.scope === "agent") marks.push({ text: c.scope, title: `scope=${c.scope}` });
+  if (c.workspace) {
+    const from = c.workspace.from;
+    marks.push({
+      text: `from ${from}`,
+      title:
+        from === "agent"
+          ? "The agent publishes; the workspace's application reads"
+          : from === "runtime"
+            ? "The runtime's notices about the workspace"
+            : "The workspace's application publishes; the agent reads",
+    });
+    if (c.workspace.wake) marks.push({ text: "wake", title: "A message wakes the parked run" });
+  }
   const n = c.message_count;
   return (
     <TreeItem
-      depth={1}
+      depth={depth}
       expandable={false}
       expanded={false}
       onToggle={() => {}}
       selected={selected}
       onSelect={onSelect}
       tabbable={selected}
-      name={c.name}
-      title={[c.name, c.description, `${n} message${n === 1 ? "" : "s"}`].filter(Boolean).join(" — ")}
+      name={displayName(c)}
+      title={[displayName(c), c.description, `${n} message${n === 1 ? "" : "s"}`].filter(Boolean).join(" — ")}
       marks={
         marks.length > 0 ? (
           <span className="etree-marks">

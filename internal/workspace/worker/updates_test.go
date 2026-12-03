@@ -316,3 +316,34 @@ func TestUpdates_ParkClosesTheAddress(t *testing.T) {
 		t.Errorf("after park = %+v, want nothing queued", a)
 	}
 }
+
+// The host address answers only its own Host: a page a DNS name rebound to
+// the loopback pointed here sends another, and is answered a bare 404 that
+// queues nothing, as the link address and the container relay answer.
+func TestUpdates_AnotherHostIsRefusedWithNoDetail(t *testing.T) {
+	w, _ := newTestWorker(t)
+	t.Cleanup(w.servers.Close)
+	u, _ := hostUpdateURL(t, w, "ws1")
+	for _, host := range []string{"evil.example:" + u.Port(), "localhost:" + u.Port(), "127.0.0.1"} {
+		req, err := http.NewRequest(http.MethodPost, u.String(), strings.NewReader("forged"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || len(b) != 0 {
+			t.Errorf("Host %q: %d %q, want a bare 404", host, resp.StatusCode, b)
+		}
+	}
+	if a := awaitUpdate(t, w, "ws1", 200*time.Millisecond); !a.TimedOut {
+		t.Errorf("a post under another Host was queued: %+v", a)
+	}
+	if code, _ := post(t, u.String(), []byte("real")); code != http.StatusAccepted {
+		t.Errorf("a post under the address's own Host = %d, want 202", code)
+	}
+}

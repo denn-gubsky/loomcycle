@@ -32,6 +32,12 @@ type ExecRequest struct {
 	// Env is what the engine adds to its own scrubbed environment, each
 	// NAME=value: a linked workspace's link address (RFC HL §3).
 	Env []string
+	// PathPrefix is a folder of the worker's own the host engine puts first
+	// on the command's PATH: loomlink's, for a linked workspace's process
+	// (RFC HL plan B13). Never a folder an op named. A container session's
+	// PATH is its image's, which carries loomlink itself, so the container
+	// engine does not read it.
+	PathPrefix string
 }
 
 // ExecResult is how a command ended.
@@ -88,6 +94,8 @@ type StartRequest struct {
 	Command string
 	// Env is what the engine adds to its own scrubbed environment.
 	Env []string
+	// PathPrefix is as ExecRequest's.
+	PathPrefix string
 }
 
 // serverShell runs a StartRequest's Command ($1) with its standard error on

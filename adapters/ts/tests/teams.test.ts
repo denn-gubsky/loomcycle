@@ -732,3 +732,33 @@ describe("releaseTeamChannel", () => {
     expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({});
   });
 });
+
+describe("peekWorkspaceChannel", () => {
+  it("GETs a workspace's channel by its id and name, with its query options", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        workspace_id: "ws_1",
+        workspace: "sim",
+        channel: "done",
+        messages: [{ id: "m1", value: { ok: true }, published_at: "2026-12-03T00:00:00Z", published_by: "_workspace_app" }],
+        next_cursor: "cur_00000000000000ff_m1",
+      }),
+    ]);
+    const res = await client.peekWorkspaceChannel("ws_1", "done", { fromCursor: "cur_0", maxMessages: 5 });
+    expect(res.messages[0]!.published_by).toBe("_workspace_app");
+    expect(res.next_cursor).toBe("cur_00000000000000ff_m1");
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe(
+      "http://test-loomcycle:8787/v1/_channels/_workspace/ws_1/done/peek?from_cursor=cur_0&max_messages=5",
+    );
+    expect((call[1] as RequestInit).method).toBe("GET");
+  });
+
+  it("sends no query when no option is set, and escapes both parts", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ workspace_id: "a b", workspace: "sim", channel: "_runtime", messages: [] }),
+    ]);
+    await client.peekWorkspaceChannel("a b", "_runtime");
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://test-loomcycle:8787/v1/_channels/_workspace/a%20b/_runtime/peek");
+  });
+});

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,12 +36,13 @@ func TestUpdateRelay_QueuesPostsAndRefusesTheRest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(u, "http://127.0.0.1:") || !strings.HasSuffix(u, "/") {
-		t.Fatalf("relay url = %q", u)
+	pu, err := url.Parse(u)
+	if err != nil || pu.Scheme != "http" || pu.Hostname() != "127.0.0.1" || len(strings.TrimPrefix(pu.Path, "/")) != 64 {
+		t.Fatalf("relay url = %q, want http://127.0.0.1:<port>/<256-bit secret>", u)
 	}
-	base := strings.TrimSuffix(u, "/")
-	for _, p := range []string{"/x", "/a/b", "/x/"} {
-		if code, body := post(t, base+p, []byte("no")); code != http.StatusNotFound || body != "" {
+	secret := strings.TrimPrefix(pu.Path, "/")
+	for _, p := range []string{"/", "/x", "/" + strings.Repeat("0", 64), "/" + secret[:10], "/" + secret + "/", "/" + secret + "?a=1", "/a/" + secret} {
+		if code, body := post(t, "http://"+pu.Host+p, []byte("no")); code != http.StatusNotFound || body != "" {
 			t.Errorf("post to %s = %d %q, want 404 with no body", p, code, body)
 		}
 	}
@@ -57,6 +60,54 @@ func TestUpdateRelay_QueuesPostsAndRefusesTheRest(t *testing.T) {
 	a := awaitUpdate(t, w, "ws1", time.Second)
 	if updateText(a) != "u0" || a.Pending != workspace.MaxUpdates-1 || a.Dropped != 1 {
 		t.Errorf("await = %+v %q", a, updateText(a))
+	}
+}
+
+// Only the session's own Host and the secret path are answered: a page a
+// browser in the session renders, or a DNS name rebound to the loopback,
+// sends another Host, and a wrong path with another method is still a 404
+// that tells nothing, never a 405.
+func TestUpdateRelay_AWrongHostOrSecretIsRefusedWithNoDetail(t *testing.T) {
+	w := relayWorker(t)
+	u, err := w.updateURL(context.Background(), "ws1", filepath.Join(w.opt.Root, "ws1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pu, _ := url.Parse(u)
+	do := func(method, target, host string) (int, string) {
+		req, err := http.NewRequest(method, target, strings.NewReader("forged"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host != "" {
+			req.Host = host
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for name, c := range map[string]struct{ method, target, host string }{
+		"another host":             {http.MethodPost, u, "evil.example:" + pu.Port()},
+		"localhost by name":        {http.MethodPost, u, "localhost:" + pu.Port()},
+		"wrong secret, GET":        {http.MethodGet, "http://" + pu.Host + "/" + strings.Repeat("0", 64), ""},
+		"another host, right path": {http.MethodGet, u, "evil.example"},
+	} {
+		if code, body := do(c.method, c.target, c.host); code != http.StatusNotFound || body != "" {
+			t.Errorf("%s: %d %q, want a bare 404", name, code, body)
+		}
+	}
+	if code, _ := do(http.MethodGet, u, ""); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET at the address = %d, want 405", code)
+	}
+	if a := awaitUpdate(t, w, "ws1", 200*time.Millisecond); !a.TimedOut {
+		t.Errorf("a refused post was queued: %+v", a)
+	}
+	if code, _ := post(t, u, []byte("real")); code != http.StatusAccepted {
+		t.Errorf("a post at the address = %d, want 202", code)
 	}
 }
 

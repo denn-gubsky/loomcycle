@@ -290,6 +290,11 @@ type WorkspaceStore interface {
 	// tenant and state, oldest first: the work list of the release rule for
 	// workspaces opened over the MCP server (RFC GW D35).
 	WorkspaceListPrincipalOwned(ctx context.Context) ([]WorkspaceRow, error)
+	// WorkspaceListDeclaringChannels returns every row that declares
+	// channels (RFC HL §2), every tenant and state, ordered by tenant, name
+	// and id: the Channels page lists their channels under each workspace. A
+	// stored declaration that reads as none is left out.
+	WorkspaceListDeclaringChannels(ctx context.Context) ([]WorkspaceRow, error)
 	// WorkspaceTouchUsed sets the tenant's row's last_used_at to at.
 	WorkspaceTouchUsed(ctx context.Context, tenantID, id string, at time.Time) error
 	// WorkspaceGetDurable returns the tenant's durable row of user and

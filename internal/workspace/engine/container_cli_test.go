@@ -112,6 +112,9 @@ func TestContainer_AProbeIsLabelledAsTheWorkers(t *testing.T) {
 	if _, err := c.ProbeBrowser(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.ProbeLink(ctx); err != nil {
+		t.Fatal(err)
+	}
 	runs := 0
 	for _, l := range calls() {
 		_, args, _ := strings.Cut(l, "|")
@@ -133,8 +136,8 @@ func TestContainer_AProbeIsLabelledAsTheWorkers(t *testing.T) {
 			t.Errorf("a probe named %q, want loomws-k1-probe-…", name)
 		}
 	}
-	if runs != 2 {
-		t.Fatalf("%d probe runs, want 2: %q", runs, calls())
+	if runs != 3 {
+		t.Fatalf("%d probe runs, want 3: %q", runs, calls())
 	}
 }
 
@@ -258,6 +261,7 @@ func TestRawDockerSocket_IsAnUnsetOrUnixHost(t *testing.T) {
 
 // ExecRequest.Env is passed to the session's command with --env, before the
 // session's name; a value that is not NAME=value is refused before any call.
+// (A LOOMCYCLE_ variable is named only: AnAddressValueIsNeverInTheArguments.)
 func TestContainer_ExecPassesTheRequestsEnvironment(t *testing.T) {
 	cli, calls := fakeCLI(t)
 	c := testContainer(t, func(o *ContainerOptions) { o.CLI = cli })
@@ -270,13 +274,13 @@ func TestContainer_ExecPassesTheRequestsEnvironment(t *testing.T) {
 	if err := os.Mkdir(ws, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	req := ExecRequest{Workspace: "ws1", Root: ws, Dir: ws, Command: "true", Timeout: 10 * time.Second, Env: []string{"LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s"}}
+	req := ExecRequest{Workspace: "ws1", Root: ws, Dir: ws, Command: "true", Timeout: 10 * time.Second, Env: []string{"MPLBACKEND=Agg"}}
 	if _, err := c.Exec(ctx, req); err != nil {
 		t.Fatal(err)
 	}
 	found := false
 	for _, l := range calls() {
-		if strings.Contains(l, "|exec -w /workspace --env LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s loomws-") {
+		if strings.Contains(l, "|exec -w /workspace --env MPLBACKEND=Agg loomws-") {
 			found = true
 		}
 	}
@@ -290,5 +294,75 @@ func TestContainer_ExecPassesTheRequestsEnvironment(t *testing.T) {
 	}
 	if len(calls()) != before {
 		t.Errorf("a refused exec called the CLI: %q", calls()[before:])
+	}
+}
+
+// A LOOMCYCLE_ variable a command or a started program gets (a link or
+// update address, whose path is a secret) is named in the CLI's arguments
+// only, its value given in the CLI's environment: never in the process
+// list. Any other variable is still passed as NAME=value.
+func TestContainer_AnAddressValueIsNeverInTheArguments(t *testing.T) {
+	dir := t.TempDir()
+	logf := filepath.Join(dir, "calls.log")
+	script := "#!/bin/sh\n" +
+		"printf 'args=%s env=%s\\n' \"$*\" \"$LOOMCYCLE_LINK_URL\" >> " + logf + "\n" +
+		"case \"$1 $2\" in\n" +
+		"  'inspect '*) echo true ;;\n" +
+		"  'exec -i') exec sleep 5 ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	cli := filepath.Join(dir, "docker")
+	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := testContainer(t, func(o *ContainerOptions) { o.CLI = cli })
+	ctx := context.Background()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(root, "ws1")
+	if err := os.Mkdir(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const secretURL = "http://127.0.0.1:1/0123456789abcdef-secret"
+	env := []string{"LOOMCYCLE_LINK_URL=" + secretURL, "MPLBACKEND=Agg"}
+	if _, err := c.Exec(ctx, ExecRequest{Workspace: "ws1", Root: ws, Dir: ws, Command: "true", Timeout: 10 * time.Second, Env: env}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := c.Start(ctx, StartRequest{Workspace: "ws1", Root: ws, Dir: ws, Argv: []string{"sleep", "9"}, Env: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		b, _ := os.ReadFile(logf)
+		lines = strings.Split(strings.TrimSpace(string(b)), "\n")
+		if strings.Contains(string(b), "args=exec -i") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the started program's call never ran: %q", lines)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = p.Kill()
+	<-p.Done()
+	execs := 0
+	for _, l := range lines {
+		if !strings.HasPrefix(l, "args=exec -w") && !strings.HasPrefix(l, "args=exec -i") {
+			continue
+		}
+		execs++
+		args, envv, _ := strings.Cut(strings.TrimPrefix(l, "args="), " env=")
+		if strings.Contains(args, "secret") || !strings.Contains(args, "--env LOOMCYCLE_LINK_URL ") || !strings.Contains(args, "--env MPLBACKEND=Agg") {
+			t.Errorf("the arguments %q: want the address named, never its value, and MPLBACKEND inline", args)
+		}
+		if envv != secretURL {
+			t.Errorf("the CLI's LOOMCYCLE_LINK_URL = %q, want the address", envv)
+		}
+	}
+	if execs != 2 {
+		t.Fatalf("%d exec calls, want 2: %q", execs, lines)
 	}
 }

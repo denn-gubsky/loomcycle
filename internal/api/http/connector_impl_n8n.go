@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
@@ -147,10 +148,72 @@ func (s *Server) ListChannels(ctx context.Context) (connector.ListChannelsRespon
 		attachStats(&desc, st)
 		out = append(out, desc)
 	}
+	wsChannels, err := s.workspaceChannelDescriptors(ctx, ix, tenantID, all)
+	if err != nil {
+		return connector.ListChannelsResponse{}, err
+	}
+	out = append(out, wsChannels...)
 	// Deterministic order — easier on transports that snapshot the
 	// response for caching or comparison.
 	sortChannelDescriptors(out)
 	return connector.ListChannelsResponse{Channels: out}, nil
+}
+
+// workspaceChannelDescriptors lists the workspaces' own channels (RFC HL §2)
+// for the Channels page: each declared channel of every workspace that
+// declares any, and its _runtime, with the messages its tenant holds. A
+// tenant operator sees its own tenant's workspaces, a member only its own,
+// a caller who sees every tenant all of them. The orphan pass above never lists a _ws/ name, so a
+// channel whose workspace is gone (the sweeper's to drop) is listed nowhere.
+func (s *Server) workspaceChannelDescriptors(ctx context.Context, ix statsIndex, tenantID string, all bool) ([]connector.ChannelDescriptor, error) {
+	rows, err := s.store.WorkspaceListDeclaringChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A member token sees only its own workspaces, as it sees only its own
+	// runs: the rows name the owner run, its channels and their activity.
+	p, pok := auth.PrincipalFromContext(ctx)
+	var out []connector.ChannelDescriptor
+	for _, row := range rows {
+		if !all && row.TenantID != tenantID {
+			continue
+		}
+		if !auth.OwnedRowVisible(p, pok, row.TenantID, row.UserID) {
+			continue
+		}
+		add := func(name string, ch store.WorkspaceChannel, from string) {
+			ws := &connector.ChannelWorkspace{
+				ID: row.ID, Name: row.Name, State: string(row.State), OwnerRunID: row.OwnerRunID,
+				Channel: name, From: from, Wake: ch.Wake,
+				MaxPerMinute: ch.MaxPerMinute, MaxBytes: ch.MaxBytes, Schema: ch.Schema,
+			}
+			if all {
+				ws.TenantID = row.TenantID
+			}
+			if from != store.WorkspaceChannelFromAgent {
+				listen := ch.Listen == nil || *ch.Listen
+				ws.Listen = &listen
+			}
+			desc := connector.ChannelDescriptor{
+				Name: wsspec.StoredName(row.ID, name), Scope: string(store.MemoryScopeTenant),
+				MaxMessages: ch.MaxMessages, DefaultTTL: ch.TTLSeconds,
+				Source: connector.ChannelSourceWorkspace, Workspace: ws,
+			}
+			// Stored in the workspace's tenant, tenant scope: its keyspace is
+			// that tenant's, whoever reads the listing.
+			if st, ok := ix.forReader(desc.Name, row.TenantID, store.MemoryScopeTenant); ok {
+				attachStats(&desc, st)
+			}
+			out = append(out, desc)
+		}
+		for name, ch := range *row.Channels {
+			add(name, ch, ch.From)
+		}
+		// Every declaring workspace has _runtime, the runtime's notices: read
+		// like a from-app channel that wakes (list_channels says the same).
+		add(wsspec.RuntimeChannel, store.WorkspaceChannel{Wake: true}, "runtime")
+	}
+	return out, nil
 }
 
 func sortChannelDescriptors(out []connector.ChannelDescriptor) {

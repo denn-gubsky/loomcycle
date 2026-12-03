@@ -1152,6 +1152,8 @@ func handleListChannels(ctx context.Context, env *handlerEnv, _ json.RawMessage)
 	// A document's change feed is no channel an agent publishes to or awaits,
 	// and there is one per document ever edited.
 	resp.Channels = connector.WithoutDocumentFeeds(resp.Channels)
+	// A workspace's own channel is its opening run's and its application's.
+	resp.Channels = connector.WithoutWorkspaceChannels(resp.Channels)
 	return toolResultJSON(resp), nil
 }
 
