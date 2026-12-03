@@ -27,3 +27,10 @@ export type {
   SnapshotExternal,
   UniverseSelection,
 } from "./types";
+
+// Localization (RFC HQ). The bundles are subpath exports —
+// `@loomcycle/universe/locales/uk`, `…/ru` — and both roots take `locale`,
+// `catalogs` and `overrides`, or inherit them from a LoomcycleI18nProvider.
+// The English and namespace are exported for a host that writes its own bundle.
+export type { UniverseLocale } from "./components/UniverseNavigator";
+export { en as universeEnglish, NAMESPACE as UNIVERSE_NAMESPACE } from "./i18n/en";

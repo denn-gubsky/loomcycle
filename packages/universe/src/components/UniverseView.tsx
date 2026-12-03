@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LocaleScope } from "@loomcycle/i18n";
 import UniverseNavigator, { type UniverseNavigatorProps } from "./UniverseNavigator";
 import type { UniverseSelection } from "../types";
 
@@ -12,18 +13,34 @@ export interface UniverseViewProps extends Omit<UniverseNavigatorProps, "selecti
   defaultSelection?: UniverseSelection;
 }
 
-export default function UniverseView({ theme, defaultSelection, onSelect, ...rest }: UniverseViewProps) {
+export default function UniverseView({
+  theme,
+  defaultSelection,
+  onSelect,
+  locale,
+  catalogs,
+  overrides,
+  ...rest
+}: UniverseViewProps) {
   const [selection, setSelection] = useState<UniverseSelection | undefined>(defaultSelection);
+  // The locale props scope the whole root; the navigator inside inherits them.
+  // `lang` is set only when a locale was given.
   return (
-    <div className="loomcycle-universe-root" {...(theme ? { "data-theme": theme } : {})}>
-      <UniverseNavigator
-        {...rest}
-        selection={selection}
-        onSelect={(sel) => {
-          setSelection(sel);
-          onSelect?.(sel);
-        }}
-      />
-    </div>
+    <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+      <div
+        className="loomcycle-universe-root"
+        {...(theme ? { "data-theme": theme } : {})}
+        {...(locale ? { lang: locale } : {})}
+      >
+        <UniverseNavigator
+          {...rest}
+          selection={selection}
+          onSelect={(sel) => {
+            setSelection(sel);
+            onSelect?.(sel);
+          }}
+        />
+      </div>
+    </LocaleScope>
   );
 }

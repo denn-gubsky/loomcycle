@@ -78,6 +78,15 @@ export interface CameraPose {
 export type UniverseMode = "structure" | "meaning";
 const LABEL_CELL_H = 7;
 
+/** The words and numbers the scene draws itself (the query marker, a collapsed
+ *  formation's document count), in the host's language. */
+export interface SceneText {
+  query: string;
+  count(n: number): string;
+}
+
+const ENGLISH_TEXT: SceneText = { query: "query", count: (n) => String(n) };
+
 interface LabelItem {
   star: number;
   text: string;
@@ -125,6 +134,7 @@ export class UniverseScene {
   private morphStart = 0;
   private marker: [number, number, number] | null = null;
   private readonly markerEl: HTMLDivElement;
+  private text: SceneText = ENGLISH_TEXT;
   private vis = new Float32Array(0);
   private flags = new Float32Array(0);
   private size = new Float32Array(0);
@@ -166,7 +176,7 @@ export class UniverseScene {
     container.appendChild(this.labelLayer);
     this.markerEl = document.createElement("div");
     this.markerEl.className = "lu-marker";
-    this.markerEl.textContent = "query";
+    this.markerEl.textContent = this.text.query;
     this.markerEl.style.display = "none";
     this.labelLayer.appendChild(this.markerEl);
 
@@ -402,6 +412,14 @@ export class UniverseScene {
    *  coordinates), or hides it. */
   setMarker(xyz: [number, number, number] | null): void {
     this.marker = xyz;
+    this.dirty = true;
+  }
+
+  /** setText swaps the scene's own words (the marker, the label counts). */
+  setText(text: SceneText): void {
+    this.text = text;
+    this.markerEl.textContent = text.query;
+    this.lodDirty = true;
     this.dirty = true;
   }
 
@@ -708,7 +726,7 @@ export class UniverseScene {
       const dir = l.dirs[d];
       if (lod.dirTop[d] === d) {
         const px = this.projectedPx(dir.center[0], dir.center[1], dir.center[2], dir.radius, ppu);
-        cand.push({ star: n + d, text: `${dir.name} · ${dir.docTotal}`, cls: "lu-label--dir", dy: 0, pri: px + 20 });
+        cand.push({ star: n + d, text: `${dir.name} · ${this.text.count(dir.docTotal)}`, cls: "lu-label--dir", dy: 0, pri: px + 20 });
       } else if (lod.dirTop[d] < 0 && dir.docTotal > 1) {
         const px = this.projectedPx(dir.center[0], dir.center[1], dir.center[2], dir.radius, ppu);
         if (px > 30 && px < 1400) cand.push({ star: n + d, text: dir.path, cls: "lu-label--formation", dy: dir.radius * 0.92, pri: 15 + px / 20 });

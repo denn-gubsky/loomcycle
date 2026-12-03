@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LocaleScope, useFormat, type LocaleProps } from "@loomcycle/i18n";
 import type { LoomcycleClient } from "@loomcycle/client";
 import { createLoomcycleClient, type Connection } from "../lib/createClient";
 import { dataLayerFromClient, type UniverseDataLayer } from "../lib/dataLayer";
@@ -13,6 +14,7 @@ import { LinkDialog, LinksPanel } from "./Links";
 import ViewsMenu from "./ViewsMenu";
 import type { SavedUniverseView, UniverseViewState } from "../lib/views";
 import type { BrowseScope, DocScope, UniverseSelection } from "../types";
+import { useUniverseT, type UniverseT } from "../i18n/text";
 
 // UniverseNavigator is the star map as a navigator: it loads a scope's
 // snapshot page by page, draws it, and reports the document (and chunk) the
@@ -27,7 +29,20 @@ export interface UniverseDataSource {
   dataLayer?: UniverseDataLayer;
 }
 
-export interface UniverseNavigatorProps extends UniverseDataSource {
+// UniverseLocale is the localization contract of both public roots (RFC HQ):
+// the locale to render in, the bundles a host loaded (`@loomcycle/universe/
+// locales/uk`), and single-string overrides. Omit all three to inherit them
+// from a LoomcycleI18nProvider around the component; with neither, English.
+export interface UniverseLocale {
+  /** The locale to render in ("uk", "ru-RU"). The root carries it as `lang`. */
+  locale?: LocaleProps["locale"];
+  /** The catalog bundles to translate from, e.g. `@loomcycle/universe/locales/uk`. */
+  catalogs?: LocaleProps["catalogs"];
+  /** Single strings by full key: `{ "universe.toolbar.link": "пов’язати" }`. */
+  overrides?: LocaleProps["overrides"];
+}
+
+export interface UniverseNavigatorProps extends UniverseDataSource, UniverseLocale {
   scope: DocScope;
   browse?: BrowseScope;
   /** Only this subtree (a Path directory), e.g. "/loomcycle". Default: the scope. */
@@ -85,8 +100,20 @@ interface Hover {
   y: number;
 }
 
-export default function UniverseNavigator(props: UniverseNavigatorProps) {
-  const { scope, browse, underPath, selection, onSelect, reloadToken, maximized, onToggleMaximize, subject, initialView } =
+export default function UniverseNavigator({ locale, catalogs, overrides, ...props }: UniverseNavigatorProps) {
+  return (
+    <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+      <NavigatorBody {...props} lang={locale} />
+    </LocaleScope>
+  );
+}
+
+// The navigator itself, inside the root's LocaleScope so its text is in the
+// root's language. `lang` is set only when the root was given a locale.
+function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale> & { lang?: string }) {
+  const t = useUniverseT();
+  const fmt = useFormat();
+  const { lang, scope, browse, underPath, selection, onSelect, reloadToken, maximized, onToggleMaximize, subject, initialView } =
     props;
   const data = useUniverseDataLayer(props);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -202,6 +229,11 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
       sceneRef.current = null;
     };
   }, [emit]);
+
+  // The scene draws a few words and counts of its own; give it the root's.
+  useEffect(() => {
+    sceneRef.current?.setText({ query: t("scene.query"), count: (n) => fmt.number(n) });
+  }, [t, fmt]);
 
   useEffect(() => {
     sceneRef.current?.setAnimate(animate);
@@ -630,7 +662,12 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
       .then((v) => {
         if (v) applyView(v.state);
       })
-      .catch((e) => setLoading((l) => ({ ...l, error: `saved view: ${e instanceof Error ? e.message : String(e)}` })));
+      .catch((e) =>
+        setLoading((l) => ({
+          ...l,
+          error: t("notice.savedViewFailed", { error: e instanceof Error ? e.message : String(e) }),
+        })),
+      );
     // applyView reads the current filters; it must not re-run when they change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, initialView, scope, browseKey]);
@@ -673,17 +710,17 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
   }, [focusStars.edges]);
 
   return (
-    <div className="loomcycle-universe">
+    <div className="loomcycle-universe" {...(lang ? { lang } : {})}>
       <div className="lu-toolbar">
-        <div className="lu-switch" role="group" aria-label="View">
+        <div className="lu-switch" role="group" aria-label={t("toolbar.view")}>
           <button
             type="button"
             aria-pressed={effectiveMode === "structure"}
             className={effectiveMode === "structure" ? "active" : undefined}
             onClick={() => setViewMode("structure")}
-            title="Stars where the Path tree files them"
+            title={t("toolbar.structureTitle")}
           >
-            structure
+            {t("toolbar.structure")}
           </button>
           <button
             type="button"
@@ -693,23 +730,23 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
             onClick={() => setViewMode("meaning")}
             title={
               projected
-                ? "Stars where their content places them (the embedding projection)"
-                : "No projection yet: the runtime builds it with POST /v1/_document/project or its projection sweeper"
+                ? t("toolbar.meaningTitle")
+                : t("toolbar.meaningOffTitle", { route: "POST /v1/_document/project" })
             }
           >
-            meaning
+            {t("toolbar.meaning")}
           </button>
         </div>
         {effectiveMode === "meaning" && (
-          <label className="lu-field" title="Drop the third component: a flat map of the first two">
+          <label className="lu-field" title={t("toolbar.planarTitle")}>
             <input type="checkbox" checked={planar} onChange={(e) => setPlanar(e.target.checked)} />
-            planar
+            {t("toolbar.planar")}
           </label>
         )}
-        <button type="button" onClick={() => sceneRef.current?.home()} title="Show the whole sky">
+        <button type="button" onClick={() => sceneRef.current?.home()} title={t("toolbar.homeTitle")}>
           ⌂
         </button>
-        <button type="button" onClick={frameSelection} title="Frame the selection (or the search results)">
+        <button type="button" onClick={frameSelection} title={t("toolbar.frameTitle")}>
           ⤢
         </button>
         {data?.writeLink && (
@@ -726,22 +763,22 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
             }}
             title={
               linkFrom !== null
-                ? "Cancel the new link (Esc)"
+                ? t("toolbar.linkCancelTitle")
                 : selected.length === 1
-                  ? "Link the selected star to another: pick the target next"
-                  : "Select one star to link from"
+                  ? t("toolbar.linkTitle")
+                  : t("toolbar.linkDisabledTitle")
             }
           >
-            link
+            {t("toolbar.link")}
           </button>
         )}
         <button
           type="button"
           onClick={clearSelection}
           disabled={!hasSelection}
-          title="Clear the selection and the checked search hits (Esc)"
+          title={t("toolbar.unselectTitle")}
         >
-          unselect
+          {t("toolbar.unselect")}
         </button>
         {viewsApi && (
           <ViewsMenu
@@ -753,8 +790,8 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
             onDelete={viewsApi.remove}
           />
         )}
-        <label className="lu-field" title="How many hops of links to draw around the selection">
-          depth
+        <label className="lu-field" title={t("toolbar.depthTitle")}>
+          {t("toolbar.depth")}
           <select value={depth} onChange={(e) => setDepth(Number(e.target.value))}>
             <option value={1}>1</option>
             <option value={2}>2</option>
@@ -762,8 +799,8 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
           </select>
         </label>
         {(choices.types.length > 1 || typeFilter) && (
-          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} title="Only documents of this type">
-            <option value="">all types</option>
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} title={t("toolbar.typeTitle")}>
+            <option value="">{t("toolbar.allTypes")}</option>
             {choices.types.map((t) => (
               <option key={t} value={t}>
                 {t}
@@ -772,8 +809,8 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
           </select>
         )}
         {(choices.statuses.length > 1 || statusFilter) && (
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} title="Only documents in this status">
-            <option value="">all statuses</option>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} title={t("toolbar.statusTitle")}>
+            <option value="">{t("toolbar.allStatuses")}</option>
             {choices.statuses.map((t) => (
               <option key={t} value={t}>
                 {t}
@@ -781,27 +818,23 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
             ))}
           </select>
         )}
-        <label className="lu-field" title="Dim stars outside the selection's neighbourhood">
+        <label className="lu-field" title={t("toolbar.focusTitle")}>
           <input type="checkbox" checked={dimOthers} onChange={(e) => setDimOthers(e.target.checked)} />
-          focus
+          {t("toolbar.focus")}
         </label>
-        <label className="lu-field" title="Twinkle, rays and link flow (frozen when the system asks for reduced motion)">
+        <label className="lu-field" title={t("toolbar.animateTitle")}>
           <input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} />
-          animate
+          {t("toolbar.animate")}
         </label>
         <span className="lu-status">
           {loading.error
-            ? "load failed"
+            ? t("status.failed")
             : loading.done
-              ? `${m.docCount} documents · ${m.chunkCount} chunks${m.edgesTruncated ? " · links capped" : ""}${
-                  live === "live" ? " · live" : ""
-                }${
-                  effectiveMode === "meaning" ? ` · ${m.projection.placed} placed` : ""
-                }`
-              : `loading… ${loading.docs} documents`}
+              ? statusLine(t, m, live === "live", effectiveMode === "meaning")
+              : t("status.loading", { count: loading.docs })}
         </span>
         {onToggleMaximize && (
-          <button type="button" onClick={onToggleMaximize} title={maximized ? "Show the document" : "Maximize the map"}>
+          <button type="button" onClick={onToggleMaximize} title={maximized ? t("toolbar.showDocument") : t("toolbar.maximize")}>
             {maximized ? "⇥" : "⛶"}
           </button>
         )}
@@ -809,12 +842,12 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
       <div className="lu-stage" ref={stageRef}>
         {glError && (
           <div className="lu-notice">
-            The star map needs WebGL, which this browser could not start ({glError}). Use the tree view.
+            {t("notice.noWebgl", { error: glError })}
           </div>
         )}
-        {loading.error && <div className="lu-notice lu-notice--error">Could not load the map: {loading.error}</div>}
+        {loading.error && <div className="lu-notice lu-notice--error">{t("notice.loadFailed", { error: loading.error })}</div>}
         {!loading.error && loading.done && m.docCount === 0 && (
-          <div className="lu-notice">No documents to show in this scope.</div>
+          <div className="lu-notice">{t("notice.empty")}</div>
         )}
         {linkKinds.length > 0 && (
           <div className="lu-legend">
@@ -831,16 +864,16 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
                     return next;
                   })
                 }
-                title={hiddenKinds.has(k) ? `Show ${k} links` : `Hide ${k} links`}
+                title={hiddenKinds.has(k) ? t("legend.show", { kind: k }) : t("legend.hide", { kind: k })}
               >
                 <i style={{ background: kindHex(k) }} />
-                {k} <span>{n}</span>
+                {k} <span>{fmt.number(n)}</span>
               </button>
             ))}
           </div>
         )}
         {linkFrom !== null && linkTo === null && (
-          <div className="lu-hint">Pick the star to link to (on the map or in the search results) · Esc cancels</div>
+          <div className="lu-hint">{t("notice.pickTarget")}</div>
         )}
         {linkFrom !== null && linkTo !== null && (
           <LinkDialog
@@ -868,7 +901,7 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
             onReview={reviewLink}
           />
         )}
-        {hover && <Tooltip model={m} layout={layout} hover={hover} />}
+        {hover && <Tooltip model={m} layout={layout} hover={hover} t={t} />}
       </div>
       <SearchPanel
         model={m}
@@ -891,7 +924,17 @@ export default function UniverseNavigator(props: UniverseNavigatorProps) {
   );
 }
 
-function Tooltip({ model: m, layout: l, hover }: { model: UniverseModel; layout: Layout; hover: Hover }) {
+// statusLine is the toolbar's summary once the sky has loaded: independent
+// segments, each a whole message, joined by " · ".
+function statusLine(t: UniverseT, m: UniverseModel, live: boolean, meaning: boolean): string {
+  const parts = [t("status.documents", { count: m.docCount }), t("status.chunks", { count: m.chunkCount })];
+  if (m.edgesTruncated) parts.push(t("status.linksCapped"));
+  if (live) parts.push(t("status.live"));
+  if (meaning) parts.push(t("status.placed", { count: m.projection.placed }));
+  return parts.join(" · ");
+}
+
+function Tooltip({ model: m, layout: l, hover, t }: { model: UniverseModel; layout: Layout; hover: Hover; t: UniverseT }) {
   const s = hover.star;
   let body: React.ReactNode;
   if (s >= m.chunkCount) {
@@ -900,7 +943,7 @@ function Tooltip({ model: m, layout: l, hover }: { model: UniverseModel; layout:
     body = (
       <>
         <strong>{d.path}</strong>
-        <span>{d.docTotal} documents — click to fly in</span>
+        <span>{t("tooltip.formation", { count: d.docTotal })}</span>
       </>
     );
   } else {
@@ -919,7 +962,7 @@ function Tooltip({ model: m, layout: l, hover }: { model: UniverseModel; layout:
         {m.doc.paths[di]?.[0] && <code>{m.doc.paths[di][0]}</code>}
         <span>
           {[type, status].filter(Boolean).join(" · ")}
-          {isRoot ? ` · ${m.doc.chunkCount[di]} chunks` : ""}
+          {isRoot ? ` · ${t("tooltip.chunks", { count: m.doc.chunkCount[di] })}` : ""}
         </span>
       </>
     );
