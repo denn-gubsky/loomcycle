@@ -10,6 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -45,7 +46,7 @@ func seedRun(t *testing.T, st store.Store, tenant, user, agentID string) string 
 }
 
 func scopedCtx(tenant, subject string, scopes ...string) context.Context {
-	return auth.WithPrincipal(context.Background(),
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: tenant, Subject: subject, Scopes: scopes})
 }
 

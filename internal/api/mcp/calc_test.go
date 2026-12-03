@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
@@ -58,7 +59,7 @@ func TestCalcMCP_EveryCallerButARunPlaneTokenMayCallIt(t *testing.T) {
 			Restrictions: auth.Restrictions{Agents: []string{"score"}}}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 			if c.principal != nil {
 				ctx = auth.WithPrincipal(ctx, *c.principal)
 			}
@@ -92,7 +93,7 @@ func TestCalcMCP_EveryCallerButARunPlaneTokenMayCallIt(t *testing.T) {
 func TestCalcMCP_ASpentRateIsAToolError(t *testing.T) {
 	cc := &calcCapturingConnector{mockConnector: &mockConnector{}, err: &rateSpentError{wait: 7 * time.Second}}
 	srv := New(Config{Connector: cc, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob"})
 	resps, _ := driveServerCtx(t, srv, ctx, calcCallFrame)
 	if len(resps) != 1 || resps[0].Error != nil {
 		t.Fatalf("responses = %+v, want one tool result", resps)
@@ -177,7 +178,7 @@ func TestCalcMCP_RefusalPointsAtTheContextTool(t *testing.T) {
 	inRun := refusal.ErrorInfo.Description
 	cc := &calcCapturingConnector{mockConnector: &mockConnector{}, result: refusal}
 	srv := New(Config{Connector: cc, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob"})
 	resps, _ := driveServerCtx(t, srv, ctx, calcCallFrame)
 	if len(resps) != 1 || resps[0].Error != nil {
 		t.Fatalf("responses = %+v, want one tool result", resps)

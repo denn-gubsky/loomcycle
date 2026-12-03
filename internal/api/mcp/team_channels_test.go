@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -108,7 +109,7 @@ func TestTeamChannelTools_ARefusalIsAToolError(t *testing.T) {
 // team itself; an isolated user is not.
 func TestTeamChannelTools_AreOfferedLikeTheTeamTool(t *testing.T) {
 	as := func(scopes ...string) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: scopes})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: scopes})
 	}
 	for tool, need := range map[string]string{
 		"list_team_channels":   auth.ScopeChannelRead,

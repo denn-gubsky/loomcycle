@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -55,7 +56,7 @@ func TestFileMCP_ARunReaderReachesTheConnector(t *testing.T) {
 		{"an isolated user", &auth.Principal{TenantID: "acme", Subject: "carol", Scopes: []string{auth.ScopeUser}}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 			if c.principal != nil {
 				ctx = auth.WithPrincipal(ctx, *c.principal)
 			}

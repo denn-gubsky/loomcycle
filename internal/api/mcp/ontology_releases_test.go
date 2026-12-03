@@ -29,7 +29,7 @@ func TestOntologyTool_ReleasesAreRefusedAMemberAndAnIsolatedUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	as := func(scopes []string) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes})
 	}
 	for _, c := range []struct{ op, path string }{
 		{"releases", "/v1/_ontology/releases"},

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -38,7 +39,7 @@ func TestDeleteRunTreeMCP_NeedsTheRunsDeleteScope(t *testing.T) {
 		{"an isolated user granted runs:delete", []string{auth.ScopeUser, auth.ScopeRunsDelete}, false, auth.ScopeAdmin},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: c.scopes})
+			ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: c.scopes})
 			if _, listed := listedTools(t, ctx)["delete_run_tree"]; listed != c.allowed {
 				t.Errorf("delete_run_tree listed = %v, want %v", listed, c.allowed)
 			}

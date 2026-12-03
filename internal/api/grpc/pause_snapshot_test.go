@@ -100,7 +100,7 @@ func startTestServerWithConnector(t *testing.T, mc connector.Connector) (loomcyc
 		CancelReg: cancel.NewRegistry(),
 		Connector: mc,
 	})
-	grpcSrv := googlegrpc.NewServer()
+	grpcSrv := googlegrpc.NewServer(compatModeServerOpts()...)
 	loomcyclepb.RegisterLoomcycleServer(grpcSrv, adapter)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

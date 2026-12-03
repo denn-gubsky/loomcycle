@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -67,7 +68,7 @@ func TestMCPPath_LsCountsAndFiltersParity(t *testing.T) {
 	t.Cleanup(func() { _ = mgr.Close() })
 	doc := &builtin.Document{Store: st, SqlMem: mgr}
 	cc := &realPathConnector{mockConnector: &mockConnector{}, path: &builtin.Path{Store: st, Documents: doc}, doc: doc}
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
 	call := func(tool, args string) string {
 		t.Helper()
 		res, err := handlersByName[tool](op, &handlerEnv{connector: cc}, json.RawMessage(args))

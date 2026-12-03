@@ -28,7 +28,7 @@ import (
 func TestIdentity_TenantsIsRefusedForANonAdmin(t *testing.T) {
 	env := &handlerEnv{connector: &mockConnector{}, logger: discardLogger()}
 
-	tenantCtx := auth.WithPrincipal(context.Background(), auth.Principal{
+	tenantCtx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant},
 	})
 	res, err := handleIdentity(tenantCtx, env, json.RawMessage(`{"op":"tenants"}`))
@@ -57,7 +57,7 @@ func TestIdentity_TenantsIsRefusedForANonAdmin(t *testing.T) {
 	}
 
 	// An admin may enumerate.
-	adminCtx := auth.WithPrincipal(context.Background(), auth.Principal{
+	adminCtx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "ops", Subject: "root", Scopes: []string{auth.ScopeAdmin},
 	})
 	res, err = handleIdentity(adminCtx, env, json.RawMessage(`{"op":"tenants"}`))
@@ -74,7 +74,7 @@ func TestIdentity_TenantsIsRefusedForANonAdmin(t *testing.T) {
 func TestIdentity_TenantComesFromThePrincipal(t *testing.T) {
 	mc := &mockConnector{}
 	env := &handlerEnv{connector: mc, logger: discardLogger()}
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant},
 	})
 	// A wire tenant is passed and must be IGNORED, not honoured.

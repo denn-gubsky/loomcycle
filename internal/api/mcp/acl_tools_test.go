@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -75,7 +76,7 @@ func TestACLTools_GatedAsTheirRoutes(t *testing.T) {
 		{"authz", map[string]bool{"admin": true, "operator": true, "member": true, "isolated": true}},
 	} {
 		for who, p := range principals {
-			ctx := auth.WithPrincipal(context.Background(), p)
+			ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 			if got := principalMayCallTool(ctx, c.tool); got != c.allow[who] {
 				t.Errorf("%s may call %s = %v, want %v", who, c.tool, got, c.allow[who])
 			}

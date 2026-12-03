@@ -977,13 +977,15 @@ func (s *Server) modeFor(tenant string) authz.Mode {
 // through RunOnce), falling back to the legacy constant-time AuthToken
 // compare when no resolver is wired.
 func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
-	// Open-mode decision, mirroring the HTTP middleware.
+	// Open-mode decision, mirroring the HTTP middleware. No principal, so no
+	// set: every question is decided as compat, stamped as the HTTP
+	// middleware stamps it.
 	if s.authConfigured != nil {
 		if !s.authConfigured(ctx) {
-			return ctx, nil
+			return authz.WithMode(ctx, authz.ModeCompat), nil
 		}
 	} else if s.authToken == "" {
-		return ctx, nil
+		return authz.WithMode(ctx, authz.ModeCompat), nil
 	}
 	bearer, ok := bearerFromMetadata(ctx)
 	if !ok {
@@ -1004,7 +1006,7 @@ func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 	if !auth.CompareBearer(bearer, s.authToken) {
 		return nil, status.Error(codes.Unauthenticated, "invalid bearer token")
 	}
-	return withInboundTrace(ctx), nil
+	return withInboundTrace(authz.WithMode(ctx, authz.ModeCompat)), nil
 }
 
 // withInboundTrace reads the caller's traceparent/tracestate metadata into

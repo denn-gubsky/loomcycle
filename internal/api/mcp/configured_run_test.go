@@ -12,6 +12,7 @@ import (
 
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -223,7 +224,7 @@ func TestConfiguredRunTool_CapIsNotRetryableAndRateLimitIs(t *testing.T) {
 
 	_, httpSrv, _, _ := configuredMCPWith(t, nil)
 	httpSrv.SetDefaultRunRate(auth.RateLimit{PerMinute: 1, Burst: 1})
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate},
 	})
 	env := &handlerEnv{connector: httpSrv}
@@ -243,7 +244,7 @@ func TestConfiguredRunTool_CapIsNotRetryableAndRateLimitIs(t *testing.T) {
 // string: retrying cannot help, and the agent should be told so.
 func TestConfiguredRunTool_AgentNotAllowedIsAPermissionRefusal(t *testing.T) {
 	_, httpSrv, _, _ := configuredMCPWith(t, nil)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate},
 		Restrictions: auth.Restrictions{Agents: []string{"other"}},
 	})

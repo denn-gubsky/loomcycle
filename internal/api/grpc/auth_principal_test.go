@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 )
 
@@ -25,21 +26,21 @@ func TestGrpcEnforceScope_AdminRPCDeniedForNarrowToken(t *testing.T) {
 	const otdMethod = grpcMethodPrefix + "OperatorTokenDef"
 
 	// runs:read token → must be DENIED on the admin OperatorTokenDef RPC.
-	narrow := auth.WithPrincipal(context.Background(),
+	narrow := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsRead}})
 	if err := enforceScope(narrow, otdMethod); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("narrow token on OperatorTokenDef: code = %v, want PermissionDenied", status.Code(err))
 	}
 
 	// substrate:admin → allowed on the same admin RPC.
-	admin := auth.WithPrincipal(context.Background(),
+	admin := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
 	if err := enforceScope(admin, otdMethod); err != nil {
 		t.Errorf("admin token on OperatorTokenDef: %v, want nil", err)
 	}
 
 	// A consumer RPC (Run) is reachable with runs:create, not admin.
-	runner := auth.WithPrincipal(context.Background(),
+	runner := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{Scopes: []string{auth.ScopeRunsCreate}})
 	if err := enforceScope(runner, grpcMethodPrefix+"Run"); err != nil {
 		t.Errorf("runs:create on Run: %v, want nil", err)
@@ -86,7 +87,7 @@ func TestGrpcRequiredScopeForRPC_RFCAFTenantPlane(t *testing.T) {
 
 	// End-to-end: a substrate:tenant token passes AgentDef and OperatorTokenDef;
 	// a member token is denied OperatorTokenDef (its twin is carved out).
-	tenant := auth.WithPrincipal(context.Background(),
+	tenant := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "jobember", Subject: "svc", Scopes: []string{auth.ScopeTenant}})
 	if err := enforceScope(tenant, grpcMethodPrefix+"AgentDef"); err != nil {
 		t.Errorf("substrate:tenant on AgentDef: %v, want nil", err)
@@ -94,7 +95,7 @@ func TestGrpcRequiredScopeForRPC_RFCAFTenantPlane(t *testing.T) {
 	if err := enforceScope(tenant, grpcMethodPrefix+"OperatorTokenDef"); err != nil {
 		t.Errorf("substrate:tenant on OperatorTokenDef: %v, want nil", err)
 	}
-	member := auth.WithPrincipal(context.Background(),
+	member := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "jobember", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}})
 	if err := enforceScope(member, grpcMethodPrefix+"OperatorTokenDef"); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("member on OperatorTokenDef: code = %v, want PermissionDenied", status.Code(err))
@@ -143,11 +144,11 @@ func TestGrpcAuthenticate_StampsPrincipal(t *testing.T) {
 // everything else — including a definition RPC its scope would otherwise
 // allow, a direct decision, and an RPC nobody has listed.
 func TestEnforceScope_RestrictedTokenIsHeldToTheRunPlane(t *testing.T) {
-	restricted := auth.WithPrincipal(context.Background(), auth.Principal{
+	restricted := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "dev", Scopes: []string{auth.ScopeTenant},
 		Restrictions: auth.Restrictions{Agents: []string{"score"}},
 	})
-	free := auth.WithPrincipal(context.Background(), auth.Principal{
+	free := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant},
 	})
 	for _, rpc := range []string{"Run", "Continue", "SpawnRunBatch", "GetRun", "StreamRun", "CancelAgent", "StartConfiguredRun"} {

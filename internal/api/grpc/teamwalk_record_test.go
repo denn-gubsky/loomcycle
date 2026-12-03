@@ -10,6 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -59,7 +60,7 @@ func TestGrpcGetRun_AWalkRunCarriesTheTeamVersionItRan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	alice := auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
+	alice := auth.WithPrincipal(authz.WithMode(ctx, authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
 	resp, err := adapter.TeamDef(alice, &loomcyclepb.SubstrateRequest{InputJson: []byte(`{"op":"run","name":"solo","input":"go"}`)})
 	if err != nil || resp.GetIsError() {
 		t.Fatalf("TeamDef run: err=%v resp=%s", err, resp.GetOutputJson())

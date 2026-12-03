@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -29,7 +30,7 @@ func TestUserSelfServiceTools_SubsetOfTenantConfinable(t *testing.T) {
 // call ONLY the RFC CN self-service tools (credentialdef) — not the other
 // tenant-confinable tools (document/agentdef/memory/spawn_run) and not admin tools.
 func TestPrincipalMayCallTool_IsolatedUser(t *testing.T) {
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}})
 
 	if !principalMayCallTool(ctx, "credentialdef") {
@@ -65,7 +66,7 @@ func TestHandleCredentialDef_ConfinesIsolatedToUserScope(t *testing.T) {
 	call := func(scopes []string, body string) (fwd string, called, isErr bool) {
 		cc := &credCapturingConnector{mockConnector: &mockConnector{}}
 		env := &handlerEnv{connector: cc}
-		ctx := auth.WithPrincipal(context.Background(),
+		ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 			auth.Principal{TenantID: "acme", Subject: "alice", Scopes: scopes})
 		res, err := handleCredentialDef(ctx, env, json.RawMessage(body))
 		if err != nil {
