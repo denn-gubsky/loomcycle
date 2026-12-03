@@ -93,6 +93,10 @@ type Options struct {
 	// browser is whether the container engine's session image carries the
 	// browser, probed at the start; it adds the browser label.
 	browser bool
+	// link is whether the container engine's session image carries
+	// loomlink on its PATH (RFC HL ruling 9), probed at the start; it adds
+	// the link label on a container worker.
+	link bool
 	// hostEgress is the handler a host workspace's port serves, set by
 	// wireEgress.
 	hostEgress func(workspace string) http.Handler
@@ -258,10 +262,13 @@ func Run(ctx context.Context, opt Options) error {
 	mech := probeMechanism(root)
 	opt.Labels = append(opt.Labels, workspace.CheckpointLabelPrefix+mech, workspace.GitLabel)
 	// A host worker gives a linked workspace's processes the link's address
-	// (RFC HL §3); a container session's relay is to come (PR 6), so a
-	// container worker is placed no linked workspace yet.
-	if opt.Engine == workspace.EngineHost {
+	// and loomlink (RFC HL §3). A container worker does so through a relay
+	// in the session, and only when its image carries loomlink (ruling 9):
+	// otherwise it is placed no linked workspace.
+	if opt.Engine == workspace.EngineHost || opt.link {
 		opt.Labels = append(opt.Labels, workspace.LinkLabel)
+	} else {
+		log.Info("the session image carries no loomlink; this worker opens no workspace with channels")
 	}
 	log.Info("checkpoints are recorded by this mechanism", "mechanism", mech)
 	w := &worker{opt: opt, log: log, engine: eng, mech: mech}
@@ -277,7 +284,7 @@ func Run(ctx context.Context, opt Options) error {
 	// says kernel_restarted (RFC GW §5.7). A host worker writes the drivers
 	// it carries into its root; a session image carries its own copies
 	// (Dockerfile.workspace), at a path only the session sees.
-	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log, EnvFor: w.kernelLinkEnv}
+	kopt := kernel.Options{Engine: eng, DriverDir: filepath.Join(root, driversDir), MarkDir: root, Logger: log, EnvFor: w.kernelLinkEnv, PathFor: w.kernelLinkPath}
 	if opt.Engine == workspace.EngineContainer {
 		kopt.Drivers = &kernel.Drivers{Python: kernel.ImageDriversDir + "/python_driver.py", Node: kernel.ImageDriversDir + "/node_driver.js"}
 	}
@@ -342,6 +349,12 @@ func newEngine(ctx context.Context, opt *Options, log *slog.Logger) (engine.Engi
 	} else {
 		opt.browser = ok
 	}
+	// The same for loomlink: a failed probe is no link label.
+	if ok, err := c.ProbeLink(ctx); err != nil {
+		log.Warn("cannot tell whether the session image carries loomlink; this worker opens no workspace with channels", "err", err)
+	} else {
+		opt.link = ok
+	}
 	if err := c.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("workspace worker: %w", err)
 	}
@@ -399,6 +412,10 @@ type worker struct {
 	// mech is the checkpoint mechanism probed at start (RFC GW §5.4);
 	// empty copies.
 	mech string
+	// loomlinkMu guards loomlinkBin, the folder the host engine's copy of
+	// loomlink was written to (link.go), once written.
+	loomlinkMu  sync.Mutex
+	loomlinkBin string
 	// rootMu guards bound, the workspace ids bound to a root on a personal
 	// worker (RFC GW §4.5), id → root name.
 	rootMu sync.Mutex

@@ -40,8 +40,8 @@ func TestMCPPrincipalCtx_AMemberIsRefusedTheOperatorsDocumentRulings(t *testing.
 		return res.Text, res.IsError
 	}
 
-	op := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}))
-	member := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), mcpTierMember(t, "acme", "bob")))
+	op := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}))
+	member := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), mcpTierMember(t, "acme", "bob")))
 	out, isErr := call(op, `{"op":"create_document","scope":"tenant","title":"shared","path":"/shared"}`)
 	if isErr {
 		t.Fatalf("the operator's create_document: %s", out)
@@ -95,12 +95,14 @@ func mcpTierMember(t *testing.T, tenant, subject string) auth.Principal {
 func TestMCPPrincipalCtx_StampsTheCallersTier(t *testing.T) {
 	isolated, _ := auth.GrantableUserScopes("isolated")
 	memberScopes, _ := auth.GrantableUserScopes("tenant")
-	as := func(p auth.Principal) context.Context { return auth.WithPrincipal(context.Background(), p) }
+	as := func(p auth.Principal) context.Context {
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
+	}
 	for name, c := range map[string]struct {
 		ctx  context.Context
 		want tools.Tier
 	}{
-		"stdio":           {context.Background(), tools.TierOperatorPlane},
+		"stdio":           {authz.WithMode(context.Background(), authz.ModeCompat), tools.TierOperatorPlane},
 		"admin":           {as(auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}}), tools.TierOperatorPlane},
 		"tenant operator": {as(auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}), tools.TierOperatorPlane},
 		"member":          {as(auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes}), tools.TierMember},

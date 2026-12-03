@@ -115,6 +115,18 @@ describe("memory admin tenant focus", () => {
     expect(String(url)).toBe("http://test-loomcycle:8787/v1/_memory/scopes/user/alice/keys");
   });
 
+  it("sends ?after= and reads next_after on listMemoryEntries", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ scope: "user", scope_id: "alice", entries: [], truncated: true, next_after: "cache:9" }),
+    ]);
+    const resp = await client.listMemoryEntries("user", "alice", { prefix: "cache:", after: "cache:4", limit: 5 });
+    const [url] = fetchMock.mock.calls[0]!;
+    expect(String(url)).toBe(
+      "http://test-loomcycle:8787/v1/_memory/scopes/user/alice/keys?prefix=cache%3A&limit=5&after=cache%3A4",
+    );
+    expect(resp.next_after).toBe("cache:9");
+  });
+
   it("sends ?tenant= on every browse method", async () => {
     const cases: Array<[string, (c: ReturnType<typeof makeClient>["client"]) => Promise<unknown>, string]> = [
       [

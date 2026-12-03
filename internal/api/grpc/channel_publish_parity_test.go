@@ -98,6 +98,10 @@ func TestChannelPublishResult_ThreeWayDrift(t *testing.T) {
 // channels: the gRPC descriptor, the TS interface and the Python dict. The
 // fields are read from the connector struct. hooks travels as JSON bytes on
 // gRPC and Python (hooks_json); that is the one rename.
+//
+// workspace is set only on a workspace's own channel, which gRPC (and the
+// Python client, which speaks gRPC) never lists: n8n and agents cannot address
+// one. The TS adapter lists over HTTP and carries it.
 func TestChannelDescriptor_ThreeWayDrift(t *testing.T) {
 	rt := reflect.TypeOf(connector.ChannelDescriptor{})
 	var fields []string
@@ -106,6 +110,7 @@ func TestChannelDescriptor_ThreeWayDrift(t *testing.T) {
 		fields = append(fields, name)
 	}
 	rename := map[string]string{"hooks": "hooks_json"}
+	grpcDropped := map[string]bool{"workspace": true}
 	for _, surface := range []struct {
 		what, path, start, end string
 		spell                  func(string) []string
@@ -132,6 +137,9 @@ func TestChannelDescriptor_ThreeWayDrift(t *testing.T) {
 			blk = blk[:j]
 		}
 		for _, f := range fields {
+			if grpcDropped[f] && surface.renamed {
+				continue
+			}
 			name := f
 			if r, ok := rename[f]; ok && surface.renamed {
 				name = r

@@ -83,6 +83,10 @@ func (s *Store) WorkspaceListPrincipalOwned(ctx context.Context) ([]store.Worksp
 	return sqlshared.WorkspaceListPrincipalOwned(ctx, s.shared())
 }
 
+func (s *Store) WorkspaceListDeclaringChannels(ctx context.Context) ([]store.WorkspaceRow, error) {
+	return sqlshared.WorkspaceListDeclaringChannels(ctx, s.shared())
+}
+
 func (s *Store) WorkspaceTouchUsed(ctx context.Context, tenantID, id string, at time.Time) error {
 	return sqlshared.WorkspaceTouchUsed(ctx, s.shared(), tenantID, id, at)
 }

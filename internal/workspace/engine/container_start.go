@@ -44,11 +44,9 @@ func (c *Container) Start(ctx context.Context, req StartRequest) (Process, error
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return nil, errors.New("start: the directory is not in the workspace")
 	}
-	for _, kv := range req.Env {
-		name, _, ok := strings.Cut(kv, "=")
-		if !ok || !plainName(name) {
-			return nil, fmt.Errorf("start: %q is not NAME=value", kv)
-		}
+	envArgv, cliEnv, err := sessionEnv(req.Env)
+	if err != nil {
+		return nil, fmt.Errorf("start: %w", err)
 	}
 	if err := c.ensure(ctx, req.Workspace, req.Root); err != nil {
 		return nil, fmt.Errorf("start: %w", err)
@@ -59,14 +57,13 @@ func (c *Container) Start(ctx context.Context, req StartRequest) (Process, error
 	}
 	name := c.session(req.Workspace)
 	args := []string{"exec", "-i", "-w", path.Join(WorkspaceMount, filepath.ToSlash(rel))}
-	for _, kv := range req.Env {
-		args = append(args, "--env", kv)
-	}
+	args = append(args, envArgv...)
 	args = append(args, name, "/bin/sh", "-c", startWrapper, "sh", token)
 	args = append(args, argv...)
 	// Not CommandContext: the program outlives the call that started it.
 	// #nosec G204 -- the CLI is the operator's setting, run without a shell; the program is one the worker carries, started inside the session
 	cmd := pinAPI(exec.Command(c.opt.CLI, args...))
+	cmd.Env = append(cmd.Env, cliEnv...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -170,7 +171,7 @@ func TestPlanOntology_IsOperatorOnly(t *testing.T) {
 		t.Fatalf("required scope = %q, want %q", got, auth.ScopeTenant)
 	}
 	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
 	}
 	for what, tc := range map[string]struct {
 		ctx  context.Context

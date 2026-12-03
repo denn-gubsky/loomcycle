@@ -35,12 +35,14 @@ const linkWorkerToken = "tok-link-worker"
 
 // linkRig is a dispatcher answering Link streams with the real handler over
 // a SQLite channel store, and a host worker attached to it holding ws_a, a
-// workspace that declares channels, and ws_b, one that does not.
+// workspace that declares channels (an update channel among them), ws_b,
+// one that does not, and ws_c, one that declares channels but no update.
 type linkRig struct {
-	d   *dispatch.Dispatcher
-	w   *worker
-	st  *sqlite.Store
-	pub *channels.StorePublisher
+	d    *dispatch.Dispatcher
+	w    *worker
+	st   *sqlite.Store
+	pub  *channels.StorePublisher
+	rows *rowStore
 }
 
 func newLinkRig(t *testing.T) *linkRig {
@@ -59,13 +61,18 @@ func newLinkRigBefore(t *testing.T, before func(w *worker)) *linkRig {
 	t.Cleanup(func() { _ = st.Close() })
 	bus := channels.NewBus()
 	pub := &channels.StorePublisher{Store: st, Bus: bus}
-	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{"done":{"from":"app","wake":true},"control":{"from":"agent"}}`), 8)
+	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{"done":{"from":"app","wake":true},"control":{"from":"agent"},"update":{"from":"app"}}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declC, err := workspacelink.ParseDeclaration(json.RawMessage(`{"done":{"from":"app"}}`), 8)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := &rowStore{rows: []store.WorkspaceRow{
 		{ID: "ws_a", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-a", State: store.WorkspaceReady, Channels: &decl},
 		{ID: "ws_b", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-b", State: store.WorkspaceReady},
+		{ID: "ws_c", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-c", State: store.WorkspaceReady, Channels: &declC},
 	}}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -91,14 +98,14 @@ func newLinkRigBefore(t *testing.T, before func(w *worker)) *linkRig {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	root := t.TempDir()
-	for _, id := range []string{"ws_a", "ws_b"} {
+	for _, id := range []string{"ws_a", "ws_b", "ws_c"} {
 		if err := os.Mkdir(filepath.Join(root, id), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	w := &worker{opt: Options{Token: linkWorkerToken, ID: "w1", Root: root, Engine: workspace.EngineHost, Capacity: 4, IdleStreams: 1},
 		log: slog.Default(), engine: &engine.Host{}}
-	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.kernelLinkEnv})
+	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.kernelLinkEnv, PathFor: w.kernelLinkPath})
 	if before != nil {
 		before(w)
 	}
@@ -116,7 +123,7 @@ func newLinkRigBefore(t *testing.T, before func(w *worker)) *linkRig {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	return &linkRig{d: d, w: w, st: st, pub: pub}
+	return &linkRig{d: d, w: w, st: st, pub: pub, rows: rows}
 }
 
 // op runs one op on the worker as the core would send it.
@@ -339,11 +346,11 @@ func TestLink_RemovalClosesTheAddress(t *testing.T) {
 func TestLink_AProcessGoesByItsOwnOpsFlag(t *testing.T) {
 	g := newLinkRig(t)
 	g.w.servers.setLinked("ws_a", true)
-	if got := g.w.linkEnv("ws_a", false); got != nil {
+	if got := g.w.linkEnv(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"), false); got != nil {
 		t.Errorf("an unlinked op in a workspace a cell marked linked got %v", got)
 	}
 	g.w.servers.setLinked("ws_a", false)
-	if got := g.w.linkEnv("ws_a", true); len(got) != 1 || !strings.HasPrefix(got[0], workspace.LinkURLEnv+"=http://127.0.0.1:") {
+	if got := g.w.linkEnv(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"), true); len(got) != 1 || !strings.HasPrefix(got[0], workspace.LinkURLEnv+"=http://127.0.0.1:") {
 		t.Errorf("a linked op in a workspace no cell marked got %v", got)
 	}
 }
@@ -377,10 +384,10 @@ func TestLink_NoAddressAfterClose(t *testing.T) {
 	g := newLinkRig(t)
 	g.w.servers.Close()
 	g.w.servers.setLinked("ws_a", true)
-	if _, err := g.w.linkURL("ws_a"); err == nil {
+	if _, err := g.w.linkURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a")); err == nil {
 		t.Fatal("linkURL made an address after Close")
 	}
-	if got := g.w.linkEnv("ws_a", true); got != nil {
+	if got := g.w.linkEnv(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"), true); got != nil {
 		t.Fatalf("a linked process after Close got %v", got)
 	}
 	g.w.servers.mu.Lock()
@@ -412,5 +419,196 @@ func TestLink_AReadQueryValueIsBoundedBeforeItIsNarrowed(t *testing.T) {
 		if ok != tc.ok || (ok && got != tc.want) {
 			t.Errorf("queryInt(%q, 16) = %d, %v; want %d, %v", tc.in, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// updatePostTo starts a server in id, linked or not as its op says, and
+// posts body to the update address the workspace's servers find.
+func (g *linkRig) updatePostTo(t *testing.T, id string, linked bool, body string) (int, string) {
+	t.Helper()
+	if a := g.op(t, id, workspace.OpServerStart, linked, workspace.ServerStartArgs{Command: "sleep 60"}); a.class != "" {
+		t.Fatalf("start: %s %s", a.class, a.detail)
+	}
+	u, err := g.w.updateURL(context.Background(), id, filepath.Join(g.w.opt.Root, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return post(t, u, []byte(body))
+}
+
+func (g *linkRig) channelHolds(t *testing.T, id, name string) []string {
+	t.Helper()
+	msgs, err := g.st.ChannelPeek(context.Background(), "acme", wsspec.StoredName(id, name), store.MemoryScopeTenant, "", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, m := range msgs {
+		if m.PublishedByUserID != wsspec.PublisherApp {
+			t.Errorf("%s/%s holds a message published by %q", id, name, m.PublishedByUserID)
+		}
+		out = append(out, string(m.Payload))
+	}
+	return out
+}
+
+// In a linked workspace a post to the update address is a publish on its
+// declared update channel (RFC HL D9, plan B12), as the application, under
+// the channel's checks; await gets nothing of it.
+func TestLinkUpdate_ALinkedPostPublishesOnTheUpdateChannel(t *testing.T) {
+	g := newLinkRig(t)
+	code, body := g.updatePostTo(t, "ws_a", true, `{"clicked":"ok"}`)
+	if code != http.StatusAccepted || !strings.Contains(body, `"id"`) {
+		t.Fatalf("a linked post = %d %q, want 202 with the message id", code, body)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 1 || got[0] != `{"clicked":"ok"}` {
+		t.Fatalf("_ws/ws_a/update holds %q, want the post", got)
+	}
+	if a := awaitUpdate(t, g.w, "ws_a", 200*time.Millisecond); !a.TimedOut {
+		t.Errorf("await took a post the channel took: %+v", a)
+	}
+	// The channel's checks hold, and the refusal is the core's.
+	u, err := g.w.updateURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := post(t, u, []byte("not json")); code != http.StatusUnprocessableEntity || !strings.Contains(body, "invalid_message") {
+		t.Errorf("a non-JSON linked post = %d %q, want 422 invalid_message", code, body)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 1 {
+		t.Errorf("a refused post was published: %q", got)
+	}
+}
+
+// Where the core says the workspace has no update channel to publish on, a
+// post is queued for await as before the link: a workspace that declares
+// channels but not update, one that declares none, and a workspace whose
+// latest server start was not linked.
+func TestLinkUpdate_WithoutAnUpdateChannelAPostGoesToAwait(t *testing.T) {
+	for _, c := range []struct {
+		name, id string
+		linked   bool
+	}{
+		{"declares no update channel", "ws_c", true},
+		{"declares no channels", "ws_b", true},
+		{"the latest start was unlinked", "ws_a", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newLinkRig(t)
+			if code, body := g.updatePostTo(t, c.id, c.linked, "as before"); code != http.StatusAccepted || body != "" {
+				t.Fatalf("post = %d %q, want a bare 202", code, body)
+			}
+			if a := awaitUpdate(t, g.w, c.id, 5*time.Second); updateText(a) != "as before" {
+				t.Fatalf("await = %+v, want the post", a)
+			}
+			if got := g.channelHolds(t, c.id, wsspec.UpdateChannel); len(got) != 0 {
+				t.Errorf("the update channel holds %q", got)
+			}
+		})
+	}
+}
+
+// Whenever the core does not take a linked post it is queued for await as
+// before the link (owner ruling, 2026-12-03): here the core cannot be
+// reached at all. The inbox keeps its own bound: once full, 429.
+func TestLinkUpdate_ALinkedPostTheCoreCannotReachIsQueued(t *testing.T) {
+	w, _ := newTestWorker(t)
+	t.Cleanup(w.servers.Close)
+	b := w.servers.inboxFor("ws1")
+	b.setLinked(true)
+	if rep := w.deliverUpdate(context.Background(), "ws1", b, []byte(`{"n":0}`)); rep.code != http.StatusAccepted {
+		t.Fatalf("a linked post with no runtime = %+v, want 202", rep)
+	}
+	if a := awaitUpdate(t, w, "ws1", time.Second); updateText(a) != `{"n":0}` {
+		t.Fatalf("await = %+v, want the post", a)
+	}
+	for i := range workspace.MaxUpdates {
+		if rep := w.deliverUpdate(context.Background(), "ws1", b, []byte("u")); rep.code != http.StatusAccepted {
+			t.Fatalf("post %d = %+v", i, rep)
+		}
+	}
+	if rep := w.deliverUpdate(context.Background(), "ws1", b, []byte("over")); rep.code != http.StatusTooManyRequests {
+		t.Errorf("past the inbox's bound = %+v, want 429", rep)
+	}
+}
+
+// A parked durable workspace's posts reach no channel (the core holds no
+// ready row a run owns for it) and are queued for await.
+func TestLinkUpdate_AParkedWorkspacesPostIsQueued(t *testing.T) {
+	g := newLinkRig(t)
+	if a := g.op(t, "ws_a", workspace.OpServerStart, true, workspace.ServerStartArgs{Command: "sleep 60"}); a.class != "" {
+		t.Fatalf("start: %s %s", a.class, a.detail)
+	}
+	g.rows.mu.Lock()
+	for i := range g.rows.rows {
+		if g.rows.rows[i].ID == "ws_a" {
+			g.rows.rows[i].OwnerKind = store.WorkspaceOwnerParked
+			g.rows.rows[i].OwnerRunID = store.WorkspaceParkedKey("ws_a")
+		}
+	}
+	g.rows.mu.Unlock()
+	u, err := g.w.updateURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := post(t, u, []byte(`{"parked":true}`)); code != http.StatusAccepted || body != "" {
+		t.Fatalf("a parked workspace's post = %d %q, want a bare 202", code, body)
+	}
+	if a := awaitUpdate(t, g.w, "ws_a", 5*time.Second); updateText(a) != `{"parked":true}` {
+		t.Fatalf("await = %+v, want the post", a)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 0 {
+		t.Errorf("the update channel holds %q", got)
+	}
+}
+
+// Through the container engine's update relay (run here as a host process)
+// a linked post publishes too; a refusal reaches the application as 429,
+// the only refusal the relay can say.
+func TestLinkUpdate_TheContainerRelayCarriesALinkedPost(t *testing.T) {
+	requirePython(t)
+	g := newLinkRig(t)
+	g.w.opt.Engine = workspace.EngineContainer
+	if code, _ := g.updatePostTo(t, "ws_a", true, `{"n":1}`); code != http.StatusAccepted {
+		t.Fatalf("a linked post through the relay = %d, want 202", code)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 1 || got[0] != `{"n":1}` {
+		t.Fatalf("_ws/ws_a/update holds %q, want the post", got)
+	}
+	u, err := g.w.updateURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := post(t, u, []byte("not json")); code != http.StatusTooManyRequests {
+		t.Errorf("a refused linked post through the relay = %d, want 429", code)
+	}
+	if a := awaitUpdate(t, g.w, "ws_a", 200*time.Millisecond); !a.TimedOut {
+		t.Errorf("await took a linked post: %+v", a)
+	}
+}
+
+// On the host engine a linked process finds loomlink first on its PATH and
+// reaches its workspace's channels with it; an unlinked one finds no
+// loomlink of the worker's.
+func TestLink_ALinkedProcessRunsLoomlinkFromItsPath(t *testing.T) {
+	requirePython(t)
+	g := newLinkRig(t)
+	if got := g.execOutput(t, "ws_a", true, `loomlink publish done '{"via":"loomlink"}' && echo ok`); !strings.HasSuffix(got, "ok") {
+		t.Fatalf("loomlink publish: %q", got)
+	}
+	if got := g.channelHolds(t, "ws_a", "done"); len(got) != 1 || got[0] != `{"via":"loomlink"}` {
+		t.Fatalf("_ws/ws_a/done holds %q", got)
+	}
+	if got := g.execOutput(t, "ws_a", true, "loomlink channels"); !strings.Contains(got, `"control"`) {
+		t.Errorf("loomlink channels: %q", got)
+	}
+	// A kernel started by a linked cell finds it too.
+	a := g.op(t, "ws_a", workspace.OpRunCell, true, workspace.RunCellArgs{Kernel: kernel.Python, Code: "import shutil\nshutil.which('loomlink') is not None", TimeoutMS: 10_000, GraceMS: 2_000})
+	if a.class != "" || !strings.Contains(string(a.output), "True") {
+		t.Errorf("a linked kernel's PATH: %s %s %s", a.class, a.detail, a.output)
+	}
+	got := g.execOutput(t, "ws_b", false, `command -v loomlink || echo none`)
+	if strings.HasPrefix(got, g.w.opt.Root) {
+		t.Errorf("an unlinked exec found the worker's loomlink at %q", got)
 	}
 }

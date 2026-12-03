@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -21,11 +22,11 @@ func TestMcpPrincipalCtx_AMemberSearchesOnlyItsOwnChats(t *testing.T) {
 	if !slices.Contains(member, "user") || !slices.Contains(member, "self") {
 		t.Errorf("a member's MCP History scopes = %v, want [self user]", member)
 	}
-	op := scopesOf(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
+	op := scopesOf(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
 	if !slices.Contains(op, "tenant") || slices.Contains(op, "global") {
 		t.Errorf("a tenant operator's MCP History scopes = %v, want the tenant's chats and not global", op)
 	}
-	admin := scopesOf(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}}))
+	admin := scopesOf(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}}))
 	if !slices.Contains(admin, "tenant") || !slices.Contains(admin, "global") {
 		t.Errorf("an admin's MCP History scopes = %v, want tenant and global", admin)
 	}

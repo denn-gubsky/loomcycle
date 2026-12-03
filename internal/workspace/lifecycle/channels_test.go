@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -308,5 +311,63 @@ func TestOpen_AFailedDeclarationNamesTheOpenWorkspace(t *testing.T) {
 	r, gerr := m.Get(ctx, o, "sim")
 	if gerr != nil || r.State != store.WorkspaceReady || nd.ID != r.ID || nd.Name != "sim" {
 		t.Errorf("the open workspace = %+v, %v; the error named %q (%s)", r, gerr, nd.Name, nd.ID)
+	}
+}
+
+// A workspace opened declaring channels is placed only on a worker with the
+// link; one without channels, or declaring none ({}, stored as none), asks
+// for no label it does not need (RFC HL P2: a container worker without the
+// relay holds none).
+func TestPlaceRequest_AnOpenDeclaringChannelsNeedsTheLink(t *testing.T) {
+	o := Owner{TenantID: "acme", UserID: "alice"}
+	none := store.WorkspaceChannels{}
+	for _, c := range []struct {
+		name string
+		req  OpenRequest
+		want []string
+	}{
+		{"plain", OpenRequest{Name: "w"}, nil},
+		{"git", OpenRequest{Name: "w", Git: &GitOpen{}}, []string{workspace.GitLabel}},
+		{"channels", OpenRequest{Name: "w", Channels: decl("done")}, []string{workspace.LinkLabel}},
+		{"no channels declared", OpenRequest{Name: "w", Channels: &none}, nil},
+		{"git and channels", OpenRequest{Name: "w", Git: &GitOpen{}, Channels: decl("done")}, []string{workspace.GitLabel, workspace.LinkLabel}},
+	} {
+		if got := placeRequest(o, c.req).Labels; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: labels %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A declaration on a workspace whose worker gives its programs no link is
+// refused no_link and stores nothing; declaring none still works.
+func TestSetChannels_AWorkerWithoutTheLinkIsRefused(t *testing.T) {
+	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
+	ctx := context.Background()
+	r := f.open(t, f.run(t, "alice"), "sim")
+	// Attached after the open, so the open is not placed on it (it serves
+	// no op); the row as if that worker held it.
+	r.WorkerID = f.h.AttachBareWorker("nolink", nil)
+	if _, err := f.m.SetChannels(ctx, r, *decl("done")); !errors.Is(err, ErrNoLink) {
+		t.Fatalf("declare on a worker without the link: %v, want ErrNoLink", err)
+	}
+	got, err := f.st.WorkspaceGet(ctx, "acme", r.ID)
+	if err != nil || got.Channels != nil {
+		t.Fatalf("stored channels %#v, %v; want none", got.Channels, err)
+	}
+	if _, err := f.m.SetChannels(ctx, r, store.WorkspaceChannels{}); err != nil {
+		t.Fatalf("declaring none on a worker without the link: %v", err)
+	}
+}
+
+// With only a worker without the link attached, an open declaring channels
+// is refused no_worker naming the link, not the toolchains.
+func TestOpen_WithChannelsNeedsAWorkerWithTheLink(t *testing.T) {
+	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
+	f.h.StopWorker()
+	f.h.WaitAttached(false)
+	f.h.AttachBareWorker("nolink", nil)
+	_, err := f.m.Open(context.Background(), f.run(t, "alice"), OpenRequest{Name: "sim", Toolchains: []string{"python", "node"}, Channels: decl("done")})
+	if dispatch.ClassOf(err) != workspace.ClassNoWorker || !strings.Contains(err.Error(), "link") {
+		t.Fatalf("open with channels on workers without the link: %v, want no_worker naming the link", err)
 	}
 }

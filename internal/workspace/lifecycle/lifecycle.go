@@ -435,6 +435,22 @@ func rootDescription(root string) string {
 	return fmt.Sprintf("on root %q", root)
 }
 
+// placeRequest is what a worker must offer to hold the workspace req opens.
+// A git workspace needs the git label. One opened declaring channels needs
+// the link: on a worker without it its programs could never publish, and
+// the run would wait on channels nothing feeds. `{}` declares none (it is
+// stored as no declaration), so it asks for nothing.
+func placeRequest(o Owner, req OpenRequest) dispatch.PlaceRequest {
+	place := dispatch.PlaceRequest{TenantID: o.TenantID, UserID: o.UserID, Root: req.Root, Toolchains: req.Toolchains, Engine: req.Engine}
+	if req.Git != nil {
+		place.Labels = append(place.Labels, workspace.GitLabel)
+	}
+	if req.Channels != nil && len(*req.Channels) > 0 {
+		place.Labels = append(place.Labels, workspace.LinkLabel)
+	}
+	return place
+}
+
 // openPlaced places and makes a new workspace of lifetime for the run.
 func (m *Manager) openPlaced(ctx context.Context, o Owner, req OpenRequest, lifetime string) (store.WorkspaceRow, error) {
 	req.Lifetime = lifetime
@@ -446,7 +462,6 @@ func (m *Manager) openPlaced(ctx context.Context, o Owner, req OpenRequest, life
 		// (RFC GW §5.5).
 		req.Toolchains = req.Template.Toolchains
 	}
-	place := dispatch.PlaceRequest{TenantID: o.TenantID, UserID: o.UserID, Root: req.Root, Toolchains: req.Toolchains, Engine: req.Engine}
 	if req.Git != nil {
 		if req.Template != nil {
 			return store.WorkspaceRow{}, fmt.Errorf("%w: a git workspace does not start from a template", ErrInvalidGitOpen)
@@ -454,9 +469,8 @@ func (m *Manager) openPlaced(ctx context.Context, o Owner, req OpenRequest, life
 		if err := req.Git.check(); err != nil {
 			return store.WorkspaceRow{}, err
 		}
-		place.Labels = []string{workspace.GitLabel}
 	}
-	cands, err := m.disp.Place(ctx, place)
+	cands, err := m.disp.Place(ctx, placeRequest(o, req))
 	if err != nil {
 		return store.WorkspaceRow{}, err
 	}

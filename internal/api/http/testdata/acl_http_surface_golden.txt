@@ -88,6 +88,7 @@ GET /v1/_authgate/x/identities	substrate:tenant	false	manage principal:user:*
 GET /v1/_authgate/x/invites	substrate:tenant	false	manage principal:user:*
 GET /v1/_authgate/x/tenant-status	substrate:tenant	false	manage principal:user:*
 GET /v1/_channels	substrate:tenant	false	subscribe channel:*
+GET /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	subscribe channel:*
 GET /v1/_channels/c/peek	substrate:tenant	false	subscribe channel:c
 GET /v1/_channels/x/peek	substrate:tenant	false	subscribe channel:x
 GET /v1/_clientdef/names	substrate:tenant	false	read def:client/*
@@ -264,6 +265,7 @@ HEAD /v1/_authgate/x/identities	substrate:tenant	false	manage principal:user:*
 HEAD /v1/_authgate/x/invites	substrate:tenant	false	manage principal:user:*
 HEAD /v1/_authgate/x/tenant-status	substrate:tenant	false	manage principal:user:*
 HEAD /v1/_channels	substrate:tenant	false	subscribe channel:*
+HEAD /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	subscribe channel:*
 HEAD /v1/_channels/c/peek	substrate:tenant	false	subscribe channel:c
 HEAD /v1/_channels/x/peek	substrate:tenant	false	subscribe channel:x
 HEAD /v1/_clientdef/names	substrate:tenant	false	read def:client/*
@@ -479,6 +481,8 @@ POST /v1/_channels/_broadcast	substrate:tenant	false	broadcast channel:*
 POST /v1/_channels/_broadcast/x	substrate:tenant	false	broadcast channel:*
 POST /v1/_channels/_broadcast/x/y	substrate:tenant	false	broadcast channel:*
 POST /v1/_channels/_broadcast/x/y/z	substrate:tenant	false	broadcast channel:*
+POST /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	manage channel:_workspace
+POST /v1/_channels/_workspace/x/y/x/y/peek	substrate:tenant	false	manage channel:_workspace
 POST /v1/_channels/c/ack	substrate:tenant	false	ack channel:c
 POST /v1/_channels/c/ack/x	substrate:tenant	false	ack channel:c
 POST /v1/_channels/c/ack/x/y	substrate:tenant	false	ack channel:c

@@ -31,7 +31,7 @@ func (d *dupRunner) RunOnce(_ context.Context, in runner.RunInput, _ runner.RunC
 func startTestServerWithRunnerAndConnector(t *testing.T, r runner.Runner, mc connector.Connector) loomcyclepb.LoomcycleClient {
 	t.Helper()
 	adapter := New(Config{Store: newTestStore(t), CancelReg: cancel.NewRegistry(), Runner: r, Connector: mc})
-	grpcSrv := googlegrpc.NewServer()
+	grpcSrv := googlegrpc.NewServer(compatModeServerOpts()...)
 	loomcyclepb.RegisterLoomcycleServer(grpcSrv, adapter)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

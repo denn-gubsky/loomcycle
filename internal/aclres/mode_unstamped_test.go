@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/authz/authztest"
 )
 
 // A request that reaches an evaluation with no stamped mode is decided under
@@ -12,6 +13,7 @@ import (
 // an enforce deployment a question no rule allows is refused even when the
 // scope gate would have let it through (review 2026-11-29, B-5).
 func TestEvaluate_AnUnstampedRequestTakesTheDeploymentsMode(t *testing.T) {
+	authztest.AllowUnstamped(t)
 	r := New(newStore(t), authz.ModeEnforce, 0)
 	p, err := r.Resolve(context.Background(), member("alice"))
 	if err != nil {

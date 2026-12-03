@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -56,7 +57,10 @@ func (h *Host) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	if maxOut <= 0 {
 		maxOut = DefaultMaxOutput
 	}
-	base := hostenv.Scrubbed(nil)
+	base, err := prependPath(hostenv.Scrubbed(nil), req.PathPrefix)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("exec: %w", err)
+	}
 	if err := checkAddedEnv(base, req.Env); err != nil {
 		return ExecResult{}, fmt.Errorf("exec: %w", err)
 	}
@@ -107,6 +111,38 @@ func (h *Host) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 // not set them either: HOME and ENV name files a shell reads, the loader
 // variables code it loads into every process.
 var shellEnv = []string{"HOME", "ENV", "BASH_ENV", "IFS", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"}
+
+// fallbackPath is PATH for a process whose worker has none, beside a
+// prepended folder: what /bin/sh would have searched.
+const fallbackPath = "/usr/local/bin:/usr/bin:/bin"
+
+// prependPath puts dir, a folder of the worker's own, first on base's PATH.
+// A folder PATH cannot name (relative, unclean, with a colon) is refused:
+// it would put other folders, or the command's own directory, first.
+func prependPath(base []string, dir string) ([]string, error) {
+	if dir == "" {
+		return base, nil
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, ":\x00\n") {
+		return nil, fmt.Errorf("%w: %q is not a folder PATH can name", ErrRefused, dir)
+	}
+	out := make([]string, 0, len(base)+1)
+	found := false
+	for _, kv := range base {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok && !found {
+			found = true
+			if v == "" {
+				v = fallbackPath
+			}
+			kv = "PATH=" + dir + ":" + v
+		}
+		out = append(out, kv)
+	}
+	if !found {
+		out = append(out, "PATH="+dir+":"+fallbackPath)
+	}
+	return out, nil
+}
 
 // checkAddedEnv refuses an added variable that is not NAME=value with a
 // plain name, or that names one base already sets or one of shellEnv: what a

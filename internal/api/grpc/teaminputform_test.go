@@ -11,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -63,7 +64,7 @@ func TestGrpcTeamDefRun_InputFormMissingFieldRefusedAsValidation(t *testing.T) {
 	if err := st.TeamDefSetActive(ctx, "acme", "form", row.DefID, "a_test", store.TeamDefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	alice := auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
+	alice := auth.WithPrincipal(authz.WithMode(ctx, authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
 
 	resp, err := adapter.TeamDef(alice, &loomcyclepb.SubstrateRequest{InputJson: []byte(`{"op":"run","name":"form","input":"{\"part\":\"cpu\"}"}`)})
 	if err != nil {

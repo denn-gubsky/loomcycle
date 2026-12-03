@@ -17,10 +17,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 //   - min/max clamps so the user can't drag a pane into oblivion
 //     or off-screen.
 //
-// Self-contained copy (the loomcycle Web UI + @loomcycle/library +
-// @loomcycle/explorer carry the same component); the memory-view package
-// deliberately owns its own copy rather than sharing, so it has no cross-package
-// coupling.
+// Self-contained copy of @loomcycle/explorer's Splitter (the Web UI and
+// @loomcycle/library carry the same component); the memory-view package owns
+// its own copy rather than sharing, so it has no cross-package coupling.
 
 export interface SplitterProps {
   children: [ReactNode, ReactNode];
@@ -41,6 +40,16 @@ export interface SplitterProps {
   // expect a specific class; this lets the caller keep those
   // selectors intact).
   className?: string;
+  // Give the left pane the whole width. The right pane stays MOUNTED (hidden),
+  // so whatever it holds keeps its state for when it comes back.
+  hideRight?: boolean;
+  // Give the right pane the whole width, the mirror of hideRight: the left
+  // pane stays mounted (hidden), and `leftRail` — when given — takes a narrow
+  // column in its place (a collapsed pane's rail).
+  hideLeft?: boolean;
+  leftRail?: ReactNode;
+  // A double-click on the divider (RFC GZ: one of the ways a pane collapses).
+  onHandleDoubleClick?: () => void;
 }
 
 const HANDLE_WIDTH = 6;
@@ -52,24 +61,36 @@ export default function Splitter({
   minRightWidth = 240,
   storageKey,
   className,
+  hideRight = false,
+  hideLeft = false,
+  leftRail,
+  onHandleDoubleClick,
 }: SplitterProps) {
-  const [leftWidth, setLeftWidth] = useState<number>(() => {
+  const restore = (): number => {
     if (storageKey) {
       const stored = localStorage.getItem(storageKey);
       const n = stored ? parseInt(stored, 10) : NaN;
       if (Number.isFinite(n) && n >= minLeftWidth) return n;
     }
     return defaultLeftWidth;
-  });
+  };
+  const [leftWidth, setLeftWidth] = useState<number>(restore);
+  // A host that switches layouts passes a different key per layout; each
+  // remembers its own width.
+  const [widthKey, setWidthKey] = useState(storageKey);
+  if (widthKey !== storageKey) {
+    setWidthKey(storageKey);
+    setLeftWidth(restore());
+  }
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
 
   // Persist on every settled width. Debouncing isn't needed — drag
   // already produces a single final settle via pointerup.
   useEffect(() => {
-    if (!storageKey || dragging) return;
+    if (!storageKey || dragging || widthKey !== storageKey) return;
     localStorage.setItem(storageKey, String(Math.round(leftWidth)));
-  }, [storageKey, leftWidth, dragging]);
+  }, [storageKey, widthKey, leftWidth, dragging]);
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
@@ -104,11 +125,26 @@ export default function Splitter({
       ref={containerRef}
       className={`splitter ${className ?? ""} ${dragging ? "dragging" : ""}`}
       style={{
-        gridTemplateColumns: `${leftWidth}px ${HANDLE_WIDTH}px 1fr`,
+        // The drag clamps against the container, but a remembered width can come
+        // from a wider host or a since-narrowed window — so CSS clamps it again
+        // against the container as it is now.
+        // A hidden pane is not a grid item, so a hidden left pane leaves the
+        // rail (when there is one) in the first column.
+        gridTemplateColumns: hideRight
+          ? "1fr 0 0"
+          : hideLeft
+            ? leftRail
+              ? "auto 1fr"
+              : "1fr"
+            : `min(${leftWidth}px, calc(100% - ${minRightWidth + HANDLE_WIDTH}px)) ${HANDLE_WIDTH}px 1fr`,
       }}
     >
-      <div className="splitter-pane splitter-left">{children[0]}</div>
+      <div className="splitter-pane splitter-left" hidden={hideLeft && !hideRight}>
+        {children[0]}
+      </div>
+      {hideLeft && !hideRight && leftRail}
       <div
+        hidden={hideRight || hideLeft}
         className="splitter-handle"
         role="separator"
         aria-orientation="vertical"
@@ -117,8 +153,11 @@ export default function Splitter({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onDoubleClick={onHandleDoubleClick}
       />
-      <div className="splitter-pane splitter-right">{children[1]}</div>
+      <div className="splitter-pane splitter-right" hidden={hideRight}>
+        {children[1]}
+      </div>
     </div>
   );
 }

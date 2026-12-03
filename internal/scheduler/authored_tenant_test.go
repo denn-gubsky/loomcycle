@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -30,7 +31,8 @@ func TestScheduler_NonAdminAuthoredScheduleFiresInTheAuthorsTenant(t *testing.T)
 	as := func(tenant string, scope string) context.Context {
 		ctx := tools.WithScheduleDefPolicy(context.Background(), tools.ScheduleDefPolicyValue{Scopes: []string{"any"}, SelfName: "orchestrator"})
 		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test", TenantID: tenant})
-		return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "op-" + tenant, Scopes: []string{scope}})
+		// No set on the principal: the decision is compat's, stamped as a surface would.
+		return auth.WithPrincipal(authz.WithMode(ctx, authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "op-" + tenant, Scopes: []string{scope}})
 	}
 	body := `"agent":"digest","schedule":"0 9 * * 1"`
 	exec := func(ctx context.Context, in string) {

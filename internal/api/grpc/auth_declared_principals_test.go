@@ -14,6 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -43,6 +44,7 @@ func TestGrpcAuth_DeclaredPrincipalsTurnAuthOn(t *testing.T) {
 	}
 	httpSrv := lchttp.New(cfg, oneProvider{&answerProvider{}}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 	adapter := New(Config{
+		ACLMode:           authz.ModeCompat,
 		Store:             st,
 		CancelReg:         cancel.NewRegistry(),
 		Connector:         httpSrv,

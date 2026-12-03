@@ -53,8 +53,10 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if !s.authConfigured(r.Context()) {
 			// No shared secret, principal or admin token → open mode (dev). Startup
 			// logged a warning. No principal is stamped; run-creation
-			// sites fall back to the wire user_id/tenant_id unchanged.
-			next.ServeHTTP(w, r)
+			// sites fall back to the wire user_id/tenant_id unchanged. With
+			// nobody to compile a set for, every question is decided as
+			// compat, stamped here so no evaluation reaches ModeOf's floor.
+			next.ServeHTTP(w, r.WithContext(authz.WithMode(r.Context(), authz.ModeCompat)))
 			return
 		}
 		p, ui, ok := s.authenticateRequest(r)

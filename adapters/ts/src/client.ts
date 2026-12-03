@@ -158,6 +158,8 @@ import type {
   ChannelPeekResult,
   ListTeamChannelsOptions,
   PeekTeamChannelOptions,
+  PeekWorkspaceChannelOptions,
+  WorkspaceChannelPeekResult,
   ReleaseTeamChannelOptions,
   TeamChannelPeekResult,
   TeamChannelReleaseResult,
@@ -3101,7 +3103,15 @@ export class LoomcycleClient {
   async listMemoryEntries(
     scope: string,
     scopeID: string,
-    opts?: { prefix?: string; limit?: number; tenant?: string; signal?: AbortSignal },
+    opts?: {
+      prefix?: string;
+      limit?: number;
+      /** Return only keys after this one, in key order: pass a page's
+       *  `next_after` to read on, or a key past a group to skip it. */
+      after?: string;
+      tenant?: string;
+      signal?: AbortSignal;
+    },
   ): Promise<MemoryEntriesResponse> {
     const params = LoomcycleClient.memoryFocusQuery(opts?.tenant);
     if (opts?.prefix) params.set("prefix", opts.prefix);
@@ -3110,6 +3120,7 @@ export class LoomcycleClient {
     // semantic is unclear) or `limit=-N` (server rejects). Only send the
     // param when the caller passed a meaningful positive number.
     if (opts?.limit && opts.limit > 0) params.set("limit", String(opts.limit));
+    if (opts?.after) params.set("after", opts.after);
     const qs = params.toString();
     const path = `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/keys${qs ? "?" + qs : ""}`;
     return jsonFetch<MemoryEntriesResponse>(this.ctx, path, opts);
@@ -5402,6 +5413,30 @@ export class LoomcycleClient {
     if (opts.maxMessages) params.push(`max_messages=${opts.maxMessages}`);
     if (params.length > 0) path += `?${params.join("&")}`;
     return jsonFetch<ChannelPeekResult>(this.ctx, path, { signal: opts.signal });
+  }
+
+  /** Read messages on a workspace's own channel without moving any cursor
+   *  (GET /v1/_channels/_workspace/{id}/{name}/peek). `workspaceId` is the
+   *  workspace's id from {@link LoomcycleClient.listChannels} (a descriptor's
+   *  `workspace.id`), `name` the channel's name in the workspace, `_runtime`
+   *  included.
+   *
+   *  Messages come oldest first; pass `next_cursor` back as `fromCursor` for
+   *  the next page. A workspace the caller may not see, a channel it does not
+   *  declare and a gone workspace all raise a {@link NotFoundError} (code
+   *  `workspace_channel_not_found`). {@link LoomcycleClient.peekChannel} keeps
+   *  refusing the stored `_ws/` name. Read-only. */
+  async peekWorkspaceChannel(
+    workspaceId: string,
+    name: string,
+    opts: PeekWorkspaceChannelOptions = {},
+  ): Promise<WorkspaceChannelPeekResult> {
+    let path = `/v1/_channels/_workspace/${encodeURIComponent(workspaceId)}/${encodeURIComponent(name)}/peek`;
+    const params: string[] = [];
+    if (opts.fromCursor) params.push(`from_cursor=${encodeURIComponent(opts.fromCursor)}`);
+    if (opts.maxMessages) params.push(`max_messages=${opts.maxMessages}`);
+    if (params.length > 0) path += `?${params.join("&")}`;
+    return jsonFetch<WorkspaceChannelPeekResult>(this.ctx, path, { signal: opts.signal });
   }
 
   /** List the channels a team declares for itself, with each one's

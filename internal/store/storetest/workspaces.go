@@ -54,6 +54,8 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ChannelDropPrefixTakesHookProgress":     testWorkspaceChannelDropPrefixTakesHookProgress,
 		"ChannelDropOneChannelTakesOnlyThatName": testWorkspaceChannelDropOneChannelTakesOnlyThatName,
 		"ChannelOrphanPrefixesNamesOnlyRowless":  testWorkspaceChannelOrphanPrefixesNamesOnlyRowlessWorkspaces,
+		// RFC HL P2, PR 9: the Channels page lists every declaring row.
+		"ListDeclaringChannelsTakesEveryTenantAndState": testWorkspaceListDeclaringChannelsTakesEveryTenantAndState,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)

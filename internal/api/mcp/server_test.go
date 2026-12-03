@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/directory"
@@ -500,7 +501,8 @@ func (m *mockConnector) BroadcastChannels(context.Context, connector.ChannelBroa
 // captured separately.
 func driveServer(t *testing.T, srv *Server, input string) (responses []loommcp.Response, notifications []loommcp.Notification) {
 	t.Helper()
-	return driveServerCtx(t, srv, context.Background(), input)
+	// The stdio peer: no principal, the compat mode the boot stamps on it.
+	return driveServerCtx(t, srv, authz.WithMode(context.Background(), authz.ModeCompat), input)
 }
 
 // driveServerCtx is driveServer with a caller-supplied base ctx — used to drive
@@ -642,7 +644,7 @@ func TestServer_ToolsList_ReturnsFullCatalogue(t *testing.T) {
 // with TestServer_ToolsList_ReturnsFullCatalogue (no principal → full set).
 func TestServer_ToolsList_FiltersAdminToolsForTenant(t *testing.T) {
 	srv := New(Config{Connector: &mockConnector{}, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"substrate:tenant"}})
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"
 	resps, _ := driveServerCtx(t, srv, ctx, in)
@@ -677,7 +679,7 @@ func TestServer_ToolsList_FiltersAdminToolsForTenant(t *testing.T) {
 // (pause_runtime returns a tool result instead of mcpErrForbidden).
 func TestServer_ToolsCall_GatesAdminToolForTenant(t *testing.T) {
 	srv := New(Config{Connector: &mockConnector{}, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"substrate:tenant"}})
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pause_runtime","arguments":{}}}` + "\n"
 	resps, _ := driveServerCtx(t, srv, ctx, in)
@@ -857,7 +859,7 @@ func TestServer_SpawnRun_CarriesImageSegment(t *testing.T) {
 func TestServer_SpawnRun_AppliesPrincipalOverWireIdentity(t *testing.T) {
 	mc := &mockConnector{spawnResult: connector.SpawnRunResult{Status: "completed"}}
 	srv := New(Config{Connector: mc, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate}}) // real (non-legacy) principal
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_run","arguments":{"agent":"qa","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}],"tenant_id":"evil","user_id":"mallory"}}}` + "\n"
 	driveServerCtx(t, srv, ctx, in)
@@ -873,7 +875,7 @@ func TestServer_SpawnRun_AppliesPrincipalOverWireIdentity(t *testing.T) {
 func TestServer_SpawnRun_LegacyHonorsWireUserID(t *testing.T) {
 	mc := &mockConnector{spawnResult: connector.SpawnRunResult{Status: "completed"}}
 	srv := New(Config{Connector: mc, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "default", Subject: "default", Scopes: []string{auth.ScopeAdmin}, Legacy: true})
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_run","arguments":{"agent":"qa","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}],"tenant_id":"ignored","user_id":"exp1"}}}` + "\n"
 	driveServerCtx(t, srv, ctx, in)
@@ -903,7 +905,7 @@ func TestServer_SpawnRun_NoPrincipalPassesWireThrough(t *testing.T) {
 func TestServer_SpawnRun_ContinuationSkipsOverride(t *testing.T) {
 	mc := &mockConnector{spawnResult: connector.SpawnRunResult{Status: "completed"}}
 	srv := New(Config{Connector: mc, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate}})
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_run","arguments":{"session_id":"s_prior","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}],"tenant_id":"wire-t"}}}` + "\n"
 	driveServerCtx(t, srv, ctx, in)
@@ -919,7 +921,7 @@ func TestServer_SpawnRun_ContinuationSkipsOverride(t *testing.T) {
 func TestServer_SpawnRuns_AppliesPrincipalToEachChild(t *testing.T) {
 	mc := &mockConnector{batchResult: connector.BatchSpawnResult{}}
 	srv := New(Config{Connector: mc, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate}})
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"spawn_runs","arguments":{"spawns":[{"agent":"a","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}],"tenant_id":"evil"},{"agent":"b","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}],"tenant_id":"evil2","user_id":"mallory"}]}}}` + "\n"
 	driveServerCtx(t, srv, ctx, in)
@@ -1461,6 +1463,8 @@ func TestServer_ListChannels_DispatchesToConnector(t *testing.T) {
 				{Name: "alpha", MessageCount: 5},
 				// A document's change feed is never shown to an agent.
 				{Name: "documents/0101a323877fa6c3c57ab25245bac110/chunks", MessageCount: 3, Source: connector.ChannelSourceDocument},
+				// Nor a workspace's own channel: its run's and its application's.
+				{Name: "_ws/ws_1/done", MessageCount: 1, Source: connector.ChannelSourceWorkspace},
 				{Name: "beta", MessageCount: 0},
 			},
 		},
@@ -1924,7 +1928,7 @@ func (m *mockConnector) DeleteConfiguredRun(context.Context, string) error { ret
 func TestServer_AReadOnlyMemberCannotStartARun(t *testing.T) {
 	conn := &mockConnector{}
 	srv := New(Config{Connector: conn, Logger: discardLogger()})
-	ctx := auth.WithPrincipal(context.Background(),
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsRead}})
 
 	resps, _ := driveServerCtx(t, srv, ctx, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
@@ -2061,7 +2065,7 @@ func TestRetentionOverrideTool_DelegatesToTheConnector(t *testing.T) {
 // do not see it listed.
 func TestRetentionOverrideTool_IsOperatorOnly(t *testing.T) {
 	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
 	}
 	for what, tc := range map[string]struct {
 		ctx  context.Context

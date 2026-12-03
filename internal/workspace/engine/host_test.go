@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,5 +132,42 @@ func TestHost_ExecRefusesAMalformedOrOverridingVariable(t *testing.T) {
 		if _, serr := os.Stat(marker); serr == nil {
 			t.Fatalf("%q: the refused command ran", kv)
 		}
+	}
+}
+
+// PathPrefix puts the worker's folder first on PATH, before what the
+// scrubbed environment carries, for exec and for a started program alike;
+// a folder PATH cannot name is refused before anything runs.
+func TestHost_PathPrefixGoesFirstOnPath(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	bin := t.TempDir()
+	res, err := (&Host{}).Exec(context.Background(), ExecRequest{Dir: t.TempDir(), Command: `printf '%s' "$PATH"`, Timeout: 5 * time.Second, PathPrefix: bin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(res.Output); got != bin+":/usr/bin:/bin" {
+		t.Errorf("exec PATH = %q, want %q first", got, bin)
+	}
+	p, err := (&Host{}).Start(context.Background(), StartRequest{Dir: t.TempDir(), Root: t.TempDir(), Argv: []string{"/bin/sh", "-c", `printf '%s' "$PATH"`}, PathPrefix: bin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(p.Stdout())
+	<-p.Done()
+	if got := string(b); got != bin+":/usr/bin:/bin" {
+		t.Errorf("start PATH = %q, want %q first", got, bin)
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	for _, bad := range []string{"relative/bin", "/a/../b", "/a:/b", "/a\n"} {
+		if _, err := (&Host{}).Exec(context.Background(), ExecRequest{Dir: dir, Command: "touch " + marker, Timeout: 5 * time.Second, PathPrefix: bad}); !errors.Is(err, ErrRefused) {
+			t.Errorf("exec with PathPrefix %q: err = %v, want ErrRefused", bad, err)
+		}
+		if _, err := (&Host{}).Start(context.Background(), StartRequest{Dir: dir, Root: dir, Argv: []string{"/bin/sh", "-c", "touch " + marker}, PathPrefix: bad}); !errors.Is(err, ErrRefused) {
+			t.Errorf("start with PathPrefix %q: err = %v, want ErrRefused", bad, err)
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a refused command ran")
 	}
 }

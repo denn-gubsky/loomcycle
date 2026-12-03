@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/skillmatch"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -20,7 +21,7 @@ import (
 // If a future tool grows a new policy value, add the attach to
 // operatorCtx and the assertion here in the same change.
 func TestOperatorCtx_AttachesAllRequiredPolicies(t *testing.T) {
-	ctx := operatorCtx(context.Background())
+	ctx := operatorCtx(authz.WithMode(context.Background(), authz.ModeCompat))
 
 	// RunIdentity: scope=user memory ops derive scope_id from
 	// UserID; scope=agent ops use AgentID via tools.AgentName.
@@ -135,8 +136,8 @@ func TestOperatorCtx_AttachesAllRequiredPolicies(t *testing.T) {
 // historical operatorCtx — same synthetic identity, same full-operator
 // policies. A drift here would change behavior for every stdio MCP launch.
 func TestMcpPrincipalCtx_NoPrincipal_MatchesOperatorCtx(t *testing.T) {
-	got := mcpPrincipalCtx(context.Background())
-	want := operatorCtx(context.Background())
+	got := mcpPrincipalCtx(authz.WithMode(context.Background(), authz.ModeCompat))
+	want := operatorCtx(authz.WithMode(context.Background(), authz.ModeCompat))
 
 	g, w := tools.RunIdentity(got), tools.RunIdentity(want)
 	if g.UserID != w.UserID || g.AgentID != w.AgentID || g.TenantID != w.TenantID {
@@ -165,7 +166,7 @@ func TestMcpPrincipalCtx_NoPrincipal_MatchesOperatorCtx(t *testing.T) {
 // mcpPrincipalCtx back to operatorUserID must break this test.
 func TestMcpPrincipalCtx_AuthenticatedPrincipal_KeysOnSubject(t *testing.T) {
 	p := auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeAdmin}}
-	ctx := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), p))
+	ctx := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 
 	rid := tools.RunIdentity(ctx)
 	if rid.UserID != "alice" {
@@ -197,9 +198,9 @@ func historyHasScope(scopes []string, want string) bool {
 }
 
 func TestMcpPrincipalCtx_NonAdminPrincipal_DeniesOperatorPlane(t *testing.T) {
-	admin := mcpPrincipalCtx(auth.WithPrincipal(context.Background(),
+	admin := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}}))
-	tenant := mcpPrincipalCtx(auth.WithPrincipal(context.Background(),
+	tenant := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
 		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"substrate:tenant"}}))
 
 	// Operator plane: admin yes, tenant no.
@@ -239,7 +240,7 @@ func TestMcpPrincipalCtx_NonAdminPrincipal_DeniesOperatorPlane(t *testing.T) {
 // upstream (e.g., cancellation, request ID) survive.
 func TestOperatorCtx_PreservesParentValues(t *testing.T) {
 	type customKey struct{}
-	parent := context.WithValue(context.Background(), customKey{}, "parent-marker")
+	parent := context.WithValue(authz.WithMode(context.Background(), authz.ModeCompat), customKey{}, "parent-marker")
 	enriched := operatorCtx(parent)
 	if got, _ := enriched.Value(customKey{}).(string); got != "parent-marker" {
 		t.Errorf("operatorCtx dropped parent ctx value; got %q want %q", got, "parent-marker")
@@ -272,7 +273,7 @@ func TestMCPPolicies_TenantTokenMayWriteMemorySqlAndDocuments(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := auth.Principal{TenantID: "acme", Subject: "alice", Scopes: tc.scopes}
-			ctx := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), p))
+			ctx := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 
 			mem := tools.PolicyOf(ctx).Memory.AllowedScopes
 			if !containsStr(mem, "tenant") {
@@ -304,7 +305,7 @@ func TestMCPPolicies_TenantTokenMayWriteMemorySqlAndDocuments(t *testing.T) {
 // `run` would trade a clear "not configured" refusal for a confusing "requires an
 // active run" one.
 func TestMCPPolicies_SqlScopesOmitsRun(t *testing.T) {
-	ctx := operatorCtx(context.Background())
+	ctx := operatorCtx(authz.WithMode(context.Background(), authz.ModeCompat))
 	if containsStr(tools.PolicyOf(ctx).SqlMem.AllowedScopes, "run") {
 		t.Error("sql_scopes should not include `run` on a plane that has no run")
 	}
@@ -332,14 +333,14 @@ func TestMcpPrincipalCtx_StampsIsolatedBit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := auth.Principal{TenantID: "acme", Subject: "alice", Scopes: tc.scopes}
-			ctx := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), p))
+			ctx := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 			if got := tools.RunIdentity(ctx).Isolated; got != tc.want {
 				t.Errorf("RunIdentity.Isolated = %v, want %v (the isolation confinement would be wrong for this principal)", got, tc.want)
 			}
 		})
 	}
 	// No-principal operator path is never isolated (full operator authority).
-	if tools.RunIdentity(operatorCtx(context.Background())).Isolated {
+	if tools.RunIdentity(operatorCtx(authz.WithMode(context.Background(), authz.ModeCompat))).Isolated {
 		t.Error("operatorCtx (no-principal) must never be isolated")
 	}
 }

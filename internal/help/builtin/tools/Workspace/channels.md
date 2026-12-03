@@ -28,6 +28,10 @@ released, and when a durable one is parked: the next run declares again.
 Declaring needs the `workspace.link` grant and an operator who turned
 `workspace.link` on. It is not offered over the MCP server.
 
+You use the channels with the `Channel` tool as `@<workspace>/<name>`; your
+programs reach them at `LOOMCYCLE_LINK_URL`. Topic `workspace-channels`
+(also `Channel/workspace-channels`) covers both sides.
+
 ## Arguments
 
 - `name` (required) — the workspace, your own.
@@ -46,6 +50,10 @@ Declaring needs the `workspace.link` grant and an operator who turned
 - `invalid_argument` — a name, a direction, a bound or a schema the
   declaration does not take, or more channels than the operator allows
   (`workspace.link.max_channels`, `_runtime` not counted).
+- `no_link` — the workspace's worker gives its programs no link (an
+  older worker, or an engine without it). Release it and open it again
+  with `channels`: an `open` with `channels` is placed only on a worker
+  that has the link, and is refused `no_worker` when none is attached.
 - `not_found` — the run has no workspace of that name.
 - `busy` — another call changed the declaration first; try again.
 

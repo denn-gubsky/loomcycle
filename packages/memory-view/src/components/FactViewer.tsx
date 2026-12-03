@@ -5,13 +5,17 @@ import Splitter from "./Splitter";
 import ChunkDetailPanel from "./ChunkDetailPanel";
 import CoverageBar from "./CoverageBar";
 import RememberBox from "./RememberBox";
+import ActionMenu, { type ActionMenuItem } from "./ActionMenu";
+import { CollapseButton, DetailHeader, MvIcon, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "./Pane";
 import { factVerdict } from "../lib/factVerdict";
 
 // FactViewer — a browse LIST + a detail panel over a scope's entity-tier FACTS
-// (RFC BL P4c / RFC BV). Deliberately minimal per RFC BV: the loomcycle UI shows
-// the supersession chain + relations as a LIST (see ChunkDetailPanel), not a
-// graph canvas — rich graph/timeline views belong to loomboard, which composes
-// this same package.
+// (RFC BL P4c / RFC BV), in the same two-pane shell as the Entries tab: the
+// left pane's toolbar holds the filters and the occasional actions (remember a
+// fact, run a consolidation pass), so the list starts at the top of the page.
+// Deliberately minimal per RFC BV: the supersession chain + relations are a
+// LIST (see ChunkDetailPanel), not a graph canvas — rich graph/timeline views
+// belong to loomboard, which composes this same package.
 //
 // The list is metadata-only (list_facts returns no bodies); clicking a row
 // fetches the body + entity block via get_chunk, exactly as the backend intends.
@@ -26,6 +30,12 @@ export interface FactViewerProps {
 
 type ClassFilter = "" | "derived" | "evidential";
 
+const CLASSES: { value: ClassFilter; label: string; title: string }[] = [
+  { value: "", label: "all", title: "Every class of fact" },
+  { value: "derived", label: "derived", title: "Machine-distilled facts" },
+  { value: "evidential", label: "evidential", title: "Evidential facts — pinned sources" },
+];
+
 export default function FactViewer({ scope = "user", scopeId, onRunConsolidation }: FactViewerProps) {
   const data = useMemoryData();
   const [facts, setFacts] = useState<FactRow[]>([]);
@@ -33,6 +43,8 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
   const [selectedId, setSelectedId] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [listHidden, setListHidden] = usePersistedFlag("loomcycle.memory.collapsed.facts");
+  const [rememberOpen, setRememberOpen] = useState(false);
 
   // Filters. The type box is a SERVER-SIDE exact match (the backend filters
   // `c.type = ?`), debounced so a partial-word keystroke doesn't spam the store.
@@ -44,9 +56,10 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
   // The toggle is how an operator reads what was refused AND why — which is the whole
   // reason a refusal withholds rather than deletes.
   const [includeRefuted, setIncludeRefuted] = useState(false);
-  // Bumped after a verdict is recorded, to re-run the list: withholding a fact removes
+  // Bumped after a verdict or a new fact, to re-run the list: withholding a fact removes
   // it from the default view, and a stale row would still offer to withhold it again.
   const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((n) => n + 1);
 
   useEffect(() => {
     const t = setTimeout(() => setTypeFilter(typeInput.trim()), 300);
@@ -81,112 +94,202 @@ export default function FactViewer({ scope = "user", scopeId, onRunConsolidation
     };
   }, [data, scope, scopeId, typeFilter, classFilter, includeRetired, includeRefuted, reloadKey]);
 
-  return (
-    <div className="fact-view-wrapper">
-      {err && <div className="err memory-err">{err}</div>}
-      <div className="fact-filters">
+  const addItems: ActionMenuItem[] = [
+    {
+      key: "remember",
+      label: "remember a fact…",
+      title: "Write down one sentence to remember, as you want it recorded",
+      run: () => setRememberOpen(true),
+    },
+  ];
+  if (onRunConsolidation) {
+    addItems.push({
+      key: "consolidate",
+      label: "run consolidation…",
+      // Staging, not starting: the host previews the pass before anything spends tokens.
+      title: "Read this subject's unconsolidated chats and distil durable facts. Nothing runs until you confirm it.",
+      run: () => onRunConsolidation(scopeId ?? ""),
+    });
+  }
+
+  const selectedFact = facts.find((f) => f.id === selectedId);
+
+  const list = (
+    <div className="mv-pane">
+      <div className="mv-toolbar">
+        <div className="mv-segmented" role="group" aria-label="Class">
+          {CLASSES.map((c) => (
+            <button
+              key={c.value || "all"}
+              type="button"
+              aria-pressed={classFilter === c.value}
+              className={classFilter === c.value ? "active" : undefined}
+              onClick={() => setClassFilter(c.value)}
+              title={c.title}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <div className="mv-segmented mv-toggles" role="group" aria-label="Include">
+          <button
+            type="button"
+            aria-pressed={includeRetired}
+            className={includeRetired ? "active" : undefined}
+            onClick={() => setIncludeRetired(!includeRetired)}
+            title="Include retired (superseded) facts"
+            aria-label="Include retired facts"
+          >
+            retired
+          </button>
+          <button
+            type="button"
+            aria-pressed={includeRefuted}
+            className={includeRefuted ? "active" : undefined}
+            onClick={() => setIncludeRefuted(!includeRefuted)}
+            title="Include refused facts — withheld from recall, never deleted"
+            aria-label="Include refused facts"
+          >
+            refused
+          </button>
+        </div>
+        <div className="mv-toolbar-actions">
+          <ActionMenu label="Add" items={addItems} />
+          <button type="button" className="mv-icon-btn" onClick={reload} title="Reload" aria-label="Reload">
+            <MvIcon kind="reload" />
+          </button>
+          <CollapseButton label="fact list" onClick={() => setListHidden(true)} />
+        </div>
+      </div>
+      <div className="mv-find" role="search">
         <input
-          type="text"
-          className="fact-type-input"
+          type="search"
+          className="mv-find-input"
           placeholder="type (exact)…"
+          aria-label="Filter facts by type (exact)"
           value={typeInput}
           onChange={(e) => setTypeInput(e.target.value)}
         />
-        <select value={classFilter} onChange={(e) => setClassFilter(e.target.value as ClassFilter)}>
-          <option value="">all classes</option>
-          <option value="derived">derived</option>
-          <option value="evidential">evidential</option>
-        </select>
-        <label className="fact-retired-toggle">
-          <input
-            type="checkbox"
-            checked={includeRetired}
-            onChange={(e) => setIncludeRetired(e.target.checked)}
-          />
-          include retired
-        </label>
-        <label className="fact-retired-toggle">
-          <input
-            type="checkbox"
-            checked={includeRefuted}
-            onChange={(e) => setIncludeRefuted(e.target.checked)}
-          />
-          include refused
-        </label>
       </div>
-      <CoverageBar scope={scope} scopeId={scopeId} reloadKey={reloadKey} />
-      <RememberBox scope={scope} scopeId={scopeId} onRemembered={() => setReloadKey((n) => n + 1)} />
-      {onRunConsolidation && (
-        <div className="fact-consolidate">
-          <button type="button" onClick={() => onRunConsolidation(scopeId ?? "")}>
-            run consolidation…
+      {rememberOpen && (
+        <div className="mv-inline-panel">
+          <RememberBox scope={scope} scopeId={scopeId} onRemembered={reload} />
+          <button
+            type="button"
+            className="mv-icon-btn"
+            onClick={() => setRememberOpen(false)}
+            aria-label="Close remember a fact"
+            title="Close"
+          >
+            <MvIcon kind="close" />
           </button>
-          <span>
-            reads this subject&rsquo;s unconsolidated chats and distils durable facts.
-            Nothing runs until you confirm it.
-          </span>
         </div>
       )}
-      <Splitter
-        className="fact-view"
-        defaultLeftWidth={360}
-        minLeftWidth={240}
-        minRightWidth={360}
-        storageKey="loomcycle.split.facts"
-      >
-        <div className="memory-pane fact-list-pane">
-          <div className="pane-header">
-            <span>
-              facts <code>{scopeId ? `${scope}/${scopeId}` : scope}</code>
-            </span>
-            {loading && <span className="meta">loading…</span>}
-          </div>
-          <ul className="fact-list">
-            {facts.length === 0 && (
-              <li className="empty-row">{loading ? "loading…" : "no facts"}</li>
-            )}
-            {facts.map((f) => (
-              <li
+      <CoverageBar scope={scope} scopeId={scopeId} reloadKey={reloadKey} />
+      <div className="mv-tree-box">
+        {facts.length === 0 ? (
+          <div className="mv-tree-empty">{loading ? "loading…" : "no facts"}</div>
+        ) : (
+          <ul className="etree" role="tree" aria-label="Facts" onKeyDown={treeKeyDown}>
+            {facts.map((f, i) => (
+              <TreeItem
                 key={f.id}
-                className={f.id === selectedId ? "on" : ""}
-                onClick={() => setSelectedId(f.id)}
-              >
-                <span className="fact-row-title">{f.title || f.id}</span>
-                <span className="fact-row-badges">
-                  {f.type && <span className="fact-type-badge">{f.type}</span>}
-                  {f.entity.class === "evidential" && (
-                    <span className="fact-class-badge fact-class-source" title="evidential — a pinned source">
-                      source
-                    </span>
-                  )}
-                  {f.entity.retired && <span className="fact-retired-badge">retired</span>}
-                  {factVerdict(f.entity).state === "withheld" && (
-                    <span className="fact-verdict-badge fact-verdict-withheld" title="refused by a verdict — withheld, not deleted">
-                      refused
-                    </span>
-                  )}
-                </span>
-              </li>
+                depth={0}
+                expandable={false}
+                expanded={false}
+                onToggle={() => {}}
+                selected={f.id === selectedId}
+                onSelect={() => setSelectedId(f.id)}
+                tabbable={f.id === selectedId || (!selectedId && i === 0)}
+                icon={<MvIcon kind="fact" />}
+                name={f.title || f.id}
+                title={f.title || f.id}
+                marks={<FactMarks fact={f} />}
+              />
             ))}
             {truncated && (
-              <li className="empty-row">… more facts hidden (refine the filters or raise the limit)</li>
+              <li role="none" className="mv-tree-note">
+                more facts not shown — refine the filters
+              </li>
             )}
           </ul>
+        )}
+      </div>
+    </div>
+  );
+
+  const detail = (
+    <div className="mv-pane">
+      {!selectedId && <div className="mv-empty">Pick a fact to inspect it.</div>}
+      {selectedId && (
+        <div className="mv-detail">
+          <DetailHeader
+            crumbs={[
+              { label: scope, title: `${scope} scope` },
+              ...(scopeId ? [{ label: scopeId }] : []),
+              { label: "facts" },
+              { label: selectedFact?.title || selectedId, title: selectedId },
+            ]}
+          />
+          <ChunkDetailPanel
+            scope={scope}
+            scopeId={scopeId}
+            chunkId={selectedId}
+            onNavigate={setSelectedId}
+            onVerdictRecorded={reload}
+          />
         </div>
-        <div className="memory-pane fact-detail-pane">
-          <div className="pane-header">fact</div>
-          {!selectedId && <div className="empty">pick a fact to inspect it.</div>}
-          {selectedId && (
-            <ChunkDetailPanel
-              scope={scope}
-              scopeId={scopeId}
-              chunkId={selectedId}
-              onNavigate={setSelectedId}
-              onVerdictRecorded={() => setReloadKey((n) => n + 1)}
-            />
-          )}
-        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mv-console">
+      {err && <div className="err memory-err">{err}</div>}
+      <Splitter
+        className="mv-split"
+        defaultLeftWidth={380}
+        minLeftWidth={260}
+        minRightWidth={360}
+        storageKey="loomcycle.split.facts"
+        hideLeft={listHidden}
+        onHandleDoubleClick={() => setListHidden(true)}
+        leftRail={
+          <PaneRail
+            label="fact list"
+            count={`${facts.length.toLocaleString("en-US")}${truncated ? "+" : ""}`}
+            countLabel={`${facts.length.toLocaleString("en-US")}${truncated ? "+" : ""} facts`}
+            onExpand={() => setListHidden(false)}
+          />
+        }
+      >
+        {list}
+        {detail}
       </Splitter>
     </div>
+  );
+}
+
+// FactMarks are a fact row's badges at its right edge: type, class, retired, refused.
+function FactMarks({ fact: f }: { fact: FactRow }) {
+  return (
+    <span className="etree-marks">
+      {f.type && (
+        <span className="fact-type-badge" title={`type: ${f.type}`}>
+          {f.type}
+        </span>
+      )}
+      {f.entity.class === "evidential" && (
+        <span className="fact-class-badge fact-class-source" title="evidential — a pinned source">
+          source
+        </span>
+      )}
+      {f.entity.retired && <span className="fact-retired-badge">retired</span>}
+      {factVerdict(f.entity).state === "withheld" && (
+        <span className="fact-verdict-badge fact-verdict-withheld" title="refused by a verdict — withheld, not deleted">
+          refused
+        </span>
+      )}
+    </span>
   );
 }

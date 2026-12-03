@@ -20,8 +20,8 @@ import (
 // never a stored channel name.
 type LinkCall struct {
 	// Call is wsspec.LinkCallPublish, LinkCallRead, LinkCallAck,
-	// LinkCallChannels or the worker's own LinkCallNotice; anything else is
-	// the function's to refuse.
+	// LinkCallChannels, LinkCallUpdate or the worker's own LinkCallNotice;
+	// anything else is the function's to refuse.
 	Call    string
 	Channel string
 	// Body is a publish's message.
@@ -69,6 +69,7 @@ const (
 // counted as "link", so a worker cannot grow the metric's labels.
 var linkCalls = map[string]bool{
 	wsspec.LinkCallPublish: true, wsspec.LinkCallRead: true, wsspec.LinkCallAck: true, wsspec.LinkCallChannels: true,
+	wsspec.LinkCallUpdate: true,
 	wsspec.LinkCallNotice: true,
 }
 

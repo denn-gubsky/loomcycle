@@ -200,7 +200,7 @@ func (w *worker) exec(ctx context.Context, id, root string, raw []byte, linked b
 		dir = d
 	}
 	res, err := w.engine.Exec(ctx, engine.ExecRequest{Workspace: id, Root: root, Dir: dir, Command: in.Command, Timeout: time.Duration(in.TimeoutMS) * time.Millisecond,
-		Env: w.linkEnv(id, linked)})
+		Env: w.linkEnv(ctx, id, root, linked), PathPrefix: w.linkPath(linked)})
 	switch {
 	case errors.Is(err, engine.ErrRefused):
 		return refuse(workspace.ClassRefused, "%v", err)

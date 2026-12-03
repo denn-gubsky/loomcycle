@@ -18,10 +18,20 @@ const (
 	LinkCallAck = "ack"
 	// LinkCallChannels answers the workspace's declaration.
 	LinkCallChannels = "channels"
+	// LinkCallUpdate is a post to the workspace's update address, carried
+	// by the worker and never named by an application on its link (RFC HL
+	// D9, plan B12): a publish on UpdateChannel when the workspace declares
+	// it from: app, else refused not_declared, and the worker queues the
+	// post for await as it did before the link.
+	LinkCallUpdate = "update"
 	// LinkCallNotice carries one of the worker's own notices (notices.go):
 	// never an application's call, so the worker's address refuses it.
 	LinkCallNotice = "notice"
 )
+
+// UpdateChannel is the declared channel a linked workspace's update address
+// publishes on (RFC HL D9).
+const UpdateChannel = "update"
 
 // The bounds on a read (RFC HL P2 plan, ruling 10).
 const (

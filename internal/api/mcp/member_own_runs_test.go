@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 func memberPrincipalCtx(t *testing.T, tenant, subject string) context.Context {
@@ -14,7 +15,7 @@ func memberPrincipalCtx(t *testing.T, tenant, subject string) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: subject, Scopes: scopes})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: subject, Scopes: scopes})
 }
 
 // A member (non-isolated) watching another user's run transitions is refused

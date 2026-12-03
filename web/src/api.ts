@@ -1922,7 +1922,31 @@ export interface ChannelDescriptor {
   // "runtime" (substrate, CRUD-mutable), "orphan" (no declaration —
   // just persisted messages from a removed/renamed channel).
   // "document": a document's change feed (documents/<id>/chunks), hidden by default.
-  source?: "yaml" | "runtime" | "orphan" | "document" | string;
+  // "workspace": a workspace's own channel (RFC HL), declared on the workspace
+  // and read-only here; `workspace` says which and how.
+  source?: "yaml" | "runtime" | "orphan" | "document" | "workspace" | string;
+  workspace?: ChannelWorkspace;
+}
+
+// ChannelWorkspace is a workspace's own channel's declaration in the listing.
+// The agent names the channel @<name>/<channel>; the store keeps it as
+// _ws/<id>/<channel>.
+export interface ChannelWorkspace {
+  id: string;
+  name: string;
+  // Only to a caller who sees every tenant.
+  tenant_id?: string;
+  state: string;
+  owner_run_id?: string;
+  channel: string;
+  // app: the application publishes, the agent reads; agent: the reverse;
+  // runtime: the runtime's notices on _runtime.
+  from: "app" | "agent" | "runtime" | string;
+  wake?: boolean;
+  listen?: boolean;
+  max_per_minute?: number;
+  max_bytes?: number;
+  schema?: unknown;
 }
 
 export interface ListChannelsResponse {
@@ -1933,6 +1957,9 @@ export interface ChannelMessageItem {
   id: string;
   value: unknown;
   published_at: string;
+  // A workspace channel's page names who wrote each message: _workspace_app
+  // (the application), _system (the runtime) or the agent's user.
+  published_by?: string;
 }
 
 export interface ChannelPeekResponse {
@@ -2724,6 +2751,31 @@ export function peekChannel(
   const qs = q.toString();
   return jsonFetch<ChannelPeekResponse>(
     `/v1/_channels/${encodeURIComponent(name)}/peek${qs ? "?" + qs : ""}`,
+  );
+}
+
+// A page of a workspace's own channel (RFC HL), oldest first, read by the
+// workspace's id and the channel's name in it — never by its stored _ws/ name,
+// which the peek above refuses. Reading moves no cursor.
+export interface WorkspaceChannelPeekResponse {
+  workspace_id: string;
+  workspace: string;
+  channel: string;
+  messages: ChannelMessageItem[];
+  next_cursor?: string;
+}
+
+export function peekWorkspaceChannel(
+  workspaceID: string,
+  channel: string,
+  opts: { maxMessages?: number; fromCursor?: string } = {},
+): Promise<WorkspaceChannelPeekResponse> {
+  const q = new URLSearchParams();
+  if (opts.maxMessages !== undefined) q.set("max_messages", String(opts.maxMessages));
+  if (opts.fromCursor) q.set("from_cursor", opts.fromCursor);
+  const qs = q.toString();
+  return jsonFetch<WorkspaceChannelPeekResponse>(
+    `/v1/_channels/_workspace/${encodeURIComponent(workspaceID)}/${encodeURIComponent(channel)}/peek${qs ? "?" + qs : ""}`,
   );
 }
 
