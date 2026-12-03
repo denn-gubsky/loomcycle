@@ -294,3 +294,20 @@ func TestKernel_CellsOfOneKernelRunOneAtATime(t *testing.T) {
 		t.Fatalf("n = %s, want 2: the cells overlapped", value(r))
 	}
 }
+
+// EnvFor is asked for the workspace's id when its kernel starts, and what it
+// answers is in the kernel's environment.
+func TestKernel_StartsWithTheEnvironmentEnvForGives(t *testing.T) {
+	need(t, "python3")
+	f := newFixture(t)
+	var asked atomic.Value
+	f.m = NewManager(Options{Engine: &engine.Host{}, DriverDir: filepath.Join(f.root, ".drivers"), MarkDir: f.root,
+		EnvFor: func(id string) []string {
+			asked.Store(id)
+			return []string{"LOOMCYCLE_LINK_URL=http://127.0.0.1:1/s"}
+		}})
+	r := f.run(t, Python, "import os\nos.environ.get('LOOMCYCLE_LINK_URL')", 10*time.Second)
+	if value(r) != "'http://127.0.0.1:1/s'" || asked.Load() != "ws1" {
+		t.Fatalf("the kernel's variable = %s (asked for %v)", value(r), asked.Load())
+	}
+}

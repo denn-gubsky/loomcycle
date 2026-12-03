@@ -28,13 +28,15 @@ const maxExecTimeout = 24 * time.Hour
 // reach, and fsops refuses `..`, an absolute path elsewhere and a symlink out
 // of it.
 func (w *worker) inWorkspace(ctx context.Context, dir, op string, args, input []byte) answer {
-	return w.inWorkspaceOf(ctx, filepath.Base(dir), dir, op, args, input)
+	return w.inWorkspaceOf(ctx, filepath.Base(dir), dir, op, args, input, false)
 }
 
 // inWorkspaceOf is inWorkspace for workspace id, whose directory dir is not
 // <root>/<id> when id is bound to a root (RFC GW §4.5): the quota and the
 // session are keyed on the id, never on the directory's name.
-func (w *worker) inWorkspaceOf(ctx context.Context, id, dir, op string, args, input []byte) answer {
+// linked is the op's own OpStart.link: an exec it starts is given the link's
+// address.
+func (w *worker) inWorkspaceOf(ctx context.Context, id, dir, op string, args, input []byte, linked bool) answer {
 	st, err := os.Lstat(dir)
 	if err != nil || !st.IsDir() {
 		return refuse(workspace.ClassNotFound, "the workspace is not on this worker")
@@ -53,7 +55,7 @@ func (w *worker) inWorkspaceOf(ctx context.Context, id, dir, op string, args, in
 	var a answer
 	switch op {
 	case workspace.OpExec:
-		a = w.execInQuota(ctx, id, real, raw)
+		a = w.execInQuota(ctx, id, real, raw, linked)
 	case workspace.OpRead:
 		a = readOp(ctx, real, raw)
 	case workspace.OpWrite:
@@ -178,7 +180,7 @@ func hidePaths(a answer, inOutput bool, dirs ...string) answer {
 	return a
 }
 
-func (w *worker) exec(ctx context.Context, id, root string, raw []byte) answer {
+func (w *worker) exec(ctx context.Context, id, root string, raw []byte, linked bool) answer {
 	var in workspace.ExecArgs
 	if a := decodeArgs(raw, &in); a.class != "" {
 		return a
@@ -197,7 +199,8 @@ func (w *worker) exec(ctx context.Context, id, root string, raw []byte) answer {
 		}
 		dir = d
 	}
-	res, err := w.engine.Exec(ctx, engine.ExecRequest{Workspace: id, Root: root, Dir: dir, Command: in.Command, Timeout: time.Duration(in.TimeoutMS) * time.Millisecond})
+	res, err := w.engine.Exec(ctx, engine.ExecRequest{Workspace: id, Root: root, Dir: dir, Command: in.Command, Timeout: time.Duration(in.TimeoutMS) * time.Millisecond,
+		Env: w.linkEnv(id, linked)})
 	switch {
 	case errors.Is(err, engine.ErrRefused):
 		return refuse(workspace.ClassRefused, "%v", err)
@@ -213,8 +216,8 @@ func (w *worker) exec(ctx context.Context, id, root string, raw []byte) answer {
 // measures the workspace again (RFC GW P2, ruling Q2): a command may write
 // past the quota while it runs, and the next write or command is refused
 // until a measurement finds it back under.
-func (w *worker) execInQuota(ctx context.Context, id, real string, raw []byte) answer {
-	return w.commandInQuota(ctx, id, real, func() answer { return w.exec(ctx, id, real, raw) })
+func (w *worker) execInQuota(ctx context.Context, id, real string, raw []byte, linked bool) answer {
+	return w.commandInQuota(ctx, id, real, func() answer { return w.exec(ctx, id, real, raw, linked) })
 }
 
 // commandInQuota runs run, a command or a kernel's cell, as execInQuota

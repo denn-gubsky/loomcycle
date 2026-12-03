@@ -29,6 +29,9 @@ type ExecRequest struct {
 	// Timeout ends the command, and everything it started in its process
 	// group, when it passes. The caller always sets it.
 	Timeout time.Duration
+	// Env is what the engine adds to its own scrubbed environment, each
+	// NAME=value: a linked workspace's link address (RFC HL §3).
+	Env []string
 }
 
 // ExecResult is how a command ended.

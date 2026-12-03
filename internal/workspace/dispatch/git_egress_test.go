@@ -73,7 +73,7 @@ func TestGitEgress_AWorkerOnProtocolV2IsRefusedGitStreams(t *testing.T) {
 	git := &recordingGit{}
 	d.SetGitEgress(git.fn)
 	f := dialFake(t, target, tokAcme)
-	f.attachV("w1", workspace.ProtocolVersion-1)
+	f.attachV("w1", workspace.GitProtocolVersion-1)
 	f.heartbeat(time.Second)
 	_, err := f.egress(gitStart("w1", "ws_a", workspacepb.GitShape_GIT_SHAPE_ADVERTISE_UPLOAD), nil)
 	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "worker_protocol_too_old") {

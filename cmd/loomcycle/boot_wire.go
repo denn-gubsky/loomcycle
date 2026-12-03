@@ -16,12 +16,15 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	toolsa2a "github.com/denn-gubsky/loomcycle/internal/tools/a2a"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/wiring"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 )
 
 // wireMemory is boot phase 6, first part: hand the open store to the
@@ -380,6 +383,21 @@ func (b *boot) wireWorkspaceEgress() {
 	if n := len(eg.Routes); n > 0 {
 		slog.Info("workspace: egress routes", "routes", n)
 	}
+}
+
+// wireWorkspaceLink answers the workers' Link streams (RFC HL §3): a linked
+// workspace's application publishes, reads and acks its declared channels
+// through the channel writer and the bus every other writer uses. Only with
+// workspace.link on; otherwise the dispatcher refuses every call.
+func (b *boot) wireWorkspaceLink() {
+	if b.workspace == nil || b.workspaces == nil || !b.cfg.Workspace.Link.Enabled {
+		return
+	}
+	h := workspacelink.NewHandler(b.storeIface, b.sysPublisher, b.channelBus, b.cfg.ChannelListen.Resolved().MaxWakesPerMinute)
+	b.workspace.SetLink(func(ctx context.Context, row store.WorkspaceRow, c dispatch.LinkCall) dispatch.LinkAnswer {
+		a := h.Serve(ctx, row, workspacelink.Call{Name: c.Call, Channel: c.Channel, Body: c.Body, Wait: c.Wait, Limit: c.Limit, Cursor: c.Cursor})
+		return dispatch.LinkAnswer{Status: a.Status, Body: a.Body, RetryAfter: a.RetryAfter}
+	})
 }
 
 // loadMCPRegistry loads the stored MCP server defs into the dynamic

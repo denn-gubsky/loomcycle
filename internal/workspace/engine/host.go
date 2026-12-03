@@ -56,6 +56,10 @@ func (h *Host) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	if maxOut <= 0 {
 		maxOut = DefaultMaxOutput
 	}
+	base := hostenv.Scrubbed(nil)
+	if err := checkAddedEnv(base, req.Env); err != nil {
+		return ExecResult{}, fmt.Errorf("exec: %w", err)
+	}
 	extra, err := h.egressEnvFor(req.Workspace)
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("exec: %w", err)
@@ -66,7 +70,7 @@ func (h *Host) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 	cmd := exec.CommandContext(runCtx, "/bin/sh", "-c", req.Command)
 	cmd.Dir = req.Dir
 	procgroup.Bind(cmd)
-	cmd.Env = append(hostenv.Scrubbed(nil), extra...)
+	cmd.Env = append(append(base, extra...), req.Env...)
 	out := &capped{max: maxOut}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -96,6 +100,37 @@ func (h *Host) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) {
 		return res, fmt.Errorf("exec: %w", waitErr)
 	}
 	return res, nil
+}
+
+// shellEnv are variables that change what the shell or the loader runs.
+// The scrubbed environment sets none of them but PATH, and an added one may
+// not set them either: HOME and ENV name files a shell reads, the loader
+// variables code it loads into every process.
+var shellEnv = []string{"HOME", "ENV", "BASH_ENV", "IFS", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"}
+
+// checkAddedEnv refuses an added variable that is not NAME=value with a
+// plain name, or that names one base already sets or one of shellEnv: what a
+// caller adds sits beside the scrubbed environment and never replaces PATH,
+// HOME or what the shell and the loader read.
+func checkAddedEnv(base, add []string) error {
+	set := make(map[string]bool, len(base)+len(shellEnv))
+	for _, name := range shellEnv {
+		set[name] = true
+	}
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		set[name] = true
+	}
+	for _, kv := range add {
+		name, _, ok := strings.Cut(kv, "=")
+		if !ok || !plainName(name) {
+			return fmt.Errorf("%w: %q is not NAME=value", ErrRefused, kv)
+		}
+		if set[name] {
+			return fmt.Errorf("%w: %s is the engine's to set", ErrRefused, name)
+		}
+	}
+	return nil
 }
 
 // Forget closes the workspace's egress port; nothing else is left: a host

@@ -12,8 +12,9 @@ import (
 // ProtocolVersion is the workspace worker protocol this build speaks (RFC GW
 // §8). 2 added the worker-to-core Egress stream (RFC GW P4): an older worker
 // has no way out for its sessions, and an older core refuses the stream as
-// unimplemented. 3 added git requests on that stream (RFC GW P11).
-const ProtocolVersion = 3
+// unimplemented. 3 added git requests on that stream (RFC GW P11). 4 added
+// the worker-to-core Link stream and OpStart.link (RFC HL P2).
+const ProtocolVersion = 4
 
 // MinProtocolVersion is the oldest worker protocol the core still attaches:
 // a v2 worker serves everything but git workspaces, so a fleet need not be
@@ -24,6 +25,12 @@ const MinProtocolVersion = 2
 // GitProtocolVersion is the first protocol whose workers make git requests;
 // a git stream from an older worker is refused (ClassProtocolTooOld).
 const GitProtocolVersion = 3
+
+// LinkProtocolVersion is the first protocol whose workers carry a linked
+// workspace's calls on the Link stream (RFC HL §3). A worker of an older
+// one is never placed a workspace with channels, and its Link stream is
+// refused (ClassProtocolTooOld).
+const LinkProtocolVersion = 4
 
 // ClassProtocolTooOld names a refusal of something the worker's protocol
 // predates.

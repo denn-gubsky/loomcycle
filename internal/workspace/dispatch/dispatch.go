@@ -176,6 +176,8 @@ type Dispatcher struct {
 	// egress answers the Egress streams (SetEgress); nil refuses them.
 	egress atomic.Pointer[EgressFunc]
 	git    atomic.Pointer[GitEgressFunc]
+	// link answers the Link streams (SetLink); nil refuses them.
+	link atomic.Pointer[LinkFunc]
 
 	mu      sync.Mutex
 	srv     *grpc.Server
@@ -1173,7 +1175,8 @@ type PlaceRequest struct {
 	// Engine is the least isolating engine accepted; "" accepts any.
 	Engine string
 	// Labels are the labels the worker must have reported, all of them.
-	// workspace.GitLabel also needs workspace.GitProtocolVersion.
+	// workspace.GitLabel also needs workspace.GitProtocolVersion, and
+	// workspace.LinkLabel workspace.LinkProtocolVersion.
 	Labels []string
 }
 
@@ -1204,7 +1207,7 @@ func (d *Dispatcher) Place(ctx context.Context, req PlaceRequest) ([]string, err
 		}
 		carriesAll = carriesAll || ok
 		for _, l := range req.Labels {
-			ok = ok && slices.Contains(w.labels, l) && (l != workspace.GitLabel || w.protocol >= workspace.GitProtocolVersion)
+			ok = ok && slices.Contains(w.labels, l) && w.speaksLabel(l)
 		}
 		if ok {
 			matched = append(matched, cand{id: w.id, cap: w.capacity})
@@ -1253,6 +1256,19 @@ func (d *Dispatcher) Place(ctx context.Context, req PlaceRequest) ([]string, err
 		out[i] = c.id
 	}
 	return out, nil
+}
+
+// speaksLabel reports whether w's protocol carries what label l needs: a
+// worker claiming git or link on a protocol before it would have the
+// workspace's requests refused once placed. Under Dispatcher.mu.
+func (w *worker) speaksLabel(l string) bool {
+	switch l {
+	case workspace.GitLabel:
+		return w.protocol >= workspace.GitProtocolVersion
+	case workspace.LinkLabel:
+		return w.protocol >= workspace.LinkProtocolVersion
+	}
+	return true
 }
 
 // eligible reports whether w may hold a workspace req asks for, before its

@@ -851,6 +851,11 @@ const (
 // GitLabel is the label a worker that serves git workspaces reports.
 const GitLabel = "git"
 
+// LinkLabel is the label a worker that can give a linked workspace's
+// processes the link's address reports (RFC HL §7). A workspace with
+// channels is placed only on such a worker of LinkProtocolVersion or later.
+const LinkLabel = "link"
+
 // GitFetchArgs are a git_fetch_mirror op's arguments.
 type GitFetchArgs struct {
 	Mirror string `json:"mirror"`

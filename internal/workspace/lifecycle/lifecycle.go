@@ -647,7 +647,23 @@ func (m *Manager) Do(ctx context.Context, r store.WorkspaceRow, req dispatch.Req
 		return dispatch.Result{}, fmt.Errorf("%w: %q is %s", ErrNotReady, r.Name, r.State)
 	}
 	req.TenantID, req.UserID, req.WorkspaceID = r.TenantID, r.UserID, r.ID
+	req.Link = linkedOp(r, req.Op)
 	return m.disp.Do(ctx, r.WorkerID, req)
+}
+
+// linkedOp reports whether op, run in r, starts a process that is given the
+// link's address (RFC HL §3, plan B8): a command, a server or a kernel's
+// cell, in a workspace that declares channels. The row is the one the op
+// was read with, so a declaration made since reaches the next such op.
+func linkedOp(r store.WorkspaceRow, op string) bool {
+	if r.Channels == nil || len(*r.Channels) == 0 {
+		return false
+	}
+	switch op {
+	case workspace.OpExec, workspace.OpServerStart, workspace.OpRunCell:
+		return true
+	}
+	return false
 }
 
 // Status reports whether the workspace's directory is on its worker.
