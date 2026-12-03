@@ -16,9 +16,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 TEST_DIR="$(mktemp -d -t loomcycle-webhooks.XXXXXX)"
-PORT=18932
 cleanup() {
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   echo; echo "Test dir kept for inspection: $TEST_DIR"
@@ -28,7 +29,6 @@ trap cleanup EXIT INT TERM
 TOKEN="test-token-$(date +%s)"
 SECRET="whsecret-$(date +%s)"
 DB="$TEST_DIR/data/loomcycle.db"
-BASE="http://127.0.0.1:$PORT"
 adm() { curl -fsS -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$@"; }
 fail() { echo "FAIL ✗ — $1"; exit 1; }
 # GitHub-style HMAC-SHA256 over the raw body.
@@ -47,20 +47,18 @@ echo "[1/8] build"
 go build -o bin/loomcycle ./cmd/loomcycle
 
 echo "[2/8] boot (webhooks enabled, secret allowlisted)"
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_WH_SECRET="$SECRET" \
-LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST="LOOMCYCLE_WH_SECRET" \
-LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
-LOOMCYCLE_AGENTS_ROOT="$SCRIPT_DIR/agents" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-  ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-for i in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && break
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
+start_server() {
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_WH_SECRET="$SECRET" \
+  LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST="LOOMCYCLE_WH_SECRET" \
+  LOOMCYCLE_DATA_DIR="$TEST_DIR/data" \
+  LOOMCYCLE_AGENTS_ROOT="$SCRIPT_DIR/agents" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+    ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
 
 echo "[3/8] create webhookdef (spawn, hmac, GitHub envelope, rate burst=2, body cap 512)"
 CREATE=$(adm -X POST "$BASE/v1/_webhookdef" -d '{
