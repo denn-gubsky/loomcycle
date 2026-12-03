@@ -402,6 +402,12 @@ func (w *worker) linkRequest(ctx context.Context, id, method, path, rawQuery str
 	if code < 100 || code > 599 {
 		code = http.StatusBadGateway
 	}
+	// The core bounds an answer at MaxLinkAnswerBytes as encoded, well
+	// under the gRPC client's 4 MB receive default; one over it is not
+	// passed on.
+	if len(ans.GetBody()) > wsspec.MaxLinkAnswerBytes {
+		return linkText(http.StatusBadGateway, "unavailable", "the runtime's answer is over the link's bound")
+	}
 	return linkReply{code: code, retryAfter: ans.GetRetryAfterS(), body: ans.GetBody()}
 }
 

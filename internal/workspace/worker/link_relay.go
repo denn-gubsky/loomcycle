@@ -10,14 +10,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // linkRelaySource is the relay relayLink starts in a container session,
@@ -37,6 +40,11 @@ const (
 	maxLinkRelayReady = 256
 	// linkRelaySecretLen is the relay's secret path: 256 bits in hex.
 	linkRelaySecretLen = 64
+	// maxLinkRelayAnswer bounds one answer frame the worker sends: an
+	// answer's body, at most wsspec.MaxLinkAnswerBytes, in base64, and
+	// room for the frame's other fields. An answer over it is replaced by
+	// a 502 here; the relay drops one that is not and answers it 502.
+	maxLinkRelayAnswer = wsspec.MaxLinkAnswerBytes*4/3 + 64<<10
 )
 
 // linkRelayCall is one call as the relay frames it.
@@ -62,11 +70,18 @@ type linkRelayAnswer struct {
 // and the worker bounds the calls in flight itself.
 func (w *worker) relayLink(ctx context.Context, id, real string) (string, func(), <-chan struct{}, error) {
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: real,
-		Argv: []string{"python3", "-I", "-c", linkRelaySource, strconv.Itoa(workspace.ChunkSize), strconv.Itoa(maxLinkInFlight)}})
+		Argv: []string{"python3", "-I", "-c", linkRelaySource, strconv.Itoa(workspace.ChunkSize), strconv.Itoa(maxLinkInFlight), strconv.Itoa(maxLinkRelayAnswer)}})
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("starting the link relay: %w", err)
 	}
-	stop := func() { _ = p.Kill() }
+	// stopping tells an end the worker asked for from one it did not: a
+	// relay that ends by itself leaves every process given its address
+	// with a dead one, so that is logged.
+	var stopping atomic.Bool
+	stop := func() {
+		stopping.Store(true)
+		_ = p.Kill()
+	}
 	r := bufio.NewReaderSize(p.Stdout(), maxLinkRelayReady)
 	type ready struct {
 		port   int
@@ -99,6 +114,9 @@ func (w *worker) relayLink(ctx context.Context, id, real string) (string, func()
 	}
 	safego.Go(context.Background(), "workspace.worker.link-relay", func() {
 		w.serveLinkRelay(id, r, p.Stdin())
+		if !stopping.Load() && w.log != nil {
+			w.log.Warn("a workspace's link relay ended by itself; its processes' link address is dead until the next linked process starts one", "workspace_id", id)
+		}
 		stop()
 	})
 	return "http://127.0.0.1:" + strconv.Itoa(rd.port) + "/" + rd.secret, stop, p.Done(), nil
@@ -140,8 +158,9 @@ func (w *worker) serveLinkRelay(id string, r io.Reader, in io.Writer) {
 	defer cancel()
 	answer := func(callID uint32, rep linkReply) {
 		b, err := json.Marshal(linkRelayAnswer{Status: rep.code, RetryAfter: rep.retryAfter, Allow: rep.allow, Body: rep.body})
-		if err != nil {
-			return
+		if err != nil || len(b) > maxLinkRelayAnswer {
+			over := linkText(http.StatusBadGateway, "unavailable", "the runtime's answer is over the link's bound")
+			b, _ = json.Marshal(linkRelayAnswer{Status: over.code, Body: over.body})
 		}
 		var head [9]byte
 		head[0] = 'A'

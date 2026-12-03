@@ -3,7 +3,8 @@
 # address on the session's own loopback and hands each call to the worker,
 # which carries it to the runtime and hands the answer back.
 #
-# argv: the largest body a call carries, and the most calls in flight.
+# argv: the largest body a call carries, the most calls in flight, and the
+# largest answer frame the worker sends.
 #
 # It writes "P<port> <secret>\n" once listening: the address is
 # http://127.0.0.1:<port>/<secret>/. The secret (256 bits, made here) keeps a
@@ -16,8 +17,10 @@
 # where path is what follows the secret. The worker answers on stdin with
 # "A", the id, the length and {status, retry_after, allow, body (base64)}.
 # Calls are answered by id, so a long read does not hold up a publish. Past
-# the bound in flight a call is answered 429 here. The relay ends when its
-# stdin ends or carries anything out of shape.
+# the bound in flight a call is answered 429 here. An answer frame over its
+# bound is read and dropped, and its call answered 502: the relay never ends
+# on one. The relay ends when its stdin ends or carries anything else out of
+# shape.
 import base64
 import hmac
 import json
@@ -31,16 +34,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DRAIN = 256 * 1024
 MAX_TARGET = 4096
-MAX_ANSWER = 2 * 1024 * 1024
 # A read waits up to a minute at the runtime; past this the call is given up.
 ANSWER_WAIT = 120
 
 
 def main():
-    if len(sys.argv) != 3 or not sys.argv[1].isdigit() or not sys.argv[2].isdigit():
-        sys.stderr.write("link relay: takes the body bound and the calls in flight\n")
+    if len(sys.argv) != 4 or not all(a.isdigit() for a in sys.argv[1:]):
+        sys.stderr.write("link relay: takes the body bound, the calls in flight and the answer bound\n")
         return 2
-    limit, inflight = int(sys.argv[1]), int(sys.argv[2])
+    limit, inflight, max_answer = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
     out = sys.stdout.buffer
     src = sys.stdin.buffer
     secret = secrets.token_hex(32).encode()
@@ -57,11 +59,18 @@ def main():
             if len(head) != 9 or head[:1] != b"A":
                 os._exit(0)
             cid, n = struct.unpack(">II", head[1:])
-            if n > MAX_ANSWER:
-                os._exit(0)
-            frame = src.read(n)
-            if len(frame) != n:
-                os._exit(0)
+            frame = None
+            if n > max_answer:
+                left = n
+                while left > 0:
+                    chunk = src.read(min(left, 65536))
+                    if not chunk:
+                        os._exit(0)
+                    left -= len(chunk)
+            else:
+                frame = src.read(n)
+                if len(frame) != n:
+                    os._exit(0)
             with waiting_lock:
                 slot = waiting.pop(cid, None)
             if slot is not None:
@@ -151,6 +160,9 @@ def main():
                 with waiting_lock:
                     waiting.pop(cid, None)
                 self._refuse(504, "unavailable", "the runtime did not answer in time; try again")
+                return
+            if slot[1] is None:
+                self._refuse(502, "unavailable", "the runtime's answer is over the link's bound")
                 return
             try:
                 a = json.loads(slot[1])

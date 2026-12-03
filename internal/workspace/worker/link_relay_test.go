@@ -139,12 +139,17 @@ func TestLinkRelay_AWaitingReadDoesNotHoldUpAPublish(t *testing.T) {
 	}
 }
 
-// Past maxLinkInFlight calls the relay answers a call 429 with Retry-After
-// itself. The relay runs alone here, with a worker that never answers, so
-// every call it frames stays in flight.
-func TestLinkRelay_BoundsTheCallsInFlight(t *testing.T) {
+// aloneRelay is the link relay run alone, its frames read by the test.
+type aloneRelay struct {
+	base   string
+	stdin  io.Writer
+	framed chan uint32 // the id of each call the relay framed
+}
+
+func startAloneRelay(t *testing.T) *aloneRelay {
+	t.Helper()
 	requirePython(t)
-	cmd := exec.Command("python3", "-I", "-c", linkRelaySource, strconv.Itoa(workspace.ChunkSize), strconv.Itoa(maxLinkInFlight))
+	cmd := exec.Command("python3", "-I", "-c", linkRelaySource, strconv.Itoa(workspace.ChunkSize), strconv.Itoa(maxLinkInFlight), strconv.Itoa(maxLinkRelayAnswer))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -166,8 +171,7 @@ func TestLinkRelay_BoundsTheCallsInFlight(t *testing.T) {
 	if !ok {
 		t.Fatalf("ready line %q", line)
 	}
-	// Count the frames the relay writes; none is answered.
-	framed := make(chan struct{}, 64)
+	a := &aloneRelay{base: "http://127.0.0.1:" + strconv.Itoa(port) + "/" + secret, stdin: stdin, framed: make(chan uint32, 64)}
 	go func() {
 		var head [9]byte
 		for {
@@ -177,28 +181,106 @@ func TestLinkRelay_BoundsTheCallsInFlight(t *testing.T) {
 			if _, err := io.CopyN(io.Discard, r, int64(binary.BigEndian.Uint32(head[5:9]))); err != nil {
 				return
 			}
-			framed <- struct{}{}
+			a.framed <- binary.BigEndian.Uint32(head[1:5])
 		}
 	}()
-	base := "http://127.0.0.1:" + strconv.Itoa(port) + "/" + secret
+	return a
+}
+
+func (a *aloneRelay) next(t *testing.T) uint32 {
+	t.Helper()
+	select {
+	case id := <-a.framed:
+		return id
+	case <-time.After(20 * time.Second):
+		t.Fatal("the relay framed no call")
+		return 0
+	}
+}
+
+func (a *aloneRelay) answer(t *testing.T, id uint32, frame []byte) {
+	t.Helper()
+	var head [9]byte
+	head[0] = 'A'
+	binary.BigEndian.PutUint32(head[1:5], id)
+	binary.BigEndian.PutUint32(head[5:9], uint32(len(frame)))
+	if _, err := a.stdin.Write(append(head[:], frame...)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Past maxLinkInFlight calls the relay answers a call 429 with Retry-After
+// itself. Nothing answers the calls it frames, so each stays in flight.
+func TestLinkRelay_BoundsTheCallsInFlight(t *testing.T) {
+	a := startAloneRelay(t)
 	cl := &http.Client{Timeout: 60 * time.Second}
 	for range maxLinkInFlight {
 		go func() {
-			if resp, err := cl.Get(base + "/read/control?wait_s=30"); err == nil {
+			if resp, err := cl.Get(a.base + "/read/control?wait_s=30"); err == nil {
 				resp.Body.Close()
 			}
 		}()
 	}
-	for i := range maxLinkInFlight {
-		select {
-		case <-framed:
-		case <-time.After(20 * time.Second):
-			t.Fatalf("only %d of %d calls reached the worker", i, maxLinkInFlight)
-		}
+	for range maxLinkInFlight {
+		a.next(t)
 	}
-	code, h, body := relayDo(t, http.MethodGet, base+"/channels", "", nil)
+	code, h, body := relayDo(t, http.MethodGet, a.base+"/channels", "", nil)
 	if code != http.StatusTooManyRequests || h.Get("Retry-After") == "" || !strings.Contains(body, "rate_limited") {
 		t.Fatalf("a call past %d in flight = %d %v %q, want 429 with Retry-After", maxLinkInFlight, code, h, body)
+	}
+}
+
+// An answer frame over the relay's bound is read and dropped and its call
+// answered 502; the relay goes on answering the next call.
+func TestLinkRelay_AnOversizeAnswerIsRefusedNotFatal(t *testing.T) {
+	a := startAloneRelay(t)
+	got := make(chan int, 1)
+	go func() {
+		code, _, _ := relayDo(t, http.MethodGet, a.base+"/channels", "", nil)
+		got <- code
+	}()
+	a.answer(t, a.next(t), bytes.Repeat([]byte("x"), maxLinkRelayAnswer+1))
+	if code := <-got; code != http.StatusBadGateway {
+		t.Fatalf("the oversize answer's call = %d, want 502", code)
+	}
+	go func() {
+		code, _, _ := relayDo(t, http.MethodGet, a.base+"/channels", "", nil)
+		got <- code
+	}()
+	ok, _ := json.Marshal(linkRelayAnswer{Status: http.StatusOK, Body: []byte(`{"channels":{}}`)})
+	a.answer(t, a.next(t), ok)
+	if code := <-got; code != http.StatusOK {
+		t.Fatalf("the next call = %d, want 200: the relay did not go on", code)
+	}
+}
+
+// Messages whose JSON escaping would have grown an answer past every bound
+// (six bytes per <, > and &) are read through the relay, whole, and the
+// relay is still there afterwards.
+func TestLinkRelay_HTMLHeavyMessagesAreReadThroughTheRelay(t *testing.T) {
+	g := newLinkRig(t)
+	base := relayLinkURL(t, g, "ws_a").String()
+	payload := `"` + strings.Repeat("<", 60_000) + `"`
+	for range 6 {
+		if _, err := g.pub.Write(context.Background(), channels.WriteRequest{Channel: wsspec.StoredName("ws_a", "control"), TenantID: "acme", Scope: store.MemoryScopeTenant,
+			Payload: json.RawMessage(payload), PublishedBy: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, _, body := relayDo(t, http.MethodGet, base+"/read/control", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("read = %d %.200s", code, body)
+	}
+	var r struct {
+		Messages []struct {
+			Payload json.RawMessage `json:"payload"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body), &r); err != nil || len(r.Messages) != 6 || string(r.Messages[5].Payload) != payload {
+		t.Fatalf("read %d messages (%v), want the 6 whole", len(r.Messages), err)
+	}
+	if code, _, body := relayDo(t, http.MethodGet, base+"/channels", "", nil); code != http.StatusOK {
+		t.Fatalf("after the read the relay answered %d %s", code, body)
 	}
 }
 
