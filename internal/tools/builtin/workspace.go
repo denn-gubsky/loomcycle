@@ -663,6 +663,8 @@ func workspaceError(err error, name string) tools.Result {
 		return workspaceRefusal("invalid_argument", err.Error())
 	case errors.Is(err, lifecycle.ErrDurableOverMCP), errors.Is(err, lifecycle.ErrRootOverMCP), errors.Is(err, lifecycle.ErrLinkOverMCP):
 		return workspaceRefusal("not_over_mcp", err.Error())
+	case errors.Is(err, lifecycle.ErrNoLink):
+		return workspaceRefusal("no_link", err.Error())
 	case errors.Is(err, lifecycle.ErrRootRefused):
 		return workspaceRefusal(workspace.ClassNotOnRoot, err.Error())
 	case errors.Is(err, lifecycle.ErrNotFound):

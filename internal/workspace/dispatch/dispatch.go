@@ -1258,6 +1258,20 @@ func (d *Dispatcher) Place(ctx context.Context, req PlaceRequest) ([]string, err
 	return out, nil
 }
 
+// Lacks reports whether the worker workerID, attached to this replica,
+// lacks label l or the protocol l needs. A worker attached to another
+// replica, or to none, is not known to lack it: false.
+func (d *Dispatcher) Lacks(workerID, l string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, w := range d.workers {
+		if w.id == workerID {
+			return !slices.Contains(w.labels, l) || !w.speaksLabel(l)
+		}
+	}
+	return false
+}
+
 // speaksLabel reports whether w's protocol carries what label l needs: a
 // worker claiming git or link on a protocol before it would have the
 // workspace's requests refused once placed. Under Dispatcher.mu.

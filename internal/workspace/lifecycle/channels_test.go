@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -308,5 +309,28 @@ func TestOpen_AFailedDeclarationNamesTheOpenWorkspace(t *testing.T) {
 	r, gerr := m.Get(ctx, o, "sim")
 	if gerr != nil || r.State != store.WorkspaceReady || nd.ID != r.ID || nd.Name != "sim" {
 		t.Errorf("the open workspace = %+v, %v; the error named %q (%s)", r, gerr, nd.Name, nd.ID)
+	}
+}
+
+// A workspace opened declaring channels, even none, is placed only on a
+// worker with the link; one without channels asks for no label it does not
+// need (RFC HL P2: a container worker without the relay holds none).
+func TestPlaceRequest_AnOpenDeclaringChannelsNeedsTheLink(t *testing.T) {
+	o := Owner{TenantID: "acme", UserID: "alice"}
+	none := store.WorkspaceChannels{}
+	for _, c := range []struct {
+		name string
+		req  OpenRequest
+		want []string
+	}{
+		{"plain", OpenRequest{Name: "w"}, nil},
+		{"git", OpenRequest{Name: "w", Git: &GitOpen{}}, []string{workspace.GitLabel}},
+		{"channels", OpenRequest{Name: "w", Channels: decl("done")}, []string{workspace.LinkLabel}},
+		{"no channels declared", OpenRequest{Name: "w", Channels: &none}, []string{workspace.LinkLabel}},
+		{"git and channels", OpenRequest{Name: "w", Git: &GitOpen{}, Channels: decl("done")}, []string{workspace.GitLabel, workspace.LinkLabel}},
+	} {
+		if got := placeRequest(o, c.req).Labels; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: labels %v, want %v", c.name, got, c.want)
+		}
 	}
 }
