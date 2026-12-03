@@ -4387,7 +4387,7 @@ type Env struct {
 	// principals are always frozen. Existing tokens keep the mode they were
 	// minted with.
 	TokenAuthorityInherit bool
-	// ACLLive (LOOMCYCLE_ACL_LIVE=1; unset, on under enforce) makes a run re-read its
+	// ACLLive (LOOMCYCLE_ACL_LIVE=1 or true; unset, on under enforce) makes a run re-read its
 	// caller's ACL set during the run — at each iteration and before each
 	// tool call — and narrow by the current rules within the set it started
 	// with (RFC EY §3.7, Q-B). Off: the set is frozen at the run's start.
@@ -5189,6 +5189,9 @@ func LoadLayersWith(opts LoadOptions, layers ...Layer) (*Config, error) {
 	if err := applyEnvAudit(cfg); err != nil {
 		return nil, err
 	}
+	if err := applyEnvACLLive(cfg); err != nil {
+		return nil, err
+	}
 	applyEnvTraceIndex(cfg)
 	if err := applyRetention(cfg); err != nil {
 		return nil, err
@@ -5420,8 +5423,6 @@ func applyEnvCore(cfg *Config) {
 		ACLMode:                  os.Getenv("LOOMCYCLE_ACL"),
 		ACLCacheTTLSeconds:       getenvInt("LOOMCYCLE_ACL_CACHE_TTL_SECONDS", 5),
 		TokenAuthorityInherit:    os.Getenv("LOOMCYCLE_TOKEN_AUTHORITY_INHERIT") == "1",
-		ACLLive:                  os.Getenv("LOOMCYCLE_ACL_LIVE") == "1",
-		ACLLiveSet:               os.Getenv("LOOMCYCLE_ACL_LIVE") != "",
 		PublicConfig:             os.Getenv("LOOMCYCLE_PUBLIC_CONFIG") == "1",
 		AllowOpenMode:            os.Getenv("LOOMCYCLE_ALLOW_OPEN_MODE") == "1",
 		DataDir:                  getenvDefault("LOOMCYCLE_DATA_DIR", "./data"),

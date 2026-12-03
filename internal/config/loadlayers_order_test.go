@@ -20,6 +20,7 @@ func TestLoadLayers_EnvRefusalsReportInLoadOrder(t *testing.T) {
 		{env: "LOOMCYCLE_PG_AUTOMIGRATE", value: "false", want: "LOOMCYCLE_PG_AUTOMIGRATE:"},
 		{env: "LOOMCYCLE_AUDIT_STORE", value: "yes", want: "LOOMCYCLE_AUDIT_STORE:"},
 		{env: "LOOMCYCLE_AUDIT_RETENTION_DAYS", value: "-1", want: "LOOMCYCLE_AUDIT_RETENTION_DAYS:"},
+		{env: "LOOMCYCLE_ACL_LIVE", value: "yes", want: "LOOMCYCLE_ACL_LIVE:"},
 		{env: "LOOMCYCLE_FILE_MAX_BYTES", value: "0", want: "LOOMCYCLE_FILE_MAX_BYTES:"},
 		{env: "LOOMCYCLE_MCP_MAX_FRAME_BYTES", value: "-3", want: "LOOMCYCLE_MCP_MAX_FRAME_BYTES:"},
 		{env: "LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES", value: "1e6", want: "LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES:"},
