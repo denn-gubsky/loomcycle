@@ -4,6 +4,7 @@ import {
   ExplorerRoot,
   useResolvedDataLayer,
   type ExplorerDataSource,
+  type ExplorerLocale,
 } from "./components/ExplorerRoot";
 import { amendCurrent, followReference, jumpTo, type DocLocation, type Trail } from "./lib/docTrail";
 import DocTrail from "./components/DocTrail";
@@ -19,7 +20,7 @@ import DocumentViewerBody from "./components/DocumentViewerBody";
 // `documentId` is the document the host opened. A reference into ANOTHER
 // document is followed in place — the viewer shows that document and a
 // breadcrumb back — unless the host takes navigation over with onOpenDocument.
-export interface DocumentViewerProps extends ExplorerDataSource {
+export interface DocumentViewerProps extends ExplorerDataSource, ExplorerLocale {
   documentId: string;
   /** The chunk to open on, in place of the document's root: a section a link
    *  or a search hit named. An id that is not one of the document's chunks
@@ -57,7 +58,7 @@ export default function DocumentViewer(props: DocumentViewerProps) {
   const { documentId, scope, browse, theme } = props;
   const resolved = useResolvedDataLayer(props);
   return (
-    <ExplorerRoot theme={theme} dataLayer={resolved}>
+    <ExplorerRoot theme={theme} dataLayer={resolved} locale={props.locale} catalogs={props.catalogs} overrides={props.overrides}>
       {/* Keyed on what the host opened: a new document / scope / subject from the
           host is a fresh navigation, and drops the trail. */}
       <DocumentViewerHost

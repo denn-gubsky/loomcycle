@@ -30,6 +30,16 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./locales/uk": {
+      "types": "./dist/locales/uk.d.ts",
+      "import": "./dist/uk.js",
+      "require": "./dist/uk.cjs"
+    },
+    "./locales/ru": {
+      "types": "./dist/locales/ru.d.ts",
+      "import": "./dist/ru.js",
+      "require": "./dist/ru.cjs"
+    },
     "./styles.css": "./dist/styles.css"
   },
   "main": "./dist/index.cjs",
@@ -51,6 +61,7 @@
   },
   "dependencies": {
     "@loomcycle/code-editor": "^0.1.1",
+    "@loomcycle/i18n": "^0.1.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1"
   },

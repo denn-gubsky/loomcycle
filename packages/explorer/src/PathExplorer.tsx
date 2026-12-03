@@ -34,6 +34,7 @@ import {
   ExplorerRoot,
   useResolvedDataLayer,
   type ExplorerDataSource,
+  type ExplorerLocale,
 } from "./components/ExplorerRoot";
 import {
   amendCurrent,
@@ -122,7 +123,7 @@ function findNode(tree: PathNode[], fullPath: string): PathNode | undefined {
   return undefined;
 }
 
-export interface PathExplorerProps extends ExplorerDataSource {
+export interface PathExplorerProps extends ExplorerDataSource, ExplorerLocale {
   // ---- Theming. When set, the root carries data-theme; when omitted the
   // component inherits an ancestor's data-theme (dark is the default palette).
   theme?: "light" | "dark";
@@ -189,7 +190,7 @@ export default function PathExplorer(props: PathExplorerProps) {
   } = props;
   const resolved = useResolvedDataLayer(props);
   return (
-    <ExplorerRoot theme={theme} dataLayer={resolved}>
+    <ExplorerRoot theme={theme} dataLayer={resolved} locale={props.locale} catalogs={props.catalogs} overrides={props.overrides}>
       <PathExplorerBody
         defaultScope={defaultScope}
         path={path}
