@@ -6,7 +6,10 @@ import type {
   RelatedChunk,
   UnlinkedMention,
 } from "../types";
+import { useFormat } from "@loomcycle/i18n";
 import { useExplorerData } from "../lib/dataLayer";
+import { kindText } from "../lib/statement";
+import { useExT } from "../i18n/text";
 import type { ReviewPanel } from "../lib/bulkReview";
 import ChunkTarget from "./ChunkTarget";
 import ProposalReview from "./ProposalReview";
@@ -63,12 +66,16 @@ export default function Connections({
   review,
 }: ConnectionsProps) {
   const data = useExplorerData();
+  const t = useExT();
+  const format = useFormat();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadedId, setLoadedId] = useState<string | undefined>(undefined);
   const [backlinks, setBacklinks] = useState<Backlink[]>([]);
   const [related, setRelated] = useState<RelatedChunk[]>([]);
-  const [relatedNote, setRelatedNote] = useState<string | null>(null);
+  // The related op's refusal: no embedder (shown in the reader's words), or the
+  // runtime's own text.
+  const [relatedNote, setRelatedNote] = useState<{ notConfigured: true } | { text: string } | null>(null);
   const [mentions, setMentions] = useState<UnlinkedMention[]>([]);
   const [mentionsTruncated, setMentionsTruncated] = useState(false);
 
@@ -94,7 +101,7 @@ export default function Connections({
       } else {
         setRelated([]);
         const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
-        setRelatedNote(isEmbedderError(msg) ? "semantic search not configured" : msg);
+        setRelatedNote(isEmbedderError(msg) ? { notConfigured: true } : { text: msg });
       }
       if (m.status === "fulfilled") {
         setMentions(m.value.unlinked_mentions ?? []);
@@ -134,7 +141,7 @@ export default function Connections({
         className="doc-conn-toggle"
         onClick={() => setOpen((o) => !o)}
       >
-        {open ? "▼" : "▶"} Connections
+        {open ? "▼" : "▶"} {t("connections.title")}
       </button>
       {open && (
         <div className="doc-conn-body">
@@ -151,24 +158,24 @@ export default function Connections({
             />
           )}
           {!selectedId ? (
-            <p className="doc-conn-empty">Select a chunk.</p>
+            <p className="doc-conn-empty">{t("connections.selectChunk")}</p>
           ) : !ready ? (
-            <p className="doc-conn-empty">loading…</p>
+            <p className="doc-conn-empty">{t("connections.loading")}</p>
           ) : (
             <>
               <div className="doc-conn-group">
-                <h5>Backlinks</h5>
+                <h5>{t("connections.backlinks")}</h5>
                 {backlinks.length === 0 ? (
-                  <p className="doc-conn-empty">none</p>
+                  <p className="doc-conn-empty">{t("connections.none")}</p>
                 ) : (
                   <ul className="doc-conn-list">
                     {backlinks.map((e, i) => (
                       <li className="doc-conn-row" key={`${e.from_id}-${e.kind}-${i}`}>
                         {target(e.from_id, e.from_title, e.from_document_id)}
-                        <span className="doc-ref-kind">{e.kind}</span>
+                        <span className="doc-ref-kind">{kindText(e.kind, t)}</span>
                         {e.auto && (
-                          <span className="doc-conn-auto" title="Auto-linked from a [[wikilink]]">
-                            auto
+                          <span className="doc-conn-auto" title={t("connections.autoTitle")}>
+                            {t("connections.auto")}
                           </span>
                         )}
                         <StatementMeta statement={e} />
@@ -179,18 +186,20 @@ export default function Connections({
               </div>
 
               <div className="doc-conn-group">
-                <h5>Related</h5>
+                <h5>{t("connections.related")}</h5>
                 {relatedNote ? (
-                  <p className="doc-conn-empty">{relatedNote}</p>
+                  <p className="doc-conn-empty">
+                    {"text" in relatedNote ? relatedNote.text : t("connections.relatedNotConfigured")}
+                  </p>
                 ) : related.length === 0 ? (
-                  <p className="doc-conn-empty">none</p>
+                  <p className="doc-conn-empty">{t("connections.none")}</p>
                 ) : (
                   <ul className="doc-conn-list">
                     {related.map((r, i) => (
                       <li className="doc-conn-row" key={`${r.chunk_id}-${i}`}>
                         {target(r.chunk_id, r.title, r.document_id)}
-                        <span className="doc-conn-score" title="similarity score">
-                          {r.score.toFixed(2)}
+                        <span className="doc-conn-score" title={t("connections.scoreTitle")}>
+                          {format.number(r.score, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       </li>
                     ))}
@@ -199,9 +208,9 @@ export default function Connections({
               </div>
 
               <div className="doc-conn-group">
-                <h5>Unlinked mentions</h5>
+                <h5>{t("connections.mentions")}</h5>
                 {mentions.length === 0 ? (
-                  <p className="doc-conn-empty">none</p>
+                  <p className="doc-conn-empty">{t("connections.none")}</p>
                 ) : (
                   <ul className="doc-conn-list">
                     {mentions.map((m, i) => (
@@ -211,7 +220,7 @@ export default function Connections({
                     ))}
                     {mentionsTruncated && (
                       <li className="doc-conn-more" aria-hidden>
-                        (more…)
+                        {t("connections.more")}
                       </li>
                     )}
                   </ul>

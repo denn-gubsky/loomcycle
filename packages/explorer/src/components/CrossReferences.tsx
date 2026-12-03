@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DocEdge } from "../types";
-import { isProposed } from "../lib/statement";
+import { isProposed, kindText, type ReviewT } from "../lib/statement";
+import { useExT } from "../i18n/text";
 import ChunkTarget from "./ChunkTarget";
 import MermaidDiagram from "./Mermaid";
 import { StatementMeta, StatementReview, type StatementRuling } from "./Statement";
@@ -46,6 +47,7 @@ export default function CrossReferences({
   onRuleStatement,
   incomplete,
 }: CrossReferencesProps) {
+  const t = useExT();
   const [showGraph, setShowGraph] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
@@ -55,7 +57,7 @@ export default function CrossReferences({
     ? edges.filter((e) => e.from_id === selectedId || e.to_id === selectedId)
     : [];
   const graphEdges = showAll ? edges : edges.slice(0, GRAPH_CAP);
-  const graphDef = buildGraph(graphEdges);
+  const graphDef = buildGraph(graphEdges, t);
   const followNode = (node: string) => {
     const hit = graphEndpoint(graphEdges, node);
     if (!hit) return;
@@ -66,16 +68,13 @@ export default function CrossReferences({
   return (
     <div className="doc-refs">
       {incomplete && (
-        <p className="doc-refs-incomplete">
-          Showing the first {edges.length} links of this document; it has more, which are not shown
-          here or in the graph.
-        </p>
+        <p className="doc-refs-incomplete">{t("refs.incomplete", { count: edges.length })}</p>
       )}
       {selectedId && (
         <div className="doc-refs-list-wrap">
-          <h4>References</h4>
+          <h4>{t("refs.heading")}</h4>
           {refs.length === 0 ? (
-            <p className="doc-refs-empty">This chunk has no links.</p>
+            <p className="doc-refs-empty">{t("refs.empty")}</p>
           ) : (
             <ul className="doc-refs-list">
               {refs.map((e, i) => (
@@ -96,14 +95,14 @@ export default function CrossReferences({
 
       <div className="doc-graph">
         <button type="button" className="doc-graph-toggle" onClick={() => setShowGraph((s) => !s)}>
-          {showGraph ? "▼" : "▶"} relationship graph ({edges.length})
+          {showGraph ? "▼" : "▶"} {t("refs.graph", { count: edges.length })}
         </button>
         {showGraph && (
           <>
             <MermaidDiagram code={graphDef} onNodeClick={followNode} />
             {edges.length > GRAPH_CAP && (
               <button type="button" className="doc-graph-more" onClick={() => setShowAll((s) => !s)}>
-                {showAll ? `show top ${GRAPH_CAP}` : `show all ${edges.length}`}
+                {showAll ? t("refs.showTop", { count: GRAPH_CAP }) : t("refs.showAll", { count: edges.length })}
               </button>
             )}
           </>
@@ -128,13 +127,14 @@ export function RefRow({
   onOpenDocument?: (documentId: string, chunkId: string, title?: string) => void;
   onRuleStatement?: StatementRuling;
 }) {
+  const t = useExT();
   const outgoing = edge.from_id === selectedId;
   const otherId = outgoing ? edge.to_id : edge.from_id;
   const otherTitle = outgoing ? edge.to_title : edge.from_title;
   const otherDoc = outgoing ? edge.to_document_id : edge.from_document_id;
   return (
     <li className="doc-ref">
-      <span className="doc-ref-kind">{edge.kind}</span>
+      <span className="doc-ref-kind">{kindText(edge.kind, t)}</span>
       <span className="doc-ref-arrow" aria-hidden>
         {outgoing ? "→" : "←"}
       </span>
@@ -158,13 +158,14 @@ export function RefRow({
 // Node ids are the chunk ids (prefixed + stripped to mermaid-safe chars); labels
 // are the endpoint titles, sanitized of mermaid metacharacters and truncated.
 // Mermaid dedups nodes by id, so re-declaring a node's label across edges is fine.
-// A statement that does not hold yet (proposed) is drawn dotted.
-export function buildGraph(edges: DocEdge[]): string {
+// A statement that does not hold yet (proposed) is drawn dotted. An edge's label
+// is its kind as a reader sees it (`t`, English without one).
+export function buildGraph(edges: DocEdge[], t?: ReviewT): string {
   const lines = ["graph LR"];
   for (const e of edges) {
     const from = `${nodeId(e.from_id)}["${label(e.from_title, e.from_id)}"]`;
     const to = `${nodeId(e.to_id)}["${label(e.to_title, e.to_id)}"]`;
-    const kind = (e.kind || "link").replace(/[|"]/g, " ");
+    const kind = kindText(e.kind || "link", t).replace(/[|"]/g, " ");
     const arrow = e.status === "proposed" ? "-.->" : "-->";
     lines.push(`  ${from} ${arrow}|${kind}| ${to}`);
   }

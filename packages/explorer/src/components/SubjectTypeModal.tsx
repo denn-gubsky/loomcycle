@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { BrowseScope, ChunkDetail, DocScope } from "../types";
 import { useExplorerData } from "../lib/dataLayer";
 import { subjectTypeChoices } from "../lib/subjectType";
+import { useExT } from "../i18n/text";
 
 // SubjectTypeModal changes the kind of a subject: the type of its document's root
 // chunk, picked from the entity types in force. It is an update_chunk like any other
@@ -17,6 +18,7 @@ export interface SubjectTypeModalProps {
 
 export default function SubjectTypeModal({ chunk, scope, browse, onClose, onSaved }: SubjectTypeModalProps) {
   const data = useExplorerData();
+  const t = useExT();
   const [inForce, setInForce] = useState<string[] | null>(null);
   const [choice, setChoice] = useState(chunk.type ?? "");
   const [busy, setBusy] = useState(false);
@@ -65,19 +67,21 @@ export default function SubjectTypeModal({ chunk, scope, browse, onClose, onSave
   return (
     <div className="modal-overlay" onClick={onClose}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <h3>Change type</h3>
+        <h3>{t("subjectType.heading")}</h3>
         <p className="modal-context">
-          “{chunk.title || "(untitled)"}” is a subject (<code>{chunk.entity?.natural_key}</code>). Its key
-          stays as it is; relations about it are re-checked against the new type.
+          {t.rich("subjectType.context", {
+            title: chunk.title || t("viewer.untitled"),
+            key: <code>{chunk.entity?.natural_key}</code>,
+          })}
         </p>
         {err && <div className="modal-err">{err}</div>}
         {notice ? (
-          <div className="modal-err">The type was changed, but subscribers were not told: {notice}</div>
+          <div className="modal-err">{t("subjectType.notAnnounced", { notice })}</div>
         ) : (
           <label className="path-field">
-            <span>Type</span>
+            <span>{t("subjectType.type")}</span>
             {inForce === null ? (
-              <span className="doc-empty-body">{err ? "" : "loading types…"}</span>
+              <span className="doc-empty-body">{err ? "" : t("subjectType.loading")}</span>
             ) : (
               <select
                 className="path-modal-input"
@@ -96,11 +100,11 @@ export default function SubjectTypeModal({ chunk, scope, browse, onClose, onSave
         )}
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={busy}>
-            {notice ? "close" : "cancel"}
+            {notice ? t("subjectType.close") : t("subjectType.cancel")}
           </button>
           {!notice && (
             <button type="submit" className="primary" disabled={busy || unchanged || inForce === null}>
-              {busy ? "saving…" : "change type"}
+              {busy ? t("subjectType.saving") : t("subjectType.submit")}
             </button>
           )}
         </div>

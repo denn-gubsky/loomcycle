@@ -3,7 +3,17 @@ import type { BrowseScope, DocEdge } from "../types";
 import { useExplorerData } from "../lib/dataLayer";
 import type { DocRulingAnswer } from "../lib/dataLayer";
 import { ruleDocumentProposals, rulingNote } from "../lib/bulkReview";
-import { chunkCount, undoRulings, type RulingAction, type RulingOutcome, type RulingScope } from "../lib/ruling";
+import {
+  RULING_CHUNK,
+  chunkCount,
+  undoRulings,
+  type RulingAction,
+  type RulingOutcome,
+  type RulingScope,
+} from "../lib/ruling";
+import { kindText } from "../lib/statement";
+import { useExT } from "../i18n/text";
+import type { EnKey } from "../i18n/en";
 import ChunkTarget from "./ChunkTarget";
 import { StatementMeta } from "./Statement";
 
@@ -53,6 +63,7 @@ export default function ProposalReview({
   onOpenDocument,
 }: ProposalReviewProps) {
   const data = useExplorerData();
+  const t = useExT();
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [reason, setReason] = useState("");
@@ -96,10 +107,10 @@ export default function ProposalReview({
     setReason("");
     if (out.rulingIds.length > 0) {
       setSelected(new Set());
-      setResult({ text: rulingNote(action, out), rulingIds: out.rulingIds });
+      setResult({ text: rulingNote(action, out, t), rulingIds: out.rulingIds });
       onChanged();
     } else if (out.error === undefined && !out.cancelled) {
-      setResult({ text: "Nothing to rule: no proposals match.", rulingIds: [] });
+      setResult({ text: t("bulk.nothingToRule"), rulingIds: [] });
     }
     if (out.error !== undefined) setErr(out.error instanceof Error ? out.error.message : String(out.error));
   };
@@ -113,9 +124,9 @@ export default function ProposalReview({
     if (!result || !data.documentRevertRuling) return;
     const r = result;
     const u = await undoRulings((id) => data.documentRevertRuling!(id, scope, browse), r.rulingIds);
-    const parts = [`${u.reverted} came back to review`];
-    if (u.changed > 0) parts.push(`${u.changed} changed since and left as ruled`);
-    if (u.errors.length > 0) parts.push(`not undone: ${u.errors.join("; ")}`);
+    const parts = [t("bulk.undo.reverted", { count: u.reverted })];
+    if (u.changed > 0) parts.push(t("bulk.undo.changed", { count: u.changed }));
+    if (u.errors.length > 0) parts.push(t("bulk.undo.errors", { errors: u.errors.join("; ") }));
     setResult({ ...r, undone: true, text: parts.join("; ") + "." });
     onChanged();
   };
@@ -133,29 +144,29 @@ export default function ProposalReview({
 
   return (
     <div className="doc-conn-group doc-bulk">
-      <h5>Proposals from this document ({proposals.length})</h5>
+      <h5>{t("bulk.heading", { count: proposals.length })}</h5>
       <div className="doc-bulk-bar">
         <label>
           <input
             type="checkbox"
-            aria-label="select every proposal shown"
+            aria-label={t("bulk.selectAllLabel")}
             checked={allPicked}
             disabled={busy || proposals.length === 0}
             onChange={() => setSelected(allPicked ? new Set() : new Set(listed))}
           />{" "}
-          all shown
+          {t("bulk.allShown")}
         </label>
         <button type="button" disabled={busy || picked.length === 0} onClick={() => begin("accept", false)}>
-          Accept selected ({picked.length})
+          {t("bulk.acceptSelected", { count: picked.length })}
         </button>
         <button type="button" className="danger" disabled={busy || picked.length === 0} onClick={() => begin("reject", false)}>
-          Reject selected…
+          {t("bulk.rejectSelected")}
         </button>
         <button type="button" disabled={busy || noneToRule} onClick={() => begin("accept", true)}>
-          Accept all from this document
+          {t("bulk.acceptAll")}
         </button>
         <button type="button" className="danger" disabled={busy || noneToRule} onClick={() => begin("reject", true)}>
-          Reject all…
+          {t("bulk.rejectAll")}
         </button>
       </div>
 
@@ -169,25 +180,25 @@ export default function ProposalReview({
         >
           <input
             type="text"
-            aria-label="Reason for rejecting"
-            placeholder="why reject?"
+            aria-label={t("bulk.reasonLabel")}
+            placeholder={t("bulk.reasonPlaceholder")}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             autoFocus
           />
           <button type="submit" className="danger" disabled={!reason.trim()}>
-            Count
+            {t("bulk.count")}
           </button>
           <button type="button" onClick={() => setStep({ kind: "idle" })}>
-            Cancel
+            {t("bulk.cancel")}
           </button>
         </form>
       )}
-      {step.kind === "counting" && <p className="doc-conn-empty">counting…</p>}
+      {step.kind === "counting" && <p className="doc-conn-empty">{t("bulk.counting")}</p>}
       {step.kind === "confirm" && <BulkConfirm step={step} onAnswer={answer} />}
       {step.kind === "ruling" && (
         <p className="doc-conn-empty">
-          {step.total ? `ruled ${step.ruled ?? 0} of ${step.total}…` : "ruling…"}
+          {step.total ? t("bulk.progress", { ruled: step.ruled ?? 0, total: step.total }) : t("bulk.ruling")}
         </p>
       )}
       {err && (
@@ -200,21 +211,25 @@ export default function ProposalReview({
           {result.text}
           {result.rulingIds.length > 0 && !result.undone && data.documentRevertRuling && (
             <button type="button" onClick={() => void undo()}>
-              Undo
+              {t("bulk.undo")}
             </button>
           )}
         </p>
       )}
 
       {proposals.length === 0 ? (
-        <p className="doc-conn-empty">none</p>
+        <p className="doc-conn-empty">{t("bulk.none")}</p>
       ) : (
         <ul className="doc-conn-list">
           {proposals.map((e) => (
             <li className="doc-conn-row" key={e.id}>
               <input
                 type="checkbox"
-                aria-label={`select ${e.from_title ?? e.from_id} ${e.kind} ${e.to_title ?? e.to_id}`}
+                aria-label={t("bulk.rowLabel", {
+                  from: e.from_title ?? e.from_id,
+                  kind: kindText(e.kind, t),
+                  to: e.to_title ?? e.to_id,
+                })}
                 checked={selected.has(e.id!)}
                 disabled={busy}
                 onChange={() => toggle(e.id!)}
@@ -227,7 +242,7 @@ export default function ProposalReview({
                 onSelectChunk={onSelectChunk}
                 onOpenDocument={onOpenDocument}
               />
-              <span className="doc-ref-kind">{e.kind}</span>
+              <span className="doc-ref-kind">{kindText(e.kind, t)}</span>
               <ChunkTarget
                 id={e.to_id}
                 title={e.to_title}
@@ -245,6 +260,23 @@ export default function ProposalReview({
   );
 }
 
+// The confirm's question, per action: the selected rows or every proposal filed
+// from the document, in one ruling or in chunks.
+const CONFIRM_KEYS: Record<RulingAction, Record<string, EnKey>> = {
+  accept: {
+    picked: "bulk.confirm.accept.picked",
+    all: "bulk.confirm.accept.all",
+    pickedChunked: "bulk.confirm.accept.pickedChunked",
+    allChunked: "bulk.confirm.accept.allChunked",
+  },
+  reject: {
+    picked: "bulk.confirm.reject.picked",
+    all: "bulk.confirm.reject.all",
+    pickedChunked: "bulk.confirm.reject.pickedChunked",
+    allChunked: "bulk.confirm.reject.allChunked",
+  },
+};
+
 // BulkConfirm is the dry run before a document's ruling: how many, a sample,
 // what will be skipped.
 export function BulkConfirm({
@@ -254,32 +286,33 @@ export function BulkConfirm({
   step: { action: RulingAction; all: boolean; dry: DocRulingAnswer; changed: boolean };
   onAnswer: (ok: boolean) => void;
 }) {
+  const t = useExT();
   const { dry } = step;
-  const verb = step.action === "accept" ? "Accept" : "Reject";
   const chunks = chunkCount(dry.matched);
+  const question = CONFIRM_KEYS[step.action][`${step.all ? "all" : "picked"}${chunks > 1 ? "Chunked" : ""}`]!;
   return (
     <div className="doc-bulk-step doc-bulk-confirm">
-      {step.changed && <p className="doc-bulk-warn">The proposals changed since the last count; counted again.</p>}
+      {step.changed && <p className="doc-bulk-warn">{t("bulk.confirm.changed")}</p>}
       <p>
-        {verb} {dry.matched} statement{dry.matched === 1 ? "" : "s"}
-        {step.all ? " filed from this document" : ""}
-        {chunks > 1 ? `, in ${chunks} rulings of up to 1,000` : ""}?
-        {dry.skipped > 0 && ` ${dry.skipped} of them are not yours to rule and will be skipped.`}
+        {t(question, { count: dry.matched, n: String(dry.matched), chunks, max: RULING_CHUNK })}
+        {dry.skipped > 0 && ` ${t("bulk.confirm.skipped", { count: dry.skipped })}`}
       </p>
       {(dry.sample ?? []).length > 0 && (
         <ul className="doc-bulk-sample">
           {(dry.sample ?? []).slice(0, SAMPLE).map((s) => (
             <li key={s.id}>
-              {s.from_title || s.from_id} <span className="doc-ref-kind">{s.kind}</span> {s.to_title || s.to_id}
+              {s.from_title || s.from_id} <span className="doc-ref-kind">{kindText(s.kind, t)}</span> {s.to_title || s.to_id}
             </li>
           ))}
         </ul>
       )}
       <button type="button" className={step.action === "reject" ? "danger" : undefined} onClick={() => onAnswer(true)}>
-        {verb} {dry.matched}
+        {t(step.action === "accept" ? "bulk.confirm.acceptButton" : "bulk.confirm.rejectButton", {
+          n: String(dry.matched),
+        })}
       </button>
       <button type="button" onClick={() => onAnswer(false)}>
-        Cancel
+        {t("bulk.confirm.cancel")}
       </button>
     </div>
   );

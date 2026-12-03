@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AcceptClassificationAnswer, BrowseScope, ClassifyAnswer, DocScope } from "../types";
+import { useFormat } from "@loomcycle/i18n";
 import { useExplorerData } from "../lib/dataLayer";
+import { useExT } from "../i18n/text";
 import {
   acceptSummary,
   canApply,
@@ -47,11 +49,13 @@ export default function Classification({
   onChanged,
 }: ClassificationProps) {
   const data = useExplorerData();
+  const t = useExT();
   const [answer, setAnswer] = useState<ClassifyAnswer | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  // Refusals are kept as they came and worded at render, in the current language.
+  const [err, setErr] = useState<{ error: unknown } | null>(null);
   const [accepting, setAccepting] = useState(false);
-  const [acceptErr, setAcceptErr] = useState<string | null>(null);
+  const [acceptErr, setAcceptErr] = useState<{ error: unknown } | null>(null);
   const [accepted, setAccepted] = useState<AcceptClassificationAnswer | null>(null);
 
   const pending = useMemo(
@@ -69,7 +73,7 @@ export default function Classification({
     data
       .documentClassify(documentId, "report", scope, browse)
       .then((a) => !cancelled && setAnswer(a))
-      .catch((e) => !cancelled && setErr(classifyErrorText(e)))
+      .catch((e) => !cancelled && setErr({ error: e }))
       .finally(() => !cancelled && setBusy(false));
     return () => {
       cancelled = true;
@@ -84,7 +88,7 @@ export default function Classification({
       setAnswer(await data.documentClassify(documentId, "propose", scope, browse));
       onChanged();
     } catch (e) {
-      setErr(classifyErrorText(e));
+      setErr({ error: e });
     } finally {
       setBusy(false);
     }
@@ -98,7 +102,7 @@ export default function Classification({
       setAccepted(await data.documentAcceptClassification(documentId, scope, browse));
       onChanged();
     } catch (e) {
-      setAcceptErr(classifyErrorText(e));
+      setAcceptErr({ error: e });
     } finally {
       setAccepting(false);
     }
@@ -106,42 +110,43 @@ export default function Classification({
 
   const open = requestKey > 0;
   if (!open && !pending && !accepted && !acceptErr) return null;
-  const acceptedSummary = accepted ? acceptSummary(accepted) : undefined;
+  const acceptedSummary = accepted ? acceptSummary(accepted, t) : undefined;
 
   return (
     <div className="doc-classify">
       {pending && (
         <div className="doc-classify-pending">
-          <span className="doc-classify-label">Pending classification</span>
+          <span className="doc-classify-label">{t("classify.pending")}</span>
           {pending.proposedType && (
-            <span>
-              class <strong>{pending.proposedType}</strong>
-            </span>
+            <span>{t.rich("classify.pendingClass", { type: <strong>{pending.proposedType}</strong> })}</span>
           )}
           {pending.proposedTags.length > 0 && (
             <span>
-              tags{" "}
-              {pending.proposedTags.map((t) => (
-                <span className="chunk-tag" key={t}>
-                  {t}
-                </span>
-              ))}
+              {t.rich("classify.pendingTags", {
+                tags: (
+                  <>
+                    {pending.proposedTags.map((tag) => (
+                      <span className="chunk-tag" key={tag}>
+                        {tag}
+                      </span>
+                    ))}
+                  </>
+                ),
+              })}
             </span>
           )}
           {pending.statementCount > 0 && (
-            <span>
-              {pending.statementCount} proposed statement{pending.statementCount === 1 ? "" : "s"}
-            </span>
+            <span>{t("classify.pendingStatements", { count: pending.statementCount })}</span>
           )}
           <button type="button" disabled={accepting} onClick={() => void accept()}>
-            {accepting ? "Accepting…" : "Accept"}
+            {accepting ? t("classify.accepting") : t("classify.accept")}
           </button>
         </div>
       )}
       {acceptErr && (
         <div className="doc-classify-err" role="alert">
-          {acceptErr}
-          <button type="button" className="doc-classify-dismiss" onClick={() => setAcceptErr(null)} aria-label="Dismiss">
+          {classifyErrorText(acceptErr.error, t)}
+          <button type="button" className="doc-classify-dismiss" onClick={() => setAcceptErr(null)} aria-label={t("classify.dismiss")}>
             ×
           </button>
         </div>
@@ -154,7 +159,7 @@ export default function Classification({
               {n}
             </span>
           ))}
-          <button type="button" className="doc-classify-dismiss" onClick={() => setAccepted(null)} aria-label="Dismiss">
+          <button type="button" className="doc-classify-dismiss" onClick={() => setAccepted(null)} aria-label={t("classify.dismiss")}>
             ×
           </button>
         </div>
@@ -162,17 +167,17 @@ export default function Classification({
       {open && (
         <div className="doc-classify-panel">
           <div className="doc-classify-head">
-            <h4>Classify</h4>
-            {answer && <span className={`doc-classify-result ${answer.result}`}>{resultLabel(answer)}</span>}
-            {answer?.write === "report" && <span className="doc-classify-hint">report only — nothing written</span>}
-            <button type="button" className="doc-classify-dismiss" onClick={onClose} aria-label="Close">
+            <h4>{t("classify.heading")}</h4>
+            {answer && <span className={`doc-classify-result ${answer.result}`}>{resultLabel(answer, t)}</span>}
+            {answer?.write === "report" && <span className="doc-classify-hint">{t("classify.reportOnly")}</span>}
+            <button type="button" className="doc-classify-dismiss" onClick={onClose} aria-label={t("classify.close")}>
               ×
             </button>
           </div>
-          {!answer && !err && <p className="doc-classify-hint">Classifying…</p>}
+          {!answer && !err && <p className="doc-classify-hint">{t("classify.classifying")}</p>}
           {err && (
             <p className="doc-classify-err" role="alert">
-              {err}
+              {classifyErrorText(err.error, t)}
             </p>
           )}
           {answer && <ClassifyAnswerView answer={answer} />}
@@ -182,9 +187,9 @@ export default function Classification({
                 type="button"
                 disabled={busy}
                 onClick={() => void apply()}
-                title="Apply a unique rule match to the document; file everything else for review"
+                title={t("classify.applyTitle")}
               >
-                {busy ? "Applying…" : "Apply"}
+                {busy ? t("classify.applying") : t("classify.apply")}
               </button>
             </div>
           )}
@@ -195,18 +200,20 @@ export default function Classification({
 }
 
 export function ClassifyAnswerView({ answer }: { answer: ClassifyAnswer }) {
-  const disposition = classDisposition(answer);
+  const t = useExT();
+  const { percent } = useFormat();
+  const disposition = classDisposition(answer, t);
   const fields = Object.entries(answer.fields ?? {});
   const issuers = answer.issued_by ?? [];
   const concepts = answer.concepts ?? [];
-  const steps = (answer.steps ?? []).map(summarizeStep);
+  const steps = (answer.steps ?? []).map((s) => summarizeStep(s, t, percent));
   const written = answer.statements?.length ?? 0;
   return (
     <>
       <dl className="doc-classify-rows">
         {answer.class && (
           <>
-            <dt>class</dt>
+            <dt>{t("classify.row.class")}</dt>
             <dd>
               <strong>{answer.class}</strong>
               {disposition && <span className="doc-classify-hint"> ({disposition})</span>}
@@ -215,13 +222,13 @@ export function ClassifyAnswerView({ answer }: { answer: ClassifyAnswer }) {
         )}
         {answer.work_key && (
           <>
-            <dt>work key</dt>
+            <dt>{t("classify.row.workKey")}</dt>
             <dd className="doc-classify-mono">{answer.work_key}</dd>
           </>
         )}
         {fields.length > 0 && (
           <>
-            <dt>fields</dt>
+            <dt>{t("classify.row.fields")}</dt>
             <dd className="doc-classify-mono">
               {fields.map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(" · ")}
             </dd>
@@ -229,12 +236,12 @@ export function ClassifyAnswerView({ answer }: { answer: ClassifyAnswer }) {
         )}
         {issuers.length > 0 && (
           <>
-            <dt>issued by</dt>
+            <dt>{t("classify.row.issuedBy")}</dt>
             <dd>
               {issuers.map((iss, i) => (
                 <span className="doc-classify-item" key={`${iss.instance}-${i}`} title={iss.quote}>
                   {iss.instance}
-                  {iss.quote && <span className="doc-classify-hint"> “{iss.quote}”</span>}
+                  {iss.quote && <span className="doc-classify-hint"> {t("classify.quote", { quote: iss.quote })}</span>}
                 </span>
               ))}
             </dd>
@@ -242,12 +249,12 @@ export function ClassifyAnswerView({ answer }: { answer: ClassifyAnswer }) {
         )}
         {concepts.length > 0 && (
           <>
-            <dt>concepts</dt>
+            <dt>{t("classify.row.concepts")}</dt>
             <dd>
               {concepts.map((c) => (
                 <span className="doc-classify-item" key={c.tag} title={c.tag}>
                   {c.concept}
-                  <span className="doc-classify-hint"> {formatShare(c.share)}</span>
+                  <span className="doc-classify-hint"> {formatShare(c.share, percent)}</span>
                 </span>
               ))}
             </dd>
@@ -255,11 +262,11 @@ export function ClassifyAnswerView({ answer }: { answer: ClassifyAnswer }) {
         )}
         {written > 0 && (
           <>
-            <dt>statements</dt>
+            <dt>{t("classify.row.statements")}</dt>
             <dd>
-              {written} written
+              {t("classify.written", { count: written })}
               {answer.statements!.some((s) => s.status === "proposed") && (
-                <span className="doc-classify-hint"> (proposed ones wait for review)</span>
+                <span className="doc-classify-hint"> {t("classify.proposedWait")}</span>
               )}
             </dd>
           </>
@@ -271,14 +278,20 @@ export function ClassifyAnswerView({ answer }: { answer: ClassifyAnswer }) {
             <li key={`${s.label}-${i}`}>
               <span className="doc-classify-step">{s.label}</span>
               {s.method && <span className="doc-classify-hint"> [{s.method}]</span>}
-              {s.chosen ? <> → <strong>{s.chosen}</strong></> : <span className="doc-classify-hint"> no choice</span>}
-              {s.neighbours != null && <span className="doc-classify-hint"> · {s.neighbours} neighbours</span>}
+              {s.chosen ? (
+                <>
+                  {" "}→ <strong>{s.chosen}</strong>
+                </>
+              ) : (
+                <span className="doc-classify-hint"> {t("classify.noChoice")}</span>
+              )}
+              {s.neighbours != null && (
+                <span className="doc-classify-hint"> · {t("classify.neighbours", { count: s.neighbours })}</span>
+              )}
               {s.reason && <span className="doc-classify-hint"> — {s.reason}</span>}
               {s.candidates.length > 0 && (
                 <details className="doc-classify-candidates">
-                  <summary>
-                    {s.candidates.length} candidate{s.candidates.length === 1 ? "" : "s"}
-                  </summary>
+                  <summary>{t("classify.candidates", { count: s.candidates.length })}</summary>
                   <ul>
                     {s.candidates.map((c, j) => (
                       <li key={`${c.class}-${j}`}>
