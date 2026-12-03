@@ -86,13 +86,26 @@ func TestErrorCodes_EveryProducedCodeIsDeclared(t *testing.T) {
 	}
 }
 
+// assertFast checks that expr is refused with code before the work starts. The
+// guard's failure mode is doing the work, which takes seconds: the cheapest such
+// case (a factorial of 10^6, or a 500 x 500 product) took 2.7 s under -race on the
+// CI VM. A refusal takes microseconds, but on a loaded runner a single attempt
+// can stall for tens of milliseconds (80 ms on 2026-12-03, failing a 50 ms bound
+// with no work done). So the bound is 250 ms, still ten times under the work, and
+// the fastest of three attempts counts: a load stall is transient, the work is not.
 func assertFast(t *testing.T, expr string, code errCode) {
 	t.Helper()
-	start := time.Now()
-	mustFail(t, expr, code)
-	if d := time.Since(start); d > 50*time.Millisecond {
-		t.Errorf("%s took %v; it must be refused before the work", expr, d)
+	const bound = 250 * time.Millisecond
+	fastest := time.Duration(1<<63 - 1)
+	for range 3 {
+		start := time.Now()
+		mustFail(t, expr, code)
+		fastest = min(fastest, time.Since(start))
+		if fastest <= bound {
+			return
+		}
 	}
+	t.Errorf("%s took %v at best of 3; it must be refused before the work", expr, fastest)
 }
 
 func TestLimits_HugeResultsAreRefusedBeforeWork(t *testing.T) {
