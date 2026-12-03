@@ -70,7 +70,7 @@ describe("agentDefRegistry — coverage of the persisted overlay", () => {
 
 describe("agentDefRegistry — shape invariants", () => {
   const all = walk(agentDefRegistry.fields);
-  const groupNames = new Set(agentDefRegistry.groups.map((g) => g.name));
+  const groupNames = new Set(agentDefRegistry.groups.map((g) => g.id));
 
   it("every top-level field folds under a declared group", () => {
     for (const f of agentDefRegistry.fields) {
@@ -80,8 +80,8 @@ describe("agentDefRegistry — shape invariants", () => {
 
   it("no group is declared empty", () => {
     for (const g of agentDefRegistry.groups) {
-      const n = agentDefRegistry.fields.filter((f) => f.group === g.name).length;
-      expect(n, `group ${g.name}`).toBeGreaterThan(0);
+      const n = agentDefRegistry.fields.filter((f) => f.group === g.id).length;
+      expect(n, `group ${g.id}`).toBeGreaterThan(0);
     }
   });
 

@@ -1,4 +1,6 @@
+import { useMemo } from "react";
 import type { FieldSpec } from "../types";
+import { FieldScopeProvider, useDefT, useFieldText } from "../i18n/text";
 import { FieldControl } from "./FieldControl";
 
 // One parameter: label · control · hint · inherit-vs-set state.
@@ -22,11 +24,18 @@ export interface FieldRowProps {
 
 export function FieldRow({ spec, value, onChange, onClear, disabled, compact }: FieldRowProps) {
   const set = value !== undefined;
+  const t = useDefT();
+  const text = useFieldText(spec);
+  // The control shows the placeholder in the page's language.
+  const shownSpec = useMemo(
+    () => (text.placeholder === spec.placeholder ? spec : { ...spec, placeholder: text.placeholder }),
+    [spec, text.placeholder],
+  );
   return (
     <div className={`lc-df-row${compact ? " lc-df-row-compact" : ""}${set ? " lc-df-row-set" : ""}`}>
       <div className="lc-df-row-head">
         <label className="lc-df-label" title={spec.key}>
-          {spec.label}
+          {text.label}
           <code className="lc-df-key">{spec.key}</code>
         </label>
         {set ? (
@@ -38,41 +47,44 @@ export function FieldRow({ spec, value, onChange, onClear, disabled, compact }: 
             // The affordance names what clearing RESTORES, because "unset" on a
             // forked def does not mean "empty" — it means the parent's value
             // flows through again.
-            title={spec.unsetMeans ? `Clear — ${spec.unsetMeans}` : "Clear (inherit)"}
+            title={text.unsetMeans ? t("row.clearRestores", { unsetMeans: text.unsetMeans }) : t("row.clearInherit")}
           >
-            clear
+            {t("row.clear")}
           </button>
         ) : (
-          <span className="lc-df-inherited" title={spec.unsetMeans ?? "Not set on this def"}>
-            inherited
+          <span className="lc-df-inherited" title={text.unsetMeans ?? t("row.notSet")}>
+            {t("row.inherited")}
           </span>
         )}
       </div>
 
       <div className="lc-df-control">
-        <FieldControl
-          spec={spec}
-          value={value}
-          onChange={onChange}
-          disabled={disabled}
-          renderChild={(child, childValue, childOnChange) => (
-            <FieldRow
-              key={child.key}
-              spec={child}
-              value={childValue}
-              onChange={childOnChange}
-              onClear={() => childOnChange(undefined)}
-              disabled={disabled}
-              compact={compact}
-            />
-          )}
-        />
+        {/* Children look their texts up under this field's path. */}
+        <FieldScopeProvider path={text.path}>
+          <FieldControl
+            spec={shownSpec}
+            value={value}
+            onChange={onChange}
+            disabled={disabled}
+            renderChild={(child, childValue, childOnChange) => (
+              <FieldRow
+                key={child.key}
+                spec={child}
+                value={childValue}
+                onChange={childOnChange}
+                onClear={() => childOnChange(undefined)}
+                disabled={disabled}
+                compact={compact}
+              />
+            )}
+          />
+        </FieldScopeProvider>
       </div>
 
       {/* The hint is ALWAYS rendered, never a hover-only tooltip: these
           parameters are the kind an operator meets once a year, and a tooltip
           they must discover is a hint that does not exist. */}
-      <p className="lc-df-hint">{spec.hint}</p>
+      <p className="lc-df-hint">{text.hint}</p>
     </div>
   );
 }

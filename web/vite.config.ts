@@ -50,6 +50,15 @@ const universeStyles = path.resolve(webRoot, "../packages/universe/src/styles.cs
 // (`.loomcycle-code-editor`), so the pages that use it import its styles.
 const codeEditorSrc = path.resolve(webRoot, "../packages/code-editor/src/index.ts");
 const codeEditorStyles = path.resolve(webRoot, "../packages/code-editor/src/styles.css");
+// @loomcycle/i18n (RFC HQ) — the i18n core the packages above import. From
+// SOURCE like them, so the SPA and every package share one copy, hence one
+// React context. It has no dependency besides React (deduped below). The
+// subpath keys MUST precede the bare key: a Vite alias matches by prefix, so
+// "@loomcycle/i18n" first would turn "@loomcycle/i18n/catalog" into
+// ".../index.ts/catalog".
+const i18nSrc = path.resolve(webRoot, "../packages/i18n/src/index.ts");
+const i18nCatalog = path.resolve(webRoot, "../packages/i18n/src/catalog.ts");
+const i18nTesting = path.resolve(webRoot, "../packages/i18n/src/testing.ts");
 
 // loomcycle UI build configuration.
 //
@@ -81,6 +90,9 @@ export default defineConfig({
       "@loomcycle/universe": universeSrc,
       "@loomcycle/code-editor/styles.css": codeEditorStyles,
       "@loomcycle/code-editor": codeEditorSrc,
+      "@loomcycle/i18n/catalog": i18nCatalog,
+      "@loomcycle/i18n/testing": i18nTesting,
+      "@loomcycle/i18n": i18nSrc,
     },
     // We consume @loomcycle/library from SOURCE, which imports `react` /
     // `react-dom` (and the JSX runtime). Because the package has its OWN

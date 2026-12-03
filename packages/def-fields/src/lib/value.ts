@@ -1,4 +1,4 @@
-import type { DefRegistry, DefValue, FieldSpec } from "../types";
+import type { DefRegistry, DefValue, FieldGroupSpec, FieldSpec } from "../types";
 
 // isSet reports whether the overlay carries an explicit value for this key.
 //
@@ -33,21 +33,35 @@ export function countSet(value: DefValue, fields: readonly FieldSpec[]): number 
   return n;
 }
 
-/** fieldsInGroup preserves registry order, which is the display order. */
+/** groupId is what identifies a group: its `id`, or its `name` when it has none. */
+export function groupId(g: FieldGroupSpec): string {
+  return g.id ?? g.name;
+}
+
+/** fieldsInGroup preserves registry order, which is the display order. `group`
+ *  is a group's id; its English name is accepted too, so a caller written
+ *  before groups had ids still finds the fields. */
 export function fieldsInGroup(reg: DefRegistry, group: string): FieldSpec[] {
-  return reg.fields.filter((f) => f.group === group);
+  const g = reg.groups.find((x) => groupId(x) === group) ?? reg.groups.find((x) => x.name === group);
+  const id = g ? groupId(g) : group;
+  return reg.fields.filter((f) => f.group === id);
 }
 
 // matchesQuery powers the list's search box. It matches the KEY, the label and
 // the hint, so an operator who remembers "the thing about burst budget" finds
 // the field without knowing its key.
-export function matchesQuery(f: FieldSpec, query: string): boolean {
+//
+// `shown` is the label and hint as displayed, when they are translated: an
+// operator searches in the language on the screen, and the English still
+// matches so a search copied from the docs works too.
+export function matchesQuery(f: FieldSpec, query: string, shown?: readonly string[]): boolean {
   const q = query.trim().toLowerCase();
   if (q === "") return true;
   return (
     f.key.toLowerCase().includes(q) ||
     f.label.toLowerCase().includes(q) ||
-    f.hint.toLowerCase().includes(q)
+    f.hint.toLowerCase().includes(q) ||
+    (shown ?? []).some((s) => s.toLowerCase().includes(q))
   );
 }
 
@@ -57,8 +71,9 @@ export function visibleFields(
   value: DefValue,
   query: string,
   modifiedOnly: boolean,
+  shown?: (f: FieldSpec) => readonly string[],
 ): FieldSpec[] {
   return fields.filter(
-    (f) => matchesQuery(f, query) && (!modifiedOnly || isSet(value, f.key)),
+    (f) => matchesQuery(f, query, shown?.(f)) && (!modifiedOnly || isSet(value, f.key)),
   );
 }

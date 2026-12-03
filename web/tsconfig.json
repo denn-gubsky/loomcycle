@@ -17,7 +17,10 @@
       "@loomcycle/universe": ["../packages/universe/src/index.ts"],
       "@loomcycle/universe/styles.css": ["../packages/universe/src/styles.css"],
       "@loomcycle/code-editor": ["../packages/code-editor/src/index.ts"],
-      "@loomcycle/code-editor/styles.css": ["../packages/code-editor/src/styles.css"]
+      "@loomcycle/code-editor/styles.css": ["../packages/code-editor/src/styles.css"],
+      "@loomcycle/i18n": ["../packages/i18n/src/index.ts"],
+      "@loomcycle/i18n/catalog": ["../packages/i18n/src/catalog.ts"],
+      "@loomcycle/i18n/testing": ["../packages/i18n/src/testing.ts"]
     },
     "strict": true,
     "noUnusedLocals": true,

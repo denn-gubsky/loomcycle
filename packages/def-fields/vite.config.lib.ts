@@ -5,15 +5,21 @@ import { fileURLToPath } from "node:url";
 // Library build for the published @loomcycle/def-fields package. Emits ESM + CJS
 // to dist/; declarations come from `tsc -p tsconfig.lib.json` and styles.css is
 // copied in — see the build:lib script. Everything imported by bare specifier
-// (react, react-dom) is externalized so it isn't duplicated
+// (react, react-dom, @loomcycle/i18n) is externalized so it isn't duplicated
 // into the consumer's bundle; only our own relative source is bundled.
 export default defineConfig({
   plugins: [react()],
   build: {
     lib: {
-      entry: fileURLToPath(new URL("./src/index.ts", import.meta.url)),
+      // The locale bundles are entries of their own, so a host that renders in
+      // English never downloads them.
+      entry: {
+        index: fileURLToPath(new URL("./src/index.ts", import.meta.url)),
+        uk: fileURLToPath(new URL("./src/locales/uk.ts", import.meta.url)),
+        ru: fileURLToPath(new URL("./src/locales/ru.ts", import.meta.url)),
+      },
       formats: ["es", "cjs"],
-      fileName: (format) => (format === "es" ? "index.js" : "index.cjs"),
+      fileName: (format, name) => `${name}.${format === "es" ? "js" : "cjs"}`,
     },
     outDir: "dist",
     sourcemap: true,
