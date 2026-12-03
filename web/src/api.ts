@@ -1922,7 +1922,31 @@ export interface ChannelDescriptor {
   // "runtime" (substrate, CRUD-mutable), "orphan" (no declaration —
   // just persisted messages from a removed/renamed channel).
   // "document": a document's change feed (documents/<id>/chunks), hidden by default.
-  source?: "yaml" | "runtime" | "orphan" | "document" | string;
+  // "workspace": a workspace's own channel (RFC HL), declared on the workspace
+  // and read-only here; `workspace` says which and how.
+  source?: "yaml" | "runtime" | "orphan" | "document" | "workspace" | string;
+  workspace?: ChannelWorkspace;
+}
+
+// ChannelWorkspace is a workspace's own channel's declaration in the listing.
+// The agent names the channel @<name>/<channel>; the store keeps it as
+// _ws/<id>/<channel>.
+export interface ChannelWorkspace {
+  id: string;
+  name: string;
+  // Only to a caller who sees every tenant.
+  tenant_id?: string;
+  state: string;
+  owner_run_id?: string;
+  channel: string;
+  // app: the application publishes, the agent reads; agent: the reverse;
+  // runtime: the runtime's notices on _runtime.
+  from: "app" | "agent" | "runtime" | string;
+  wake?: boolean;
+  listen?: boolean;
+  max_per_minute?: number;
+  max_bytes?: number;
+  schema?: unknown;
 }
 
 export interface ListChannelsResponse {
