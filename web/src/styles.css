@@ -6437,6 +6437,15 @@ h6.doc-chunk-title {
 .telemetry-form input[name="content_max_chars"] {
   max-width: 12rem;
 }
+/* Retention (/retention): a sweeper that is off, and a count the next sweep
+   removes, read differently from a preview. */
+.console-tree-count.retention-off {
+  color: var(--lc-running);
+}
+.etree-count.retention-removing {
+  color: var(--lc-running);
+  font-weight: 600;
+}
 /* A consequence the operator should read before saving, not an error. */
 .settings-warning {
   color: var(--lc-running);
