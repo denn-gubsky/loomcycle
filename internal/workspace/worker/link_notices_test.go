@@ -9,12 +9,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -176,9 +181,13 @@ func TestLinkNotices_ALostThatFailsWaitsForTheNextAttach(t *testing.T) {
 	g.w.lost.mu.Lock()
 	g.w.lost.ids = map[string]bool{"ws_a": true}
 	g.w.lost.mu.Unlock()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	g.w.sendLostNotices(ctx, g.w.links.pick(), slog.Default())
+	// A connection that reaches no core: the claimed notice is put back.
+	dead, err := grpc.NewClient("127.0.0.1:1", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dead.Close()
+	g.w.sendLostNotices(g.w.outgoing(context.Background()), workspacepb.NewWorkspaceServiceClient(dead), slog.Default())
 	g.w.lost.mu.Lock()
 	pending := g.w.lost.ids["ws_a"]
 	g.w.lost.mu.Unlock()
@@ -221,5 +230,30 @@ func TestNoticeTail_IsValidUTF8WithinTheBound(t *testing.T) {
 	}
 	if got := noticeTail([]byte("ok\xffend")); got != "okend" {
 		t.Errorf("noticeTail dropped %q", got)
+	}
+}
+
+// A worker attached to several replicas runs one session per replica, and
+// each sends the restart's lost: the notice is claimed before it is sent, so
+// a marker is reported once, not once per replica.
+func TestLinkNotices_SessionsToSeveralReplicasSendLostOnce(t *testing.T) {
+	g := newLinkRig(t)
+	g.w.lost.mu.Lock()
+	g.w.lost.ids = map[string]bool{"ws_a": true}
+	g.w.lost.mu.Unlock()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			g.w.sendLostNotices(g.w.outgoing(context.Background()), g.w.links.pick(), slog.Default())
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if got := g.notices(t, "ws_a"); len(got) != 1 {
+		t.Fatalf("four sessions sent %d lost notices, want one: %v", len(got), got)
 	}
 }

@@ -168,33 +168,42 @@ func (w *worker) sendExited(id string, n wsspec.ExitedNotice) {
 }
 
 // sendLostNotices sends lost for each workspace whose marker the worker
-// found when it started, over a connection just attached. A notice the core
-// answers (or refuses: the workspace is gone or no longer this worker's) is
-// done, and its marker made to say what runs now; one that did not get
-// through, or that the core could not publish, waits for the next attach.
+// found when it started, over a connection just attached. A worker attached
+// to several replicas runs one session each, all calling this at once: each
+// id is claimed (taken from the pending set) before it is sent, so one
+// session sends it. A notice the core answers (or refuses: the workspace is
+// gone or no longer this worker's) is done, and its marker made to say what
+// runs now; one that did not get through, or that the core could not
+// publish, is put back for the next attach.
+//
+// At least once, not exactly once: the marker goes only after the answer,
+// so a worker stopped between the core's publish and the marker's removal
+// sends lost again at its next start.
 func (w *worker) sendLostNotices(ctx context.Context, client workspacepb.WorkspaceServiceClient, log *slog.Logger) {
-	w.lost.mu.Lock()
-	ids := make([]string, 0, len(w.lost.ids))
-	for id := range w.lost.ids {
-		ids = append(ids, id)
-	}
-	w.lost.mu.Unlock()
 	body, err := json.Marshal(wsspec.LostNotice{Notice: wsspec.NoticeLost})
 	if err != nil {
 		return
 	}
-	for _, id := range ids {
+	for {
 		if ctx.Err() != nil {
+			return
+		}
+		id, ok := w.lost.claim()
+		if !ok {
 			return
 		}
 		ans, err := w.callNotice(ctx, client, id, body)
 		switch {
 		case err != nil && !refused(err):
 			log.Info("cannot report a linked workspace lost yet; trying at the next attach", "workspace_id", id, "err", err)
-			continue
+			w.lost.putBack(id)
+			// The connection is failing: the rest wait for the next attach
+			// too, rather than each failing in turn.
+			return
 		case err == nil && ans.GetStatus() >= 500:
 			log.Info("the runtime could not publish a linked workspace's lost yet; trying at the next attach", "workspace_id", id, "status", ans.GetStatus())
-			continue
+			w.lost.putBack(id)
+			return
 		case err != nil:
 			log.Info("the runtime refused a linked workspace's lost; not sending it again", "workspace_id", id, "err", err)
 		case ans.GetStatus() < 300:
@@ -202,11 +211,29 @@ func (w *worker) sendLostNotices(ctx context.Context, client workspacepb.Workspa
 		default:
 			log.Info("the runtime refused a linked workspace's lost; not sending it again", "workspace_id", id, "status", ans.GetStatus())
 		}
-		w.lost.mu.Lock()
-		delete(w.lost.ids, id)
-		w.lost.mu.Unlock()
 		w.syncLinkMarker(id)
 	}
+}
+
+// claim takes one pending id out of the set, so no other session sends it.
+func (l *lostNotices) claim() (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id := range l.ids {
+		delete(l.ids, id)
+		return id, true
+	}
+	return "", false
+}
+
+// putBack returns a claimed id whose notice did not get through.
+func (l *lostNotices) putBack(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ids == nil {
+		l.ids = map[string]bool{}
+	}
+	l.ids[id] = true
 }
 
 // callNotice sends one notice for workspace id as a Link stream and returns
