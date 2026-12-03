@@ -1236,7 +1236,9 @@ A run listens to at most `channel_listen.max_per_run` channels; one more is refu
 
 **What the run and its caller see.** Each message delivered to a listening run is a `channel_delivery` event with `listener: true` and `wake` (see *Typed audit events*). `list_channels` and `Context op=permissions` report the `listen` allowlist; `Context op=channels` marks each channel the agent may listen to with `listen: true`. Over the MCP server and the other connectors, `listen` and `unlisten` are asked the access-control question of `subscribe`.
 
-**Not yet:** workspace channels, listening for sub-agents and team members, and listening started from the agent definition (`channels.listen` is the allowlist only).
+**Workspace channels.** A workspace the run opened can declare channels of its own, the messaging between the agent and the programs it runs there (`Workspace op=open {channels}` or `op=channels`, with the agent's `workspace.link` grant and the operator's `workspace.link.enabled`). Every op names one as `@<workspace>/<name>`, with no allowlist entry: the declaration is the grant, and only the run that opened the workspace reaches it. A top-level run listens to the workspace's `from: "app"` channels and to its `_runtime` channel (the runtime's `exited`, `lost` and `throttled` notices) as soon as it declares them, when `channel_listen` is on; a channel declared `wake: true`, and `_runtime`, wake it when it is an interactive run parked waiting for its operator. See the workspaces guide (*Talking to the programs: workspace channels*) and help topic `workspace-channels`.
+
+**Not yet:** listening for sub-agents and team members, and listening started from the agent definition (`channels.listen` is the allowlist only).
 
 ### Delivery semantics
 
