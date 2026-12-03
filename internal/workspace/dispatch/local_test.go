@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,7 +30,13 @@ const tokLocal = "local-per-boot-token-0123456789abcdef0123456789abcdef"
 // Unix socket through RegisterLocal, as the runtime serves its local worker.
 func localCore(t *testing.T, tenant string) (d *dispatch.Dispatcher, tcp, unix string) {
 	t.Helper()
-	d, tcp = core(t, newMemStore(), dispatch.Options{LocalToken: tokLocal, LocalTenant: tenant})
+	return localCoreOver(t, tenant, newMemStore())
+}
+
+// localCoreOver is localCore over st.
+func localCoreOver(t *testing.T, tenant string, st *memStore) (d *dispatch.Dispatcher, tcp, unix string) {
+	t.Helper()
+	d, tcp = core(t, st, dispatch.Options{LocalToken: tokLocal, LocalTenant: tenant})
 	// The socket path stays short: t.TempDir under macOS's temp directory
 	// is over sun_path's 104 bytes.
 	sock := filepath.Join(shortTempDir(t), "w.sock")
@@ -179,5 +186,23 @@ func TestPlace_ANetworkWorkerIsNeverPlacedForTheEmptyTenant(t *testing.T) {
 	}
 	if err := d.Open(context.Background(), "", "", acmeID("w1"), "ws1"); err == nil {
 		t.Fatal("an op of the empty tenant ran on a network worker")
+	}
+}
+
+// The local worker's Link streams are served on the private socket as the
+// network endpoint serves a worker's (RFC HL §3): workspace.mode local is
+// the plan's first manual check, and without them every call of a linked
+// workspace's application, and every notice, was Unimplemented.
+func TestLocal_TheLocalWorkersLinkStreamsAreServed(t *testing.T) {
+	d, _, unix := localCoreOver(t, "default", newMemStore(readyRow("ws_a", "default", "local:default/local")))
+	rec := &recordingLink{}
+	d.SetLink(rec.fn)
+	f := dialFake(t, unix, tokLocal)
+	f.attach("local")
+	f.heartbeat(time.Second)
+	waitAttached(t, d, "local:default/local")
+	a, err := f.link(linkStart("local", "ws_a"))
+	if err != nil || a.GetStatus() != http.StatusTooManyRequests || rec.n() != 1 {
+		t.Fatalf("a Link stream on the private socket = %v, %v (calls %d); want the link function's answer", a, err, rec.n())
 	}
 }

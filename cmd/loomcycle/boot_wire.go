@@ -387,8 +387,9 @@ func (b *boot) wireWorkspaceEgress() {
 
 // wireWorkspaceLink answers the workers' Link streams (RFC HL §3): a linked
 // workspace's application publishes, reads and acks its declared channels
-// through the channel writer and the bus every other writer uses. Only with
-// workspace.link on; otherwise the dispatcher refuses every call.
+// through the channel writer and the bus every other writer uses, and its
+// worker sends the runtime's notices (§4). Only with workspace.link on;
+// otherwise the dispatcher refuses every call and no notice is published.
 func (b *boot) wireWorkspaceLink() {
 	if b.workspace == nil || b.workspaces == nil || !b.cfg.Workspace.Link.Enabled {
 		return
@@ -398,6 +399,8 @@ func (b *boot) wireWorkspaceLink() {
 		a := h.Serve(ctx, row, workspacelink.Call{Name: c.Call, Channel: c.Channel, Body: c.Body, Wait: c.Wait, Limit: c.Limit, Cursor: c.Cursor})
 		return dispatch.LinkAnswer{Status: a.Status, Body: a.Body, RetryAfter: a.RetryAfter}
 	})
+	// A linked workspace marked lost tells its run on _runtime (RFC HL §4).
+	b.workspaces.SetLostNotifier(h.NoticeLost)
 }
 
 // loadMCPRegistry loads the stored MCP server defs into the dynamic

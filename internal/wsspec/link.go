@@ -24,6 +24,9 @@ const (
 	// it from: app, else refused not_declared, and the worker queues the
 	// post for await as it did before the link.
 	LinkCallUpdate = "update"
+	// LinkCallNotice carries one of the worker's own notices (notices.go):
+	// never an application's call, so the worker's address refuses it.
+	LinkCallNotice = "notice"
 )
 
 // UpdateChannel is the declared channel a linked workspace's update address

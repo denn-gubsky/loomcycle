@@ -47,6 +47,13 @@ type linkRig struct {
 
 func newLinkRig(t *testing.T) *linkRig {
 	t.Helper()
+	return newLinkRigBefore(t, nil)
+}
+
+// newLinkRigBefore is newLinkRig with before run on the worker after its
+// root is made and before it attaches: what a worker's start does there.
+func newLinkRigBefore(t *testing.T, before func(w *worker)) *linkRig {
+	t.Helper()
 	st, err := sqlite.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +106,9 @@ func newLinkRig(t *testing.T) *linkRig {
 	w := &worker{opt: Options{Token: linkWorkerToken, ID: "w1", Root: root, Engine: workspace.EngineHost, Capacity: 4, IdleStreams: 1},
 		log: slog.Default(), engine: &engine.Host{}}
 	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.kernelLinkEnv, PathFor: w.kernelLinkPath})
+	if before != nil {
+		before(w)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

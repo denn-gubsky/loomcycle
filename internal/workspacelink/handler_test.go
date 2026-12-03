@@ -249,7 +249,7 @@ func TestHandlerRead_RefusesOutsideTheDeclarationAndBounds(t *testing.T) {
 		{Call{Name: wsspec.LinkCallRead, Channel: "control", Wait: 61 * time.Second}, http.StatusBadRequest, "invalid"},
 		{Call{Name: wsspec.LinkCallRead, Channel: "control", Limit: wsspec.MaxLinkReadLimit + 1}, http.StatusBadRequest, "invalid"},
 		{Call{Name: "subscribe", Channel: "progress"}, http.StatusNotFound, "unknown_call"},
-		{Call{Name: "notice"}, http.StatusNotFound, "unknown_call"},
+		{Call{Name: "notice"}, http.StatusBadRequest, "invalid_notice"},
 	} {
 		if a := l.call(c.call); a.Status != c.status || errorClass(a) != c.class {
 			t.Errorf("%+v: %d %s, want %d %s", c.call, a.Status, a.Body, c.status, c.class)

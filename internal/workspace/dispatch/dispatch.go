@@ -339,6 +339,17 @@ func (l localService) Egress(s workspacepb.WorkspaceService_EgressServer) error 
 	return l.d.Egress(localEgress{s, context.WithValue(s.Context(), localKey{}, true)})
 }
 
+func (l localService) Link(s workspacepb.WorkspaceService_LinkServer) error {
+	return l.d.Link(localLink{s, context.WithValue(s.Context(), localKey{}, true)})
+}
+
+type localLink struct {
+	workspacepb.WorkspaceService_LinkServer
+	ctx context.Context
+}
+
+func (s localLink) Context() context.Context { return s.ctx }
+
 type localEgress struct {
 	workspacepb.WorkspaceService_EgressServer
 	ctx context.Context

@@ -95,6 +95,7 @@ func (p *shotProc) Stdout() io.Reader     { return p.r }
 func (p *shotProc) Interrupt() error      { return nil }
 func (p *shotProc) Done() <-chan struct{} { return p.done }
 func (p *shotProc) Stderr() string        { return "" }
+func (p *shotProc) ExitCode() int         { return -1 }
 func (p *shotProc) Kill() error {
 	p.e.mu.Lock()
 	p.e.kills++

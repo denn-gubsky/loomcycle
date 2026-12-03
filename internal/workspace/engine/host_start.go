@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 
 	"github.com/denn-gubsky/loomcycle/internal/hostenv"
 	"github.com/denn-gubsky/loomcycle/internal/procgroup"
@@ -68,6 +69,9 @@ func (h *Host) Start(ctx context.Context, req StartRequest) (Process, error) {
 	safego.Go(context.WithoutCancel(ctx), "workspace.engine.host-wait", func() {
 		defer close(p.done)
 		_ = cmd.Wait()
+		// Read before done closes, so ExitCode needs no lock: done's close
+		// orders this write before every read after it.
+		p.code = exitCodeOf(cmd)
 		// What the program started and left in its group dies with it.
 		_ = procgroup.KillGroup(cmd)
 	})
@@ -80,12 +84,38 @@ type hostProcess struct {
 	stdout io.Reader
 	tail   *tailBuffer
 	done   chan struct{}
+	// code is the exit status, set before done closes.
+	code int
 }
 
 func (p *hostProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *hostProcess) Stdout() io.Reader     { return p.stdout }
 func (p *hostProcess) Done() <-chan struct{} { return p.done }
 func (p *hostProcess) Stderr() string        { return p.tail.String() }
+
+func (p *hostProcess) ExitCode() int {
+	select {
+	case <-p.done:
+		return p.code
+	default:
+		return -1
+	}
+}
+
+// exitCodeOf is a waited command's exit status. A command a signal ended
+// reads as 128 plus the signal's number, the shell's convention and what a
+// container engine's CLI reports for its program, so both engines answer
+// alike (os.ProcessState.ExitCode itself says -1). -1 only when it was
+// never reaped.
+func exitCodeOf(cmd *exec.Cmd) int {
+	if cmd.ProcessState == nil {
+		return -1
+	}
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return cmd.ProcessState.ExitCode()
+}
 
 // Interrupt signals the driver alone, not its group: a server a cell
 // started in the background is not the cell, and keeps running.

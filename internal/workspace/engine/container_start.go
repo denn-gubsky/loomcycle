@@ -88,6 +88,7 @@ func (c *Container) Start(ctx context.Context, req StartRequest) (Process, error
 	safego.Go(context.WithoutCancel(ctx), "workspace.engine.container.start-wait", func() {
 		defer close(p.done)
 		_ = cmd.Wait()
+		p.code = exitCodeOf(cmd)
 	})
 	return p, nil
 }
@@ -102,12 +103,26 @@ type containerProcess struct {
 	tail   *tailBuffer
 	done   chan struct{}
 	once   sync.Once
+	// code is the CLI's exit status, set before done closes.
+	code int
 }
 
 func (p *containerProcess) Stdin() io.WriteCloser { return p.stdin }
 func (p *containerProcess) Stdout() io.Reader     { return p.stdout }
 func (p *containerProcess) Done() <-chan struct{} { return p.done }
 func (p *containerProcess) Stderr() string        { return p.tail.String() }
+
+// ExitCode is the CLI's status, which `exec` makes the program's: a program
+// a signal ended in the session reads as 128 plus the signal, and so does
+// the CLI client itself ended by a signal (Kill ends it too).
+func (p *containerProcess) ExitCode() int {
+	select {
+	case <-p.done:
+		return p.code
+	default:
+		return -1
+	}
+}
 
 // exited reports whether the client returned: the program ended, so its
 // recorded pid may already name another process of the session.

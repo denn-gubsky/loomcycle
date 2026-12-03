@@ -62,8 +62,11 @@ type Handler struct {
 	// publishes. Per replica (plan §6).
 	Rate  *RateGate
 	Wakes *RateGate
-	// Now is the clock a message's expiry is set from; nil is time.Now.
+	// Now is the clock a message's expiry is set from, and the throttled
+	// notices' minute; nil is time.Now.
 	Now func() time.Time
+	// throttle is when each channel was last reported throttled.
+	throttle throttleNotes
 }
 
 // NewHandler returns a handler with its gates on the wall clock.
@@ -89,6 +92,8 @@ func (h *Handler) Serve(ctx context.Context, row store.WorkspaceRow, c Call) Ans
 		return h.ack(ctx, row, decl, c)
 	case wsspec.LinkCallChannels:
 		return jsonAnswer(http.StatusOK, map[string]any{"channels": decl})
+	case wsspec.LinkCallNotice:
+		return h.workerNotice(ctx, row, c)
 	}
 	return refusal(http.StatusNotFound, "unknown_call", fmt.Sprintf("the link takes %s, %s, %s and %s",
 		wsspec.LinkCallPublish, wsspec.LinkCallRead, wsspec.LinkCallAck, wsspec.LinkCallChannels))
@@ -146,16 +151,14 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 	// the channel's rate: the cheaper check first, at the price of a
 	// refused call costing one of the channel's publishes that minute.
 	if ok, wait := h.Rate.Allow(row.ID+"/"+c.Channel, ch.MaxPerMinute); !ok {
+		h.throttledNotice(ctx, row, c.Channel)
 		return throttled(wait, fmt.Sprintf("channel %q takes %d publishes a minute", c.Channel, ch.MaxPerMinute))
 	}
 	if ch.Wake {
 		if ok, wait := h.Wakes.Allow(row.ID, h.WakesPerMinute); !ok {
+			h.throttledNotice(ctx, row, c.Channel)
 			return throttled(wait, fmt.Sprintf("the workspace's waking channels take %d publishes a minute (channel_listen.max_wakes_per_minute)", h.WakesPerMinute))
 		}
-	}
-	now := time.Now
-	if h.Now != nil {
-		now = h.Now
 	}
 	res, err := h.Writer.Write(ctx, channels.WriteRequest{
 		Channel:  wsspec.StoredName(row.ID, c.Channel),
@@ -164,7 +167,7 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 		Payload:  json.RawMessage(c.Body),
 		// Bounds the declaration wrote in at its defaults; a stored zero
 		// (none) is the store's default.
-		ExpiresAt:   expiry(now(), ch.TTLSeconds),
+		ExpiresAt:   expiry(h.clock(), ch.TTLSeconds),
 		PublishedBy: wsspec.PublisherApp,
 		MaxMessages: ch.MaxMessages,
 	})
