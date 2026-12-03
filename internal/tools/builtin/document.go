@@ -4259,7 +4259,9 @@ func (d *Document) undoChunkClaim(ctx context.Context, key sqlmem.ScopeKey, row 
 		err = d.mirrorRootFacets(ctx, key, row.ID)
 	}
 	if err != nil {
-		slog.WarnContext(ctx, "update_chunk: a failed update's revision claim could not be taken back", "chunk_id", row.ID, "err", err)
+		// No error text: it can carry SQL detail, and the caller already returns the
+		// body write's error.
+		slog.WarnContext(ctx, "update_chunk: a failed update's revision claim could not be taken back", "chunk_id", row.ID)
 	}
 }
 
