@@ -93,7 +93,7 @@ const ALLOW: ReadonlyArray<string | RegExp> = [
   /^(my-agent|anthropic|claude-opus-4-7|standard|medium|npx|ENV_NAME|deny-internal-http)$/,
   "Read, WebFetch, Memory, Channel", "doc/*, -doc/secret", "anthropic, openai, deepseek",
   "0–1", "≥1 (Anthropic/Gemini/Ollama)", "-2–2 (OpenAI/DeepSeek)", "END, \\n\\nHuman:", "WebFetch, Read",
-  "-y, @scope/server, ${LOOMCYCLE_ROOT}", "https://n8n.example.com/mcp",
+  "-y, @scope/server, ${LOOMCYCLE_ROOT}", /^https:\/\/n8n\.example\.com\/mcp$/,
   "function run(input) {\n  return { final_text: \"…\" };\n}",
   // Identifiers passed into a message as values.
   "Bearer ${LOOMCYCLE_X_TOKEN}", "${LOOMCYCLE_X_TOKEN}", "LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1",
