@@ -1,6 +1,8 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import type { EditorView } from "@codemirror/view";
 import type { Compartment, Extension } from "@codemirror/state";
+import { LocaleScope, type LocaleProps } from "@loomcycle/i18n";
+import { cmPhrases, useCeT } from "./i18n/text";
 
 // A controlled CodeMirror 6 view over one text (RFC FW). It generalises
 // loomboard's canvas JSON view (RFC DX): same props, same meanings, plus a
@@ -37,7 +39,21 @@ export interface CodeEditorHandle {
   cursor(): number | undefined;
 }
 
-export interface CodeEditorProps {
+// CodeEditorLocale is the localization contract of both public roots (RFC HQ):
+// the locale to render in, the bundles a host loaded (`@loomcycle/code-editor/
+// locales/uk`), and single-string overrides. Omit all three to inherit them
+// from a LoomcycleI18nProvider around the editor; with neither, English. It
+// covers CodeMirror's own text too (the search and diagnostics panels, folding).
+export interface CodeEditorLocale {
+  /** The locale to render in ("uk", "ru-RU"). The root carries it as `lang`. */
+  locale?: LocaleProps["locale"];
+  /** The catalog bundles to translate from, e.g. `@loomcycle/code-editor/locales/uk`. */
+  catalogs?: LocaleProps["catalogs"];
+  /** Single strings by full key: `{ "code-editor.cm.find": "Шукати" }`. */
+  overrides?: LocaleProps["overrides"];
+}
+
+export interface CodeEditorProps extends CodeEditorLocale {
   value: string;
   onChange: (text: string) => void;
   language?: EditorLanguage;
@@ -92,7 +108,17 @@ function loadCodeMirror() {
   return loading;
 }
 
-export function CodeEditor({
+export function CodeEditor({ locale, catalogs, overrides, ...props }: CodeEditorProps) {
+  return (
+    <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+      <CodeEditorBody {...props} lang={locale} />
+    </LocaleScope>
+  );
+}
+
+// The editor itself, inside the LocaleScope so its text (and CodeMirror's) is
+// in the root's language.
+function CodeEditorBody({
   value,
   onChange,
   language = "text",
@@ -105,11 +131,19 @@ export function CodeEditor({
   ariaLabel,
   placeholder,
   className,
-}: CodeEditorProps) {
+  lang,
+}: Omit<CodeEditorProps, keyof CodeEditorLocale> & { lang?: string }) {
+  const t = useCeT();
+  // CodeMirror's phrase table, from our catalog; a locale change reconfigures it.
+  const phrases = useMemo(() => cmPhrases(t), [t]);
+  const phrasesRef = useRef(phrases);
+  phrasesRef.current = phrases;
+  // The table the view holds, so the reconfigure below runs only on a change.
+  const appliedPhrases = useRef<Record<string, string> | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const cm = useRef<CM | null>(null);
-  const compartments = useRef<{ language: Compartment; wrap: Compartment; readOnly: Compartment } | null>(null);
+  const compartments = useRef<{ language: Compartment; wrap: Compartment; readOnly: Compartment; phrases: Compartment } | null>(null);
   const external = useRef(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -132,6 +166,7 @@ export function CodeEditor({
           language: new mods.state.Compartment(),
           wrap: new mods.state.Compartment(),
           readOnly: new mods.state.Compartment(),
+          phrases: new mods.state.Compartment(),
         };
         compartments.current = c;
         const init = initial.current;
@@ -151,6 +186,7 @@ export function CodeEditor({
               c.language.of(languageExtension(mods, init.language)),
               c.wrap.of(wrapExtensions(mods, !!init.wrap)),
               c.readOnly.of(readOnlyExtensions(mods, !!init.readOnly)),
+              c.phrases.of(mods.state.EditorState.phrases.of((appliedPhrases.current = phrasesRef.current))),
               init.placeholder ? mods.view.placeholder(init.placeholder) : [],
               init.ariaLabel ? mods.view.EditorView.contentAttributes.of({ "aria-label": init.ariaLabel }) : [],
               mods.view.EditorView.updateListener.of((u) => {
@@ -201,6 +237,14 @@ export function CodeEditor({
       ],
     });
   }, [language, wrap, readOnly, loaded]);
+
+  useEffect(() => {
+    const v = view.current;
+    const c = compartments.current;
+    if (!v || !cm.current || !c || appliedPhrases.current === phrases) return;
+    appliedPhrases.current = phrases;
+    v.dispatch({ effects: c.phrases.reconfigure(cm.current.state.EditorState.phrases.of(phrases)) });
+  }, [phrases, loaded]);
 
   useEffect(() => {
     const v = view.current;
@@ -259,7 +303,7 @@ export function CodeEditor({
   }
 
   return (
-    <div className={`loomcycle-code-editor${className ? ` ${className}` : ""}`} data-loaded={loaded || undefined}>
+    <div className={`loomcycle-code-editor${className ? ` ${className}` : ""}`} data-loaded={loaded || undefined} lang={lang}>
       <div ref={host} className="lc-ce-host">
         {!loaded && (
           <textarea
@@ -274,7 +318,7 @@ export function CodeEditor({
           />
         )}
       </div>
-      {failed && <div className="lc-ce-hint">The editor could not load; this is plain text editing.</div>}
+      {failed && <div className="lc-ce-hint">{t("editor.loadFailed")}</div>}
     </div>
   );
 }

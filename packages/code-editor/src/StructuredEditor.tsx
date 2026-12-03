@@ -1,8 +1,10 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { CodeEditor, type CodeEditorHandle, type EditorDiagnostic } from "./CodeEditor";
+import { LocaleScope } from "@loomcycle/i18n";
+import { CodeEditor, type CodeEditorHandle, type CodeEditorLocale, type EditorDiagnostic } from "./CodeEditor";
 import { locate, type Format, type JsonPath, type ParseError } from "./structured";
 import { applyEdit, applyExternal, initState, switchFormat, type StructuredState } from "./structuredModel";
 import { readPref, writePref } from "./storage";
+import { useCeT } from "./i18n/text";
 
 // A JSON value edited as JSON or YAML (RFC FW). The host holds JSON text — the
 // stored form — and gets JSON text back; YAML is a view of it. The rules live
@@ -20,7 +22,7 @@ export interface StructuredEditorHandle extends CodeEditorHandle {
   gotoPath(path: JsonPath): void;
 }
 
-export interface StructuredEditorProps {
+export interface StructuredEditorProps extends CodeEditorLocale {
   /** JSON text. */
   value: string;
   /** Called with JSON text. In YAML mode, only for edits that parse. */
@@ -46,7 +48,16 @@ export interface StructuredEditorProps {
   className?: string;
 }
 
-export function StructuredEditor({
+export function StructuredEditor({ locale, catalogs, overrides, ...props }: StructuredEditorProps) {
+  return (
+    <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+      <StructuredEditorBody {...props} lang={locale} />
+    </LocaleScope>
+  );
+}
+
+// The editor itself, inside the LocaleScope so its text is in the root's language.
+function StructuredEditorBody({
   value,
   onChange,
   format,
@@ -62,7 +73,12 @@ export function StructuredEditor({
   ariaLabel,
   placeholder,
   className,
-}: StructuredEditorProps) {
+  lang,
+}: Omit<StructuredEditorProps, keyof CodeEditorLocale> & { lang?: string }) {
+  const t = useCeT();
+  // A parse error in the editor's language: our own rules by their key; a
+  // syntax error keeps the parser's English wording.
+  const say = (e: ParseError) => (e.messageKey ? t(e.messageKey, e.messageVars) : e.message);
   const [state, setState] = useState<StructuredState>(() => {
     const remembered = readPref(storageKey && `${storageKey}.format`);
     const want = format ?? (remembered === "json" || remembered === "yaml" ? remembered : defaultFormat);
@@ -120,14 +136,16 @@ export function StructuredEditor({
   }
 
   const marks = useMemo<EditorDiagnostic[]>(() => {
-    if (state.error) return [{ from: state.error.offset, to: Math.max(state.error.to, state.error.offset + 1), severity: "error", message: state.error.message }];
+    if (state.error) return [{ from: state.error.offset, to: Math.max(state.error.to, state.error.offset + 1), severity: "error", message: say(state.error) }];
     const out: EditorDiagnostic[] = [];
     for (const d of diagnostics ?? []) {
       const at = locate(state.text, state.format, d.path);
       if (at) out.push({ from: at.offset, to: Math.max(at.to, at.offset + 1), severity: d.severity, message: d.message });
     }
     return out;
-  }, [state.text, state.format, state.error, diagnostics]);
+    // `say` follows `t`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.text, state.format, state.error, diagnostics, t]);
 
   const foldAt = useMemo(() => {
     if (!foldPath) return undefined;
@@ -153,9 +171,9 @@ export function StructuredEditor({
 
   const problem = refused ?? state.error;
   return (
-    <div className={`loomcycle-structured-editor${className ? ` ${className}` : ""}`}>
+    <div className={`loomcycle-structured-editor${className ? ` ${className}` : ""}`} lang={lang}>
       <div className="lc-ce-toolbar">
-        <div className="lc-ce-formats" role="group" aria-label="Format">
+        <div className="lc-ce-formats" role="group" aria-label={t("structured.format")}>
           {(["yaml", "json"] as const).map((f) => (
             <button
               key={f}
@@ -169,9 +187,9 @@ export function StructuredEditor({
           ))}
         </div>
         <label className="lc-ce-wrap">
-          <input type="checkbox" checked={wrap} onChange={toggleWrap} /> wrap
+          <input type="checkbox" checked={wrap} onChange={toggleWrap} /> {t("structured.wrap")}
         </label>
-        {state.format === "yaml" && <span className="lc-ce-note">Saved as JSON: YAML comments are not kept.</span>}
+        {state.format === "yaml" && <span className="lc-ce-note">{t("structured.yamlNote")}</span>}
         {toolbar && <div className="lc-ce-toolbar-extra">{toolbar}</div>}
       </div>
       <CodeEditor
@@ -188,8 +206,12 @@ export function StructuredEditor({
       />
       {problem && (
         <div className="lc-ce-error" role="status">
-          {refused ? "Fix this before switching format — " : ""}
-          line {problem.line}, column {problem.column}: {problem.message}
+          {/* Line and column are positions, not quantities: written as digits. */}
+          {t(refused ? "structured.problemRefused" : "structured.problem", {
+            line: String(problem.line),
+            column: String(problem.column),
+            message: say(problem),
+          })}
         </div>
       )}
     </div>
