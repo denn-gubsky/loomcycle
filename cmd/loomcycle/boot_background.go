@@ -128,7 +128,21 @@ func (b *boot) startCluster() {
 			ReplicaID: cfg.Env.ReplicaID,
 			Hostname:  hostname,
 			Version:   buildVersion,
+			// Another process claimed this id: stop admitting new runs on
+			// every surface (the runs in flight finish), until a restart.
+			OnTakenOver: srv.SetReplicaIDClash,
 		})
+		// Claimed here, synchronously, before this process resumes, re-queues
+		// or admits any run: a claim that finds an earlier process's row under
+		// this id (a restart inside the stale window) reaps that process's
+		// runs and slots, and must not mistake this process's runs for them.
+		// A failure is not fatal: the heartbeat claims at its first beat
+		// without the reap, and the sweepers and slot recount catch up.
+		claimCtx, claimCancel := context.WithTimeout(bgCtx, 30*time.Second)
+		if err := hb.Claim(claimCtx, processStartedAt); err != nil {
+			slog.Warn("coord: claiming the replica id at boot failed; an earlier process's runs are left to the sweepers", "replica", cfg.Env.ReplicaID, "err", err)
+		}
+		claimCancel()
 		// Joined before the pool closes (a cleanup, so it runs before the
 		// store's): the heartbeat's shutdown DELETE of this replica's row must
 		// land. A row it leaves behind ages into the replicas sweeper, which
