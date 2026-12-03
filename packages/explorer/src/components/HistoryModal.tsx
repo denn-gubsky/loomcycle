@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useFormat, type Formatters } from "@loomcycle/i18n";
+import { useExT } from "../i18n/text";
 import type { BrowseScope, ChunkRevision, DocScope } from "../types";
 import { useExplorerData } from "../lib/dataLayer";
 
@@ -21,22 +23,24 @@ type OutputMode = "none" | "version" | "diff";
 
 // formatTs renders a revision timestamp. `created_at` is Unix NANOSECONDS (RFC BS
 // history), so divide by 1e6 for a JS Date; a stray string is tolerated via
-// Date.parse. Falls back to the raw value when it isn't a usable instant.
-function formatTs(createdAt: number): string {
+// Date.parse. Falls back to the raw value when it isn't a usable instant. It is
+// written in the page's locale (`f`), not the browser's.
+function formatTs(createdAt: number, f: Formatters): string {
   const ms = typeof createdAt === "number" ? createdAt / 1e6 : Date.parse(String(createdAt));
   if (!Number.isFinite(ms) || ms <= 0) return String(createdAt ?? "");
-  return new Date(ms).toLocaleString();
+  return f.dateTime(ms);
 }
 
 export default function HistoryModal({ chunkId, chunkTitle, scope, browse, onClose }: HistoryModalProps) {
+  const t = useExT();
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal history-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header sticky-top">
-          <h3>History{chunkTitle ? ` — ${chunkTitle}` : ""}</h3>
+          <h3>{chunkTitle ? t("history.headingFor", { title: chunkTitle }) : t("history.heading")}</h3>
           <div className="modal-buttons modal-buttons-top">
             <button type="button" onClick={onClose}>
-              close
+              {t("viewer.close")}
             </button>
           </div>
         </div>
@@ -57,6 +61,8 @@ export function HistoryView({
   scope: DocScope;
   browse?: BrowseScope;
 }) {
+  const t = useExT();
+  const f = useFormat();
   const data = useExplorerData();
   const [revisions, setRevisions] = useState<ChunkRevision[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,9 +137,9 @@ export function HistoryView({
       {err && <div className="modal-err">{err}</div>}
 
       {loading ? (
-        <p className="doc-empty-body">loading…</p>
+        <p className="doc-empty-body">{t("history.loading")}</p>
       ) : revisions.length === 0 ? (
-        <p className="doc-empty-body">No history recorded for this chunk.</p>
+        <p className="doc-empty-body">{t("history.empty")}</p>
       ) : (
         <>
           <div className="doc-hist-revs">
@@ -147,24 +153,24 @@ export function HistoryView({
                 }
                 onClick={() => void viewVersion(rev.revision)}
               >
-                <span className="doc-hist-rev-num">rev {rev.revision}</span>
-                <span className="doc-hist-rev-time">{formatTs(rev.created_at)}</span>
-                <span className="doc-hist-rev-actor">{rev.actor || "unknown"}</span>
+                <span className="doc-hist-rev-num">{t("chunk.revision", { revision: String(rev.revision) })}</span>
+                <span className="doc-hist-rev-time">{formatTs(rev.created_at, f)}</span>
+                <span className="doc-hist-rev-actor">{rev.actor || t("history.unknownActor")}</span>
               </button>
             ))}
           </div>
 
           {revisions.length >= 2 && (
             <div className="doc-hist-diffbar">
-              <span>Compare</span>
+              <span>{t("history.compare")}</span>
               <select
                 value={fromRev ?? ""}
                 onChange={(e) => setFromRev(e.target.value === "" ? null : Number(e.target.value))}
-                aria-label="diff from revision"
+                aria-label={t("history.from")}
               >
                 {revisions.map((r) => (
                   <option key={r.revision} value={r.revision}>
-                    rev {r.revision}
+                    {t("chunk.revision", { revision: String(r.revision) })}
                   </option>
                 ))}
               </select>
@@ -172,11 +178,11 @@ export function HistoryView({
               <select
                 value={toRev ?? ""}
                 onChange={(e) => setToRev(e.target.value === "" ? null : Number(e.target.value))}
-                aria-label="diff to revision"
+                aria-label={t("history.to")}
               >
                 {revisions.map((r) => (
                   <option key={r.revision} value={r.revision}>
-                    rev {r.revision}
+                    {t("chunk.revision", { revision: String(r.revision) })}
                   </option>
                 ))}
               </select>
@@ -185,24 +191,22 @@ export function HistoryView({
                 onClick={() => void runDiff()}
                 disabled={busy || fromRev === null || toRev === null}
               >
-                diff
+                {t("history.diff")}
               </button>
             </div>
           )}
 
           <div className="doc-hist-output">
             {busy ? (
-              <p className="doc-empty-body">loading…</p>
+              <p className="doc-empty-body">{t("history.loading")}</p>
             ) : mode === "diff" ? (
               <DiffView text={diff} />
             ) : mode === "version" ? (
               <pre className="md-pre doc-hist-version">
-                <code>{body || "(empty)"}</code>
+                <code>{body || t("history.emptyBody")}</code>
               </pre>
             ) : (
-              <p className="doc-empty-body">
-                Select a revision to view it, or compare two.
-              </p>
+              <p className="doc-empty-body">{t("history.hint")}</p>
             )}
           </div>
         </>
@@ -216,7 +220,8 @@ export function HistoryView({
 // changes. Line breaks come from the explicit "\n" text nodes inside the <pre>,
 // so spacing stays single (a per-line <div> would double it).
 function DiffView({ text }: { text: string }) {
-  if (!text.trim()) return <p className="doc-empty-body">(no differences)</p>;
+  const t = useExT();
+  if (!text.trim()) return <p className="doc-empty-body">{t("history.noDifferences")}</p>;
   const lines = text.split("\n");
   return (
     <pre className="md-pre doc-hist-diff">

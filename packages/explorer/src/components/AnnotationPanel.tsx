@@ -1,20 +1,34 @@
 import { useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
 import type { Annotation, AnnotationLevel } from "../types";
 import {
   ABSTRACT_MAX_CHARS,
   BRIEF_MAX_CHARS,
-  annotationDraftProblem,
+  annotationDraftMessage,
+  annotationText,
   codePoints,
   writtenAtLabel,
-  writtenByLabel,
+  writtenByMessage,
 } from "../lib/annotation";
+import { useExT } from "../i18n/text";
+
+// LEVEL_KEY names each annotation level in the catalog.
+const LEVEL_KEY = {
+  branch: "annotation.level.branch",
+  document: "annotation.level.document",
+  path: "annotation.level.path",
+  scheme: "annotation.level.scheme",
+  concept: "annotation.level.concept",
+  class: "annotation.level.class",
+} as const satisfies Record<AnnotationLevel, string>;
 
 // AnnotationBrief is the one-line brief shown under a title. A stale record is
 // still shown, with a muted marker, so the reader can weigh it.
 export function AnnotationBrief({ record }: { record?: Annotation }) {
+  const t = useExT();
   if (!record) return null;
   return (
-    <p className="annotation-brief" title="Annotation brief">
+    <p className="annotation-brief" title={t("annotation.briefTitle")}>
       {record.brief}
       {record.stale && <StaleBadge />}
     </p>
@@ -22,12 +36,10 @@ export function AnnotationBrief({ record }: { record?: Annotation }) {
 }
 
 function StaleBadge() {
+  const t = useExT();
   return (
-    <span
-      className="annotation-badge annotation-stale"
-      title="The text has changed since this annotation was written"
-    >
-      stale
+    <span className="annotation-badge annotation-stale" title={t("annotation.staleTitle")}>
+      {t("annotation.stale")}
     </span>
   );
 }
@@ -58,6 +70,8 @@ export default function AnnotationPanel({
   onRegenerate,
   defaultOpen,
 }: AnnotationPanelProps) {
+  const t = useExT();
+  const f = useFormat();
   const [open, setOpen] = useState(!!defaultOpen);
   const [editing, setEditing] = useState<AnnotationLevel | null>(null);
   // The record being regenerated: every button waits, only its own says so.
@@ -80,6 +94,13 @@ export default function AnnotationPanel({
     }
   };
 
+  // A level the catalog does not know is shown as the runtime sent it.
+  const levelName = (level: AnnotationLevel) => (LEVEL_KEY[level] ? t(LEVEL_KEY[level]) : level);
+  const writtenBy = (by: string) => {
+    const m = writtenByMessage(by);
+    return m && annotationText(m, t);
+  };
+
   const anyStale = records.some((r) => r.stale);
   const anyManual = records.some((r) => r.manual);
 
@@ -90,19 +111,19 @@ export default function AnnotationPanel({
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>
-        <span className="annotation-title">Annotation</span>
+        <span className="annotation-title">{t("annotation.title")}</span>
         {records.length === 0 ? (
-          <span className="annotation-none">none</span>
+          <span className="annotation-none">{t("annotation.none")}</span>
         ) : (
           records.map((r) => (
             <span className="annotation-badge" key={r.level}>
-              {r.level}
+              {levelName(r.level)}
             </span>
           ))
         )}
         {anyManual && (
-          <span className="annotation-badge annotation-manual" title="Written or edited by a person">
-            manual
+          <span className="annotation-badge annotation-manual" title={t("annotation.manualTitle")}>
+            {t("annotation.manual")}
           </span>
         )}
         {anyStale && <StaleBadge />}
@@ -125,42 +146,42 @@ export default function AnnotationPanel({
             {records.length > 1 && <p className="annotation-brief">{r.brief}</p>}
             {r.abstract && <p className="annotation-abstract">{r.abstract}</p>}
             <dl className="annotation-meta">
-              <dt>level</dt>
-              <dd>{r.level}</dd>
+              <dt>{t("annotation.meta.level")}</dt>
+              <dd>{levelName(r.level)}</dd>
               {r.language && (
                 <>
-                  <dt>language</dt>
+                  <dt>{t("annotation.meta.language")}</dt>
                   <dd>{r.language}</dd>
                 </>
               )}
               {r.model && (
                 <>
-                  <dt>model</dt>
+                  <dt>{t("annotation.meta.model")}</dt>
                   <dd>{r.model}</dd>
                 </>
               )}
               {r.written_at && (
                 <>
-                  <dt>written</dt>
-                  <dd title={r.written_at}>{writtenAtLabel(r.written_at)}</dd>
+                  <dt>{t("annotation.meta.written")}</dt>
+                  <dd title={r.written_at}>{writtenAtLabel(r.written_at, (ms) => f.dateTime(ms))}</dd>
                 </>
               )}
               {r.written_by && (
                 <>
-                  <dt>by</dt>
-                  <dd>{writtenByLabel(r.written_by)}</dd>
+                  <dt>{t("annotation.meta.by")}</dt>
+                  <dd>{writtenBy(r.written_by)}</dd>
                 </>
               )}
               {r.manual && (
                 <>
-                  <dt>source</dt>
-                  <dd>written by hand</dd>
+                  <dt>{t("annotation.meta.source")}</dt>
+                  <dd>{t("annotation.byHand")}</dd>
                 </>
               )}
               {r.stale && (
                 <>
-                  <dt>state</dt>
-                  <dd>stale: the text changed after this was written</dd>
+                  <dt>{t("annotation.meta.state")}</dt>
+                  <dd>{t("annotation.staleState")}</dd>
                 </>
               )}
             </dl>
@@ -168,7 +189,7 @@ export default function AnnotationPanel({
               <div className="annotation-actions">
                 {onSave && (
                   <button type="button" disabled={busy} onClick={() => setEditing(r.level)}>
-                    edit
+                    {t("annotation.edit")}
                   </button>
                 )}
                 {/* The annotation pass never rewrites a person's text, so a
@@ -178,9 +199,9 @@ export default function AnnotationPanel({
                     type="button"
                     disabled={busy}
                     onClick={() => void regenerate(r.level)}
-                    title="Ask for it to be written again from the current text"
+                    title={t("annotation.regenerateTitle")}
                   >
-                    {busyLevel === r.level ? "regenerating…" : "regenerate"}
+                    {busyLevel === r.level ? t("annotation.regenerating") : t("annotation.regenerate")}
                   </button>
                 )}
               </div>
@@ -202,16 +223,16 @@ export default function AnnotationPanel({
           />
         ) : (
           <div className="annotation-record">
-            <p className="annotation-empty">No annotation has been written for this yet.</p>
+            <p className="annotation-empty">{t("annotation.empty")}</p>
             <div className="annotation-actions">
               {onSave && (
                 <button type="button" disabled={busy} onClick={() => setEditing(newLevel)}>
-                  write
+                  {t("annotation.write")}
                 </button>
               )}
               {onRegenerate && (
                 <button type="button" disabled={busy} onClick={() => void regenerate(newLevel)}>
-                  {busy ? "generating…" : "generate"}
+                  {busy ? t("annotation.generating") : t("annotation.generate")}
                 </button>
               )}
             </div>
@@ -237,11 +258,13 @@ function AnnotationEditor({
   onSave: (brief: string, abstract: string) => Promise<void>;
   onCancel: () => void;
 }) {
+  const t = useExT();
   const [brief, setBrief] = useState(initialBrief);
   const [abstract, setAbstract] = useState(initialAbstract);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const problem = annotationDraftProblem(brief, abstract);
+  const problemMessage = annotationDraftMessage(brief, abstract);
+  const problem = problemMessage && annotationText(problemMessage, t);
 
   const save = async () => {
     if (problem) {
@@ -269,29 +292,37 @@ function AnnotationEditor({
     >
       <label>
         <span>
-          Brief ({level}) · {codePoints(brief)}/{BRIEF_MAX_CHARS}
+          {t("annotation.briefLabel", {
+            level: t(LEVEL_KEY[level] ?? "annotation.level.branch"),
+            count: String(codePoints(brief)),
+            max: String(BRIEF_MAX_CHARS),
+          })}
         </span>
-        <input value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="One sentence" />
+        <input
+          value={brief}
+          onChange={(e) => setBrief(e.target.value)}
+          placeholder={t("annotation.briefPlaceholder")}
+        />
       </label>
       <label>
         <span>
-          Abstract · {codePoints(abstract)}/{ABSTRACT_MAX_CHARS}
+          {t("annotation.abstractLabel", { count: String(codePoints(abstract)), max: String(ABSTRACT_MAX_CHARS) })}
         </span>
         <textarea
           rows={6}
           value={abstract}
           onChange={(e) => setAbstract(e.target.value)}
-          placeholder="One paragraph"
+          placeholder={t("annotation.abstractPlaceholder")}
         />
       </label>
-      <p className="annotation-hint">Saved as written by hand: the background walk will not replace it.</p>
+      <p className="annotation-hint">{t("annotation.hint")}</p>
       {err && <p className="annotation-err">{err}</p>}
       <div className="annotation-actions">
         <button type="button" onClick={onCancel} disabled={saving}>
-          cancel
+          {t("viewer.cancel")}
         </button>
         <button type="submit" className="primary" disabled={saving || !!problem}>
-          {saving ? "saving…" : "save"}
+          {saving ? t("viewer.saving") : t("viewer.save")}
         </button>
       </div>
     </form>

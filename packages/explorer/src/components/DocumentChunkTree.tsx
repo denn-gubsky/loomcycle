@@ -3,6 +3,7 @@ import type { ChunkRow } from "../types";
 import { chunkRowTint, effectiveScheme, statusDotColor, type ColorScheme } from "../lib/colorScheme";
 import { TreeIcon, TreeItem, TreeMarks, treeKeyDown, type TreeIconKind } from "./TreeRow";
 import { CardScopeContext, chunkCard } from "./AnnotationCard";
+import { useExT } from "../i18n/text";
 
 // DocumentChunkTree renders a document's chunk hierarchy (RFC AK), built from
 // the flat query_chunks list by parent_id + position. A single expand Map owned
@@ -85,6 +86,7 @@ export default function DocumentChunkTree({
   documentType,
   documentStatus,
 }: DocumentChunkTreeProps) {
+  const t = useExT();
   const [expanded, setExpanded] = useState<Map<string, boolean>>(() => new Map());
   const toggle = useCallback((id: string) => {
     setExpanded((prev) => {
@@ -122,7 +124,7 @@ export default function DocumentChunkTree({
   if (tree.length === 0) {
     return (
       <div className="empty">
-        <p>No chunks.</p>
+        <p>{t("outline.empty")}</p>
       </div>
     );
   }
@@ -137,7 +139,7 @@ export default function DocumentChunkTree({
       })());
   const tabStop = selectedDrawn ? selectedId : tree[0].row.id;
   return (
-    <ul className="etree chunk-tree" role="tree" aria-label="Chunk outline" onKeyDown={treeKeyDown}>
+    <ul className="etree chunk-tree" role="tree" aria-label={t("outline.treeLabel")} onKeyDown={treeKeyDown}>
       {tree.map((n) => (
         <ChunkTreeNode
           key={n.row.id}
@@ -223,6 +225,7 @@ function ChunkTreeNode({
   const type = node.row.type !== documentType ? node.row.type : undefined;
   const status = node.row.status !== documentStatus ? node.row.status : undefined;
   const cardScope = useContext(CardScopeContext);
+  const t = useExT();
   return (
     <TreeItem
       className="chunk-node"
@@ -234,7 +237,7 @@ function ChunkTreeNode({
       onSelect={() => onSelect(node)}
       tabbable={node.row.id === tabStop}
       icon={icon ? <TreeIcon kind={icon} /> : undefined}
-      name={node.row.title || "(untitled)"}
+      name={node.row.title || t("viewer.untitled")}
       card={chunkCard(node.row, cardScope, briefsListed)}
       marks={
         <TreeMarks
@@ -244,7 +247,7 @@ function ChunkTreeNode({
           statusColor={statusDotColor(status, tintScheme ?? undefined)}
           extra={
             linkedIds?.has(node.row.id) ? (
-              <span className="etree-mark etree-mark-link" role="img" aria-label="linked">
+              <span className="etree-mark etree-mark-link" role="img" aria-label={t("outline.linked")}>
                 <TreeIcon kind="link" />
               </span>
             ) : undefined

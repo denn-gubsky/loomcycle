@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useExT } from "../i18n/text";
 
 // MermaidDiagram lazily renders a Mermaid definition to SVG. Theme is read from
 // the nearest [data-theme] ancestor (the explorer root / host <html>), defaulting
@@ -32,6 +33,7 @@ export default function MermaidDiagram({
   // nodes read as clickable; omit for a diagram that is only a picture.
   onNodeClick?: (nodeId: string) => void;
 }): ReactNode {
+  const t = useExT();
   const ref = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<{ svg?: string; err?: boolean }>({});
 
@@ -58,7 +60,7 @@ export default function MermaidDiagram({
     // No ref here: the effect already captured the theme on the first (loading)
     // render, and a <pre> ref would conflict with the <div> ref type below.
     return (
-      <pre className="md-pre md-mermaid-error" title="diagram failed to render">
+      <pre className="md-pre md-mermaid-error" title={t("mermaid.failed")}>
         <code>{code}</code>
       </pre>
     );
@@ -81,7 +83,7 @@ export default function MermaidDiagram({
   }
   return (
     <div ref={ref} className="md-mermaid md-mermaid-loading">
-      rendering diagram…
+      {t("mermaid.rendering")}
     </div>
   );
 }

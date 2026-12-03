@@ -1,3 +1,5 @@
+import { useExT } from "../i18n/text";
+
 // DocUnavailable stands in for a document that could not be read: deleted, in a
 // scope other than the one being browsed, or not the reader's to see. It is
 // reached most easily by following a reference — an edge outlives the document
@@ -12,13 +14,11 @@ export interface DocUnavailableProps {
 }
 
 export default function DocUnavailable({ documentId, scope, detail }: DocUnavailableProps) {
+  const t = useExT();
   return (
     <div className="doc-unavailable" role="alert">
-      <p className="doc-unavailable-lead">This document can’t be opened.</p>
-      <p>
-        It may have been deleted, live in a scope other than <code>{scope}</code>, or not be
-        yours to read.
-      </p>
+      <p className="doc-unavailable-lead">{t("unavailable.lead")}</p>
+      <p>{t.rich("unavailable.reasons", { scope: <code>{scope}</code> })}</p>
       <p className="doc-unavailable-detail">
         <code>{documentId}</code>
         {detail && <> — {detail}</>}
