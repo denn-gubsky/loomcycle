@@ -18,6 +18,9 @@ const (
 	LinkCallAck = "ack"
 	// LinkCallChannels answers the workspace's declaration.
 	LinkCallChannels = "channels"
+	// LinkCallNotice carries one of the worker's own notices (notices.go):
+	// never an application's call, so the worker's address refuses it.
+	LinkCallNotice = "notice"
 )
 
 // The bounds on a read (RFC HL P2 plan, ruling 10).
