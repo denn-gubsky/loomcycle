@@ -341,6 +341,29 @@ func (c *Container) ProbeBrowser(ctx context.Context) (bool, error) {
 	return slices.Contains(strings.Fields(string(out)), "browser"), nil
 }
 
+// ProbeLink reports whether the session image carries loomlink first on
+// its PATH, at the image's own path, and the python3 it and the link relay
+// run with (RFC HL ruling 9), by starting a session as Probe does. Only the
+// one word the probe prints is taken.
+func (c *Container) ProbeLink(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	args, err := c.probeArgs()
+	if err != nil {
+		return false, err
+	}
+	args = append(args, c.opt.Image, "/bin/sh", "-c", `[ "$(command -v loomlink)" = `+ImageLoomlink+` ] && command -v python3 >/dev/null 2>&1 && echo link; true`)
+	out, err := c.cli(ctx, args...)
+	if err != nil {
+		return false, fmt.Errorf("container engine: starting a session of %s: %w", c.opt.Image, err)
+	}
+	return slices.Contains(strings.Fields(string(out)), "link"), nil
+}
+
+// ImageLoomlink is where the session image carries loomlink
+// (Dockerfile.workspace; internal/workspace/link.ImageBinDir).
+const ImageLoomlink = "/opt/loomcycle/bin/loomlink"
+
 // probeArgs start a probe: under a session's confinement, named and labelled
 // as this worker's (RFC HJ §4), so a probe killed before it started (a
 // Created container --rm never removes) is one Reconcile finds, and a docker

@@ -112,6 +112,9 @@ func TestContainer_AProbeIsLabelledAsTheWorkers(t *testing.T) {
 	if _, err := c.ProbeBrowser(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.ProbeLink(ctx); err != nil {
+		t.Fatal(err)
+	}
 	runs := 0
 	for _, l := range calls() {
 		_, args, _ := strings.Cut(l, "|")
@@ -133,8 +136,8 @@ func TestContainer_AProbeIsLabelledAsTheWorkers(t *testing.T) {
 			t.Errorf("a probe named %q, want loomws-k1-probe-…", name)
 		}
 	}
-	if runs != 2 {
-		t.Fatalf("%d probe runs, want 2: %q", runs, calls())
+	if runs != 3 {
+		t.Fatalf("%d probe runs, want 3: %q", runs, calls())
 	}
 }
 

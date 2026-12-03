@@ -133,6 +133,9 @@ func TestFilterE2E_TheEngineWorksThroughTheFilterAndTheRestIsRefused(t *testing.
 	if _, err := c.ProbeBrowser(bg); err != nil {
 		t.Fatalf("browser probe through the filter: %v\n%s", err, logs)
 	}
+	if _, err := c.ProbeLink(bg); err != nil {
+		t.Fatalf("link probe through the filter: %v\n%s", err, logs)
+	}
 	if err := c.Reconcile(bg); err != nil {
 		t.Fatalf("reconcile through the filter: %v\n%s", err, logs)
 	}

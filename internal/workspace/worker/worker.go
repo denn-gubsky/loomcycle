@@ -93,6 +93,10 @@ type Options struct {
 	// browser is whether the container engine's session image carries the
 	// browser, probed at the start; it adds the browser label.
 	browser bool
+	// link is whether the container engine's session image carries
+	// loomlink on its PATH (RFC HL ruling 9), probed at the start; it adds
+	// the link label on a container worker.
+	link bool
 	// hostEgress is the handler a host workspace's port serves, set by
 	// wireEgress.
 	hostEgress func(workspace string) http.Handler
@@ -258,10 +262,13 @@ func Run(ctx context.Context, opt Options) error {
 	mech := probeMechanism(root)
 	opt.Labels = append(opt.Labels, workspace.CheckpointLabelPrefix+mech, workspace.GitLabel)
 	// A host worker gives a linked workspace's processes the link's address
-	// (RFC HL §3); a container session's relay is to come (PR 6), so a
-	// container worker is placed no linked workspace yet.
-	if opt.Engine == workspace.EngineHost {
+	// and loomlink (RFC HL §3). A container worker does so through a relay
+	// in the session, and only when its image carries loomlink (ruling 9):
+	// otherwise it is placed no linked workspace.
+	if opt.Engine == workspace.EngineHost || opt.link {
 		opt.Labels = append(opt.Labels, workspace.LinkLabel)
+	} else {
+		log.Info("the session image carries no loomlink; this worker opens no workspace with channels")
 	}
 	log.Info("checkpoints are recorded by this mechanism", "mechanism", mech)
 	w := &worker{opt: opt, log: log, engine: eng, mech: mech}
@@ -339,6 +346,12 @@ func newEngine(ctx context.Context, opt *Options, log *slog.Logger) (engine.Engi
 		log.Warn("cannot tell whether the session image carries a browser; this worker takes no screenshot", "err", err)
 	} else {
 		opt.browser = ok
+	}
+	// The same for loomlink: a failed probe is no link label.
+	if ok, err := c.ProbeLink(ctx); err != nil {
+		log.Warn("cannot tell whether the session image carries loomlink; this worker opens no workspace with channels", "err", err)
+	} else {
+		opt.link = ok
 	}
 	if err := c.Reconcile(ctx); err != nil {
 		return nil, fmt.Errorf("workspace worker: %w", err)
