@@ -81,7 +81,7 @@ agents:
   chat/medium:
     tier: ""
     provider: code-js
-    # The bundle's `context: {mode: auto}` resolves a non-interactive run on a
+    # The bundle's "context: {mode: auto}" resolves a non-interactive run on a
     # non-local provider to the stateful loop, which binds no tools in code-js;
     # recap is what the chat agents get in the interactive terminal.
     context: {mode: recap}

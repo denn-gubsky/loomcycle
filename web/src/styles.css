@@ -2216,202 +2216,73 @@ button.primary:disabled {
   background: var(--accent);
 }
 
-/* v0.8.21 Audit view — cross-session paginated event log. */
-.audit-view {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  height: 100%;
-  min-height: 0;
-}
-
-/* v0.8.21 Activity Monitor — page layout, toolbar, chart cards.
- * Three primary charts ship in this commit; diagnostic charts
- * land in the next one behind the `advanced` toolbar toggle. */
-.activity-view {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  height: 100%;
-  min-height: 0;
-}
-.audit-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.activity-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.audit-toolbar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.audit-toolbar label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--fg-soft);
-  font-size: 12px;
-}
-.audit-toolbar input {
-  background: var(--bg);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  padding: 4px 8px;
-  border-radius: 3px;
-  font-family: var(--mono);
-  font-size: 12px;
-  min-width: 140px;
-}
-.audit-toolbar button {
-  background: var(--bg-soft-2);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  padding: 4px 10px;
-  border-radius: 3px;
-  cursor: pointer;
-  font-size: 12px;
-}
-.audit-toolbar button:hover:not(:disabled) {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
-}
-.audit-toolbar button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.audit-status {
-  color: var(--fg-soft);
-  font-size: 12px;
-}
-
-.audit-table {
+/* Audit (/audit): an event row is its type then a one-line payload preview;
+   the pager sits under the list. */
+.audit-type-input {
   flex: 1;
-  overflow: auto;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  min-height: 0;
+  min-width: 10ch;
+  height: 26px;
+  padding: 2px 8px;
 }
-.audit-row {
-  display: grid;
-  grid-template-columns: 180px 160px 220px 1fr;
-  gap: 12px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-  font-family: var(--mono);
-  cursor: pointer;
+.audit-range {
+  flex-wrap: wrap;
   align-items: center;
+  gap: 6px 10px;
 }
-.audit-row:hover {
-  background: var(--bg-soft-2);
-}
-.audit-row.expanded {
-  background: var(--bg-soft-2);
-  border-bottom: none;
-}
-.audit-row.audit-head {
-  background: var(--bg);
+.audit-range label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--fg-soft);
-  font-weight: 600;
-  cursor: default;
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  font-size: var(--lc-text-xs);
 }
-.audit-row.audit-head:hover {
-  background: var(--bg);
+.audit-range input {
+  flex: none;
+  height: 26px;
+  padding: 2px 6px;
 }
-.audit-type {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--bg);
-  border: 1px solid var(--border);
+.audit-range .console-btn {
+  margin-left: auto;
 }
-.audit-ids .muted {
-  color: var(--fg-soft);
+.audit-line {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
 }
-.audit-preview {
-  color: var(--fg-soft);
+.audit-line-type {
+  flex: 0 0 14ch;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-
-.audit-detail {
-  position: relative;
-  padding: 10px 14px 14px 14px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.audit-detail-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
+.audit-line-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg-soft);
-  margin-bottom: 8px;
+  font-family: var(--lc-font-mono);
+  font-size: var(--lc-text-xs);
+  font-weight: 400;
 }
-.audit-detail-meta strong {
-  color: var(--fg);
-  margin-right: 4px;
+.console-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
 }
-.audit-detail-payload {
+.audit-payload {
   margin: 0;
-  padding: 10px 12px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  max-height: 400px;
+  padding: var(--lc-space-2);
+  background: var(--lc-bg);
+  border: 1px solid var(--lc-rule);
+  border-radius: var(--lc-radius-sm);
+  font-family: var(--lc-font-mono);
+  font-size: var(--lc-text-xs);
+  line-height: 1.5;
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
-  color: var(--fg);
-}
-
-.audit-pager {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  padding: 8px;
-  color: var(--fg-soft);
-  font-size: 12px;
-}
-.audit-pager button {
-  background: var(--bg-soft);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  padding: 4px 12px;
-  border-radius: 3px;
-  cursor: pointer;
-}
-.audit-pager button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.audit-pager button:hover:not(:disabled) {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
 }
 
 .activity-toolbar-group {
@@ -6370,38 +6241,51 @@ h6.doc-chunk-title {
   align-items: center;
 }
 
-/* Tenant telemetry: one labelled field per row, each with its rule beneath it,
-   because the rules (https, a credential restricted to the endpoint) are what a
-   tenant gets wrong and the server refuses. */
+/* Tenant telemetry (/telemetry): one console pane. Each field is a row, its name
+   in a label column and its rule beneath the control, because the rules (https, a
+   credential restricted to the endpoint) are what a tenant gets wrong and the
+   server refuses. */
 .telemetry-tenant {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-2);
-  align-items: flex-end;
-  margin: var(--lc-space-2) 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 .telemetry-tenant label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.telemetry-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 46rem;
+}
+.telemetry-field {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: baseline;
+  font-size: var(--lc-text-sm);
+}
+.telemetry-field-name {
+  color: var(--fg-soft);
+}
+.telemetry-field-body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: var(--lc-text-sm);
+  min-width: 0;
 }
-.telemetry-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--lc-space-2);
-  max-width: 44rem;
-  margin: var(--lc-space-2) 0;
-}
-.telemetry-form > label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--lc-text-sm);
+.telemetry-field-body .settings-muted {
+  font-size: var(--lc-text-xs);
 }
 .telemetry-form input:not([type="checkbox"]),
 .telemetry-form select {
-  padding: 6px 10px;
+  padding: 5px 8px;
   font-size: var(--lc-text-sm);
   border: 1px solid var(--lc-rule);
   border-radius: var(--lc-radius-sm);
@@ -6410,32 +6294,31 @@ h6.doc-chunk-title {
   min-width: 0;
 }
 .telemetry-form input[name="sampler_ratio"],
+.telemetry-form input[name="content_max_chars"],
 .telemetry-form select {
   max-width: 12rem;
 }
-.telemetry-signals {
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-  margin: 0;
-  font-size: var(--lc-text-sm);
+.telemetry-checks {
   display: flex;
-  gap: var(--lc-space-2);
-  align-items: center;
   flex-wrap: wrap;
+  gap: 4px 16px;
 }
-.telemetry-content {
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-  margin: 0;
-  font-size: var(--lc-text-sm);
-  display: flex;
-  flex-direction: column;
-  gap: var(--lc-space-1);
+.telemetry-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
-.telemetry-form input[name="content_max_chars"] {
-  max-width: 12rem;
+.telemetry-wide {
+  margin-left: calc(9rem + 12px);
+}
+@media (max-width: 640px) {
+  .telemetry-field {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .telemetry-wide {
+    margin-left: 0;
+  }
 }
 /* Retention (/retention): a sweeper that is off, and a count the next sweep
    removes, read differently from a preview. */
@@ -9599,6 +9482,57 @@ button.danger:disabled {
   border-color: var(--lc-rule);
   color: var(--lc-text-faint);
   cursor: not-allowed;
+}
+
+/* Erasure (/erasure): the subject lookup in the report pane's toolbar, a tier count
+   that stays behind, the stale-report note and the erase step at the detail's foot. */
+.erasure-lookup input {
+  flex: 1 1 8rem;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+}
+.etree-count.erasure-count-warn {
+  color: var(--lc-running);
+  font-weight: 600;
+}
+.console-tree-note.erasure-stale {
+  color: var(--lc-running);
+}
+.erasure-kind-current dt,
+.erasure-kind-current dd {
+  font-weight: 600;
+  color: var(--fg);
+}
+.erasure-notes {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-sm);
+}
+.console-section-label.erasure-erase-label {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--lc-danger);
+}
+.erasure-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+.erasure-confirm label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--lc-text-sm);
+  color: var(--fg-soft);
+}
+.erasure-confirm input {
+  height: 28px;
+  padding: 2px 8px;
+  min-width: 14rem;
 }
 
 /* Schedules (/schedules): a row's state dot, the detail's summary line. */

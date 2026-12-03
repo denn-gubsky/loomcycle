@@ -31,6 +31,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 TEST_DIR="$(mktemp -d -t loomcycle-evaluation-test.XXXXXX)"
 trap 'cleanup' EXIT INT TERM
@@ -46,7 +48,6 @@ cleanup() {
 
 export LOOMCYCLE_DATA_DIR="$TEST_DIR/data"
 export LOOMCYCLE_AGENTS_ROOT="$SCRIPT_DIR/agents"
-export LOOMCYCLE_LISTEN_ADDR="127.0.0.1:18790"
 export LOOMCYCLE_AUTH_TOKEN="test-token-$(date +%s)"
 if [[ -z "${GEMINI_API_KEY:-}" ]]; then
   echo "ERROR: GEMINI_API_KEY not set. Source .env.local first:" >&2
@@ -73,30 +74,17 @@ echo "[1/6] Building bin/loomcycle..."
 go build -o bin/loomcycle ./cmd/loomcycle
 
 # ─── 2. Boot loomcycle in background ────────────────────────────────
-echo "[2/6] Booting loomcycle at $LOOMCYCLE_LISTEN_ADDR (config: $SCRIPT_DIR/loomcycle.yaml)..."
-./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$BOOT_LOG" 2>&1 &
-LOOMCYCLE_PID=$!
-
-READY=0
-for i in $(seq 1 50); do
-  if curl -fsS "http://$LOOMCYCLE_LISTEN_ADDR/healthz" > /dev/null 2>&1; then
-    echo "      ready after ~$((i * 200))ms"
-    READY=1
-    break
-  fi
-  if ! kill -0 "$LOOMCYCLE_PID" 2>/dev/null; then
-    echo "ERROR: loomcycle exited during boot. Boot log:" >&2
-    cat "$BOOT_LOG" >&2
-    exit 1
-  fi
-  sleep 0.2
-done
-
-if [[ "$READY" != "1" ]]; then
-  echo "ERROR: loomcycle did not become ready within ~10 s. Boot log so far:" >&2
-  cat "$BOOT_LOG" >&2
-  exit 1
-fi
+echo "[2/6] Booting loomcycle on a free port (config: $SCRIPT_DIR/loomcycle.yaml)..."
+# boot_on_free_port picks PORT (a fresh one on each retry) before calling
+# start_server; LOOMCYCLE_LISTEN_ADDR stays exported for the steps below.
+start_server() {
+  export LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT"
+  ./bin/loomcycle --config "$SCRIPT_DIR/loomcycle.yaml" > "$BOOT_LOG" 2>&1 &
+  LOOMCYCLE_PID=$!
+  PID=$LOOMCYCLE_PID
+}
+boot_on_free_port "$BOOT_LOG" start_server || exit 1
+echo "      ready at $LOOMCYCLE_LISTEN_ADDR"
 
 echo "[3/6] Boot-log highlights:"
 grep -E "agents:|provider:|build:" "$BOOT_LOG" | sed 's/^/      /'
