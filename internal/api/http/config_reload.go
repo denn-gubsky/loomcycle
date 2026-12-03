@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
@@ -135,6 +136,22 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 			Action: "auth_downgrade_refused", ActorTenant: p.TenantID, ActorSubject: p.Subject, AuthReason: err.Error(),
 		})
 		return ReloadResult{}, fmt.Errorf("%w: %v", config.ErrReloadInvalid, err)
+	}
+
+	// A sign-in gate needs a credential, as at boot (gatesWithoutAuthRefusal):
+	// a reload must not put a login page in front of open mode.
+	if gates := candidate.ResolvedAuth.SignInGateNames(); len(gates) > 0 {
+		on, err := s.authConfiguredUnder(ctx, candidate)
+		if err != nil {
+			return ReloadResult{}, fmt.Errorf("%w: cannot tell whether the new config authenticates anyone: %v",
+				config.ErrReloadInvalid, err)
+		}
+		if !on {
+			return ReloadResult{}, fmt.Errorf("%w: the new config declares sign-in gate(s) %s but no credential "+
+				"(no LOOMCYCLE_AUTH_TOKEN, no principal and no admin operator token), so the server would serve "+
+				"every route in open mode behind a login page; set LOOMCYCLE_AUTH_TOKEN or declare a principal",
+				config.ErrReloadInvalid, strings.Join(gates, ", "))
+		}
 	}
 
 	// The store-backed audit stream opens only at boot. A candidate whose

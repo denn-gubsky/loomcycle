@@ -369,6 +369,20 @@ func (p AuthPolicy) LoginGates() []AuthGate {
 	return out
 }
 
+// SignInGateNames are the configured gates that sign a person in on their
+// own (every listed gate but a token gate, which only pastes a credential
+// the server already knows). Under open mode there is nothing for them to
+// sign anyone in to: every route is served with no sign-in at all.
+func (p AuthPolicy) SignInGateNames() []string {
+	var out []string
+	for _, g := range p.Gates {
+		if g.Kind != AuthGateKindToken {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
 // TokenGate is the gate a pasted or handed-off bearer logs in through, and
 // whether there is one.
 func (p AuthPolicy) TokenGate() (AuthGate, bool) {

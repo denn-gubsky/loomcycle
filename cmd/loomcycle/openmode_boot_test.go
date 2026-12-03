@@ -160,6 +160,35 @@ func TestBoot_DeclaredPrincipalsWithoutLegacySecretIsNotOpenMode(t *testing.T) {
 	}
 }
 
+// A sign-in gate on a server with no credential would offer a login page in
+// front of open mode, which serves every route with no sign-in at all; the
+// boot is refused on loopback too (review 2026-11-29, A-2). With a credential
+// the same config boots.
+func TestBoot_SignInGateWithoutAuthRefused(t *testing.T) {
+	b := newOpenModeBoot(t)
+	yaml := openModeBootYAML + `auth:
+  gates:
+    people: { kind: password, label: "Sign in" }
+`
+	if err := os.WriteFile(b.cfgPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"LOOMCYCLE_SECRET_KEY": testSecretKey(), "LOOMCYCLE_PUBLIC_URL": "http://127.0.0.1"}
+	res := b.boot(t, "127.0.0.1", env)
+	if res.served || res.exitErr == nil {
+		t.Fatalf("a sign-in gate with no credential booted on loopback; want a refused boot\n%s", res.log)
+	}
+	for _, want := range []string{"people", "LOOMCYCLE_AUTH_TOKEN"} {
+		if !strings.Contains(res.log, want) {
+			t.Errorf("refusal should name %s\n%s", want, res.log)
+		}
+	}
+	env["LOOMCYCLE_AUTH_TOKEN"] = "lct_boot_test_legacy"
+	if res := b.boot(t, "127.0.0.1", env); !res.served {
+		t.Fatalf("a sign-in gate with LOOMCYCLE_AUTH_TOKEN did not serve /healthz\n%s", res.log)
+	}
+}
+
 // The boot tests share one build of the binary: each build links the whole
 // runtime, which takes tens of seconds on a loaded machine.
 var bootBinary struct {
