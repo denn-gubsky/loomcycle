@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import CaptureDisabledBadge, { captureDisabledKeys } from "./CaptureDisabledBadge";
 import ScheduleDetailPane from "./ScheduleDetailPane";
-import { renderWebhook } from "../pages/IntegrationsView";
+import { renderWebhook } from "../pages/integrations/renderers";
 
 const marked = {
   enabled: false,

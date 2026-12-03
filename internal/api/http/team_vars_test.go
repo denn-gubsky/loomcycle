@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 )
@@ -26,7 +27,7 @@ func walkDeclaring(t *testing.T, vars map[string]string, template string, task *
 	if err := teamgraph.Validate(d); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
-	if _, err := teamrun.Walk(context.Background(), d, task, teamrun.NewAgentRunner(h.srv.runTeamMember)); err != nil {
+	if _, err := teamrun.Walk(authz.WithMode(context.Background(), authz.ModeCompat), d, task, teamrun.NewAgentRunner(h.srv.runTeamMember)); err != nil {
 		t.Fatalf("walk: %v", err)
 	}
 	seen := h.prov.seen()

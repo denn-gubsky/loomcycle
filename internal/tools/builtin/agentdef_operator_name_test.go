@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -36,7 +37,7 @@ func memberPrincipalCtx(t *testing.T, tenant string) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: tenant, Subject: "bob", Scopes: scopes})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: tenant, Subject: "bob", Scopes: scopes})
 }
 
 // register_agent's name guard covers a static agent too: a tenant's
@@ -53,7 +54,7 @@ func TestCheckRegisteredAgent_AMemberCannotTakeAStaticAgentsName(t *testing.T) {
 	if err := CheckRegisteredAgent(memberPrincipalCtx(t, "acme"), cfg, st, req, req.Tools); err == nil || !strings.Contains(err.Error(), "not available") {
 		t.Errorf("a member registered the static agent's name: %v", err)
 	}
-	operator := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	operator := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	if err := CheckRegisteredAgent(operator, cfg, st, req, req.Tools); err != nil {
 		t.Errorf("the tenant operator was refused: %v", err)
 	}

@@ -4,4 +4,5 @@ package dispatch
 const (
 	WorkStreamSlack   = workStreamSlack
 	MaxPendingStreams = maxPendingStreams
+	AttachBurst       = attachBurst
 )

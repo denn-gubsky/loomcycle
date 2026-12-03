@@ -19,6 +19,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 skip() {
   if [[ "${LOOMCYCLE_REQUIRE_DOCKER:-}" == 1 ]]; then echo "FAIL ✗ — $1"; exit 1; fi
@@ -38,8 +40,6 @@ if [[ -z "$IMAGE" ]]; then
 fi
 
 TEST_DIR="$(mktemp -d -t loomcycle-wscontainer.XXXXXX)"
-PORT=18953
-WPORT=18954
 cleanup() {
   [[ -n "${WPID:-}" ]] && { kill "$WPID" 2>/dev/null || true; wait "$WPID" 2>/dev/null || true; }
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
@@ -48,7 +48,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 DATA="$(cd "$TEST_DIR" && pwd -P)/data"
 ROOT="$(cd "$TEST_DIR" && pwd -P)/workspaces"
 VOL="$(cd "$TEST_DIR" && pwd -P)/vol"
@@ -63,6 +62,8 @@ KEY=$(python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode
 sessions() { docker ps -aq --filter "label=loomcycle.workspace.worker=$KEY" | wc -l | tr -d ' '; }
 no_sessions() { [[ "$(sessions)" == 0 ]]; }
 
+# The config names a port picked at boot, so each boot attempt writes it.
+write_config() {
 cat > "$TEST_DIR/loomcycle.yaml" <<YAML
 provider_priority: [mock]
 tiers:
@@ -89,24 +90,27 @@ agents:
     workspace: { ops: [read, write, exec], open: true, engine: container }
     volumes: [work]
 YAML
+}
 
 echo "[1/5] build + boot (workspace.mode remote)"
 go build -o bin/loomcycle ./cmd/loomcycle
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
-LOOMCYCLE_DATA_DIR="$DATA" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for _ in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+# One key for every boot attempt: an attempt that lost its port may have
+# stored data sealed with it.
+SECRET_KEY="$(python3 -I -c 'import base64,os; print(base64.b64encode(os.urandom(32)).decode())')"
+start_server() {
+  write_config
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
+  LOOMCYCLE_DATA_DIR="$DATA" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+  LOOMCYCLE_SECRET_KEY="$SECRET_KEY" \
+  LOOMCYCLE_AUDIT_STORE=1 \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server WPORT || exit 1
 
 echo "[2/5] mint a workers:attach token and start a container-engine worker"
 # The legacy token's runs are of tenant "default"; the worker serves it.

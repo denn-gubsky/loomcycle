@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -34,7 +35,7 @@ func (f *wsFixture) runAsAgent(t *testing.T, tenant, user, agentID string, pol t
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: user, AgentID: agentID, TenantID: tenant, RootRunID: r.ID})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: user, AgentID: agentID, TenantID: tenant, RootRunID: r.ID})
 	ctx = tools.WithRunID(ctx, r.ID)
 	return tools.WithRunPolicy(ctx, tools.RunPolicy{Tools: []string{"Workspace"}, Workspace: pol})
 }

@@ -102,27 +102,9 @@ type ChangePlanRefusal struct {
 
 func (e *ChangePlanRefusal) Error() string { return e.Message }
 
-// ChangeAcceptReport says what accepting a change or retire proposal did.
-type ChangeAcceptReport struct {
-	Proposal   string `json:"proposal"`
-	Target     string `json:"target"`
-	TargetName string `json:"target_name"`
-	Kind       string `json:"kind"`
-	Op         string `json:"op"`
-	// Applied lists what was written to the target: retire, rename, move, edit.
-	Applied []string `json:"applied"`
-	// Risk is the plan's highest risk over the changes; Counts what it found resting
-	// on them (by kind of dependent, summed); Complete whether every scope was counted.
-	Risk     string         `json:"risk"`
-	Counts   map[string]int `json:"counts,omitempty"`
-	Complete bool           `json:"complete"`
-	// Superseded are the other open proposals of the same target and op, rejected.
-	Superseded []string `json:"superseded,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
-	// Job is the class_merge job a retire with merge_into started (RFC GQ P7.10), as
-	// its first slice left it; absent for every other change.
-	Job *connector.OntologyJobStatus `json:"job,omitempty"`
-}
+// ChangeAcceptReport says what accepting a change or retire proposal did: the
+// connector's shape, which every transport answers with.
+type ChangeAcceptReport = connector.OntologyChangeAcceptReport
 
 // changeAccept is one accept, as checked: what to write and what was planned.
 type changeAccept struct {

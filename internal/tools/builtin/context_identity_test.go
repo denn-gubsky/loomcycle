@@ -57,7 +57,7 @@ func identityStore(t *testing.T) store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -204,7 +204,7 @@ func TestContextSelf_IdentityOfAnotherTenantsCredentialReadsNoRowsInTheRunsTenan
 		t.Fatal(err)
 	}
 	rec := &recordingStore{Store: st}
-	ctx := auth.WithPrincipal(context.Background(), p)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "acme", UserID: "alice"})
 	ctx = tools.WithRunPolicy(ctx, tools.RunPolicy{ACL: p.Effective})
 	out, res := callContext(t, &Context{Store: rec}, ctx, `{"op":"self"}`)
@@ -222,7 +222,7 @@ func TestContextSelf_IdentityOfAnotherTenantsCredentialReadsNoRowsInTheRunsTenan
 
 // Open mode (no principal, no set): no identity block; the flat ids remain.
 func TestContextSelf_NoIdentityBlockWithoutASubject(t *testing.T) {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "u1"})
 	out, _ := callContext(t, &Context{}, ctx, `{"op":"self"}`)
 	if _, ok := out["identity"]; ok {
 		t.Errorf("identity block in open mode: %v", out["identity"])
@@ -391,7 +391,7 @@ func TestContextCan_RefusesAMalformedQuestionBeforeEvaluating(t *testing.T) {
 	}
 	// A run with no compiled set: a well-formed question is refused as such,
 	// a malformed one still as malformed.
-	bare := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: "u1"})
+	bare := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "u1"})
 	if _, res := callContext(t, c, bare, `{"op":"can","action":"run","resource":{"type":"agent","id":"x"}}`); !res.IsError || !strings.Contains(res.Text, "not active") {
 		t.Errorf("no set: %q", res.Text)
 	}

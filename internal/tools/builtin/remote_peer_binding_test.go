@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/memory/backends/remote"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -250,7 +251,7 @@ func TestRemoteMemoryBackend_StoredDynamicDefAtUnlistedHostSendsNothing(t *testi
 
 	// The operator lists some other host; localhost is on neither list.
 	m := &Memory{Store: defTool.Store, Cfg: listingOnly("peer.example")}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1", UserID: "u1", TenantID: "tnt"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1", UserID: "u1", TenantID: "tnt"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}, Backend: "peer"}
 	})
@@ -321,7 +322,7 @@ func TestRemoteMemoryBackend_YAMLDeclaredDefAtUnlistedHostStillSendsItsKey(t *te
 		"peer": {Kind: "remote", Config: config.MemoryBackendConfig{BaseURL: localhostURL(t, peer.srv.URL), APIKeyEnv: dialKeyEnv}},
 	}}
 	m := &Memory{Cfg: cfg}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1", UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1", UserID: "u1"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}, Backend: "peer"}
 	})

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
@@ -27,7 +28,7 @@ func interruptionFixture(t *testing.T) (*Interruption, context.Context, string, 
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := s.CreateSession(ctx, "t", "qa-agent", "alice")
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -545,7 +546,7 @@ func TestInterruption_RunIDMissingFromCtx(t *testing.T) {
 	// Build a ctx with policy but NO RunID — should surface a clear
 	// "server wiring bug" error instead of silently creating
 	// dangling rows.
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Interruption = tools.NewInterruptionPolicyHolder(tools.InterruptionPolicyValue{Enabled: true})

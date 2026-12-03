@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -23,7 +24,7 @@ import (
 // putAgentDef writes one version of name in the shared tenant, active or not.
 func putAgentDef(t *testing.T, st store.Store, defID, name string, version int, definition string, active bool) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, err := st.AgentDefCreate(ctx, store.AgentDefRow{
 		DefID: defID, Name: name, Version: version,
 		Definition: []byte(definition), CreatedAt: time.Now(),
@@ -92,7 +93,7 @@ func TestRunStart_RecordsTheAgentVersionItResolvedTo(t *testing.T) {
 	// start path of gRPC, MCP spawn_run, webhooks, schedules and A2A.
 	putAgentDef(t, st, "def_worker_v2", "worker", 2,
 		`{"provider":"scripted","model":"stub-model","system_prompt":"v2","tools":[]}`, true)
-	if err := srv.RunOnce(context.Background(), runner.RunInput{
+	if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{
 		Agent: "worker", AgentID: "a_once",
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "x"}}}},
 	}, runner.RunCallbacks{}); err != nil {

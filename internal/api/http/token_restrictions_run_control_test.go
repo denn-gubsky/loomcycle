@@ -11,6 +11,7 @@ import (
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -29,7 +30,7 @@ func seedLiveRun(t *testing.T, srv *Server, st store.Store, agent, agentID, pare
 // cancels and answers only its own runs.
 func seedLiveRunAs(t *testing.T, srv *Server, st store.Store, user, agent, agentID, parentRunID string) (runID string, steered <-chan steer.Message) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := st.CreateSession(ctx, "acme", agent, user)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +124,7 @@ func TestMCPReviewRun_RestrictedTokenCannotReviewAnotherAgentsRun(t *testing.T) 
 	}
 	review := func(p auth.Principal) loommcp.CallToolResult {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(auth.WithPrincipal(context.Background(), p), 5*time.Second)
+		ctx, cancel := context.WithTimeout(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), 5*time.Second)
 		defer cancel()
 		in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"review_run","arguments":{"agent_id":"a_held_other","decision":"approve"}}}` + "\n"
 		var stdout bytes.Buffer

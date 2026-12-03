@@ -5,11 +5,15 @@ import { useErrorText } from "../lib/errorText";
 import Splitter from "./Splitter";
 import LineageTree, { buildLineageTree } from "./LineageTree";
 import { contextWindowLabel } from "../lib/contextWindow";
+import { buildNameTree, foldersOf, type NameNode } from "../lib/nameTree";
+import { DetailHeader, MetaGrid, TreeItem, treeKeyDown } from "./console";
 
 // LineagePanel is the shared shape that backs each Library sub-tab
-// (Agents / Skills / MCP Servers). Left pane lists entries with
-// STATIC / DYNAMIC source chips; right pane shows the lineage tree
-// for the selected entry + the selected version's definition JSON.
+// (Agents / Skills / MCP Servers / Hooks), laid out as the loomcycle Web UI's
+// two-pane console: the names on the left as a prefix tree (chat/ › high), one
+// line each; the selected entry on the right with its actions in the header
+// (Edit, Clone, Promote, Retire — on the version shown), that version's
+// definition, and its versions to pick from.
 //
 // v0.9.x Library v2: each entry can be source=static-only,
 // dynamic-only, or both. Static-only entries appear as a synthetic
@@ -85,37 +89,26 @@ export default function LineagePanel({
   );
 
   // List controls (per-tab: each sub-tab renders its own LineagePanel, so the
-  // filter/type/sort/hide-retired state is naturally independent per tab).
+  // filter/type/hide-retired state is naturally independent per tab).
   const [filterText, setFilterText] = useState("");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [hideRetired, setHideRetired] = useState(!!defaultHideRetired);
-  const [sortMode, setSortMode] = useState<SortMode>("none");
 
-  // The list actually rendered = entries ∘ name-filter ∘ type-filter ∘
-  // hide-retired ∘ sort. Memoised so selecting a row (which changes
-  // selectedName) doesn't re-run the whole chain. "none" preserves the
-  // server's order (name ASC); the detail pane keeps showing a selected entry
-  // even when a filter hides it from the list (selectedEntry reads full entries).
-  const visibleEntries = useMemo(() => {
-    let out = entries.filter((e) => {
-      if (!nameMatches(e.name, filterText)) return false;
-      if (typeFilter === "dynamic" && !e.in_substrate) return false;
-      if (typeFilter === "static" && !e.in_static) return false;
-      if (hideRetired && entryRetired(e)) return false;
-      return true;
-    });
-    if (sortMode === "asc") {
-      out = [...out].sort((a, b) => a.name.localeCompare(b.name));
-    } else if (sortMode === "desc") {
-      out = [...out].sort((a, b) => b.name.localeCompare(a.name));
-    } else if (sortMode === "type") {
-      // Group by source rank (static-only, both, dynamic-only), then name ASC.
-      out = [...out].sort(
-        (a, b) => sourceRank(a) - sourceRank(b) || a.name.localeCompare(b.name),
-      );
-    }
-    return out;
-  }, [entries, filterText, typeFilter, hideRetired, sortMode]);
+  // The entries the tree draws = entries ∘ name-filter ∘ type-filter ∘
+  // hide-retired; the tree orders them by name. Memoised so selecting a row
+  // doesn't re-run the chain; the detail pane keeps showing a selected entry even
+  // when a filter hides it from the list (selectedEntry reads full entries).
+  const visibleEntries = useMemo(
+    () =>
+      entries.filter((e) => {
+        if (!nameMatches(e.name, filterText)) return false;
+        if (typeFilter === "dynamic" && !e.in_substrate) return false;
+        if (typeFilter === "static" && !e.in_static) return false;
+        if (hideRetired && entryRetired(e)) return false;
+        return true;
+      }),
+    [entries, filterText, typeFilter, hideRetired],
+  );
   const [versions, setVersions] = useState<DefRow[]>([]);
   const [versionsErr, setVersionsErr] = useState<string | null>(null);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -215,166 +208,276 @@ export default function LineagePanel({
       ? `static:${selectedEntry.name}`
       : "";
 
-  if (entries.length === 0) {
-    return (
-      <div className="empty-state">
-        <p>
-          No {kindLabel} declared yet. Use the substrate admin API
-          (POST /v1/_{kind}){kind === "hookdef" ? "" : " or add one to loomcycle.yaml"}.
-        </p>
-        {onCreateNew && (
-          <button
-            type="button"
-            className="primary"
-            onClick={onCreateNew}
-            style={{ marginTop: 12 }}
+  // The prefix tree of the names the filters keep; the folders above the selected
+  // name start open, and a filter opens every folder it finds something in.
+  const nameTree = useMemo(() => buildNameTree(visibleEntries), [visibleEntries]);
+  const [openFolders, setOpenFolders] = useState<ReadonlySet<string>>(() => new Set(foldersOf(selectedName)));
+  useEffect(() => {
+    if (!selectedName) return;
+    setOpenFolders((cur) => {
+      const want = foldersOf(selectedName).filter((f) => !cur.has(f));
+      return want.length === 0 ? cur : new Set([...cur, ...want]);
+    });
+  }, [selectedName]);
+  const filtering = filterText.trim() !== "";
+  const toggleFolder = (path: string) =>
+    setOpenFolders((cur) => {
+      const n = new Set(cur);
+      if (n.has(path)) n.delete(path);
+      else n.add(path);
+      return n;
+    });
+
+  const renderNodes = (nodes: NameNode[], depth: number): React.ReactNode[] =>
+    nodes.map((n) => {
+      if (n.kind === "folder") {
+        return (
+          <TreeItem
+            key={`f:${n.path}`}
+            depth={depth}
+            className="lib-folder"
+            expandable
+            expanded={filtering || openFolders.has(n.path)}
+            onToggle={() => toggleFolder(n.path)}
+            selected={false}
+            onSelect={() => toggleFolder(n.path)}
+            tabbable={false}
+            name={`${n.label}/`}
+            title={n.path}
+            count={<span className="etree-count">{n.count}</span>}
           >
-            + New {newCtaLabel(kind)}
-          </button>
-        )}
-        {onImport && (
-          <button
-            type="button"
-            className="lineage-row-action"
-            onClick={onImport}
-            style={{ marginTop: 12, marginLeft: 8 }}
-          >
-            Import…
-          </button>
-        )}
-      </div>
-    );
-  }
+            {renderNodes(n.children, depth + 1)}
+          </TreeItem>
+        );
+      }
+      const e = n.entry;
+      const isSel = e.name === selectedName;
+      return (
+        <TreeItem
+          key={`e:${e.name}`}
+          depth={depth}
+          expandable={false}
+          expanded={false}
+          onToggle={() => {}}
+          selected={isSel}
+          onSelect={() => setSelectedName(e.name)}
+          tabbable={isSel}
+          name={n.label}
+          title={`${e.name} — ${entryCountLabel(e)}${contextWindowLabel(e.context_window) ? ` · context ${contextWindowLabel(e.context_window)}` : ""}`}
+          marks={<EntryMarks e={e} />}
+          count={
+            e.in_substrate && e.active_def_id && !e.active_retired ? (
+              <span className="etree-count">v{e.latest_version ?? "?"}</span>
+            ) : undefined
+          }
+        />
+      );
+    });
+
+  // The version the detail shows: the one picked in the versions list, else the
+  // effective one chosen when the lineage loaded.
+  const shown = versions.find((v) => v.def_id === selectedDefID);
+  const shownStatic = !!shown && shown.version === 0 && shown.def_id.startsWith("static:");
+  const shownActive = !!shown && shown.def_id === activeDefID;
+  const folderCrumbs = foldersOf(selectedName).map((f) => ({ label: f.slice(0, -1).split("/").pop()! + "/", title: f }));
 
   return (
-    <Splitter
-      storageKey={splitterStorageKey}
-      defaultLeftWidth={320}
-      minLeftWidth={220}
-      minRightWidth={320}
-    >
-      <div className="lineage-left">
-        <div className="lineage-toolbar">
+    <Splitter storageKey={splitterStorageKey} defaultLeftWidth={320} minLeftWidth={220} minRightWidth={360}>
+      <div className="console-pane lib-left">
+        <div className="console-toolbar">
+          <div className="console-segmented" role="group" aria-label="Source">
+            {(["all", "dynamic", "static"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={typeFilter === t ? "active" : undefined}
+                aria-pressed={typeFilter === t}
+                onClick={() => setTypeFilter(t)}
+                title={t === "dynamic" ? "Only entries the runtime holds" : t === "static" ? "Only entries the yaml declares" : "Every entry"}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <div className="console-toolbar-actions">
+            <label className="lib-check" title="Hide retired / inactive entries">
+              <input type="checkbox" checked={hideRetired} onChange={(e) => setHideRetired(e.target.checked)} /> hide retired
+            </label>
+            {onImport && (
+              <button type="button" className="console-btn" onClick={onImport} title="Import Claude Code skills / MCP servers">
+                Import…
+              </button>
+            )}
+            {onCreateNew && (
+              <button type="button" className="console-btn console-primary" onClick={onCreateNew} title={`New ${newCtaLabel(kind)}`}>
+                + New
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="console-find" role="search">
           <input
-            type="text"
-            className="lineage-filter-text"
+            type="search"
             placeholder="filter (doc/ = doc/*)…"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
             aria-label="Filter by name"
           />
-          <div className="lineage-toolbar-row">
-            <select
-              className="lineage-toolbar-select"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as TypeFilter)}
-              aria-label="Filter by type"
-              title="Show all, only dynamic (substrate), or only static entries"
-            >
-              <option value="all">All</option>
-              <option value="dynamic">Dynamic</option>
-              <option value="static">Static</option>
-            </select>
-            <select
-              className="lineage-toolbar-select"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              aria-label="Sort"
-              title="Sort order"
-            >
-              <option value="none">Sort: None</option>
-              <option value="type">Sort: Type</option>
-              <option value="asc">Sort: A → Z</option>
-              <option value="desc">Sort: Z → A</option>
-            </select>
-            <label className="lineage-toolbar-check" title="Hide retired / inactive entries">
-              <input
-                type="checkbox"
-                checked={hideRetired}
-                onChange={(e) => setHideRetired(e.target.checked)}
-              />
-              Hide retired
-            </label>
-          </div>
         </div>
-        {visibleEntries.length === 0 ? (
-          <div className="lineage-list-empty">
-            No {kindLabel.toLowerCase()} match the current filter.
-          </div>
-        ) : (
-          <EntryList
-            entries={visibleEntries}
-            selectedName={selectedName}
-            onSelect={setSelectedName}
-          />
-        )}
-      </div>
-      <div className="lineage-right">
-        <div className="lineage-header">
-          <h3>{selectedName}</h3>
-          {contextWindowLabel(selectedEntry?.context_window) && (
-            <span
-              className="lineage-header-ctx"
-              title="The context window a run of this agent starts with: its provider's window, lowered by the agent's own max_context_tokens"
-            >
-              context window: {contextWindowLabel(selectedEntry?.context_window)}
-            </span>
+        <div className="console-tree-box">
+          {entries.length === 0 ? (
+            <p className="console-tree-note">
+              No {kindLabel} declared yet. Use the substrate admin API (POST /v1/_{kind})
+              {kind === "hookdef" ? "" : " or add one to loomcycle.yaml"}.
+            </p>
+          ) : visibleEntries.length === 0 ? (
+            <p className="console-tree-note">No {kindLabel.toLowerCase()} match the current filter.</p>
+          ) : (
+            <ul className="etree" role="tree" aria-label={kindLabel} onKeyDown={treeKeyDown}>
+              {renderNodes(nameTree, 0)}
+            </ul>
           )}
-          {versionsLoading && <span className="loading-indicator">loading…</span>}
-          <div className="lineage-header-actions">
-            {onRediscover && selectedName && (
-              <button
-                type="button"
-                className="lineage-row-action"
-                onClick={() => onRediscover(selectedName)}
-                title={`Re-run ${selectedName}'s tools/list handshake and refresh cached tools`}
-              >
-                Rediscover tools 🔄
-              </button>
-            )}
-            {onImport && (
-              <button
-                type="button"
-                className="lineage-row-action"
-                onClick={onImport}
-                title="Import Claude Code skills / MCP servers"
-              >
-                Import…
-              </button>
-            )}
-            {onCreateNew && (
-              <button
-                type="button"
-                className="primary lineage-create-cta"
-                onClick={onCreateNew}
-              >
-                + New {newCtaLabel(kind)}
-              </button>
+        </div>
+      </div>
+      <div className="console-pane">
+        <div className="console-detail">
+          <DetailHeader
+            crumbs={selectedName ? [...folderCrumbs, { label: selectedName.split("/").pop()!, title: selectedName }] : [{ label: kindLabel }]}
+            actions={
+              <>
+                {onRediscover && selectedName && (
+                  <button
+                    type="button"
+                    onClick={() => onRediscover(selectedName)}
+                    title={`Re-run ${selectedName}'s tools/list handshake and refresh cached tools`}
+                  >
+                    Rediscover tools
+                  </button>
+                )}
+                {shown && onEditRow && (
+                  <button
+                    type="button"
+                    className={shownStatic || shownActive ? "console-primary" : undefined}
+                    onClick={() => onEditRow(shown)}
+                    title={shownStatic ? "First fork bootstraps a v1 from yaml, then attaches this fork as v2." : "Fork a new version from this one"}
+                  >
+                    {shownStatic ? "Edit (forks from yaml)" : `Edit v${shown.version}`}
+                  </button>
+                )}
+                {shown && onCloneRow && (
+                  <button
+                    type="button"
+                    onClick={() => onCloneRow(shown)}
+                    title="Clone into a NEW agent — seeds a create you can edit, including adding tools (unlike Edit/fork, which can only narrow)"
+                  >
+                    Clone
+                  </button>
+                )}
+                {shown && onPromoteRow && !shownActive && !shownStatic && !shown.retired && (
+                  <button type="button" onClick={() => onPromoteRow(shown)} title="Set this version as the active one">
+                    Promote
+                  </button>
+                )}
+                {shown && onRetireRow && !shownStatic && !shown.retired && (
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => onRetireRow(shown)}
+                    title={
+                      shownActive
+                        ? "Retire the active version (leaves the entry with no active version until you promote another)"
+                        : "Retire this inactive version (stays in lineage; agents stop seeing it)"
+                    }
+                  >
+                    Retire
+                  </button>
+                )}
+              </>
+            }
+          />
+          <div className="console-detail-body">
+            {versionsErr && <div className="error-banner">Failed to load: {versionsErr}</div>}
+            {!selectedEntry ? (
+              <p className="lib-help">
+                {entries.length === 0
+                  ? `No ${kindLabel} yet.`
+                  : `Select one of the ${kindLabel} on the left to see its definition and versions.`}
+              </p>
+            ) : (
+              <>
+                <div className="lib-summary">
+                  <EntryMarks e={selectedEntry} all />
+                  {contextWindowLabel(selectedEntry.context_window) && (
+                    <span
+                      className="console-mark"
+                      title="The context window a run of this agent starts with: its provider's window, lowered by the agent's own max_context_tokens"
+                    >
+                      context window {contextWindowLabel(selectedEntry.context_window)}
+                    </span>
+                  )}
+                  {versionsLoading && <span className="console-mark">loading…</span>}
+                </div>
+                {shown && (
+                  <>
+                    <div className="lib-shown">
+                      <span className="lib-shown-version">{shownStatic ? "static base" : `v${shown.version}`}</span>
+                      {shownActive && <span className="def-chip def-chip-active">active ★</span>}
+                      {shownStatic && !!effectiveDefID && <span className="def-chip def-chip-effective">effective</span>}
+                      {shown.retired && <span className="def-chip def-chip-retired">retired</span>}
+                    </div>
+                    <MetaGrid
+                      rows={[
+                        ["def_id", shownStatic ? null : <code key="d">{shown.def_id}</code>],
+                        ["forked from", shown.parent_def_id ? <code key="p">{shown.parent_def_id}</code> : null],
+                        ["created", shown.created_at ? new Date(shown.created_at).toLocaleString() : null],
+                        ["content", shown.content_sha256 ? <code key="c" title={shown.content_sha256}>{shown.content_sha256.slice(0, 20)}…</code> : null],
+                      ]}
+                    />
+                    <div className="console-section-label">definition</div>
+                    <div className="lib-definition">{renderDefinition(shown)}</div>
+                  </>
+                )}
+                {versions.length > 0 && (
+                  <>
+                    <div className="console-section-label">
+                      versions {versions.length}
+                      {versions.length > 1 ? " — select one to show it" : ""}
+                    </div>
+                    <LineageTree
+                      tree={tree}
+                      activeDefID={activeDefID}
+                      effectiveDefID={effectiveDefID}
+                      selectedDefID={selectedDefID}
+                      onSelect={setSelectedDefID}
+                    />
+                  </>
+                )}
+              </>
             )}
           </div>
         </div>
-        {versionsErr && (
-          <div className="error-banner">Failed to load: {versionsErr}</div>
-        )}
-        <LineageTree
-          tree={tree}
-          activeDefID={activeDefID}
-          effectiveDefID={effectiveDefID}
-          selectedDefID={selectedDefID}
-          onSelect={setSelectedDefID}
-          renderDefinition={renderDefinition}
-          onEditRow={onEditRow}
-          onCloneRow={onCloneRow}
-          onRetireRow={onRetireRow}
-          onPromoteRow={onPromoteRow}
-        />
       </div>
     </Splitter>
   );
 }
 
+// EntryMarks are a list row's marks: where the entry comes from and any problem
+// with its active version. `all` adds the version count, for the detail's summary.
+function EntryMarks({ e, all }: { e: LibraryEntry; all?: boolean }) {
+  const source = e.in_static && e.in_substrate ? "static + dynamic" : e.in_static ? "static" : "dynamic";
+  const inactive = e.in_substrate && !e.in_static && !e.active_def_id && e.live_version_count === 0;
+  return (
+    <span className="etree-marks">
+      {(all || e.in_static) && <span className="console-mark">{source}</span>}
+      {all && e.in_substrate && <span className="console-mark">{entryCountLabel(e)}</span>}
+      {e.in_substrate && e.active_retired && <span className="console-mark console-mark-warn">active retired</span>}
+      {inactive && <span className="console-mark console-mark-warn">inactive</span>}
+      {e.in_substrate && !e.active_def_id && !inactive && <span className="console-mark console-mark-warn">no active</span>}
+    </span>
+  );
+}
+
 type TypeFilter = "all" | "dynamic" | "static";
-type SortMode = "none" | "type" | "asc" | "desc";
 
 // nameMatches implements the list filter. A trailing "/" or a "*" makes it a
 // PREFIX match (so "doc/" and "doc/*" both mean "names under the doc/ group");
@@ -404,14 +507,6 @@ function entryRetired(e: LibraryEntry): boolean {
   );
 }
 
-// sourceRank orders entries for the "Type" sort: static-only, then both, then
-// dynamic-only.
-function sourceRank(e: LibraryEntry): number {
-  if (e.in_static && e.in_substrate) return 1; // both
-  if (e.in_static) return 0; // static-only
-  return 2; // dynamic-only
-}
-
 function newCtaLabel(kind: SubstrateKind): string {
   switch (kind) {
     case "agentdef": return "Agent";
@@ -427,79 +522,6 @@ function newCtaLabel(kind: SubstrateKind): string {
     // the switch exhaustive over SubstrateKind.
     case "volumedef": return "Volume";
   }
-}
-
-export function EntryList({
-  entries,
-  selectedName,
-  onSelect,
-}: {
-  entries: LibraryEntry[];
-  selectedName: string;
-  onSelect: (name: string) => void;
-}) {
-  return (
-    <ul className="lineage-name-list">
-      {entries.map((e) => (
-        <li
-          key={e.name}
-          className={
-            e.name === selectedName
-              ? "lineage-name-row lineage-name-selected"
-              : "lineage-name-row"
-          }
-        >
-          <button
-            type="button"
-            className="lineage-name-button"
-            onClick={() => onSelect(e.name)}
-          >
-            <span className="lineage-name-label">{e.name}</span>
-            <span className="lineage-name-versions">
-              {entryCountLabel(e)}
-            </span>
-            <span className="lineage-name-chips">
-              {contextWindowLabel(e.context_window) && (
-                <span
-                  className="def-chip def-chip-ctx"
-                  title={`A run of this agent starts with a ${e.context_window}-token context window`}
-                >
-                  ctx {contextWindowLabel(e.context_window)}
-                </span>
-              )}
-              {e.in_static && (
-                <span className="def-chip def-chip-static">static</span>
-              )}
-              {e.in_substrate && (
-                <span className="def-chip def-chip-dynamic">dynamic</span>
-              )}
-              {e.in_substrate && e.active_def_id && !e.active_retired && (
-                <span className="def-chip def-chip-active">
-                  v{e.latest_version ?? "?"} ★
-                </span>
-              )}
-              {e.in_substrate && !e.active_def_id && (
-                <span className="def-chip def-chip-no-active">no active</span>
-              )}
-              {/* active pointer references a retired row — a corrupt-legacy
-                  state (pre retire-clears-active); flag it. */}
-              {e.in_substrate && e.active_retired && (
-                <span className="def-chip def-chip-retired">active retired</span>
-              )}
-              {/* every version retired + not static → inactive, name is
-                  reclaimable by a fresh create. */}
-              {e.in_substrate &&
-                !e.in_static &&
-                !e.active_def_id &&
-                e.live_version_count === 0 && (
-                  <span className="def-chip def-chip-retired">inactive</span>
-                )}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 function entryCountLabel(e: LibraryEntry): string {

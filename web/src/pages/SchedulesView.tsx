@@ -1,44 +1,53 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  listSchedules,
-  ScheduleListEntry,
-} from "../api";
+import { getScheduleState, listSchedules, type ScheduleListEntry, type ScheduleStateView } from "../api";
 import Splitter from "../components/Splitter";
 import ScheduleDetailPane from "../components/ScheduleDetailPane";
 import ScheduleForkForm from "../components/ScheduleForkForm";
 import ScheduleCreateForm from "../components/ScheduleCreateForm";
+import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import {
+  matchesName,
+  nextFire,
+  passesSwitch,
+  sectionOf,
+  stateMark,
+  type ScheduleSection,
+  type SourceSwitch,
+} from "./schedules/rows";
 
-// SchedulesView is the v1.x RFC E admin tab — list + detail two-pane
-// for scheduled-run definitions. Mirrors /ui/library's shape but
-// purpose-built for schedules: source chip per row, filter chips
-// across the top, per-user + per-template text filters, run-now /
-// pause / resume / retire actions in the detail pane.
+// The Schedules page (/schedules, RFC E): the scheduled-run definitions as the
+// two-pane console of the Documents, Memory, Ontology and Review pages — the
+// schedules on the left in two sections (the ones the runtime holds, and the yaml
+// templates waiting to be forked), the selected one on the right with its actions in
+// the header.
 //
-// Polling: 15s for the list (run state changes are fine on this
-// cadence). The detail pane has its own faster poll for state.
+// The list and every schedule's run state are read every 15 s, so each row carries
+// its state (a dot) and when it fires next; the detail pane reads its own schedule's
+// state faster.
 
 const REFRESH_MS = 15_000;
 
-type SourceFilter = "all" | "static" | "forked" | "standalone";
+const SECTIONS: { id: ScheduleSection; label: string; empty: string }[] = [
+  { id: "schedules", label: "schedules", empty: "none — fork a template or create one" },
+  { id: "templates", label: "yaml templates", empty: "none" },
+];
 
 export default function SchedulesView() {
   const [entries, setEntries] = useState<ScheduleListEntry[]>([]);
+  const [states, setStates] = useState<Record<string, ScheduleStateView>>({});
+  const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [selectedName, setSelectedName] = useState<string>("");
   const [refreshKey, setRefreshKey] = useState(0);
   const refreshNow = useCallback(() => setRefreshKey((k) => k + 1), []);
+  const [now, setNow] = useState(() => Date.now());
 
-  // Filter state — text + source chips. Text filters are AND'd against
-  // each entry's name (substring) so operators can find e.g. all
-  // user_alice forks by typing "alice" assuming the operator named
-  // them with the user_id suffix.
   const [filterText, setFilterText] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const [source, setSource] = useState<SourceSwitch>("all");
+  const [closed, setClosed] = useState<ReadonlySet<ScheduleSection>>(new Set());
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.schedules.collapsed.tree");
 
-  // Fork-form modal state. Opens when the user clicks "Fork this
-  // template" on a static-or-both entry. Null = closed.
   const [forkModalTemplate, setForkModalTemplate] = useState<string | null>(null);
-  // Create-standalone modal — author a brand-new schedule from scratch.
   const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
@@ -47,17 +56,32 @@ export default function SchedulesView() {
       try {
         const resp = await listSchedules();
         if (cancelled) return;
-        setEntries(resp.entries ?? []);
+        const list = resp.entries ?? [];
+        setEntries(list);
         setErr(null);
-        // Auto-select first entry on first load.
-        if (selectedName === "" && (resp.entries ?? []).length > 0) {
-          setSelectedName(resp.entries[0]!.name);
-        }
+        setLoaded(true);
+        setSelectedName((cur) => cur || list.find((e) => e.in_substrate)?.name || list[0]?.name || "");
+        // Each held schedule's state, for its row. A state not seeded yet (404) or
+        // unreadable leaves the row without a dot.
+        const pairs = await Promise.all(
+          list
+            .filter((e) => e.active_def_id)
+            .map((e) =>
+              getScheduleState(e.active_def_id!)
+                .then((s) => [e.name, s] as const)
+                .catch(() => null),
+            ),
+        );
+        if (cancelled) return;
+        const next: Record<string, ScheduleStateView> = {};
+        for (const p of pairs) if (p) next[p[0]] = p[1];
+        setStates(next);
+        setNow(Date.now());
       } catch (e) {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
       }
     };
-    fetchAll();
+    void fetchAll();
     const t = setInterval(fetchAll, REFRESH_MS);
     return () => {
       cancelled = true;
@@ -65,92 +89,159 @@ export default function SchedulesView() {
     };
   }, [refreshKey]);
 
-  // Apply filters to derive what the list actually renders. Memoised
-  // so changing selection doesn't re-run the filter chain.
-  const filtered = useMemo(() => {
-    return entries.filter((e) => {
-      // Source chip filter:
-      //   static  = static-only entries (yaml templates)
-      //   forked  = substrate entries with an active_def_id (forked
-      //             from a template OR freestanding substrate creates)
-      //   standalone = static-only AND has explicit `user_id` (template
-      //             would have empty user_id). We approximate this as
-      //             "static-only" for now since the listEntry has no
-      //             user_id field — operators can use the text filter
-      //             to drill in.
-      if (sourceFilter === "static" && e.source !== "static-only") return false;
-      if (sourceFilter === "forked" && e.source === "static-only") return false;
-      if (sourceFilter === "standalone" && e.source !== "static-only") return false;
-      if (filterText) {
-        const f = filterText.toLowerCase();
-        if (!e.name.toLowerCase().includes(f)) return false;
-      }
-      return true;
+  const shown = useMemo(
+    () => entries.filter((e) => passesSwitch(e, source) && matchesName(e, filterText)),
+    [entries, source, filterText],
+  );
+  const counts = useMemo(() => {
+    const c = { all: entries.length, dynamic: 0, static: 0 };
+    for (const e of entries) {
+      if (e.in_substrate) c.dynamic++;
+      if (e.in_static) c.static++;
+    }
+    return c;
+  }, [entries]);
+
+  const selectedEntry = entries.find((e) => e.name === selectedName);
+  const toggle = (id: ScheduleSection) =>
+    setClosed((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
     });
-  }, [entries, sourceFilter, filterText]);
 
-  const selectedEntry = filtered.find((e) => e.name === selectedName) ??
-    entries.find((e) => e.name === selectedName);
-
-  return (
-    <div className="schedules-view">
-      <div className="schedules-header">
-        <h2>Schedules</h2>
-        <div className="schedules-filter-row">
-          <SourceFilterChips value={sourceFilter} onChange={setSourceFilter} entries={entries} />
-          <input
-            type="text"
-            className="schedules-filter-text"
-            placeholder="filter by name…"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-          />
-          <button className="schedules-refresh-btn" onClick={refreshNow} title="Refresh list">
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <div className="console-segmented" role="group" aria-label="Source">
+          {(["all", "dynamic", "static"] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={source === s ? "active" : undefined}
+              aria-pressed={source === s}
+              onClick={() => setSource(s)}
+              title={
+                s === "dynamic"
+                  ? "Schedules the runtime holds"
+                  : s === "static"
+                    ? "Schedules a yaml entry names"
+                    : "Every schedule"
+              }
+            >
+              {s} {counts[s]}
+            </button>
+          ))}
+        </div>
+        <div className="console-toolbar-actions">
+          <button
+            type="button"
+            className="console-btn console-icon-btn"
+            onClick={refreshNow}
+            title="Reload the schedules"
+            aria-label="Reload the schedules"
+          >
             ↻
           </button>
           <button
             type="button"
-            className="primary"
+            className="console-btn console-primary"
             onClick={() => setCreateOpen(true)}
-            title="Author a brand-new schedule from scratch"
+            title="Author a new schedule from scratch"
           >
-            + New schedule
+            + New
           </button>
+          <CollapseButton label="schedule list" onClick={() => setTreeHidden(true)} />
         </div>
-        {err && <div className="schedules-err">Error: {err}</div>}
       </div>
-      <Splitter storageKey="schedules-splitter" defaultLeftWidth={350} minLeftWidth={250}>
-        <div className="schedules-list-pane">
-          {filtered.length === 0 ? (
-            <div className="schedules-empty">
-              {entries.length === 0
-                ? "No schedules. Author one with the ScheduleDef tool (POST /v1/_scheduledef) or add a `scheduled_runs:` entry in loomcycle.yaml."
-                : "No schedules match the current filter."}
-            </div>
-          ) : (
-            <ul className="schedules-list" role="listbox" aria-label="Schedules">
-              {filtered.map((e) => (
-                <ScheduleListRow
-                  key={e.name}
-                  entry={e}
-                  selected={e.name === selectedName}
-                  onClick={() => setSelectedName(e.name)}
-                />
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="schedules-detail-pane">
-          {selectedEntry ? (
-            <ScheduleDetailPane
-              entry={selectedEntry}
-              onMutated={refreshNow}
-              onForkTemplate={() => setForkModalTemplate(selectedEntry.name)}
-            />
-          ) : (
-            <div className="schedules-empty">Select a schedule to view its details.</div>
-          )}
-        </div>
+      <div className="console-find" role="search">
+        <input
+          type="search"
+          placeholder="filter by name…"
+          aria-label="Filter schedules by name"
+          value={filterText}
+          onChange={(e) => setFilterText(e.target.value)}
+        />
+      </div>
+      <div className="console-tree-box">
+        <ul className="etree" role="tree" aria-label="Schedules" onKeyDown={treeKeyDown}>
+          {SECTIONS.map((sec) => {
+            const rows = shown.filter((e) => sectionOf(e) === sec.id);
+            // The templates section only appears when there is a template to show.
+            if (sec.id === "templates" && rows.length === 0) return null;
+            const open = !closed.has(sec.id);
+            return (
+              <TreeItem
+                key={sec.id}
+                depth={0}
+                className="onto-section"
+                expandable
+                expanded={open}
+                onToggle={() => toggle(sec.id)}
+                selected={false}
+                onSelect={() => toggle(sec.id)}
+                tabbable={!selectedEntry && sec.id === "schedules"}
+                name={sec.label}
+                count={
+                  <span className="etree-count" aria-label={`${rows.length} schedules`}>
+                    {rows.length}
+                  </span>
+                }
+              >
+                {rows.length > 0
+                  ? rows.map((e) => <ScheduleRow key={e.name} e={e} st={states[e.name]} now={now} selected={e.name === selectedName} onSelect={() => setSelectedName(e.name)} />)
+                  : [
+                      <li key="none" role="none" className="console-tree-note">
+                        {filterText.trim() || source !== "all" ? "nothing matches" : loaded ? sec.empty : "loading…"}
+                      </li>,
+                    ]}
+              </TreeItem>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+
+  const detail = selectedEntry ? (
+    <ScheduleDetailPane
+      key={selectedEntry.name}
+      entry={selectedEntry}
+      onMutated={refreshNow}
+      onForkTemplate={() => setForkModalTemplate(selectedEntry.name)}
+    />
+  ) : (
+    <div className="console-detail">
+      <DetailHeader crumbs={[{ label: "Schedules" }]} />
+      <div className="console-detail-body">
+        <p className="settings-help">
+          {loaded && entries.length === 0
+            ? "No schedules yet. Create one here, author one with the ScheduleDef tool (POST /v1/_scheduledef), or add a scheduled_runs: entry in loomcycle.yaml."
+            : "Select a schedule to see when it fires, what it last did, and its versions."}
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Schedules</h2>
+      </div>
+      {err && <div className="settings-error">Error: {err}</div>}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={320}
+        minLeftWidth={240}
+        minRightWidth={380}
+        storageKey="loomcycle.split.schedules"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="schedule list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">{detail}</div>
       </Splitter>
       {forkModalTemplate && (
         <ScheduleForkForm
@@ -176,99 +267,65 @@ export default function SchedulesView() {
   );
 }
 
-interface SourceFilterChipsProps {
-  value: SourceFilter;
-  onChange: (v: SourceFilter) => void;
-  entries: ScheduleListEntry[];
-}
-
-// SourceFilterChips renders the all/static/forked/standalone chip row
-// at the top of the list pane. Each chip shows the count of matching
-// entries so the operator can see filter cardinality before clicking.
-function SourceFilterChips({ value, onChange, entries }: SourceFilterChipsProps) {
-  const counts = useMemo(() => {
-    const c = { all: entries.length, static: 0, forked: 0, standalone: 0 };
-    for (const e of entries) {
-      if (e.source === "static-only") {
-        c.static++;
-        c.standalone++;
-      } else {
-        c.forked++;
-      }
-    }
-    return c;
-  }, [entries]);
-
-  const chip = (key: SourceFilter, label: string) => (
-    <button
-      type="button"
-      className={`schedules-chip${value === key ? " schedules-chip-active" : ""}`}
-      onClick={() => onChange(key)}
-    >
-      {label} <span className="schedules-chip-count">{counts[key]}</span>
-    </button>
-  );
-
-  return (
-    <div className="schedules-chip-row">
-      {chip("all", "All")}
-      {chip("static", "Static")}
-      {chip("forked", "Forked")}
-      {chip("standalone", "Standalone")}
-    </div>
-  );
-}
-
-interface ScheduleListRowProps {
-  entry: ScheduleListEntry;
+// ScheduleRow is one schedule on one line: its state dot, name, marks (yaml too,
+// owner token retired) and, on the right, when it fires next.
+function ScheduleRow({
+  e,
+  st,
+  now,
+  selected,
+  onSelect,
+}: {
+  e: ScheduleListEntry;
+  st?: ScheduleStateView;
+  now: number;
   selected: boolean;
-  onClick: () => void;
-}
-
-function ScheduleListRow({ entry, selected, onClick }: ScheduleListRowProps) {
-  // Keyboard-accessibility: <li> is not a tabbable element by default,
-  // so we add role="option" + tabIndex=0 + an Enter/Space keydown
-  // handler. Tab moves the operator's focus through the list rows;
-  // Enter/Space activates selection. aria-selected mirrors the visual
-  // selected state for screen-reader users.
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLLIElement>) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      onClick();
-    }
-  };
+  onSelect: () => void;
+}) {
+  const mark = e.in_substrate ? stateMark(st, now) : undefined;
+  const fire = e.in_substrate ? nextFire(st, now) : "";
+  const marks: string[] = [];
+  if (e.source === "both") marks.push("yaml");
+  if (e.acl_owner?.token_retired) marks.push("owner token retired");
   return (
-    <li
-      role="option"
-      tabIndex={0}
-      aria-selected={selected}
-      className={`schedules-list-row${selected ? " schedules-list-row-selected" : ""}`}
-      onClick={onClick}
-      onKeyDown={handleKeyDown}
-    >
-      <div className="schedules-list-row-name">{entry.name}</div>
-      <div className="schedules-list-row-meta">
-        <SourceChip source={entry.source} />
-        {entry.in_substrate && entry.latest_version && (
-          <span className="schedules-version-chip">v{entry.latest_version}</span>
-        )}
-        {entry.acl_owner?.token_retired && (
-          <span
-            className="schedules-version-chip"
-            title={`Fires as ${entry.acl_owner.subject}; the token that wrote it is retired. Retire the schedule to stop it, or re-create it under another principal.`}
-          >
-            owner token retired
+    <TreeItem
+      depth={1}
+      expandable={false}
+      expanded={false}
+      onToggle={() => {}}
+      selected={selected}
+      onSelect={onSelect}
+      tabbable={selected}
+      icon={mark && <span className={`sched-dot sched-dot-${mark.kind}`} role="img" aria-label={mark.label} title={mark.label} />}
+      name={e.name}
+      title={[e.name, e.latest_version ? `v${e.latest_version}` : "", mark?.label ?? "yaml template", st?.next_run_at ? `next ${st.next_run_at}` : ""]
+        .filter(Boolean)
+        .join(" — ")}
+      marks={
+        marks.length > 0 ? (
+          <span className="etree-marks">
+            {marks.map((m) => (
+              <span key={m} className={`console-mark${m === "owner token retired" ? " console-mark-warn" : ""}`}>
+                {m}
+              </span>
+            ))}
           </span>
-        )}
-      </div>
-    </li>
+        ) : undefined
+      }
+      count={
+        fire ? (
+          <span className="etree-count" title={st?.next_run_at}>
+            {fire}
+          </span>
+        ) : undefined
+      }
+    />
   );
 }
 
-// SourceChip renders the static/dynamic/both badge with consistent
-// colours operators recognise from /ui/library.
+// SourceChip renders the static/dynamic/both badge (the detail header and the
+// Volumes page draw it too).
 export function SourceChip({ source }: { source: ScheduleListEntry["source"] }) {
-  const label =
-    source === "static-only" ? "static" : source === "dynamic-only" ? "dynamic" : "both";
+  const label = source === "static-only" ? "static" : source === "dynamic-only" ? "dynamic" : "both";
   return <span className={`source-chip source-chip-${source}`}>{label}</span>;
 }

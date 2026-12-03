@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -48,7 +49,7 @@ func relatedFixture(t *testing.T) (*Document, context.Context) {
 		"go", "rust", "systems", "programming", "concurrency",
 		"python", "data", "science", "pandas")
 	d := &Document{Store: vs, SqlMem: mgr, Bus: channels.NewBus(), Embedder: emb}
-	ctx := tools.WithAgentName(context.Background(), "rel-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "rel-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1"})
 	return d, ctx
 }

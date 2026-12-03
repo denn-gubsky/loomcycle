@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -44,7 +45,7 @@ func egressRouteFixture(t *testing.T, eg config.WorkspaceEgressConfig, creds fak
 // routeOperatorCtx is a tenant operator calling from an operator surface: no
 // run on ctx, a substrate:tenant principal.
 func routeOperatorCtx(tenant string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http-admin", TenantID: tenant})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_http-admin", TenantID: tenant})
 	return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "op-" + tenant, Scopes: []string{auth.ScopeTenant}})
 }
 
@@ -202,7 +203,7 @@ func TestEgressRouteDef_AnAgentCannotCreateARoute(t *testing.T) {
 // its gate is refused: routes are written by the tenant's operators.
 func TestEgressRouteDef_AMemberCannotWriteARoute(t *testing.T) {
 	tool := egressRouteFixture(t, tenantRoutesOn, nil)
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme"})
 	ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeUser}})
 	wantRouteRefused(t, tool, ctx, `{"op":"create","name":"crm","url":"https://api.crm.example/"}`, auth.ScopeTenant)
 }

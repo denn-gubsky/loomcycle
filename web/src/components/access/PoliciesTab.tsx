@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { FlaskConical, Plus } from "lucide-react";
 import { getAclDef, listAclDefs, putAclDef, retireAclDef, validateAclRules, type AclDefRow, type AclList } from "../../api";
 import {
@@ -14,14 +14,18 @@ import {
   type Slot,
 } from "../../lib/aclRules";
 import ErrorNotice from "../ErrorNotice";
+import Splitter from "../Splitter";
+import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag, type Crumb } from "../console/parts";
 import { RuleEditor } from "./RuleEditor";
 import { ConfigPill } from "./BindingsTab";
 
-// PoliciesTab — ACL rule lists: the tenant's stored lists and the built-in
-// baselines (code constants, read-only), and an editor whose rules are
-// authored either in the structured editor (catalog-driven pickers) or in the
-// JSON/YAML view. Save validates with op=validate first, then op=create.
-// Lists the config declares are listed and open read-only, like the built-ins.
+// PoliciesTab — ACL rule lists (/access/policies), as the two-pane console of the
+// other pages: the tenant's stored lists, the lists the config declares and the
+// built-in baselines (code constants) as sections on the left; the selected list
+// on the right in an editor whose rules are authored either in the structured
+// editor (catalog-driven pickers) or in the JSON/YAML view, with Validate,
+// Simulate unsaved, Save and Retire in its header. Save validates with
+// op=validate first, then op=create. Config and built-in lists open read-only.
 
 export interface Editing {
   name: string;
@@ -35,25 +39,80 @@ export interface Editing {
   slots: Slot[];
 }
 
+export type PolicySection = "stored" | "config" | "builtin";
+
+export const POLICY_SECTIONS: { id: PolicySection; label: string; about: string }[] = [
+  { id: "stored", label: "rule lists", about: "This tenant's own rule lists: edit, save a new version, or retire." },
+  { id: "config", label: "from config", about: "Declared in the server's config (acls:); change them there. Read-only here." },
+  {
+    id: "builtin",
+    label: "built-in",
+    about: "Code constants: the baseline list for each token class. Read-only; open one to read it or to start a list from it.",
+  },
+];
+
+function sectionLabel(e: Editing): string {
+  return POLICY_SECTIONS.find((s) => s.id === (e.builtin ? "builtin" : e.config ? "config" : "stored"))!.label;
+}
+
+// policyRows sorts the lists into their sections, the filter applied, each
+// section by name; a stored list keeps its retired flag for the row's mark.
+export function policyRows(
+  rows: AclDefRow[],
+  builtin: AclList[],
+  q: string,
+): Record<PolicySection, { name: string; rules: number; description?: string; retired?: boolean; version?: number }[]> {
+  const t = q.trim().toLowerCase();
+  const keep = (name: string, description?: string) =>
+    t === "" || name.toLowerCase().includes(t) || (description ?? "").toLowerCase().includes(t);
+  const out: Record<PolicySection, { name: string; rules: number; description?: string; retired?: boolean; version?: number }[]> = {
+    stored: [],
+    config: [],
+    builtin: [],
+  };
+  for (const r of rows) {
+    if (!keep(r.name, r.description)) continue;
+    out[r.source === "config" ? "config" : "stored"].push({
+      name: r.name,
+      rules: (r.rules ?? []).length,
+      description: r.description,
+      retired: !!r.retired_at,
+      version: r.version,
+    });
+  }
+  for (const b of builtin) if (keep(b.name, b.description)) out.builtin.push({ name: b.name, rules: (b.rules ?? []).length, description: b.description });
+  out.stored.sort((a, b) => a.name.localeCompare(b.name));
+  out.config.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
+}
+
 export default function PoliciesTab({
   tenant,
   catalog,
   onSimulate,
+  title,
 }: {
   tenant?: string;
   catalog: AclCatalog | null;
   onSimulate: (draftYaml: string) => void;
+  // The page's title line (the tenant and the mode), drawn above the panes.
+  title?: React.ReactNode;
 }) {
   const [rows, setRows] = useState<AclDefRow[] | null>(null);
   const [builtin, setBuiltin] = useState<AclList[]>([]);
   const [includeRetired, setIncludeRetired] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [filter, setFilter] = useState("");
+  const [closed, setClosed] = useState<ReadonlySet<PolicySection>>(new Set());
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.policies.collapsed.tree");
+  const [sectionShown, setSectionShown] = useState<PolicySection | null>(null);
   // Bumped each time a list is opened or started, and NOT on save: the editor
   // keeps its state (and its "saved" note) across a save that bumps the version.
   const [openSeq, setOpenSeq] = useState(0);
   const startEditing = (e: Editing) => {
     setOpenSeq((n) => n + 1);
+    setSectionShown(null);
     setEditing(e);
   };
 
@@ -92,137 +151,234 @@ export default function PoliciesTab({
       setErr(e);
     }
   };
+  const openBuiltin = (name: string) => {
+    const b = builtin.find((x) => x.name === name);
+    if (b && catalog)
+      startEditing({ name: b.name, description: b.description ?? "", isNew: false, builtin: true, retired: false, slots: slotsFromRules(catalog, b.rules ?? []) });
+  };
+  const startNew = () =>
+    catalog &&
+    startEditing({ name: "", description: "", isNew: true, builtin: false, retired: false, slots: [{ kind: "draft", draft: emptyRuleDraft(catalog) }] });
+
+  const sections = useMemo(() => policyRows(rows ?? [], builtin, filter), [rows, builtin, filter]);
+  const filtering = filter.trim() !== "";
+  const toggle = (id: PolicySection) =>
+    setClosed((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const selectedKey = editing && !editing.isNew ? `${editing.builtin ? "builtin" : editing.config ? "config" : "stored"}:${editing.name}` : "";
+
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <label className="acl-check" title="Show the retired lists too">
+          <input type="checkbox" checked={includeRetired} onChange={(e) => setIncludeRetired(e.target.checked)} /> retired
+        </label>
+        <div className="console-toolbar-actions">
+          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title="Reload the lists" aria-label="Reload the lists">
+            ↻
+          </button>
+          <button type="button" className="console-btn console-primary" onClick={startNew} disabled={!catalog} title="Start a new rule list">
+            + New
+          </button>
+          <CollapseButton label="rule lists" onClick={() => setTreeHidden(true)} />
+        </div>
+      </div>
+      <div className="console-find" role="search">
+        <input
+          type="search"
+          placeholder="filter by name or description…"
+          aria-label="Filter rule lists by name or description"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </div>
+      <div className="console-tree-box">
+        <PolicyTree
+          sections={sections}
+          loading={rows === null}
+          filtering={filtering}
+          closed={closed}
+          onToggle={toggle}
+          selectedKey={selectedKey}
+          selectedSection={sectionShown}
+          onSelectSection={(id) => {
+            setEditing(null);
+            setSectionShown(id);
+          }}
+          onOpen={(section, name) => (section === "builtin" ? openBuiltin(name) : void open(name))}
+        />
+      </div>
+    </div>
+  );
+
+  let detail;
+  if (editing && catalog) {
+    detail = (
+      <PolicyEditor
+        key={openSeq}
+        catalog={catalog}
+        initial={editing}
+        tenant={tenant}
+        onClose={() => {
+          setSectionShown(editing.isNew ? null : editing.builtin ? "builtin" : editing.config ? "config" : "stored");
+          setEditing(null);
+        }}
+        onSaved={(row) => {
+          setEditing({ ...editing, name: row.name, isNew: false, retired: false, version: row.version, slots: slotsFromRules(catalog, row.rules ?? []) });
+          void refresh();
+        }}
+        onRetired={() => {
+          setEditing(null);
+          setSectionShown("stored");
+          void refresh();
+        }}
+        onSimulate={onSimulate}
+      />
+    );
+  } else {
+    const sec = POLICY_SECTIONS.find((s) => s.id === sectionShown);
+    detail = (
+      <div className="console-detail">
+        <DetailHeader
+          crumbs={sec ? [{ label: "Policies", onClick: () => setSectionShown(null) }, { label: sec.label }] : [{ label: "Policies" }]}
+          actions={
+            <button type="button" className="console-primary" onClick={startNew} disabled={!catalog}>
+              + New rule list
+            </button>
+          }
+        />
+        <div className="console-detail-body">
+          {sec && <p className="settings-help">{sec.about}</p>}
+          <p className="settings-help">
+            A rule list allows or denies actions on resources; a binding attaches it to a user, a group, a token
+            or the whole tenant. A run gets the agent&rsquo;s own permissions narrowed by its caller&rsquo;s rules.
+          </p>
+          {rows !== null && rows.length === 0 && (
+            <p className="settings-help">
+              No rule lists in this tenant yet — create one with &ldquo;+ New&rdquo;. The built-in lists apply until
+              you do.
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="acl-tab">
-      <div className="acl-toolbar">
-        <button
-          type="button"
-          className="primary-btn"
-          disabled={!catalog}
-          onClick={() =>
-            catalog &&
-            startEditing({ name: "", description: "", isNew: true, builtin: false, retired: false, slots: [{ kind: "draft", draft: emptyRuleDraft(catalog) }] })
-          }
-        >
-          <Plus size={14} /> new list
-        </button>
-        <label className="acl-check">
-          <input type="checkbox" checked={includeRetired} onChange={(e) => setIncludeRetired(e.target.checked)} /> show retired
-        </label>
-        <button type="button" className="ghost-btn" onClick={() => void refresh()}>
-          refresh
-        </button>
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Policies</h2>
+        {title}
       </div>
       <ErrorNotice error={err} />
-
-      <PolicyList
-        rows={rows}
-        builtin={builtin}
-        selected={editing?.name}
-        onOpen={(n) => void open(n)}
-        onOpenBuiltin={(b) =>
-          catalog &&
-          startEditing({ name: b.name, description: b.description ?? "", isNew: false, builtin: true, retired: false, slots: slotsFromRules(catalog, b.rules ?? []) })
-        }
-      />
-
-      {editing && catalog && (
-        <PolicyEditor
-          key={openSeq}
-          catalog={catalog}
-          initial={editing}
-          tenant={tenant}
-          onClose={() => setEditing(null)}
-          onSaved={(row) => {
-            setEditing({ ...editing, name: row.name, isNew: false, retired: false, version: row.version, slots: slotsFromRules(catalog, row.rules ?? []) });
-            void refresh();
-          }}
-          onRetired={() => {
-            setEditing(null);
-            void refresh();
-          }}
-          onSimulate={onSimulate}
-        />
-      )}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={300}
+        minLeftWidth={220}
+        minRightWidth={480}
+        storageKey="loomcycle.split.policies"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="rule lists" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">{detail}</div>
+      </Splitter>
     </div>
   );
 }
 
-export function PolicyList({
-  rows,
-  builtin,
-  selected,
+// PolicyTree is the left pane's list: the sections and, under each, its lists on
+// one line — the name, a retired mark, the rule count.
+export function PolicyTree({
+  sections,
+  loading,
+  filtering,
+  closed,
+  onToggle,
+  selectedKey,
+  selectedSection,
+  onSelectSection,
   onOpen,
-  onOpenBuiltin,
 }: {
-  rows: AclDefRow[] | null;
-  builtin: AclList[];
-  selected?: string;
-  onOpen: (name: string) => void;
-  onOpenBuiltin: (b: AclList) => void;
+  sections: ReturnType<typeof policyRows>;
+  loading: boolean;
+  filtering: boolean;
+  closed: ReadonlySet<PolicySection>;
+  onToggle: (id: PolicySection) => void;
+  selectedKey: string;
+  selectedSection: PolicySection | null;
+  onSelectSection: (id: PolicySection) => void;
+  onOpen: (section: PolicySection, name: string) => void;
 }) {
-  if (rows === null) return <div className="settings-muted">loading…</div>;
+  if (loading) return <p className="console-tree-note">loading…</p>;
   return (
-    <table className="settings-table acl-table">
-      <thead>
-        <tr>
-          <th>name</th>
-          <th>rules</th>
-          <th>version</th>
-          <th>description</th>
-          <th>status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.length === 0 && (
-          <tr>
-            <td colSpan={5} className="settings-muted">
-              no rule lists in this tenant yet — create one with “new list”. The built-in lists below apply until you do.
-            </td>
-          </tr>
-        )}
-        {rows.map((r) => {
-          const config = r.source === "config";
+    <>
+      <ul className="etree" role="tree" aria-label="Rule lists" onKeyDown={treeKeyDown}>
+        {POLICY_SECTIONS.map((sec) => {
+          const rows = sections[sec.id];
+          // The tenant's own section is always shown: an empty one says what to do.
+          if (rows.length === 0 && (sec.id !== "stored" || filtering)) return null;
           return (
-            <tr key={(r.source ?? "store") + ":" + r.name} className={(config ? "acl-row-builtin" : "") + (selected === r.name ? " acl-row-selected" : "") || undefined}>
-              <td>
-                <button type="button" className="acl-link" onClick={() => onOpen(r.name)}>
-                  <code>{r.name}</code>
-                </button>
-              </td>
-              <td>{(r.rules ?? []).length}</td>
-              <td className="settings-muted">{r.version ? `v${r.version}` : "—"}</td>
-              <td className="settings-muted">{r.description || "—"}</td>
-              <td>
-                {config ? (
-                  <ConfigPill what="list" />
-                ) : (
-                  <span className={"status-pill " + (r.retired_at ? "status-retired" : "status-ok")}>{r.retired_at ? "retired" : "live"}</span>
-                )}
-              </td>
-            </tr>
+            <TreeItem
+              key={sec.id}
+              depth={0}
+              className="onto-section"
+              expandable={rows.length > 0}
+              expanded={filtering || !closed.has(sec.id)}
+              onToggle={() => onToggle(sec.id)}
+              selected={selectedSection === sec.id}
+              onSelect={() => onSelectSection(sec.id)}
+              tabbable={selectedSection === sec.id || (!selectedKey && !selectedSection && sec.id === "stored")}
+              name={sec.label}
+              title={sec.about}
+              count={
+                <span className="etree-count" aria-label={`${rows.length} lists`}>
+                  {rows.length}
+                </span>
+              }
+            >
+              {rows.map((r) => {
+                const key = `${sec.id}:${r.name}`;
+                return (
+                  <TreeItem
+                    key={key}
+                    depth={1}
+                    expandable={false}
+                    expanded={false}
+                    onToggle={() => {}}
+                    selected={selectedKey === key}
+                    onSelect={() => onOpen(sec.id, r.name)}
+                    tabbable={selectedKey === key}
+                    name={r.name}
+                    title={[r.name, r.description, `${r.rules} rule${r.rules === 1 ? "" : "s"}`].filter(Boolean).join(" — ")}
+                    marks={
+                      r.retired ? (
+                        <span className="etree-marks">
+                          <span className="console-mark console-mark-warn">retired</span>
+                        </span>
+                      ) : undefined
+                    }
+                    count={
+                      <span className="etree-count" aria-label={`${r.rules} rules`}>
+                        {r.rules}
+                      </span>
+                    }
+                  />
+                );
+              })}
+            </TreeItem>
           );
         })}
-        {builtin.map((b) => (
-          <tr key={b.name} className={"acl-row-builtin" + (selected === b.name ? " acl-row-selected" : "")}>
-            <td>
-              <button type="button" className="acl-link" onClick={() => onOpenBuiltin(b)}>
-                <code>{b.name}</code>
-              </button>
-            </td>
-            <td>{(b.rules ?? []).length}</td>
-            <td className="settings-muted">—</td>
-            <td className="settings-muted">{b.description || "—"}</td>
-            <td>
-              <span className="status-pill acl-pill-builtin" title="A code constant: the baseline for a token class. Read-only.">
-                built-in · read-only
-              </span>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+      </ul>
+      {sections.stored.length === 0 && !filtering && (
+        <p className="console-tree-note">no rule lists in this tenant yet — the built-in lists apply until you create one</p>
+      )}
+    </>
   );
 }
 
@@ -321,19 +477,56 @@ export function PolicyEditor({
     }
   };
 
+  const crumbs: Crumb[] = [
+    { label: initial.isNew ? "Policies" : sectionLabel(initial), onClick: onClose },
+    { label: initial.isNew ? "new rule list" : initial.name },
+  ];
+  const simulate = () =>
+    onSimulate(draftDocFor({ name: name.trim() || "draft", ...(description.trim() ? { description: description.trim() } : {}), rules }));
+
   return (
-    <div className="acl-editor">
-      <div className="acl-editor-head">
-        <h3>
-          {initial.isNew ? "new rule list" : <code>{initial.name}</code>}
-          {initial.version ? <span className="settings-muted"> v{initial.version}</span> : null}
-          {initial.builtin && <span className="status-pill acl-pill-builtin">built-in · read-only</span>}
-          {initial.config && <ConfigPill what="list" />}
-          {initial.retired && <span className="status-pill status-retired">retired — saving brings it back</span>}
-        </h3>
-        <button type="button" className="ghost-btn" onClick={onClose}>
-          close
-        </button>
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={crumbs}
+        actions={
+          <>
+            <button type="button" onClick={() => void validate()} disabled={busy || text !== null}>
+              Validate
+            </button>
+            <button
+              type="button"
+              title="Evaluate a question against this list as drafted — nothing is saved"
+              onClick={simulate}
+              disabled={text !== null}
+            >
+              <FlaskConical size={14} /> Simulate unsaved
+            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="console-primary"
+                onClick={() => void save()}
+                disabled={busy || !!nameErr || draftErrors || text !== null}
+                title={text !== null ? "Apply or discard the text edits first" : draftErrors ? "Fix the rule errors first" : undefined}
+              >
+                {busy ? "Saving…" : "Save"}
+              </button>
+            )}
+            {!readOnly && !initial.isNew && !initial.retired && (
+              <button type="button" className="danger" onClick={() => void retire()} disabled={busy}>
+                Retire
+              </button>
+            )}
+          </>
+        }
+      />
+      <div className="console-detail-body">
+      <div className="acl-editor-marks">
+        {initial.version ? <span className="console-mark">v{initial.version}</span> : null}
+        {initial.builtin && <span className="status-pill acl-pill-builtin">built-in · read-only</span>}
+        {initial.config && <ConfigPill what="list" />}
+        {initial.retired && <span className="status-pill status-retired">retired — saving brings it back</span>}
+        {status && <span className={status.ok ? "settings-flash" : "settings-error"}>{status.msg}</span>}
       </div>
       <div className="acl-form-row">
         <input
@@ -384,8 +577,8 @@ export function PolicyEditor({
         ),
       )}
       {!readOnly && (
-        <button type="button" className="ghost-btn" onClick={() => setSlots([...slots, { kind: "draft", draft: emptyRuleDraft(catalog) }])}>
-          <Plus size={14} /> rule
+        <button type="button" className="console-btn" onClick={() => setSlots([...slots, { kind: "draft", draft: emptyRuleDraft(catalog) }])}>
+          <Plus size={14} /> Add rule
         </button>
       )}
 
@@ -398,12 +591,12 @@ export function PolicyEditor({
           </select>
           {text !== null && (
             <>
-              <button type="button" className="primary-btn" onClick={applyText}>
+              <button type="button" className="console-btn console-primary" onClick={applyText}>
                 apply to the rules
               </button>
               <button
                 type="button"
-                className="ghost-btn"
+                className="console-btn"
                 onClick={() => {
                   setText(null);
                   setTextErr("");
@@ -426,38 +619,8 @@ export function PolicyEditor({
         {textErr && <div className="settings-error">{textErr}</div>}
       </details>
 
-      <div className="acl-editor-actions">
-        <button type="button" className="ghost-btn" onClick={() => void validate()} disabled={busy || text !== null}>
-          validate
-        </button>
-        <button
-          type="button"
-          className="ghost-btn"
-          title="Evaluate a question against this list as drafted — nothing is saved"
-          onClick={() => onSimulate(draftDocFor({ name: name.trim() || "draft", ...(description.trim() ? { description: description.trim() } : {}), rules }))}
-          disabled={text !== null}
-        >
-          <FlaskConical size={14} /> simulate unsaved
-        </button>
-        {!readOnly && (
-          <button
-            type="button"
-            className="primary-btn"
-            onClick={() => void save()}
-            disabled={busy || !!nameErr || draftErrors || text !== null}
-            title={text !== null ? "Apply or discard the text edits first" : draftErrors ? "Fix the rule errors first" : undefined}
-          >
-            {busy ? "saving…" : "save"}
-          </button>
-        )}
-        {!readOnly && !initial.isNew && !initial.retired && (
-          <button type="button" className="ghost-btn danger" onClick={() => void retire()} disabled={busy}>
-            retire
-          </button>
-        )}
-        {status && <span className={status.ok ? "settings-flash" : "settings-error"}>{status.msg}</span>}
-      </div>
       <ErrorNotice error={err} />
+      </div>
     </div>
   );
 }

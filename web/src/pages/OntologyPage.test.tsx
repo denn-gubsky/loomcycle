@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OntologyResponse, Principal } from "../api";
 import OntologySection from "./OntologyPage";
 
-// The Ontology page's retire and delete controls (RFC GQ P2.2), mounted for real
-// against a stubbed /v1/_ontology and /v1/_document.
+// The Ontology page, mounted for real against a stubbed /v1/_ontology and
+// /v1/_document: the two-pane console (sections and entries on the left, the selected
+// entry with its actions on the right), the retire and delete controls (RFC GQ P2.2),
+// suggestions, releases, the rename job and the signals.
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -100,16 +102,38 @@ async function mount(principal: Principal, entry = "/"): Promise<{ root: Root; e
   return { root, el };
 }
 
-// rowOf is the list item of the class named name in the tenant's own column.
-function rowOf(el: HTMLElement, name: string): HTMLLIElement {
-  const li = Array.from(el.querySelectorAll("li")).find((l) => l.querySelector("code")?.textContent === name);
+// rowOf is the tree item whose own row shows name.
+function rowOf(el: HTMLElement, name: string): HTMLElement {
+  const li = Array.from(el.querySelectorAll<HTMLElement>('[role="treeitem"]')).find(
+    (l) => l.querySelector(":scope > .etree-row > .etree-name")?.textContent === name,
+  );
   if (!li) throw new Error(`no row for ${name}`);
   return li;
 }
 
-function button(li: HTMLElement, label: string): HTMLButtonElement | undefined {
-  return Array.from(li.querySelectorAll("button")).find((b) => b.textContent === label);
+const rowNames = (el: HTMLElement) =>
+  Array.from(el.querySelectorAll('[role="treeitem"] > .etree-row > .etree-name')).map((n) => n.textContent);
+
+// select opens an entry (or a section) in the detail pane, as a click on its row does.
+async function select(el: HTMLElement, name: string) {
+  await act(async () => (rowOf(el, name).querySelector(".etree-row") as HTMLElement).click());
+  await settle();
 }
+
+function button(scope: Element, label: string): HTMLButtonElement | undefined {
+  return Array.from(scope.querySelectorAll("button")).find((b) => b.textContent === label);
+}
+
+// headerButton is an action in the detail pane's header.
+function headerButton(el: HTMLElement, label: string): HTMLButtonElement | undefined {
+  const actions = el.querySelector(".console-detail-actions");
+  return actions ? button(actions, label) : undefined;
+}
+
+// rowButtons are the buttons inside tree rows other than the fold carets: a row
+// carries no action.
+const rowButtons = (el: HTMLElement) =>
+  Array.from(el.querySelectorAll('[role="treeitem"] button')).filter((b) => !b.classList.contains("etree-caret"));
 
 describe("OntologySection retire and delete", () => {
   let mounted: { root: Root; el: HTMLElement } | null = null;
@@ -123,21 +147,22 @@ describe("OntologySection retire and delete", () => {
   it("offers retire on a live class and marks a retired one instead", async () => {
     stubServer([]);
     mounted = await mount(operator);
-    const memo = rowOf(mounted.el, "Memo");
-    expect(button(memo, "retire")).toBeDefined();
-    expect(button(memo, "delete")).toBeDefined();
-    const ticket = rowOf(mounted.el, "Ticket");
-    expect(ticket.textContent).toContain("retired");
-    expect(button(ticket, "retire")).toBeUndefined();
+    await select(mounted.el, "Memo");
+    expect(headerButton(mounted.el, "retire")).toBeDefined();
+    expect(headerButton(mounted.el, "delete")).toBeDefined();
+    expect(rowOf(mounted.el, "Ticket").textContent).toContain("retired");
+    await select(mounted.el, "Ticket");
+    expect(headerButton(mounted.el, "retire")).toBeUndefined();
+    expect(headerButton(mounted.el, "delete")).toBeDefined();
   });
 
   it("marks a locked class and offers neither retire nor delete on it (RFC GQ P2.3)", async () => {
     stubServer([]);
     mounted = await mount(operator);
-    const ledger = rowOf(mounted.el, "Ledger");
-    expect(ledger.textContent).toContain("· locked");
-    expect(button(ledger, "retire")).toBeUndefined();
-    expect(button(ledger, "delete")).toBeUndefined();
+    expect(rowOf(mounted.el, "Ledger").textContent).toContain("locked");
+    await select(mounted.el, "Ledger");
+    expect(headerButton(mounted.el, "retire")).toBeUndefined();
+    expect(headerButton(mounted.el, "delete")).toBeUndefined();
     expect(rowOf(mounted.el, "Memo").textContent).not.toContain("locked");
   });
 
@@ -147,7 +172,8 @@ describe("OntologySection retire and delete", () => {
     const confirm = vi.fn((_text: string) => true);
     vi.stubGlobal("confirm", confirm);
     mounted = await mount(operator);
-    await act(async () => button(rowOf(mounted!.el, "Memo"), "retire")!.click());
+    await select(mounted.el, "Memo");
+    await act(async () => headerButton(mounted!.el, "retire")!.click());
     await settle();
     expect(calls.find((c) => c.url.startsWith("/v1/_ontology/plan"))?.body).toEqual({
       changes: [{ op: "retire", entry: "c-memo" }],
@@ -171,7 +197,8 @@ describe("OntologySection retire and delete", () => {
     const confirm = vi.fn((_text: string) => true);
     vi.stubGlobal("confirm", confirm);
     mounted = await mount(operator);
-    await act(async () => button(rowOf(mounted!.el, "Memo"), "retire")!.click());
+    await select(mounted.el, "Memo");
+    await act(async () => headerButton(mounted!.el, "retire")!.click());
     await settle();
     const sent = calls.filter((c) => c.body?.op === "update_chunk").map((c) => c.body?.plan_fingerprint);
     expect(sent).toEqual(["fp1", "fp2"]);
@@ -185,7 +212,8 @@ describe("OntologySection retire and delete", () => {
     stubServer(calls);
     vi.stubGlobal("confirm", () => false);
     mounted = await mount(operator);
-    await act(async () => button(rowOf(mounted!.el, "Memo"), "retire")!.click());
+    await select(mounted.el, "Memo");
+    await act(async () => headerButton(mounted!.el, "retire")!.click());
     await settle();
     expect(calls.some((c) => c.body?.op === "update_chunk")).toBe(false);
   });
@@ -195,7 +223,8 @@ describe("OntologySection retire and delete", () => {
     stubServer(calls);
     vi.stubGlobal("confirm", () => true);
     mounted = await mount(operator);
-    await act(async () => button(rowOf(mounted!.el, "Memo"), "delete")!.click());
+    await select(mounted.el, "Memo");
+    await act(async () => headerButton(mounted!.el, "delete")!.click());
     await settle();
     expect(calls.find((c) => c.body?.op === "delete_chunk")?.body).toEqual({ op: "delete_chunk", id: "c-memo", scope: "tenant" });
     const err = mounted.el.querySelector(".settings-error");
@@ -208,7 +237,8 @@ describe("OntologySection retire and delete", () => {
     stubServer(calls);
     vi.stubGlobal("confirm", () => false);
     mounted = await mount(operator);
-    await act(async () => button(rowOf(mounted!.el, "Memo"), "delete")!.click());
+    await select(mounted.el, "Memo");
+    await act(async () => headerButton(mounted!.el, "delete")!.click());
     await settle();
     expect(calls.some((c) => c.body?.op === "delete_chunk")).toBe(false);
   });
@@ -216,8 +246,11 @@ describe("OntologySection retire and delete", () => {
   it("offers a member neither retire nor delete, and still marks the retired class", async () => {
     stubServer([]);
     mounted = await mount(member);
-    expect(mounted.el.querySelectorAll("li button").length).toBe(0);
+    expect(rowButtons(mounted.el)).toEqual([]);
     expect(rowOf(mounted.el, "Ticket").textContent).toContain("retired");
+    await select(mounted.el, "Memo");
+    expect(headerButton(mounted.el, "retire")).toBeUndefined();
+    expect(headerButton(mounted.el, "delete")).toBeUndefined();
   });
 });
 
@@ -242,8 +275,9 @@ describe("OntologySection change proposal accept (RFC GQ P4.3)", () => {
     ],
   };
 
-  function acceptButton(el: HTMLElement): HTMLButtonElement {
-    const b = Array.from(el.querySelectorAll("button")).find((x) => x.textContent === "accept");
+  async function acceptButton(el: HTMLElement): Promise<HTMLButtonElement> {
+    await select(el, "retire: Memo");
+    const b = headerButton(el, "accept");
     if (!b) throw new Error("no accept button");
     return b;
   }
@@ -254,7 +288,8 @@ describe("OntologySection change proposal accept (RFC GQ P4.3)", () => {
     const confirm = vi.fn((_text: string) => true);
     vi.stubGlobal("confirm", confirm);
     mounted = await mount(operator);
-    await act(async () => acceptButton(mounted!.el).click());
+    const accept = await acceptButton(mounted.el);
+    await act(async () => accept.click());
     await settle();
     expect(calls.find((c) => c.url.startsWith("/v1/_ontology/plan"))?.body).toEqual({
       changes: [{ op: "proposal", id: "p-retire" }],
@@ -272,7 +307,8 @@ describe("OntologySection change proposal accept (RFC GQ P4.3)", () => {
     stubServer(calls, [], withProposal);
     vi.stubGlobal("confirm", () => false);
     mounted = await mount(operator);
-    await act(async () => acceptButton(mounted!.el).click());
+    const accept = await acceptButton(mounted.el);
+    await act(async () => accept.click());
     await settle();
     expect(calls.some((c) => c.url.startsWith("/v1/_ontology/proposals"))).toBe(false);
   });
@@ -412,7 +448,7 @@ describe("OntologySection releases (RFC GQ P3.7)", () => {
     stubReleases(calls);
     mounted = await mount(operator);
     expect(calls.some((u) => u.startsWith("/v1/_ontology/releases"))).toBe(false);
-    expect(Array.from(mounted.el.querySelectorAll("[role=tab]")).map((t) => t.textContent)).toContain("releases");
+    expect(rowNames(mounted.el)).toContain("releases");
   });
 });
 
@@ -769,6 +805,12 @@ describe("OntologySection kb/ontologist proposals and signals", () => {
     const calls: Call[] = [];
     stubServer(calls, [], withSignals);
     mounted = await mount(operator);
+    // The page opens on the suggestions section, whose view stages the curation runs.
+    const links = Array.from(mounted.el.querySelectorAll("a")).map((a) => a.getAttribute("href") ?? "");
+    expect(links.some((h) => h.includes("agent=memory%2Fontologist"))).toBe(true);
+    expect(links.some((h) => h.includes("agent=kb%2Fontologist"))).toBe(true);
+
+    await select(mounted.el, "Gadget");
     const c = card(mounted.el);
     expect(c).not.toBeNull();
     const text = c.textContent ?? "";
@@ -787,16 +829,15 @@ describe("OntologySection kb/ontologist proposals and signals", () => {
       ),
     ).toBe(true);
     expect(c.textContent).toContain("Now: risk stales");
-
-    const links = Array.from(mounted.el.querySelectorAll("a")).map((a) => a.getAttribute("href") ?? "");
-    expect(links.some((h) => h.includes("agent=memory%2Fontologist"))).toBe(true);
-    expect(links.some((h) => h.includes("agent=kb%2Fontologist"))).toBe(true);
   });
 
   it("offers a member no plan again", async () => {
     stubServer([], [], withSignals);
     mounted = await mount(member);
+    await select(mounted.el, "Gadget");
     expect(button(card(mounted.el), "plan again")).toBeUndefined();
+    // Nor accept or reject: a member sees suggestions, a tenant operator decides.
+    expect(headerButton(mounted.el, "accept")).toBeUndefined();
   });
 
   it("shows the signals in the Health tab in place of the tenant-scope list", async () => {
@@ -809,5 +850,145 @@ describe("OntologySection kb/ontologist proposals and signals", () => {
     ]);
     expect(health.textContent).toContain("1 type on 4 rows");
     expect(mounted.el.textContent).not.toContain("TenantOnlyList");
+  });
+});
+
+// The two-pane console: which section it opens on, what a row carries, what the detail
+// header offers, and the filter.
+describe("OntologySection console", () => {
+  let mounted: { root: Root; el: HTMLElement } | null = null;
+  afterEach(() => {
+    if (mounted) act(() => mounted!.root.unmount());
+    mounted?.el.remove();
+    mounted = null;
+    vi.unstubAllGlobals();
+  });
+
+  const pending: OntologyResponse = {
+    ...state,
+    proposals: [
+      { chunk_id: "p-widget", name: "Widget", status: "proposed", body: "Seen in 4 facts." },
+      { chunk_id: "p-old", name: "Gizmo", status: "rejected" },
+    ],
+  };
+  const withStandard: OntologyResponse = {
+    ...state,
+    effective: [
+      { name: "Person", source: "base", fields: ["name"] },
+      { name: "Memo", source: "tenant" },
+    ],
+    adoptable: ["Person"],
+  };
+
+  // currentSection is the section row the console has open (selected, no entry open).
+  const currentSection = (el: HTMLElement) =>
+    el.querySelector('[role="treeitem"][aria-level="1"][aria-selected="true"] > .etree-row > .etree-name')?.textContent;
+  const sectionNames = (el: HTMLElement) =>
+    Array.from(el.querySelectorAll('[role="treeitem"][aria-level="1"] > .etree-row > .etree-name')).map(
+      (n) => n.textContent,
+    );
+
+  it("opens on suggestions, listed first, when any are pending", async () => {
+    stubServer([], [], pending);
+    mounted = await mount(operator);
+    expect(sectionNames(mounted.el)[0]).toBe("suggestions");
+    expect(currentSection(mounted.el)).toBe("suggestions");
+    const count = rowOf(mounted.el, "suggestions").querySelector(".etree-count");
+    expect(count?.getAttribute("aria-label")).toBe("1 pending");
+    expect(rowNames(mounted.el)).toContain("Widget");
+    // The rejected one is a record, not a decision: it is not in the list.
+    expect(rowNames(mounted.el)).not.toContain("Gizmo");
+  });
+
+  it("opens on classes, with no suggestions section, when none are pending", async () => {
+    stubServer([]);
+    mounted = await mount(operator);
+    expect(sectionNames(mounted.el)).not.toContain("suggestions");
+    expect(currentSection(mounted.el)).toBe("classes");
+    expect(rowNames(mounted.el)).toEqual(expect.arrayContaining(["Memo", "Ticket", "Ledger"]));
+  });
+
+  it("opens the section ?section= names, even with suggestions pending", async () => {
+    stubServer([], [], pending);
+    mounted = await mount(operator, "/?section=classes");
+    expect(currentSection(mounted.el)).toBe("classes");
+  });
+
+  it("puts no action on a row, only in the selected entry's header", async () => {
+    stubServer([], [], pending);
+    mounted = await mount(operator, "/?section=classes");
+    expect(rowButtons(mounted.el)).toEqual([]);
+    expect(mounted.el.querySelector(".console-detail-actions")).toBeNull();
+    await select(mounted.el, "Memo");
+    const crumbs = Array.from(mounted.el.querySelectorAll(".console-crumbs li")).map((li) => li.textContent);
+    expect(crumbs).toEqual(["classes", "Memo"]);
+    expect(rowButtons(mounted.el)).toEqual([]);
+    // The breadcrumb's section goes back to the section's own view.
+    await act(async () => button(mounted!.el.querySelector(".console-crumbs")!, "classes")!.click());
+    expect(mounted.el.querySelector(".console-detail-actions")).toBeNull();
+    expect(currentSection(mounted.el)).toBe("classes");
+  });
+
+  it("rejects a suggestion from its header", async () => {
+    const calls: Call[] = [];
+    stubServer(calls, [], pending);
+    mounted = await mount(operator);
+    await select(mounted.el, "Widget");
+    expect(mounted.el.textContent).toContain("Seen in 4 facts.");
+    await act(async () => headerButton(mounted!.el, "reject")!.click());
+    await settle();
+    expect(calls.find((c) => c.url.startsWith("/v1/_ontology/proposals"))?.body).toMatchObject({
+      chunk_id: "p-widget",
+      action: "reject",
+    });
+  });
+
+  it("accepts a suggestion from its header", async () => {
+    const calls: Call[] = [];
+    stubServer(calls, [], pending);
+    mounted = await mount(operator);
+    await select(mounted.el, "Widget");
+    await act(async () => headerButton(mounted!.el, "accept")!.click());
+    await settle();
+    expect(calls.find((c) => c.url.startsWith("/v1/_ontology/proposals"))?.body).toMatchObject({
+      chunk_id: "p-widget",
+      action: "accept",
+    });
+  });
+
+  it("adopts a standard type from its header and from the section's view", async () => {
+    const calls: Call[] = [];
+    stubServer(calls, [], withStandard);
+    mounted = await mount(operator);
+    // A standard type sits in the tree beside the tenant's own, unmarked; its detail
+    // offers adopt and nothing that would change it in place.
+    await select(mounted.el, "Person");
+    expect(headerButton(mounted.el, "retire")).toBeUndefined();
+    await act(async () => headerButton(mounted!.el, "adopt")!.click());
+    await settle();
+    expect(calls.filter((c) => c.url.startsWith("/v1/_ontology/adopt")).map((c) => c.body)).toEqual([{ name: "Person" }]);
+
+    await select(mounted.el, "classes");
+    const adoptRow = mounted.el.querySelector(".ontology-adopt-row")!;
+    await act(async () => (adoptRow.querySelector("button") as HTMLButtonElement).click());
+    await settle();
+    expect(calls.filter((c) => c.url.startsWith("/v1/_ontology/adopt"))).toHaveLength(2);
+  });
+
+  it("narrows the entries to the names the filter matches", async () => {
+    stubServer([]);
+    mounted = await mount(operator);
+    const input = mounted.el.querySelector<HTMLInputElement>('input[aria-label="Filter entries by name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "me");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const names = rowNames(mounted.el);
+    expect(names).toContain("Memo");
+    expect(names).not.toContain("Ticket");
+    expect(names).not.toContain("Ledger");
+    // The sections stay; only the open one's entries narrow.
+    expect(names).toContain("releases");
+    expect(mounted.el.textContent).toContain("1 of 3 shown");
   });
 });

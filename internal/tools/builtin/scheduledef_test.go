@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/scheduler"
@@ -52,7 +53,7 @@ func scheduleDefFixture(t *testing.T) (*ScheduleDef, context.Context, func()) {
 		MaxDefinitionBytes:  131072,
 		MaxDescriptionBytes: 8192,
 	}
-	ctx := tools.WithAgentName(context.Background(), "scheduler-orchestrator")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "scheduler-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.WithScheduleDefPolicy(ctx, tools.ScheduleDefPolicyValue{
 		Scopes:   []string{"any"},
@@ -97,7 +98,7 @@ func TestScheduleDefTool_CreateNewName(t *testing.T) {
 // ctxForTenant builds a ScheduleDef tool ctx scoped to a principal tenant,
 // for the F38 body-tenant tests.
 func ctxForTenant(tenant string) context.Context {
-	ctx := tools.WithAgentName(context.Background(), "scheduler-orchestrator")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "scheduler-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test", TenantID: tenant})
 	ctx = tools.WithScheduleDefPolicy(ctx, tools.ScheduleDefPolicyValue{
 		Scopes:   []string{"any"},

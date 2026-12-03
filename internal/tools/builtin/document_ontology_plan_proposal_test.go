@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -132,7 +133,7 @@ func TestOntologyPlan_NotAProposalIsRefused(t *testing.T) {
 	other := f.must(map[string]any{"op": "create_document", "scope": "tenant", "title": "Not the ontology"})["root_chunk_id"].(string)
 
 	// Another tenant's open proposal, on the same Document.
-	base := tools.WithRunIdentity(tools.WithAgentName(context.Background(), "doc-agent"),
+	base := tools.WithRunIdentity(tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent"),
 		tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "other-tenant"})
 	otherOp := installTenantOntology(t, f.d, base, retiredOntologyMD, memrank.OntologyConfirmedStatus)
 	g := changeFixture{retiredFixture: &retiredFixture{t: t, d: f.d, ctx: operatorCtx(otherOp)}, agent: inRunCtx(base)}

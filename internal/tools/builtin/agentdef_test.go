@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -42,7 +43,7 @@ func agentDefFixture(t *testing.T) (*AgentDef, context.Context, func()) {
 		MaxDefinitionBytes:  131072,
 		MaxDescriptionBytes: 8192,
 	}
-	ctx := tools.WithAgentName(context.Background(), "researcher")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.AgentDef = tools.AgentDefPolicyValue{
@@ -922,7 +923,7 @@ func TestAgentDefTool_CreateRefusedWhenCallerToolsMissing(t *testing.T) {
 func TestAgentDefTool_ADescendantsGrantAuthorisesNothing(t *testing.T) {
 	tool, _, cleanup := agentDefFixture(t)
 	defer cleanup()
-	ctx := tools.WithAgentName(context.Background(), "alpha")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "alpha")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"descendants"}, SelfName: "alpha"}

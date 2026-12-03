@@ -768,7 +768,7 @@ questions:
               default: ""
           - variable: LOOMCYCLE_ACL_LIVE
             label: LOOMCYCLE_ACL_LIVE
-            description: 'A run in flight follows its caller''s access rules as they change: what they no longer allow is withdrawn at the next model or tool call, and nothing the run started without is given (default off: the rules a run starts with hold until it ends). (example: 1)'
+            description: 'A run in flight follows its caller''s access rules as they change: what they no longer allow is withdrawn at the next model or tool call, and nothing the run started without is given. 1 or true = on, 0 or false = off (the rules a run starts with hold until it ends); any other value refuses the boot. Unset = on when the tenant''s access-control mode is enforce, off otherwise. (example: 1)'
             schema:
               type: string
               default: ""

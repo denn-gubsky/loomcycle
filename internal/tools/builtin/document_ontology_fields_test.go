@@ -357,7 +357,7 @@ func TestOntologyIdentity_CollisionRefusedOnPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "pg-identity")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-identity")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
 	ctx = installTenantOntology(t, d, ctx, typedOntologyMD, memrank.OntologyConfirmedStatus)
 	docID, root := newUserDoc(t, d, ctx)

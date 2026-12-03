@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -71,7 +72,7 @@ func TestAgentDefCreate_CryptoCeilingUnsetAndForkedBase(t *testing.T) {
 
 	// An operator mints a tenant-key signer; the in-run author holding only
 	// [user] may fork it keeping [tenant], but may not add [run].
-	op := operatorPlane(context.Background())
+	op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 	op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 	if res, _ := tool.Execute(op, json.RawMessage(`{"op":"create","name":"sdlc/signer","promote":true,
 		"overlay":{"history_scope":["user"],"crypto_scopes":["tenant"]}}`)); res.IsError {

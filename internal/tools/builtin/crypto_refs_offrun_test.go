@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -11,7 +12,7 @@ import (
 // volume itself (tools.WithOffRunVolumes); a memory or document reference is
 // never lent, marker or not.
 func TestCheckRefGrant_OffRunLendsOnlyATransportAuthorizedVolume(t *testing.T) {
-	base := tools.WithCallerTier(context.Background(), tools.TierOperatorPlane)
+	base := tools.WithCallerTier(authz.WithMode(context.Background(), authz.ModeCompat), tools.TierOperatorPlane)
 	base = tools.UpdateRunPolicy(base, func(rp *tools.RunPolicy) { rp.Tools = []string{"Write", "Memory", "Document"} })
 	vol := dataRef{raw: "volume:reports:a.pdf", kind: refVolume, volume: "reports", path: "a.pdf"}
 	mem := dataRef{raw: "memory:tenant:k", kind: refMemory, scope: "tenant", key: "k"}

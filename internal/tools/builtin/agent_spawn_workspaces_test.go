@@ -6,11 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 func spawnWSCtx(pol tools.WorkspacePolicyValue) context.Context {
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Workspace: pol})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Workspace: pol})
 	return tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "acme", UserID: "bob"})
 }
 

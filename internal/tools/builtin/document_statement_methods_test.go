@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -197,7 +198,7 @@ func TestUpsertChunk_RelationCarriesTheStampedMethod(t *testing.T) {
 // HasStatementMethodGrant answers for the run's own policy: a code-js run
 // holding any method, never a run without one nor the operator plane.
 func TestHasStatementMethodGrant_ReportsTheRunsOwnGrant(t *testing.T) {
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if HasStatementMethodGrant(ctx) || HasStatementMethodGrant(operatorPlane(ctx)) || HasStatementMethodGrant(statementMethodRun(ctx)) {
 		t.Error("a caller without a grant reported one")
 	}

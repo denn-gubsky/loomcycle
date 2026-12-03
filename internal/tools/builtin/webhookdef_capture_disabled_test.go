@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -23,7 +24,7 @@ import (
 // stripped keys, active. The parent already sources "telegram" from env.
 func plantCaptureDisabledWebhook(t *testing.T, st store.Store, name string, stripped []string) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	body, err := json.Marshal(map[string]any{
 		"delivery": "spawn", "agent": "intake", "enabled": false,
 		"auth":                      map[string]any{"kind": "hmac", "signing_secret_env": "LOOMCYCLE_WH_SECRET"},
@@ -174,7 +175,7 @@ func TestWebhookDefTool_OverlayCannotSetOrClearCaptureDisabled(t *testing.T) {
 func TestWebhookDef_MarkerSurvivesToReceiverShape(t *testing.T) {
 	tool, _, cleanup := webhookDefFixture(t)
 	defer cleanup()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	body := json.RawMessage(`{"delivery":"spawn","agent":"a","enabled":true,"auth":{"signing_secret_env":"LOOMCYCLE_S"},
 		"capture_disabled":{"stripped_credentials":["jobs"]}}`)
 	if _, err := tool.Store.SnapshotRestoreWebhookDef(ctx, store.WebhookDefRow{DefID: "wh_m", Name: "m", Version: 1, Definition: body, CreatedAt: time.Now()}); err != nil {

@@ -125,3 +125,24 @@ func openModeTick(ctx context.Context, authConfigured func(context.Context) (boo
 	}
 	return true
 }
+
+// gatesWithoutAuthRefusal returns the error that stops a boot with a sign-in
+// gate and no credential, or nil (review 2026-11-29, A-2). Open mode serves
+// every route with no sign-in, so the gates the login page offers would
+// protect nothing — behind a same-host TLS terminator, on a loopback listener
+// the open-mode check lets through. Refused on every listener, as strict
+// mode is; LOOMCYCLE_ALLOW_OPEN_MODE does not lift it, because a gate says
+// the operator means people to sign in.
+func gatesWithoutAuthRefusal(authConfigured bool, cfg *config.Config) error {
+	if authConfigured {
+		return nil
+	}
+	gates := cfg.ResolvedAuth.SignInGateNames()
+	if len(gates) == 0 {
+		return nil
+	}
+	return fmt.Errorf("refusing to start: sign-in gate(s) %s are configured but no credential is (no "+
+		"LOOMCYCLE_AUTH_TOKEN, no config `principals:` and no admin operator token), so the server would run "+
+		"in open mode and serve every route with no sign-in while its login page offers the gates. Set "+
+		"LOOMCYCLE_AUTH_TOKEN or declare a principal, or remove the gates", strings.Join(gates, ", "))
+}

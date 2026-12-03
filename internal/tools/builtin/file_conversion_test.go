@@ -44,6 +44,8 @@ func TestFileExtract_PoolRefusalsAreWorded(t *testing.T) {
 	}{
 		{convert.ErrQuarantined, "crashed the file converter"},
 		{convert.ErrNoWorkers, "no file conversion worker is running"},
+		// A tenant refused for crashing workers is told why and that it ends.
+		{fmt.Errorf("%w (until 2026-12-01T12:10:00Z)", convert.ErrTenantQuarantined), "extract: this tenant's conversions killed a conversion worker"},
 	} {
 		f := &File{Convert: &refusingPool{err: c.err}}
 		res, err := execFile(f, ctx, map[string]any{"op": "extract", "path": kept.Record.Ref})

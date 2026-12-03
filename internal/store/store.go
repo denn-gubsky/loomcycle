@@ -4807,6 +4807,11 @@ type UISessionStore interface {
 	// (a passkey's sessions when the passkey is removed) — and returns how
 	// many it ended. The subject's other sessions are left alone.
 	UISessionRevokeCredential(ctx context.Context, tenantID, subject, credKind, credRef string, at time.Time) (int, error)
+	// UISessionRevokeSubjectGate ends every live session of (tenantID,
+	// subject) signed in through gate — the person's identity there ended
+	// while another gate still vouches for them — and returns how many it
+	// ended. The subject's sessions through other gates are left alone.
+	UISessionRevokeSubjectGate(ctx context.Context, tenantID, subject, gate string, at time.Time) (int, error)
 }
 
 // OAuthStore persists app sign-ins (RFC FL): the authorization codes, the
@@ -4856,6 +4861,13 @@ type OAuthStore interface {
 	// returns their ids. A revoked family stays revoked when the user is
 	// re-enabled: the person signs in to the app again.
 	OAuthFamilyRevokeSubject(ctx context.Context, tenantID, subject, reason string, at time.Time) ([]string, error)
+	// OAuthFamilyRevokeSubjectGate revokes the live families of (tenantID,
+	// subject) made through gate — the person's identity at that gate ended
+	// while another gate still vouches for them — and returns their ids.
+	OAuthFamilyRevokeSubjectGate(ctx context.Context, tenantID, subject, gate, reason string, at time.Time) ([]string, error)
+	// OAuthFamilyRevokeGate revokes every live family made through gate, in
+	// every tenant — the gate left the config — and returns their ids.
+	OAuthFamilyRevokeGate(ctx context.Context, gate, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyList returns the live app sign-ins of (tenantID, subject) at
 	// now — not revoked, and neither idle nor absolute expiry passed — most
 	// recently used first, at most OAuthFamilyListMax. A family row holds no

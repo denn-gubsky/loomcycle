@@ -15,6 +15,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/webhook"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/scheduler"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -54,7 +55,7 @@ func seedTeamInOtherTenants(t *testing.T, st store.Store, name string) {
 // acmeOperator is a tenant operator of acme: not an admin, so its triggers
 // execute in acme and nowhere else.
 func acmeOperator() context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_op", TenantID: "acme", UserID: "op"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_op", TenantID: "acme", UserID: "op"})
 	return auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
 }
 

@@ -182,6 +182,13 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			ptr(backpressureBackoff),
 		), true
 
+	case errors.Is(err, runner.ErrReplicaIDClash):
+		// Before ErrRuntimePaused, which it wraps: no resume lifts it.
+		return transient(
+			"This replica is not admitting new runs: another process claimed its replica id, and it waits for an operator to restart it with a unique one. Another replica of the deployment may take the run.",
+			ptr(pausedBackoff),
+		), true
+
 	case errors.Is(err, runner.ErrRuntimePaused):
 		return transient(
 			"The runtime is paused and is not admitting new runs. This is temporary — an operator resume will clear it. Wait before retrying rather than polling.",

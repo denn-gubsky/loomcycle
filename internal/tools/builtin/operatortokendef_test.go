@@ -10,6 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -25,7 +26,7 @@ func operatorTokenDefFixture(t *testing.T) (*OperatorTokenDef, context.Context, 
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	tool := &OperatorTokenDef{Store: s, Hasher: auth.NewTokenHasher(testPepper, "", ""), Audit: audit.NopSink{}}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_admin", UserID: "ops"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin", UserID: "ops"})
 	ctx = tools.WithOperatorTokenDefPolicy(ctx, tools.OperatorTokenDefPolicyValue{Admin: true})
 	return tool, ctx, s, func() { _ = s.Close() }
 }
@@ -186,7 +187,7 @@ func TestOperatorTokenDef_RequiresAdmin(t *testing.T) {
 	tool, _, _, cleanup := operatorTokenDefFixture(t)
 	defer cleanup()
 	// ctx WITHOUT the admin policy.
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_agent"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_agent"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"list","name":"x"}`))
 	if !res.IsError || !strings.Contains(res.Text, "operator-admin") {
 		t.Errorf("non-admin caller should be refused; got %s", res.Text)
@@ -880,5 +881,48 @@ func TestOperatorTokenDef_SurfacesAreStoredAndSurviveRotation(t *testing.T) {
 	}
 	if !res.IsError || !strings.Contains(res.Text, "surfaces") {
 		t.Errorf("surfaces without agents: is_error=%v text=%q, want a refusal naming surfaces", res.IsError, res.Text)
+	}
+}
+
+// A create the server refuses for want of the store-backed audit stream
+// (MintNeedsAuditStream, review 2026-11-29 A-4/B-4) stores nothing and
+// writes no audit record; the refusal names the fix. A rotation of an
+// existing name adds no principal and is not asked.
+func TestOperatorTokenDef_CreateRefusedWhenItWouldNeedTheAuditStream(t *testing.T) {
+	tool, ctx, s, cleanup := operatorTokenDefFixture(t)
+	defer cleanup()
+	mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
+	sink := &recordingSink{}
+	tool.Audit = sink
+	var asked []string
+	tool.MintNeedsAuditStream = func(_ context.Context, tenant, name string) (func(), error) {
+		asked = append(asked, tenant+"/"+name)
+		return nil, fmt.Errorf("set LOOMCYCLE_SECRET_KEY and restart")
+	}
+	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"bob","tenant_id":"acme","subject":"bob","scopes":["runs:read"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.Contains(res.Text, "LOOMCYCLE_SECRET_KEY") {
+		t.Fatalf("create = %v %q, want a refusal naming LOOMCYCLE_SECRET_KEY", res.IsError, res.Text)
+	}
+	if len(asked) != 1 || asked[0] != "acme/bob" {
+		t.Fatalf("asked %v, want [acme/bob]", asked)
+	}
+	names, err := s.OperatorTokenDefListNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if n.Name == "bob" {
+			t.Fatal("a refused create stored a token")
+		}
+	}
+	if len(sink.evs) != 0 {
+		t.Fatalf("a refused create wrote audit records: %+v", sink.evs)
+	}
+	mustOp(t, tool, ctx, `{"op":"rotate","name":"ops"}`)
+	if len(asked) != 1 {
+		t.Fatalf("a rotation asked the audit-stream check: %v", asked)
 	}
 }

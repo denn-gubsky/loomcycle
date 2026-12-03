@@ -162,6 +162,11 @@ type Server struct {
 	// reload whose posture requires it is refused without it (it opens only
 	// at boot).
 	auditStream bool
+	// mintPostureMu holds the audit-stream posture check and the token
+	// insert together on a server without the stream (AuditStreamMintGuard),
+	// so concurrent mints of different names cannot all count the same
+	// principals and all pass.
+	mintPostureMu sync.Mutex
 	// auditUnrecorded counts, per action, the access-reducing changes made
 	// although their audit record could not be written ahead
 	// (loomcycle_audit_unrecorded_total); guarded by auditUnrecordedMu.
@@ -594,6 +599,11 @@ type Server struct {
 	// 503. Set via SetPauseManager from main.go after the manager is
 	// constructed (same wiring shape as metricsSampler).
 	pauseMgr *pause.Manager
+
+	// replicaIDClash: another process claimed this replica's id, so no new
+	// run is admitted (pausedRunErr). Set by the coord heartbeat, never
+	// cleared: an operator resume is for a pause, not for a clash.
+	replicaIDClash atomic.Bool
 
 	// interruptionBus is the v0.8.16 in-process notification bus used
 	// by the resolve handler to wake the blocked Interruption tool.
@@ -4521,6 +4531,10 @@ type healthzResponse struct {
 	// LOOMCYCLE_WEBUI_DIR — and, after a refused bundle, the reason code.
 	// Never a filesystem path: this route is unauthenticated.
 	UIBundle webui.Status `json:"ui_bundle"`
+	// Warnings are conditions an operator should fix (SQL Memory's missing
+	// temp_file_limit grant on Postgres). Static text, never a secret or a
+	// path: this route is unauthenticated. Absent when there are none.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -4541,6 +4555,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		MetricsEnabled: s.metricsSampler != nil,
 		UIAPILevel:     webui.APILevel,
 		UIBundle:       s.uiStatus,
+	}
+	if s.sqlMem != nil {
+		resp.Warnings = s.sqlMem.Warnings()
 	}
 	if resp.UIBundle.Source == "" {
 		// SetWebUIBundle never called (tests, or a server built without the

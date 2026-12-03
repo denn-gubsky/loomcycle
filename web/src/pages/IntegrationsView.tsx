@@ -1,27 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
-  type DefNameSummary,
-  type DefRow,
-  type LibraryEntry,
-  type SubstrateKind,
   listA2AAgentDefNames,
   listA2AServerCardDefNames,
   listDocumentSourceDefNames,
   listMemoryBackendDefNames,
   listWebhookDefNames,
   retireDef,
-  getWebhookDeliveries,
-  type WebhookDeliveries,
+  type DefRow,
+  type Principal,
 } from "../api";
-import LineagePanel from "../components/LineagePanel";
-import CaptureDisabledBadge from "../components/CaptureDisabledBadge";
-import IntegrationEditModal, {
-  type IntegrationKind,
-  type ModalMode,
-} from "../components/IntegrationEditModal";
+import IntegrationEditModal, { type ModalMode } from "../components/IntegrationEditModal";
 import { usePrincipal } from "../components/Layout";
-import type { Principal } from "../api";
+import Splitter from "../components/Splitter";
+import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { FamilyOverview, IntegrationDetail } from "./integrations/IntegrationDetail";
+import { FAMILIES, familyFromPath, matchesName, toEntries, type FamilyKey, type IntegrationEntry } from "./integrations/model";
 
 // canDeclareTrust mirrors the server's operator plane: an admin, the legacy
 // token, open mode, or a tenant operator (substrate:tenant) in its own tenant.
@@ -31,48 +25,40 @@ export function canDeclareTrust(p: Principal | null | undefined): boolean {
   return p.is_admin || p.legacy || !!p.open_mode || p.scopes.includes("substrate:tenant");
 }
 
-// IntegrationsView — v0.24.0 manual-management surface for the five
-// substrate families that connect loomcycle to the outside world:
-// inbound Webhooks, A2A Server Cards (what we expose), A2A Agents (peers
-// we call), and pluggable Memory Backends. Sibling of LibraryView, same
-// list-left / lineage-right shape via the shared LineagePanel.
-//
-// Unlike Library (agents/skills/mcp), these families have no unified
-// /v1/_library/* endpoint — only /names. So the list is driven from
-// /names and adapted to the LibraryEntry shape LineagePanel consumes
-// (always in_substrate:true, in_static:false; per-name lineage fetched
-// on selection via listDefVersionsByName). There is no static/dynamic
-// "source" chip because there's no static-yaml merge in the names list.
-//
-// No promote button: these families have no standalone promote op (their
-// create/fork auto-promote by default). To roll back to an older version,
-// Edit (fork) from it with "Promote immediately" checked.
+// IntegrationsView (/integrations) — the substrate families that connect loomcycle
+// to the outside world (inbound webhooks, A2A server cards and peers, memory
+// backends, document sources) as one two-pane console, like the Documents, Memory,
+// Ontology, Review, Schedules and Channels pages: every family a section of one
+// list on the left, the selected integration on the right with its definition and
+// versions. /integrations/<family> opens on that family's section.
 
 const REFRESH_MS = 10_000;
 
-type SubKey =
-  | "webhooks"
-  | "a2a-server-cards"
-  | "a2a-agents"
-  | "memory-backends"
-  | "document-sources";
+type Selection = { family: FamilyKey; key?: string } | null;
 
 export default function IntegrationsView() {
   const principal = usePrincipal();
-  const [webhooks, setWebhooks] = useState<LibraryEntry[]>([]);
-  const [serverCards, setServerCards] = useState<LibraryEntry[]>([]);
-  const [a2aAgents, setA2AAgents] = useState<LibraryEntry[]>([]);
-  const [memBackends, setMemBackends] = useState<LibraryEntry[]>([]);
-  const [docSources, setDocSources] = useState<LibraryEntry[]>([]);
+  const navigate = useNavigate();
+  const loc = useLocation();
+  const [byFamily, setByFamily] = useState<Record<FamilyKey, IntegrationEntry[]>>({
+    webhooks: [],
+    "a2a-server-cards": [],
+    "a2a-agents": [],
+    "memory-backends": [],
+    "document-sources": [],
+  });
+  const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const refreshNow = useCallback(() => setRefreshKey((k) => k + 1), []);
-
-  const [modal, setModal] = useState<{
-    kind: IntegrationKind;
-    mode: ModalMode;
-    forkSource?: DefRow;
-  } | null>(null);
+  const [filter, setFilter] = useState("");
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.integrations.collapsed.tree");
+  const [closed, setClosed] = useState<ReadonlySet<FamilyKey>>(new Set());
+  const [selection, setSelection] = useState<Selection>(() => {
+    const f = familyFromPath(loc.pathname);
+    return f ? { family: f } : null;
+  });
+  const [modal, setModal] = useState<{ family: FamilyKey; mode: ModalMode; forkSource?: DefRow } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -86,17 +72,20 @@ export default function IntegrationsView() {
           listDocumentSourceDefNames(),
         ]);
         if (cancelled) return;
-        setWebhooks(toEntries(wh.names));
-        setServerCards(toEntries(sc.names));
-        setA2AAgents(toEntries(ag.names));
-        setMemBackends(toEntries(mb.names));
-        setDocSources(toEntries(ds.names));
+        setByFamily({
+          webhooks: toEntries("webhooks", wh.names),
+          "a2a-server-cards": toEntries("a2a-server-cards", sc.names),
+          "a2a-agents": toEntries("a2a-agents", ag.names),
+          "memory-backends": toEntries("memory-backends", mb.names),
+          "document-sources": toEntries("document-sources", ds.names),
+        });
         setErr(null);
+        setLoaded(true);
       } catch (e) {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
       }
     };
-    fetchAll();
+    void fetchAll();
     const t = setInterval(fetchAll, REFRESH_MS);
     return () => {
       cancelled = true;
@@ -104,95 +93,203 @@ export default function IntegrationsView() {
     };
   }, [refreshKey]);
 
-  const loc = useLocation();
-  const path = loc.pathname;
-  const sub: SubKey = path.startsWith("/integrations/a2a-server-cards")
-    ? "a2a-server-cards"
-    : path.startsWith("/integrations/a2a-agents")
-      ? "a2a-agents"
-      : path.startsWith("/integrations/memory-backends")
-        ? "memory-backends"
-        : path.startsWith("/integrations/document-sources")
-          ? "document-sources"
-          : "webhooks";
+  // The address follows the selected family, so a link or a reload opens it again.
+  const select = (s: Selection) => {
+    setSelection(s);
+    const path = s ? `/integrations/${s.family}` : "/integrations";
+    if (loc.pathname !== path) navigate(path, { replace: true });
+  };
 
-  const cfg = TAB_CONFIG[sub];
-  const tabEntries =
-    sub === "a2a-server-cards"
-      ? serverCards
-      : sub === "a2a-agents"
-        ? a2aAgents
-        : sub === "memory-backends"
-          ? memBackends
-          : sub === "document-sources"
-            ? docSources
-            : webhooks;
+  const all = useMemo(() => FAMILIES.flatMap((f) => byFamily[f.key]), [byFamily]);
+  const selectedEntry = selection?.key ? all.find((e) => e.key === selection.key) : undefined;
+  // A tenant column only matters when the list holds more than one tenant.
+  const showTenant = useMemo(() => new Set(all.map((e) => e.tenant_id ?? "")).size > 1, [all]);
+  const filtering = filter.trim() !== "";
 
-  const handleCreate = () => setModal({ kind: cfg.kind, mode: "create" });
-  const handleEdit = (row: DefRow) =>
-    setModal({ kind: cfg.kind, mode: "fork", forkSource: row });
-  const handleRetire = async (row: DefRow) => {
-    if (
-      !window.confirm(
-        `Retire ${row.name} v${row.version}? It stays in lineage but stops being active.`,
-      )
-    ) {
-      return;
-    }
+  const toggle = (k: FamilyKey) =>
+    setClosed((cur) => {
+      const n = new Set(cur);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+
+  const handleRetire = async (family: FamilyKey, row: DefRow) => {
+    if (!window.confirm(`Retire ${row.name} v${row.version}? It stays in the versions but stops being active.`)) return;
+    const sub = FAMILIES.find((f) => f.key === family)!.substrate;
     try {
-      await retireDef(cfg.substrate, row.def_id);
+      await retireDef(sub, row.def_id);
       refreshNow();
     } catch (e) {
       setErr(`Retire failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
-  return (
-    <div className="library-view">
-      <div className="library-subtabs">
-        <NavLink to="/integrations/webhooks" end className={subtabClass}>
-          Webhooks{" "}
-          <span className="library-subtab-count">{webhooks.length}</span>
-        </NavLink>
-        <NavLink to="/integrations/a2a-server-cards" end className={subtabClass}>
-          A2A Server Cards{" "}
-          <span className="library-subtab-count">{serverCards.length}</span>
-        </NavLink>
-        <NavLink to="/integrations/a2a-agents" end className={subtabClass}>
-          A2A Agents{" "}
-          <span className="library-subtab-count">{a2aAgents.length}</span>
-        </NavLink>
-        <NavLink to="/integrations/memory-backends" end className={subtabClass}>
-          Memory Backends{" "}
-          <span className="library-subtab-count">{memBackends.length}</span>
-        </NavLink>
-        <NavLink to="/integrations/document-sources" end className={subtabClass}>
-          Document Sources{" "}
-          <span className="library-subtab-count">{docSources.length}</span>
-        </NavLink>
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <span className="console-tree-count">
+          {all.length.toLocaleString("en-US")} integration{all.length === 1 ? "" : "s"}
+        </span>
+        <div className="console-toolbar-actions">
+          <button
+            type="button"
+            className="console-btn console-icon-btn"
+            onClick={refreshNow}
+            title="Reload the integrations"
+            aria-label="Reload the integrations"
+          >
+            ↻
+          </button>
+          <CollapseButton label="integration list" onClick={() => setTreeHidden(true)} />
+        </div>
       </div>
-      {err && (
-        <div className="error-banner">Failed to load integrations: {err}</div>
-      )}
-      <div className="library-content">
-        <LineagePanel
-          key={sub}
-          kind={cfg.substrate}
-          kindLabel={cfg.label}
-          entries={tabEntries}
-          splitterStorageKey={`loomcycle.integrations.${sub}.split`}
-          renderDefinition={cfg.render}
-          onCreateNew={handleCreate}
-          onEditRow={handleEdit}
-          onRetireRow={handleRetire}
+      <div className="console-find" role="search">
+        <input
+          type="search"
+          placeholder="filter by name…"
+          aria-label="Filter integrations by name"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
         />
       </div>
-      {modal && (
+      <div className="console-tree-box">
+        <ul className="etree" role="tree" aria-label="Integrations" onKeyDown={treeKeyDown}>
+          {FAMILIES.map((f) => {
+            const rows = byFamily[f.key].filter((e) => matchesName(e, filter));
+            if (filtering && rows.length === 0) return null;
+            const total = byFamily[f.key].length;
+            const sectionSelected = selection?.family === f.key && !selection.key;
+            return (
+              <TreeItem
+                key={f.key}
+                depth={0}
+                className={`onto-section${total === 0 ? " console-section-empty" : ""}`}
+                expandable={total > 0}
+                expanded={filtering || !closed.has(f.key)}
+                onToggle={() => toggle(f.key)}
+                selected={sectionSelected}
+                onSelect={() => select({ family: f.key })}
+                tabbable={sectionSelected || (!selection && f.key === "webhooks")}
+                name={f.label}
+                title={f.about}
+                count={
+                  <span className="etree-count" aria-label={`${total} ${f.label}`}>
+                    {total}
+                  </span>
+                }
+              >
+                {rows.map((e) => (
+                  <TreeItem
+                    key={e.key}
+                    depth={1}
+                    expandable={false}
+                    expanded={false}
+                    onToggle={() => {}}
+                    selected={selection?.key === e.key}
+                    onSelect={() => select({ family: f.key, key: e.key })}
+                    tabbable={selection?.key === e.key}
+                    name={e.name}
+                    title={`${e.name} — ${e.version_count} version${e.version_count === 1 ? "" : "s"}${e.active_def_id ? `, v${e.latest_version} latest` : ", none active"}`}
+                    marks={
+                      <span className="etree-marks">
+                        {showTenant && e.tenant_id && <span className="console-mark">{e.tenant_id}</span>}
+                        {!e.active_def_id && <span className="console-mark console-mark-warn">no active</span>}
+                      </span>
+                    }
+                    count={
+                      <span className="etree-count" aria-label={`${e.version_count} versions`}>
+                        v{e.latest_version}
+                      </span>
+                    }
+                  />
+                ))}
+              </TreeItem>
+            );
+          })}
+        </ul>
+        {filtering && FAMILIES.every((f) => !byFamily[f.key].some((e) => matchesName(e, filter))) && (
+          <p className="console-tree-note" role="status">
+            nothing matches the filter
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
+  const selectedFamily = selection ? FAMILIES.find((f) => f.key === selection.family)! : undefined;
+  let detail;
+  if (selectedEntry) {
+    detail = (
+      <IntegrationDetail
+        key={selectedEntry.key}
+        entry={selectedEntry}
+        showTenant={showTenant}
+        onSelectFamily={() => select({ family: selectedEntry.family })}
+        onEdit={(row) => setModal({ family: selectedEntry.family, mode: "fork", forkSource: row })}
+        onRetire={(row) => void handleRetire(selectedEntry.family, row)}
+      />
+    );
+  } else if (selectedFamily) {
+    detail = (
+      <FamilyOverview
+        family={selectedFamily}
+        count={byFamily[selectedFamily.key].length}
+        onCreate={() => setModal({ family: selectedFamily.key, mode: "create" })}
+      />
+    );
+  } else {
+    detail = (
+      <div className="console-detail">
+        <DetailHeader crumbs={[{ label: "Integrations" }]} />
+        <div className="console-detail-body">
+          <p className="settings-help">
+            What connects this runtime to the outside world. Select a family on the left to see what
+            it is and to create one, or an integration to see its definition and versions.
+          </p>
+          {loaded && (
+            <ul className="integ-overview">
+              {FAMILIES.map((f) => (
+                <li key={f.key}>
+                  <button type="button" className="console-btn" onClick={() => select({ family: f.key })}>
+                    {f.label} {byFamily[f.key].length}
+                  </button>
+                  <span className="settings-help">{f.about}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const modalFamily = modal ? FAMILIES.find((f) => f.key === modal.family)! : undefined;
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Integrations</h2>
+      </div>
+      {err && <div className="settings-error">Failed to load integrations: {err}</div>}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={320}
+        minLeftWidth={240}
+        minRightWidth={380}
+        storageKey="loomcycle.split.integrations"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="integration list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">{detail}</div>
+      </Splitter>
+      {modal && modalFamily && (
         <IntegrationEditModal
-          kind={modal.kind}
+          kind={modalFamily.kind}
           mode={modal.mode}
           forkSource={modal.forkSource}
-          existingNames={tabEntries.map((e) => e.name)}
+          existingNames={byFamily[modal.family].map((e) => e.name)}
           canDeclareTrust={canDeclareTrust(principal)}
           onClose={() => setModal(null)}
           onSaved={() => {
@@ -201,352 +298,6 @@ export default function IntegrationsView() {
           }}
         />
       )}
-      <Outlet />
     </div>
   );
-}
-
-const subtabClass = ({ isActive }: { isActive: boolean }) =>
-  isActive ? "library-subtab library-subtab-active" : "library-subtab";
-
-// toEntries adapts the /names summaries to the LibraryEntry shape
-// LineagePanel consumes. These families are always substrate-backed.
-function toEntries(names: DefNameSummary[]): LibraryEntry[] {
-  return (names ?? []).map((n) => ({
-    name: n.name,
-    source: "dynamic-only",
-    in_static: false,
-    in_substrate: true,
-    version_count: n.version_count,
-    active_def_id: n.active_def_id,
-    latest_version: n.latest_version,
-    last_updated: n.last_updated,
-  }));
-}
-
-interface TabCfg {
-  kind: IntegrationKind;
-  substrate: SubstrateKind;
-  label: string;
-  render: (row: DefRow) => React.ReactNode;
-}
-
-const TAB_CONFIG: Record<SubKey, TabCfg> = {
-  webhooks: {
-    kind: "webhook",
-    substrate: "webhookdef",
-    label: "webhooks",
-    render: renderWebhook,
-  },
-  "a2a-server-cards": {
-    kind: "a2a-server-card",
-    substrate: "a2aservercarddef",
-    label: "A2A server cards",
-    render: renderServerCard,
-  },
-  "a2a-agents": {
-    kind: "a2a-agent",
-    substrate: "a2aagentdef",
-    label: "A2A agents",
-    render: renderA2AAgent,
-  },
-  "memory-backends": {
-    kind: "memory-backend",
-    substrate: "memorybackenddef",
-    label: "memory backends",
-    render: renderMemoryBackend,
-  },
-  "document-sources": {
-    kind: "document-source",
-    substrate: "documentsourcedef",
-    label: "document sources",
-    render: renderDocumentSource,
-  },
-};
-
-// ---- per-family Definition renderers ----
-
-export function renderWebhook(row: DefRow) {
-  const d = (row.definition as Record<string, unknown>) ?? {};
-  const auth = obj(d.auth);
-  const rl = obj(d.rate_limit);
-  const creds = strMap(d.user_credentials_from_env);
-  const mapping = strMap(d.payload_mapping);
-  const onComplete = Array.isArray(d.on_complete) ? d.on_complete.length : 0;
-  const events = Array.isArray(d.events) ? d.events.map(str).filter(Boolean) : [];
-  const dedupKey = Array.isArray(d.dedup_key) ? d.dedup_key.map(str).filter(Boolean) : [];
-  const filters = Array.isArray(d.filters) ? d.filters : [];
-  const shapes = Object.keys(obj(d.event_shapes));
-  return (
-    <div className="def-body">
-      <CaptureDisabledBadge def={d} />
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
-      <MetaRow
-        items={[
-          ["enabled", String(d.enabled === true)],
-          ["delivery", str(d.delivery) || "spawn"],
-          ["agent", str(d.agent)],
-          ["channel", str(d.channel)],
-          ["team", str(d.team)],
-          ["provider", str(d.provider)],
-          ["auth.kind", str(auth.kind) || (str(d.provider) ? "(provider default)" : "hmac")],
-          ["auth.secret", str(auth.secret)],
-          ["auth.previous_secret", str(auth.previous_secret)],
-          ["auth.signing_secret_env", str(auth.signing_secret_env)],
-          ["auth.bearer_token_env", str(auth.bearer_token_env)],
-          ["user_bearer", str(d.user_bearer)],
-          ["user_tier", str(d.user_tier)],
-          ["dedup_ttl_seconds", numStr(d.dedup_ttl_seconds)],
-          ["rate_limit.rpm", numStr(rl.requests_per_minute)],
-          ["rate_limit.burst", numStr(rl.burst)],
-          ["body_size_limit_bytes", numStr(d.body_size_limit_bytes)],
-          ["on_complete hooks", onComplete > 0 ? String(onComplete) : ""],
-        ]}
-      />
-      {events.length > 0 && <Pills label="events" items={events} />}
-      {shapes.length > 0 && <Pills label="event_shapes (own)" items={shapes} />}
-      {filters.length > 0 && (
-        <Pills
-          label="filters"
-          items={filters.map((f) => {
-            const o = obj(f);
-            const rhs = o.value_from !== undefined ? str(o.value_from) : JSON.stringify(o.value);
-            return `${str(o.path)} ${str(o.op)} ${rhs}`;
-          })}
-        />
-      )}
-      {dedupKey.length > 0 && <Pills label="dedup_key" items={dedupKey} />}
-      <KVField label="user_credentials_from_env" map={creds} />
-      <KVField label="payload_mapping" map={mapping} />
-      <KVField label="vars" map={strMap(d.vars)} />
-      <WebhookDeliveriesField defID={row.def_id} />
-    </div>
-  );
-}
-
-// WebhookDeliveriesField shows how the webhook's deliveries were answered.
-// The counts belong to the webhook's name, so every version shows the same.
-function WebhookDeliveriesField({ defID }: { defID: string }) {
-  const [counts, setCounts] = useState<WebhookDeliveries | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    getWebhookDeliveries(defID)
-      .then((c) => live && setCounts(c))
-      .catch(() => live && setFailed(true));
-    return () => {
-      live = false;
-    };
-  }, [defID]);
-  if (failed) return <Field label="deliveries" value="could not be read" />;
-  if (!counts) return null;
-  const refused = Object.entries(counts.refused ?? {});
-  const other = Object.entries(counts.other ?? {});
-  const items = [
-    `accepted ${counts.accepted}`,
-    `duplicate ${counts.duplicate}`,
-    `ping ${counts.ping}`,
-    `ignored ${counts.ignored}`,
-    `filtered ${counts.filtered}`,
-    ...refused.map(([why, n]) => `refused: ${why} ${n}`),
-    ...other.map(([why, n]) => `other: ${why} ${n}`),
-  ];
-  return (
-    <>
-      <Pills label="deliveries (all replicas, up to 30 s behind)" items={items} />
-      {counts.last_at && <Field label="deliveries last written" value={counts.last_at} />}
-    </>
-  );
-}
-
-function renderServerCard(row: DefRow) {
-  const d = (row.definition as Record<string, unknown>) ?? {};
-  const provider = obj(d.provider);
-  const caps = obj(d.capabilities);
-  const exposed = Array.isArray(d.exposed_agents) ? d.exposed_agents : [];
-  const schemes = Array.isArray(d.security_schemes) ? d.security_schemes : [];
-  const capList = [
-    caps.streaming === true ? "streaming" : "",
-    caps.push_notifications === true ? "push_notifications" : "",
-    caps.extended_agent_card === true ? "extended_agent_card" : "",
-  ].filter(Boolean);
-  return (
-    <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
-      <MetaRow
-        items={[
-          ["provider.organization", str(provider.organization)],
-          ["provider.url", str(provider.url)],
-          ["sign_with_key_env", str(d.sign_with_key_env)],
-        ]}
-      />
-      {capList.length > 0 && <Pills label="capabilities" items={capList} />}
-      {exposed.length > 0 && (
-        <Pills
-          label="exposed_agents"
-          items={exposed.map((e) => str(obj(e).agent_name) || "(unnamed)")}
-        />
-      )}
-      {schemes.length > 0 && (
-        <Pills
-          label="security_schemes"
-          items={schemes.map((s) => {
-            const o = obj(s);
-            return `${str(o.kind)}${o.scheme ? `:${str(o.scheme)}` : ""}`;
-          })}
-        />
-      )}
-    </div>
-  );
-}
-
-function renderA2AAgent(row: DefRow) {
-  const d = (row.definition as Record<string, unknown>) ?? {};
-  const auth = obj(d.auth);
-  const skills = Array.isArray(d.expected_skills) ? d.expected_skills : [];
-  return (
-    <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
-      <MetaRow
-        items={[
-          ["agent_card_url", str(d.agent_card_url)],
-          ["endpoint", str(d.endpoint)],
-          ["binding", str(d.binding)],
-          ["auth.scheme", str(auth.scheme)],
-          ["auth.bearer_credential_ref", str(auth.bearer_credential_ref)],
-          ["verify_signed_card", String(d.verify_signed_card === true)],
-        ]}
-      />
-      {skills.length > 0 && (
-        <Pills
-          label="expected_skills"
-          items={skills.map((s) => {
-            const o = obj(s);
-            return `${str(o.id)}${o.required === true ? " (required)" : ""}`;
-          })}
-        />
-      )}
-    </div>
-  );
-}
-
-function renderMemoryBackend(row: DefRow) {
-  const d = (row.definition as Record<string, unknown>) ?? {};
-  const config = obj(d.config);
-  const tenancy = obj(d.tenancy_strategy);
-  return (
-    <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
-      <MetaRow
-        items={[
-          ["kind", str(d.kind) || "inprocess"],
-          ["config.base_url", str(config.base_url)],
-          ["config.api_version", str(config.api_version)],
-          ["config.api_key_env", str(config.api_key_env)],
-          ["tenancy_strategy.kind", str(tenancy.kind)],
-          ["tenancy_strategy.env_pattern", str(tenancy.env_pattern)],
-          ["tenancy_strategy.prefix_pattern", str(tenancy.prefix_pattern)],
-          ["fallback_on_error", str(d.fallback_on_error)],
-          ["health_check_interval_seconds", numStr(d.health_check_interval_seconds)],
-        ]}
-      />
-    </div>
-  );
-}
-
-function renderDocumentSource(row: DefRow) {
-  const d = (row.definition as Record<string, unknown>) ?? {};
-  const config = obj(d.config);
-  const tenancy = obj(d.tenancy_strategy);
-  return (
-    <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
-      <MetaRow
-        items={[
-          ["config.base_url", str(config.base_url)],
-          ["config.api_version", str(config.api_version)],
-          ["config.api_key_env", str(config.api_key_env)],
-          ["tenancy_strategy.kind", str(tenancy.kind)],
-          ["tenancy_strategy.env_pattern", str(tenancy.env_pattern)],
-        ]}
-      />
-    </div>
-  );
-}
-
-// ---- small render helpers (local; mirror LibraryView's DefMetaRow) ----
-
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="def-field">
-      <span className="def-field-label">{label}</span>
-      <span>{value}</span>
-    </div>
-  );
-}
-
-function Pills({ label, items }: { label: string; items: string[] }) {
-  return (
-    <div className="def-field">
-      <span className="def-field-label">{label}</span>
-      <div className="def-pill-row">
-        {items.map((t, i) => (
-          <span key={`${i}-${t}`} className="def-pill mono">
-            {t}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function KVField({ label, map }: { label: string; map: Record<string, string> }) {
-  const entries = Object.entries(map);
-  if (entries.length === 0) return null;
-  return (
-    <div className="def-field">
-      <span className="def-field-label">{label}</span>
-      <pre className="def-prompt mono">
-        {entries.map(([k, v]) => `${k}: ${v}`).join("\n")}
-      </pre>
-    </div>
-  );
-}
-
-function MetaRow({ items }: { items: [string, string | undefined][] }) {
-  const present = items.filter(([, v]) => v !== undefined && v !== "");
-  if (present.length === 0) return null;
-  return (
-    <div className="def-meta-row">
-      {present.map(([k, v]) => (
-        <span key={k} className="def-meta-item">
-          <span className="def-meta-key mono">{k}</span>
-          <span className="def-meta-value mono">{v}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function obj(v: unknown): Record<string, unknown> {
-  return v && typeof v === "object" && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : {};
-}
-
-function str(v: unknown): string {
-  return typeof v === "string" ? v : "";
-}
-
-function numStr(v: unknown): string {
-  return typeof v === "number" && Number.isFinite(v) && v !== 0 ? String(v) : "";
-}
-
-function strMap(v: unknown): Record<string, string> {
-  const o = obj(v);
-  const out: Record<string, string> = {};
-  for (const [k, val] of Object.entries(o)) {
-    if (typeof val === "string") out[k] = val;
-  }
-  return out;
 }

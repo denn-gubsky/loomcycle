@@ -25,7 +25,7 @@ func sharedTeamFixture(t *testing.T) (*TeamDef, string, context.Context) {
 	created := createTeam(t, tool, shared, "shared-team", validTeamGraph)
 	defID, _ := created["def_id"].(string)
 	tool.Spawn = textSpawn(func(context.Context, string, teamrun.Prompt, string) (string, error) { return "ok", nil })
-	acme := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"})
+	acme := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"})
 	return tool, defID, acme
 }
 
@@ -119,7 +119,7 @@ func TestTeamDefRun_ANameInNeitherTierIsNotFound(t *testing.T) {
 // the shared tier only.
 func TestTeamDefRun_ByNameNeverReachesAnotherTenantsTeam(t *testing.T) {
 	tool, _, acme := sharedTeamFixture(t)
-	globex := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_globex", TenantID: "globex"})
+	globex := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_globex", TenantID: "globex"})
 	createTeam(t, tool, globex, "globex-team", validTeamGraph)
 	res, _ := tool.Execute(acme, json.RawMessage(`{"op":"run","name":"globex-team","input":"x"}`))
 	if !res.IsError || !strings.Contains(res.Text, "team not found") {

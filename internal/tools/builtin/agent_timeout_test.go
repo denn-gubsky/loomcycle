@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	runcancel "github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 )
@@ -123,7 +124,7 @@ func TestAgentSpawn_UnboundedChildClearsAnInheritedHoldObserver(t *testing.T) {
 			return "ok", nil, "r_c", nil
 		},
 	}
-	outer := teamrun.WithHoldObserver(context.Background(), func(bool) {})
+	outer := teamrun.WithHoldObserver(authz.WithMode(context.Background(), authz.ModeCompat), func(bool) {})
 	if _, err := a.Execute(outer, json.RawMessage(`{"name":"c","prompt":"x"}`)); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -35,7 +36,7 @@ func newEvalTenantFixture(t *testing.T) *evalTenantFixture {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	for _, d := range []store.AgentDefRow{
 		{DefID: "def_shared", Name: "worker"},
 		{DefID: "def_acme", Name: "worker", TenantID: "acme"},
@@ -93,7 +94,7 @@ func newEvalTenantFixture(t *testing.T) *evalTenantFixture {
 // callerCtx is an in-loop caller in tenant, holding the given evaluation
 // scopes, with an optional principal on ctx.
 func callerCtx(tenant, agentID string, p *auth.Principal, scopes ...string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: agentID, UserID: "u", TenantID: tenant})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: agentID, UserID: "u", TenantID: tenant})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Evaluation = tools.EvaluationPolicyValue{Scopes: scopes} })
 	if p != nil {
 		ctx = auth.WithPrincipal(ctx, *p)
@@ -270,7 +271,7 @@ func TestEvaluationTool_SubmitAgainstOwnTenantsRunIsRecorded(t *testing.T) {
 // rationale, and returns the run id and eval id.
 func (f *evalTenantFixture) addUserRun(t *testing.T, user, agentID, rationale string) (string, string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := f.st.CreateSession(ctx, "acme", "worker", user)
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -291,7 +292,7 @@ func (f *evalTenantFixture) addUserRun(t *testing.T, user, agentID, rationale st
 // isolatedCtx is an isolated member's run (bob in acme) holding scopes; p is
 // its principal.
 func isolatedCtx(agentID string, p auth.Principal, scopes ...string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: agentID, UserID: "bob", TenantID: "acme", Isolated: true})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: agentID, UserID: "bob", TenantID: "acme", Isolated: true})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Evaluation = tools.EvaluationPolicyValue{Scopes: scopes} })
 	return auth.WithPrincipal(ctx, p)
 }

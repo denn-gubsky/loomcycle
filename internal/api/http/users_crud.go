@@ -14,12 +14,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // createUserRequest is the wire body of POST /v1/_users. `tenant` is
@@ -102,6 +104,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	subject := strings.TrimSpace(req.Subject)
 	if subject == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing_subject", "subject is required")
+		return
+	}
+	if wsspec.IsReservedSubject(subject) {
+		writeJSONError(w, http.StatusBadRequest, "reserved_subject", "subject "+strconv.Quote(subject)+" is reserved for a workspace's application")
 		return
 	}
 	tenant, caller, ok := s.userCrudTenant(w, r)
@@ -511,6 +517,10 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	subject := strings.TrimSpace(r.PathValue("subject"))
 	if subject == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing_subject", "subject is required")
+		return
+	}
+	if wsspec.IsReservedSubject(subject) {
+		writeJSONError(w, http.StatusBadRequest, "reserved_subject", "subject "+strconv.Quote(subject)+" is reserved for a workspace's application")
 		return
 	}
 	tenant, caller, ok := s.userCrudTenant(w, r)

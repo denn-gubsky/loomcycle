@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -136,6 +138,22 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 		return ReloadResult{}, fmt.Errorf("%w: %v", config.ErrReloadInvalid, err)
 	}
 
+	// A sign-in gate needs a credential, as at boot (gatesWithoutAuthRefusal):
+	// a reload must not put a login page in front of open mode.
+	if gates := candidate.ResolvedAuth.SignInGateNames(); len(gates) > 0 {
+		on, err := s.authConfiguredUnder(ctx, candidate)
+		if err != nil {
+			return ReloadResult{}, fmt.Errorf("%w: cannot tell whether the new config authenticates anyone: %v",
+				config.ErrReloadInvalid, err)
+		}
+		if !on {
+			return ReloadResult{}, fmt.Errorf("%w: the new config declares sign-in gate(s) %s but no credential "+
+				"(no LOOMCYCLE_AUTH_TOKEN, no principal and no admin operator token), so the server would serve "+
+				"every route in open mode behind a login page; set LOOMCYCLE_AUTH_TOKEN or declare a principal",
+				config.ErrReloadInvalid, strings.Join(gates, ", "))
+		}
+	}
+
 	// The store-backed audit stream opens only at boot. A candidate whose
 	// posture requires it (a gate, strict mode, more than one principal) on a
 	// server that booted without it would run that posture unrecorded until
@@ -189,11 +207,15 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	// advances for the next diff. Restart-required sections are reflected here for
 	// display/intent, but their boot-built subsystems run the old values until a
 	// restart — exactly what restart_required says.
+	prev := s.cfg()
 	s.cfgHolder.Store(candidate)
 	// The config's principals are part of bearer resolution, so a cached
 	// resolution may name one this reload removed or changed. Local only: a
 	// reload changes this replica's config, not its peers'.
 	s.tokenCache.flush()
+	if n := s.endRemovedGatesAppSignIns(ctx, prev, candidate); n > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the app sign-ins of %d removed sign-in gate(s) could not all be ended (they stay refused at refresh while the gate is absent); the log names each gate", n))
+	}
 	// A reload can declare a list a stored one already shadows; name each
 	// shadow in the log, as boot does, and count them for the operator who reloaded
 	// (the resolver reads the new lists on its next compile).
@@ -203,6 +225,53 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 		}
 	}
 	return res, nil
+}
+
+// endRemovedGatesAppSignIns revokes the app sign-ins made through each gate
+// the running config issues tokens for and the new one does not. While a gate
+// is absent its families cannot refresh (issuingGate refuses), but they stayed
+// live, so the gate coming back — or a new gate under the old name — revived
+// them. It reports how many gates failed; the reload itself has already
+// applied, and a later reload naming the same removal does not repeat it, so
+// the log is where a failure shows.
+//
+// Only a reload sees a gate leave. A gate dropped from the config across a
+// restart keeps its families revoked-in-effect (refused at refresh) until it
+// returns: boot has no record of the gates it ran with before.
+func (s *Server) endRemovedGatesAppSignIns(ctx context.Context, prev, next *config.Config) int {
+	if s.store == nil || prev == nil {
+		return 0
+	}
+	kept := issuingGateNames(next)
+	failed := 0
+	for name := range issuingGateNames(prev) {
+		if kept[name] {
+			continue
+		}
+		ids, err := s.store.OAuthFamilyRevokeGate(ctx, name, oauthRevokeGateRemoved, time.Now().UTC())
+		if err != nil {
+			failed++
+			slog.ErrorContext(ctx, "config reload: ending a removed gate's app sign-ins failed", "gate", name, "err", err)
+			continue
+		}
+		if len(ids) > 0 {
+			slog.InfoContext(ctx, "config reload: ended a removed gate's app sign-ins", "gate", name, "count", len(ids))
+		}
+	}
+	return failed
+}
+
+// issuingGateNames are the gates a config lets issue a token (issuingGate):
+// its configured gates and its token gate.
+func issuingGateNames(cfg *config.Config) map[string]bool {
+	out := map[string]bool{}
+	for _, g := range cfg.ResolvedAuth.Gates {
+		out[g.Name] = true
+	}
+	if g, ok := cfg.ResolvedAuth.TokenGate(); ok {
+		out[g.Name] = true
+	}
+	return out
 }
 
 // ReloadConcurrency applies a changed `concurrency` (or `providers.max_concurrent`)

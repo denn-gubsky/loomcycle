@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -16,7 +17,7 @@ import (
 // row in the SPEAKER'S OWN user scope, carrying its session in the value.
 func seedTurn(t *testing.T, s store.Store, tenant, user, sessionID, text string, emb *fakeEmbedder) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	key := store.TraceTurnKeyPrefix + sessionID + ":" + text[:1]
 	value, _ := json.Marshal(map[string]string{
 		"text": text, "speaker": "user", "session_id": sessionID, "run_id": "run-" + sessionID,

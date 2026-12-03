@@ -316,7 +316,7 @@ func (d *Document) createInstanceSubject(ctx context.Context, key sqlmem.ScopeKe
 		"does not erase it; an operator deletes a subject through erasure."
 	// create_document writes an empty root body and no fields, so both go on afterwards.
 	// Best-effort, as for an adopted subject proposal: the entity existing is the adoption.
-	_ = d.writeBody(ctx, mscope, key, root, class, body, fields)
+	_ = d.writeNewRootBody(ctx, key, root, func() error { return d.writeBody(ctx, mscope, key, root, class, body, fields) })
 	return root, nil
 }
 

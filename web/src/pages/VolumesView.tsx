@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   type EphemeralVolumeEntry,
   type LibraryEntry,
@@ -11,46 +11,62 @@ import {
   listVolumes,
   purgeVolume,
 } from "../api";
+import Splitter from "../components/Splitter";
 import VolumeEditModal from "../components/VolumeEditModal";
+import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import {
+  SECTIONS,
+  boundBy as invertBindings,
+  deriveBindings,
+  liftRefusal,
+  matchesName,
+  toItems,
+  type VolumeItem,
+  type VolumeSection,
+} from "./volumes/model";
 
-// VolumesView — RFC AH Phase 4 dedicated "Volumes" console tab.
-//
-// Two sub-tabs (nested routes, like IntegrationsView):
-//   Persistent — flat table of GET /v1/_volumes. STATIC rows are operator
-//     yaml (read-only). DYNAMIC rows are the tenant's VolumeDefs: Delete
-//     (non-destructive unmap) + Purge (destructive RemoveAll, type-to-confirm).
-//     A "bound by" column cross-references AgentDef.volumes (derived from
-//     listLibraryAgents() — STATIC-config agents only; a runtime-created
-//     substrate agent that binds a volume is not reflected, so the column is a
-//     hint, not an authority, before a destructive purge).
-//   Ephemeral — read-only flat table of GET /v1/_volumes/ephemeral (live,
-//     run-scoped, auto-purged at run completion).
-//
-// A VolumeDef is FLAT (no versions/promote/retire) — hence a simple table, not
-// the lineage tree LibraryView/IntegrationsView use. Tenant scoping is server-
-// side (authoritative principal); the UI never assumes cross-tenant visibility.
+// VolumesView (/volumes, RFC AH) — the filesystem volumes as the two-pane console
+// of the other pages: the static (operator yaml), dynamic (this tenant's) and
+// ephemeral (live, run-scoped) volumes as sections of one list on the left, the
+// selected volume on the right with Delete and Purge in its header when it is the
+// tenant's own. A VolumeDef is flat — no versions, promote or retire — so the
+// detail is the volume itself and which agents bind it. Tenant scoping is
+// server-side (the authoritative principal); the page never assumes it sees
+// another tenant's volumes. /volumes/persistent and /volumes/ephemeral, the old
+// tab addresses, open on the dynamic and ephemeral sections.
 
 const REFRESH_MS = 10_000;
 
-type SubKey = "persistent" | "ephemeral";
+type Selection = { section: VolumeSection; key?: string } | null;
+
+function sectionFromPath(pathname: string): VolumeSection | undefined {
+  if (/\/volumes\/ephemeral/.test(pathname)) return "ephemeral";
+  if (/\/volumes\/persistent/.test(pathname)) return "dynamic";
+  return undefined;
+}
 
 export default function VolumesView() {
+  const loc = useLocation();
+  const navigate = useNavigate();
   const [persistent, setPersistent] = useState<PersistentVolumeEntry[]>([]);
   const [ephemeral, setEphemeral] = useState<EphemeralVolumeEntry[]>([]);
-  // agentName -> volume names it binds (for the "bound by" cross-reference).
+  // agentName -> volume names it binds (for "bound by").
   const [bindings, setBindings] = useState<Record<string, string[]>>({});
+  const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const refreshNow = useCallback(() => setRefreshKey((k) => k + 1), []);
+  const [filter, setFilter] = useState("");
+  const [closed, setClosed] = useState<ReadonlySet<VolumeSection>>(new Set());
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.volumes.collapsed.tree");
+  const [selection, setSelection] = useState<Selection>(() => {
+    const s = sectionFromPath(loc.pathname);
+    return s ? { section: s } : null;
+  });
 
   const [showCreate, setShowCreate] = useState(false);
   const [purgeTarget, setPurgeTarget] = useState<PersistentVolumeEntry | null>(null);
-
-  const loc = useLocation();
-  const sub: SubKey = loc.pathname.startsWith("/volumes/ephemeral")
-    ? "ephemeral"
-    : "persistent";
 
   useEffect(() => {
     let cancelled = false;
@@ -60,7 +76,7 @@ export default function VolumesView() {
           listVolumes(),
           listEphemeralVolumes(),
           // Bindings are best-effort: an agent-list failure shouldn't blank the
-          // volume tables, so it's tolerated (bindings stay empty).
+          // volumes, so it's tolerated (bindings stay empty).
           listLibraryAgents().catch(() => ({ entries: [] as LibraryEntry[] })),
         ]);
         if (cancelled) return;
@@ -68,11 +84,12 @@ export default function VolumesView() {
         setEphemeral(ev.entries ?? []);
         setBindings(deriveBindings(agents.entries ?? []));
         setErr(null);
+        setLoaded(true);
       } catch (e) {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
       }
     };
-    fetchAll();
+    void fetchAll();
     const t = setInterval(fetchAll, REFRESH_MS);
     return () => {
       cancelled = true;
@@ -80,17 +97,24 @@ export default function VolumesView() {
     };
   }, [refreshKey]);
 
-  // boundBy maps a volume name -> the agents that bind it.
-  const boundBy = useMemo(() => {
-    const out: Record<string, string[]> = {};
-    for (const [agent, vols] of Object.entries(bindings)) {
-      for (const v of vols) {
-        (out[v] ??= []).push(agent);
-      }
-    }
-    for (const k of Object.keys(out)) out[k].sort();
-    return out;
-  }, [bindings]);
+  const items = useMemo(() => toItems(persistent, ephemeral), [persistent, ephemeral]);
+  const bound = useMemo(() => invertBindings(bindings), [bindings]);
+  const selected = selection?.key ? items.find((i) => i.key === selection.key) : undefined;
+  const filtering = filter.trim() !== "";
+
+  const select = (s: Selection) => {
+    setSelection(s);
+    // The bare /volumes is the page's address now; the old tab addresses only open it.
+    if (loc.pathname !== "/volumes") navigate("/volumes", { replace: true });
+  };
+
+  const toggle = (id: VolumeSection) =>
+    setClosed((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
 
   const handleDelete = async (row: PersistentVolumeEntry) => {
     if (
@@ -103,37 +127,167 @@ export default function VolumesView() {
     setActionErr(null);
     try {
       await deleteVolume(row.name);
+      setSelection({ section: "dynamic" });
       refreshNow();
     } catch (e) {
       setActionErr(`Delete failed: ${liftRefusal(e)}`);
     }
   };
 
-  return (
-    <div className="library-view">
-      <div className="library-subtabs">
-        <NavLink to="/volumes/persistent" end className={subtabClass}>
-          Persistent <span className="library-subtab-count">{persistent.length}</span>
-        </NavLink>
-        <NavLink to="/volumes/ephemeral" end className={subtabClass}>
-          Ephemeral <span className="library-subtab-count">{ephemeral.length}</span>
-        </NavLink>
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <span className="console-tree-count">
+          {items.length.toLocaleString("en-US")} volume{items.length === 1 ? "" : "s"}
+        </span>
+        <div className="console-toolbar-actions">
+          <button
+            type="button"
+            className="console-btn console-icon-btn"
+            onClick={refreshNow}
+            title="Reload the volumes"
+            aria-label="Reload the volumes"
+          >
+            ↻
+          </button>
+          <button
+            type="button"
+            className="console-btn console-primary"
+            onClick={() => setShowCreate(true)}
+            title="Create a dynamic volume for this tenant"
+          >
+            + New
+          </button>
+          <CollapseButton label="volume list" onClick={() => setTreeHidden(true)} />
+        </div>
       </div>
-
-      {err && <div className="error-banner">Failed to load volumes: {err}</div>}
-      {actionErr && <div className="error-banner">{actionErr}</div>}
-
-      {sub === "persistent" ? (
-        <PersistentTab
-          rows={persistent}
-          boundBy={boundBy}
-          onCreate={() => setShowCreate(true)}
-          onDelete={handleDelete}
-          onPurge={(row) => setPurgeTarget(row)}
+      <div className="console-find" role="search">
+        <input
+          type="search"
+          placeholder="filter by name or path…"
+          aria-label="Filter volumes by name or path"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
         />
-      ) : (
-        <EphemeralTab rows={ephemeral} />
-      )}
+      </div>
+      <div className="console-tree-box">
+        <ul className="etree" role="tree" aria-label="Volumes" onKeyDown={treeKeyDown}>
+          {SECTIONS.map((sec) => {
+            const all = items.filter((i) => i.section === sec.id);
+            const rows = all.filter((i) => matchesName(i, filter));
+            if (filtering && rows.length === 0) return null;
+            const sectionSelected = selection?.section === sec.id && !selection.key;
+            return (
+              <TreeItem
+                key={sec.id}
+                depth={0}
+                className={`onto-section${all.length === 0 ? " console-section-empty" : ""}`}
+                expandable={all.length > 0}
+                expanded={filtering || !closed.has(sec.id)}
+                onToggle={() => toggle(sec.id)}
+                selected={sectionSelected}
+                onSelect={() => select({ section: sec.id })}
+                tabbable={sectionSelected || (!selection && sec.id === "static")}
+                name={sec.label}
+                title={sec.about}
+                count={
+                  <span className="etree-count" aria-label={`${all.length} ${sec.label} volumes`}>
+                    {all.length}
+                  </span>
+                }
+              >
+                {rows.map((it) => (
+                  <VolumeRow
+                    key={it.key}
+                    it={it}
+                    agents={bound[it.name]?.length ?? 0}
+                    selected={selection?.key === it.key}
+                    onSelect={() => select({ section: it.section, key: it.key })}
+                  />
+                ))}
+              </TreeItem>
+            );
+          })}
+        </ul>
+        {filtering && !items.some((i) => matchesName(i, filter)) && (
+          <p className="console-tree-note" role="status">
+            nothing matches the filter
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
+  let detail;
+  if (selected) {
+    detail = (
+      <VolumeDetail
+        it={selected}
+        agents={bound[selected.name] ?? []}
+        onSelectSection={() => select({ section: selected.section })}
+        onDelete={selected.section === "dynamic" ? () => void handleDelete(selected.v as PersistentVolumeEntry) : undefined}
+        onPurge={selected.section === "dynamic" ? () => setPurgeTarget(selected.v as PersistentVolumeEntry) : undefined}
+      />
+    );
+  } else {
+    const sec = SECTIONS.find((s) => s.id === selection?.section);
+    detail = (
+      <div className="console-detail">
+        <DetailHeader
+          crumbs={sec ? [{ label: "Volumes", onClick: () => select(null) }, { label: sec.label }] : [{ label: "Volumes" }]}
+          actions={
+            (!sec || sec.id === "dynamic") && (
+              <button type="button" className="console-primary" onClick={() => setShowCreate(true)}>
+                + New volume
+              </button>
+            )
+          }
+        />
+        <div className="console-detail-body">
+          {(sec ? [sec] : SECTIONS).map((s) => (
+            <p className="settings-help" key={s.id}>
+              {!sec && <strong>{s.label}: </strong>}
+              {s.about}
+            </p>
+          ))}
+          <p className="settings-help">
+            &ldquo;Bound by&rdquo; lists the static-config agents that bind a volume; a runtime-created agent
+            may bind one without appearing there.
+          </p>
+          {loaded && sec && items.every((i) => i.section !== sec.id) && (
+            <p className="settings-help">
+              {sec.id === "ephemeral"
+                ? "No live ephemeral volumes. They appear here while a run that created one is active."
+                : sec.id === "static"
+                  ? "No static volumes in the loomcycle yaml."
+                  : "No dynamic volumes yet. Create one here."}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Volumes</h2>
+      </div>
+      {err && <div className="settings-error">Failed to load volumes: {err}</div>}
+      {actionErr && <div className="settings-error">{actionErr}</div>}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={320}
+        minLeftWidth={240}
+        minRightWidth={380}
+        storageKey="loomcycle.split.volumes"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="volume list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">{detail}</div>
+      </Splitter>
 
       {showCreate && (
         <VolumeEditModal
@@ -151,6 +305,7 @@ export default function VolumesView() {
           onClose={() => setPurgeTarget(null)}
           onPurged={() => {
             setPurgeTarget(null);
+            setSelection({ section: "dynamic" });
             refreshNow();
           }}
           onError={(m) => {
@@ -163,164 +318,140 @@ export default function VolumesView() {
   );
 }
 
-const subtabClass = ({ isActive }: { isActive: boolean }) =>
-  isActive ? "library-subtab library-subtab-active" : "library-subtab";
-
-// ---- Persistent sub-tab ----
-
-function PersistentTab({
-  rows,
-  boundBy,
-  onCreate,
-  onDelete,
-  onPurge,
+// VolumeRow is one volume on one line: its marks (mode, default, dynamic root,
+// the run of an ephemeral one) and, on the right, how many agents bind it.
+function VolumeRow({
+  it,
+  agents,
+  selected,
+  onSelect,
 }: {
-  rows: PersistentVolumeEntry[];
-  boundBy: Record<string, string[]>;
-  onCreate: () => void;
-  onDelete: (row: PersistentVolumeEntry) => void;
-  onPurge: (row: PersistentVolumeEntry) => void;
+  it: VolumeItem;
+  agents: number;
+  selected: boolean;
+  onSelect: () => void;
 }) {
+  const marks: string[] = [String(it.v.mode)];
+  if (it.section !== "ephemeral") {
+    if (it.v.default) marks.push("default");
+    if (it.v.dynamic_root) marks.push("dynamic root");
+  } else {
+    marks.push(`run ${it.v.root_run_id.slice(0, 12)}`);
+  }
   return (
-    <div className="library-content">
-      <div className="volumes-toolbar">
-        <span className="muted">
-          Static volumes are operator yaml (read-only — the shared bind floor).
-          Dynamic volumes are this tenant's — Delete unmaps (keeps files); Purge
-          deletes the directory tree. <strong>“Bound by” reflects static-config
-          agents only</strong> — a runtime-created (substrate) agent may also
-          bind a volume without appearing here.
+    <TreeItem
+      depth={1}
+      expandable={false}
+      expanded={false}
+      onToggle={() => {}}
+      selected={selected}
+      onSelect={onSelect}
+      tabbable={selected}
+      name={it.name}
+      title={[it.name, it.v.path, agents > 0 ? `bound by ${agents} agent${agents === 1 ? "" : "s"}` : ""].filter(Boolean).join(" — ")}
+      marks={
+        <span className="etree-marks">
+          {marks.map((m) => (
+            <span key={m} className="console-mark">
+              {m}
+            </span>
+          ))}
         </span>
-        <button type="button" className="primary" onClick={onCreate}>
-          Create volume
-        </button>
-      </div>
-      <table className="snapshots-table volumes-table">
-        <thead>
-          <tr>
-            <th>name</th>
-            <th>source</th>
-            <th>path</th>
-            <th>mode</th>
-            <th>default</th>
-            <th title="Static-config (yaml) agents only — a runtime-created agent may also bind this volume without showing here.">
-              bound by <span className="muted">ⓘ</span>
-            </th>
-            <th>actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.length === 0 && (
-            <tr>
-              <td colSpan={7} className="empty">
-                No volumes. Static volumes come from the loomcycle yaml; dynamic
-                volumes are created here.
-              </td>
-            </tr>
-          )}
-          {rows.map((r) => {
-            const agents = boundBy[r.name] ?? [];
-            return (
-              <tr key={`${r.source}:${r.name}`}>
-                <td className="mono">{r.name}</td>
-                <td>
-                  <span className={`source-chip source-chip-${r.source === "static" ? "static-only" : "dynamic-only"}`}>
-                    {r.source}
-                  </span>
-                  {r.dynamic_root && (
-                    <span className="badge badge-label" title="Dynamic volumes are provisioned inside this root">
-                      dynamic_root
-                    </span>
-                  )}
-                </td>
-                <td className="mono volumes-path">{r.path || <span className="muted">—</span>}</td>
-                <td className="mono">{r.mode}</td>
-                <td>{r.default ? "✓" : <span className="muted">—</span>}</td>
-                <td>
-                  {agents.length === 0 ? (
-                    <span className="muted">—</span>
-                  ) : (
-                    <span className="volumes-boundby" title={agents.join(", ")}>
-                      {agents.join(", ")}
-                    </span>
-                  )}
-                </td>
-                <td className="actions">
-                  {r.source === "dynamic" ? (
-                    <>
-                      <button
-                        type="button"
-                        className="link-btn"
-                        title="Unmap the volume (removes the mapping, keeps files on disk)"
-                        onClick={() => onDelete(r)}
-                      >
-                        delete
-                      </button>
-                      <button
-                        type="button"
-                        className="link-btn link-btn-danger"
-                        title="Destructive: removes the mapping AND deletes the directory tree"
-                        onClick={() => onPurge(r)}
-                      >
-                        purge
-                      </button>
-                    </>
-                  ) : (
-                    <span className="muted" title="Static volumes are operator yaml — edit the yaml + restart">
-                      read-only
-                    </span>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+      }
+      count={
+        agents > 0 ? (
+          <span className="etree-count" aria-label={`bound by ${agents} agents`}>
+            {agents}
+          </span>
+        ) : undefined
+      }
+    />
   );
 }
 
-// ---- Ephemeral sub-tab ----
-
-function EphemeralTab({ rows }: { rows: EphemeralVolumeEntry[] }) {
+function VolumeDetail({
+  it,
+  agents,
+  onSelectSection,
+  onDelete,
+  onPurge,
+}: {
+  it: VolumeItem;
+  agents: string[];
+  onSelectSection: () => void;
+  onDelete?: () => void;
+  onPurge?: () => void;
+}) {
+  const sec = SECTIONS.find((s) => s.id === it.section)!;
+  const v = it.v;
+  const pv = it.section !== "ephemeral" ? it.v : undefined;
   return (
-    <div className="library-content">
-      <div className="volumes-toolbar">
-        <span className="muted">
-          Ephemeral volumes are live and run-scoped — created mid-run, inherited
-          by sub-agents, and auto-purged when the run completes. Read-only here.
-        </span>
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={[{ label: sec.label, onClick: onSelectSection }, { label: it.name }]}
+        actions={
+          (onDelete || onPurge) && (
+            <>
+              {onDelete && (
+                <button type="button" onClick={onDelete} title="Unmap the volume: removes the mapping, keeps the files on disk">
+                  Delete
+                </button>
+              )}
+              {onPurge && (
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={onPurge}
+                  title="Destructive: removes the mapping AND deletes the directory tree"
+                >
+                  Purge…
+                </button>
+              )}
+            </>
+          )
+        }
+      />
+      <div className="console-detail-body">
+        <MetaGrid
+          rows={[
+            ["source", it.section],
+            ["path", v.path ? <code key="p">{v.path}</code> : "—"],
+            ["mode", <code key="m">{String(v.mode)}</code>],
+            ["default", pv?.default ? "yes" : null],
+            ["dynamic root", pv?.dynamic_root ? "yes — dynamic volumes are provisioned inside it" : null],
+            [
+              "run",
+              it.section === "ephemeral" ? (
+                <Link key="r" to={`/agents?run=${encodeURIComponent(it.v.root_run_id)}`}>
+                  <code>{it.v.root_run_id}</code>
+                </Link>
+              ) : null,
+            ],
+            ["created", v.created_at ? <time dateTime={v.created_at}>{v.created_at}</time> : null],
+          ]}
+        />
+        {it.section !== "ephemeral" && (
+          <>
+            <div className="console-section-label">bound by</div>
+            {agents.length > 0 ? (
+              <div className="etree-marks volumes-agents">
+                {agents.map((a) => (
+                  <span key={a} className="console-mark">
+                    {a}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="settings-help">No static-config agent binds it.</p>
+            )}
+            <p className="settings-help">
+              Static-config agents only: a runtime-created agent may bind this volume without appearing here
+              {onPurge ? ", so check before a purge." : "."}
+            </p>
+          </>
+        )}
+        <p className="settings-help">{sec.about}</p>
       </div>
-      <table className="snapshots-table volumes-table">
-        <thead>
-          <tr>
-            <th>name</th>
-            <th>run_id</th>
-            <th>path</th>
-            <th>mode</th>
-            <th>created_at</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.length === 0 && (
-            <tr>
-              <td colSpan={5} className="empty">
-                No live ephemeral volumes. They appear here while a run that
-                created one is active.
-              </td>
-            </tr>
-          )}
-          {rows.map((r) => (
-            <tr key={`${r.root_run_id}:${r.name}`}>
-              <td className="mono">{r.name}</td>
-              <td className="mono">{r.root_run_id}</td>
-              <td className="mono volumes-path">{r.path || <span className="muted">—</span>}</td>
-              <td className="mono">{r.mode}</td>
-              <td>{r.created_at}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -394,7 +525,7 @@ function PurgeConfirmModal({
           </button>
           <button
             type="button"
-            className="primary primary-danger"
+            className="danger"
             onClick={submit}
             disabled={!confirmed || submitting}
           >
@@ -406,30 +537,3 @@ function PurgeConfirmModal({
   );
 }
 
-// ---- helpers ----
-
-// deriveBindings maps each agent name -> its bound volume names, read from the
-// agent's static_definition.volumes (the library endpoint surfaces it). Agents
-// with no bindings are omitted.
-function deriveBindings(entries: LibraryEntry[]): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  for (const e of entries) {
-    const def = e.static_definition;
-    if (def && typeof def === "object" && "volumes" in def) {
-      const vols = (def as { volumes?: unknown }).volumes;
-      if (Array.isArray(vols)) {
-        const names = vols.filter((v): v is string => typeof v === "string");
-        if (names.length > 0) out[e.name] = names;
-      }
-    }
-  }
-  return out;
-}
-
-// liftRefusal extracts the human-readable text from the substrate's
-// {"code":"tool_refused","error":"…"} 422 envelope surfaced in a thrown Error.
-function liftRefusal(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e);
-  const match = msg.match(/"error":"([^"]+)"/);
-  return match && match[1] ? match[1] : msg;
-}

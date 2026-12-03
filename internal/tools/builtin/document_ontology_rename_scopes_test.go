@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 )
@@ -116,7 +117,7 @@ func TestClassRename_PreSplitScopeIsRewrittenOnItsAgentPlaneOnPostgres(t *testin
 
 func assertPreSplitScopeRewritten(t *testing.T, f *renameFixture) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	key := f.scopes["user"].key
 	dump, err := f.d.SqlMem.ExportScope(ctx, key)
 	if err != nil {

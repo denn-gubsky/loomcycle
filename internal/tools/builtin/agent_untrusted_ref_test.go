@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -84,7 +85,7 @@ func TestAgentTool_UntrustedStringInputIsStillLiteralText(t *testing.T) {
 func TestAgentTool_RefEntryResolvesToNothingWhenTheRunHasNoUntrustedInput(t *testing.T) {
 	for name, ctx := range map[string]context.Context{
 		"never set": context.Background(),
-		"set empty": tools.WithRunUntrusted(context.Background(), []tools.UntrustedInput{}),
+		"set empty": tools.WithRunUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), []tools.UntrustedInput{}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &untrustedRunner{}
@@ -126,14 +127,14 @@ func TestAgentTool_MalformedRefEntryIsRefused(t *testing.T) {
 // is refused as that text written out would be, and so is one that pushes the
 // entry count past its bound.
 func TestAgentTool_RefEntryPastTheLimitIsRefusedLikeALiteral(t *testing.T) {
-	bigCtx := tools.WithRunUntrusted(context.Background(), []tools.UntrustedInput{
+	bigCtx := tools.WithRunUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), []tools.UntrustedInput{
 		{Kind: "untrusted", Text: strings.Repeat("x", MaxSpawnUntrustedBytes)},
 	})
 	many := make([]tools.UntrustedInput, MaxSpawnUntrustedEntries)
 	for i := range many {
 		many[i] = tools.UntrustedInput{Kind: "untrusted", Text: "x"}
 	}
-	manyCtx := tools.WithRunUntrusted(context.Background(), many)
+	manyCtx := tools.WithRunUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), many)
 	for name, tc := range map[string]struct {
 		ctx         context.Context
 		input, want string
@@ -274,7 +275,7 @@ func TestAgentTool_RefExpansionStopsAtTheLimitInsteadOfBuildingTheWholeList(t *t
 		for i := range own {
 			own[i] = tools.UntrustedInput{Kind: "untrusted", Text: text}
 		}
-		return tools.WithRunUntrusted(context.Background(), own)
+		return tools.WithRunUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), own)
 	}
 	for name, tc := range map[string]struct {
 		ctx  context.Context
@@ -324,7 +325,7 @@ func TestAgentTool_ParallelSpawnBoundsEachEntrysRefBeforeAnyChildStarts(t *testi
 		b.WriteString(`]}`)
 		return b.String()
 	}
-	atLimit := tools.WithRunUntrusted(context.Background(), []tools.UntrustedInput{
+	atLimit := tools.WithRunUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), []tools.UntrustedInput{
 		{Kind: "untrusted", Text: strings.Repeat("x", MaxSpawnUntrustedBytes)},
 	})
 	// Every entry over its own limit: refused, nothing started.

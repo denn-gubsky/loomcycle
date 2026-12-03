@@ -55,6 +55,24 @@ func applyEnvAudit(cfg *Config) error {
 	return nil
 }
 
+// applyEnvACLLive reads LOOMCYCLE_ACL_LIVE. 1/true and 0/false (any case)
+// are the settings; empty is unset (live under enforce). Anything else stops
+// the load: read as "set, not 1", a `true` or `yes` turned live checking off
+// under enforce, the opposite of what was asked.
+func applyEnvACLLive(cfg *Config) error {
+	v := strings.TrimSpace(os.Getenv("LOOMCYCLE_ACL_LIVE"))
+	switch strings.ToLower(v) {
+	case "":
+	case "1", "true":
+		cfg.Env.ACLLive, cfg.Env.ACLLiveSet = true, true
+	case "0", "false":
+		cfg.Env.ACLLive, cfg.Env.ACLLiveSet = false, true
+	default:
+		return fmt.Errorf("LOOMCYCLE_ACL_LIVE: %q is not 1 or true (check access live during a run) or 0 or false (freeze it at the run's start); leave it unset for the default", v)
+	}
+	return nil
+}
+
 // applyEnvTraceIndex reads the conversation trace index switches. How long an
 // indexed turn stays searchable is retention.trace.max_age in the yaml.
 func applyEnvTraceIndex(cfg *Config) {

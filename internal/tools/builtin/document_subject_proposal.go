@@ -203,7 +203,9 @@ func (d *Document) AdoptSubjectProposal(ctx context.Context, key sqlmem.ScopeKey
 	// is what the operator asked for, and a dossier with no explanatory note is worse
 	// documentation, not a failed adoption.
 	if out.RootChunkID != "" {
-		_ = d.writeBody(ctx, mscope, key, out.RootChunkID, f.EntityType, body, nil)
+		_ = d.writeNewRootBody(ctx, key, out.RootChunkID, func() error {
+			return d.writeBody(ctx, mscope, key, out.RootChunkID, f.EntityType, body, nil)
+		})
 	}
 	why := d.publishSubjectEvent(ctx, key, mscope, subjectEvent{
 		Op: "adopted", NaturalKey: f.NaturalKey, DocumentID: out.DocumentID, RootChunkID: out.RootChunkID,

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/decision"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -110,7 +111,9 @@ func decide(t *testing.T, tool *Decision, ctx context.Context, input string) too
 
 // inRun is the context of a call made from inside a run: the tool answers no
 // other.
-func inRun() context.Context { return tools.WithRunID(context.Background(), "run-1") }
+func inRun() context.Context {
+	return tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "run-1")
+}
 
 const oneNoul = `"state":{"x":1},"questions":{"q":{"type":"noul","instructions":"Is it?"}}`
 

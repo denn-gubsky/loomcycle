@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -24,7 +25,7 @@ func TestContextSelf_ReportsTheStatementMethodsGrant(t *testing.T) {
 		{"rule and extractor", []string{"rule", "extractor"}, []any{"rule", "extractor"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{StatementMethods: tc.methods})
+			ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{StatementMethods: tc.methods})
 			res, _ := (&Context{Cfg: &config.Config{}}).Execute(ctx, json.RawMessage(`{"op":"self"}`))
 			if res.IsError {
 				t.Fatalf("self: %s", res.Text)

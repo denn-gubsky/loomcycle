@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/memory/eval"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
@@ -29,7 +30,7 @@ func historyFixture(t *testing.T) (*History, store.Store) {
 
 // histCtx builds a run ctx with the given identity + granted history scopes.
 func histCtx(scopes []string, agent, user, tenant string) context.Context {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		AgentID:  "a_caller",
 		UserID:   user,
 		TenantID: tenant,
@@ -80,7 +81,7 @@ func TestHistory_RefusesWithoutStore(t *testing.T) {
 func TestHistory_DefaultDenyWithoutPolicy(t *testing.T) {
 	h, _ := historyFixture(t)
 	// No history policy → empty scopes → default-deny.
-	ctx := tools.WithAgentName(tools.WithRunIdentity(context.Background(),
+	ctx := tools.WithAgentName(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat),
 		tools.RunIdentityValue{TenantID: "t1"}), "agentA")
 	res, _ := h.Execute(ctx, json.RawMessage(`{"op":"list","scope":"self"}`))
 	if !res.IsError {
@@ -895,7 +896,7 @@ func indexOf(ids []string, want string) int {
 // on it, and there is nothing in it to resume from. Reading it is allowed.
 func TestHistory_ANoTraceChatTakesNoTitleNoteOrSummary(t *testing.T) {
 	h, s := historyFixture(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	id := seedChat(t, s, "acme", "helper", "alice")
 	if _, err := s.CreateRun(ctx, id, store.RunIdentity{AgentID: "a_quiet", Retention: retentionmode.None}); err != nil {
 		t.Fatal(err)

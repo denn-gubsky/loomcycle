@@ -25,21 +25,26 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
+# shellcheck source=test/runtime/lib/ports.sh
+source "$REPO_ROOT/test/runtime/lib/ports.sh"
 
 for bin in python3 git; do
   command -v "$bin" >/dev/null 2>&1 || { echo "SKIP — $bin is not on PATH"; exit 0; }
 done
 
 TEST_DIR="$(mktemp -d -t loomcycle-wsbundles.XXXXXX)"
-PORT=18961
 cleanup() {
+  # A non-zero exit that is not a fail() (a curl -f refusal under set -e, a
+  # boot that never got ready) still prints the diagnostics, before the server
+  # is stopped so its state can be read; dump_diagnostics prints only once.
+  local rc=$?
+  [[ "$rc" -ne 0 ]] && declare -F dump_diagnostics >/dev/null && dump_diagnostics
   [[ -n "${PID:-}" ]] && { kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; }
   echo; echo "Test dir kept for inspection: $TEST_DIR"
 }
 trap cleanup EXIT INT TERM
 
 TOKEN="test-token-$(date +%s)"
-BASE="http://127.0.0.1:$PORT"
 DATA="$(cd "$TEST_DIR" && pwd -P)/data"
 ROOT="$DATA/workspaces"
 VOL="$(cd "$TEST_DIR" && pwd -P)/vol"
@@ -87,22 +92,18 @@ YAML
 
 echo "[1/6] build + boot (agent-teams + team-examples + dev-workspace + chat, workspace.mode local)"
 go build -o bin/loomcycle ./cmd/loomcycle
-env -i PATH="$PATH" HOME="$TEST_DIR/home" \
-LOOMCYCLE_PRESETS=agent-teams,team-examples,dev-workspace,chat \
-LOOMCYCLE_MOCK_ENABLED=1 \
-LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
-LOOMCYCLE_DATA_DIR="$DATA" \
-LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
-LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
-  ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
-PID=$!
-READY=0
-for _ in $(seq 1 50); do
-  curl -fsS "$BASE/healthz" >/dev/null 2>&1 && { READY=1; break; }
-  kill -0 "$PID" 2>/dev/null || { echo "boot failed:"; cat "$TEST_DIR/boot.log"; exit 1; }
-  sleep 0.2
-done
-[[ "$READY" == "1" ]] || { echo "not ready:"; cat "$TEST_DIR/boot.log"; exit 1; }
+start_server() {
+  env -i PATH="$PATH" HOME="$TEST_DIR/home" \
+  LOOMCYCLE_PRESETS=agent-teams,team-examples,dev-workspace,chat \
+  LOOMCYCLE_MOCK_ENABLED=1 \
+  LOOMCYCLE_CODE_AGENTS_ROOT="$SCRIPT_DIR/agent_code" \
+  LOOMCYCLE_DATA_DIR="$DATA" \
+  LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
+  LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
+    ./bin/loomcycle --config "$TEST_DIR/loomcycle.yaml" > "$TEST_DIR/boot.log" 2>&1 &
+  PID=$!
+}
+boot_on_free_port "$TEST_DIR/boot.log" start_server || exit 1
 wait_until 15 grep -q "workspace worker attached" "$TEST_DIR/boot.log" || fail "the local worker did not attach"
 
 echo "[2/6] sdlc/coder: fix in the volume, test in a workspace"
@@ -129,8 +130,9 @@ echo "[5/6] dev/exec (dev-workspace): a command envelope in a workspace"
 # post_run takes plain text; the envelope is JSON, so the request body is built
 # with python to escape it.
 envelope_run() {
+  LAST_REQUEST="POST /v1/runs agent=dev/exec"; LAST_STREAM="$1"
   python3 -I -c 'import json,sys; print(json.dumps({"agent":"dev/exec","user_id":"ws-user","segments":[{"role":"user","content":[{"type":"trusted-text","text":sys.argv[1]}]}]}))' "$2" |
-    curl -fsS -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    curl -fsS -N -D "$1.headers" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
       -H "Accept: text/event-stream" -d @- "$BASE/v1/runs" > "$1"
 }
 envelope_run "$TEST_DIR/exec.sse" '{"files":[{"path":"sq.py","content":"import sys\nprint(int(sys.argv[1]) ** 2)\n"}],"commands":["python3 sq.py 12","false","echo never"],"read":["sq.py"],"keep_open":true}'

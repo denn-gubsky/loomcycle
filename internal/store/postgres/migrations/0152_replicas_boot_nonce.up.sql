@@ -1,0 +1,12 @@
+-- 0152_replicas_boot_nonce.up.sql — which process holds a replica id.
+--
+-- LOOMCYCLE_REPLICA_ID is a static operator setting, so a replica that is
+-- OOM-killed and restarted by its supervisor inside the stale window comes
+-- back under the same id. Its row stayed fresh, the replicas sweeper never
+-- saw it die, and the runs and per-user slots of the dead process were left
+-- for the run-heartbeat sweeper (which frees no slot) and the slot recount.
+-- Each process now writes a random boot_nonce when it claims the id at boot:
+-- a claim that finds a row with another nonce (or none) has found an earlier
+-- incarnation, and reaps that incarnation's runs and slots at once (H-1 of
+-- the 2026-11-29 review, ruling R14). NULL is a row an older binary wrote.
+ALTER TABLE replicas ADD COLUMN IF NOT EXISTS boot_nonce TEXT;

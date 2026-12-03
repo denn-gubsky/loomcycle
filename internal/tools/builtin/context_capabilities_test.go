@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -69,7 +70,7 @@ func available(t *testing.T, out map[string]any, key string) bool {
 // of calling and reading a refusal.
 func TestContextTool_CapabilitiesReflectsSubsystemState(t *testing.T) {
 	on := &Context{Cfg: capabilitiesCfg()}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 	out := capabilitiesOut(t, on, ctx)
 
 	for _, key := range []string{"retention", "code_js"} {
@@ -163,7 +164,7 @@ func TestContextTool_CapabilitiesLeaksNoSecretsOrTopology(t *testing.T) {
 		// A configured embedder, reported by provider/model/dimension only.
 		Embedder: &fakeEmbedder{provider: "ollama-local", model: "embeddinggemma", vocab: map[string]int{"a": 0, "b": 1}},
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"capabilities"}`))
 	if res.IsError {
 		t.Fatalf("capabilities: %s", res.Text)
@@ -219,7 +220,7 @@ func TestContextTool_CapabilitiesLeaksNoSecretsOrTopology(t *testing.T) {
 // admin" a claim with actual content.
 func TestContextTool_CapabilitiesTenantOutputIsSubsetOfAdmin(t *testing.T) {
 	tool := &Context{Cfg: capabilitiesCfg()}
-	base := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	base := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 
 	adminCtx := auth.WithPrincipal(base, auth.Principal{
 		Subject: "root", TenantID: "acme", Scopes: []string{auth.ScopeAdmin},
@@ -265,7 +266,7 @@ func TestContextTool_CapabilitiesTenantOutputIsSubsetOfAdmin(t *testing.T) {
 // that everything merges, which is the exact opposite of what the consolidator
 // does.
 func TestContextTool_CapabilitiesReportsTheEffectiveConsolidationBands(t *testing.T) {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 
 	bands := func(t *testing.T, tool *Context) (float64, float64) {
 		t.Helper()
@@ -309,7 +310,7 @@ func TestContextTool_CapabilitiesReportsTheEffectiveConsolidationBands(t *testin
 // Absent must never stand in for unavailable, and "can't confirm" must report
 // as unavailable so a caller declines to attempt.
 func TestContextTool_CapabilitiesShapeIsCompleteWithoutConfig(t *testing.T) {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 	out := capabilitiesOut(t, &Context{}, ctx)
 
 	for _, key := range []string{
@@ -343,7 +344,7 @@ func TestContextTool_CapabilitiesShapeIsCompleteWithoutConfig(t *testing.T) {
 // The band it draws candidates from needs no new key — related_threshold has been
 // reported all along — so this asserts both halves arrive together.
 func TestCapabilities_ReportsDetectConflicts(t *testing.T) {
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 	cfg := capabilitiesCfg()
 	cfg.Memory.Consolidation.DetectConflicts = true
 	cfg.Memory.Consolidation.RelatedThreshold = 0.62

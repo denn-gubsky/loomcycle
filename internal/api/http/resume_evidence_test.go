@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -89,17 +90,17 @@ func TestEvidence_UntrustedInputOfAContinuationAndOfAResume(t *testing.T) {
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{probe}, concurrency.New(8, 8, time.Second), st)
 
 	var sessionID string
-	if err := srv.RunOnce(context.Background(), runner.RunInput{Agent: "worker", UserID: "alice", Segments: untrustedTurn("first", "alpha")},
+	if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "worker", UserID: "alice", Segments: untrustedTurn("first", "alpha")},
 		runner.RunCallbacks{OnRegistered: func(_, _, sid, _ string) { sessionID = sid }}); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.RunOnce(context.Background(), runner.RunInput{SessionID: sessionID, UserID: "alice", Segments: untrustedTurn("second", "beta")}, runner.RunCallbacks{}); err != nil {
+	if err := srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{SessionID: sessionID, UserID: "alice", Segments: untrustedTurn("second", "beta")}, runner.RunCallbacks{}); err != nil {
 		t.Fatal(err)
 	}
 	reqs := prov.requests()
 	contReq := requestText(reqs[1])
 
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	run, err := st.CreateRun(ctx, sessionID, store.RunIdentity{AgentID: "a_evidence_resume", UserID: "alice"})
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +182,7 @@ func TestResume_FailedResumeRecordsOneErrorEvent(t *testing.T) {
 	srv := resumeAlignServer(t, prov)
 
 	var agentID string
-	_ = srv.RunOnce(context.Background(), runner.RunInput{Agent: "worker", UserID: "alice", Segments: oneUserSeg("go")},
+	_ = srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "worker", UserID: "alice", Segments: oneUserSeg("go")},
 		runner.RunCallbacks{OnRegistered: func(aid, _, _, _ string) { agentID = aid }})
 	fresh, err := srv.store.GetRunByAgentID(context.Background(), agentID)
 	if err != nil {

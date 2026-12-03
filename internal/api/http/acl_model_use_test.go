@@ -33,7 +33,7 @@ func TestResolveAgentDef_AsksTheCallersUseOfTheTierAndTheModel(t *testing.T) {
 	def := f.s.cfg().Agents["worker"]
 	def.Routing = nil
 	inRun := func(rules ...authz.Rule) context.Context {
-		return tools.WithRunPolicy(context.Background(), tools.RunPolicy{ACL: runACL(t, rules...)})
+		return tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{ACL: runACL(t, rules...)})
 	}
 	deny := func(verb, sel string) authz.Rule {
 		return authz.Rule{Effect: authz.Deny, Actions: []string{verb}, Resources: []string{sel}}
@@ -85,7 +85,7 @@ func TestACLGate_AModelDenyRefusesTheRunAtItsStart(t *testing.T) {
 // it.
 func asCaller(t *testing.T, rules ...authz.Rule) context.Context {
 	t.Helper()
-	return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "t", Subject: "u", Effective: runACL(t, rules...)})
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "t", Subject: "u", Effective: runACL(t, rules...)})
 }
 
 // Every resolution that leads to a model call asks, not only a run's start:
@@ -112,7 +112,7 @@ func TestModelUse_EveryInferencePathAsks(t *testing.T) {
 
 	// A provider fallback re-resolves through resolveAgent on the run's ctx,
 	// which carries no run-start mark.
-	inRun := tools.WithRunPolicy(context.Background(), tools.RunPolicy{ACL: runACL(t, denyM1)})
+	inRun := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{ACL: runACL(t, denyM1)})
 	if _, m, _, err := f.s.resolveAgent(inRun, "", "u", "worker", "", false, nil); err != nil || m != "m2" {
 		t.Errorf("fallback re-resolution: %q %v, want m2", m, err)
 	}

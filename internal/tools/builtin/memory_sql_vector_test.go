@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -100,7 +101,7 @@ func TestMemorySQL_EmbedDirectiveRoundTrip(t *testing.T) {
 	s, _ := sqlite.Open(":memory:")
 	defer s.Close()
 	tool := &Memory{Store: s, SqlMem: mgr, Embedder: emb}
-	ctx := tools.WithAgentName(context.Background(), "vec-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "vec-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "t", AgentID: "a", RootRunID: "run-v"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.SqlMem = tools.SqlMemPolicyValue{AllowedScopes: []string{"agent"}} })
 
@@ -137,7 +138,7 @@ func TestMemorySQL_EmbedDirectiveRoundTrip(t *testing.T) {
 // leaves sqlmem_ext + its pgvector install alone).
 func dropAllSqlmemScopes(t *testing.T, raw *sql.DB) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	// A split marker outliving its scope would make the next test's scope of the
 	// same name look split already.
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_split`)

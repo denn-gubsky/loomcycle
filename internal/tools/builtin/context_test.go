@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -50,7 +51,7 @@ func contextFixture(t *testing.T) (*Context, context.Context) {
 			&fakeTool{NameVal: "mcp__jobs__patchApp", DescVal: "MCP", SchemaVal: `{"type":"object"}`},
 		},
 	}
-	ctx := tools.WithAgentName(context.Background(), "researcher")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{
 		AgentID:    "a_test",
 		UserID:     "alice",
@@ -296,7 +297,7 @@ func TestSandboxedToolPaths_DescribedRelative(t *testing.T) {
 // empty object).
 func TestContextTool_SelfOmitsSamplingWhenUnset(t *testing.T) {
 	tool := &Context{}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
 	out := decodeResult(t, res.Text)
 	if _, present := out["sampling"]; present {
@@ -313,7 +314,7 @@ func TestContextTool_SelfOmitsSamplingWhenUnset(t *testing.T) {
 func TestContextTool_SelfReportsThePublishedAnswerShape(t *testing.T) {
 	tool := &Context{}
 	var shape atomic.Pointer[tools.AnswerShape]
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
 	ctx = tools.WithAnswerShape(ctx, &shape)
 
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
@@ -343,7 +344,7 @@ func TestContextTool_SelfReportsThePublishedAnswerShape(t *testing.T) {
 func TestContextTool_SelfReportsCompaction(t *testing.T) {
 	tool := &Context{}
 	enabled := true
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Compaction = &config.Compaction{Enabled: &enabled} })
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
 	out := decodeResult(t, res.Text)
@@ -356,7 +357,7 @@ func TestContextTool_SelfReportsCompaction(t *testing.T) {
 // decide whether to self-compact; omitted before the first turn completes.
 func TestContextTool_SelfReportsContextUsage(t *testing.T) {
 	tool := &Context{}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
 	// No usage yet → omitted.
 	res0, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
 	if _, present := decodeResult(t, res0.Text)["context"]; present {
@@ -380,7 +381,7 @@ func TestContextTool_SelfReportsContextUsage(t *testing.T) {
 // working". Omitted when distillation has not declined.
 func TestContextTool_SelfReportsADistillationDecline(t *testing.T) {
 	tool := &Context{}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
 	// Nothing declined → omitted. A field that is always present, reading
 	// "none", trains the model to skip it.
 	res0, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
@@ -412,7 +413,7 @@ func TestContextTool_SelfReportsADistillationDecline(t *testing.T) {
 // setter is what keeps "no decline" and "a decline with no detail" distinct.
 func TestContextTool_AnEmptyDeclineIsNotReported(t *testing.T) {
 	tool := &Context{}
-	ctx := tools.WithLastDistill(context.Background(), tools.LastDistillValue{})
+	ctx := tools.WithLastDistill(authz.WithMode(context.Background(), authz.ModeCompat), tools.LastDistillValue{})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
 	if _, present := decodeResult(t, res.Text)["context_distill_declined"]; present {
 		t.Error("an empty LastDistillValue was reported as a decline")
@@ -423,7 +424,7 @@ func TestContextTool_AnEmptyDeclineIsNotReported(t *testing.T) {
 func TestContextTool_CompactSetsFlag(t *testing.T) {
 	tool := &Context{}
 	var flag atomic.Bool
-	ctx := tools.WithCompactRequest(context.Background(), &flag)
+	ctx := tools.WithCompactRequest(authz.WithMode(context.Background(), authz.ModeCompat), &flag)
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"compact"}`))
 	if res.IsError {
 		t.Fatalf("op=compact errored with a flag wired: %s", res.Text)
@@ -443,7 +444,7 @@ func TestContextTool_CompactSetsFlag(t *testing.T) {
 // surfaced-even-when-empty contract so callers can rely on the shape.
 func TestContextTool_SelfProviderModelEmptyWhenUnset(t *testing.T) {
 	tool := &Context{}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
 	out := decodeResult(t, res.Text)
 	if v, ok := out["provider"]; !ok || v != "" {
@@ -458,7 +459,7 @@ func TestContextTool_SelfProviderModelEmptyWhenUnset(t *testing.T) {
 // surfaces as empty string, not as a missing key.
 func TestContextTool_SelfEmptyAgentDefIDStillSurfaced(t *testing.T) {
 	tool := &Context{}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		AgentID: "a_static",
 	})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
@@ -742,7 +743,7 @@ func substrateFixture(t *testing.T) (*Context, store.Store, context.Context, str
 	// reopen `:memory:` see stale rows. Registering the close on
 	// t.Cleanup ensures the connection pool drains at test exit.
 	t.Cleanup(func() { _ = s.Close() })
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	// Per-test unique IDs so subtests don't collide on the shared
 	// in-memory DB. t.Name() is unique per subtest.
@@ -806,7 +807,7 @@ func substrateFixture(t *testing.T) (*Context, store.Store, context.Context, str
 		Cfg:   cfg,
 		Store: s,
 	}
-	runCtx := tools.WithAgentName(context.Background(), agentName)
+	runCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), agentName)
 	runCtx = tools.WithRunIdentity(runCtx, tools.RunIdentityValue{AgentID: "a_test", UserID: "alice"})
 	runCtx = tools.UpdateRunPolicy(runCtx, func(rp *tools.RunPolicy) { rp.Tools = []string{"Read", "Context"} })
 	return tool, s, runCtx, agentName, v1.DefID, v2.DefID
@@ -936,7 +937,7 @@ func TestContextTool_LineageTruncatesAtNodeCap(t *testing.T) {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	suffix := strings.ReplaceAll(t.Name(), "/", "_")
 
 	root, _ := s.AgentDefCreate(ctx, store.AgentDefRow{
@@ -1038,7 +1039,7 @@ func TestContextTool_EvaluationsRefusesWithoutStore(t *testing.T) {
 func tenantDefsFixture(t *testing.T) (tool *Context, tenantB context.Context, sharedV1, privateA, forkA string) {
 	t.Helper()
 	tool, s, _, _, v1ID, _ := substrateFixture(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	suffix := strings.ReplaceAll(t.Name(), "/", "_")
 	privateA = "def_private_a_" + suffix
 	forkA = "def_fork_a_" + suffix
@@ -1065,7 +1066,7 @@ func tenantDefsFixture(t *testing.T) (tool *Context, tenantB context.Context, sh
 	}); err != nil {
 		t.Fatalf("EvaluationSubmit: %v", err)
 	}
-	tenantB = tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_b", UserID: "bob", TenantID: "tenant-b"})
+	tenantB = tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_b", UserID: "bob", TenantID: "tenant-b"})
 	return tool, tenantB, v1ID, privateA, forkA
 }
 
@@ -1116,9 +1117,9 @@ func TestContextTool_LineageOfSharedDefHidesOtherTenantsForks(t *testing.T) {
 // The owning tenant and a substrate:admin still read the def.
 func TestContextTool_OwnTenantAndAdminReadTheDef(t *testing.T) {
 	tool, _, _, privateA, _ := tenantDefsFixture(t)
-	own := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_a", UserID: "alice", TenantID: "tenant-a"})
+	own := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_a", UserID: "alice", TenantID: "tenant-a"})
 	admin := auth.WithPrincipal(
-		tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_op", TenantID: "ops"}),
+		tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_op", TenantID: "ops"}),
 		auth.Principal{TenantID: "ops", Subject: "op", Scopes: []string{auth.ScopeAdmin}})
 	for name, ctx := range map[string]context.Context{"own tenant": own, "admin": admin} {
 		for _, op := range []string{"lineage", "evaluations"} {
@@ -1134,7 +1135,7 @@ func TestContextTool_OwnTenantAndAdminReadTheDef(t *testing.T) {
 // the caller's tenant's runs, and every tenant's for a substrate:admin.
 func TestContextTool_EvaluationsOfSharedDefCountOnlyTheCallersTenant(t *testing.T) {
 	tool, s, _, agentName, _, v2ID := substrateFixture(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	// substrateFixture scored v2 once from a "" tenant run; add tenant-a's score.
 	sess, _ := s.CreateSession(ctx, "tenant-a", agentName, "alice")
 	run, _ := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_a", TenantID: "tenant-a", AgentDefID: v2ID})
@@ -1144,7 +1145,7 @@ func TestContextTool_EvaluationsOfSharedDefCountOnlyTheCallersTenant(t *testing.
 		t.Fatalf("EvaluationSubmit: %v", err)
 	}
 	in := func(tenant string) context.Context {
-		return tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x", UserID: "u", TenantID: tenant})
+		return tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x", UserID: "u", TenantID: tenant})
 	}
 	admin := auth.WithPrincipal(in("ops"), auth.Principal{TenantID: "ops", Subject: "op", Scopes: []string{auth.ScopeAdmin}})
 	for name, tc := range map[string]struct {
@@ -1170,7 +1171,7 @@ func TestContextTool_EvaluationsOfSharedDefCountOnlyTheCallersTenant(t *testing.
 // for the caller's own tenant's def. A non-isolated member still reads it.
 func TestContextTool_EvaluationsRefusedToAnIsolatedRunLikeAMissingDef(t *testing.T) {
 	tool, s, _, agentName, _, v2ID := substrateFixture(t)
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, _ := s.CreateSession(ctx, "tenant-a", agentName, "alice")
 	run, _ := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_a", UserID: "alice", TenantID: "tenant-a", AgentDefID: v2ID})
 	if _, err := s.EvaluationSubmit(ctx, store.EvaluationRow{
@@ -1179,7 +1180,7 @@ func TestContextTool_EvaluationsRefusedToAnIsolatedRunLikeAMissingDef(t *testing
 		t.Fatalf("EvaluationSubmit: %v", err)
 	}
 	bob := func(isolated bool) context.Context {
-		return tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_b", UserID: "bob", TenantID: "tenant-a", Isolated: isolated})
+		return tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_b", UserID: "bob", TenantID: "tenant-a", Isolated: isolated})
 	}
 	const missing = "def_nope_does_not_exist"
 	theirs, _ := tool.Execute(bob(true), json.RawMessage(`{"op":"evaluations","def_id":"`+v2ID+`"}`))
@@ -1383,7 +1384,7 @@ func TestContextTool_SelfPrincipalAndServer(t *testing.T) {
 			PublicURL:  "https://loomcycle.example.com",
 		}},
 	}
-	ctx := tools.WithAgentName(context.Background(), "worker")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "worker")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a1", UserID: "tok-acme-svc", TenantID: "acme"})
 	ctx = auth.WithPrincipal(ctx, auth.Principal{
 		TenantID:    "acme",
@@ -1444,7 +1445,7 @@ func TestContextTool_SelfPrincipalAndServer(t *testing.T) {
 // user's current access_mode's, not fixed on the token.
 func TestContextTool_SelfReportsInheritAuthority(t *testing.T) {
 	tool := &Context{Cfg: &config.Config{}}
-	ctx := tools.WithAgentName(context.Background(), "worker")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "worker")
 	ctx = auth.WithPrincipal(ctx, auth.Principal{
 		TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser},
 		TokenDefID: "def_alice", InheritsAuthority: true,
@@ -1468,7 +1469,7 @@ func TestContextTool_SelfReportsBuildInfo(t *testing.T) {
 		Cfg:   &config.Config{Env: config.Env{ListenAddr: "127.0.0.1:8787"}},
 		Build: BuildInfo{Version: "v1.34.0", Commit: "abc1234", Time: "2026-07-25T10:00:00Z"},
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
 	if res.IsError {
 		t.Fatalf("self: %s", res.Text)
@@ -1498,7 +1499,7 @@ func TestContextTool_SelfServerFallsBackToA2AURL(t *testing.T) {
 		ListenAddr:       "127.0.0.1:8787",
 		A2APublicBaseURL: "https://a2a.example.com",
 	}}}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
 	out := decodeResult(t, res.Text)
 	srv, _ := out["server"].(map[string]any)

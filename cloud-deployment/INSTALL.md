@@ -857,9 +857,11 @@ conversion workers, tailscale). So the filter listens on **no TCP port**: it
 listens on a Unix socket (0600, uid 65532) in the `docker-filter-socket` volume,
 which only the filter and the worker mount, and the worker reaches it through
 `DOCKER_HOST=unix:///run/docker-filter/docker.sock` (mounted read-only: it can
-connect, not replace the socket). At start the worker logs a warning that it
-talks to the daemon's own socket: it cannot tell the filter's socket from the
-daemon's, so ignore that one line. The filter is still the one privileged
+connect, not replace the socket). At start the worker asks the socket whether
+it is the filter (the filter marks every answer) and logs that it talks to the
+docker filter; it warns about a raw Docker socket only when the answer lacks
+that mark. A worker older than this check logs that warning even behind the
+filter. The filter is still the one privileged
 component of the stack, so give the host to this stack alone. It needs **Docker 25 or newer** on the host, and the
 worker and the filter must run the same release (one
 `LOOMCYCLE_WS_WORKER_VERSION` sets both; 1.175.0 or later).

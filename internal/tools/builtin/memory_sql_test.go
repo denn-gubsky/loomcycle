@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -29,7 +30,7 @@ func sqlMemoryFixture(t *testing.T) (*Memory, *sqlmem.Manager, context.Context, 
 		t.Fatalf("sqlmem.New: %v", err)
 	}
 	tool := &Memory{Store: s, SqlMem: mgr}
-	ctx := tools.WithAgentName(context.Background(), "qa-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{
 		UserID:   "alice",
 		TenantID: "tenantA",
@@ -181,7 +182,7 @@ func TestMemorySQL_NotEnabledServer(t *testing.T) {
 	}
 	defer s.Close()
 	tool := &Memory{Store: s} // SqlMem nil
-	ctx := withSqlScopes(tools.WithAgentName(context.Background(), "qa-agent"), "agent")
+	ctx := withSqlScopes(tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent"), "agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "t"})
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"sql_query","scope":"agent","statement":"SELECT 1"}`))
 	if !res.IsError || !strings.Contains(res.Text, "not enabled") {
@@ -242,7 +243,7 @@ func TestMemorySQL_TenantIsolation(t *testing.T) {
 
 	// Same agent name, DIFFERENT tenant — its own empty file; the table does
 	// not exist there.
-	ctxB := tools.WithAgentName(context.Background(), "qa-agent")
+	ctxB := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctxB = tools.WithRunIdentity(ctxB, tools.RunIdentityValue{UserID: "bob", TenantID: "tenantB"})
 	ctxB = withSqlScopes(ctxB, "agent")
 	res, _ := tool.Execute(ctxB, json.RawMessage(`{"op":"sql_query","scope":"agent","statement":"SELECT s FROM secret"}`))

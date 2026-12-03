@@ -24,7 +24,7 @@ func TestMemorySearch_DocumentsScopeOnPostgres(t *testing.T) {
 	emb := &countingEmbedder{Embedder: newFakeEmbedder("fake", "m1", "quorum", "board", "norm", "report")}
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus(), Embedder: emb}
 	m := &Memory{Store: st, Embedder: emb, SqlMem: mgr, DocumentFilters: d}
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user", "tenant"}}

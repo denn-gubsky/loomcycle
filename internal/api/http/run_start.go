@@ -167,7 +167,7 @@ func (s *Server) writeRunStartError(w http.ResponseWriter, r *http.Request, err 
 	case errors.As(err, &ua):
 		http.Error(w, fmt.Sprintf("unknown agent %q", ua.agent), http.StatusBadRequest)
 	case errors.Is(err, runner.ErrRuntimePaused):
-		writeRuntimePaused(w)
+		writeRuntimePaused(w, err)
 	case errors.Is(err, runner.ErrPerUserQuotaExhausted), errors.Is(err, runner.ErrBackpressure):
 		writeQuotaError(w, concurrencyCause(err))
 	case errors.Is(err, runner.ErrSessionNotFound):

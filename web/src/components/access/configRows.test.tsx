@@ -1,9 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PolicyEditor, PolicyList } from "./PoliciesTab";
-import { BindingTable, bindingKey } from "./BindingsTab";
-import { GroupPanel, GroupTable, loadMembersIndex } from "./GroupsTab";
+import { PolicyEditor, policyRows } from "./PoliciesTab";
+import { BindingDetail, bindingKey } from "./BindingsTab";
+import { GroupDetail, loadMembersIndex } from "./GroupsTab";
 import { slotsFromRules, type AclCatalog } from "../../lib/aclRules";
 import type { AclBinding, AclDefRow, GroupRow } from "../../api";
 
@@ -33,14 +33,11 @@ describe("config-declared rule lists", () => {
   };
   const fromConfig: AclDefRow = { name: "yaml-list", rules, source: "config" };
 
-  it("lists a config list beside a stored one, marked read-only, with no version", () => {
-    const out = html(createElement(PolicyList, { rows: [stored, fromConfig], builtin: [], onOpen: noop, onOpenBuiltin: noop }));
-    expect(out).toContain("<code>yaml-list</code>");
-    expect(out).toContain("config · read-only");
-    expect(out).toContain(">v2<");
-    // The stored list is live, the config one is not given a stored status.
-    expect(out.match(/config · read-only/g)?.length).toBe(1);
-    expect(out).toContain(">live<");
+  it("sorts a config list into its own section, beside a stored one with its version", () => {
+    const sections = policyRows([stored, fromConfig], [], "");
+    expect(sections.stored.map((r) => [r.name, r.version, r.retired])).toEqual([["no-shell", 2, false]]);
+    expect(sections.config.map((r) => r.name)).toEqual(["yaml-list"]);
+    expect(policyRows([stored, fromConfig], [], "yaml").stored).toEqual([]);
   });
 
   it("opens a config list read-only: no save, no retire, but simulate unsaved still works", () => {
@@ -55,9 +52,9 @@ describe("config-declared rule lists", () => {
       }),
     );
     expect(out).toContain("config · read-only");
-    expect(out).not.toContain(">save</button>");
-    expect(out).not.toContain(">retire</button>");
-    expect(out).toContain("simulate unsaved");
+    expect(out).not.toContain(">Save</button>");
+    expect(out).not.toContain(">Retire</button>");
+    expect(out).toContain("Simulate unsaved");
     expect(out).toMatch(/<fieldset class="acl-rule acl-rule-deny" disabled="">/);
   });
 });
@@ -68,16 +65,29 @@ describe("config-declared groups", () => {
     { name: "yaml-group", source: "config", members: ["alice"], groups: ["support"] },
   ];
 
+  const detail = (group: GroupRow, idx = {}) =>
+    html(
+      createElement(GroupDetail, {
+        group,
+        idx,
+        allGroups: ["support", "yaml-group"],
+        onSelectSection: noop,
+        onChanged: async () => {},
+        onDelete: noop,
+      }),
+    );
+
   it("has no delete for a config group, and a pill saying why", () => {
-    const out = html(createElement(GroupTable, { groups, idx: {}, open: null, onToggle: noop, onDelete: noop }));
+    expect(detail(groups[0]!)).toContain(">Delete</button>");
+    const out = detail(groups[1]!);
     expect(out).toContain("config · read-only");
-    expect(out.match(/title="Delete group"/g)?.length).toBe(1);
+    expect(out).not.toContain(">Delete</button>");
   });
 
   it("offers no member add or remove on a config group", () => {
     const idx = { "yaml-group": [{ group: "yaml-group", member_kind: "user" as const, member_id: "alice", added_at: "" }] };
-    const out = html(createElement(GroupPanel, { group: groups[1], idx, allGroups: ["support", "yaml-group"], onChanged: async () => {} }));
-    expect(out).toContain("declared in the config");
+    const out = detail(groups[1]!, idx);
+    expect(out).toContain("Declared in the config");
     expect(out).not.toContain('title="Remove member"');
     expect(out).not.toContain('aria-label="member id"');
   });
@@ -100,9 +110,10 @@ describe("config-declared bindings", () => {
   });
 
   it("offers no remove on a config binding, and marks it", () => {
-    const out = html(createElement(BindingTable, { bindings: [stored, a, b], onRetire: noop }));
-    expect(out.match(/config · read-only/g)?.length).toBe(2);
-    expect(out.match(/>remove<\/button>/g)?.length).toBe(1);
-    expect(out).toContain(">never<");
+    const one = (x: AclBinding) => html(createElement(BindingDetail, { b: x, onSelectList: noop, onRemove: noop }));
+    expect(one(stored)).toContain(">Remove</button>");
+    expect(one(a)).not.toContain(">Remove</button>");
+    expect(one(a)).toContain("config · read-only");
+    expect(one(b)).toContain(">never<");
   });
 });

@@ -506,85 +506,9 @@ textarea::placeholder {
   height: 100%;
   min-height: 0;
 }
-.agents-view .left,
-.agents-view .right {
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  flex: 1;
-}
-.agents-tree-panel {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-}
-.agents-tree-panel .toolbar {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-}
-.agents-tree-panel .tree-scroll {
-  flex: 1;
-  overflow: auto;
-  padding: 8px 10px;
-  min-height: 0;
-}
-.agents-view .right > .agent-detail {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
-  padding: 0 14px 14px;
-}
-.agents-view .right > .empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 /* Tighten the tree row layout inside the narrow left pane — the
  * 80px / 200px / 120px columns from the standalone tree don't fit
  * a 420px panel. Drop model + time to single-line truncated. */
-.agents-view .node .row {
-  /* Status pill column = `auto` (grid sizes to widest content
-   * across rows so all pills align). The pill has min-width 70px
-   * but COMPLETED/CANCELLED naturally render ~84px; a fixed
-   * column at 70px causes the pill to overflow into the agent
-   * name. */
-  grid-template-columns: 14px auto 1fr 80px;
-  gap: 8px;
-  padding: 5px 7px;
-  font-size: 12px;
-}
-.agents-view .node .row .model,
-.agents-view .node .row .error-flag {
-  display: none;
-}
-.agents-view .node .row .time {
-  text-align: right;
-  color: var(--fg-soft);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.agents-view .node.selected > .row {
-  background: var(--bg-soft-2);
-  border-left: 2px solid var(--accent);
-}
-.agents-view .agent-link {
-  background: transparent;
-  border: none;
-  color: inherit;
-  padding: 0;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.agents-view .agent-link:hover strong {
-  color: var(--accent);
-}
 
 /* View toggle (panels | terminal) sits between the breadcrumb
  * bar and the transcript body. Reuses .scope-tabs button styling. */
@@ -822,23 +746,9 @@ textarea::placeholder {
  * children rows (.children) un-tinted — only the immediate row
  * paints, since children inherit their own state via their own
  * tint class. */
-.node.await-running > .row {
-  background-color: rgba(110, 231, 163, 0.08);
-  border-left: 3px solid #2a5a3a;
-}
-.node.await-channel > .row {
-  background-color: rgba(255, 183, 102, 0.12);
-  border-left: 3px solid #b97a30;
-}
-.node.await-interrupted > .row {
-  background-color: rgba(201, 168, 255, 0.13);
-  border-left: 3px solid #6b50b8;
-}
 /* Selected outranks the tint border so the operator can still tell
  * which row is currently open in the detail pane. */
-.node.selected > .row {
-  border-left-color: var(--accent);
-}
+
 
 /* v0.8.21 awaited-state chip — small pill that says what the
  * running agent is blocked on (a Channel.subscribe long-poll, a
@@ -1463,13 +1373,6 @@ textarea::placeholder {
 
 /* ---- Interruption inbox (v0.8.16) ---- */
 
-.interrupt-inbox .toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-}
 
 .interrupt-list {
   list-style: none;
@@ -1485,21 +1388,7 @@ textarea::placeholder {
   gap: 6px;
 }
 
-.interrupt-row.priority-high {
-  border-left: 4px solid var(--failed);
-}
-.interrupt-row.priority-low {
-  border-left: 4px solid var(--bg-soft);
-}
 
-.interrupt-meta {
-  display: flex;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--fg-soft);
-  align-items: center;
-  flex-wrap: wrap;
-}
 
 .interrupt-question {
   font-size: 14px;
@@ -1513,24 +1402,8 @@ textarea::placeholder {
   font-style: italic;
 }
 
-.interrupt-actions {
-  display: flex;
-  gap: 8px;
-}
 
-.interrupt-actions button {
-  padding: 6px 14px;
-  background: var(--running);
-  color: white;
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-}
 
-.interrupt-actions button:hover {
-  filter: brightness(1.1);
-}
 
 .expires {
   color: var(--failed);
@@ -2048,38 +1921,6 @@ textarea::placeholder {
 
 /* v0.10.4 — per-row mutation buttons in LineageTree + the page-level
  * "+ New" CTA in LineagePanel's right-pane header. */
-.lineage-row-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.lineage-row-action {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--fg-soft);
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  font-family: inherit;
-  transition: color 0.1s, border-color 0.1s, background-color 0.1s;
-}
-.lineage-row-action:hover {
-  color: var(--fg);
-  border-color: var(--accent);
-  background: rgba(91, 157, 255, 0.08);
-}
-.lineage-row-action-danger:hover {
-  color: var(--failed);
-  border-color: var(--failed);
-  background: rgba(255, 93, 104, 0.08);
-}
-.lineage-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
 
 /* Top-level `.primary` (accent
  * background + white text + rounded corners). The class is also used
@@ -2108,9 +1949,6 @@ button.primary:disabled {
 }
 /* The Library "+ New" CTA. Inherits the primary button styling above;
  * `.lineage-create-cta` is just a marker for any future per-CTA tweaks. */
-.lineage-create-cta {
-  font-size: 12px;
-}
 
 /* v0.8.17 PauseControls — topbar runtime quiesce pill + actions. */
 .pause-controls {
@@ -2913,122 +2751,6 @@ button.primary:disabled {
 /* LineagePanel left pane: fixed filter/type/sort/hide-retired toolbar over a
    scrolling entry list (mirrors packages/library/src/styles.css; the embedded
    UI uses this sheet, not the package's scoped one). */
-.lineage-left {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-.lineage-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-soft);
-}
-.lineage-toolbar-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.lineage-filter-text {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 5px 8px;
-  font-size: 12px;
-  font-family: var(--mono);
-  background: var(--bg);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.lineage-toolbar-select {
-  padding: 4px 6px;
-  font-size: 12px;
-  background: var(--bg);
-  color: inherit;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-.lineage-toolbar-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--fg-soft);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.lineage-list-empty {
-  padding: 16px 14px;
-  font-size: 12px;
-  color: var(--fg-soft);
-}
-.lineage-name-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  height: 100%;
-}
-.lineage-left .lineage-name-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
-}
-.lineage-name-row {
-  border-bottom: 1px solid var(--border);
-}
-.lineage-name-row.lineage-name-selected {
-  background: rgba(91, 157, 255, 0.12);
-}
-.lineage-name-button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  padding: 10px 14px;
-  cursor: pointer;
-}
-.lineage-name-button:hover {
-  background: var(--bg-soft);
-}
-.lineage-name-label {
-  font-weight: 500;
-  font-family: var(--mono);
-  font-size: 13px;
-}
-.lineage-name-versions {
-  font-size: 11px;
-  color: var(--fg-soft);
-}
-.lineage-right {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  overflow-y: auto;
-  padding: 12px 16px;
-}
-.lineage-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.lineage-header h3 {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 16px;
-}
 /* An agent's starting context window — the list chip and the detail header.
    Neutral: it is a fact about the agent, not a status. */
 .def-chip-ctx {
@@ -3036,118 +2758,10 @@ button.primary:disabled {
   color: var(--fg-soft, #9aa);
   border: 1px solid var(--border, #2a2a32);
 }
-.lineage-header-ctx {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--fg-soft, #9aa);
-}
 
 /* ---- LineageTree: indented <ul> rows ---- */
-.lineage-tree,
-.lineage-tree ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.lineage-row {
-  margin: 0;
-}
-.lineage-row-line {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px;
-}
-.lineage-row-line[role="button"] {
-  cursor: pointer;
-  border-radius: 3px;
-}
-.lineage-row-line[role="button"]:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-.lineage-row-line[role="button"]:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.lineage-row.lineage-row-selected > .lineage-row-line {
-  background: rgba(91, 157, 255, 0.18);
-  border-radius: 3px;
-}
-.lineage-caret {
-  background: transparent;
-  border: 0;
-  color: var(--fg-soft);
-  cursor: pointer;
-  width: 16px;
-  font-family: var(--mono);
-  font-size: 11px;
-}
-.lineage-caret:hover {
-  color: var(--fg);
-}
-.lineage-caret-empty {
-  cursor: default;
-  user-select: none;
-}
-.lineage-row-button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-  padding: 2px 4px;
-  font-size: 13px;
-}
-.lineage-row-content {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  flex: 1;
-  min-width: 0;
-}
-.lineage-content-indicator {
-  font-size: 10px;
-  color: var(--fg-soft);
-  font-family: var(--mono);
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  user-select: none;
-}
-.lineage-row-line[role="button"]:hover .lineage-content-indicator,
-.lineage-row-line[role="button"][aria-expanded="true"] .lineage-content-indicator {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-.lineage-version {
-  font-family: var(--mono);
-  font-weight: 500;
-}
-.lineage-defid {
-  font-size: 11px;
-  color: var(--fg-soft);
-  margin-left: 4px;
-}
 
 /* ---- Lineage detail (version body) ---- */
-.lineage-detail {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.lineage-detail-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  margin-bottom: 12px;
-}
-.lineage-detail-meta {
-  color: var(--fg-soft);
-}
 .def-body {
   display: flex;
   flex-direction: column;
@@ -3264,25 +2878,11 @@ button.primary:disabled {
   border: 1px solid var(--accent, #56c596);
   font-weight: 600;
 }
-.lineage-name-chips {
-  display: inline-flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-left: 6px;
-}
 
 /* v0.9.x Library v2 inline content expansion — the whole row is
    clickable to toggle content. The .lineage-content-indicator is a
    visual chevron (▸/▾) at the row-end; the row-line itself is the
    click target. Independent of the parent/child tree caret. */
-.lineage-row-detail {
-  padding-top: 8px;
-  padding-bottom: 8px;
-  padding-right: 8px;
-  border-left: 2px solid var(--accent);
-  margin-left: 8px;
-  margin-bottom: 6px;
-}
 
 /* MCP discovered_tools per-tool expansion — pill that opens to show
    description + JSON schema beneath. */
@@ -3341,186 +2941,7 @@ button.primary:disabled {
   border-radius: 3px;
 }
 
-/* ---- Channels page ---- */
-.channels-view {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-.channels-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-soft);
-}
-.channels-count {
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--fg-soft);
-}
-.filter-chips {
-  display: flex;
-  gap: 6px;
-}
-.filter-chip {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--fg-soft);
-  padding: 3px 10px;
-  border-radius: 12px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.filter-chip:hover {
-  color: var(--fg);
-}
-.filter-chip-active {
-  background: rgba(91, 157, 255, 0.18);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.channels-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  overflow-y: auto;
-}
-.channel-row {
-  border-bottom: 1px solid var(--border);
-}
-.channel-row.channel-row-selected {
-  background: rgba(91, 157, 255, 0.12);
-}
-.channel-row-button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  color: inherit;
-  padding: 10px 14px;
-  cursor: pointer;
-}
-.channel-row-button:hover {
-  background: var(--bg-soft);
-}
-.channel-name {
-  font-family: var(--mono);
-  font-size: 13px;
-}
-.channel-meta {
-  display: flex;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--fg-soft);
-}
-.channel-scope,
-.channel-semantic,
-.channel-count {
-  font-family: var(--mono);
-}
-
-/* v0.11.5 — source chip + row-level edit/delete actions for runtime channels. */
-.channel-source {
-  font-family: var(--mono);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 1px 6px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-}
-.channel-source-yaml {
-  color: var(--fg-soft);
-  background: var(--bg-soft);
-}
-.channel-source-runtime {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-.channel-source-orphan {
-  color: var(--danger, #d33);
-  border-color: var(--danger, #d33);
-}
-/* RFC CY — a held channel is a breakpoint; the chip says so at a glance
-   because "nothing is arriving" otherwise looks like a broken workflow. */
-.channel-hold {
-  font-family: var(--mono);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 1px 6px;
-  border-radius: 8px;
-  color: var(--lc-running);
-  border: 1px solid var(--lc-running);
-}
-.channel-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-right: 8px;
-}
-.channel-row-actions {
-  display: flex;
-  gap: 4px;
-}
-.channel-row-action {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--fg-soft);
-  font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.channel-row-action:hover {
-  background: var(--bg-soft);
-  color: var(--fg);
-}
-.channel-row-action-danger:hover {
-  border-color: var(--danger, #d33);
-  color: var(--danger, #d33);
-}
-.channels-new-button {
-  margin-left: auto;
-}
-.channel-detail-description {
-  margin: 4px 0 12px 0;
-  font-size: 13px;
-  color: var(--fg-soft);
-}
-.channel-detail {
-  padding: 16px;
-  overflow-y: auto;
-  height: 100%;
-}
-.channel-detail-header h3 {
-  margin: 0 0 6px 0;
-  font-family: var(--mono);
-}
-.channel-detail-meta {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--fg-soft);
-  font-family: var(--mono);
-  margin-bottom: 16px;
-}
-.channel-detail-section h4 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--fg-soft);
-  margin: 12px 0 8px 0;
-}
+/* ---- Channels page: its messages and forms (the layout is the console's). ---- */
 .channel-messages {
   list-style: none;
   margin: 0;
@@ -3529,20 +2950,53 @@ button.primary:disabled {
 .channel-message {
   margin-bottom: 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 8px 10px;
-  background: var(--bg-soft);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--bg);
 }
 .channel-message-meta {
-  font-size: 10px;
+  display: flex;
+  gap: 10px;
+  font-size: var(--lc-text-xs);
   color: var(--fg-soft);
   margin-bottom: 4px;
 }
 .channel-message-value {
-  font-size: 11px;
+  font-size: var(--lc-text-xs);
   margin: 0;
+  max-height: 16rem;
+  overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
+}
+.channel-description {
+  margin: 0;
+  line-height: 1.5;
+}
+.channel-peek-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.channel-peek-note {
+  flex: 1;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.channel-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 44rem;
+}
+.channel-form > .modal-field,
+.channel-form > .channel-fan-row {
+  align-self: stretch;
+}
+.channel-form input[type="number"] {
+  max-width: 10rem;
 }
 
 /* ---- v0.25.0 channel fan-out (broadcast) / fan-in (await) forms ---- */
@@ -3574,8 +3028,8 @@ button.primary:disabled {
   padding: 0 6px;
   border-radius: 8px;
   font-size: 10px;
-  background: rgba(74, 222, 128, 0.18);
-  color: #d1fae5;
+  background: color-mix(in srgb, var(--lc-completed) 16%, transparent);
+  color: var(--lc-completed);
 }
 
 /* ---- v0.9.x AgentDetailPane sub-tabs (Transcript/Memory/Interrupts/Channels) ---- */
@@ -3723,146 +3177,28 @@ button.primary:disabled {
 
 /* ---------- /ui/schedules — RFC E v1.x ---------- */
 
-.schedules-view {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  padding: 12px 16px;
-  gap: 8px;
-}
 
-.schedules-header {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 
-.schedules-header h2 {
-  margin: 0;
-  font-size: 18px;
-}
 
-.schedules-filter-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 
-.schedules-chip-row {
-  display: flex;
-  gap: 6px;
-}
 
-.schedules-chip {
-  background: var(--bg-soft);
-  color: var(--fg-soft);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 4px 12px;
-  font-size: 12px;
-  cursor: pointer;
-}
 
-.schedules-chip-active {
-  background: var(--running);
-  color: white;
-  border-color: var(--running);
-}
 
-.schedules-chip-count {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  padding: 1px 6px;
-  margin-left: 4px;
-  font-size: 11px;
-}
 
-.schedules-chip:not(.schedules-chip-active) .schedules-chip-count {
-  background: var(--bg);
-  color: var(--fg-soft);
-}
 
-.schedules-filter-text {
-  flex: 1;
-  max-width: 300px;
-  padding: 4px 10px;
-  font-size: 13px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--fg);
-}
 
-.schedules-refresh-btn {
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-soft);
-  color: var(--fg);
-  border-radius: 4px;
-  cursor: pointer;
-}
 
-.schedules-err {
-  color: var(--failed);
-  font-size: 13px;
-  padding: 4px 0;
-}
 
-.schedules-list-pane {
-  height: 100%;
-  overflow-y: auto;
-  border-right: 1px solid var(--border);
-}
 
-.schedules-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
 
-.schedules-list-row {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  cursor: pointer;
-}
 
-.schedules-list-row:hover {
-  background: var(--bg-soft);
-}
 
-.schedules-list-row-selected {
-  background: var(--bg-soft);
-  border-left: 3px solid var(--running);
-}
 
 /* Keyboard-focus outline — distinct from :hover/:selected so Tab
    users see where focus is even when the row isn't yet selected. */
-.schedules-list-row:focus-visible {
-  outline: 2px solid var(--running);
-  outline-offset: -2px;
-}
 
-.schedules-list-row-name {
-  font-weight: 500;
-  font-size: 13px;
-}
 
-.schedules-list-row-meta {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-top: 4px;
-}
 
-.schedules-version-chip {
-  background: var(--bg-soft);
-  color: var(--fg-soft);
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-}
 
 /* Source chips reused from /ui/library shape. */
 .source-chip {
@@ -3889,101 +3225,18 @@ button.primary:disabled {
   color: #b8d4e6;
 }
 
-.schedules-empty {
-  padding: 24px;
-  color: var(--fg-soft);
-  font-style: italic;
-  font-size: 13px;
-  text-align: center;
-}
 
-.schedules-detail-pane {
-  height: 100%;
-  overflow-y: auto;
-  padding: 0 16px;
-}
 
-.schedule-detail-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 16px;
-}
 
-.schedule-detail-header h3 {
-  margin: 0;
-  font-size: 15px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 
-.schedule-detail-action {
-  padding: 6px 14px;
-  background: var(--running);
-  color: white;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 12px;
-}
 
-.schedule-detail-action:hover {
-  filter: brightness(1.1);
-}
 
-.schedule-detail-err {
-  background: rgba(220, 80, 80, 0.1);
-  border: 1px solid var(--failed);
-  color: var(--failed);
-  padding: 8px 12px;
-  border-radius: 4px;
-  font-size: 13px;
-  margin-bottom: 12px;
-}
 
-.schedule-detail-block {
-  margin-bottom: 20px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border);
-}
 
-.schedule-detail-block h4 {
-  margin: 0 0 10px 0;
-  font-size: 13px;
-  color: var(--fg-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
 
-.schedule-detail-field {
-  display: flex;
-  gap: 12px;
-  padding: 4px 0;
-  font-size: 13px;
-  align-items: baseline;
-}
 
-.schedule-detail-label {
-  min-width: 130px;
-  color: var(--fg-soft);
-  font-family: monospace;
-  font-size: 12px;
-}
 
-.schedule-detail-value {
-  flex: 1;
-  word-break: break-all;
-}
 
-.schedule-detail-value code {
-  font-family: monospace;
-  background: var(--bg-soft);
-  padding: 1px 6px;
-  border-radius: 3px;
-}
 
 .capture-disabled-badge {
   margin-bottom: 12px;
@@ -4000,44 +3253,11 @@ button.primary:disabled {
   opacity: 0.85;
 }
 
-.schedule-detail-paused {
-  margin-top: 8px;
-  padding: 6px 10px;
-  background: rgba(200, 150, 50, 0.1);
-  color: #c89632;
-  border-radius: 4px;
-  font-size: 13px;
-}
 
-.schedule-detail-actions {
-  display: flex;
-  gap: 8px;
-  padding: 12px 0;
-  flex-wrap: wrap;
-}
 
-.schedule-detail-actions button {
-  padding: 6px 14px;
-  background: var(--bg-soft);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-}
 
-.schedule-detail-actions button:hover:not(:disabled) {
-  border-color: var(--running);
-}
 
-.schedule-detail-actions button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 
-.schedule-detail-danger {
-  color: var(--failed) !important;
-}
 
 .schedule-hooks {
   list-style: none;
@@ -4236,25 +3456,29 @@ button.primary:disabled {
   font-weight: 500;
 }
 
-.status-completed {
-  background: #2d5a2d;
-  color: #b8e6b8;
+/* A run status as a quiet tinted chip, in the run colours of the theme. Scoped to
+   .status-chip: the runs tree gives its rows status-* classes too. */
+.status-chip.status-completed {
+  color: var(--lc-completed);
+  background: color-mix(in srgb, var(--lc-completed) 14%, transparent);
 }
 
-.status-failed {
-  background: #5a2d2d;
-  color: #e6b8b8;
+.status-chip.status-failed,
+.status-chip.status-rejected,
+.status-chip.status-decode_def {
+  color: var(--lc-failed);
+  background: color-mix(in srgb, var(--lc-failed) 14%, transparent);
 }
 
-.status-skipped, .status-skipped_disabled, .status-decode_def,
-.status-skipped_overlap, .status-cancelled, .status-rejected {
-  background: #4a4a4a;
-  color: #c8c8c8;
+.status-chip.status-skipped, .status-chip.status-skipped_disabled,
+.status-chip.status-skipped_overlap, .status-chip.status-cancelled {
+  color: var(--fg-soft);
+  background: color-mix(in srgb, var(--fg-soft) 14%, transparent);
 }
 
-.status-running {
-  background: #2d425a;
-  color: #b8d0e6;
+.status-chip.status-running {
+  color: var(--lc-running);
+  background: color-mix(in srgb, var(--lc-running) 14%, transparent);
 }
 
 /* Fork form modal — extends the existing .modal-overlay/.modal. */
@@ -4649,115 +3873,12 @@ a.login-btn {
 }
 
 /* ---- Run view (v0.24.0 manual run launcher) ---- */
-.run-view {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-  /* .content (the page scroller) is NOT a flex container, so flex:1 here is
-     inert. Fill .content's already-viewport-bounded height explicitly so the
-     transcript pane below can cap to the window and scroll internally instead
-     of growing the page forever. */
-  height: 100%;
-}
-.run-view h2 {
-  margin: 0 0 12px;
-}
-.run-view-body {
-  display: flex;
-  gap: 16px;
-  flex: 1;
-  min-height: 0;
-}
-.run-view-form-col {
-  width: 380px;
-  flex: 0 0 380px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.run-view-pane-col {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-}
 
 /* Collapse toggle inside the expanded left column (top-right). */
-.run-col-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-}
-.run-col-toggle {
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg-soft);
-  border-radius: var(--lc-radius-sm, 6px);
-  cursor: pointer;
-  padding: 1px 9px;
-  font-size: 15px;
-  line-height: 1.4;
-}
-.run-col-toggle:hover {
-  background: var(--bg-soft);
-  color: var(--fg);
-}
 
 /* Collapsed left column: a thin vertical strip showing the running-interactive
    count + an expand affordance, so the live terminal gets the full width. */
-.run-view-form-col-collapsed {
-  flex: 0 0 38px;
-  width: 38px;
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  cursor: pointer;
-  color: var(--fg-soft);
-}
-.run-view-form-col-collapsed:hover {
-  background: var(--bg-soft);
-  color: var(--fg);
-}
-.run-col-toggle-icon {
-  font-size: 16px;
-  line-height: 1;
-}
-.run-col-collapsed-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 11px;
-  font-size: 12px;
-  font-weight: 600;
-  background: rgba(86, 197, 150, 0.15);
-  color: var(--accent, #56c596);
-  border: 1px solid var(--accent, #56c596);
-}
 /* Zero running sessions: mute the badge so it doesn't read as a live count. */
-.run-col-collapsed-badge[data-empty="1"] {
-  background: transparent;
-  color: var(--fg-soft);
-  border-color: var(--border);
-}
-.run-col-collapsed-vtext {
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--fg-soft);
-}
 
 /* Interactive-sessions switcher — a collapsible list at the top of the run
    page's left column. Lets the operator switch between / re-open running
@@ -4901,6 +4022,9 @@ a.login-btn {
   padding: 4px 0;
 }
 .run-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 12px;
 }
 .live-run-pane {
@@ -5253,30 +4377,6 @@ a.login-btn {
 }
 
 /* run mode tabs */
-.run-view-head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 12px;
-}
-.run-tabs {
-  display: flex;
-  gap: 4px;
-}
-.run-tab {
-  background: transparent;
-  border: 1px solid var(--border, #2a2a32);
-  color: var(--fg-soft);
-  padding: 4px 12px;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-}
-.run-tab-active {
-  color: var(--fg);
-  border-color: var(--accent);
-  background: rgba(120, 160, 255, 0.1);
-}
 
 /* fan-out */
 .fanout-tab {
@@ -5369,55 +4469,10 @@ a.login-btn {
 }
 
 /* ---- RFC AH Phase 4 Volumes tab ---- */
-.volumes-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 0 12px;
-}
-.volumes-toolbar .muted {
-  font-size: 13px;
-  max-width: 70ch;
-}
 /* Reuse .snapshots-table layout; widen the path column + truncate long
    path / bound-by cells so a deep path doesn't blow the table width. */
-.volumes-table .volumes-path {
-  max-width: 32ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.volumes-table .volumes-boundby {
-  display: inline-block;
-  max-width: 28ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* The dynamic_root marker sits next to the source chip. */
-.volumes-table .badge-label {
-  margin-left: 6px;
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 6px;
-  background: var(--bg-soft, #333);
-  color: var(--fg-soft);
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-}
 /* Destructive purge action + confirm button — danger-coloured. */
-.snapshots-table td.actions .link-btn-danger {
-  color: var(--danger);
-}
-.snapshots-table td.actions .link-btn-danger:hover {
-  color: var(--danger);
-  font-weight: 600;
-}
-.modal-buttons button.primary-danger {
-  background: var(--danger);
-  border-color: var(--danger);
-}
 
 /* ───────────────────────────────────────────────────────────────────────────
  * RFC AM Phase 1 — Path tree console (/paths). Reuses the .splitter +
@@ -5474,7 +4529,10 @@ a.login-btn {
   gap: 8px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  flex-wrap: nowrap;
+  /* The tree pane is resizable, so the controls wrap onto a second line
+     rather than squeezing a segmented control until its buttons clip. */
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 /* The scope as a segmented control, matching the tree | stars switch. */
 .paths-scope {
@@ -5482,6 +4540,7 @@ a.login-btn {
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .paths-scope button {
   padding: 3px 8px;
@@ -5524,6 +4583,7 @@ a.login-btn {
   border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 .paths-nav-switch button {
   padding: 3px 8px;
@@ -5803,17 +4863,6 @@ a.login-btn {
 }
 .paths-detail-actions button:hover {
   border-color: var(--accent);
-}
-.paths-detail-actions button.danger,
-.modal-buttons button.danger {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-.modal-buttons button.danger {
-  background: var(--danger);
-  color: white;
-  border-radius: 4px;
-  padding: 8px 16px;
 }
 .paths-readonly,
 .paths-note {
@@ -6705,39 +5754,14 @@ h6.doc-chunk-title {
   border-bottom: 1px solid var(--lc-rule);
   vertical-align: middle;
 }
-/* Suggested types (RFC CA). Boxed and accent-edged because it is the only part of
-   this panel that asks for a decision — a pending suggestion styled like the type
-   listing beside it is a decision nobody notices. */
-.ontology-proposals {
-  border: 1px solid var(--lc-rule);
-  border-left: 3px solid var(--lc-accent);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-  background: var(--lc-surface-2);
-}
-.ontology-proposal {
-  margin-top: var(--lc-space-1);
-  padding-top: var(--lc-space-1);
-  border-top: 1px solid var(--lc-rule);
-  font-size: var(--lc-text-sm);
-}
-/* The evidence a curator filed with its proposal. Monospace + scrollable: it is
-   quoted material (counts, example facts), not prose the panel wrote. */
-/* The ontology page's section tabs: seven can be shown, so they wrap on a
-   narrow screen instead of pushing the page sideways. */
-.ontology-tabs {
-  flex-wrap: wrap;
-  margin-top: var(--lc-space-2);
-}
-.ontology-tab-body {
-  margin-top: var(--lc-space-2);
-}
 /* A grammar's rules as written: `=>` must read as typed, not as a font's
    arrow ligature, or an operator copies a character the parser rejects. */
 .ontology-rules {
   font-variant-ligatures: none;
   max-height: none;
 }
+/* The evidence a curator filed with its proposal. Monospace + scrollable: it is
+   quoted material (counts, example facts), not prose the panel wrote. */
 .ontology-evidence {
   margin: var(--lc-space-1) 0;
   padding: var(--lc-space-1);
@@ -6756,14 +5780,6 @@ h6.doc-chunk-title {
   flex-wrap: wrap;
   gap: var(--lc-space-1);
   margin-top: var(--lc-space-1);
-}
-
-/* An entry's retire / delete (RFC GQ P2.2): beside its name, on the same line. */
-.ontology-entry-actions {
-  display: inline-flex;
-  gap: var(--lc-space-1);
-  margin-left: var(--lc-space-1);
-  vertical-align: baseline;
 }
 
 /* The ontology tree (RFC BZ P4). A taxonomy read as a flat list with one level of
@@ -6806,19 +5822,407 @@ h6.doc-chunk-title {
   color: var(--lc-running);
 }
 
-/* The one irreversible control in the console. Weighted so it cannot be mistaken for
-   the ordinary buttons beside it, and DISABLED by default — it only lifts once a report
-   for this exact subject has been read and the identifier typed back. */
-.danger-btn {
-  background: var(--lc-danger);
-  border-color: var(--lc-danger);
-  color: #fff;
+/* ───────────────────────────────────────────────────────────────────────────
+ * The two-pane consoles (Ontology, Review; components/console): the Documents
+ * page's two panes — a tree on the left, the selected item on the right — on the
+ * explorer's .etree-* / .pane-* rows, so they read like Documents and Memory. The
+ * page fills the content area; the panes scroll, not the page.
+ * ─────────────────────────────────────────────────────────────────────────── */
+.settings-view.settings-view-fill {
+  max-width: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
-.danger-btn:disabled {
-  background: transparent;
-  border-color: var(--lc-rule);
-  color: var(--lc-text-faint);
+.settings-view-fill > .settings-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
+.console-page {
+  /* The explorer's type scale, which its rows and counts read. */
+  --ex-text-meta: var(--lc-text-xs);
+  --ex-text-ui: var(--lc-text-sm);
+  /* .content (the page scroller) is not a flex container, so flex: 1 alone is
+     inert there: fill its height so the panes reach the window's bottom even
+     when the list is short. */
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--lc-space-1);
+  min-height: 0;
+  font-size: var(--lc-text-sm);
+}
+.console-page :is(button, input, select) {
+  font: inherit;
+}
+.console-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lc-space-2);
+  flex-wrap: wrap;
+}
+.console-title h2 {
+  margin: 0;
+  font-size: var(--lc-text-lg);
+}
+.console-notice {
+  margin: 0;
+}
+.console-split {
+  flex: 1;
+  min-height: 0;
+}
+.console-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.console-split > .console-rail {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-soft);
+  margin-right: 6px;
+}
+
+/* The tree pane's toolbar wraps rather than clips: a narrow pane puts the actions on a
+   second line instead of cutting them off. */
+.console-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.console-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+/* A toolbar's segmented switch (scope, view), as the Documents page's scope. */
+.console-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.console-segmented button {
+  padding: 3px 8px;
+  border: none;
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
+}
+.console-segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.console-segmented button:hover {
+  color: var(--fg);
+}
+.console-segmented button.active {
+  background: var(--bg-soft);
+  color: var(--fg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.console-segmented button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.console-btn.active {
+  border-color: var(--accent);
+}
+.console-badge {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: var(--lc-text-xs);
+  white-space: nowrap;
+}
+.console-badge-on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.console-badge-off {
+  border-color: var(--lc-running);
+  color: var(--lc-running);
+}
+.console-btn,
+.console-detail-actions button {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--lc-text-xs);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.console-btn:hover,
+.console-detail-actions button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.console-btn:disabled,
+.console-detail-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.console-icon-btn {
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+}
+/* Accept and Confirm are the one primary action where they appear: a fixed light amber
+   with dark text, readable in both themes, as the document viewer's Edit. */
+.console-btn.console-primary,
+.console-detail-actions button.console-primary {
+  background: #f8c58c;
+  border-color: #eeac62;
+  color: #3d2408;
+}
+.console-btn:focus-visible,
+.console-detail-actions button:focus-visible,
+.console-crumbs button:focus-visible,
+.console-menu-list a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.console-menu {
+  position: relative;
+}
+.console-menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 220px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+.console-menu-list a,
+.console-page .console-menu-list button {
+  padding: 5px 10px;
+  border-radius: 3px;
+  color: var(--fg);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.console-page .console-menu-list button {
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.console-menu-list a:hover,
+.console-page .console-menu-list button:hover {
+  background: var(--bg-soft);
+  color: var(--accent);
+}
+.console-find {
+  display: flex;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.console-find input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+}
+.console-tree-box {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 6px;
+}
+/* A section is the tree's top level: set apart from the entries under it. */
+.onto-section > .etree-row {
+  font-weight: 600;
+}
+.onto-section[aria-selected="false"] > .etree-row {
+  color: var(--fg-soft);
+}
+.onto-meta {
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.console-mark {
+  font-size: var(--lc-text-xs);
+  font-weight: 400;
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+.console-mark-warn {
+  color: var(--lc-running);
+}
+.console-warn-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--lc-running);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 700;
+}
+.console-tree-note {
+  margin: 0;
+  padding: 2px 8px 2px 42px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  font-style: italic;
+}
+
+/* The detail pane: one header line (breadcrumb, then the entry's actions), a body. */
+.console-detail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.console-detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 0;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.console-crumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.console-crumbs ol {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  white-space: nowrap;
+}
+/* The path gives way before the current item does. */
+.console-crumbs li {
+  display: flex;
+  align-items: center;
+  flex: 0 3 auto;
+  min-width: 0;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.console-crumbs li + li::before {
+  content: "›";
+  margin: 0 6px;
+  color: var(--fg-soft);
+}
+.console-crumbs li > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console-crumbs li.current {
+  flex-shrink: 1;
+  color: var(--fg);
+  font-size: var(--lc-text-base);
+  font-weight: 600;
+}
+.console-crumbs button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.console-crumbs button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.console-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+.console-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+}
+.console-detail-body > * + * {
+  margin-top: var(--lc-space-2);
+}
+.console-meta-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+}
+.console-meta-grid > div {
+  display: contents;
+}
+.console-meta-grid dt {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  align-self: baseline;
+}
+.console-meta-grid dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.onto-warnings {
+  margin: 0;
+  padding-left: 18px;
+}
+.onto-meaning {
+  margin: 0;
+  line-height: 1.5;
+}
+.console-section-label {
+  color: var(--fg-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.onto-footer {
+  padding-top: var(--lc-space-2);
+  border-top: 1px solid var(--border);
+}
+
 
 /* Memory search (Settings → Memory). Hits are looser than facts — a note has no span
    and no verdict — so the row is lighter than a fact card and does not pretend to the
@@ -7049,34 +6453,6 @@ h6.doc-chunk-title {
 
 /* Credentials create form (RFC AR) — a single responsive row of name / value /
    scope / submit that wraps on narrow viewports. */
-.cred-create {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-2);
-  align-items: center;
-  margin: var(--lc-space-2) 0;
-}
-.cred-create input {
-  flex: 1 1 200px;
-  min-width: 0;
-  padding: 6px 10px;
-  font-size: var(--lc-text-sm);
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  background: var(--lc-surface);
-  color: var(--lc-text);
-}
-.cred-create select {
-  padding: 6px 10px;
-  font-size: var(--lc-text-sm);
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  background: var(--lc-surface);
-  color: var(--lc-text);
-}
-.cred-table {
-  margin-top: var(--lc-space-2);
-}
 
 /* Buttons */
 .primary-btn,
@@ -7102,12 +6478,6 @@ h6.doc-chunk-title {
 }
 .ghost-btn:hover:not(:disabled) {
   border-color: var(--lc-accent);
-}
-.ghost-btn.danger {
-  color: var(--lc-failed);
-}
-.ghost-btn.danger:hover:not(:disabled) {
-  border-color: var(--lc-failed);
 }
 .primary-btn:disabled,
 .ghost-btn:disabled {
@@ -7219,22 +6589,30 @@ h6.doc-chunk-title {
   color: var(--lc-text-faint);
   font-weight: 400;
 }
+/* The scopes sit in even columns, so each checkbox lines up under the one
+   above; the note and the shared-worker option take a whole row. */
 .token-scopes {
   border: 1px solid var(--lc-rule);
   border-radius: var(--lc-radius-sm);
   padding: var(--lc-space-1) var(--lc-space-2);
   margin-bottom: var(--lc-space-2);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px var(--lc-space-2);
+}
+.token-scopes > p,
+.token-scopes > .scope-check-wide {
+  grid-column: 1 / -1;
 }
 .token-scopes legend {
   color: var(--lc-text-muted);
   font-size: var(--lc-text-sm);
   padding: 0 4px;
 }
-.scope-check {
+.scope-check,
+.token-form label.scope-check {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 5px;
   font-size: var(--lc-text-sm);
@@ -7326,36 +6704,6 @@ h6.doc-chunk-title {
 }
 
 /* ---- Routing view (GET /v1/_routing) --------------------------------- */
-.routing-view {
-  padding: var(--lc-space-3);
-}
-.routing-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--lc-space-2);
-  flex-wrap: wrap;
-  margin-bottom: var(--lc-space-2);
-}
-.routing-header h1 {
-  margin: 0;
-  font-size: var(--lc-text-xl);
-}
-.routing-sub {
-  margin: var(--lc-space-1) 0 0;
-  color: var(--lc-text-muted);
-  font-size: var(--lc-text-sm);
-  max-width: 60ch;
-}
-.routing-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--lc-space-2);
-}
-.routing-generated {
-  color: var(--lc-text-faint);
-  font-size: var(--lc-text-xs);
-}
 .routing-tenant-note {
   color: var(--lc-text-faint);
   font-size: var(--lc-text-sm);
@@ -7369,13 +6717,6 @@ h6.doc-chunk-title {
   gap: var(--lc-space-1);
   flex-wrap: wrap;
   margin-bottom: var(--lc-space-2);
-}
-.routing-providers-label {
-  color: var(--lc-text-muted);
-  font-size: var(--lc-text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-right: var(--lc-space-1);
 }
 .routing-provider-chip {
   display: inline-flex;
@@ -7429,21 +6770,6 @@ h6.doc-chunk-title {
   font-weight: 600;
 }
 
-.routing-usertier {
-  margin-bottom: var(--lc-space-4);
-}
-.routing-usertier h2 {
-  font-size: var(--lc-text-md);
-  margin: 0 0 var(--lc-space-2);
-  color: var(--lc-text);
-}
-.routing-usertier h2 code {
-  font-family: var(--lc-font-mono);
-  font-size: 0.9em;
-  background: var(--lc-surface-2);
-  padding: 1px 6px;
-  border-radius: var(--lc-radius-sm);
-}
 
 .routing-tier-grid {
   display: grid;
@@ -7645,30 +6971,24 @@ h6.doc-chunk-title {
 }
 
 /* --- RFC AV: usage / cost report (UsageView) --- */
+/* The Usage dashboard keeps one wide column (its charts want the width), in the
+   consoles' look: their title line, underline tabs, a compact toolbar, and
+   cards with the panes' radius. .content already pads the page. */
 .usage-view {
-  padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  overflow: auto;
-}
-.usage-header h1 {
-  margin: 0;
-}
-.usage-sub {
-  margin: 4px 0 0;
-  color: var(--fg-soft);
-  font-size: 13px;
+  gap: 12px;
+  font-size: var(--lc-text-sm);
 }
 .usage-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px 24px;
+  gap: 8px 16px;
   align-items: flex-end;
-  padding: 12px 14px;
+  padding: 8px 12px;
   background: var(--bg-soft);
   border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
+  border-radius: 6px;
 }
 .usage-ctl-label {
   color: var(--fg-soft);
@@ -7794,9 +7114,8 @@ h6.doc-chunk-title {
   color: var(--fg);
 }
 .usage-tab.is-active {
-  color: var(--fg);
+  color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 .usage-filterbar {
   align-items: flex-end;
@@ -7878,7 +7197,7 @@ h6.doc-chunk-title {
 .usage-card {
   background: var(--bg-soft);
   border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
+  border-radius: 6px;
   padding: 12px 14px;
   min-width: 0;
 }
@@ -8153,61 +7472,7 @@ h6.doc-chunk-title {
 
 /* --- RFC AW: per-scope token budgets (LimitsView) --------------------------
    Mirrors the .usage-* console conventions (--bg-soft cards, --mono table). */
-.limits-view {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  overflow: auto;
-}
-.limits-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.limits-header h1 {
-  margin: 0;
-}
-.limits-sub {
-  margin: 4px 0 0;
-  color: var(--fg-soft);
-  font-size: 13px;
-  max-width: 62ch;
-}
-.limits-actions {
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-}
-.limits-tenant {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
-  color: var(--fg-soft);
-}
 /* Add-budget row: same soft card as .usage-controls, laid out inline. */
-.limits-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
-}
-.limits-add-label {
-  color: var(--fg-soft);
-  font-size: 12px;
-  margin-right: 4px;
-}
-.limits-add-err {
-  flex-basis: 100%;
-  margin: 4px 0 0;
-}
 
 /* RFC BX P2c Users console — reuses the settings-panel/settings-table
    vocabulary; these add the page header row, the inline create form, and the
@@ -8222,84 +7487,18 @@ h6.doc-chunk-title {
 .settings-head-row h1 {
   margin: 0;
 }
-.users-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
-  margin: 12px 0;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
-}
-.users-add-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--fg-soft);
-  font-size: 12px;
-  margin-right: 4px;
-}
-.users-add-err {
-  flex-basis: 100%;
-  margin: 4px 0 0;
-}
 /* The token sub-panel expands inside a table row, so give it a soft inset card
    distinct from the surrounding rows. */
 .users-tokens {
-  padding: 12px 14px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: var(--lc-radius-sm);
-}
-.users-tokens-head {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
+  flex-direction: column;
+  gap: 8px;
 }
 .users-tokens-table {
   margin-top: 10px;
 }
-.limits-table-wrap {
-  overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.limits-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  font-family: var(--mono);
-}
-.limits-table th,
-.limits-table td {
-  text-align: left;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-.limits-table th {
-  background: var(--bg-soft);
-  color: var(--fg-soft);
-  font-weight: 600;
-  position: sticky;
-  top: 0;
-}
-.limits-table th.num,
-.limits-table td.num {
-  text-align: right;
-}
-.limits-table tbody tr:hover {
-  background: var(--bg-soft-2);
-}
-.limits-scopeid {
-  color: var(--fg-soft);
-}
 .limits-num {
-  width: 10ch;
+  width: 14ch;
   text-align: right;
   font-family: var(--mono);
 }
@@ -8322,17 +7521,6 @@ h6.doc-chunk-title {
 }
 .limits-amount-hint.invalid {
   color: var(--failed);
-}
-.limits-row-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-.limits-remove {
-  color: var(--failed);
-}
-.limits-row-err {
-  margin: 0;
 }
 
 /* limit crossing in the run terminal (TerminalTranscript): a colored banner
@@ -8933,26 +8121,6 @@ button.doc-ref-target.external {
  * /run notice of ACL-withheld tools. Themed via the --lc-* tokens
  * only, so light and dark both follow tokens.css.
  * ============================================================ */
-.acl-mode {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-1);
-  align-items: baseline;
-  font-size: var(--lc-text-sm);
-  color: var(--lc-text-muted);
-  background: var(--lc-surface-2);
-  border: 1px solid var(--lc-rule);
-  border-left: 3px solid var(--lc-accent);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-}
-.acl-mode-label {
-  color: var(--lc-text);
-  font-weight: 600;
-}
-.acl-tenant {
-  margin-top: 4px;
-}
 .acl-tab {
   display: flex;
   flex-direction: column;
@@ -8960,7 +8128,6 @@ button.doc-ref-target.external {
 }
 .acl-toolbar,
 .acl-form-row,
-.acl-editor-actions,
 .acl-text-tools {
   display: flex;
   flex-wrap: wrap;
@@ -8978,22 +8145,8 @@ button.doc-ref-target.external {
   font-size: var(--lc-text-sm);
   color: var(--lc-text-muted);
 }
-.acl-link {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--lc-link);
-  cursor: pointer;
-  font: inherit;
-}
-.acl-link:hover {
-  text-decoration: underline;
-}
 .acl-table td {
   vertical-align: top;
-}
-.acl-row-selected td {
-  background: var(--lc-accent-soft);
 }
 .acl-row-builtin td {
   color: var(--lc-text-muted);
@@ -9024,7 +8177,6 @@ button.doc-ref-target.external {
   vertical-align: middle;
 }
 .acl-panel,
-.acl-editor,
 .acl-answer {
   border: 1px solid var(--lc-rule);
   border-radius: var(--lc-radius);
@@ -9032,8 +8184,7 @@ button.doc-ref-target.external {
   padding: var(--lc-space-2);
   margin-top: var(--lc-space-1);
 }
-.acl-panel h3,
-.acl-editor h3 {
+.acl-panel h3 {
   margin: 0 0 var(--lc-space-1);
   font-size: var(--lc-text-md);
 }
@@ -9042,11 +8193,6 @@ button.doc-ref-target.external {
   margin: var(--lc-space-1) 0 4px;
   font-size: var(--lc-text-sm);
   color: var(--lc-text-muted);
-}
-.acl-panel-cols {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: var(--lc-space-2);
 }
 .acl-members,
 .acl-tree,
@@ -9068,18 +8214,6 @@ button.doc-ref-target.external {
 }
 .acl-tree li {
   padding: 2px 0;
-}
-.acl-editor-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--lc-space-1);
-}
-.acl-editor-head h3 {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
 }
 .acl-rule {
   border: 1px solid var(--lc-rule);
@@ -9289,106 +8423,165 @@ button.doc-ref-target.external {
 }
 
 /* ---- Review (RFC FS P1): the statement review queue ---- */
+/* The page is the two-pane console (components/console); these are its own parts.
+   It fills the content area like the Ontology page. */
+.review-page {
+  height: 100%;
+}
+/* The full filter form, folded under the toolbar until asked for: a compact grid
+   that wraps to the pane's width. */
+.review-filter-panel {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  max-height: 50%;
+  overflow: auto;
+}
 .review-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-1);
-  align-items: flex-end;
-  margin-bottom: var(--lc-space-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px 8px;
+  align-items: end;
 }
 .review-filter {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   font-size: var(--lc-text-xs);
   color: var(--lc-text-muted);
 }
 .review-filter input,
 .review-filter select {
-  min-width: 12ch;
-  max-width: 22ch;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 6px;
 }
 .review-filter-buttons {
   display: flex;
-  gap: var(--lc-space-1);
+  gap: 6px;
 }
-.review-toolbar {
+/* The active server filters, one chip each, so the list never hides what it shows. */
+.review-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.review-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 4px 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: var(--lc-text-xs);
+  overflow-wrap: anywhere;
+}
+.review-chip-label {
+  color: var(--fg-soft);
+}
+.review-chip button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.review-chip button:hover,
+.review-chip button:focus-visible {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+/* The count and the all-matching rulings: small, under the toolbar. */
+.review-result {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--lc-space-1);
-  padding: var(--lc-space-1) 0;
-  border-top: 1px solid var(--lc-rule);
-  border-bottom: 1px solid var(--lc-rule);
-  margin-bottom: var(--lc-space-2);
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
 }
-.review-toolbar-sep {
-  width: 1px;
-  align-self: stretch;
-  background: var(--lc-rule);
+.review-result > [role="status"] {
+  margin-right: auto;
+  font-size: var(--lc-text-xs);
 }
-.review-page button.danger {
-  color: var(--lc-danger);
-  border-color: var(--lc-danger);
+.review-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: var(--lc-text-xs);
+  text-align: left;
+  cursor: pointer;
 }
-/* The ruling dialog renders inside .review-page, so the outline rule above
-   (same specificity, later in the file) turned the modal's filled red button's
-   text red too: red on red. Keep the modal's filled look. */
-.review-modal .modal-buttons button.danger {
-  background: var(--lc-danger);
-  border-color: var(--lc-danger);
-  color: white;
+.review-link:hover {
+  text-decoration: underline;
+}
+.review-empty {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--fg-soft);
+  font-style: italic;
+}
+.review-more {
+  padding: 1px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.review-more:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* A group row is the tree's top level. */
+.review-group-row > .etree-row {
+  font-weight: 600;
+}
+.review-group-row > .etree-row code,
+.review-row code {
+  font-size: var(--lc-text-xs);
+}
+.review-row > .etree-row {
+  font-weight: 400;
+}
+/* The row the keys act on: an edge mark, apart from the selected (shown) row. */
+.review-row.focused > .etree-row {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.review-row .etree-icon input {
+  margin: 0;
+}
+.review-arrow {
+  color: var(--fg-soft);
+}
+.review-evidence {
+  outline: none;
+}
+.review-evidence:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.review-evidence ul {
+  margin: 0;
+  padding-left: var(--lc-space-2);
+}
+.review-evidence li + li {
+  margin-top: 4px;
+}
+.review-overview > section + section {
+  margin-top: var(--lc-space-3);
 }
 .review-modal .modal-buttons {
   margin-top: var(--lc-space-2);
-}
-.review-page button[aria-pressed="true"] {
-  border-color: var(--lc-accent);
-  color: var(--lc-accent);
-}
-.review-group {
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  margin-bottom: var(--lc-space-1);
-  padding: var(--lc-space-1);
-}
-.review-group-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--lc-space-1);
-}
-.review-group-toggle {
-  background: none;
-  border: none;
-  color: var(--lc-text);
-  cursor: pointer;
-  text-align: left;
-  padding: 0;
-  flex: 1 1 auto;
-  font-size: var(--lc-text-sm);
-}
-.review-group-count {
-  font-family: var(--lc-font-mono);
-  font-size: var(--lc-text-sm);
-  color: var(--lc-text-muted);
-}
-.review-table td {
-  vertical-align: top;
-}
-.review-row {
-  cursor: default;
-}
-.review-row.selected {
-  background: var(--lc-surface-2);
-}
-.review-row.focused {
-  box-shadow: inset 3px 0 0 var(--lc-accent);
-  background: var(--lc-surface-3);
-}
-.review-end {
-  max-width: 24ch;
-  overflow-wrap: anywhere;
 }
 .review-method {
   font-family: var(--lc-font-mono);
@@ -9419,11 +8612,6 @@ button.doc-ref-target.external {
 .review-audit.overturned {
   color: var(--lc-failed);
 }
-.review-audit-actions {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: 6px;
-}
 .review-audit-chip {
   margin: 8px 0;
 }
@@ -9437,11 +8625,6 @@ button.doc-ref-target.external {
   font-size: var(--lc-text-xs);
   color: var(--lc-text-muted);
   margin-top: 2px;
-}
-.review-evidence ul {
-  margin: 0;
-  padding-left: var(--lc-space-2);
-  font-size: var(--lc-text-xs);
 }
 .review-stale {
   color: var(--lc-running);
@@ -10281,10 +9464,6 @@ button.doc-ref-target.external {
 /* Narrow: one pane at a time in the console, the side panel over the body
    (below 960px of document, panel-over),
    the header on two lines (where the document is, then what it is). */
-.paths-console.narrow .paths-toolbar {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
 .paths-console.narrow .paths-view > .pane-rail {
   margin-right: 4px;
 }
@@ -10333,4 +9512,796 @@ button.doc-ref-target.external {
   .splitter > .splitter-handle::before {
     transition: none;
   }
+}
+
+/* ---- Danger buttons: one look across the Web UI -----------------------------
+ * A destructive action in a toolbar, a header or a row is QUIET: danger-coloured
+ * text on a soft danger border and tint, in the shape of the buttons beside it. Only
+ * the final confirm inside a dialog is FILLED, so the click that cannot be taken back
+ * is the one that looks it. Last in the sheet on purpose: it must win over the colour
+ * a context gives its ordinary buttons (.console-detail-actions button and kin), at
+ * the same specificity.
+ * ────────────────────────────────────────────────────────────────────────────── */
+/* The shape, for a danger button that has none of its own (the console's size).
+   :where() keeps it at zero specificity, so a context that shapes its buttons
+   (.ghost-btn, .modal-buttons button, a toolbar) keeps its shape. */
+:where(button.danger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid;
+  border-radius: var(--lc-radius-sm);
+  font: inherit;
+  font-size: var(--lc-text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.danger,
+.ghost-btn.danger {
+  color: var(--lc-danger);
+  border-color: color-mix(in srgb, var(--lc-danger) 55%, transparent);
+  background: color-mix(in srgb, var(--lc-danger) 8%, transparent);
+}
+button.danger:hover:not(:disabled),
+.ghost-btn.danger:hover:not(:disabled) {
+  border-color: var(--lc-danger);
+  background: color-mix(in srgb, var(--lc-danger) 16%, transparent);
+}
+button.danger:focus-visible {
+  outline: 2px solid var(--lc-danger);
+  outline-offset: 1px;
+}
+button.danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* The final confirm in a dialog: filled. */
+.modal-buttons button.danger {
+  background: var(--lc-danger);
+  border-color: var(--lc-danger);
+  color: #fff;
+}
+.modal-buttons button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-danger) 85%, #000);
+  border-color: color-mix(in srgb, var(--lc-danger) 85%, #000);
+}
+/* The erasure page's execute: the one irreversible control in the console. Filled
+   so it cannot be mistaken for the ordinary buttons beside it, and DISABLED by
+   default — it only lifts once a report for this exact subject has been read and
+   the identifier typed back — so its disabled look must read as off, not as red. */
+.danger-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--lc-danger);
+  border-radius: var(--lc-radius-sm);
+  background: var(--lc-danger);
+  color: #fff;
+  font: inherit;
+  font-size: var(--lc-text-sm);
+  cursor: pointer;
+}
+.danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-danger) 85%, #000);
+}
+.danger-btn:disabled {
+  background: transparent;
+  border-color: var(--lc-rule);
+  color: var(--lc-text-faint);
+  cursor: not-allowed;
+}
+
+/* Schedules (/schedules): a row's state dot, the detail's summary line. */
+.sched-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+  flex: none;
+}
+.etree-icon > .sched-dot {
+  margin: 4px;
+}
+.sched-dot-ok {
+  background: var(--lc-completed);
+}
+.sched-dot-failed {
+  background: var(--lc-failed);
+}
+.sched-dot-running {
+  background: var(--lc-running);
+}
+.sched-dot-paused {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--fg-soft);
+}
+.sched-dot-skipped {
+  background: var(--fg-soft);
+}
+.sched-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sched-soft {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.sched-hooks-block > * + * {
+  margin-top: 6px;
+}
+
+/* A console detail's tabs: an underline row, like the Memory page's. */
+.console-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 16px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.console-page .console-tabs button {
+  margin-bottom: -1px;
+  padding: 6px 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.console-page .console-tabs button:hover {
+  color: var(--fg);
+}
+.console-page .console-tabs button.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.console-page .console-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.console-tree-count {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+
+/* Integrations (/integrations): an empty family's section, the version list. */
+.console-section-empty > .etree-row {
+  opacity: 0.6;
+}
+.integ-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.integ-active {
+  color: var(--lc-completed);
+  font-size: var(--lc-text-xs);
+  font-weight: 600;
+}
+.integ-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.console-page .integ-version {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.console-page .integ-version:hover {
+  background: var(--bg);
+}
+.console-page .integ-version.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.integ-version-n {
+  min-width: 3ch;
+  font-weight: 600;
+}
+.integ-version code {
+  font-size: var(--lc-text-xs);
+  color: var(--fg-soft);
+}
+.integ-version-when {
+  margin-left: auto;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.integ-overview {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: baseline;
+}
+.integ-overview > li {
+  display: contents;
+}
+.integ-overview .settings-help {
+  margin: 0;
+}
+.volumes-agents {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Users (/access/users): the new-user and edit forms, the tokens head. */
+.users-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 28rem;
+}
+.users-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.users-form label > span {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.users-form-buttons {
+  display: flex;
+  gap: 8px;
+}
+.users-tokens-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+.users-pending > .etree-row {
+  color: var(--lc-running);
+}
+.users-subject {
+  font-family: var(--lc-font-mono);
+}
+
+/* Policies (/access/policies): the editor's marks line under the header. */
+.acl-editor-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.acl-editor-marks:empty {
+  display: none;
+}
+.console-detail-actions button > svg {
+  vertical-align: -2px;
+  margin-right: 3px;
+}
+
+/* Simulator (/access/simulator): the question pane, and the answer drawn flat in
+   the detail pane rather than as a card. */
+.acl-sim-pane .acl-sim-question {
+  font-size: var(--lc-text-sm);
+}
+.console-detail-body > .acl-answer {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+/* Tokens (/access/tokens): the show-once secret sits above the detail pane. */
+.tokens-reveal {
+  margin: 8px 8px 0;
+  flex: none;
+}
+.console-detail-body.token-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Limits (/limits): the tenant focus in the title line, a budget's use bar, its
+   ceiling fields, and the over-hard mark. */
+.console-title .limits-tenant {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.limits-bar {
+  height: 6px;
+  max-width: 32rem;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+.limits-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--lc-completed);
+}
+.limits-bar-soft > span {
+  background: var(--lc-running);
+}
+.limits-bar-hard > span {
+  background: var(--lc-failed);
+}
+.limits-ceilings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.limits-ceilings label,
+.users-form label:has(.limits-amount) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.limits-ceilings label > span {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.limits-mark-hard {
+  color: var(--lc-failed);
+}
+
+/* Routing (/routing): the tree's model column, the tier detail's state word, a
+   card title that opens its tier, and a provider's list of cascades. */
+.routing-tree-model {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--lc-font-mono);
+}
+.etree-icon > .routing-dot {
+  margin: 4px;
+}
+.routing-state {
+  color: var(--fg-soft);
+}
+.routing-cascade-detail {
+  max-width: 40rem;
+}
+.console-page .routing-tier-open {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.console-page .routing-tier-open:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.routing-uses {
+  margin: 0;
+  padding-left: 18px;
+}
+.routing-uses li + li {
+  margin-top: 4px;
+}
+.console-page .routing-use {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+.console-page .routing-provider-chip {
+  cursor: pointer;
+}
+
+/* Credentials (/credentials, /me/credentials): notes above the detail pane, the
+   forms' longer field labels, the retired-version buttons. */
+.cred-notes {
+  margin: 8px 8px 0;
+  flex: none;
+}
+.cred-form {
+  max-width: 36rem;
+}
+.cred-form input:disabled,
+.cred-form select:disabled {
+  opacity: 0.7;
+}
+.cred-versions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Library (@loomcycle/library): the left pane, a folder row, the detail's summary
+   and shown-version lines, the definition, and the versions list. */
+.lib-left {
+  min-height: 0;
+}
+.lib-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs, 11px);
+  white-space: nowrap;
+}
+.lib-folder > .etree-row > .etree-name {
+  color: var(--fg-soft);
+}
+.lib-help {
+  color: var(--fg-soft);
+}
+.lib-summary,
+.lib-shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lib-shown-version {
+  font-weight: 600;
+}
+.lib-definition {
+  min-width: 0;
+}
+.lib-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lib-version {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lib-version:hover {
+  background: var(--bg);
+}
+.lib-version.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.lib-version.retired .lib-version-n {
+  color: var(--fg-soft);
+  text-decoration: line-through;
+}
+.lib-version-branch {
+  color: var(--fg-soft);
+}
+.lib-version-n {
+  min-width: 3.5ch;
+  font-weight: 600;
+}
+.lib-version-id,
+.lib-version-when {
+  color: var(--fg-soft);
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+}
+.lib-version-when {
+  margin-left: auto;
+}
+
+/* Teams (/teams): the detail's notes, and the editor | diagram split under its
+   header. */
+.teams-notes {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+.teams-notes .settings-help {
+  margin: 0;
+}
+.teams-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.teams-pre {
+  white-space: pre-wrap;
+}
+.teams-work {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 12px 12px;
+}
+.teams-work > .splitter {
+  height: 100%;
+}
+.teams-editor-col,
+.teams-diagram-col {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.teams-editor-col {
+  padding-right: 8px;
+}
+.teams-diagram-col {
+  padding-left: 8px;
+}
+.teams-create-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+.teams-create-row input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.teams-editor-col > details {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+}
+.teams-diagram-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.teams-highlight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.teams-highlight input {
+  width: 10rem;
+}
+.teams-diagram-box {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.teams-diagram-svg {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.teams-diagram-source {
+  margin-top: 8px;
+}
+.teams-diagram-source pre {
+  margin-top: 8px;
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: var(--mono, monospace);
+  font-size: var(--lc-text-xs);
+  white-space: pre;
+}
+
+/* Interrupts (/interrupts): the question and its context in the detail pane,
+   the answer form, and a high-priority section. */
+.interrupt-q {
+  margin: 0;
+  font-size: var(--lc-text-base);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.interrupt-ctx {
+  padding: 8px 10px;
+  border-left: 3px solid var(--border);
+  color: var(--fg-soft);
+  white-space: pre-wrap;
+}
+.interrupt-answer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 40rem;
+}
+.interrupt-section-urgent > .etree-row,
+.interrupt-section-high > .etree-row {
+  color: var(--lc-failed);
+}
+
+/* Runs (/agents): the run tree's one-line rows — caret, status dot, agent,
+   marks, age — on the console's look; a running row's dot pulses, and a row
+   waiting on a channel or a person keeps its tint. Child runs hang under the
+   run that started them, a thin guide marking the level. */
+.tree .children {
+  margin-left: 11px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+.node {
+  margin: 0;
+}
+.node > .run-row {
+  display: grid;
+  grid-template-columns: 16px 10px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 6px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font-size: var(--lc-text-sm);
+}
+.node > .run-row:hover {
+  background: var(--bg);
+}
+.node.selected > .run-row {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.node > .run-row .tree-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.node > .run-row .tree-caret svg {
+  transition: transform 0.1s ease;
+}
+.node > .run-row .tree-caret[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.run-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg-soft);
+}
+.run-dot-running {
+  background: var(--accent);
+  animation: run-dot-pulse 1.6s ease-in-out infinite;
+}
+.run-dot-completed {
+  background: var(--lc-completed);
+}
+.run-dot-failed,
+.run-dot-rejected {
+  background: var(--lc-failed);
+}
+.run-dot-cancelled {
+  background: var(--lc-cancelled);
+}
+.run-dot-queued,
+.run-dot-configured {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--fg-soft);
+}
+@keyframes run-dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-dot-running {
+    animation: none;
+  }
+}
+.node > .run-row .agent-link {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.node > .run-row .agent-link:hover {
+  color: var(--accent);
+}
+.run-marks {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.node > .run-row .time {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  white-space: nowrap;
+}
+.runs-filter select {
+  font-size: var(--lc-text-sm);
+}
+
+/* The run pane: the run's breadcrumb as the console's header line, a flat
+   header, and its actions as console buttons. */
+.run-pane > .agent-detail {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 14px 14px;
+}
+.run-pane > .agent-detail > .crumbs-bar {
+  min-height: 40px;
+  margin: 0 -14px 10px;
+  padding: 4px 14px;
+  box-sizing: border-box;
+}
+.run-pane .agent-header {
+  padding: 0 0 10px;
+  margin-bottom: 8px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.run-pane .cancel-btn,
+.run-pane .resume-btn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: var(--lc-text-xs);
+  text-decoration: none;
+}
+.run-pane .cancel-btn {
+  background: transparent;
+  color: var(--lc-failed);
+  border: 1px solid color-mix(in srgb, var(--lc-failed) 55%, transparent);
+}
+.run-pane .cancel-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lc-failed) 12%, transparent);
+}
+.run-pane .resume-btn {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+/* New run (/run): the form column and the live terminal as console panes; the
+   fan-out grid and the orchestrator tree in one full-width pane. */
+.run-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.run-form-body > * + * {
+  margin-top: 0;
+}
+.run-live-pane > .live-run-pane {
+  border: none;
+  border-radius: 0;
+}
+.run-mode-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
 }

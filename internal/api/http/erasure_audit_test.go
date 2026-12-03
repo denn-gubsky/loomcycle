@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -158,7 +159,7 @@ func TestErasureConnector_RecordsTheSameAuditAsHTTP(t *testing.T) {
 	sink := &recordingSink{}
 	s := &Server{store: memStoreForTest(t)}
 	s.SetEraseAudit(sink)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "t1", Subject: "ops", TokenSuffix: "abc123"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "t1", Subject: "ops", TokenSuffix: "abc123"})
 
 	if _, err := s.ErasureExecute(ctx, erasure.ExecuteRequest{Tenant: "t1", Subject: "alice", Confirm: "alice"}); err != nil {
 		t.Fatalf("execute: %v", err)

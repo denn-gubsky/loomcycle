@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -21,7 +22,7 @@ import (
 // seedMCPDef creates and (optionally) promotes one MCP server def.
 func seedMCPDef(t *testing.T, s store.Store, defID, tenant, name, url string, active, retired bool) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	def, _ := json.Marshal(map[string]any{"transport": "streamable-http", "url": url,
 		"headers": map[string]string{"X-Api-Key": "${LOOMCYCLE_K}"}})
 	if _, err := s.MCPServerDefCreate(ctx, store.MCPServerDefRow{DefID: defID, TenantID: tenant, Name: name, Definition: def}); err != nil {
@@ -183,7 +184,7 @@ func TestRehydrate_ConcurrentRetireIsNotUndone(t *testing.T) {
 	g := newGatedMCPDefStore(s, false)
 	reg := loommcp.NewDynamicRegistry()
 	tool := &MCPServerDef{Store: g, Cfg: &config.Config{}, Registry: reg}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_admin"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin"})
 
 	g.arm()
 	rehydrated := make(chan error, 1)
@@ -228,7 +229,7 @@ func TestRehydrate_ConcurrentPromoteKeepsTheNewVersion(t *testing.T) {
 	g := newGatedMCPDefStore(s, true)
 	reg := loommcp.NewDynamicRegistry()
 	tool := &MCPServerDef{Store: g, Cfg: &config.Config{}, Registry: reg}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_admin"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin"})
 
 	g.arm()
 	rehydrated := make(chan error, 1)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -27,7 +28,7 @@ func teamSkillTool(t *testing.T, inTeam bool) *SkillTool {
 }
 
 func teamSkillCtx(skills ...string) context.Context {
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Tools: []string{"Read", "Skill"}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Tools: []string{"Read", "Skill"}})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.ToolPatterns = []string{"Read", "Skill"} })
 	return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: skills} })
 }
@@ -92,7 +93,7 @@ func TestSkillTool_TeamSkillIsUnreachableToAnyOtherCaller(t *testing.T) {
 
 func TestSkillTool_TeamSkillCannotWidenTheAgentsTools(t *testing.T) {
 	tool := teamSkillTool(t, true)
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Tools: []string{"Skill"}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Tools: []string{"Skill"}})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.ToolPatterns = []string{"Skill"} })
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: []string{"./style"}}

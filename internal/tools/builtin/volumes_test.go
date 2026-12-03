@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -15,7 +16,7 @@ import (
 // ctx. (Active=true is what puts the file tools on the volume path; an inactive
 // policy would fall back to the construction-time Root — the legacy jail.)
 func ctxWith(bindings ...tools.VolumeBinding) context.Context {
-	return tools.WithRunPolicy(context.Background(), tools.RunPolicy{Volumes: tools.VolumePolicyValue{Active: true, Bindings: bindings}})
+	return tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Volumes: tools.VolumePolicyValue{Active: true, Bindings: bindings}})
 }
 
 // realDir EvalSymlinks's a fresh temp dir so a /var→/private/var (macOS) root
@@ -320,7 +321,7 @@ func TestRead_ActiveEmptyPolicyRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Active, zero bindings → deny.
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Volumes: tools.VolumePolicyValue{Active: true}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Volumes: tools.VolumePolicyValue{Active: true}})
 	r := &Read{}
 	body, _ := json.Marshal(map[string]string{"path": filepath.Join(root, "f.txt")})
 	res, err := r.Execute(ctx, body)

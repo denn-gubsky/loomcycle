@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -140,7 +141,7 @@ func TestAgentDefCreate_GitRemoteCeiling(t *testing.T) {
 	// An operator mints an agent that may push; a fetch-only author may fork
 	// it keeping push (the forked version's), but cannot fork a fetch-only
 	// version into a pusher.
-	op := operatorPlane(context.Background())
+	op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 	op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 	if res, _ := tool.Execute(op, json.RawMessage(`{"op":"create","name":"sdlc/releaser","promote":true,
 		"overlay":{"history_scope":["user"],"git_remote":["fetch","push"]}}`)); res.IsError {

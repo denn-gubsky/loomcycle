@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -77,7 +78,7 @@ func TestMemory_CursorOpsRequireConsolidationGrant(t *testing.T) {
 // id and the instant it settled — the exact pair cursor_scan must hand back.
 func seedSettledChat(t *testing.T, tool *Memory, tenantID, agent, userID string) (string, time.Time) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := tool.Store.CreateSession(ctx, tenantID, agent, userID)
 	if err != nil {
 		t.Fatalf("CreateSession(%s/%s): %v", agent, userID, err)
@@ -101,7 +102,7 @@ func seedSettledChat(t *testing.T, tool *Memory, tenantID, agent, userID string)
 // tool's own advance guard.
 func setWatermark(t *testing.T, tool *Memory, scopeID string, at time.Time, sessionID string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	if _, _, err := tool.Store.MemoryCursorLease(ctx, "", store.MemoryScopeUser, scopeID, "test-owner", time.Now().UTC(), time.Minute); err != nil {
 		t.Fatalf("lease %s: %v", scopeID, err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -11,7 +12,7 @@ import (
 // or forwarded by reference, and the child gets the label. A kind that only
 // looks like one (upper case, too long) is dropped as any unknown kind is.
 func TestAgentTool_SpawnKeepsAnExtensionKindWrittenOrForwarded(t *testing.T) {
-	ctx := tools.WithRunUntrusted(context.Background(), []tools.UntrustedInput{
+	ctx := tools.WithRunUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), []tools.UntrustedInput{
 		{Kind: "x-feed", Text: "forwarded"},
 		{Kind: "x-Feed", Text: "forwarded, bad label"},
 	})

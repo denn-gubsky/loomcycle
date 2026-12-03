@@ -270,6 +270,39 @@ func (s *ReplicasSweeper) reapReplica(ctx context.Context, replicaID string) err
 	return nil
 }
 
+// reapIncarnation reaps what an earlier process under the same replica id
+// left behind, for a process that has just claimed the id (Heartbeat.Claim):
+// its running runs started before startedBefore are failed as a dead
+// replica's are, and their per-user slots given back by the quota reap. The
+// replica row is the new process's and stays, and its queued runs stay too:
+// the booting process queues them again (RestartQueuedRuns). A paused run is
+// left for the resume pass, as reapReplica leaves it; so is a no-trace run,
+// which FailLostNoTraceRuns ends with its own reason.
+func (s *ReplicasSweeper) reapIncarnation(ctx context.Context, replicaID string, startedBefore time.Time) error {
+	markRes, err := s.pool.Exec(ctx, `
+		UPDATE runs
+		   SET status = 'failed',
+		       completed_at = now(),
+		       error = 'owner replica died',
+		       stop_reason = 'replica_died'
+		 WHERE replica_id = $1
+		   AND status = 'running'
+		   AND COALESCE(pause_state, 'running') <> 'paused'
+		   AND COALESCE(retention, '') <> 'none'
+		   AND started_at < $2
+	`, replicaID, startedBefore.UTC())
+	if err != nil {
+		return fmt.Errorf("mark the earlier process's runs failed: %w", err)
+	}
+	if n := markRes.RowsAffected(); n > 0 {
+		s.logger.Warn("coord: replica restarted under the same id: failed the earlier process's runs", "replica", replicaID, "runs", n)
+	}
+	if err := s.reapQuotas(ctx, replicaID); err != nil {
+		return fmt.Errorf("quota reap: %w", err)
+	}
+	return nil
+}
+
 // reapQuotas executes step 2b — per-user run count + per-user
 // user_quotas decrement. Extracted from reapReplica so the
 // markedRuns > 0 gate stays clean.

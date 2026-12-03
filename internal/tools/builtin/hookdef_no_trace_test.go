@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
@@ -17,7 +18,7 @@ import (
 // AgentDef tool would have.
 func seedAgentVersion(t *testing.T, st store.Store, tenant, name, def string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	row, err := st.AgentDefCreate(ctx, store.AgentDefRow{
 		DefID: mintDefID(), Name: name, Definition: json.RawMessage(def), TenantID: tenant, ContentSHA256: "sha256:" + name,
 	})

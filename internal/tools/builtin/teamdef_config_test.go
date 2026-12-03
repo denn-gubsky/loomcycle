@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
@@ -32,7 +33,7 @@ func configTeams(pairs ...string) map[string]config.Team {
 // real caller (Server.ReconcileConfigTeams) stamps: any agent name, every
 // tool, every skill. api/http tests the reconcile through the real one.
 func operatorGrants() context.Context {
-	return tools.UpdateRunPolicy(context.Background(), func(rp *tools.RunPolicy) {
+	return tools.UpdateRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), func(rp *tools.RunPolicy) {
 		rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}}
 		rp.Skill = tools.SkillPolicyValue{Granted: true}
 		rp.Tools = []string{"*"}
@@ -175,7 +176,7 @@ func TestReconcileConfigTeams_AnOperatorsOwnSharedTeamIsNeitherReplacedNorRetire
 func TestReconcileConfigTeams_ATenantsOwnVersionIsUntouched(t *testing.T) {
 	tool, _, done := teamDefFixture(t)
 	defer done()
-	acme := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"})
+	acme := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"})
 	own := createTeam(t, tool, acme, "review", validTeamGraph)
 
 	reconcile(t, tool, configTeams("review", cappedTeamGraph))
@@ -312,7 +313,7 @@ func TestConfigTeamGuard_ATenantForksAConfiguredTeamAndEditsItsFork(t *testing.T
 	tool, _, done := teamDefFixture(t)
 	defer done()
 	reconcile(t, tool, configTeams("review", validTeamGraph))
-	acme := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"})
+	acme := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"})
 
 	res, _ := tool.Execute(acme, json.RawMessage(`{"op":"fork","name":"review","overlay":{"max_iterations":4}}`))
 	if res.IsError {

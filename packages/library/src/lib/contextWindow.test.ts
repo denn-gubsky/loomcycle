@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { EntryList } from "../components/LineagePanel";
+import LineagePanel from "../components/LineagePanel";
+import { LibraryDataProvider, type LibraryDataLayer } from "./dataLayer";
 import type { LibraryEntry } from "../types";
 import { contextWindowLabel } from "./contextWindow";
 
@@ -20,7 +21,7 @@ describe("contextWindowLabel", () => {
   });
 });
 
-describe("EntryList", () => {
+describe("LineagePanel", () => {
   const entry = (name: string, context_window?: number): LibraryEntry => ({
     name,
     source: "static-only",
@@ -29,16 +30,38 @@ describe("EntryList", () => {
     version_count: 0,
     context_window,
   });
-
-  it("shows each agent's context window, and nothing for an unknown one", () => {
-    const html = renderToStaticMarkup(
-      createElement(EntryList, {
-        entries: [entry("big", 200000), entry("unknown")],
-        selectedName: "",
-        onSelect: () => {},
+  // A server render runs no effects, so the data layer is never called; the
+  // splitter reads its stored width, so a node test gets an empty storage.
+  const data = {} as LibraryDataLayer;
+  if (typeof globalThis.localStorage === "undefined") {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+  }
+  const render = (entries: LibraryEntry[]) =>
+    renderToStaticMarkup(
+      createElement(LibraryDataProvider, {
+        value: data,
+        children: createElement(LineagePanel, {
+          kind: "agentdef",
+          kindLabel: "agents",
+          entries,
+          splitterStorageKey: "t",
+          renderDefinition: () => null,
+        }),
       }),
     );
-    expect(html).toContain("ctx 200k");
-    expect(html.match(/def-chip-ctx/g)?.length).toBe(1);
+
+  it("shows the selected agent's context window, and nothing for an unknown one", () => {
+    expect(render([entry("big", 200000), entry("unknown")])).toContain("context window 200k");
+    expect(render([entry("unknown")])).not.toContain("context window");
+  });
+
+  it("draws the names as a prefix tree, the folders with their counts", () => {
+    const html = render([entry("chat/high"), entry("chat/medium"), entry("solo")]);
+    expect(html).toContain(">chat/<");
+    expect(html).toMatch(/>chat\/<\/span><span class="etree-count">2</);
+    expect(html).toContain(">solo<");
   });
 });

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -109,10 +110,10 @@ func TestRunOnce_QueuedRunIsRegisteredReportedAndStarts(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
 
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds the slot")})
 	_, holderRun := holder.ids(t)
 
-	queued := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("waits")})
+	queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("waits")})
 	agentID, runID := queued.ids(t)
 	if got, err := s.store.GetRun(context.Background(), runID); err != nil || got.Status != store.RunQueued {
 		t.Fatalf("queued run's row = %q (%v), want queued", got.Status, err)
@@ -167,7 +168,7 @@ func TestRunOnce_QueuedRunIsRegisteredReportedAndStarts(t *testing.T) {
 func TestRunOnce_AdmissionRejectRefusesWithoutARow(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
 	err := s.RunOnce(context.Background(), runner.RunInput{
@@ -191,10 +192,10 @@ func TestRunOnce_AdmissionRejectRefusesWithoutARow(t *testing.T) {
 func TestRunOnce_CancelledWhileQueuedEndsCancelled(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
-	queued := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("waits")})
+	queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("waits")})
 	agentID, runID := queued.ids(t)
 	if _, ok := s.cancelReg.Cancel(agentID, "test"); !ok {
 		t.Fatal("cancel registry has no entry for the queued run")
@@ -215,10 +216,10 @@ func TestRunOnce_CancelledWhileQueuedEndsCancelled(t *testing.T) {
 func TestRunOnce_OverUserCapQueues(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 4)
 	s.sem = concurrency.New(4, 8, 0).WithPerUserCap(1).WithQueuedPerUserCap(2)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", UserID: "u", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", UserID: "u", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
-	queued := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", UserID: "u", Segments: oneUserSeg("waits")})
+	queued := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", UserID: "u", Segments: oneUserSeg("waits")})
 	_, runID := queued.ids(t)
 	q := queued.waitEvents(t, providers.EventQueued, 1)
 	if len(q) != 1 || q[0].Admission.Reason != "user_cap" || q[0].Admission.Position != 1 {
@@ -239,7 +240,7 @@ func TestRunOnce_OverUserCapQueues(t *testing.T) {
 func TestHandleRuns_QueuedRunStreamsWhileItWaits(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 
 	ts := httptest.NewServer(s.Mux())
@@ -302,7 +303,7 @@ func TestHandleRuns_QueuedRunStreamsWhileItWaits(t *testing.T) {
 func TestHandleRuns_AdmissionRejectAnswers429(t *testing.T) {
 	s, gate := newGatedBatchServer(t, 1)
 	s.sem = concurrency.New(1, 8, 0)
-	holder := startRunOnce(s, context.Background(), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
+	holder := startRunOnce(s, authz.WithMode(context.Background(), authz.ModeCompat), runner.RunInput{Agent: "r", Segments: oneUserSeg("holds")})
 	holder.ids(t)
 	rec := doJSON(t, s, "POST", "/v1/runs", `{"agent":"r","admission":"reject","segments":[{"role":"user","content":[{"type":"trusted-text","text":"x"}]}]}`)
 	if rec.Code != http.StatusTooManyRequests {

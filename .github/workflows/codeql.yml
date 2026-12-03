@@ -60,6 +60,12 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          # Self-hosted runners share one VM (39 GB, 12 cores) between several
+          # jobs; CodeQL sizes itself from the whole host (--ram ~37 GB) and was
+          # OOM-killed (exit 137). Cap it there; GitHub-hosted keeps defaults
+          # (an empty input means "not set").
+          ram: ${{ runner.environment == 'self-hosted' && '8192' || '' }}
+          threads: ${{ runner.environment == 'self-hosted' && '4' || '' }}
           config: |
             paths-ignore:
               - "**/node_modules"
@@ -78,3 +84,6 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{ matrix.language }}"
+          # Same cap as init (see the comment there).
+          ram: ${{ runner.environment == 'self-hosted' && '8192' || '' }}
+          threads: ${{ runner.environment == 'self-hosted' && '4' || '' }}

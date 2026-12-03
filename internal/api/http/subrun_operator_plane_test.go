@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -31,7 +32,7 @@ import (
 // unauthenticated-operator marker is on it too).
 func TestPrepareSubRun_ChildCarriesNoOperatorPlaneAuthority(t *testing.T) {
 	h := newReviewHarness(t)
-	parent := tools.WithRunID(substrateAdminCtx(context.Background()), "r_walk")
+	parent := tools.WithRunID(substrateAdminCtx(authz.WithMode(context.Background(), authz.ModeCompat)), "r_walk")
 	if tools.CallerTier(parent) != tools.TierOperatorPlane || !tools.IsUnauthenticatedOperator(parent) ||
 		!tools.OperatorTokenDefPolicy(parent).Admin || len(tools.ScheduleDefPolicy(parent).Scopes) == 0 {
 		t.Fatal("fixture: the operator plane no longer stamps what this test strips; re-derive the fixture")

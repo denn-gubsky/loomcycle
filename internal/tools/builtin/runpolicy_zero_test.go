@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -29,7 +30,7 @@ func TestNoRunPolicy_EveryGrantGatedToolRefuses(t *testing.T) {
 	}{{Name: "doc/guide", Tools: []string{"Skill"}, Body: "GUIDE"}})
 	cfg := &config.Config{}
 
-	bare := tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{
+	bare := tools.WithRunID(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
 		UserID: "u1", AgentID: "a_new_entry", RootRunID: "r_new_entry",
 	}), "r_new_entry")
 	bare = tools.WithAgentName(bare, "newcomer")

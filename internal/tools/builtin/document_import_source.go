@@ -496,6 +496,13 @@ var errProvenanceConflict = errors.New("the document's root was changed by a con
 // The caller holds the document's editions lock: a re-import and mark_source
 // both take it, so of two revisions one reads the other's result.
 func (d *Document) reviseProvenance(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, rootID string, next map[string]any) (bool, error) {
+	// The editions lock orders this against other imports, not against update_chunk;
+	// its lease keeps an update from landing between the claim and the body (F-5).
+	release, err := d.holdChunkUpdateLease(ctx, key, rootID)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	row, ok, err := d.getChunkRow(ctx, key, rootID)
 	if err != nil {
 		return false, err

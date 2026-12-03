@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -191,7 +192,7 @@ func TestAgentDefCreate_WorkspaceCeiling(t *testing.T) {
 	// An operator mints an agent that may open and write on the host engine;
 	// a read-only author may fork it keeping that (the forked version's), but
 	// cannot fork its own read-only version into a writer.
-	op := operatorPlane(context.Background())
+	op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 	op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 	if res, _ := tool.Execute(op, json.RawMessage(`{"op":"create","name":"sdlc/builder","promote":true,
 		"overlay":{"history_scope":["user"],"workspace":{"ops":["read","write"],"open":true,"engine":"host"}}}`)); res.IsError {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -37,7 +38,7 @@ func a2aAgentDefFixture(t *testing.T) (*A2AAgentDef, context.Context, func()) {
 		MaxDefinitionBytes:  131072,
 		MaxDescriptionBytes: 8192,
 	}
-	ctx := tools.WithAgentName(context.Background(), "a2a-orchestrator")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "a2a-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
 	ctx = tools.WithA2AAgentDefPolicy(ctx, tools.A2AAgentDefPolicyValue{
 		Scopes:   []string{"any"},

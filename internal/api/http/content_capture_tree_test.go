@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -52,7 +53,7 @@ func TestPrepareSubRun_ANeverChildMarksItsAnswerNotCaptured(t *testing.T) {
 			cfg.Agents["child"] = c
 		}
 		srv, _ := makeServer(t, &childRouter{}, cfg)
-		ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_parent", UserID: "alice"})
+		ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_parent", UserID: "alice"})
 		ctx, mark := tools.WithContentMark(ctx)
 		prep, err := srv.prepareSubRun(ctx, "child", "", "hi", "", false, func(providers.Event) {})
 		if err != nil {
@@ -78,7 +79,7 @@ func TestPrepareSubRun_ANeverChildMarksItsAnswerNotCaptured(t *testing.T) {
 func TestResidentHandBack_ANeverChildsTurnIsMarkedNotCaptured(t *testing.T) {
 	srv, _ := makeServer(t, &childRouter{}, noTraceConfig())
 	call := func(hand func(ctx context.Context)) *tools.ContentMark {
-		ctx, mark := tools.WithContentMark(context.Background())
+		ctx, mark := tools.WithContentMark(authz.WithMode(context.Background(), authz.ModeCompat))
 		hand(ctx)
 		return mark
 	}
@@ -109,7 +110,7 @@ func TestResidentHandBack_ANeverChildsTurnIsMarkedNotCaptured(t *testing.T) {
 // it as the live run did.
 func TestReplayTranscript_KeepsTheNotCapturedMarkOfAStoredResult(t *testing.T) {
 	srv, _ := makeServer(t, &childRouter{}, noTraceConfig())
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	sess, err := srv.store.CreateSession(ctx, "", "parent", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +157,7 @@ func TestResumePausedRuns_AResumedChildOfANeverParentCapturesNothing(t *testing.
 			parentDef.Telemetry = &config.AgentTelemetry{ContentCapture: config.AgentContentCaptureNever}
 		}
 		s.cfg().Agents["launcher"] = parentDef
-		ctx := context.Background()
+		ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 		file := func(agent string, ident store.RunIdentity) store.Run {
 			sess, err := st.CreateSession(ctx, "acme", agent, "alice")
 			if err != nil {

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -263,7 +264,7 @@ func renamePostgresFixture(t *testing.T) (*Document, context.Context) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "doc-rename-pg")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-rename-pg")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u-rename-pg", TenantID: "tnt-rename-pg"})
 	key, _, err := d.resolveScope(ctx, "user")
 	if err != nil {

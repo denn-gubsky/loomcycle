@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -64,7 +65,7 @@ func TestAgentDefCreate_MemberMayNotSetListen(t *testing.T) {
 // The operator plane is not narrowed: it may author a listening agent.
 func TestAgentDefCreate_OperatorMaySetListen(t *testing.T) {
 	tool, _ := ceilingFixture(t)
-	op := operatorPlane(context.Background())
+	op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 	op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 	if res := agentDefOp(t, tool, op, "create", "sdlc/listener", `{"channels":{"listen":["app/events"]}}`); res.IsError {
 		t.Fatalf("operator plane: refused: %s", res.Text)

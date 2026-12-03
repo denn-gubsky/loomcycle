@@ -281,20 +281,33 @@ func (s *Server) holdsOtherGateIdentity(ctx context.Context, tenant, subject, ga
 }
 
 // unlinkThroughGate ends what the gate gave the user and nothing else: the
-// tokens it issued, the memberships of its own groups, and the identity
-// (sessions made through it end on their next request, the identity binding
-// gone). Tokens go first and again last, so a token an assertion minted while
-// the unlink ran does not outlive it; the identity goes before the second
-// pass, so a retried revoke still finds it when an earlier step failed.
+// app sign-ins made through it, the tokens it issued, the memberships of its
+// own groups, the Web UI sessions it signed in (and with them every
+// unredeemed code those sessions approved), and the identity. Sign-ins and
+// tokens go first and again last, so one a code exchange or an assertion made
+// while the unlink ran does not outlive it; a code exchange that writes its
+// family after the last pass meets a dead session and a gone identity on its
+// own re-check (oauthCodeGrant, codeSessionLive) and ends itself. The
+// identity goes before the second pass, so a retried revoke still finds it
+// when an earlier step failed.
 func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenant, subject, reason string) error {
+	if err := s.endGateAppSignIns(ctx, tenant, subject, g.Name); err != nil {
+		return err
+	}
 	if err := s.retireGateTokensBeyond(ctx, tenant, subject, g.Name, 0); err != nil {
 		return err
 	}
 	if _, _, err := s.syncGroups(ctx, g, tenant, subject, nil); err != nil {
 		return err
 	}
+	if _, err := s.store.UISessionRevokeSubjectGate(ctx, tenant, subject, g.Name, time.Now().UTC()); err != nil {
+		return err
+	}
 	removed, err := s.store.UserIdentityDelete(ctx, tenant, subject, g.Name)
 	if err != nil {
+		return err
+	}
+	if err := s.endGateAppSignIns(ctx, tenant, subject, g.Name); err != nil {
 		return err
 	}
 	if err := s.retireGateTokensBeyond(ctx, tenant, subject, g.Name, 0); err != nil {
@@ -305,6 +318,16 @@ func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenan
 			TargetSubject: subject, ActorSubject: "gate:" + g.Name, AuthReason: reason})
 	}
 	return nil
+}
+
+// endGateAppSignIns revokes the user's app sign-ins (refresh-token families)
+// made through gate. Without it the refresh path, which asks only that the
+// user is active and the gate configured, kept minting for a gate whose word
+// had ended the person's identity there. The access tokens those families
+// issued carry the gate as their issuer, so the gate-token pass retires them.
+func (s *Server) endGateAppSignIns(ctx context.Context, tenant, subject, gate string) error {
+	_, err := s.store.OAuthFamilyRevokeSubjectGate(ctx, tenant, subject, gate, oauthRevokeGateUnlinked, time.Now().UTC())
+	return err
 }
 
 // removeThroughGate starts a removal on the gate's own removal policy.

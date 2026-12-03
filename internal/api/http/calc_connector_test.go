@@ -12,6 +12,7 @@ import (
 
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -32,7 +33,7 @@ func calcServer(t *testing.T) *Server {
 // arithmetic, not a float sum.
 func TestServerCalc_AnswersWithTheToolsResult(t *testing.T) {
 	s := calcServer(t)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob"})
 	res, err := s.Calc(ctx, []byte(`{"expr":"0.1 + 0.2"}`))
 	if err != nil || res.IsError {
 		t.Fatalf("Calc = %+v, %v", res, err)
@@ -49,7 +50,7 @@ func TestServerCalc_EachCallTakesOneUnitOfTheTokensRunRate(t *testing.T) {
 	s := calcServer(t)
 	p := auth.Principal{TenantID: "acme", Subject: "rita",
 		Restrictions: auth.Restrictions{Rate: &auth.RateLimit{PerMinute: 1, Burst: 2}}}
-	ctx := auth.WithPrincipal(context.Background(), p)
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
 	for i := 0; i < 2; i++ {
 		if res, err := s.Calc(ctx, []byte(`{"expr":"1 + 1"}`)); err != nil || res.IsError {
 			t.Fatalf("call %d within the rate = %+v, %v", i+1, res, err)
@@ -66,7 +67,7 @@ func TestServerCalc_EachCallTakesOneUnitOfTheTokensRunRate(t *testing.T) {
 // why, whatever the tool itself would make of it, and before the tool runs.
 func TestServerCalc_RefusesDataByReferenceOutsideARun(t *testing.T) {
 	s := calcServer(t)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob"})
 	for _, in := range []string{
 		`{"expr":"sum(t)","from":{"t":"volume:data.csv"}}`,
 		`{"expr":"1 + 1","to":"memory:user/out"}`,
@@ -95,7 +96,7 @@ func TestServerCalc_RefusesDataByReferenceOutsideARun(t *testing.T) {
 func callCalcOverMCP(t *testing.T, s *Server, p auth.Principal, args string) (*loommcp.Error, loommcp.CallToolResult) {
 	t.Helper()
 	mcpSrv := lcmcp.New(lcmcp.Config{Connector: s, Logger: slog.New(slog.DiscardHandler)})
-	ctx, cancel := context.WithTimeout(auth.WithPrincipal(context.Background(), p), 10*time.Second)
+	ctx, cancel := context.WithTimeout(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), 10*time.Second)
 	defer cancel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"calc","arguments":` + args + `}}` + "\n"
 	var stdout bytes.Buffer

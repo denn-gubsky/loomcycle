@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -31,7 +32,7 @@ func pgVectorStoreOrSkip(t *testing.T) (*postgres.Store, *pgxpool.Pool) {
 	if dsn == "" || os.Getenv("LOOMCYCLE_TEST_PG_VECTOR") != "1" {
 		t.Skip("set LOOMCYCLE_TEST_PG_DSN and LOOMCYCLE_TEST_PG_VECTOR=1 to run the Postgres + pgvector search half")
 	}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	schema := fmt.Sprintf("fjgold_%d_%d", time.Now().UnixNano()%1_000_000, goldenSchemaCounter.Add(1))
 	admin, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -84,7 +85,7 @@ func TestDocumentSearch_TenantResultsUnchangedByTheMigration(t *testing.T) {
 			t.Cleanup(func() { _ = mgr.Close() })
 			vocab := []string{"quorum", "board", "budget", "audit", "supplier", "vote", "minutes", "chair"}
 			d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus(), Embedder: newFakeEmbedder("fake", "m1", vocab...)}
-			ctx := tools.WithAgentName(context.Background(), "doc-agent")
+			ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 			ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: tenant})
 			ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 				rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"tenant"}}

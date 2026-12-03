@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -102,7 +103,7 @@ func TestMemorySQL_ResultBytesAreCapped(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = s.Close() })
 			tool := &Memory{Store: s, SqlMem: mgr}
-			ctx := tools.WithAgentName(context.Background(), "bytes-agent")
+			ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "bytes-agent")
 			ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "t", AgentID: "a", RootRunID: "run-bytes-" + tier})
 			ctx = withSqlScopes(ctx, "agent")
 			run := func(payload string) tools.Result {
@@ -215,7 +216,7 @@ func sqlResultDocument(t *testing.T, tier string) (*Document, context.Context) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	ctx := tools.WithAgentName(context.Background(), "bytes-doc")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "bytes-doc")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	return &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}, ctx
 }

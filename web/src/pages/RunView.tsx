@@ -11,6 +11,8 @@ import InteractiveSessionsPanel from "../components/InteractiveSessionsPanel";
 import FanOutForm from "../components/FanOutForm";
 import EnsembleDashboard from "../components/EnsembleDashboard";
 import OrchestratorView from "../components/OrchestratorView";
+import Splitter from "../components/Splitter";
+import { CollapseButton, PaneRail, usePersistedFlag } from "../components/console/parts";
 
 // RunView is the manual run launcher with three modes:
 //   single       — one agent, one prompt, live transcript + multi-turn
@@ -53,57 +55,44 @@ export default function RunView() {
   }, []);
 
   return (
-    <div className="run-view">
-      <div className="run-view-head">
-        <h2>Run an agent</h2>
-        <div className="run-tabs">
-          <TabButton tab="single" current={tab} onClick={setTab}>
-            Single
-          </TabButton>
-          <TabButton tab="fanout" current={tab} onClick={setTab}>
-            Fan-out
-          </TabButton>
-          <TabButton tab="orchestrator" current={tab} onClick={setTab}>
-            Orchestrator
-          </TabButton>
+    <div className="console-page run-view">
+      <div className="console-title">
+        <h2>New run</h2>
+        <div className="console-segmented" role="group" aria-label="Mode">
+          {(
+            [
+              ["single", "Single", "One agent, one prompt, a live transcript you can steer"],
+              ["fanout", "Fan-out", "N independent runs side by side in a live grid"],
+              ["orchestrator", "Orchestrator", "One parent agent that spawns a live tree of children"],
+            ] as const
+          ).map(([id, label, title]) => (
+            <button
+              key={id}
+              type="button"
+              className={tab === id ? "active" : undefined}
+              aria-pressed={tab === id}
+              title={title}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
-      {agentsErr && (
-        <div className="error-banner">Failed to load agents: {agentsErr}</div>
-      )}
+      {agentsErr && <div className="settings-error">Failed to load agents: {agentsErr}</div>}
 
-      {tab === "single" && (
-        <SingleRunTab agents={agents} windows={windows} defaultUserId={defaultUserId} />
-      )}
+      {tab === "single" && <SingleRunTab agents={agents} windows={windows} defaultUserId={defaultUserId} />}
       {tab === "fanout" && (
-        <FanOutTab agents={agents} defaultUserId={defaultUserId} />
+        <div className="console-pane run-mode-pane">
+          <FanOutTab agents={agents} defaultUserId={defaultUserId} />
+        </div>
       )}
       {tab === "orchestrator" && (
-        <OrchestratorView agents={agents} defaultUserId={defaultUserId} />
+        <div className="console-pane run-mode-pane">
+          <OrchestratorView agents={agents} defaultUserId={defaultUserId} />
+        </div>
       )}
     </div>
-  );
-}
-
-function TabButton({
-  tab,
-  current,
-  onClick,
-  children,
-}: {
-  tab: Tab;
-  current: Tab;
-  onClick: (t: Tab) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className={`run-tab${tab === current ? " run-tab-active" : ""}`}
-      onClick={() => onClick(tab)}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -124,12 +113,7 @@ function SingleRunTab({
   const sessions = useInteractiveSessions(defaultUserId);
   // Collapse the whole left column to a thin strip so the live terminal can
   // use the full width during a run. Persisted so it survives navigation.
-  const [colCollapsed, setColCollapsed] = useState<boolean>(
-    () => localStorage.getItem(FORM_COL_COLLAPSE_KEY) === "1",
-  );
-  useEffect(() => {
-    localStorage.setItem(FORM_COL_COLLAPSE_KEY, colCollapsed ? "1" : "0");
-  }, [colCollapsed]);
+  const [colCollapsed, setColCollapsed] = usePersistedFlag(FORM_COL_COLLAPSE_KEY);
   const [searchParams, setSearchParams] = useSearchParams();
   // `?attach=<run_id>` re-attaches to a detached interactive run (the operator
   // returned from the runs list). Attach once on mount, then drop the param so
@@ -190,41 +174,25 @@ function SingleRunTab({
       .finally(() => setSavingDraft(false));
   };
 
-  const sessionCount = sessions.length;
   return (
-    <div className="run-view-body">
-      {colCollapsed ? (
-        <button
-          type="button"
-          className="run-view-form-col-collapsed"
-          onClick={() => setColCollapsed(false)}
-          title={`Expand panel — ${sessionCount} interactive session${sessionCount === 1 ? "" : "s"}`}
-          aria-label="Expand panel"
-        >
-          <span className="run-col-toggle-icon" aria-hidden="true">
-            »
-          </span>
-          <span
-            className="run-col-collapsed-badge"
-            data-empty={sessionCount === 0 ? "1" : undefined}
-          >
-            {sessionCount}
-          </span>
-          <span className="run-col-collapsed-vtext">interactive</span>
-        </button>
-      ) : (
-        <div className="run-view-form-col">
-          <div className="run-col-toolbar">
-            <button
-              type="button"
-              className="run-col-toggle"
-              onClick={() => setColCollapsed(true)}
-              title="Collapse panel (give the terminal full width)"
-              aria-label="Collapse panel"
-            >
-              «
-            </button>
+    <Splitter
+      className="console-split run-view-split"
+      defaultLeftWidth={380}
+      minLeftWidth={300}
+      minRightWidth={420}
+      storageKey="loomcycle.split.run"
+      hideLeft={colCollapsed}
+      onHandleDoubleClick={() => setColCollapsed(true)}
+      leftRail={<PaneRail label="run form" onExpand={() => setColCollapsed(false)} />}
+    >
+      <div className="console-pane run-form-pane">
+        <div className="console-toolbar">
+          <span className="console-tree-count">single run</span>
+          <div className="console-toolbar-actions">
+            <CollapseButton label="run form (give the terminal the full width)" onClick={() => setColCollapsed(true)} />
           </div>
+        </div>
+        <div className="console-detail-body run-form-body">
           <InteractiveSessionsPanel
             userId={defaultUserId}
             sessions={sessions}
@@ -234,6 +202,7 @@ function SingleRunTab({
               run.attach(rid);
             }}
           />
+          <div className="console-section-label">start a run</div>
           <RunForm
             agents={agents}
             defaultUserId={defaultUserId}
@@ -248,17 +217,15 @@ function SingleRunTab({
             savingDraft={savingDraft}
           />
           {savedDraft && (
-            <div className="run-draft-saved">
+            <div className="settings-flash">
               Draft saved — nothing has run yet.{" "}
-              <Link to={`/agents?agent=${encodeURIComponent(savedDraft.agent_id)}`}>
-                Review, edit or start it
-              </Link>
+              <Link to={`/agents?agent=${encodeURIComponent(savedDraft.agent_id)}`}>Review, edit or start it</Link>
             </div>
           )}
-          {draftErr && <div className="error-banner">Could not save the draft: {draftErr}</div>}
+          {draftErr && <div className="settings-error">Could not save the draft: {draftErr}</div>}
         </div>
-      )}
-      <div className="run-view-pane-col">
+      </div>
+      <div className="console-pane run-live-pane">
         <LiveRunPane
           events={run.events}
           status={run.status}
@@ -276,7 +243,7 @@ function SingleRunTab({
           contextWindow={startedAgent ? windows[startedAgent] : undefined}
         />
       </div>
-    </div>
+    </Splitter>
   );
 }
 
@@ -306,7 +273,7 @@ function FanOutTab({
         <>
           <div className="fanout-running-bar">
             <span>{batch.length} runs launched</span>
-            <button type="button" onClick={() => setBatch(null)}>
+            <button type="button" className="console-btn" onClick={() => setBatch(null)}>
               New batch
             </button>
           </div>

@@ -96,7 +96,7 @@ export const NAV_ITEMS: NavItem[] = [
   // bundle can run against an older server that knows only that name.
   { id: "paths", to: "/documents", label: "documents", Icon: FileText, vis: "tenant" },
   { id: "memory", to: "/memory", label: "memory", Icon: Brain, vis: "tenant" },
-  { id: "volumes", to: "/volumes/persistent", label: "volumes", Icon: HardDrive, vis: "tenant", match: "/volumes" },
+  { id: "volumes", to: "/volumes", label: "volumes", Icon: HardDrive, vis: "tenant", match: "/volumes" },
   // ScopeTenant on the server: /v1/_ontology, /v1/_credentialdef
   // (isTenantConfinedDefPath), /v1/_limits, /v1/_routing, /v1/_retention and
   // /v1/_erasure.
@@ -104,7 +104,7 @@ export const NAV_ITEMS: NavItem[] = [
   // The statement review queue (RFC FS). The server's answer decides: it shows
   // the page to an operator, or to a member an access-control list grants review.
   { id: "review", to: "/review", label: "review", Icon: ListChecks, vis: "tenant" },
-  { id: "integrations", to: "/integrations/webhooks", label: "integrations", Icon: Plug, vis: "tenant", match: "/integrations" },
+  { id: "integrations", to: "/integrations", label: "integrations", Icon: Plug, vis: "tenant", match: "/integrations" },
   { id: "channels", to: "/channels", label: "channels", Icon: Radio, vis: "tenant" },
   // The tenant's credential authoring — distinct from the account menu's My
   // credentials, which is a viewer's own.

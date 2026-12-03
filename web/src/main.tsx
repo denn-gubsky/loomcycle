@@ -85,27 +85,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <Route path="library/skills" element={<LibraryView />} />
           <Route path="library/mcp-servers" element={<LibraryView />} />
           <Route path="library/hooks" element={<LibraryView />} />
-          <Route path="integrations" element={<IntegrationsView />}>
-            <Route
-              index
-              element={<Navigate to="/integrations/webhooks" replace />}
-            />
-          </Route>
-          <Route path="integrations/webhooks" element={<IntegrationsView />} />
-          <Route
-            path="integrations/a2a-server-cards"
-            element={<IntegrationsView />}
-          />
-          <Route path="integrations/a2a-agents" element={<IntegrationsView />} />
-          <Route
-            path="integrations/memory-backends"
-            element={<IntegrationsView />}
-          />
-          <Route path="volumes" element={<VolumesView />}>
-            <Route index element={<Navigate to="/volumes/persistent" replace />} />
-          </Route>
-          <Route path="volumes/persistent" element={<VolumesView />} />
-          <Route path="volumes/ephemeral" element={<VolumesView />} />
+          {/* One route for /integrations and /integrations/<family>, so moving between
+              them keeps the page (and its selection) mounted. */}
+          <Route path="integrations/*" element={<IntegrationsView />} />
+          {/* One route for /volumes and its old tab addresses, so the page stays mounted. */}
+          <Route path="volumes/*" element={<VolumesView />} />
           {/* The Path tree is shown as Documents; /paths is its old address. */}
           <Route path="documents" element={<PathTreeView />} />
           <Route path="paths" element={<Navigate to="/documents" replace />} />

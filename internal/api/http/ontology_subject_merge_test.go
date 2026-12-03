@@ -137,12 +137,12 @@ func TestOntologyAPI_MergeIsForOperators(t *testing.T) {
 		"an isolated user":     {TenantID: mi.Tenant, Subject: "u", Scopes: []string{auth.ScopeUser}},
 		"a run-plane operator": {TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}, Restrictions: auth.Restrictions{Agents: []string{"judge"}}},
 	} {
-		_, err := s.MergeSubjects(auth.WithPrincipal(context.Background(), p), connector.MergeSubjectsRequest{Duplicate: dup, Survivor: surv})
+		_, err := s.MergeSubjects(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), connector.MergeSubjectsRequest{Duplicate: dup, Survivor: surv})
 		if connector.SubjectMergeCode(err) != "forbidden" {
 			t.Errorf("%s: err = %v, want forbidden", what, err)
 		}
 	}
-	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}})
+	op := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}})
 	if res, err := s.MergeSubjects(op, connector.MergeSubjectsRequest{Tenant: "elsewhere", Duplicate: dup, Survivor: surv}); err != nil || res.Tenant != mi.Tenant {
 		t.Errorf("a tenant operator naming another tenant: %+v %v, want its own tenant's merge", res, err)
 	}
@@ -165,7 +165,7 @@ func TestOntologyAPI_MergeByAReadingLimitedOperatorIsNotAnnounced(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}, Effective: eff})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}, Effective: eff})
 
 	code, out := s.postMerge(t, ctx, mi.Tenant, dup, surv)
 	if code != http.StatusOK {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -22,7 +23,7 @@ func runsWithSession(srv *Server, p auth.Principal, sessionID string) *httptest.
 	body := `{"agent":"default","session_id":"` + sessionID + `","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]}`
 	r := httptest.NewRequest(http.MethodPost, "/v1/runs", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r = r.WithContext(auth.WithPrincipal(r.Context(), p))
+	r = r.WithContext(auth.WithPrincipal(authz.WithMode(r.Context(), authz.ModeCompat), p))
 	rr := httptest.NewRecorder()
 	srv.handleRuns(rr, r)
 	return rr

@@ -100,6 +100,7 @@ import type {
   DiffOntologyReleasesResult,
   OntologyJobResult,
   ApplyOntologyRollbackResult,
+  AcceptOntologyChangeResult,
   Agent,
   AgentEvent,
   AgentList,
@@ -1286,21 +1287,69 @@ export class LoomcycleClient {
    * ontology's issues as it would read after the changes and the fingerprint of
    * the ontology the plan was computed against.
    *
+   * With `runQuestions` the plan also runs the competency questions (the
+   * ontology's Questions section) against the tenant scope as it stands, the
+   * planned retires and deletes counted against their sources, and the result
+   * carries `questions` ({@link OntologyQuestionsRun}); `changes` may then be
+   * empty, a plan of the ontology as it stands. Nothing is stored.
+   *
    * For an admin or a tenant operator only. `tenant` is honored only for an
    * admin token. A refusal throws with the server's code: `invalid_body` (over
    * 64 KiB), `invalid_request`, `entry_not_found`, `forbidden`, `unavailable`.
    */
   async planOntology(
     changes: OntologyChange[],
-    opts?: { tenant?: string; signal?: AbortSignal },
+    opts?: { tenant?: string; runQuestions?: boolean; signal?: AbortSignal },
   ): Promise<PlanOntologyResult> {
     const q = opts?.tenant !== undefined
       ? `?tenant=${encodeURIComponent(opts.tenant)}`
       : "";
+    const body: Record<string, unknown> = { changes };
+    if (opts?.runQuestions) body.run_questions = true;
     return postJSON<PlanOntologyResult>(
       this.ctx,
       `/v1/_ontology/plan${q}`,
-      { changes },
+      body,
+      opts,
+    );
+  }
+
+  /**
+   * Accept an open change or retire proposal of the tenant ontology: the
+   * change it carries is applied to the entry it names through the
+   * ontology's own guards. Pass `planFingerprint`, the fingerprint of a plan
+   * of `{op: "proposal", id: chunkId}` ({@link planOntology}), when that plan
+   * classes the change `destroys` or `stales`. Mirrors POST
+   * /v1/_ontology/proposals with action `accept`, and the gRPC
+   * AcceptOntologyChange RPC; unlike the RPC, the route also accepts a
+   * proposal of another kind (the result then has no `change_accepted`).
+   *
+   * For an admin or a tenant operator only. A refusal throws with the
+   * server's code: `not_a_proposal` (404), `not_pending`, `plan_required` /
+   * `plan_stale` (409; the error's `bodyText` carries `fingerprint`, the
+   * ontology's current one), `partially_applied` (409; `bodyText` carries
+   * `applied`), `entry_locked`, `rename_job_pending`, `target_changed`,
+   * `invalid_proposal` (422), `ontology_unavailable` (503).
+   *
+   * With `runQuestions` the competency questions run immediately before the
+   * accept writes and again once it applied, and the result carries
+   * `questions_run` ({@link OntologyQuestionsCompare}). A refused accept
+   * answers no run; nothing is stored.
+   */
+  async acceptOntologyChange(
+    chunkId: string,
+    opts?: { tenant?: string; planFingerprint?: string; runQuestions?: boolean; signal?: AbortSignal },
+  ): Promise<AcceptOntologyChangeResult> {
+    const q = opts?.tenant !== undefined
+      ? `?tenant=${encodeURIComponent(opts.tenant)}`
+      : "";
+    const body: Record<string, unknown> = { chunk_id: chunkId, action: "accept" };
+    if (opts?.planFingerprint) body.plan_fingerprint = opts.planFingerprint;
+    if (opts?.runQuestions) body.run_questions = true;
+    return postJSON<AcceptOntologyChangeResult>(
+      this.ctx,
+      `/v1/_ontology/proposals${q}`,
+      body,
       opts,
     );
   }
