@@ -11,9 +11,15 @@ export default defineConfig({
   plugins: [react()],
   build: {
     lib: {
-      entry: fileURLToPath(new URL("./src/index.ts", import.meta.url)),
+      // The locale bundles are entries of their own, so a host that renders in
+      // English never downloads them.
+      entry: {
+        index: fileURLToPath(new URL("./src/index.ts", import.meta.url)),
+        uk: fileURLToPath(new URL("./src/locales/uk.ts", import.meta.url)),
+        ru: fileURLToPath(new URL("./src/locales/ru.ts", import.meta.url)),
+      },
       formats: ["es", "cjs"],
-      fileName: (format) => (format === "es" ? "index.js" : "index.cjs"),
+      fileName: (format, name) => `${name}.${format === "es" ? "js" : "cjs"}`,
     },
     outDir: "dist",
     sourcemap: true,
