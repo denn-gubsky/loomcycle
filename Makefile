@@ -85,6 +85,9 @@ build-ui:
 	# package itself and stayed green, while the goreleaser job runs THIS target
 	# and could not resolve the package's react types.
 	cd packages/def-fields && npm ci --silent
+	# @loomcycle/i18n (RFC HQ) is imported from SOURCE by every package above;
+	# web's typecheck resolves its react types from its own node_modules.
+	cd packages/i18n && npm ci --silent
 	# @loomcycle/universe (RFC FQ, the star-map navigator) is consumed from SOURCE
 	# the same way; its three / camera-controls resolve from its own node_modules.
 	cd packages/universe && npm ci --silent
