@@ -72,6 +72,9 @@ func NewHandler(st LinkStore, w channels.Writer, bus *channels.Bus, wakesPerMinu
 
 // Serve performs call for the workspace of row.
 func (h *Handler) Serve(ctx context.Context, row store.WorkspaceRow, c Call) Answer {
+	if c.Name == wsspec.LinkCallUpdate {
+		return h.update(ctx, row, c)
+	}
 	if row.Channels == nil || len(*row.Channels) == 0 {
 		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
 	}
@@ -88,6 +91,21 @@ func (h *Handler) Serve(ctx context.Context, row store.WorkspaceRow, c Call) Ans
 	}
 	return refusal(http.StatusNotFound, "unknown_call", fmt.Sprintf("the link takes %s, %s, %s and %s",
 		wsspec.LinkCallPublish, wsspec.LinkCallRead, wsspec.LinkCallAck, wsspec.LinkCallChannels))
+}
+
+// update maps a post to the workspace's update address onto its update
+// channel (RFC HL D9, plan B12): a publish there, with every check a publish
+// has, when the workspace declares it from: app. Otherwise not_declared,
+// which the worker takes as "queue it for await, as before the link": a
+// workspace with no declaration, or one without that channel, keeps the
+// update address it had.
+func (h *Handler) update(ctx context.Context, row store.WorkspaceRow, c Call) Answer {
+	if row.Channels != nil {
+		if ch, ok := (*row.Channels)[wsspec.UpdateChannel]; ok && ch.From == store.WorkspaceChannelFromApp {
+			return h.publish(ctx, row, *row.Channels, Call{Name: wsspec.LinkCallPublish, Channel: wsspec.UpdateChannel, Body: c.Body})
+		}
+	}
+	return refusal(http.StatusForbidden, "not_declared", fmt.Sprintf("the workspace declares no from: app channel %q", wsspec.UpdateChannel))
 }
 
 // declared is channel c of decl when it is declared in direction from.

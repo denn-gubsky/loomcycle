@@ -248,7 +248,7 @@ func TestHandlerRead_RefusesOutsideTheDeclarationAndBounds(t *testing.T) {
 		{Call{Name: wsspec.LinkCallRead, Channel: "nope"}, http.StatusForbidden, "not_declared"},
 		{Call{Name: wsspec.LinkCallRead, Channel: "control", Wait: 61 * time.Second}, http.StatusBadRequest, "invalid"},
 		{Call{Name: wsspec.LinkCallRead, Channel: "control", Limit: wsspec.MaxLinkReadLimit + 1}, http.StatusBadRequest, "invalid"},
-		{Call{Name: "update", Channel: "progress"}, http.StatusNotFound, "unknown_call"},
+		{Call{Name: "subscribe", Channel: "progress"}, http.StatusNotFound, "unknown_call"},
 		{Call{Name: "notice"}, http.StatusNotFound, "unknown_call"},
 	} {
 		if a := l.call(c.call); a.Status != c.status || errorClass(a) != c.class {
@@ -315,5 +315,49 @@ func TestHandlerRead_AWaitThatRunsOutAnswersNothing(t *testing.T) {
 	r := decodeRead(t, l.call(Call{Name: wsspec.LinkCallRead, Channel: "control", Wait: 50 * time.Millisecond}))
 	if len(r.Messages) != 0 {
 		t.Fatalf("an empty channel's read = %+v", r)
+	}
+}
+
+// A post to the update address (RFC HL D9, plan B12) publishes on the
+// declared update channel, as the application, under every check a publish
+// has; a workspace that declares no from: app update channel answers
+// not_declared, which the worker takes as "queue it for await".
+func TestHandlerUpdate_PublishesOnTheDeclaredUpdateChannel(t *testing.T) {
+	l := newLinkHarness(t)
+	decl, err := ParseDeclaration(json.RawMessage(`{"update": {"from": "app", "max_bytes": 32}, "done": {"from": "app"}}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.row.Channels = &decl
+	if a := l.call(Call{Name: wsspec.LinkCallUpdate, Body: []byte(`{"clicked":"ok"}`)}); a.Status != http.StatusAccepted {
+		t.Fatalf("update = %d %s, want 202", a.Status, a.Body)
+	}
+	msgs, err := l.st.ChannelPeek(context.Background(), "acme", wsspec.StoredName("ws1", wsspec.UpdateChannel), store.MemoryScopeTenant, "", "", 10)
+	if err != nil || len(msgs) != 1 || string(msgs[0].Payload) != `{"clicked":"ok"}` || msgs[0].PublishedByUserID != wsspec.PublisherApp {
+		t.Fatalf("the update channel holds %+v (%v), want the application's one message", msgs, err)
+	}
+	// The channel's own bounds hold: over max_bytes and not JSON.
+	if a := l.call(Call{Name: wsspec.LinkCallUpdate, Body: []byte(`{"clicked":"` + strings.Repeat("x", 40) + `"}`)}); a.Status != http.StatusRequestEntityTooLarge {
+		t.Errorf("an oversize update = %d %s, want 413", a.Status, a.Body)
+	}
+	if a := l.call(Call{Name: wsspec.LinkCallUpdate, Body: []byte(`not json`)}); a.Status != http.StatusUnprocessableEntity {
+		t.Errorf("a non-JSON update = %d %s, want 422", a.Status, a.Body)
+	}
+	for name, raw := range map[string]string{
+		"no update channel":    `{"done": {"from": "app"}}`,
+		"update from: agent":   `{"update": {"from": "agent"}}`,
+		"no declaration (nil)": "",
+	} {
+		l.row.Channels = nil
+		if raw != "" {
+			d, err := ParseDeclaration(json.RawMessage(raw), 8)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.row.Channels = &d
+		}
+		if a := l.call(Call{Name: wsspec.LinkCallUpdate, Body: []byte(`{}`)}); a.Status != http.StatusForbidden || errorClass(a) != "not_declared" {
+			t.Errorf("%s: %d %s, want 403 not_declared", name, a.Status, a.Body)
+		}
 	}
 }
