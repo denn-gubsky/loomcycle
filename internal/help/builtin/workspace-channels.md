@@ -92,9 +92,19 @@ run, and one by one when a new declaration no longer names them.
 
 The Web UI's Channels page lists every workspace's channels under
 **workspaces**, one entry per workspace, each channel by its `@` name, with
-its declaration and its message count. They are read-only there: the page
-neither publishes on them nor reads their messages. Agents over the MCP
-server and n8n do not see them in a channel listing.
+its declaration, its message count and its messages. They are read-only
+there: the page never publishes, acks or moves a cursor. A member sees only
+its own workspaces; a tenant operator every workspace of its tenant.
+
+Over HTTP, `GET /v1/_channels` lists them (`source: "workspace"`, with a
+`workspace` block), and
+`GET /v1/_channels/_workspace/{id}/{name}/peek?max_messages=&from_cursor=`
+reads one page of messages, oldest first, by the workspace's id and the
+channel's name (`_runtime` included), answering `next_cursor` for the next
+page. A workspace the caller may not see, a channel it does not declare and
+a workspace that is gone all answer `404 workspace_channel_not_found`. The
+ordinary peek and publish routes keep refusing the stored `_ws/` name.
+Agents over the MCP server and n8n do not see them in a channel listing.
 
 ## Examples
 
