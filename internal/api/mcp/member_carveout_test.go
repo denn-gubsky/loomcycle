@@ -7,6 +7,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/memberpath"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // mcpHTTPTwin is the HTTP route each member-reachable meta-tool mirrors, or
@@ -91,8 +92,8 @@ func TestMCPTools_AMemberIsWithheldEveryToolWhoseHTTPTwinIsCarvedOut(t *testing.
 	}
 	// The member's scopes plus runs:delete, so the census asks the member
 	// path rather than a scope the token was not minted with.
-	member := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: append(memberScopes, auth.ScopeRunsDelete)})
-	operator := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	member := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: append(memberScopes, auth.ScopeRunsDelete)})
+	operator := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	listed := map[string]bool{}
 	for _, td := range toolDescriptors() {
 		listed[td.Name] = true
@@ -139,8 +140,8 @@ func TestErasureTool_IsRefusedAMemberAndServesTheOperator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes})
-	operator := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	member := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes})
+	operator := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	for _, args := range []string{
 		`{"op":"report","subject":"alice"}`,
 		`{"op":"execute","subject":"alice"}`,

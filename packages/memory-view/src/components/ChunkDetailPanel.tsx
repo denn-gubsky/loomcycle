@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChunkDetail, DocEdge, FactEntity, MemoryScope } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
 import { loadFactEdges } from "../lib/edgePages";
@@ -26,6 +26,9 @@ export interface ChunkDetailPanelProps {
   /** Called after a verdict is recorded, so a list showing this fact can refresh —
    *  withholding one removes it from the default view. */
   onVerdictRecorded?: () => void;
+  /** Called with the chunk once it is read — a host that only had the chunk id
+   *  (a search hit) learns its document this way. */
+  onLoaded?: (chunk: ChunkDetail) => void;
 }
 
 export default function ChunkDetailPanel({
@@ -34,8 +37,13 @@ export default function ChunkDetailPanel({
   chunkId,
   onNavigate,
   onVerdictRecorded,
+  onLoaded,
 }: ChunkDetailPanelProps) {
   const data = useMemoryData();
+  // Held in a ref so a host passing an inline callback does not re-fetch the
+  // chunk on every render.
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const [chunk, setChunk] = useState<ChunkDetail | null>(null);
   const [edges, setEdges] = useState<DocEdge[]>([]);
   // The edge load stopped before the end of the document's list (its page cap).
@@ -84,6 +92,7 @@ export default function ChunkDetailPanel({
         const c = await data.getChunk(scope, chunkId, scopeId ? { scopeId } : undefined);
         if (cancelled) return;
         setChunk(c);
+        onLoadedRef.current?.(c);
         // get_edges is document-scoped — pass the fact's document_id, then the
         // render filters to the edges that actually touch this chunk. A missing
         // document_id (defensive) means no chain to show, not an error.
@@ -164,7 +173,7 @@ export default function ChunkDetailPanel({
             </div>
           </div>
 
-          <dl className="fact-provenance">
+          <dl className="fact-provenance mv-meta-grid">
             {fmtConfidence(ent.confidence) && (
               <>
                 <dt>confidence</dt>

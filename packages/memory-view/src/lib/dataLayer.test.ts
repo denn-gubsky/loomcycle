@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { LoomcycleClient, MemorySearchInput } from "@loomcycle/client";
-import { dataLayerFromClient } from "./dataLayer";
+import { dataLayerFromClient, dataLayerFromConnection } from "./dataLayer";
 
 // A recording stub for the eight off-run memory admin methods the data layer
 // uses. Each returns a benign marker so we can assert routing + arg mapping —
@@ -392,5 +392,52 @@ describe("dataLayerFromClient — @loomcycle/client → memory wire mapping", ()
     // static-agent (in_static) + dynamic-active (has active_def_id) survive;
     // dynamic-retired (neither) is dropped.
     expect(names).toEqual(["static-agent", "dynamic-active"]);
+  });
+});
+
+describe("listEntries with an after cursor", () => {
+  it("passes after through to the client (a client that knows it sends it)", async () => {
+    const s = stubClient();
+    await dataLayerFromClient(s.client).listEntries("user", "alice", { prefix: "a:", limit: 1000, after: "a:k" });
+    expect(s.listMemoryEntries).toHaveBeenCalledWith("user", "alice", {
+      prefix: "a:",
+      limit: 1000,
+      after: "a:k",
+      tenant: undefined,
+    });
+  });
+
+  // The published client drops `after`, so a connection sends it itself.
+  it("requests the keys route directly on the connection path", async () => {
+    const s = stubClient();
+    const fetchImpl = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ scope: "user", scope_id: "a/b", entries: [], truncated: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const layer = dataLayerFromConnection({ baseUrl: "http://rt", token: "tok", fetch: fetchImpl }, s.client, {
+      tenant: " acme ",
+    });
+    await layer.listEntries("user", "a/b", { prefix: "cache:", limit: 1000, after: "cache:￿" });
+    expect(s.listMemoryEntries).not.toHaveBeenCalled();
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe(
+      "http://rt/v1/_memory/scopes/user/a%2Fb/keys?tenant=acme&prefix=cache%3A&limit=1000&after=cache%3A%EF%BF%BF",
+    );
+    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer tok");
+
+    // Without a cursor the call stays on the client, as before.
+    await layer.listEntries("user", "alice", { prefix: "x", limit: 10 });
+    expect(s.listMemoryEntries).toHaveBeenCalledWith("user", "alice", { prefix: "x", limit: 10, tenant: "acme" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces the runtime's error text", async () => {
+    const s = stubClient();
+    const fetchImpl = vi.fn(async () => new Response("bad after cursor", { status: 400 }));
+    const layer = dataLayerFromConnection({ baseUrl: "", fetch: fetchImpl }, s.client);
+    await expect(layer.listEntries("user", "alice", { after: "k" })).rejects.toThrow("bad after cursor");
   });
 });

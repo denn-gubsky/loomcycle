@@ -201,6 +201,9 @@ func TestPlace_ALinkedWorkspaceNeedsTheLabelAndTheLinkProtocol(t *testing.T) {
 		if got, err := d.Place(ctx, linked); dispatch.ClassOf(err) != workspace.ClassNoWorker {
 			t.Fatalf("worker %s placed a linked workspace: %v, %v", c.id, got, err)
 		}
+		if !d.Lacks(acmeID(c.id), workspace.LinkLabel) {
+			t.Errorf("worker %s is not reported lacking the link", c.id)
+		}
 	}
 	fw := dialFake(t, target, tokAcme)
 	if _, err := fw.hello(&workspacepb.Hello{WorkerId: "linked", ProtocolVersion: workspace.LinkProtocolVersion, Engine: workspace.EngineHost, Capacity: 4, Labels: []string{workspace.LinkLabel}}); err != nil {
@@ -210,6 +213,13 @@ func TestPlace_ALinkedWorkspaceNeedsTheLabelAndTheLinkProtocol(t *testing.T) {
 	waitAttached(t, d, acmeID("linked"))
 	if got, err := d.Place(ctx, linked); err != nil || len(got) != 1 || got[0] != acmeID("linked") {
 		t.Fatalf("place a linked workspace = %v, %v", got, err)
+	}
+	if d.Lacks(acmeID("linked"), workspace.LinkLabel) {
+		t.Error("the linked worker is reported lacking the link")
+	}
+	// A worker this replica does not hold is not known to lack it.
+	if d.Lacks(acmeID("elsewhere"), workspace.LinkLabel) {
+		t.Error("an unknown worker is reported lacking the link")
 	}
 }
 

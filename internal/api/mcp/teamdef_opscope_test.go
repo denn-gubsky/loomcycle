@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -37,7 +38,7 @@ const teamRunCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"na
 func TestServer_TeamDefRun_StdioOperatorIsNotHeldToAScope(t *testing.T) {
 	conn := &teamRecorder{mockConnector: &mockConnector{}}
 	srv := New(Config{Connector: conn, Logger: discardLogger()})
-	resps, _ := driveServerCtx(t, srv, context.Background(), teamRunCall)
+	resps, _ := driveServerCtx(t, srv, authz.WithMode(context.Background(), authz.ModeCompat), teamRunCall)
 	if len(resps) != 1 || resps[0].Error != nil {
 		t.Fatalf("stdio teamdef run = %+v", resps)
 	}
@@ -63,7 +64,7 @@ func TestServer_TeamDefRun_NeedsRunsCreateOnAMemberSession(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := &teamRecorder{mockConnector: &mockConnector{}}
 			srv := New(Config{Connector: conn, Logger: discardLogger()})
-			ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: tc.scopes})
+			ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: tc.scopes})
 			resps, _ := driveServerCtx(t, srv, ctx, teamRunCall)
 			if len(resps) != 1 {
 				t.Fatalf("got %d responses, want 1", len(resps))
@@ -90,7 +91,7 @@ func TestServer_TeamDefRun_NeedsRunsCreateOnAMemberSession(t *testing.T) {
 // The per-op check is teamdef's alone: a tool whose input happens to carry
 // op=run is not judged by it.
 func TestToolOpMissingScope_OnlyJudgesTeamDef(t *testing.T) {
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsRead}})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsRead}})
 	args := json.RawMessage(`{"op":"run","name":"x"}`)
 	if op, scope := toolOpMissingScope(ctx, "teamdef", args); op != "run" || scope != auth.ScopeRunsCreate {
 		t.Errorf("teamdef: op=%q scope=%q, want run / runs:create", op, scope)

@@ -884,7 +884,10 @@ func (rec *Receiver) spawnAsync(ctx context.Context, w http.ResponseWriter, span
 // under the def owner's set (RFC EZ §1.5), and the delivery's client address
 // (stamped on src by withClient) for a `source_cidr` one (RFC FY Part E).
 func deliveryRunCtx(src context.Context) context.Context {
-	ctx := authz.WithSourceIP(authz.WithTransport(context.Background(), "webhook"), authz.SourceIPFrom(src))
+	// No principal on a delivery: compat, stamped as every surface stamps its
+	// requests. A definition's owner, when it has one, is compiled on the run
+	// side and stamps that tenant's mode over this (triggerOwnerCtx).
+	ctx := authz.WithSourceIP(authz.WithTransport(authz.WithMode(context.Background(), authz.ModeCompat), "webhook"), authz.SourceIPFrom(src))
 	ctx = lcotel.WithRunTrigger(ctx, lcotel.TriggerWebhook)
 	// The sender's trace context, when its delivery verified (handle).
 	return lcotel.CarryInbound(ctx, src)

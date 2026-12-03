@@ -122,7 +122,7 @@ func TestACLBaseline_MCPToolsMatchTheLegacyGatePerClass(t *testing.T) {
 		for _, c := range eqClasses() {
 			bare := c.principal(t, authz.ModeCompat)
 			bare.Effective = nil
-			legacy := principalMayCallTool(auth.WithPrincipal(context.Background(), bare), tool)
+			legacy := principalMayCallTool(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), bare), tool)
 			if legacy {
 				admitted[c.name]++
 			}

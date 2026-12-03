@@ -46,6 +46,10 @@ Declaring needs the `workspace.link` grant and an operator who turned
 - `invalid_argument` — a name, a direction, a bound or a schema the
   declaration does not take, or more channels than the operator allows
   (`workspace.link.max_channels`, `_runtime` not counted).
+- `no_link` — the workspace's worker gives its programs no link (an
+  older worker, or an engine without it). Release it and open it again
+  with `channels`: an `open` with `channels` is placed only on a worker
+  that has the link, and is refused `no_worker` when none is attached.
 - `not_found` — the run has no workspace of that name.
 - `busy` — another call changed the declaration first; try again.
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -23,7 +24,9 @@ var (
 	adminP    = auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}}
 )
 
-func as(p auth.Principal) context.Context { return auth.WithPrincipal(context.Background(), p) }
+func as(p auth.Principal) context.Context {
+	return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p)
+}
 
 // A member reaches, over gRPC, the RPCs whose HTTP routes it reaches on the
 // member path: the definition families, Path / Document / Memory, its
@@ -94,6 +97,7 @@ func TestMemberPath_MemoryIsTenantConfinedNotAdminOnly(t *testing.T) {
 func TestMemberPath_TokenLimitWritesStayOperatorOnly(t *testing.T) {
 	principals := map[string]auth.Principal{"member": memberP, "operator": operatorP}
 	s := New(Config{
+		ACLMode:        authz.ModeCompat,
 		AuthConfigured: func(context.Context) bool { return true },
 		PrincipalResolver: func(_ context.Context, bearer string) (auth.Principal, bool) {
 			p, ok := principals[bearer]

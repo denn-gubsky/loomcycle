@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -33,7 +34,7 @@ func TestMCPMemory_MemberCannotDropATenantTableOperatorCan(t *testing.T) {
 	member := auth.Principal{TenantID: "acme", Subject: "mia", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}
 	exec := func(p auth.Principal, scope, stmt string) (bool, map[string]any) {
 		t.Helper()
-		ctx := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), p))
+		ctx := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p))
 		in, _ := json.Marshal(map[string]any{"op": "sql_exec", "scope": scope, "statement": stmt})
 		res, err := mem.Execute(ctx, in)
 		if err != nil {

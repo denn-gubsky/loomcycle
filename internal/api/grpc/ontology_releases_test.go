@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -103,7 +104,7 @@ func TestOntologyReleasesRPCs_DelegateToTheConnector(t *testing.T) {
 // isolated user and a token held to the run plane are refused at the scope gate.
 func TestOntologyReleasesRPCs_AreOperatorOnly(t *testing.T) {
 	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
 	}
 	for _, rpc := range []string{"ListOntologyReleases", "DiffOntologyReleases"} {
 		method := grpcMethodPrefix + rpc

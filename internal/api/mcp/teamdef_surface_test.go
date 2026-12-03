@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -134,7 +135,7 @@ func TestTeamDefMCP_PollModeRefusedBeforeTheTool(t *testing.T) {
 		`{"op":"list","name":"t"}`,
 	} {
 		cc := &teamDefCountingConnector{mockConnector: &mockConnector{}}
-		res, err := handlersByName["teamdef"](context.Background(), &handlerEnv{connector: cc}, json.RawMessage(body))
+		res, err := handlersByName["teamdef"](authz.WithMode(context.Background(), authz.ModeCompat), &handlerEnv{connector: cc}, json.RawMessage(body))
 		if err != nil || res.IsError || cc.calls.Load() != 1 {
 			t.Errorf("%s: want forwarded to the tool once, got err=%v isError=%v calls=%d", body, err, res != nil && res.IsError, cc.calls.Load())
 		}

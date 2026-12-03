@@ -10,6 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -92,7 +93,7 @@ func TestGrpcCrypto_RateLimitedIsResourceExhausted(t *testing.T) {
 // rate is the token's own: a tenant operator is exempt from the server default.
 func TestGrpcCrypto_RealConnectorRateRefusalCarriesTheWait(t *testing.T) {
 	_, adapter, _, _ := configuredServers(t, nil)
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant},
 		Restrictions: auth.Restrictions{Rate: &auth.RateLimit{PerMinute: 1, Burst: 1}},
 	})
@@ -124,7 +125,7 @@ func TestGrpcCrypto_ScopeGate(t *testing.T) {
 		{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}},
 	}
 	for _, p := range allowed {
-		if err := enforceScope(auth.WithPrincipal(context.Background(), p), method); err != nil {
+		if err := enforceScope(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), method); err != nil {
 			t.Errorf("%v on Crypto: %v, want nil", p.Scopes, err)
 		}
 	}
@@ -133,7 +134,7 @@ func TestGrpcCrypto_ScopeGate(t *testing.T) {
 		{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}},
 	}
 	for _, p := range denied {
-		if err := enforceScope(auth.WithPrincipal(context.Background(), p), method); status.Code(err) != codes.PermissionDenied {
+		if err := enforceScope(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), method); status.Code(err) != codes.PermissionDenied {
 			t.Errorf("%v on Crypto: code = %v, want PermissionDenied", p.Scopes, status.Code(err))
 		}
 	}

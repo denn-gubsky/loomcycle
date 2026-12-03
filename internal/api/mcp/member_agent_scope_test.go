@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -40,7 +41,7 @@ func TestMCPDataTools_AMemberHasNoSharedAgentScope(t *testing.T) {
 	member := auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}
 	op := auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}
 	call := func(cc *agentNameConnector, p auth.Principal, tool, args string) bool {
-		res, err := handlersByName[tool](auth.WithPrincipal(context.Background(), p), &handlerEnv{connector: cc}, json.RawMessage(args))
+		res, err := handlersByName[tool](auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), &handlerEnv{connector: cc}, json.RawMessage(args))
 		if err != nil {
 			t.Fatalf("%s %s: %v", tool, args, err)
 		}

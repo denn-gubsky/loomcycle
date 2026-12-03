@@ -24,7 +24,7 @@ import (
 // provides it (mirroring HTTP substrateAdminCtx). Fails on the pre-fix code,
 // where PolicyOf(ctx).Tools was nil.
 func TestOperatorCtx_GrantsAgentToolsWildcard(t *testing.T) {
-	got := tools.PolicyOf(operatorCtx(context.Background())).Tools
+	got := tools.PolicyOf(operatorCtx(authz.WithMode(context.Background(), authz.ModeCompat))).Tools
 	if len(got) != 1 || got[0] != "*" {
 		t.Fatalf("operatorCtx Tools = %v, want [*] (F11)", got)
 	}
@@ -42,8 +42,8 @@ func TestMCPOperatorCtx_IsNotNarrowedByTheCapabilityCeiling(t *testing.T) {
 	cfg := &config.Config{Volumes: map[string]config.Volume{"work": {Path: t.TempDir(), Mode: "rw"}}}
 	tool := &builtin.AgentDef{Store: st, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192}
 	for name, ctx := range map[string]context.Context{
-		"stdio":           operatorCtx(context.Background()),
-		"tenant-operator": mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})),
+		"stdio":           operatorCtx(authz.WithMode(context.Background(), authz.ModeCompat)),
+		"tenant-operator": mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})),
 	} {
 		res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"wide-`+name+`","overlay":{"volumes":["work"],"interruption":{"enabled":true},"sql_scopes":["tenant"]}}`))
 		if err != nil || res.IsError {
@@ -62,8 +62,8 @@ func TestMCPMemberSession_AuthorsDefinitionsButNotAsTheOperator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes}))
-	op := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
+	member := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes}))
+	op := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
 	for name, vol := range map[string]config.Volume{
 		"named volume":   {Path: t.TempDir(), Mode: "rw"},
 		"default volume": {Path: t.TempDir(), Mode: "rw", Default: true},
@@ -130,8 +130,8 @@ func TestMCPMemberSession_CannotGrantOperatorGradeCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes, Effective: eff}))
-	op := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
+	member := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes, Effective: eff}))
+	op := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
 	for i, c := range []struct{ field, overlay string }{
 		{"statement_methods", `{"provider":"code-js","system_prompt":"links","tools":["Document"],"volumes":["work"],"statement_methods":["judge"]}`},
 		{"crypto_scopes", `{"tools":["Read"],"volumes":["work"],"crypto_scopes":["tenant"]}`},
@@ -170,8 +170,8 @@ func fyFixture(t *testing.T, memberEff *authz.Effective) (*builtin.AgentDef, *sq
 	if err != nil {
 		t.Fatal(err)
 	}
-	op := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
-	member := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes, Effective: memberEff}))
+	op := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}}))
+	member := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes, Effective: memberEff}))
 	return tool, st, op, member
 }
 
@@ -280,11 +280,11 @@ func TestMCPMemberSession_AnUnreadableRuleSetGrantsNothing(t *testing.T) {
 	cfg := &config.Config{Volumes: map[string]config.Volume{"work": {Path: t.TempDir(), Mode: "rw"}}}
 	tool := &builtin.AgentDef{Store: st, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192}
 	memberScopes, _ := auth.GrantableUserScopes("tenant")
-	faulted := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes, ACLFault: true}))
+	faulted := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes, ACLFault: true}))
 	if _, text, isErr := agentDefCall(t, tool, faulted, `{"op":"create","name":"f1","overlay":{"system_prompt":"s","tools":["Read"],"volumes":["work"]}}`); !isErr {
 		t.Errorf("a member whose rules could not be read granted a volume: %s", text)
 	}
-	plain := mcpPrincipalCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes}))
+	plain := mcpPrincipalCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: memberScopes}))
 	if _, text, isErr := agentDefCall(t, tool, plain, `{"op":"create","name":"f2","overlay":{"system_prompt":"s","tools":["Read"],"volumes":["work"]}}`); isErr {
 		t.Errorf("a member with no resolver was refused its baseline: %s", text)
 	}

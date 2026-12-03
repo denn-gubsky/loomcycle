@@ -3923,6 +3923,10 @@ export interface MemoryEntriesResponse {
   scope_id: string;
   entries: MemoryEntry[];
   truncated: boolean;
+  /** The `after` that reads the next page; set only when `truncated`. It
+   *  can be past the last entry shown, when rows the caller may not read
+   *  were left out of this page. */
+  next_after?: string;
 }
 
 export interface MemoryEntryResponse {

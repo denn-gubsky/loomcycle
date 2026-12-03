@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -78,7 +79,7 @@ func TestGrpcContinue_ARetiredTeamSessionTellsARestrictedTokenNothing(t *testing
 	if err := st.TeamDefSetActive(ctx, "acme", "squad", row.DefID, "a_test", store.TeamDefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
-	alice := auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
+	alice := auth.WithPrincipal(authz.WithMode(ctx, authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
 	resp, err := adapter.TeamDef(alice, &loomcyclepb.SubstrateRequest{InputJson: []byte(`{"op":"run","name":"squad","input":"go"}`)})
 	if err != nil || resp.GetIsError() {
 		t.Fatalf("TeamDef run: err=%v resp=%s", err, resp.GetOutputJson())
@@ -100,7 +101,7 @@ func TestGrpcContinue_ARetiredTeamSessionTellsARestrictedTokenNothing(t *testing
 		t.Fatal(err)
 	}
 
-	restricted := auth.WithPrincipal(ctx, auth.Principal{
+	restricted := auth.WithPrincipal(authz.WithMode(ctx, authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "alice", TokenDefID: "def_restricted",
 		Scopes:       []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},
 		Restrictions: auth.Restrictions{Agents: []string{"helper"}},
@@ -142,7 +143,7 @@ func TestGrpcContinuation_ARestrictedTokenCannotTellAnUnreachableSessionFromAMis
 		t.Fatal(err)
 	}
 	const missing = "s_0123456789abcdef"
-	restricted := auth.WithPrincipal(context.Background(), auth.Principal{
+	restricted := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 		TenantID: "acme", Subject: "alice", TokenDefID: "def_restricted",
 		Scopes:       []string{auth.ScopeRunsCreate, auth.ScopeRunsRead},
 		Restrictions: auth.Restrictions{Agents: []string{"helper"}},

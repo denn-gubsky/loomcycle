@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -21,6 +22,9 @@ var (
 	// ErrChannelsBusy: the declaration changed between the read and the
 	// write (another call of the run declared first).
 	ErrChannelsBusy = errors.New("the workspace's channels changed while they were written; try again")
+	// ErrNoLink: the workspace's worker gives its programs no link, so
+	// channels declared on it would carry nothing from them.
+	ErrNoLink = errors.New("the workspace's worker gives its programs no link (an older worker, or an engine without it); release the workspace and open it again with channels, which places it on a worker that has the link")
 )
 
 // SetChannels replaces the declaration of the run's ready workspace r with
@@ -39,6 +43,10 @@ func (m *Manager) SetChannels(ctx context.Context, r store.WorkspaceRow, decl st
 	}
 	if r.State != store.WorkspaceReady {
 		return store.WorkspaceRow{}, fmt.Errorf("%w: %q is %s", ErrNotReady, r.Name, r.State)
+	}
+	// Declaring none needs no link; dropping a declaration always works.
+	if len(decl) > 0 && m.disp.Lacks(r.WorkerID, workspace.LinkLabel) {
+		return store.WorkspaceRow{}, ErrNoLink
 	}
 	var to *store.WorkspaceChannels
 	if len(decl) > 0 {

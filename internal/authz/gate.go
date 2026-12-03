@@ -34,6 +34,7 @@ func ModeOf(ctx context.Context, eff *Effective) Mode {
 	if m, ok := ctx.Value(ctxKeyMode{}).(Mode); ok && m != "" {
 		return m
 	}
+	noteUnstamped()
 	if eff != nil && eff.mode != "" {
 		return eff.mode
 	}

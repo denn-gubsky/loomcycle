@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -92,7 +93,7 @@ func TestReviewTool_DelegatesEachOpToTheConnector(t *testing.T) {
 // a token limited to certain agents may not, and do not see it listed.
 func TestReviewTool_MembersMayCallItIsolatedUsersMayNot(t *testing.T) {
 	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
 	}
 	for what, tc := range map[string]struct {
 		ctx  context.Context

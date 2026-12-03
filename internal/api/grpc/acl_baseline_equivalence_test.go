@@ -116,7 +116,7 @@ func TestACLBaseline_GRPCRPCsMatchTheLegacyGatePerClass(t *testing.T) {
 	legacyOf := func(c eqClass, rpc string) bool {
 		bare := c.principal(t, authz.ModeCompat)
 		bare.Effective = nil
-		return enforceScope(auth.WithPrincipal(context.Background(), bare), grpcMethodPrefix+rpc) == nil
+		return enforceScope(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), bare), grpcMethodPrefix+rpc) == nil
 	}
 	askedOK := map[string]map[string]string{}
 	for _, rpc := range rpcs {

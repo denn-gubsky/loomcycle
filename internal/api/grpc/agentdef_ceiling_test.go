@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -37,7 +38,7 @@ func TestSubstrateGRPCCtx_IsNotNarrowedByTheCapabilityCeiling(t *testing.T) {
 	tool := &builtin.AgentDef{Store: st, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192}
 	for name, ctx := range map[string]context.Context{
 		"open-mode":       substrateGRPCCtx(context.Background()),
-		"tenant-operator": substrateGRPCCtx(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})),
+		"tenant-operator": substrateGRPCCtx(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})),
 	} {
 		res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"wide-`+name+`","overlay":{"volumes":["work"],"interruption":{"enabled":true},"sql_scopes":["tenant"]}}`))
 		if err != nil || res.IsError {
@@ -50,7 +51,7 @@ func TestSubstrateGRPCCtx_IsNotNarrowedByTheCapabilityCeiling(t *testing.T) {
 // run id, so the def tools keep its operator authority (they refuse it to any
 // call made inside a run).
 func TestSubstrateGRPCCtx_AnAdminsOwnCallCarriesNoRunID(t *testing.T) {
-	admin := auth.WithPrincipal(context.Background(), auth.Principal{Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
+	admin := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
 	if id := tools.RunID(substrateGRPCCtx(admin)); id != "" {
 		t.Errorf("the gRPC operator plane's ctx carries run id %q", id)
 	}

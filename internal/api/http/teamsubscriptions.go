@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -59,6 +60,10 @@ func (s *Server) SweepTeamSubscriptions(ctx context.Context) (started int, err e
 	if s.store == nil {
 		return 0, nil
 	}
+	// A sweep has no principal: compat, stamped as every surface stamps its
+	// requests. A definition's owner, when it has one, is compiled per team
+	// and stamps that tenant's mode over this (subscriptionOwnerCtx).
+	ctx = authz.WithMode(ctx, authz.ModeCompat)
 	subs, err := s.listTeamSubscriptions(ctx)
 	if err != nil {
 		return 0, err
