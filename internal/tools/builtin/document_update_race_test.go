@@ -21,23 +21,33 @@ type beforeBodyWrite struct {
 	marker string
 	fired  atomic.Bool
 	hook   func()
+	// fail, when set, is what that write returns instead of writing.
+	fail error
 }
 
-func (w *beforeBodyWrite) fire(key string, value json.RawMessage) {
+func (w *beforeBodyWrite) fire(key string, value json.RawMessage) error {
 	if strings.HasPrefix(key, chunkBodyKeyPrefix) && strings.Contains(string(value), w.marker) {
 		if w.fired.CompareAndSwap(false, true) {
-			w.hook()
+			if w.hook != nil {
+				w.hook()
+			}
+			return w.fail
 		}
 	}
+	return nil
 }
 
 func (w *beforeBodyWrite) MemorySet(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string, value json.RawMessage, ttl time.Duration) error {
-	w.fire(key, value)
+	if err := w.fire(key, value); err != nil {
+		return err
+	}
 	return w.Store.MemorySet(ctx, tenantID, scope, scopeID, key, value, ttl)
 }
 
 func (w *beforeBodyWrite) MemorySetProvenance(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string, value json.RawMessage, ttl time.Duration, prov store.MemoryProvenance) error {
-	w.fire(key, value)
+	if err := w.fire(key, value); err != nil {
+		return err
+	}
 	return w.Store.MemorySetProvenance(ctx, tenantID, scope, scopeID, key, value, ttl, prov)
 }
 
