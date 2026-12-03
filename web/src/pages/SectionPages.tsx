@@ -62,6 +62,8 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials"]);
+
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
 // goes to the start page.
@@ -103,9 +105,9 @@ export default function SectionPage({ id }: { id: SectionId }) {
   }
 
   return (
-    // The ontology is a two-pane console that fills the content area; the other
-    // sections are single-column panels at reading width.
-    <div className={id === "ontology" ? "settings-view settings-view-fill" : "settings-view"}>
+    // The ontology, limits, routing and credentials are two-pane consoles that fill the content area;
+    // the other sections are single-column panels at reading width.
+    <div className={FILL_SECTIONS.has(id) ? "settings-view settings-view-fill" : "settings-view"}>
       <div className="settings-body">
         {id === "credentials" && <CredentialsPanel />}
         {id === "limits" && <LimitsView />}

@@ -8,7 +8,7 @@ import OntologyFormatHelp from "./FormatHelp";
 import OntologyHealthTab from "./Health";
 import OntologyReleasesTab from "./Releases";
 import { proposalKind } from "./proposalKind";
-import { DetailHeader } from "./tree";
+import { DetailHeader } from "../../components/console/parts";
 
 // SectionView is the detail pane with a section selected and no entry: the text that
 // explains the section, and the actions that belong to the section rather than to one
@@ -92,9 +92,9 @@ export default function SectionView({
       break;
   }
   return (
-    <div className="onto-detail">
+    <div className="console-detail">
       <DetailHeader crumbs={[{ label }]} />
-      <div className="onto-detail-body">
+      <div className="console-detail-body">
         {body}
         <Footer state={state} decides={decides} />
       </div>
@@ -232,7 +232,7 @@ function ClassesIntro({
           />
         </p>
       )}
-      <div className="onto-section-label">in force now</div>
+      <div className="console-section-label">in force now</div>
       {effective.length === 0 ? (
         <p className="settings-muted">none</p>
       ) : (
@@ -277,7 +277,7 @@ function RelationsIntro({
           />
         </p>
       )}
-      <div className="onto-section-label">in force now</div>
+      <div className="console-section-label">in force now</div>
       {inForce.length === 0 ? (
         <p className="settings-muted">none — confirm the ontology to apply them</p>
       ) : (

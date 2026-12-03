@@ -1,11 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AccessConsoleFrame } from "./AccessConsole";
+import { AccessTitle } from "./AccessConsole";
 import { RuleEditor } from "./RuleEditor";
-import { PolicyList, PolicyEditor } from "./PoliciesTab";
-import { BindingTable } from "./BindingsTab";
-import { EffectiveMembers, GroupTable, MembershipTree } from "./GroupsTab";
+import { PolicyEditor, PolicyTree, policyRows } from "./PoliciesTab";
+import { BindingDetail, BindingTree, groupBindings } from "./BindingsTab";
+import { EffectiveMembers, GroupDetail, MembershipTree, groupSection, memberCounts } from "./GroupsTab";
 import { DraftAnswer, SavedAnswer } from "./SimulatorTab";
 import { emptyRuleDraft, slotsFromRules, type AclCatalog } from "../../lib/aclRules";
 import { membershipTree } from "../../lib/aclAccess";
@@ -27,15 +27,13 @@ const catalog: AclCatalog = {
 const noop = () => {};
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 
-describe("AccessConsoleFrame", () => {
-  it("shows the section's title, the mode with its sentence and the tenant it acts in", () => {
-    const out = html(createElement(AccessConsoleFrame, { mode: "shadow", tenantLabel: "acme", tab: "policies" }));
-    expect(out).toContain("<h2>Access · Policies</h2>");
+describe("AccessTitle", () => {
+  it("shows the tenant the page acts in and the mode, with the mode's sentence on hover", () => {
+    const out = html(createElement(AccessTitle, { mode: "shadow", tenantLabel: "acme" }));
+    expect(out).toContain("tenant <code>acme</code>");
     expect(out).toContain("mode <code>shadow</code>");
     expect(out).toContain("every disagreement is logged and audited");
-    expect(out).toContain("tenant: <code>acme</code>");
-    // The sections are pages in the left nav now, not a tab strip here.
-    expect(out).not.toContain("settings-tab");
+    expect(html(createElement(AccessTitle, { tenantLabel: "" }))).toContain("<code>(shared)</code>");
   });
 });
 
@@ -98,18 +96,23 @@ describe("RuleEditor", () => {
 });
 
 describe("PolicyList and PolicyEditor", () => {
-  it("lists stored lists, marks the built-in ones read-only, and says what an empty tenant has", () => {
+  it("lists the built-in lists in their own section, and says what an empty tenant has", () => {
     const out = html(
-      createElement(PolicyList, {
-        rows: [],
-        builtin: [{ name: "builtin:member", rules: [{ effect: "allow", actions: ["run"], resources: ["agent:*"] }] }],
+      createElement(PolicyTree, {
+        sections: policyRows([], [{ name: "builtin:member", rules: [{ effect: "allow", actions: ["run"], resources: ["agent:*"] }] }], ""),
+        loading: false,
+        filtering: false,
+        closed: new Set<"stored" | "config" | "builtin">(),
+        onToggle: noop,
+        selectedKey: "",
+        selectedSection: null,
+        onSelectSection: noop,
         onOpen: noop,
-        onOpenBuiltin: noop,
       }),
     );
     expect(out).toContain("no rule lists in this tenant yet");
-    expect(out).toContain("<code>builtin:member</code>");
-    expect(out).toContain("built-in · read-only");
+    expect(out).toContain(">builtin:member<");
+    expect(out).toContain(">built-in<");
   });
 
   it("opens a built-in list without save or retire, and a stored one with them", () => {
@@ -117,36 +120,55 @@ describe("PolicyList and PolicyEditor", () => {
     const base = { name: "x", description: "", isNew: false, retired: false, version: 3, slots: slotsFromRules(catalog, rules) };
     const props = { catalog, onClose: noop, onSaved: noop, onRetired: noop, onSimulate: noop };
     const builtin = html(createElement(PolicyEditor, { ...props, initial: { ...base, builtin: true } }));
-    expect(builtin).not.toContain(">save</button>");
-    expect(builtin).not.toContain(">retire</button>");
-    expect(builtin).toContain("simulate unsaved");
+    expect(builtin).not.toContain(">Save</button>");
+    expect(builtin).not.toContain(">Retire</button>");
+    expect(builtin).toContain("Simulate unsaved");
     const stored = html(createElement(PolicyEditor, { ...props, initial: { ...base, builtin: false } }));
-    expect(stored).toContain(">save</button>");
-    expect(stored).toContain(">retire</button>");
+    expect(stored).toContain(">Save</button>");
+    expect(stored).toContain(">Retire</button>");
     // The text view mirrors the rules in YAML.
     expect(stored).toContain("- effect: deny");
   });
 });
 
-describe("BindingTable", () => {
+describe("bindings", () => {
   const b = (over: Partial<AclBinding>): AclBinding => ({ binding_id: "1", acl: "l", subject_kind: "user", subject_id: "alice", created_at: "", ...over });
+  const now = Date.parse("2026-10-23T12:00:00Z");
 
-  it("shows never for no expiry, marks an expired binding, and names a tenant-wide one", () => {
-    const now = Date.parse("2026-10-23T12:00:00Z");
-    const out = html(
-      createElement(BindingTable, {
-        now,
-        onRetire: noop,
-        bindings: [b({}), b({ binding_id: "2", expires_at: "2026-10-01T00:00:00Z" }), b({ binding_id: "3", subject_kind: "tenant", subject_id: undefined })],
-      }),
-    );
-    expect(out).toContain(">never<");
-    expect(out).toContain(">expired<");
-    expect(out).toContain("whole tenant");
+  it("shows never for no expiry, an expired binding as expired, and names a tenant-wide one", () => {
+    const one = (x: AclBinding) => html(createElement(BindingDetail, { b: x, now, onSelectList: noop, onRemove: noop }));
+    expect(one(b({}))).toContain(">never<");
+    expect(one(b({}))).toContain(">Remove</button>");
+    expect(one(b({ expires_at: "2026-10-01T00:00:00Z" }))).toContain(">expired<");
+    expect(one(b({ subject_kind: "tenant", subject_id: undefined }))).toContain("whole tenant");
   });
 
-  it("has an empty state instead of an empty table", () => {
-    expect(html(createElement(BindingTable, { bindings: [], onRetire: noop }))).toContain("no bindings yet");
+  it("groups bindings under their list, by subject kind, and filters on list or subject", () => {
+    const rows = [
+      b({ binding_id: "1", acl: "zeta", subject_kind: "group", subject_id: "support" }),
+      b({ binding_id: "2", acl: "alpha", subject_kind: "tenant", subject_id: undefined }),
+      b({ binding_id: "3", acl: "alpha", subject_kind: "user", subject_id: "bob" }),
+    ];
+    const g = groupBindings(rows, "");
+    expect(g.map((x) => x.acl)).toEqual(["alpha", "zeta"]);
+    expect(g[0]!.rows.map((x) => x.subject_kind)).toEqual(["user", "tenant"]);
+    expect(groupBindings(rows, "SUPP").map((x) => x.acl)).toEqual(["zeta"]);
+  });
+
+  it("marks an expired binding in the list", () => {
+    const out = html(
+      createElement(BindingTree, {
+        grouped: groupBindings([b({ expires_at: "2026-10-01T00:00:00Z" })], ""),
+        filtering: false,
+        closed: new Set<string>(),
+        onToggle: noop,
+        selection: null,
+        onSelect: noop,
+        now,
+      }),
+    );
+    expect(out).toContain(">expired<");
+    expect(out).toContain(">alice<");
   });
 });
 
@@ -154,21 +176,34 @@ describe("groups", () => {
   const m = (group: string, kind: "user" | "group", id: string): GroupMember => ({ group, member_kind: kind, member_id: id, added_at: "" });
   const idx = { support: [m("support", "user", "alice"), m("support", "group", "temps")], temps: [m("temps", "user", "carol")] };
 
-  it("counts direct and effective members per group and marks an external group", () => {
-    const out = html(
-      createElement(GroupTable, {
-        groups: [
-          { name: "support", created_at: "" },
-          { name: "okta-eng", created_at: "", external_id: "okta:1" },
-        ],
-        idx,
-        open: null,
-        onToggle: noop,
-        onDelete: noop,
-      }),
-    );
-    expect(out).toContain("1 users, 1 groups");
-    expect(out).toContain(">external</span>");
+  it("counts direct and effective members per group, and sorts a group by where it comes from", () => {
+    expect(memberCounts("support", idx)).toEqual({ users: 1, groups: 1, effective: 2 });
+    expect(memberCounts("nobody", idx)).toEqual({ users: 0, groups: 0, effective: 0 });
+    expect(groupSection({ name: "support" })).toBe("stored");
+    expect(groupSection({ name: "okta-eng", external_id: "okta:1" })).toBe("external");
+    expect(groupSection({ name: "family", source: "config" })).toBe("config");
+  });
+
+  it("offers member edits and Delete on a stored group, and neither on an external one", () => {
+    const detail = (group: { name: string; external_id?: string }) =>
+      html(
+        createElement(GroupDetail, {
+          group,
+          idx,
+          allGroups: ["support", "temps"],
+          onSelectSection: noop,
+          onChanged: async () => {},
+          onDelete: noop,
+        }),
+      );
+    const stored = detail({ name: "support" });
+    expect(stored).toContain(">Delete</button>");
+    expect(stored).toContain('aria-label="Remove user alice"');
+    expect(stored).toContain('aria-label="member id"');
+    const external = detail({ name: "support", external_id: "okta:1" });
+    expect(external).toContain("Managed by an identity provider");
+    expect(external).not.toContain('aria-label="member id"');
+    expect(external).not.toContain("Remove user alice");
   });
 
   it("draws the nesting and the effective users with how each is reached", () => {

@@ -8,11 +8,6 @@ import { CredentialsPanel } from "../components/CredentialsPanel";
 // exactly what the server permits a user to self-serve; the tenant credentials
 // page (tenant + user authoring) stays separate.
 export default function MyCredentialsView() {
-  return (
-    <div className="settings-view">
-      <div className="settings-body">
-        <CredentialsPanel userOnly />
-      </div>
-    </div>
-  );
+  // A two-pane console that fills the content area, like the tenant page.
+  return <CredentialsPanel userOnly />;
 }

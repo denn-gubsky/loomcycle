@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import type { RoutingResponse, RoutingTier } from "../api";
+import { providerUses, runsNow, tierRank } from "./RoutingView";
+
+const tier = (cascade: RoutingTier["cascade"]): RoutingTier => ({ tier: "low", cascade });
+
+describe("runsNow", () => {
+  it("is the selected candidate", () => {
+    expect(
+      runsNow(tier([
+        { provider: "a", model: "m1", primary: true, available: false },
+        { provider: "b", model: "m2", primary: false, available: true, selected: true },
+      ]))?.model,
+    ).toBe("m2");
+  });
+  it("is nothing when availability is reported and none is available", () => {
+    expect(runsNow(tier([{ provider: "a", model: "m1", primary: true, available: false }]))).toBeUndefined();
+  });
+  it("is the configured top when no availability is reported", () => {
+    expect(runsNow(tier([{ provider: "b", model: "m2", primary: false }, { provider: "a", model: "m1", primary: true }]))?.model).toBe("m1");
+    expect(runsNow(tier([]))).toBeUndefined();
+  });
+});
+
+describe("providerUses and tierRank", () => {
+  it("lists every cascade a provider appears in, marking the selected ones", () => {
+    const resp: RoutingResponse = {
+      generated_at: "",
+      admin: true,
+      user_tiers: [
+        { name: "", tiers: [{ tier: "low", cascade: [{ provider: "anthropic", model: "haiku", primary: true, selected: true }] }] },
+        { name: "free", tiers: [{ tier: "high", cascade: [{ provider: "openai", model: "gpt", primary: true }, { provider: "anthropic", model: "opus", primary: false }] }] },
+      ],
+    };
+    expect(providerUses(resp, "anthropic")).toEqual([
+      { userTier: "", tier: "low", model: "haiku", selected: true },
+      { userTier: "free", tier: "high", model: "opus", selected: false },
+    ]);
+    expect(providerUses(resp, "gemini")).toEqual([]);
+  });
+  it("orders low, middle, high, then anything else", () => {
+    expect(["custom", "high", "low", "middle"].sort((a, b) => tierRank(a) - tierRank(b))).toEqual(["low", "middle", "high", "custom"]);
+  });
+});

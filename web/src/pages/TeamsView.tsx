@@ -19,6 +19,7 @@ import { usePrincipal } from "../components/Layout";
 import { useTheme } from "../hooks/useTheme";
 import { useMermaidSvg } from "../hooks/useMermaidSvg";
 import Splitter from "../components/Splitter";
+import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import TeamRunModal from "../components/TeamRunModal";
 import { ownTenantOf, sameTeam, teamReach, teamTenantOf } from "../lib/teamTenant";
 import { WALK, hookTargets, readTeamHooks, writeTeamHooks } from "../lib/teamHooks";
@@ -35,8 +36,10 @@ const StructuredEditor = lazy(() => import("@loomcycle/code-editor").then((m) =>
 
 // TeamsView — the agent-team board.
 //
-// Layout: a fixed team list, then a draggable Splitter dividing an EDITOR pane
-// (left) from a DIAGRAM pane (right). Selecting a team loads its editable
+// Layout: the two-pane console of the other pages — the teams on the left (by
+// tenant when an administrator sees several), the selected team on the right with
+// Check, Save new version, Run and Delete in its header, and under it a draggable
+// Splitter dividing the EDITOR (left) from the DIAGRAM (right). Selecting a team loads its editable
 // definition into the editor and renders its stored diagram; the operator edits
 // the graph JSON and clicks "Refresh diagram" to preview the unsaved edit
 // (server syntax-checks + renders via render_diagram's dry-run overlay, no
@@ -155,6 +158,18 @@ export default function TeamsView() {
   const [diagramSource, setDiagramSource] = useState<DiagramSource>(null);
   const [diagram, setDiagram] = useState<TeamDiagram | null>(null);
   const [diagErr, setDiagErr] = useState<string>("");
+
+  // The team list's filter, folded tenant sections and collapsed state.
+  const [filter, setFilter] = useState("");
+  const [closedTenants, setClosedTenants] = useState<ReadonlySet<string>>(new Set());
+  const toggleTenant = (tn: string) =>
+    setClosedTenants((cur) => {
+      const n = new Set(cur);
+      if (n.has(tn)) n.delete(tn);
+      else n.add(tn);
+      return n;
+    });
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.teams.collapsed.tree");
 
   // Rendered diagram (mermaid → SVG), theme-aware, with a source toggle.
   const { theme } = useTheme();
@@ -408,60 +423,18 @@ export default function TeamsView() {
     ownHasName: !creating && selectedTenant !== ownTenant && teams.some((t) => sameTeam(t, selected, ownTenant)),
   });
 
-  // ---- Editor pane (Splitter left) ----
+  // ---- Editor column (the inner Splitter's left) ----
   const editorPane = (
-    <div
-      style={{
-        height: "100%",
-        minHeight: 0,
-        boxSizing: "border-box",
-        display: "flex",
-        flexDirection: "column",
-        gap: "0.6rem",
-        paddingRight: "0.75rem",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flex: "0 0 auto", gap: "0.5rem" }}>
-        <strong>{creating ? "Create team" : `Edit: ${selected}`}</strong>
-        {creating ? (
-          <button onClick={cancelCreate} disabled={saving} style={{ fontSize: "0.8em", padding: "0.15rem 0.5rem" }}>
-            Cancel
-          </button>
-        ) : (
-          <div style={{ display: "flex", gap: "0.4rem" }}>
-            <button
-              onClick={() => setRunOpen(true)}
-              disabled={saving || deleting || !selectedTeam?.active_def_id || !reach.run}
-              title={reach.run ? "Start a walk of this team's active version from its input form" : reach.notice}
-              style={{ fontSize: "0.8em", padding: "0.15rem 0.5rem", fontWeight: 600 }}
-            >
-              Run
-            </button>
-            <button
-              onClick={() => void onDelete()}
-              disabled={saving || deleting || loadingDef || !reach.del}
-              title={reach.del ? "Delete this team (all versions)" : reach.notice}
-              style={{ fontSize: "0.8em", padding: "0.15rem 0.5rem", color: "var(--failed)" }}
-            >
-              {deleting ? "Deleting…" : "Delete"}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {reach.notice && (
-        <div style={{ flex: "0 0 auto", fontSize: "0.85em", opacity: 0.85 }}>{reach.notice}</div>
-      )}
-
+    <div className="teams-editor-col">
       {creating && (
-        <div style={{ display: "flex", gap: "0.5rem", flex: "0 0 auto", flexWrap: "wrap" }}>
+        <div className="teams-create-row">
           <input
             value={createName}
             onChange={(e) => setCreateName(e.target.value)}
             placeholder="team name (e.g. sdlc)"
-            style={{ padding: "0.35rem", flex: "1 1 160px", minWidth: 0 }}
+            aria-label="Team name"
           />
-          <select defaultValue="" onChange={(e) => applyTemplate(e.target.value)} style={{ padding: "0.35rem" }}>
+          <select defaultValue="" onChange={(e) => applyTemplate(e.target.value)} aria-label="Start from a template">
             <option value="">Template…</option>
             {TEAM_TEMPLATES.map((t) => (
               <option key={t.key} value={t.key}>
@@ -505,79 +478,28 @@ export default function TeamsView() {
         tenant={creating ? ownTenant : selectedTenant}
         disabled={saving || loadingDef || configOwned}
       />
-
-      {editorErr && (
-        <div style={{ color: "var(--failed)", whiteSpace: "pre-wrap", flex: "0 0 auto", fontSize: "0.85em" }}>
-          {editorErr}
-        </div>
-      )}
-
-      {checkResult && <TeamCheckPanel result={checkResult} onClose={() => setCheckResult(null)} />}
-
-      <div style={{ display: "flex", gap: "0.5rem", flex: "0 0 auto", flexWrap: "wrap" }}>
-        <button onClick={onRefresh} disabled={saving || loadingDef} style={{ fontWeight: 600 }}>
-          Refresh diagram
-        </button>
-        <button
-          onClick={() => void onCheck()}
-          disabled={saving || loadingDef || checking || (!creating && !reach.save)}
-          title={
-            !creating && !reach.save
-              ? reach.notice
-              : "Run every check a save would, and list every problem — nothing is saved"
-          }
-        >
-          {checking ? "Checking…" : "Check"}
-        </button>
-        {creating ? (
-          <button onClick={() => void onCreate()} disabled={saving} style={{ fontWeight: 600 }}>
-            {saving ? "Creating…" : "Create"}
-          </button>
-        ) : (
-          <button
-            onClick={() => void onSave()}
-            disabled={saving || loadingDef || !reach.save}
-            title={reach.save ? undefined : reach.notice}
-            style={{ fontWeight: 600 }}
-          >
-            {saving ? "Saving…" : "Save new version"}
-          </button>
-        )}
-      </div>
     </div>
   );
 
-  // ---- Diagram pane (Splitter right) ----
+  // ---- Diagram column (the inner Splitter's right) ----
   const diagramPane = (
-    <div style={{ height: "100%", minHeight: 0, display: "flex", flexDirection: "column", paddingLeft: "0.75rem" }}>
-      <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap", flex: "0 0 auto" }}>
-        <strong>{creating ? createName || "(new team)" : selected}</strong>
-        <label style={{ fontSize: "0.85em", opacity: 0.8 }}>
-          highlight state:{" "}
-          <input
-            value={highlight}
-            onChange={(e) => setHighlight(e.target.value)}
-            placeholder="(state id)"
-            style={{ padding: "0.2rem 0.4rem" }}
-          />
+    <div className="teams-diagram-col">
+      <div className="teams-diagram-head">
+        <span className="console-section-label">diagram</span>
+        <label className="teams-highlight">
+          highlight state
+          <input value={highlight} onChange={(e) => setHighlight(e.target.value)} placeholder="(state id)" />
         </label>
+        <button type="button" className="console-btn" onClick={onRefresh} disabled={saving || loadingDef} title="Render the editor's unsaved graph">
+          Refresh
+        </button>
       </div>
-      {diagErr && (
-        <div style={{ color: "var(--failed)", marginTop: "0.5rem", flex: "0 0 auto", whiteSpace: "pre-wrap" }}>
-          {diagErr}
-        </div>
-      )}
-      {renderErr && (
-        <div style={{ color: "var(--failed)", marginTop: "0.5rem", flex: "0 0 auto" }}>
-          Diagram render failed: {renderErr}
-        </div>
-      )}
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto", marginTop: "0.5rem" }}>
+      {diagErr && <div className="settings-error teams-pre">{diagErr}</div>}
+      {renderErr && <div className="settings-error">Diagram render failed: {renderErr}</div>}
+      <div className="teams-diagram-box">
         {!diagram && !diagErr && (
-          <p style={{ opacity: 0.6 }}>
-            {creating
-              ? "Edit the graph on the left, then Refresh diagram to preview."
-              : "Refresh diagram to preview your edits."}
+          <p className="settings-help">
+            {creating ? "Edit the graph, then Refresh to preview." : "Refresh to preview your edits."}
           </p>
         )}
         {diagram && svg && (
@@ -586,143 +508,249 @@ export default function TeamsView() {
             // (double-sanitized): the source is server-generated + mmSanitize'd
             // (render.go strips newlines/-->/%% from ids/labels) and we render
             // with securityLevel:"strict" (mermaid's bundled DOMPurify).
-            style={{
-              padding: "0.75rem",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              background: "var(--lc-surface, transparent)",
-            }}
+            className="teams-diagram-svg"
             dangerouslySetInnerHTML={{ __html: svg }}
           />
         )}
         {diagram && (
-          <div style={{ marginTop: "0.5rem" }}>
-            <button onClick={() => setShowSource((s) => !s)} style={{ fontSize: "0.8em", padding: "0.2rem 0.5rem" }}>
-              {showSource ? "hide source" : "view source"}
+          <div className="teams-diagram-source">
+            <button type="button" className="console-btn" onClick={() => setShowSource((v) => !v)}>
+              {showSource ? "Hide source" : "View source"}
             </button>
-            {(showSource || (!svg && !renderErr)) && (
-              <pre
-                style={{
-                  marginTop: "0.5rem",
-                  background: "rgba(127,127,127,0.12)",
-                  color: "inherit",
-                  border: "1px solid var(--border)",
-                  borderRadius: 6,
-                  padding: "0.75rem",
-                  overflowX: "auto",
-                  fontFamily: "var(--mono, monospace)",
-                  fontSize: "0.85em",
-                  whiteSpace: "pre",
-                }}
-              >
-                {diagram.diagram}
-              </pre>
-            )}
+            {(showSource || (!svg && !renderErr)) && <pre>{diagram.diagram}</pre>}
           </div>
         )}
       </div>
     </div>
   );
 
-  return (
-    <div
-      style={{
-        height: "100%",
-        minHeight: 0,
-        boxSizing: "border-box",
-        padding: "1rem",
-        display: "flex",
-        flexDirection: "column",
-        gap: "1rem",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap", flex: "0 0 auto" }}>
-        <div>
-          <h1 style={{ margin: 0 }}>teams</h1>
-          <p style={{ opacity: 0.7, margin: "0.25rem 0" }}>
-            Agent-team workflows. Select a team to edit its graph and preview the
-            state-machine diagram; Refresh renders your unsaved edits, Save forks a
-            new version, Run starts a walk from the team's input form.
+  // The team list: one line per team, grouped by tenant when the list holds more
+  // than one (an administrator's view).
+  const q = filter.trim().toLowerCase();
+  const shown = teams.filter((t) => q === "" || t.name.toLowerCase().includes(q));
+  const tenants = [...new Set(teams.map((t) => teamTenantOf(t)))].sort();
+  const grouped = tenants.length > 1;
+  const teamRow = (t: TeamNameSummary, depth: number) => {
+    const tenant = teamTenantOf(t);
+    const isSel = !creating && sameTeam(t, selected, selectedTenant);
+    return (
+      <TreeItem
+        key={`${tenant}/${t.name}`}
+        depth={depth}
+        expandable={false}
+        expanded={false}
+        onToggle={() => {}}
+        selected={isSel}
+        onSelect={() => selectTeam(t)}
+        tabbable={isSel}
+        name={t.name}
+        title={`${t.name} — v${t.latest_version}, ${t.version_count} version${t.version_count === 1 ? "" : "s"}${tenant ? ` · ${tenant}` : ""}`}
+        marks={
+          <span className="etree-marks">
+            {t.active_source === "config" && <span className="console-mark">config</span>}
+            {t.active_retired && <span className="console-mark console-mark-warn">retired</span>}
+            {!t.active_def_id && <span className="console-mark console-mark-warn">no active</span>}
+          </span>
+        }
+        count={<span className="etree-count">v{t.latest_version}</span>}
+      />
+    );
+  };
+
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <span className="console-tree-count">
+          {teams.length} team{teams.length === 1 ? "" : "s"}
+        </span>
+        <div className="console-toolbar-actions">
+          <button
+            type="button"
+            className="console-btn console-icon-btn"
+            onClick={() => void fetchTeams()}
+            disabled={loading}
+            title="Reload the teams"
+            aria-label="Reload the teams"
+          >
+            ↻
+          </button>
+          <button type="button" className="console-btn console-primary" onClick={startCreate} disabled={creating} title="Create a team">
+            + New
+          </button>
+          <CollapseButton label="team list" onClick={() => setTreeHidden(true)} />
+        </div>
+      </div>
+      <div className="console-find" role="search">
+        <input type="search" placeholder="filter by name…" aria-label="Filter teams by name" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      </div>
+      <div className="console-tree-box">
+        {teams.length === 0 && !loading ? (
+          <p className="console-tree-note">
+            no teams yet — + New (try a starter template), or ask the team/assistant agent
           </p>
-        </div>
-        <button onClick={startCreate} disabled={creating} style={{ padding: "0.4rem 0.8rem", fontWeight: 600 }}>
-          + create team
-        </button>
-      </div>
-
-      {err && <div style={{ color: "var(--failed)", flex: "0 0 auto" }}>Failed to load teams: {err}</div>}
-
-      <div style={{ flex: 1, minHeight: 0, display: "flex", gap: "1.5rem", alignItems: "stretch" }}>
-        {/* Team list */}
-        <div style={{ width: 240, flex: "0 0 auto", minHeight: 0, display: "flex", flexDirection: "column" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flex: "0 0 auto" }}>
-            <strong>teams ({teams.length})</strong>
-            <button onClick={() => void fetchTeams()} disabled={loading}>
-              {loading ? "…" : "refresh"}
-            </button>
-          </div>
-          {teams.length === 0 && !loading && (
-            <p style={{ opacity: 0.6 }}>
-              No teams yet. Click <strong>+ create team</strong> (try a starter
-              template), or ask the <code>team/assistant</code> agent.
-            </p>
-          )}
-          <ul style={{ listStyle: "none", padding: 0, margin: "0.5rem 0", flex: 1, minHeight: 0, overflowY: "auto" }}>
-            {teams.map((t) => {
-              const key = t.tenant_id ? `${t.tenant_id}/${t.name}` : t.name;
-              const isSel = !creating && sameTeam(t, selected, selectedTenant);
-              return (
-                <li key={key}>
-                  <button
-                    onClick={() => selectTeam(t)}
-                    style={{
-                      display: "block",
-                      width: "100%",
-                      textAlign: "left",
-                      padding: "0.4rem 0.6rem",
-                      margin: "0.15rem 0",
-                      // Selected uses the app's active-row pattern
-                      // (.presets-item.active): accent border + translucent
-                      // accent-soft fill so the theme foreground stays legible.
-                      border: `1px solid ${isSel ? "var(--lc-accent)" : "var(--lc-rule, #ccc)"}`,
-                      borderRadius: 6,
-                      background: isSel ? "var(--lc-accent-soft)" : "transparent",
-                      color: "var(--lc-text, inherit)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <div style={{ fontWeight: 600 }}>{t.name}</div>
-                    <div style={{ fontSize: "0.8em", opacity: 0.65 }}>
-                      v{t.latest_version} · {t.version_count} version
-                      {t.version_count === 1 ? "" : "s"}
-                      {t.active_retired ? " · retired" : ""}
-                      {t.active_source === "config" ? " · from config" : ""}
-                      {t.tenant_id ? ` · ${t.tenant_id}` : ""}
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
+        ) : (
+          <ul className="etree" role="tree" aria-label="Teams" onKeyDown={treeKeyDown}>
+            {grouped
+              ? tenants.map((tn) => {
+                  const rows = shown.filter((t) => teamTenantOf(t) === tn);
+                  if (rows.length === 0) return null;
+                  return (
+                    <TreeItem
+                      key={`t:${tn}`}
+                      depth={0}
+                      className="onto-section"
+                      expandable
+                      expanded={q !== "" || !closedTenants.has(tn)}
+                      onToggle={() => toggleTenant(tn)}
+                      selected={false}
+                      onSelect={() => toggleTenant(tn)}
+                      tabbable={false}
+                      name={tn === ownTenant ? `${tn || "shared"} (yours)` : tn || "shared"}
+                      count={<span className="etree-count">{rows.length}</span>}
+                    >
+                      {rows.map((t) => teamRow(t, 1))}
+                    </TreeItem>
+                  );
+                })
+              : shown.map((t) => teamRow(t, 0))}
           </ul>
-        </div>
-
-        {/* Editor | diagram, divided by a draggable handle. */}
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-          {active ? (
-            <Splitter
-              defaultLeftWidth={460}
-              minLeftWidth={300}
-              minRightWidth={280}
-              storageKey="loomcycle.split.teams.editor"
-            >
-              {editorPane}
-              {diagramPane}
-            </Splitter>
-          ) : (
-            <p style={{ opacity: 0.6 }}>Select a team to edit, or click + create team.</p>
-          )}
-        </div>
+        )}
+        {q !== "" && teams.length > 0 && shown.length === 0 && (
+          <p className="console-tree-note" role="status">
+            nothing matches the filter
+          </p>
+        )}
       </div>
+    </div>
+  );
+
+  const detail = active ? (
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={
+          creating
+            ? [{ label: "Teams", onClick: cancelCreate }, { label: createName.trim() || "new team" }]
+            : [...(grouped ? [{ label: selectedTenant || "shared" }] : []), { label: selected }]
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => void onCheck()}
+              disabled={saving || loadingDef || checking || (!creating && !reach.save)}
+              title={!creating && !reach.save ? reach.notice : "Run every check a save would, and list every problem — nothing is saved"}
+            >
+              {checking ? "Checking…" : "Check"}
+            </button>
+            {creating ? (
+              <>
+                <button type="button" className="console-primary" onClick={() => void onCreate()} disabled={saving}>
+                  {saving ? "Creating…" : "Create"}
+                </button>
+                <button type="button" onClick={cancelCreate} disabled={saving}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="console-primary"
+                  onClick={() => void onSave()}
+                  disabled={saving || loadingDef || !reach.save}
+                  title={reach.save ? "Fork a new version from the editor's graph and make it active" : reach.notice}
+                >
+                  {saving ? "Saving…" : "Save new version"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRunOpen(true)}
+                  disabled={saving || deleting || !selectedTeam?.active_def_id || !reach.run}
+                  title={reach.run ? "Start a walk of this team's active version from its input form" : reach.notice}
+                >
+                  Run…
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={() => void onDelete()}
+                  disabled={saving || deleting || loadingDef || !reach.del}
+                  title={reach.del ? "Delete this team (all versions)" : reach.notice}
+                >
+                  {deleting ? "Deleting…" : "Delete"}
+                </button>
+              </>
+            )}
+          </>
+        }
+      />
+      {(reach.notice || editorErr || checkResult || (!creating && selectedTeam)) && (
+        <div className="teams-notes">
+          {!creating && selectedTeam && (
+            <div className="teams-summary">
+              <span className="console-mark">v{selectedTeam.latest_version}</span>
+              <span className="console-mark">
+                {selectedTeam.version_count} version{selectedTeam.version_count === 1 ? "" : "s"}
+              </span>
+              {selectedTeam.active_source === "config" && <span className="console-mark">from config</span>}
+              {selectedTeam.active_retired && <span className="console-mark console-mark-warn">active version retired</span>}
+              {selectedTeam.last_updated && (
+                <span className="console-mark">updated {new Date(selectedTeam.last_updated).toLocaleString()}</span>
+              )}
+            </div>
+          )}
+          {reach.notice && <p className="settings-help">{reach.notice}</p>}
+          {editorErr && <div className="settings-error teams-pre">{editorErr}</div>}
+          {checkResult && <TeamCheckPanel result={checkResult} onClose={() => setCheckResult(null)} />}
+        </div>
+      )}
+      <div className="teams-work">
+        <Splitter defaultLeftWidth={460} minLeftWidth={300} minRightWidth={280} storageKey="loomcycle.split.teams.editor">
+          {editorPane}
+          {diagramPane}
+        </Splitter>
+      </div>
+    </div>
+  ) : (
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={[{ label: "Teams" }]}
+        actions={
+          <button type="button" className="console-primary" onClick={startCreate}>
+            + New team
+          </button>
+        }
+      />
+      <div className="console-detail-body">
+        <p className="settings-help">
+          Agent-team workflows. Select a team to edit its graph and preview the state-machine diagram: Refresh
+          renders your unsaved edits, Check lists what a save would run into, Save forks a new version, Run starts a
+          walk from the team&rsquo;s input form.
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Teams</h2>
+        <span className="settings-muted">agent-team workflows — a graph of states, each run by an agent</span>
+      </div>
+      {err && <div className="settings-error">Failed to load teams: {err}</div>}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={260}
+        minLeftWidth={200}
+        minRightWidth={600}
+        storageKey="loomcycle.split.teams"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="team list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">{detail}</div>
+      </Splitter>
       {runOpen && selectedTeam && <TeamRunModal team={selectedTeam} onClose={() => setRunOpen(false)} />}
     </div>
   );

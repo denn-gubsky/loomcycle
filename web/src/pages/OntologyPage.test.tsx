@@ -126,7 +126,7 @@ function button(scope: Element, label: string): HTMLButtonElement | undefined {
 
 // headerButton is an action in the detail pane's header.
 function headerButton(el: HTMLElement, label: string): HTMLButtonElement | undefined {
-  const actions = el.querySelector(".onto-detail-actions");
+  const actions = el.querySelector(".console-detail-actions");
   return actions ? button(actions, label) : undefined;
 }
 
@@ -918,14 +918,14 @@ describe("OntologySection console", () => {
     stubServer([], [], pending);
     mounted = await mount(operator, "/?section=classes");
     expect(rowButtons(mounted.el)).toEqual([]);
-    expect(mounted.el.querySelector(".onto-detail-actions")).toBeNull();
+    expect(mounted.el.querySelector(".console-detail-actions")).toBeNull();
     await select(mounted.el, "Memo");
-    const crumbs = Array.from(mounted.el.querySelectorAll(".onto-crumbs li")).map((li) => li.textContent);
+    const crumbs = Array.from(mounted.el.querySelectorAll(".console-crumbs li")).map((li) => li.textContent);
     expect(crumbs).toEqual(["classes", "Memo"]);
     expect(rowButtons(mounted.el)).toEqual([]);
     // The breadcrumb's section goes back to the section's own view.
-    await act(async () => button(mounted!.el.querySelector(".onto-crumbs")!, "classes")!.click());
-    expect(mounted.el.querySelector(".onto-detail-actions")).toBeNull();
+    await act(async () => button(mounted!.el.querySelector(".console-crumbs")!, "classes")!.click());
+    expect(mounted.el.querySelector(".console-detail-actions")).toBeNull();
     expect(currentSection(mounted.el)).toBe("classes");
   });
 

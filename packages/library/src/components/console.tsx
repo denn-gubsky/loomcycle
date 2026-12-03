@@ -1,29 +1,10 @@
-import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 
-// The ontology console's tree row, pane rail and detail header — the same parts the
-// Documents page (@loomcycle/explorer) and the Memory page draw, on the explorer's
-// global .etree-* / .pane-* classes, so the three consoles read as one.
+// The two-pane console parts the loomcycle Web UI draws its pages with — tree row,
+// keyboard, detail header and meta grid — on the same global class names
+// (.etree-*, .console-*), so the Library reads as one with those pages in the Web
+// UI. The package's own styles.css carries scoped copies for an external host.
 
-export interface TreeItemProps {
-  depth: number;
-  expandable: boolean;
-  expanded: boolean;
-  onToggle: () => void;
-  selected: boolean;
-  onSelect: () => void;
-  // tabbable: this row is the tree's one tab stop.
-  tabbable: boolean;
-  name: ReactNode;
-  title?: string;
-  marks?: ReactNode;
-  count?: ReactNode;
-  className?: string;
-  children?: ReactNode;
-}
-
-// TreeItem is one treeitem — a single line on a fixed grid (indent × depth | caret |
-// icon | name | marks | count) — and, when expanded, its children. The whole row
-// selects; the caret only folds.
 export function TreeItem({
   depth,
   expandable,
@@ -38,7 +19,21 @@ export function TreeItem({
   count,
   className,
   children,
-}: TreeItemProps) {
+}: {
+  depth: number;
+  expandable: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  selected: boolean;
+  onSelect: () => void;
+  tabbable: boolean;
+  name: ReactNode;
+  title?: string;
+  marks?: ReactNode;
+  count?: ReactNode;
+  className?: string;
+  children?: ReactNode;
+}) {
   const isOpen = expandable && expanded;
   return (
     <li
@@ -49,12 +44,7 @@ export function TreeItem({
       aria-expanded={expandable ? isOpen : undefined}
       tabIndex={tabbable ? 0 : -1}
     >
-      <div
-        className="etree-row"
-        style={{ "--etree-depth": depth } as CSSProperties}
-        title={title}
-        onClick={onSelect}
-      >
+      <div className="etree-row" style={{ "--etree-depth": depth } as CSSProperties} title={title} onClick={onSelect}>
         <button
           type="button"
           className="etree-caret"
@@ -87,9 +77,8 @@ export function TreeItem({
   );
 }
 
-// treeKeyDown is the explorer's tree keyboard handler: up / down move, right opens or
-// steps in, left closes or steps out, Home / End jump, Enter / Space select, a letter
-// jumps to the next row starting with it.
+// treeKeyDown: up / down move, right opens or steps in, left closes or steps out,
+// Home / End jump, Enter / Space select, a letter jumps to the next row with it.
 export function treeKeyDown(e: KeyboardEvent<HTMLElement>) {
   const item = e.target as HTMLElement;
   if (item.getAttribute("role") !== "treeitem" || !e.currentTarget.contains(item)) return;
@@ -129,92 +118,11 @@ export function treeKeyDown(e: KeyboardEvent<HTMLElement>) {
       if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
       const ch = e.key.toLowerCase();
       const order = [...items.slice(at + 1), ...items.slice(0, at + 1)];
-      move(
-        order.find((el) =>
-          el.querySelector(":scope > .etree-row > .etree-name")?.textContent?.trim().toLowerCase().startsWith(ch),
-        ),
-      );
+      move(order.find((el) => el.querySelector(":scope > .etree-row > .etree-name")?.textContent?.trim().toLowerCase().startsWith(ch)));
     }
   }
   e.preventDefault();
   e.stopPropagation();
-}
-
-const CHEVRON_LEFT = <path d="M10 3.5L5.5 8l4.5 4.5" />;
-const TREE_ICON = (
-  <path d="M1.75 4.25v8a1 1 0 0 0 1 1h10.5a1 1 0 0 0 1-1v-6.5a1 1 0 0 0-1-1H8L6.5 3.25H2.75a1 1 0 0 0-1 1z" />
-);
-
-function Svg({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
-
-export function CollapseButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className="pane-collapse"
-      onClick={onClick}
-      aria-label={`Collapse the ${label}`}
-      title={`Collapse the ${label}`}
-    >
-      <Svg>{CHEVRON_LEFT}</Svg>
-    </button>
-  );
-}
-
-// PaneRail is the collapsed left pane: one button that opens it again.
-export function PaneRail({ label, onExpand }: { label: string; onExpand: () => void }) {
-  return (
-    <div className="pane-rail onto-rail">
-      <button
-        type="button"
-        className="pane-rail-button"
-        onClick={onExpand}
-        aria-label={`Show the ${label}`}
-        title={`Show the ${label}`}
-        aria-expanded={false}
-      >
-        <Svg>{TREE_ICON}</Svg>
-      </button>
-    </div>
-  );
-}
-
-// usePersistedFlag is a boolean remembered in localStorage (the pane's collapsed
-// state). Storage can be absent or throw, so every access falls back to the default.
-export function usePersistedFlag(key: string, initial = false): [boolean, (v: boolean) => void] {
-  const [v, setV] = useState<boolean>(() => {
-    try {
-      const s = localStorage.getItem(key);
-      return s === null ? initial : s === "1";
-    } catch {
-      return initial;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, v ? "1" : "0");
-    } catch {
-      // Not remembered; the pane still works for this visit.
-    }
-  }, [key, v]);
-  return [v, setV];
 }
 
 export interface Crumb {
@@ -223,12 +131,10 @@ export interface Crumb {
   onClick?: () => void;
 }
 
-// DetailHeader is the right pane's one header line, like the document viewer's: the
-// breadcrumb, then the entry's actions on the right.
 export function DetailHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: ReactNode }) {
   return (
-    <div className="onto-detail-header">
-      <nav className="onto-crumbs" aria-label="Breadcrumb">
+    <div className="console-detail-header">
+      <nav className="console-crumbs" aria-label="Breadcrumb">
         <ol>
           {crumbs.map((c, i) => {
             const last = i === crumbs.length - 1;
@@ -248,17 +154,16 @@ export function DetailHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: R
           })}
         </ol>
       </nav>
-      {actions && <div className="onto-detail-actions">{actions}</div>}
+      {actions && <div className="console-detail-actions">{actions}</div>}
     </div>
   );
 }
 
-// MetaGrid is the detail's compact label | value grid; a null value leaves its row out.
 export function MetaGrid({ rows }: { rows: [string, ReactNode | null | undefined | false][] }) {
   const shown = rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "");
   if (shown.length === 0) return null;
   return (
-    <dl className="onto-meta-grid">
+    <dl className="console-meta-grid">
       {shown.map(([k, v]) => (
         <div key={k}>
           <dt>{k}</dt>
