@@ -484,6 +484,56 @@ func TestEmbedStats_NoStoreReturns503(t *testing.T) {
 	}
 }
 
+// TestEmbedStats_AdminNamingNoTenantMeasuresItsOwnTenant.
+//
+// The PUT ?embed=true route writes an admin's embeddings under the admin's own
+// tenant (adminFocusedTenant → the principal's tenant; "default" for the legacy
+// LOOMCYCLE_AUTH_TOKEN). embed_stats with no ?tenant= measured the "" partition
+// instead, so a caller that had just embedded four rows read models:[] — the
+// test/runtime/memory-vector suite failed exactly so. A named ?tenant= must still
+// reach another tenant.
+func TestEmbedStats_AdminNamingNoTenantMeasuresItsOwnTenant(t *testing.T) {
+	srv, _, vs := vectorAdminFixture(t, true)
+	preloadReembedFixtureForTenant(t, srv, vs, "default")
+	preloadReembedFixtureForTenant(t, srv, vs, "other")
+	delete(vs.embeds, embedKey("other", store.MemoryScopeUser, "alice", "old2"))
+
+	get := func(qs string) memoryEmbedStatsResponse {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/v1/_memory/embed_stats?scope=user"+qs, nil).
+			WithContext(auth.WithPrincipal(context.Background(), auth.Principal{
+				TenantID: "default", Subject: "default", Scopes: []string{auth.ScopeAdmin}, Legacy: true,
+			}))
+		srv.handleMemoryEmbedStats(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var resp memoryEmbedStatsResponse
+		if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	rows := func(resp memoryEmbedStatsResponse) int {
+		n := 0
+		for _, m := range resp.Models {
+			n += m.RowCount
+		}
+		return n
+	}
+
+	own := get("")
+	if own.Tenant != "default" || rows(own) != 2 {
+		t.Errorf("no ?tenant=: tenant=%q rows=%d, want tenant=\"default\" rows=2 (the admin's own embeddings)",
+			own.Tenant, rows(own))
+	}
+	other := get("&tenant=other")
+	if other.Tenant != "other" || rows(other) != 1 {
+		t.Errorf("?tenant=other: tenant=%q rows=%d, want tenant=\"other\" rows=1", other.Tenant, rows(other))
+	}
+}
+
 // ---- /v1/_memory/reembed tests ----
 
 func TestReembed_DryRunListsRowsAndSampleKeys(t *testing.T) {
