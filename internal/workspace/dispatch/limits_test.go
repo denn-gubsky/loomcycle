@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,6 +55,27 @@ func TestOpStreams_AWorkerHoldsNoMoreIdleStreamsThanItDeclared(t *testing.T) {
 		t.Fatalf("stream %d: %v, want ResourceExhausted", probeStreams, err)
 	}
 	const bound = 4 + 8 // declared idle streams + slack
+	// The last stream's refusal does not say the core has handled every
+	// stream opened before it: gRPC serves them concurrently, so on a loaded
+	// host some are still on their way, and some meet the grant's bound on
+	// streams yet to send a first frame (op/pending) before the worker's
+	// own (op/over_limit). Wait until each one is held or refused at some
+	// bound, then judge the counts.
+	refused := func() (n uint64) {
+		for k, v := range d.Stats().StreamsRefused {
+			if strings.HasPrefix(k, "op/") {
+				n += v
+			}
+		}
+		return n
+	}
+	accounted := func() int { return int(refused()) + dispatch.OpStreamsOf(d, acmeID("f1")) }
+	for deadline := time.Now().Add(30 * time.Second); accounted() < probeStreams; {
+		if time.Now().After(deadline) {
+			t.Fatalf("after %d Op streams, %d were held or refused", probeStreams, accounted())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if n := dispatch.OpStreamsOf(d, acmeID("f1")); n > bound {
 		t.Fatalf("the core holds %d Op streams of one worker, want at most %d", n, bound)
 	}
@@ -62,8 +84,8 @@ func TestOpStreams_AWorkerHoldsNoMoreIdleStreamsThanItDeclared(t *testing.T) {
 	if grew := runtime.NumGoroutine() - base; grew > probeStreams+probeStreams/5 {
 		t.Fatalf("goroutines grew by %d for %d streams", grew, probeStreams)
 	}
-	if got := d.Stats().StreamsRefused["op/over_limit"]; got < probeStreams-bound {
-		t.Fatalf("refused Op streams counted = %d, want at least %d", got, probeStreams-bound)
+	if got := refused(); got < probeStreams-bound {
+		t.Fatalf("refused Op streams counted = %d (%v), want at least %d", got, d.Stats().StreamsRefused, probeStreams-bound)
 	}
 }
 
