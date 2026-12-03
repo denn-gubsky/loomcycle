@@ -63,7 +63,8 @@ workspace unchanged.
   and its programs (see Workspace/channels). A repeated open with
   `channels` replaces the declaration; one without leaves it. Needs your
   grant's `workspace.link` and the operator's `workspace.link`; not offered
-  over loomcycle's MCP server.
+  over loomcycle's MCP server. A workspace opened with channels is placed
+  only on a worker that gives its programs the link.
 
 ## Returns
 
@@ -89,7 +90,12 @@ it started at) and `default_branch`.
   (`workspace.durable.max_per_user`); discard one first.
 - `no_worker` — no attached worker serves you with those toolchains. The
   detail names the ones no worker serving you carries (or says no one worker
-  carries them together) and lists those on offer.
+  carries them together) and lists those on offer. With `channels`, it may
+  instead say no worker gives the link: open without `channels`, or ask the
+  operator for a worker that has it.
+- `no_link` — a repeated open with `channels` on a workspace whose worker
+  gives its programs no link. The workspace stays open; `release` it and
+  open it again with `channels`.
 - `at_capacity` — every worker that could take it is full.
 - `template_not_found` — no template of that name you may use.
 - `workspace_over_quota` — the template holds more than a workspace may.

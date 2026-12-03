@@ -432,13 +432,14 @@ func rootDescription(root string) string {
 // placeRequest is what a worker must offer to hold the workspace req opens.
 // A git workspace needs the git label. One opened declaring channels needs
 // the link: on a worker without it its programs could never publish, and
-// the run would wait on channels nothing feeds.
+// the run would wait on channels nothing feeds. `{}` declares none (it is
+// stored as no declaration), so it asks for nothing.
 func placeRequest(o Owner, req OpenRequest) dispatch.PlaceRequest {
 	place := dispatch.PlaceRequest{TenantID: o.TenantID, UserID: o.UserID, Root: req.Root, Toolchains: req.Toolchains, Engine: req.Engine}
 	if req.Git != nil {
 		place.Labels = append(place.Labels, workspace.GitLabel)
 	}
-	if req.Channels != nil {
+	if req.Channels != nil && len(*req.Channels) > 0 {
 		place.Labels = append(place.Labels, workspace.LinkLabel)
 	}
 	return place

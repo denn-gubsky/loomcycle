@@ -876,6 +876,11 @@ func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifec
 		// The workspace is open: say so, so the model declares again with
 		// op=channels instead of opening it again blindly.
 		class, detail := refusalParts(workspaceError(undeclared.Err, req.Name))
+		if errors.Is(undeclared.Err, lifecycle.ErrNoLink) {
+			// op=channels would be refused the same way: the detail's own
+			// advice (release and open again) is the way on.
+			return workspaceRefusal(class, fmt.Sprintf("the workspace %q (id %s) is open, but its channels were not declared: %s", undeclared.Name, undeclared.ID, detail))
+		}
 		return workspaceRefusal(class, fmt.Sprintf("the workspace %q (id %s) is open, but its channels were not declared (%s); declare them with op=channels, do not open it again", undeclared.Name, undeclared.ID, detail))
 	}
 	if err != nil {

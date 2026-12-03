@@ -391,3 +391,34 @@ func TestWorkspaceChannels_AFailedListenIsReportedWithoutItsDetail(t *testing.T)
 		t.Errorf("listening_error = %q, want the listen bound's own text", out.Error)
 	}
 }
+
+// movedStore reads every row by name as held by worker: the run's
+// workspace as if it sat on another worker.
+type movedStore struct {
+	store.Store
+	worker string
+}
+
+func (s movedStore) WorkspaceGetByName(ctx context.Context, tenantID, runID, name string) (store.WorkspaceRow, error) {
+	r, err := s.Store.WorkspaceGetByName(ctx, tenantID, runID, name)
+	r.WorkerID = s.worker
+	return r, err
+}
+
+// A repeated open with channels on a workspace whose worker gives no link
+// is refused no_link, and the answer does not send the model to
+// op=channels, which would be refused the same way: it says to release and
+// open again.
+func TestWorkspaceChannels_ARepeatedOpenOnAWorkerWithoutTheLink(t *testing.T) {
+	f := linkFixture(t, 0)
+	ctx := f.runCtx(t, "alice", "", wsLinked)
+	f.mustOK(t, ctx, `{"op":"open","name":"sim"}`)
+	f.tool.Manager = lifecycle.New(f.h.D, movedStore{f.st, f.h.AttachBareWorker("nolink", nil)}, lifecycle.Limits{MaxPerRun: 4}, nil)
+	res := f.call(t, ctx, `{"op":"open","name":"sim","channels":{"done":{"from":"app"}}}`)
+	if refusalClass(res) != "no_link" || !strings.Contains(res.Text, "is open") || !strings.Contains(res.Text, "release") || strings.Contains(res.Text, "op=channels") {
+		t.Errorf("answer = %s, want no_link saying it is open and to release it, not op=channels", res.Text)
+	}
+	if res := f.call(t, ctx, `{"op":"channels","name":"sim","channels":{"done":{"from":"app"}}}`); refusalClass(res) != "no_link" {
+		t.Errorf("op=channels = %s, want no_link", res.Text)
+	}
+}
