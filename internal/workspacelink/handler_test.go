@@ -361,3 +361,36 @@ func TestHandlerUpdate_PublishesOnTheDeclaredUpdateChannel(t *testing.T) {
 		}
 	}
 }
+
+// The answer's bound is on its encoded size, which is what reaches the
+// application: payloads of <, > and & (six bytes each under json.Marshal's
+// HTML escaping) are answered unescaped, the answer stays within
+// MaxLinkAnswerBytes, and the cursor brings the rest on the next read.
+func TestHandlerRead_TheAnswerBoundIsOnItsEncodedSize(t *testing.T) {
+	l := newLinkHarness(t)
+	payload := `"` + strings.Repeat("<>&", 20_000) + `"`
+	for range 30 {
+		l.agentPublish(t, "acme", "control", payload)
+	}
+	got, cursor := 0, ""
+	for range 30 {
+		a := l.call(Call{Name: wsspec.LinkCallRead, Channel: "control", Cursor: cursor})
+		if len(a.Body) > wsspec.MaxLinkAnswerBytes {
+			t.Fatalf("an answer of %d bytes, over %d", len(a.Body), wsspec.MaxLinkAnswerBytes)
+		}
+		r := decodeRead(t, a)
+		for _, m := range r.Messages {
+			if string(m.Payload) != payload {
+				t.Fatalf("a payload came back as %.40q…", m.Payload)
+			}
+		}
+		if len(r.Messages) == 0 {
+			break
+		}
+		got += len(r.Messages)
+		cursor = r.Cursor
+	}
+	if got != 30 {
+		t.Fatalf("read %d of 30 messages across the answers", got)
+	}
+}

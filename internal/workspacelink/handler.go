@@ -1,6 +1,7 @@
 package workspacelink
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -185,7 +186,6 @@ type linkMessage struct {
 	ID          string          `json:"id"`
 	Payload     json.RawMessage `json:"payload"`
 	PublishedAt time.Time       `json:"published_at"`
-	visibleAt   time.Time
 }
 
 // read answers the messages of a from: agent channel after the workspace's
@@ -247,29 +247,60 @@ func (h *Handler) read(ctx context.Context, row store.WorkspaceRow, decl store.W
 // readAnswer is a read's answer: the messages that fit in the answer's bound
 // and the cursor after the last of them (from when there are none, so an
 // ack of it is harmless).
+//
+// The bound is on the answer as encoded, which is what reaches the
+// application: each message is encoded on its own, with no HTML escaping
+// (json.Marshal turns each <, > and & of a payload into six bytes, so a
+// bound on the raw payloads let an answer grow to several times it). The
+// first message is always answered: a channel's message is at most 64 KiB,
+// well under the bound.
 func readAnswer(msgs []store.ChannelMessage, next, from string) Answer {
-	out := make([]linkMessage, 0, len(msgs))
-	size := 64
+	parts := make([][]byte, 0, len(msgs))
+	size := 0
 	for _, m := range msgs {
-		// The envelope around a payload is well under 256 bytes.
-		size += len(m.Payload) + 256
-		if len(out) > 0 && size > wsspec.MaxLinkAnswerBytes {
+		b, err := encodeNoEscape(linkMessage{ID: m.ID, Payload: m.Payload, PublishedAt: m.PublishedAt})
+		if err != nil {
+			return refusal(http.StatusInternalServerError, "failed", "a message could not be encoded")
+		}
+		if len(parts) > 0 && size+len(b)+1 > maxMessagesBytes {
 			// Cut: the cursor is after the last message answered, so
 			// the rest is read again.
-			next = cursorOf(out[len(out)-1])
+			prev := msgs[len(parts)-1]
+			next = store.EncodeChannelCursor(prev.VisibleAt, prev.ID)
 			break
 		}
-		out = append(out, linkMessage{ID: m.ID, Payload: m.Payload, PublishedAt: m.PublishedAt, visibleAt: m.VisibleAt})
+		parts = append(parts, b)
+		size += len(b) + 1
 	}
-	if len(out) == 0 {
+	if len(parts) == 0 {
 		next = from
 	}
-	return jsonAnswer(http.StatusOK, map[string]any{"messages": out, "cursor": next})
+	cursor, err := encodeNoEscape(next)
+	if err != nil {
+		return refusal(http.StatusInternalServerError, "failed", "the cursor could not be encoded")
+	}
+	body := make([]byte, 0, size+len(cursor)+32)
+	body = append(body, `{"messages":[`...)
+	body = append(body, bytes.Join(parts, []byte(","))...)
+	body = append(body, `],"cursor":`...)
+	body = append(body, cursor...)
+	body = append(body, '}')
+	return Answer{Status: http.StatusOK, Body: body}
 }
 
-// cursorOf is the cursor after m, as the store encodes it.
-func cursorOf(m linkMessage) string {
-	return store.EncodeChannelCursor(m.visibleAt, m.ID)
+// maxMessagesBytes is what the messages of one answer may take, leaving the
+// envelope and the cursor room under wsspec.MaxLinkAnswerBytes.
+const maxMessagesBytes = wsspec.MaxLinkAnswerBytes - 1024
+
+// encodeNoEscape is json.Marshal without HTML escaping.
+func encodeNoEscape(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // ack commits the workspace's cursor on a from: agent channel.
