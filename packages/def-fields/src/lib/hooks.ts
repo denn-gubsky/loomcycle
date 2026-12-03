@@ -4,6 +4,11 @@
 // a map from event to an ordered list of entries, and an entry is either the
 // NAME of a HookDef ("gate", or "gate@3" pinned) or an inline webhook object.
 
+import { buildState, makeT } from "@loomcycle/i18n";
+import { NAMESPACE, en, type EnKey } from "../i18n/en";
+
+const EVENT_PREFIX = "hooks.event.";
+
 /** An inline webhook: the compatible home for what used to be registered. */
 export interface InlineWebhook {
   name: string;
@@ -46,26 +51,19 @@ export const CHANNEL_HOOK_EVENTS = ["channel_publish"] as const;
 /** Every event a HookDef may answer. */
 export const HOOKDEF_EVENTS = [...AGENT_HOOK_EVENTS, ...CHANNEL_HOOK_EVENTS] as const;
 
-/** What an event means, for the editor's labels. */
-export const HOOK_EVENT_HINTS: Record<string, string> = {
-  pre: "before a tool call — may deny it or rewrite its input",
-  post: "after a tool call — may rewrite its result or add context",
-  post_failure: "after a tool call that failed",
-  agent_start: "once, before the first model call — may deny the run or add context",
-  agent_stop: "each time the model finishes an answer — may send it back or hold it for review",
-  subagent_start: "before a sub-agent starts — may deny it",
-  subagent_stop: "after a sub-agent ends — may deny or annotate its result",
-  pre_compact: "before the context is compacted — may decline it",
-  post_compact: "after a compaction (observe only)",
-  run_end: "when the run ends, whatever its outcome (observe only)",
-  channel_publish: "each message published to the channel, before any reader sees it — may release it (rewritten or not), drop it or hold it",
-};
+/** What an event means, for the editor's labels, in English. The editor shows
+ *  the translation of `hooks.event.<event>` where a catalog has it. */
+export const HOOK_EVENT_HINTS: Record<string, string> = Object.fromEntries(
+  Object.entries(en)
+    .filter(([k]) => k.startsWith(EVENT_PREFIX))
+    .map(([k, v]) => [k.slice(EVENT_PREFIX.length), v as string]),
+);
 
 export const isInline = (e: HookEntry): e is InlineWebhook => typeof e === "object" && e !== null;
 
 /** entryLabel names an entry the way hook decisions do. */
 export function entryLabel(e: HookEntry): string {
-  return isInline(e) ? e.name || "(unnamed webhook)" : e;
+  return isInline(e) ? e.name || en["hooks.unnamed"] : e;
 }
 
 function asEntry(v: unknown): HookEntry | null {
@@ -135,48 +133,85 @@ export function pruneToolHooks(t: ToolHooks): ToolHooks | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** nameProblem mirrors the runtime's HookDef name rule: `/`-joined segments of
- *  letters, digits, _ and -. An inline webhook's name follows it too — it names
- *  the hook in decisions and in the host-widen permit. */
-export function nameProblem(name: string): string | null {
-  if (name === "") return "a name is required";
-  if (name.length > 128) return "a name is at most 128 characters";
+/** A problem the runtime would refuse, as a catalog key and its values, so the
+ *  editor can show it in the page's language. `inner` is the problem a
+ *  wrapping message ("webhook: …") reports. */
+export interface HookProblem {
+  key: EnKey;
+  vars?: Readonly<Record<string, string | number>>;
+  inner?: HookProblem;
+}
+
+/** The problem as text, through `t` (a translator, or English by default). */
+export function problemText(
+  p: HookProblem,
+  t: (key: EnKey, vars?: Readonly<Record<string, string | number>>) => string = englishT,
+): string {
+  return t(p.key, p.inner ? { ...p.vars, problem: problemText(p.inner, t) } : p.vars);
+}
+
+const englishT = makeT(buildState({}), NAMESPACE, en);
+
+const text = (p: HookProblem | null): string | null => (p ? problemText(p) : null);
+
+/** The structured form of nameProblem. */
+export function nameProblemOf(name: string): HookProblem | null {
+  if (name === "") return { key: "problem.nameRequired" };
+  if (name.length > 128) return { key: "problem.nameTooLong" };
   for (const seg of name.split("/")) {
-    if (seg === "") return "a name has no empty segment (no leading, trailing or double /)";
-    if (!/^[A-Za-z0-9_-]+$/.test(seg)) return "a name is letters, digits, _ and -, with / between segments";
+    if (seg === "") return { key: "problem.nameEmptySegment" };
+    if (!/^[A-Za-z0-9_-]+$/.test(seg)) return { key: "problem.nameChars" };
   }
   return null;
+}
+
+/** nameProblem mirrors the runtime's HookDef name rule: `/`-joined segments of
+ *  letters, digits, _ and -. An inline webhook's name follows it too — it names
+ *  the hook in decisions and in the host-widen permit. English. */
+export function nameProblem(name: string): string | null {
+  return text(nameProblemOf(name));
 }
 
 // The headers a webhook call sets itself; the runtime refuses them.
 const RESERVED_HEADERS = new Set(["host", "content-type", "content-length", "accept", "transfer-encoding", "connection"]);
 
-/** headersProblem mirrors the runtime's header rule. */
-export function headersProblem(h: Record<string, string> | undefined): string | null {
+/** The structured form of headersProblem. */
+export function headersProblemOf(h: Record<string, string> | undefined): HookProblem | null {
   for (const [k, v] of Object.entries(h ?? {})) {
-    if (k === "") return "a header needs a name";
-    if (!/^[A-Za-z0-9_-]+$/.test(k)) return `header ${k}: a name is letters, digits, - and _`;
-    if (RESERVED_HEADERS.has(k.toLowerCase())) return `header ${k} is set by the call itself`;
-    if (/[\r\n]/.test(v)) return `header ${k}: a value cannot contain a line break`;
+    if (k === "") return { key: "problem.headerNoName" };
+    if (!/^[A-Za-z0-9_-]+$/.test(k)) return { key: "problem.headerChars", vars: { name: k } };
+    if (RESERVED_HEADERS.has(k.toLowerCase())) return { key: "problem.headerReserved", vars: { name: k } };
+    if (/[\r\n]/.test(v)) return { key: "problem.headerLineBreak", vars: { name: k } };
   }
   return null;
 }
 
-/** entryProblem reports what the runtime would refuse about an entry, or null.
- *  Checked here so an operator sees it beside the entry, not as a save error. */
-export function entryProblem(e: HookEntry): string | null {
+/** headersProblem mirrors the runtime's header rule. English. */
+export function headersProblem(h: Record<string, string> | undefined): string | null {
+  return text(headersProblemOf(h));
+}
+
+/** The structured form of entryProblem. */
+export function entryProblemOf(e: HookEntry): HookProblem | null {
   if (!isInline(e)) {
     let name = e;
     const at = e.lastIndexOf("@");
     if (at >= 0) {
-      if (!/^[1-9][0-9]*$/.test(e.slice(at + 1))) return "the version after @ must be a positive number";
+      if (!/^[1-9][0-9]*$/.test(e.slice(at + 1))) return { key: "problem.version" };
       name = e.slice(0, at);
     }
-    return nameProblem(name);
+    return nameProblemOf(name);
   }
-  const n = nameProblem(e.name);
-  if (n) return `webhook: ${n}`;
-  if (!e.url.startsWith("http://") && !e.url.startsWith("https://")) return "the url must start with http:// or https://";
-  if (e.timeout_ms !== undefined && e.timeout_ms < 0) return "timeout_ms cannot be negative";
-  return headersProblem(e.headers);
+  const n = nameProblemOf(e.name);
+  if (n) return { key: "problem.webhook", inner: n };
+  if (!e.url.startsWith("http://") && !e.url.startsWith("https://")) return { key: "problem.url" };
+  if (e.timeout_ms !== undefined && e.timeout_ms < 0) return { key: "problem.timeout" };
+  return headersProblemOf(e.headers);
+}
+
+/** entryProblem reports what the runtime would refuse about an entry, or null,
+ *  in English. Checked here so an operator sees it beside the entry, not as a
+ *  save error; the editor shows entryProblemOf translated. */
+export function entryProblem(e: HookEntry): string | null {
+  return text(entryProblemOf(e));
 }

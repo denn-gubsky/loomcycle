@@ -5,14 +5,25 @@ import {
   TOOL_HOOK_EVENTS,
   asEventHooks,
   asToolHooks,
-  entryProblem,
+  entryProblemOf,
   isInline,
+  problemText,
   pruneEventHooks,
   pruneToolHooks,
   type EventHooks,
   type HookEntry,
   type InlineWebhook,
 } from "../lib/hooks";
+import { useDefT } from "../i18n/text";
+
+/** An event's description in the page's language. */
+function useEventHint(): (event: string) => string | undefined {
+  const t = useDefT();
+  return (event) => {
+    const en = HOOK_EVENT_HINTS[event];
+    return en === undefined ? undefined : t.dynamic(`hooks.event.${event}`, en);
+  };
+}
 
 // The hooks editor. Wherever hooks attach — an agent, one of its tools, a team
 // state, a walk — the value is event -> ordered entries, and an entry is a
@@ -37,6 +48,7 @@ export function HookEntryList({
   /** HookDef names offered as suggestions for a reference. */
   hookNames?: readonly string[];
 }) {
+  const t = useDefT();
   const listId = useId();
   const set = (i: number, e: HookEntry) => {
     const next = [...entries];
@@ -58,18 +70,19 @@ export function HookEntryList({
         </datalist>
       )}
       {entries.map((e, i) => {
-        const problem = entryProblem(e);
+        const found = entryProblemOf(e);
+        const problem = found ? problemText(found, t) : null;
         return (
           <div className="lc-df-hook-entry" key={i}>
             <div className="lc-df-hook-entry-head">
-              <span className="lc-df-hook-kind">{isInline(e) ? "webhook" : "HookDef"}</span>
+              <span className="lc-df-hook-kind">{isInline(e) ? t("hooks.kind.webhook") : t("hooks.kind.ref")}</span>
               <span className="lc-df-hook-order">
                 <button type="button" className="lc-df-row-btn" disabled={disabled || i === 0}
-                  aria-label="Move up" onClick={() => move(i, -1)}>↑</button>
+                  aria-label={t("hooks.moveUp")} onClick={() => move(i, -1)}>↑</button>
                 <button type="button" className="lc-df-row-btn" disabled={disabled || i === entries.length - 1}
-                  aria-label="Move down" onClick={() => move(i, 1)}>↓</button>
+                  aria-label={t("hooks.moveDown")} onClick={() => move(i, 1)}>↓</button>
                 <button type="button" className="lc-df-row-btn" disabled={disabled}
-                  aria-label="Remove hook" onClick={() => onChange(entries.filter((_, j) => j !== i))}>×</button>
+                  aria-label={t("hooks.removeHook")} onClick={() => onChange(entries.filter((_, j) => j !== i))}>×</button>
               </span>
             </div>
             {isInline(e) ? (
@@ -77,8 +90,8 @@ export function HookEntryList({
             ) : (
               <input
                 className="lc-df-input" type="text" value={e} disabled={disabled}
-                placeholder="hook-name or hook-name@3" list={hookNames?.length ? listId : undefined}
-                aria-label="HookDef name"
+                placeholder={t("hooks.refPlaceholder")} list={hookNames?.length ? listId : undefined}
+                aria-label={t("hooks.refLabel")}
                 onChange={(ev) => set(i, ev.target.value)}
               />
             )}
@@ -93,6 +106,7 @@ export function HookEntryList({
 function WebhookFields({
   value, onChange, disabled,
 }: { value: InlineWebhook; onChange: (v: InlineWebhook) => void; disabled?: boolean }) {
+  const t = useDefT();
   const headers = Object.entries(value.headers ?? {});
   const setHeaders = (rows: [string, string][]) => {
     const next = { ...value };
@@ -104,22 +118,22 @@ function WebhookFields({
     <div className="lc-df-hook-webhook">
       <div className="lc-df-kv-row">
         <input className="lc-df-input lc-df-kv-key" type="text" value={value.name} disabled={disabled}
-          placeholder="name" aria-label="Webhook name"
+          placeholder={t("hooks.webhookNamePlaceholder")} aria-label={t("hooks.webhookName")}
           onChange={(e) => onChange({ ...value, name: e.target.value })} />
         <input className="lc-df-input lc-df-kv-val" type="text" value={value.url} disabled={disabled}
-          placeholder="https://…" aria-label="Webhook URL"
+          placeholder="https://…" aria-label={t("hooks.webhookUrl")}
           onChange={(e) => onChange({ ...value, url: e.target.value })} />
       </div>
       <div className="lc-df-kv-row">
         <select className="lc-df-input lc-df-kv-key" value={value.fail_mode ?? "open"} disabled={disabled}
-          aria-label="Fail mode"
+          aria-label={t("hooks.failMode")}
           onChange={(e) => onChange({ ...value, fail_mode: e.target.value as "open" | "closed" })}>
-          <option value="open">fail open — a failed call lets the action through</option>
-          <option value="closed">fail closed — a failed call blocks it</option>
+          <option value="open">{t("hooks.failOpen")}</option>
+          <option value="closed">{t("hooks.failClosed")}</option>
         </select>
         <input className="lc-df-input lc-df-kv-val" type="number" min={0} disabled={disabled}
           value={value.timeout_ms === undefined ? "" : String(value.timeout_ms)}
-          placeholder="timeout ms (default)" aria-label="Timeout in milliseconds"
+          placeholder={t("hooks.timeoutPlaceholder")} aria-label={t("hooks.timeout")}
           onChange={(e) => {
             const next = { ...value };
             const raw = e.target.value.trim();
@@ -131,17 +145,17 @@ function WebhookFields({
       {headers.map(([k, v], i) => (
         <div className="lc-df-kv-row" key={i}>
           <input className="lc-df-input lc-df-kv-key" type="text" value={k} disabled={disabled}
-            placeholder="header" aria-label="Header name"
+            placeholder={t("hooks.headerPlaceholder")} aria-label={t("hooks.headerName")}
             onChange={(e) => { const r = [...headers] as [string, string][]; r[i] = [e.target.value, v]; setHeaders(r); }} />
           <input className="lc-df-input lc-df-kv-val" type="text" value={v} disabled={disabled}
-            placeholder="value, or $cred:<name>" aria-label="Header value"
+            placeholder={t("hooks.headerValuePlaceholder")} aria-label={t("hooks.headerValue")}
             onChange={(e) => { const r = [...headers] as [string, string][]; r[i] = [k, e.target.value]; setHeaders(r); }} />
-          <button type="button" className="lc-df-row-btn" disabled={disabled} aria-label={`Remove header ${k}`}
+          <button type="button" className="lc-df-row-btn" disabled={disabled} aria-label={t("hooks.removeHeader", { name: k })}
             onClick={() => setHeaders(headers.filter((_, j) => j !== i) as [string, string][])}>×</button>
         </div>
       ))}
       <button type="button" className="lc-df-row-btn lc-df-add" disabled={disabled}
-        onClick={() => setHeaders([...(headers as [string, string][]), ["", ""]])}>+ header</button>
+        onClick={() => setHeaders([...(headers as [string, string][]), ["", ""]])}>{t("hooks.addHeader")}</button>
     </div>
   );
 }
@@ -158,6 +172,8 @@ export function HookEventsControl({
   events?: readonly string[];
   hookNames?: readonly string[];
 }) {
+  const t = useDefT();
+  const hint = useEventHint();
   const hooks = asEventHooks(value);
   const [addEvent, setAddEvent] = useState<string>(events[0] ?? "");
   const [addKind, setAddKind] = useState<EntryKind>("ref");
@@ -171,7 +187,7 @@ export function HookEventsControl({
         <div className="lc-df-hook-event" key={event}>
           <div className="lc-df-hook-event-head">
             <code>{event}</code>
-            {HOOK_EVENT_HINTS[event] && <span className="lc-df-hook-event-hint">{HOOK_EVENT_HINTS[event]}</span>}
+            {hint(event) && <span className="lc-df-hook-event-hint">{hint(event)}</span>}
           </div>
           <HookEntryList entries={hooks[event] ?? []} disabled={disabled} hookNames={hookNames}
             onChange={(list) => emit(event, list)} />
@@ -179,7 +195,7 @@ export function HookEventsControl({
       ))}
       <AddRow disabled={disabled} kind={addKind} onKind={setAddKind}
         onAdd={() => emit(addEvent, [...(hooks[addEvent] ?? []), blankEntry(addKind)])}>
-        <select className="lc-df-input" value={addEvent} disabled={disabled} aria-label="Event"
+        <select className="lc-df-input" value={addEvent} disabled={disabled} aria-label={t("hooks.event")}
           onChange={(e) => setAddEvent(e.target.value)}>
           {events.map((e) => <option key={e} value={e}>{e}</option>)}
         </select>
@@ -200,6 +216,8 @@ export function ToolHooksControl({
   tools?: readonly string[];
   hookNames?: readonly string[];
 }) {
+  const t = useDefT();
+  const hint = useEventHint();
   const byTool = asToolHooks(value);
   const listId = useId();
   const [addTool, setAddTool] = useState("");
@@ -219,14 +237,14 @@ export function ToolHooksControl({
         <div className="lc-df-hook-tool" key={tool}>
           <div className="lc-df-hook-event-head">
             <code>{tool}</code>
-            <button type="button" className="lc-df-row-btn" disabled={disabled} aria-label={`Remove ${tool}'s hooks`}
+            <button type="button" className="lc-df-row-btn" disabled={disabled} aria-label={t("hooks.removeToolHooks", { tool })}
               onClick={() => remove(tool)}>×</button>
           </div>
           {[...TOOL_HOOK_EVENTS.filter((e) => ev[e]), ...Object.keys(ev).filter((e) => !(TOOL_HOOK_EVENTS as readonly string[]).includes(e))].map((event) => (
             <div className="lc-df-hook-event" key={event}>
               <div className="lc-df-hook-event-head">
                 <code>{event}</code>
-                {HOOK_EVENT_HINTS[event] && <span className="lc-df-hook-event-hint">{HOOK_EVENT_HINTS[event]}</span>}
+                {hint(event) && <span className="lc-df-hook-event-hint">{hint(event)}</span>}
               </div>
               <HookEntryList entries={ev[event] ?? []} disabled={disabled} hookNames={hookNames}
                 onChange={(list) => emit(tool, event, list)} />
@@ -245,9 +263,9 @@ export function ToolHooksControl({
           setAddTool("");
         }}>
         <input className="lc-df-input" type="text" value={addTool} disabled={disabled}
-          placeholder="tool" aria-label="Tool" list={tools?.length ? listId : undefined}
+          placeholder={t("hooks.toolPlaceholder")} aria-label={t("hooks.tool")} list={tools?.length ? listId : undefined}
           onChange={(e) => setAddTool(e.target.value)} />
-        <select className="lc-df-input" value={addEvent} disabled={disabled} aria-label="Event"
+        <select className="lc-df-input" value={addEvent} disabled={disabled} aria-label={t("hooks.event")}
           onChange={(e) => setAddEvent(e.target.value)}>
           {TOOL_HOOK_EVENTS.map((e) => <option key={e} value={e}>{e}</option>)}
         </select>
@@ -265,15 +283,16 @@ function AddRow({
   onAdd: () => void;
   disabled?: boolean;
 }) {
+  const t = useDefT();
   return (
     <div className="lc-df-hook-add">
       {children}
-      <select className="lc-df-input" value={kind} aria-label="Hook kind"
+      <select className="lc-df-input" value={kind} aria-label={t("hooks.kind")}
         onChange={(e) => onKind(e.target.value as EntryKind)}>
-        <option value="ref">a HookDef</option>
-        <option value="webhook">an inline webhook</option>
+        <option value="ref">{t("hooks.addRef")}</option>
+        <option value="webhook">{t("hooks.addWebhook")}</option>
       </select>
-      <button type="button" className="lc-df-row-btn lc-df-add" disabled={disabled} onClick={onAdd}>+ add hook</button>
+      <button type="button" className="lc-df-row-btn lc-df-add" disabled={disabled} onClick={onAdd}>{t("hooks.add")}</button>
     </div>
   );
 }

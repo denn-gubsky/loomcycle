@@ -36,6 +36,7 @@ export {
   clearField,
   countSet,
   fieldsInGroup,
+  groupId,
   isSet,
   matchesQuery,
   setField,
@@ -58,9 +59,21 @@ export {
   asEventHooks,
   asToolHooks,
   entryProblem,
+  entryProblemOf,
   headersProblem,
+  headersProblemOf,
   nameProblem,
+  nameProblemOf,
+  problemText,
   pruneEventHooks,
   pruneToolHooks,
 } from "./lib/hooks";
-export type { EventHooks, HookEntry, InlineWebhook, ToolHooks } from "./lib/hooks";
+export type { EventHooks, HookEntry, HookProblem, InlineWebhook, ToolHooks } from "./lib/hooks";
+
+// Localization (RFC HQ). The package's strings live in the "def-fields"
+// namespace; `en` is the built-in English of its chrome, and registryMessages
+// lists the texts of a registry under the keys the components look up, so a
+// host that brings its own registry can ship a translation of it too. The
+// Ukrainian and Russian bundles are the `locales/uk` and `locales/ru` entries.
+export { en as defFieldsEnglish, NAMESPACE as DEF_FIELDS_NAMESPACE } from "./i18n/en";
+export { registryMessages } from "./i18n/registry";

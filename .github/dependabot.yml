@@ -91,6 +91,7 @@ updates:
       - /packages/code-editor
       - /packages/def-fields
       - /packages/explorer
+      - /packages/i18n
       - /packages/library
       - /packages/loomboard
       - /packages/memory-view

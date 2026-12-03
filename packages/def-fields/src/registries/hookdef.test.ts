@@ -45,7 +45,7 @@ describe("hookDefRegistry matches hooks.Def", () => {
   });
 
   it("every field folds under a declared group", () => {
-    const groups = new Set(hookDefRegistry.groups.map((g) => g.name));
+    const groups = new Set(hookDefRegistry.groups.map((g) => g.id));
     for (const f of hookDefRegistry.fields) expect(groups.has(f.group), f.key).toBe(true);
   });
 });

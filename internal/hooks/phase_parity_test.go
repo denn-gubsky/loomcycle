@@ -67,16 +67,18 @@ func block(t *testing.T, path, start, end string) string {
 // missing from one of them is one a caller there cannot use, or cannot type.
 func TestHookEvents_GoAndTSAgree(t *testing.T) {
 	surfaces := map[string]string{
-		"TS HookPhase":      block(t, "../../adapters/ts/src/types.ts", "export type HookPhase =", ";\n"),
-		"TS HookEvent":      block(t, "../../adapters/ts/src/types.ts", "export type HookEvent =", ";\n"),
-		"the HookDef tool":  block(t, "../tools/builtin/hookdef.go", `"event":`, "]"),
-		"def-fields' hints": block(t, "../../packages/def-fields/src/lib/hooks.ts", "export const HOOK_EVENT_HINTS", "};"),
+		"TS HookPhase":     block(t, "../../adapters/ts/src/types.ts", "export type HookPhase =", ";\n"),
+		"TS HookEvent":     block(t, "../../adapters/ts/src/types.ts", "export type HookEvent =", ";\n"),
+		"the HookDef tool": block(t, "../tools/builtin/hookdef.go", `"event":`, "]"),
+		// HOOK_EVENT_HINTS is built from the English catalog's hooks.event.<phase>
+		// keys (RFC HQ P2), so the event names are read where they are written.
+		"def-fields' hints": block(t, "../../packages/def-fields/src/i18n/en.ts", "// What each event means", "\n\n"),
 	}
 	for _, phase := range phasesDeclared(t) {
 		for name, src := range surfaces {
 			want := strconv.Quote(phase)
 			if name == "def-fields' hints" {
-				want = phase + ":"
+				want = strconv.Quote("hooks.event."+phase) + ":"
 			}
 			if !strings.Contains(src, want) {
 				t.Errorf("%s does not name %s", name, phase)

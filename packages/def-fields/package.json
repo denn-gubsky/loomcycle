@@ -18,6 +18,16 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./locales/uk": {
+      "types": "./dist/locales/uk.d.ts",
+      "import": "./dist/uk.js",
+      "require": "./dist/uk.cjs"
+    },
+    "./locales/ru": {
+      "types": "./dist/locales/ru.d.ts",
+      "import": "./dist/ru.js",
+      "require": "./dist/ru.cjs"
+    },
     "./styles.css": "./dist/styles.css"
   },
   "main": "./dist/index.cjs",
@@ -33,6 +43,9 @@
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest"
   },
+  "dependencies": {
+    "@loomcycle/i18n": "^0.1.0"
+  },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
@@ -42,6 +55,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "happy-dom": "^21.0.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "typescript": "^7.0.2",

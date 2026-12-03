@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useDefT } from "../i18n/text";
 import type { FieldSpec } from "../types";
 import { HookEventsControl, ToolHooksControl } from "./HookControls";
 import { kvObject, kvRows } from "../lib/kv";
@@ -32,6 +33,7 @@ const asObjectArray = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x)) : [];
 
 export function FieldControl({ spec, value, onChange, disabled, renderChild }: FieldControlProps) {
+  const t = useDefT();
   switch (spec.type) {
     case "textarea":
       return (
@@ -78,7 +80,7 @@ export function FieldControl({ spec, value, onChange, disabled, renderChild }: F
             disabled={disabled}
             onChange={(e) => onChange(e.target.checked)}
           />
-          <span>{value === true ? "on" : "off"}</span>
+          <span>{value === true ? t("control.on") : t("control.off")}</span>
         </label>
       );
 
@@ -90,7 +92,7 @@ export function FieldControl({ spec, value, onChange, disabled, renderChild }: F
           disabled={disabled}
           onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
         >
-          <option value="">(inherit)</option>
+          <option value="">{t("control.inherit")}</option>
           {(spec.options ?? []).map((o) => (
             <option key={o} value={o}>{o}</option>
           ))}
@@ -151,6 +153,7 @@ export function FieldControl({ spec, value, onChange, disabled, renderChild }: F
 function StringListControl({
   value, onChange, disabled, placeholder,
 }: { value: string[]; onChange: (v: unknown) => void; disabled?: boolean; placeholder?: string }) {
+  const t = useDefT();
   const [draft, setDraft] = useState("");
   const commit = () => {
     const v = draft.trim();
@@ -167,7 +170,7 @@ function StringListControl({
             type="button"
             className="lc-df-chip-x"
             disabled={disabled}
-            aria-label={`Remove ${item}`}
+            aria-label={t("control.remove", { item })}
             onClick={() => {
               const next = value.filter((_, j) => j !== i);
               onChange(next.length === 0 ? undefined : next);
@@ -179,7 +182,7 @@ function StringListControl({
         className="lc-df-input lc-df-chip-add"
         type="text"
         value={draft}
-        placeholder={placeholder ?? "add…"}
+        placeholder={placeholder ?? t("control.add")}
         disabled={disabled}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -201,6 +204,7 @@ function StringListControl({
 function KeyValueControl({
   value, onChange, disabled,
 }: { value: Record<string, string>; onChange: (v: unknown) => void; disabled?: boolean }) {
+  const t = useDefT();
   const [rows, setRows] = useState<[string, string][]>(() => Object.entries(value));
   const synced = kvRows(rows, value);
   if (synced !== rows) setRows(synced);
@@ -214,15 +218,15 @@ function KeyValueControl({
       {synced.map(([k, v], i) => (
         <div className="lc-df-kv-row" key={i}>
           <input
-            className="lc-df-input lc-df-kv-key" type="text" value={k} placeholder="key" disabled={disabled}
+            className="lc-df-input lc-df-kv-key" type="text" value={k} placeholder={t("control.key")} disabled={disabled}
             onChange={(e) => { const next = [...synced]; next[i] = [e.target.value, v]; emit(next); }}
           />
           <input
-            className="lc-df-input lc-df-kv-val" type="text" value={v} placeholder="value" disabled={disabled}
+            className="lc-df-input lc-df-kv-val" type="text" value={v} placeholder={t("control.value")} disabled={disabled}
             onChange={(e) => { const next = [...synced]; next[i] = [k, e.target.value]; emit(next); }}
           />
           <button
-            type="button" className="lc-df-row-btn" disabled={disabled} aria-label={`Remove ${k}`}
+            type="button" className="lc-df-row-btn" disabled={disabled} aria-label={t("control.remove", { item: k })}
             onClick={() => emit(synced.filter((_, j) => j !== i))}
           >×</button>
         </div>
@@ -230,7 +234,7 @@ function KeyValueControl({
       <button
         type="button" className="lc-df-row-btn lc-df-add" disabled={disabled}
         onClick={() => emit([...synced, ["", ""]])}
-      >+ add entry</button>
+      >{t("control.addEntry")}</button>
     </div>
   );
 }
@@ -243,6 +247,7 @@ function ObjectArrayControl({
   spec: FieldSpec; items: Record<string, unknown>[]; onChange: (v: unknown) => void; disabled?: boolean;
   renderChild?: FieldControlProps["renderChild"];
 }) {
+  const t = useDefT();
   const emit = (next: Record<string, unknown>[]) => onChange(next.length === 0 ? undefined : next);
   return (
     <div className="lc-df-objarray">
@@ -251,7 +256,7 @@ function ObjectArrayControl({
           <div className="lc-df-objarray-head">
             <span className="lc-df-objarray-idx">#{i + 1}</span>
             <button
-              type="button" className="lc-df-row-btn" disabled={disabled} aria-label={`Remove item ${i + 1}`}
+              type="button" className="lc-df-row-btn" disabled={disabled} aria-label={t("control.removeItem", { index: i + 1 })}
               onClick={() => emit(items.filter((_, j) => j !== i))}
             >×</button>
           </div>
@@ -270,7 +275,7 @@ function ObjectArrayControl({
       <button
         type="button" className="lc-df-row-btn lc-df-add" disabled={disabled}
         onClick={() => emit([...items, {}])}
-      >+ add</button>
+      >{t("control.addItem")}</button>
     </div>
   );
 }
@@ -282,6 +287,7 @@ function ObjectArrayControl({
 function JsonControl({
   value, onChange, disabled, placeholder,
 }: { value: unknown; onChange: (v: unknown) => void; disabled?: boolean; placeholder?: string }) {
+  const t = useDefT();
   const pretty = value === undefined ? "" : JSON.stringify(value, null, 2);
   const [text, setText] = useState(pretty);
   const [err, setErr] = useState<string | null>(null);
@@ -302,7 +308,7 @@ function JsonControl({
           setText(raw); setDirty(true);
           if (raw.trim() === "") { setErr(null); onChange(undefined); return; }
           try { onChange(JSON.parse(raw)); setErr(null); }
-          catch (ex) { setErr(ex instanceof Error ? ex.message : "invalid JSON"); }
+          catch (ex) { setErr(ex instanceof Error ? ex.message : t("control.invalidJson")); }
         }}
         onBlur={() => setDirty(false)}
       />

@@ -46,7 +46,8 @@ export interface FieldSpec {
    *  persisted shape exactly — the drift test asserts the whole set. */
   key: string;
   label: string;
-  /** Accordion section this field folds under. Must be one of registry.groups. */
+  /** Accordion section this field folds under: a group's `id` (or, for a
+   *  group declared without one, its `name`). Must be one of registry.groups. */
   group: string;
   type: FieldType;
   /** One-sentence operator-facing explanation. Rendered in BOTH the form and the
@@ -68,6 +69,13 @@ export interface FieldSpec {
 }
 
 export interface FieldGroupSpec {
+  /** Stable identifier: what fields name in `group`, what `defaultOpenGroups`
+   *  may name, and the key its translations hang off
+   *  (`<kind>.group.<id>.name`). Optional only so a registry written before ids
+   *  existed keeps working: a group without one is identified by its `name`,
+   *  which then cannot be translated without changing the identity. */
+  id?: string;
+  /** The English heading. */
   name: string;
   /** Section-level context, shown once under the group header. */
   hint?: string;
