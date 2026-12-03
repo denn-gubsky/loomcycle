@@ -213,8 +213,10 @@ type updateReply struct {
 	body       []byte
 }
 
-// updateLinkTimeout bounds how long a linked post waits for the core.
-const updateLinkTimeout = 30 * time.Second
+// updateLinkTimeout bounds how long a linked post waits for the core: under
+// the host address's 30 s write timeout, so the answer still reaches the
+// application.
+const updateLinkTimeout = 20 * time.Second
 
 // deliverUpdate takes one post p to workspace id's update address: to the
 // core first when the workspace is linked (plan B12), else, or when the core
@@ -381,10 +383,10 @@ var updateRelaySource string
 const relayReady = 30 * time.Second
 
 // relayUpdates starts the update relay in workspace id's container session
-// and hands deliver each post it carries. The address is the session's own loopback: nothing
-// outside the session reaches it, so it carries no secret. What the relay
-// writes is read as untrusted: a frame over the size bound, or anything
-// else out of shape, ends it.
+// and hands deliver each post it carries. The address is the session's own
+// loopback: nothing outside the session reaches it, so it carries no
+// secret. What the relay writes is read as untrusted: a frame over the size
+// bound, or anything else out of shape, ends it.
 func (w *worker) relayUpdates(ctx context.Context, id, real string, deliver func(context.Context, []byte) updateReply) (string, func(), <-chan struct{}, error) {
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: real,
 		Argv: []string{"python3", "-I", "-c", updateRelaySource, strconv.Itoa(workspace.MaxUpdateBytes)}})

@@ -218,20 +218,20 @@ func (w *worker) linkURL(ctx context.Context, id, real string) (string, error) {
 		}
 	}
 	var (
-		url  string
+		u    string
 		stop func()
 		done <-chan struct{}
 	)
 	if w.opt.Engine == workspace.EngineContainer {
-		url, stop, done, err = w.relayLink(ctx, id, real)
+		u, stop, done, err = w.relayLink(ctx, id, real)
 	} else {
-		url, stop, done, err = w.hostLink(id)
+		u, stop, done, err = w.hostLink(id)
 	}
 	if err != nil {
 		return "", err
 	}
-	l.url, l.stop, l.done = url, stop, done
-	return url, nil
+	l.url, l.stop, l.done = u, stop, done
+	return u, nil
 }
 
 // hostLink serves workspace id's calls on a loopback port of its own.
