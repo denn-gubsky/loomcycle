@@ -313,11 +313,15 @@ func hostUpdates(deliver func(context.Context, []byte) updateReply) (string, fun
 	if err != nil {
 		return "", nil, nil, err
 	}
+	host := l.Addr().String()
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			// The path first, before anything else about the request is
-			// looked at, so no answer tells a wrong path from a wrong method.
-			if subtle.ConstantTimeCompare([]byte(r.URL.EscapedPath()), want) != 1 || r.URL.RawQuery != "" {
+			// The Host and the path first, before anything else about the
+			// request is looked at, so no answer tells a wrong path from a
+			// wrong method; a page a rebound DNS name pointed here names
+			// another Host (as the link address and the container relay
+			// check).
+			if r.Host != host || subtle.ConstantTimeCompare([]byte(r.URL.EscapedPath()), want) != 1 || r.URL.RawQuery != "" {
 				rw.WriteHeader(http.StatusNotFound)
 				return
 			}
