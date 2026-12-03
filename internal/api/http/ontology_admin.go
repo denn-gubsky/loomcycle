@@ -27,6 +27,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -167,6 +168,16 @@ type ontologyResponse struct {
 	// Measures are the declared measures as written, each with its parts, in_force and
 	// issues. The @acl group's existence is not checked here (describe_ontology does).
 	Measures []meminject.OntologyMeasure `json:"measures,omitempty"`
+
+	// --- RFC GQ P7.3. Filled only when the document declares a Questions section, and
+	// only for the operator: questions are withheld from every other reader, as every
+	// Document read off the operator plane withholds their chunks.
+
+	// Questions are the competency questions as declared, in document order, each with
+	// its sources and its own issues; QuestionIssues are the section's own. What a run
+	// of them answers is `questions_run` (accept, rollback) or the plan's `questions`.
+	Questions      []meminject.OntologyQuestion `json:"questions,omitempty"`
+	QuestionIssues []string                     `json:"question_issues,omitempty"`
 
 	// --- RFC GQ P2.2. The chunk of each tenant class and instance, by name as
 	// declared: the Ontology page retires an entry through update_chunk on its chunk.
@@ -426,6 +437,13 @@ func (s *Server) ontologyState(ctx context.Context, tenant string) (ontologyResp
 			}
 		}
 		resp.Measures = read.Measures
+		if tools.IsOperatorPlane(dctx) {
+			resp.Questions, resp.QuestionIssues = read.Questions, read.QuestionIssues
+		} else {
+			// Nor that the document declares any, as describe_ontology without
+			// with_questions. A copy: the read is shared through the ontology cache.
+			resp.Sections = slices.DeleteFunc(slices.Clone(resp.Sections), func(k string) bool { return k == meminject.SectionQuestions })
+		}
 		// Document-level advisories (a duplicate or unknown section) join the reader
 		// notes the panel already renders.
 		notes = append(notes, read.Issues...)
