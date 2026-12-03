@@ -166,8 +166,19 @@ func TestWorker_AFullPoolMakesAnotherRuntimeWait(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	// One job: it alone would meet every worker's idle stream, and so more
-	// Busy answers than its free retries.
+	// A full worker withdraws its idle streams from d2 once it has taken
+	// d1's job, but d1 counts a job in flight before the worker has taken
+	// it, and d2 sees a withdrawn stream end only when it gets there. Wait
+	// for d2 to hold none: a job sent earlier can still meet the streams
+	// about to go, and four Busy answers are more than its free retries.
+	for d2.Stats().Idle != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("d2 still holds %d idle streams of full workers, want 0", d2.Stats().Idle)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// One job: with no idle stream it waits in d2's queue for a worker to
+	// free rather than being turned away.
 	wg.Add(1)
 	go run(d2, workers)
 	wg.Wait()
