@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/workerlink"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
@@ -40,7 +41,7 @@ func (h *Harness) AttachBareWorker(id string, labels []string) string {
 	if _, err := att.Recv(); err != nil {
 		t.Fatalf("attach bare worker %s: %v", id, err)
 	}
-	go func() {
+	safego.Go(ctx, "workspacetest.bare-heartbeat", func() {
 		tk := time.NewTicker(time.Second)
 		defer tk.Stop()
 		for {
@@ -53,7 +54,7 @@ func (h *Harness) AttachBareWorker(id string, labels []string) string {
 				}
 			}
 		}
-	}()
+	})
 	workerID := "tenant:" + h.tenant + "/" + id
 	deadline := time.Now().Add(10 * time.Second)
 	for {
