@@ -1461,6 +1461,8 @@ func TestServer_ListChannels_DispatchesToConnector(t *testing.T) {
 				{Name: "alpha", MessageCount: 5},
 				// A document's change feed is never shown to an agent.
 				{Name: "documents/0101a323877fa6c3c57ab25245bac110/chunks", MessageCount: 3, Source: connector.ChannelSourceDocument},
+				// Nor a workspace's own channel: its run's and its application's.
+				{Name: "_ws/ws_1/done", MessageCount: 1, Source: connector.ChannelSourceWorkspace},
 				{Name: "beta", MessageCount: 0},
 			},
 		},
