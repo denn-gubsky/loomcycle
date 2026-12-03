@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -71,7 +72,7 @@ func TestContextHelp_UnknownOperationNamesTheToolsOperations(t *testing.T) {
 // only for tools the run holds.
 func TestContextSelf_ReportsScopeGrantsOfHeldTools(t *testing.T) {
 	c := &Context{Tools: []tools.Tool{&Memory{}, &Path{}, &History{}}}
-	ctx := tools.WithAgentName(context.Background(), "helper")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "helper")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "t1", UserID: "u1"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user", "tenant"}}
@@ -111,7 +112,7 @@ func TestContextSelf_ReportsScopeGrantsOfHeldTools(t *testing.T) {
 
 // op=permissions reports the two grants it used to leave out.
 func TestContextPermissions_IncludesSqlAndHistoryScopes(t *testing.T) {
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{SqlMem: tools.SqlMemPolicyValue{AllowedScopes: []string{"run"}}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{SqlMem: tools.SqlMemPolicyValue{AllowedScopes: []string{"run"}}})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.History = tools.HistoryPolicyValue{Scopes: []string{"user"}} })
 	out, _ := callContext(t, &Context{}, ctx, `{"op":"permissions"}`)
 	if got := joinAny(out["memory"].(map[string]any)["sql_scopes"]); got != "run" {
@@ -130,7 +131,7 @@ func TestContextDoc_ReturnsTheToolsArticle(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &Context{Help: set, Tools: []tools.Tool{&Path{}}}
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Tools: []string{"Path", "Context"}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Tools: []string{"Path", "Context"}})
 	out, res := callContext(t, c, ctx, `{"op":"doc","name":"Path"}`)
 	if res.IsError {
 		t.Fatalf("op=doc failed: %s", res.Text)
@@ -180,7 +181,7 @@ func TestContextHelp_ToolArticleListsItsSections(t *testing.T) {
 		t.Errorf("missing section = %q, want an error naming Calc's sections", res.Text)
 	}
 
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Tools: []string{"Calc", "Context"}})
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Tools: []string{"Calc", "Context"}})
 	doc, res := callContext(t, c, ctx, `{"op":"doc","name":"Calc"}`)
 	if res.IsError {
 		t.Fatalf("op=doc: %s", res.Text)

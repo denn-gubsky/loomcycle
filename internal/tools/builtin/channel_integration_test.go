@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -48,7 +49,7 @@ func TestChannelIntegration_AgentScopeIsolatesPerAgent(t *testing.T) {
 	}
 
 	// Researcher: publish only.
-	researcherCtx := tools.WithAgentName(context.Background(), "researcher")
+	researcherCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	researcherCtx = tools.WithRunIdentity(researcherCtx, tools.RunIdentityValue{UserID: "alice"})
 	researcherCtx = tools.UpdateRunPolicy(researcherCtx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{
@@ -59,7 +60,7 @@ func TestChannelIntegration_AgentScopeIsolatesPerAgent(t *testing.T) {
 	})
 
 	// Analyst: subscribe only.
-	analystCtx := tools.WithAgentName(context.Background(), "analyst")
+	analystCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "analyst")
 	analystCtx = tools.WithRunIdentity(analystCtx, tools.RunIdentityValue{UserID: "alice"})
 	analystCtx = tools.UpdateRunPolicy(analystCtx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{
@@ -126,14 +127,14 @@ func TestChannelIntegration_UserScopedQueueSharedAcrossAgents(t *testing.T) {
 		"user-findings": {Name: "user-findings", Scope: "user", MaxMessages: 1000, Semantic: "queue"},
 	}
 
-	researcherCtx := tools.WithAgentName(context.Background(), "researcher")
+	researcherCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "researcher")
 	researcherCtx = tools.WithRunIdentity(researcherCtx, tools.RunIdentityValue{UserID: "alice"})
 	researcherCtx = tools.UpdateRunPolicy(researcherCtx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{
 			Publish: []string{"user-findings"}, Subscribe: []string{}, Channels: chans,
 		}
 	})
-	analystCtx := tools.WithAgentName(context.Background(), "analyst")
+	analystCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "analyst")
 	analystCtx = tools.WithRunIdentity(analystCtx, tools.RunIdentityValue{UserID: "alice"})
 	analystCtx = tools.UpdateRunPolicy(analystCtx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{
@@ -176,7 +177,7 @@ func TestChannelIntegration_UserScopedQueueSharedAcrossAgents(t *testing.T) {
 	}
 
 	// Different user_id sees NOTHING (cursor isolated by user_id).
-	bobCtx := tools.WithAgentName(context.Background(), "analyst")
+	bobCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "analyst")
 	bobCtx = tools.WithRunIdentity(bobCtx, tools.RunIdentityValue{UserID: "bob"})
 	bobCtx = tools.UpdateRunPolicy(bobCtx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{
@@ -208,13 +209,13 @@ func TestChannelIntegration_LongPollWakesOnPublish(t *testing.T) {
 		"live": {Name: "live", Scope: "user", MaxMessages: 100},
 	}
 
-	pubCtx := tools.WithAgentName(context.Background(), "pub")
+	pubCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pub")
 	pubCtx = tools.WithRunIdentity(pubCtx, tools.RunIdentityValue{UserID: "alice"})
 	pubCtx = tools.UpdateRunPolicy(pubCtx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{Publish: []string{"live"}, Subscribe: []string{}, Channels: chans}
 	})
 
-	subCtx := tools.WithAgentName(context.Background(), "sub")
+	subCtx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "sub")
 	subCtx = tools.WithRunIdentity(subCtx, tools.RunIdentityValue{UserID: "alice"})
 	subCtx = tools.UpdateRunPolicy(subCtx, func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{Publish: []string{}, Subscribe: []string{"live"}, Channels: chans}

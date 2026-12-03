@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -26,11 +27,11 @@ func adminOf(ctx context.Context, tenant string) context.Context {
 }
 
 func TestCallerHasOperatorAuthority_HeldOnlyOffRun(t *testing.T) {
-	admin := adminOf(asTenant(context.Background(), "acme"), "acme")
-	open := tools.WithUnauthenticatedOperator(asTenant(context.Background(), ""))
+	admin := adminOf(asTenant(authz.WithMode(context.Background(), authz.ModeCompat), "acme"), "acme")
+	open := tools.WithUnauthenticatedOperator(asTenant(authz.WithMode(context.Background(), authz.ModeCompat), ""))
 	// The substrate-operator marker is on every off-run HTTP call, a tenant
 	// operator's included, so it is no operator authority on its own.
-	tenantOp := auth.WithPrincipal(tools.WithCallerTier(asTenant(context.Background(), "acme"), tools.TierOperatorPlane),
+	tenantOp := auth.WithPrincipal(tools.WithCallerTier(asTenant(authz.WithMode(context.Background(), authz.ModeCompat), "acme"), tools.TierOperatorPlane),
 		auth.Principal{TenantID: "acme", Subject: "op", Scopes: []string{auth.ScopeTenant}})
 	for _, c := range []struct {
 		name string

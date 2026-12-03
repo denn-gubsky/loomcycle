@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -106,7 +107,7 @@ func TestWorkspaceGitLocal_AReadShareMayOnlyRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "alice", AgentID: "a_peer", TenantID: "acme", RootRunID: r.ID})
+	peer := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "alice", AgentID: "a_peer", TenantID: "acme", RootRunID: r.ID})
 	peer = tools.WithRunID(peer, r.ID)
 	peer = withPushGrant(tools.WithRunPolicy(peer, tools.RunPolicy{Tools: []string{"Workspace"},
 		Workspace: tools.WorkspacePolicyValue{Read: true, Write: true}}))

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -16,7 +17,7 @@ import (
 func TestContextSelf_ListsDroppedItems(t *testing.T) {
 	self := func(p tools.RunPolicy) map[string]any {
 		t.Helper()
-		res, _ := (&Context{Cfg: &config.Config{}}).Execute(tools.WithRunPolicy(context.Background(), p), json.RawMessage(`{"op":"self"}`))
+		res, _ := (&Context{Cfg: &config.Config{}}).Execute(tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), p), json.RawMessage(`{"op":"self"}`))
 		if res.IsError {
 			t.Fatalf("self: %s", res.Text)
 		}

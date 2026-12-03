@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -25,13 +26,13 @@ func TestContextSelf_ReportsTheIterationBudget(t *testing.T) {
 		return out
 	}
 
-	out := self(tools.WithIterationBudget(context.Background(), 3, 16, false))
+	out := self(tools.WithIterationBudget(authz.WithMode(context.Background(), authz.ModeCompat), 3, 16, false))
 	if out["iterations_used"] != float64(3) || out["iterations_remaining"] != float64(13) || out["iterations_unbounded"] != false {
 		t.Errorf("capped run: used=%v remaining=%v unbounded=%v, want 3/13/false",
 			out["iterations_used"], out["iterations_remaining"], out["iterations_unbounded"])
 	}
 
-	out = self(tools.WithIterationBudget(context.Background(), 3, 1<<20, true))
+	out = self(tools.WithIterationBudget(authz.WithMode(context.Background(), authz.ModeCompat), 3, 1<<20, true))
 	if out["iterations_used"] != float64(3) || out["iterations_unbounded"] != true {
 		t.Errorf("unbounded run: used=%v unbounded=%v, want 3/true", out["iterations_used"], out["iterations_unbounded"])
 	}

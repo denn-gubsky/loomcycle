@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -207,7 +208,7 @@ func TestDocumentNameLinks_EdgeAutoMigration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
 	d := &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
 	key, _, err := d.resolveScope(ctx, "user")
 	if err != nil {

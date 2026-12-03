@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -36,7 +37,7 @@ func TestAgentTool_LiveChildLimitRefusesThe33rdChildAcrossCalls(t *testing.T) {
 		RunDetailed:  gatedChildren(gate, &started),
 		LiveChildren: tools.NewLiveChildren(func() int { return 32 }),
 	}
-	ctx := tools.WithRunID(context.Background(), "r_parent")
+	ctx := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent")
 	spawns := make([]string, 32)
 	for i := range spawns {
 		spawns[i] = `{"name":"w","prompt":"x"}`
@@ -100,7 +101,7 @@ func TestAgentTool_ParallelSpawnPastTheLiveLimitIsRefusedWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held[0]()
-	res, err := a.Execute(tools.WithRunID(context.Background(), "r_parent"),
+	res, err := a.Execute(tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_parent"),
 		json.RawMessage(`{"op":"parallel_spawn","spawns":[{"name":"a","prompt":"x"},{"name":"b","prompt":"y"}]}`))
 	if err != nil {
 		t.Fatal(err)

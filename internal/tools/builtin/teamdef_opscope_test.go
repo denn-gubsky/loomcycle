@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 func TestTeamDefMissingScope_HoldsRunOpsToTheRunScopes(t *testing.T) {
 	principal := func(scopes ...string) context.Context {
-		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: scopes})
+		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: scopes})
 	}
 	for _, tc := range []struct {
 		name  string
@@ -58,7 +59,7 @@ func TestTeamDefMissingScope_LeavesDefinitionOpsAlone(t *testing.T) {
 	if err := json.Unmarshal([]byte(teamDefInputSchema), &schema); err != nil || len(schema.Properties.Op.Enum) == 0 {
 		t.Fatalf("the tool's op list: %v", err)
 	}
-	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob"})
+	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob"})
 	held := map[string]bool{}
 	for _, op := range schema.Properties.Op.Enum {
 		in, _ := json.Marshal(map[string]string{"op": op})

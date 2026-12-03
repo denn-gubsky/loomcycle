@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -34,7 +35,7 @@ func routingFixture(t *testing.T) (*Memory, context.Context, func()) {
 			},
 		},
 	}
-	ctx := tools.WithAgentName(context.Background(), "qa-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", AgentID: "a_test"})
 	return tool, ctx, func() { _ = s.Close() }
 }

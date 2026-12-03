@@ -37,7 +37,7 @@ func listingDoc(t *testing.T, d *Document, ctx context.Context, path, title, typ
 // a set_path from another folder would leave it.
 func alsoName(t *testing.T, st store.Store, from, to string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	fp, fn, _ := splitPath(from)
 	row, err := st.DirentGet(ctx, "tnt", "tenant", "", fp, fn)
 	if err != nil {

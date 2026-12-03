@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -193,7 +194,7 @@ func TestVolumeDefTool_PurgeRefusesTenantWithPathComponents(t *testing.T) {
 	if err := os.WriteFile(precious, []byte("tenant acme's data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_x", TenantID: "x/.."})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x", TenantID: "x/.."})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.VolumeDef = tools.VolumeDefPolicyValue{Scopes: []string{"any"}} })
 	def, _ := json.Marshal(dynvol.Body{Path: filepath.Join(root, "acme"), Mode: "rw"})
 	if _, err := tool.Store.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "x/..", Name: "acme", Definition: def}); err != nil {
@@ -231,7 +232,7 @@ func TestVolumeDefTool_CreateRefusesNoDynamicRoot(t *testing.T) {
 		"plain": {Path: root, Mode: "rw"}, // no dynamic_root
 	}}
 	tool := &VolumeDef{Store: s, Cfg: cfg}
-	ctx := tools.UpdateRunPolicy(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{}), func(rp *tools.RunPolicy) { rp.VolumeDef = tools.VolumeDefPolicyValue{Scopes: []string{"any"}} })
+	ctx := tools.UpdateRunPolicy(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{}), func(rp *tools.RunPolicy) { rp.VolumeDef = tools.VolumeDefPolicyValue{Scopes: []string{"any"}} })
 	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"x"}`)
 	if !res.IsError || !strings.Contains(res.Text, "no dynamic volume root configured") {
 		t.Errorf("expected no-dynamic-root refusal, got: %s", res.Text)
@@ -887,7 +888,7 @@ func TestEffectiveRoot_EphemeralStillContains(t *testing.T) {
 	}
 	set := tools.NewEphemeralVolumeSet()
 	set.Add("work", tools.EphemeralVolumeRef{Root: realRoot})
-	ctx := tools.WithEphemeralVolumes(context.Background(), set)
+	ctx := tools.WithEphemeralVolumes(authz.WithMode(context.Background(), authz.ModeCompat), set)
 
 	root, _, err := effectiveRoot(ctx, "work", false)
 	if err != nil {

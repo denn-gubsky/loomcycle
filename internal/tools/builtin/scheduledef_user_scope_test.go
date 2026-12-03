@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -72,7 +73,7 @@ func TestScheduleDefTool_UserScopeIsNotGrantedByARunThatLacksIt(t *testing.T) {
 	tool, tenantAuthor := scheduleBearerFixture(t)
 	// A trigger-fired run carries no principal: only its run identity.
 	triggered := func(noUserScope bool) context.Context {
-		ctx := tools.WithAgentName(context.Background(), "scheduler-orchestrator")
+		ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "scheduler-orchestrator")
 		ctx = tools.WithScheduleDefPolicy(ctx, tools.ScheduleDefPolicyValue{Scopes: []string{"any"}, SelfName: "scheduler-orchestrator"})
 		return tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_hook", TenantID: "acme", UserID: "alice", CredentialsNoUserScope: noUserScope})
 	}

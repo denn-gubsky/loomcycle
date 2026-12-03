@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/decision"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -20,11 +21,11 @@ func TestDecision_ACallTheServerPreparedIsAnswered(t *testing.T) {
 	d := newDecisionDouble(t)
 	tool := decisionTool(t, d, func(o *decision.Options) { o.APIKey, o.KeyEnvName = "test-operator-key", "OLLAMA_API_KEY" })
 
-	identityOnly := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: "alice"})
+	identityOnly := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "alice"})
 	if res := decide(t, tool, identityOnly, `{`+oneNoul+`}`); !strings.HasPrefix(res.Text, "Decision: no_run: ") || d.calls() != 0 {
 		t.Fatalf("a dispatch carrying only an identity: %q after %d calls, want no_run and none", res.Text, d.calls())
 	}
-	prepared := tools.WithMeteredOffRunCall(context.Background(), tools.MeteredOffRunCallValue{TenantID: "acme", UserID: "alice"})
+	prepared := tools.WithMeteredOffRunCall(authz.WithMode(context.Background(), authz.ModeCompat), tools.MeteredOffRunCallValue{TenantID: "acme", UserID: "alice"})
 	if res := decide(t, tool, prepared, `{`+oneNoul+`}`); res.IsError || d.calls() != 1 {
 		t.Errorf("a prepared call: %q after %d calls, want an answer and one call", res.Text, d.calls())
 	}
@@ -33,7 +34,7 @@ func TestDecision_ACallTheServerPreparedIsAnswered(t *testing.T) {
 // offRun is a context prepared as the server's run-less path prepares one: it
 // names who is charged and carries no run and no agent.
 func offRun() context.Context {
-	return tools.WithMeteredOffRunCall(context.Background(), tools.MeteredOffRunCallValue{TenantID: "acme", UserID: "alice"})
+	return tools.WithMeteredOffRunCall(authz.WithMode(context.Background(), authz.ModeCompat), tools.MeteredOffRunCallValue{TenantID: "acme", UserID: "alice"})
 }
 
 // TestDecision_ARefusalIsWordedForItsCaller — the tool's refusals reach an

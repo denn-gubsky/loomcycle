@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -62,7 +63,7 @@ func (f *wsFixture) runCtx(t *testing.T, user, root string, pol tools.WorkspaceP
 	if root == "" {
 		root = r.ID
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: user, AgentID: "a_" + user, TenantID: "acme", RootRunID: root})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: user, AgentID: "a_" + user, TenantID: "acme", RootRunID: root})
 	ctx = tools.WithRunID(ctx, r.ID)
 	return tools.WithRunPolicy(ctx, tools.RunPolicy{Tools: []string{"Workspace"}, Workspace: pol})
 }
@@ -312,7 +313,7 @@ func TestWorkspace_AWorkerGoneIsWorkerLost(t *testing.T) {
 }
 
 func TestWorkspace_ModeOffRefusesEveryOp(t *testing.T) {
-	ctx := tools.WithRunID(tools.WithRunPolicy(context.Background(), tools.RunPolicy{Workspace: wsFull}), "r1")
+	ctx := tools.WithRunID(tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Workspace: wsFull}), "r1")
 	res, err := (&Workspace{}).Execute(ctx, json.RawMessage(`{"op":"open","name":"work"}`))
 	if err != nil || refusalClass(res) != "workspaces_off" {
 		t.Errorf("= %s, %v; want workspaces_off", res.Text, err)

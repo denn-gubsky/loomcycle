@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -191,7 +192,7 @@ func TestTriggerDefs_AuditWarnsOnlyOnRowsExecutingOutsideTheirOwningTenant(t *te
 	defer whClean()
 	sd, _, sdClean := scheduleDefFixture(t)
 	defer sdClean()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	rows := []struct {
 		name, owning, body string
 		bootstrapped       bool

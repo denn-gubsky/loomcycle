@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -19,7 +20,7 @@ func internalAgentFixture(t *testing.T) (*History, string, string) {
 		"chat":             {},
 		"memory/extractor": {Internal: true},
 	}}
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	human := seedChat(t, s, "t1", "chat", "alice")
 	maintenance := seedChat(t, s, "t1", "memory/extractor", "alice")
 	for _, id := range []string{human, maintenance} {

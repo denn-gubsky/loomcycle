@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/skillmatch"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -53,7 +54,7 @@ func ceilingFixture(t *testing.T) (*AgentDef, context.Context) {
 		},
 	}
 	tool := &AgentDef{Store: s, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192}
-	ctx := tools.WithRunID(context.Background(), "run_author")
+	ctx := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "run_author")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_author", UserID: "u1", TenantID: "t1"})
 	ctx = tools.WithAgentName(ctx, "sdlc/meta")
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
@@ -235,7 +236,7 @@ func TestAgentDefCreate_InRunAuthorIsRefusedEveryCapabilityItDoesNotHold(t *test
 				t.Fatalf("within %s: refused: %s", c.field, res.Text)
 			}
 
-			op := operatorPlane(context.Background())
+			op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 			op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 			if res := agentDefOp(t, tool, op, "create", "sdlc/op-"+strings.ReplaceAll(c.field, ".", "-"), c.wider); res.IsError {
 				t.Fatalf("operator plane, wider %s: refused: %s", c.field, res.Text)
@@ -290,7 +291,7 @@ func TestAgentDefCreate_WildcardToolsInsideARunIsStillNarrowed(t *testing.T) {
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Tools = []string{"*"} })
 	wantRefused(t, agentDefOp(t, tool, ctx, "create", "sdlc/new", `{"sql_scopes":["tenant"]}`), "wildcard in a run", "sql_scopes:")
 
-	off := operatorPlane(context.Background())
+	off := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 	off = tools.UpdateRunPolicy(off, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"named:sdlc/**"}} })
 	if res := agentDefOp(t, tool, off, "create", "sdlc/new", `{"sql_scopes":["tenant"],"volumes":["secrets"]}`); res.IsError {
 		t.Fatalf("operator plane refused: %s", res.Text)

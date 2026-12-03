@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -156,7 +157,7 @@ func TestHomeFactsUnderSubjects_PostgresTierParity(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "pg-homing")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-homing")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 
 	shared, subj, fact, orphan := seedOldShape(t, d, ctx)

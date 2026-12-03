@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -14,7 +15,7 @@ import (
 // knows a publish there is checked (and may be rewritten or dropped) before
 // anyone sees it — and names no channel it cannot use.
 func TestChannelTool_ListChannelsNamesHookedChannels(t *testing.T) {
-	ctx := tools.WithRunPolicy(context.Background(), tools.RunPolicy{Channel: tools.ChannelPolicyValue{
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Channel: tools.ChannelPolicyValue{
 		Publish:   []string{"inbox"},
 		Subscribe: []string{"plain"},
 		Channels: map[string]tools.ChannelDef{

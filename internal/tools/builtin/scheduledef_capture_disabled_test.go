@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -23,7 +24,7 @@ import (
 // with a run state that has already spent fireCount fires.
 func plantCaptureDisabled(t *testing.T, st store.Store, name string, stripped []string, fireCount int) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	body, err := json.Marshal(map[string]any{
 		"agent": "job-search-batch", "schedule": "0 6 * * *", "max_fires": 5, "enabled": false,
 		"user_credentials_from_env": map[string]string{"telegram": "LOOMCYCLE_TG"},

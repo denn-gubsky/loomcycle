@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -63,7 +64,7 @@ func TestChannelPolicy_GrantsFor(t *testing.T) {
 func TestChannel_UnrestrictedPolicyReachesADeclaredChannel(t *testing.T) {
 	c := &Channel{}
 	declared := map[string]tools.ChannelDef{"verdicts": {Name: "verdicts", Scope: "user"}}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "u1", AgentID: "a1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1", AgentID: "a1"})
 
 	open := tools.ChannelPolicyValue{AllPublish: true, AllSubscribe: true, Channels: declared}
 	for _, side := range []string{"publish", "subscribe"} {
@@ -94,7 +95,7 @@ func TestChannel_UnrestrictedPolicyReachesADeclaredChannel(t *testing.T) {
 func TestTeamChannelAuthority_UnrestrictedAuthorMayDeclareAnACL(t *testing.T) {
 	tool, _, cleanup := teamDefFixture(t)
 	defer cleanup()
-	ctx := tools.UpdateRunPolicy(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_operator"}), func(rp *tools.RunPolicy) { rp.Channel = tools.ChannelPolicyValue{AllPublish: true, AllSubscribe: true} })
+	ctx := tools.UpdateRunPolicy(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_operator"}), func(rp *tools.RunPolicy) { rp.Channel = tools.ChannelPolicyValue{AllPublish: true, AllSubscribe: true} })
 
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"triage","overlay":`+
 		strings.TrimSuffix(starterGraph, "}")+`,"channels":{"publish":["verdicts"],"subscribe":["pr-events"]}}}`))
@@ -103,7 +104,7 @@ func TestTeamChannelAuthority_UnrestrictedAuthorMayDeclareAnACL(t *testing.T) {
 	}
 
 	// The narrowing rule itself is untouched for a normal, listed author.
-	narrow := tools.UpdateRunPolicy(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_agent"}), func(rp *tools.RunPolicy) {
+	narrow := tools.UpdateRunPolicy(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_agent"}), func(rp *tools.RunPolicy) {
 		rp.Channel = tools.ChannelPolicyValue{Publish: []string{"verdicts"}, Subscribe: []string{"pr-events"}}
 	})
 	res, _ = tool.Execute(narrow, json.RawMessage(`{"op":"create","name":"ok-narrow","overlay":`+

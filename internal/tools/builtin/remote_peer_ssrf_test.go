@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -79,7 +80,7 @@ func remoteMemoryFixture(t *testing.T, cfg *config.Config, baseURL string) (*Mem
 		t.Fatalf("author remote backend: %s", res.Text)
 	}
 	m := &Memory{Store: defTool.Store, Cfg: cfg}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1", UserID: "u1", TenantID: "tnt"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1", UserID: "u1", TenantID: "tnt"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}, Backend: "peer"}
 	})
@@ -126,7 +127,7 @@ func TestRemoteMemoryBackend_YAMLDeclaredDefStillReachesItsPrivateHost(t *testin
 		"peer": {Kind: "remote", Config: config.MemoryBackendConfig{BaseURL: peer.srv.URL}},
 	}}
 	m := &Memory{Cfg: cfg}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1", UserID: "u1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1", UserID: "u1"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}, Backend: "peer"}
 	})
@@ -176,7 +177,7 @@ func TestRemoteMemoryBackend_RedirectToAPrivateHostIsBlocked(t *testing.T) {
 			"peer": {Kind: "remote", Config: config.MemoryBackendConfig{BaseURL: localhostURL(t, bouncer.srv.URL)}},
 		}}
 		m := &Memory{Cfg: cfg}
-		ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a1", UserID: "u1"})
+		ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1", UserID: "u1"})
 		ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 			rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}, Backend: "peer"}
 		})

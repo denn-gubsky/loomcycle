@@ -461,7 +461,7 @@ func docFixtureWithRowCap(t *testing.T, maxRows int) (*Document, context.Context
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	return &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}, ctx
 }

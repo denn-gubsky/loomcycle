@@ -22,7 +22,7 @@ import (
 func memRowsACLCorpus(t *testing.T) (m *Memory, open, limited context.Context, secret, unit, public string) {
 	t.Helper()
 	m, open, limited, s := memACLCorpus(t)
-	bg := context.Background()
+	bg := authz.WithMode(context.Background(), authz.ModeCompat)
 	unit = memrank.UnitKey(s.secretChunk, memrank.UnitClaim, 0)
 	uv, _ := json.Marshal(memrank.UnitValue{ChunkID: s.secretChunk, Kind: memrank.UnitClaim, Text: "the plan claims a savepoint"})
 	if err := m.Store.MemorySet(bg, "tnt", store.MemoryScopeTenant, "", unit, uv, 0); err != nil {

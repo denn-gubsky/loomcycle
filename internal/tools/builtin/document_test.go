@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -32,7 +33,7 @@ func documentFixture(t *testing.T) (*Document, context.Context, store.Store) {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	return &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}, ctx, s
 }
@@ -68,7 +69,7 @@ func TestDocumentBody_TenantIsolated(t *testing.T) {
 	d := &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}
 
 	ctxA := tools.WithRunIdentity(
-		tools.WithAgentName(context.Background(), "doc-agent"),
+		tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent"),
 		tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "A"})
 
 	// Tenant A creates a document + a chunk carrying a body.
@@ -243,7 +244,7 @@ func TestDocument_ScopeTenantIsolation(t *testing.T) {
 	docID := out["document_id"].(string)
 
 	// Different tenant → its agent-scope DB doesn't have the doc.
-	ctxB := tools.WithAgentName(context.Background(), "doc-agent")
+	ctxB := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctxB = tools.WithRunIdentity(ctxB, tools.RunIdentityValue{AgentID: "a", TenantID: "other"})
 	if _, r := docExec(t, d, ctxB, `{"op":"get_document","scope":"agent","id":"`+docID+`"}`); !r.IsError {
 		t.Errorf("cross-tenant get_document must 404; got %q", r.Text)
@@ -337,7 +338,7 @@ func TestDocument_SqlEscapeHatchGated(t *testing.T) {
 
 func TestDocument_RequiresSqlMem(t *testing.T) {
 	d := &Document{} // no Store, no SqlMem
-	res, _ := d.Execute(context.Background(), json.RawMessage(`{"op":"create_document","title":"x"}`))
+	res, _ := d.Execute(authz.WithMode(context.Background(), authz.ModeCompat), json.RawMessage(`{"op":"create_document","title":"x"}`))
 	if !res.IsError || !strings.Contains(res.Text, "SQL Memory") {
 		t.Errorf("Document without SQL Memory should refuse; got %q", res.Text)
 	}
@@ -359,7 +360,7 @@ func TestDocument_OpenModeEmptyTenant(t *testing.T) {
 	t.Cleanup(func() { _ = mgr.Close() })
 	d := &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}
 	// No TenantID (open / single-token mode).
-	ctx := tools.WithAgentName(context.Background(), "a1")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "a1")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1"})
 
 	out, res := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"open","path":"/o/x"}`)
@@ -459,7 +460,7 @@ func TestDocument_Postgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d := &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}
-	ctx := tools.WithAgentName(context.Background(), "pg-doc")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-doc")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
 
 	out, res := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"PG"}`)
@@ -816,7 +817,7 @@ func TestDocument_DeleteChunkRefusesTruncatedSubtree(t *testing.T) {
 		t.Fatalf("sqlmem.New: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	d := &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}
 
@@ -1382,7 +1383,7 @@ func faultyDocFixture(t *testing.T) (*Document, *faultyBodyStore, context.Contex
 	t.Cleanup(func() { _ = mgr.Close() })
 	fs := &faultyBodyStore{Store: base}
 	ctx := tools.WithRunIdentity(
-		tools.WithAgentName(context.Background(), "doc-agent"),
+		tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent"),
 		tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
 	return &Document{Store: fs, SqlMem: mgr, Bus: channels.NewBus()}, fs, ctx
 }

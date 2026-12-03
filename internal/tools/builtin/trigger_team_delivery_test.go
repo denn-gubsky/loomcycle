@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -126,7 +127,7 @@ func TestScheduleDefTool_BootstrapStaticSchedules_TeamDelivery(t *testing.T) {
 			Vars: map[string]string{"repo": "loomcycle"}, Input: "digest",
 		},
 	}
-	bg := context.Background()
+	bg := authz.WithMode(context.Background(), authz.ModeCompat)
 	if n, err := tool.BootstrapStaticSchedules(bg); err != nil || n != 1 {
 		t.Fatalf("bootstrap = %d, %v; want 1 materialized", n, err)
 	}
@@ -264,7 +265,7 @@ func TestWebhookDefTool_BootstrapStaticWebhooks_TeamDelivery(t *testing.T) {
 			Auth: config.WebhookAuth{Kind: "hmac", SigningSecretEnv: "LOOMCYCLE_S"},
 		},
 	}
-	bg := context.Background()
+	bg := authz.WithMode(context.Background(), authz.ModeCompat)
 	if n, err := tool.BootstrapStaticWebhooks(bg); err != nil || n != 1 {
 		t.Fatalf("bootstrap = %d, %v; want 1 materialized", n, err)
 	}

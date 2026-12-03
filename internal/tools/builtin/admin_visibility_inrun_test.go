@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -22,7 +23,7 @@ import (
 // tenant only, like any caller.
 
 func TestDefCallerIsAdmin_HeldOnlyOffRun(t *testing.T) {
-	admin := adminOf(asTenant(context.Background(), "acme"), "acme")
+	admin := adminOf(asTenant(authz.WithMode(context.Background(), authz.ModeCompat), "acme"), "acme")
 	if !defCallerIsAdmin(admin) {
 		t.Error("an off-run admin principal is not the admin")
 	}
@@ -72,7 +73,7 @@ func TestDefTools_InRunAdminCannotReadRetireOrPromoteAnotherTenantsDef(t *testin
 // defRetired reads the stored retired bit of an AgentDef, SkillDef or TeamDef.
 func defRetired(t *testing.T, tool tools.Tool, defID string) bool {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	var (
 		retired bool
 		err     error
@@ -152,7 +153,7 @@ func TestContextTool_InRunAdminLineageOfAnotherTenantsDefIsNotFound(t *testing.T
 		t.Fatal(err)
 	}
 	tool := &Context{Store: s}
-	admin := adminOf(asTenant(context.Background(), "acme"), "acme")
+	admin := adminOf(asTenant(authz.WithMode(context.Background(), authz.ModeCompat), "acme"), "acme")
 	in := json.RawMessage(`{"op":"lineage","def_id":"def_globex"}`)
 	if res, _ := tool.Execute(inAdminRun(admin), in); !res.IsError || !strings.Contains(res.Text, "not found") {
 		t.Errorf("in-run admin lineage of another tenant's def = %s, want not found", res.Text)
@@ -237,7 +238,7 @@ func TestTeamDefRenderDiagram_ARunReadsItsOwnAndTheSharedTierByDefID(t *testing.
 // not plan cross-tenant work it will be refused. Off-run it is absent.
 func TestContextSelf_AnAdminPrincipalInARunReportsAdminInRunFalse(t *testing.T) {
 	tool := &Context{}
-	admin := adminOf(asTenant(context.Background(), "acme"), "acme")
+	admin := adminOf(asTenant(authz.WithMode(context.Background(), authz.ModeCompat), "acme"), "acme")
 	principalOf := func(ctx context.Context) map[string]any {
 		t.Helper()
 		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))

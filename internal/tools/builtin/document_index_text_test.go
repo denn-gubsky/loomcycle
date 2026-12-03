@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -169,7 +170,7 @@ func TestChunkIndexText_PostgresTier(t *testing.T) {
 	// A subject unique to this run, so a shared Postgres never hands the test a scope
 	// left behind by an earlier one.
 	subject := fmt.Sprintf("idx-%d", time.Now().UnixNano())
-	ctx := tools.WithAgentName(context.Background(), "doc-agent")
+	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: subject, TenantID: "tnt"})
 	d := &Document{Store: vs, SqlMem: mgr, Bus: channels.NewBus(),
 		Embedder: newFakeEmbedder("fake", "m1", "installer", "setup", "guide")}

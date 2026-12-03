@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -70,7 +71,7 @@ func TestHelpPlaceholder_RefusedOnRegisterAgentAndTeamTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	operator := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	operator := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	req := connector.RegisterAgentRequest{Name: "carder", SystemPrompt: "{{help:Document/no_such_op}}", Tools: []string{"Read"}}
 	if err := CheckRegisteredAgent(operator, &config.Config{}, st, req, req.Tools); err == nil || !strings.Contains(err.Error(), "Document/no_such_op") {
 		t.Errorf("register_agent with an unknown help topic: err = %v, want a refusal naming it", err)

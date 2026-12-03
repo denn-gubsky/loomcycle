@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -155,7 +156,7 @@ func TestAgentDefFork_ChangedCodeIsHeldToTheAuthorOnEveryCapability(t *testing.T
 			overlay["model"] = "sdlc/case"
 			overlay["code_body"] = forkOrigCode
 			opOverlay, _ := json.Marshal(overlay)
-			op := operatorPlane(context.Background())
+			op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 			op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 			if res := agentDefOp(t, tool, op, "create", "sdlc/case", string(opOverlay)); res.IsError {
 				t.Fatalf("operator create: %s", res.Text)
@@ -255,7 +256,7 @@ func TestAgentDefFork_ChangedCodeIsHeldToTheAuthorOnWorkspaceAndReadReach(t *tes
 			overlay["model"] = "sdlc/case"
 			overlay["code_body"] = forkOrigCode
 			opOverlay, _ := json.Marshal(overlay)
-			op := operatorPlane(context.Background())
+			op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 			op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 			if res := agentDefOp(t, tool, op, "create", "sdlc/case", string(opOverlay)); res.IsError {
 				t.Fatalf("operator create: %s", res.Text)

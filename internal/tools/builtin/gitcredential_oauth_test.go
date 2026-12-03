@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -25,7 +26,7 @@ func TestGitCredential_OAuthRefIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := credential.NewEngine(st, sealer)
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "t"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "t"})
 	for _, resolve := range []GitCredentialFunc{
 		GitCredentialResolver(engine, nil, nil),
 		GitPushCredentialResolver(engine, nil, nil),

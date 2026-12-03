@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -236,7 +237,7 @@ func TestOntologySchemes_MirrorAndConceptRangeOnPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
-	base := tools.WithAgentName(context.Background(), "pg-schemes")
+	base := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-schemes")
 	base = tools.WithRunIdentity(base, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
 	ctx := installTenantOntology(t, d, base, schemesOntologyMD, memrank.OntologyConfirmedStatus)
 

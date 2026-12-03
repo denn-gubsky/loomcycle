@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -26,7 +27,7 @@ func hookDefFixture(t *testing.T) (*HookDef, *sqlite.Store) {
 }
 
 func hookTenantCtx(tenant string) context.Context {
-	return tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_http-admin", TenantID: tenant})
+	return tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_http-admin", TenantID: tenant})
 }
 
 func runHookDef(t *testing.T, tool *HookDef, ctx context.Context, input string) (map[string]any, string, bool) {

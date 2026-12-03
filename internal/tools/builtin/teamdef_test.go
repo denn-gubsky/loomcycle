@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
@@ -43,7 +44,7 @@ func teamDefFixture(t *testing.T) (*TeamDef, context.Context, func()) {
 		MaxDefinitionBytes:  131072,
 		MaxDescriptionBytes: 8192,
 	}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_test"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_test"})
 	return tool, ctx, func() { _ = s.Close() }
 }
 
@@ -822,7 +823,7 @@ func TestTeamDefTool_Run_BoardChunkIDWithoutBoardWiredErrors(t *testing.T) {
 // name check, promoted to active.
 func seedLegacyTeam(t *testing.T, tool *TeamDef, tenant, name string) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 	row, err := tool.Store.TeamDefCreate(ctx, store.TeamDefRow{
 		DefID:      mintTeamDefID(),
 		Name:       name,
@@ -909,12 +910,12 @@ func TestTeamDefTool_CreateInvalidNameHeldOnlyByAnotherTenantRefused(t *testing.
 	in := json.RawMessage(`{"op":"create","name":"legacy/team","overlay":` + validTeamGraph + `}`)
 
 	for _, tenant := range []string{"", "globex"} {
-		ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_test", TenantID: tenant})
+		ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_test", TenantID: tenant})
 		if res, _ := tool.Execute(ctx, in); !res.IsError {
 			t.Errorf("tenant %q created %q, held only by tenant acme; want a name refusal", tenant, "legacy/team")
 		}
 	}
-	own := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"})
+	own := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"})
 	if res, _ := tool.Execute(own, in); res.IsError {
 		t.Errorf("tenant acme could not add a version to its own legacy team: %s", res.Text)
 	}
@@ -927,7 +928,7 @@ func TestTeamDefTool_ForkSharedLegacyNameIntoNewTenantRefused(t *testing.T) {
 	defer done()
 	sharedID := seedLegacyTeam(t, tool, "", "legacy/team")
 	seedLegacyTeam(t, tool, "", "sdlc")
-	acme := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"})
+	acme := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"})
 
 	for _, in := range []string{
 		`{"op":"fork","name":"legacy/team","overlay":{}}`,

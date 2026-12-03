@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -72,7 +73,7 @@ func TestAgentTool_SpawnHandsItsUntrustedInputsToTheChild(t *testing.T) {
 func TestAgentTool_ParallelSpawnKeepsEachChildsUntrustedInputsApart(t *testing.T) {
 	r := &untrustedRunner{}
 	a := r.tool()
-	outer := tools.WithSpawnUntrusted(context.Background(), []tools.UntrustedInput{{Text: "the outer spawn's text"}})
+	outer := tools.WithSpawnUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), []tools.UntrustedInput{{Text: "the outer spawn's text"}})
 	res, err := a.Execute(outer, json.RawMessage(`{"op":"parallel_spawn","spawns":[
 		{"name":"a","prompt":"p","untrusted":[{"text":"for a"}]},
 		{"name":"b","prompt":"p"},
@@ -94,7 +95,7 @@ func TestAgentTool_ParallelSpawnKeepsEachChildsUntrustedInputsApart(t *testing.T
 func TestAgentTool_SpawnWithoutUntrustedClearsAnOuterSpawns(t *testing.T) {
 	r := &untrustedRunner{}
 	a := r.tool()
-	outer := tools.WithSpawnUntrusted(context.Background(), []tools.UntrustedInput{{Text: "the outer spawn's text"}})
+	outer := tools.WithSpawnUntrusted(authz.WithMode(context.Background(), authz.ModeCompat), []tools.UntrustedInput{{Text: "the outer spawn's text"}})
 	if res, err := a.Execute(outer, json.RawMessage(`{"name":"judge","prompt":"p"}`)); err != nil || res.IsError {
 		t.Fatalf("Execute: err=%v result=%q", err, res.Text)
 	}

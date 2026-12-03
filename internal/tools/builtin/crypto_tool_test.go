@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -371,7 +372,7 @@ func TestCredentialDefKeys_ExportImportMovesAKeyBetweenDeployments(t *testing.T)
 
 func TestCrypto_TheRunBudgetIsEnforced(t *testing.T) {
 	c := &Crypto{MaxOpsPerRun: 3}
-	ctx := tools.WithRunID(context.Background(), "r_budget")
+	ctx := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_budget")
 	for i := 0; i < 3; i++ {
 		if _, res := cryptoExec(t, c, ctx, `{"op":"random"}`); res.IsError {
 			t.Fatalf("op %d refused: %s", i+1, res.Text)
@@ -380,7 +381,7 @@ func TestCrypto_TheRunBudgetIsEnforced(t *testing.T) {
 	if _, res := cryptoExec(t, c, ctx, `{"op":"random"}`); !res.IsError {
 		t.Fatal("the op past the budget succeeded")
 	}
-	other := tools.WithRunID(context.Background(), "r_other")
+	other := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "r_other")
 	if _, res := cryptoExec(t, c, other, `{"op":"random"}`); res.IsError {
 		t.Error("another run's budget was spent")
 	}
@@ -491,7 +492,7 @@ func TestCrypto_AnEnvelopeOpensOnlyWithTheScopeThatSealedIt(t *testing.T) {
 
 func TestCrypto_ARunCallWithoutARunIDStillSpendsABudget(t *testing.T) {
 	c := &Crypto{MaxOpsPerRun: 2}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_1"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_1"})
 	for i := 0; i < 2; i++ {
 		if _, res := cryptoExec(t, c, ctx, `{"op":"random"}`); res.IsError {
 			t.Fatalf("op %d: %s", i+1, res.Text)

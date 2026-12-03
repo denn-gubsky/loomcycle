@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -36,7 +37,7 @@ func TestMemorySQL_DefineDeniedCoversPostgresSelectInto(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	m := &Memory{Store: st, SqlMem: mgr}
 
-	base := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: "mia", TenantID: "acme"})
+	base := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "mia", TenantID: "acme"})
 	operator := tools.WithRunPolicy(base, tools.RunPolicy{SqlMem: tools.SqlMemPolicyValue{AllowedScopes: []string{"tenant"}}})
 	member := tools.WithRunPolicy(base, tools.RunPolicy{SqlMem: tools.SqlMemPolicyValue{
 		AllowedScopes: []string{"tenant"}, DefineDeniedScopes: []string{"tenant"}}})

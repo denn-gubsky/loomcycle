@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -37,7 +38,7 @@ func TestAgentParallelSpawn_RowStateAndErrorStayWithinTheShare(t *testing.T) {
 			return "", nil, "r_" + name, nil
 		},
 	}
-	ctx := tools.WithEffectiveContextWindow(context.Background(), 600) // 200 characters per row
+	ctx := tools.WithEffectiveContextWindow(authz.WithMode(context.Background(), authz.ModeCompat), 600) // 200 characters per row
 	res, err := a.Execute(ctx, json.RawMessage(`{"op":"parallel_spawn","spawns":[{"name":"big","prompt":"x"},{"name":"small","prompt":"y"},{"name":"plain","prompt":"z"}]}`))
 	if err != nil || res.IsError {
 		t.Fatalf("Execute: %v %+v", err, res)
@@ -81,7 +82,7 @@ func TestAgentSpawn_StateCountsAgainstTheQuarter(t *testing.T) {
 			},
 		}
 	}
-	ctx := tools.WithEffectiveContextWindow(context.Background(), 400)
+	ctx := tools.WithEffectiveContextWindow(authz.WithMode(context.Background(), authz.ModeCompat), 400)
 
 	res, err := answer(bigState).Execute(ctx, json.RawMessage(`{"name":"w","prompt":"x"}`))
 	if err != nil || res.IsError {

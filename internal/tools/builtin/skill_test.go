@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/skills"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -783,5 +784,5 @@ func TestSkillTool_UnknownSkillHintNamesOnlyLoadableSkills(t *testing.T) {
 // allSkills is a run granted every skill — what an agent declaring no
 // `skills:` holds. A run with no skill policy at all may load none.
 func allSkills() context.Context {
-	return tools.WithRunPolicy(context.Background(), tools.RunPolicy{Skill: tools.SkillPolicyValue{Granted: true}})
+	return tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Skill: tools.SkillPolicyValue{Granted: true}})
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -134,7 +135,7 @@ func TestAgentDefCreate_StatementMethodsCeiling(t *testing.T) {
 	// An operator mints a rule-only agent. An author holding both methods may
 	// fork it keeping rule, but not widen it to extractor.
 	both := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.StatementMethods = []string{"rule", "extractor"} })
-	op := operatorPlane(context.Background())
+	op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 	op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
 	if res, _ := tool.Execute(op, json.RawMessage(`{"op":"create","name":"sdlc/linker","promote":true,
 		"overlay":{"provider":"code-js","history_scope":["user"],"statement_methods":["rule"]}}`)); res.IsError {

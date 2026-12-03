@@ -39,7 +39,7 @@ func activePromoter(t *testing.T, st store.Store, tenant, name string) *store.Te
 func TestTeamDef_EveryPromoteCapturesThePromotersConfinement(t *testing.T) {
 	// The tenant's own operator authors each team unpromoted; the case under
 	// test is only ever the PROMOTER.
-	author := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_author", TenantID: "acme"})
+	author := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_author", TenantID: "acme"})
 	paths := map[string]func(t *testing.T, tool *TeamDef, promoter context.Context, name string){
 		"create": func(t *testing.T, tool *TeamDef, promoter context.Context, name string) {
 			createTeam(t, tool, promoter, name, validTeamGraph) // create promotes by default
@@ -72,7 +72,7 @@ func TestTeamDef_EveryPromoteCapturesThePromotersConfinement(t *testing.T) {
 				defer cleanup()
 				tool.OperatorKeyGate = func() bool { return true }
 
-				promote(t, tool, c.apply(context.Background()), "armed")
+				promote(t, tool, c.apply(authz.WithMode(context.Background(), authz.ModeCompat)), "armed")
 				got := activePromoter(t, tool.Store, "acme", "armed")
 				want := store.TeamDefPromoter{OperatorKeyRestricted: c.wantRestricted, Isolated: c.wantIsolated}
 				if got == nil || bitsOf(*got) != want {
@@ -101,7 +101,7 @@ func TestTeamDef_PromoteCaptureFollowsTheOperatorKeyGate(t *testing.T) {
 	for _, gateOn := range []bool{false, true} {
 		tool, _, cleanup := teamDefFixture(t)
 		tool.OperatorKeyGate = func() bool { return gateOn }
-		createTeam(t, tool, restricted.apply(context.Background()), "armed", validTeamGraph)
+		createTeam(t, tool, restricted.apply(authz.WithMode(context.Background(), authz.ModeCompat)), "armed", validTeamGraph)
 		got := activePromoter(t, tool.Store, "acme", "armed")
 		want := store.TeamDefPromoter{OperatorKeyRestricted: gateOn, Isolated: true}
 		if got == nil || bitsOf(*got) != want {
@@ -117,7 +117,7 @@ func TestTeamDef_PromoteLeavesTheContentHashUnchanged(t *testing.T) {
 	tool, _, cleanup := teamDefFixture(t)
 	defer cleanup()
 	tool.OperatorKeyGate = func() bool { return true }
-	author := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_author", TenantID: "acme"})
+	author := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_author", TenantID: "acme"})
 	res, _ := tool.Execute(author, json.RawMessage(`{"op":"create","name":"hashed","promote":false,"overlay":`+validTeamGraph+`}`))
 	if res.IsError {
 		t.Fatalf("create: %s", res.Text)
@@ -127,7 +127,7 @@ func TestTeamDef_PromoteLeavesTheContentHashUnchanged(t *testing.T) {
 	before, _ := created["content_sha256"].(string)
 
 	for _, c := range authorCtxCases()[:3] { // the confined promoters
-		if res, _ := tool.Execute(c.apply(context.Background()), json.RawMessage(`{"op":"promote","def_id":"`+defID+`"}`)); res.IsError {
+		if res, _ := tool.Execute(c.apply(authz.WithMode(context.Background(), authz.ModeCompat)), json.RawMessage(`{"op":"promote","def_id":"`+defID+`"}`)); res.IsError {
 			t.Fatalf("promote (%s): %s", c.name, res.Text)
 		}
 		row, err := tool.Store.TeamDefGet(context.Background(), defID)
@@ -164,7 +164,7 @@ func TestTeamDef_PromoteInARunRecordsTheRunsCallerAsACLOwner(t *testing.T) {
 	defer cleanup()
 	loose := auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeTenant}}
 	caller := &authz.Effective{Subject: authz.Subject{TenantID: "acme", ID: "carol", TokenDefID: "def_carol", Class: "member"}}
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_run", TenantID: "acme"})
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_run", TenantID: "acme"})
 	ctx = auth.WithPrincipal(ctx, loose)
 	ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) { p.ACL = caller })
 	createTeam(t, tool, ctx, "armed", validTeamGraph)
