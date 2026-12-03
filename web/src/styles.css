@@ -6241,38 +6241,51 @@ h6.doc-chunk-title {
   align-items: center;
 }
 
-/* Tenant telemetry: one labelled field per row, each with its rule beneath it,
-   because the rules (https, a credential restricted to the endpoint) are what a
-   tenant gets wrong and the server refuses. */
+/* Tenant telemetry (/telemetry): one console pane. Each field is a row, its name
+   in a label column and its rule beneath the control, because the rules (https, a
+   credential restricted to the endpoint) are what a tenant gets wrong and the
+   server refuses. */
 .telemetry-tenant {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--lc-space-2);
-  align-items: flex-end;
-  margin: var(--lc-space-2) 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 .telemetry-tenant label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.telemetry-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 46rem;
+}
+.telemetry-field {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: baseline;
+  font-size: var(--lc-text-sm);
+}
+.telemetry-field-name {
+  color: var(--fg-soft);
+}
+.telemetry-field-body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: var(--lc-text-sm);
+  min-width: 0;
 }
-.telemetry-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--lc-space-2);
-  max-width: 44rem;
-  margin: var(--lc-space-2) 0;
-}
-.telemetry-form > label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--lc-text-sm);
+.telemetry-field-body .settings-muted {
+  font-size: var(--lc-text-xs);
 }
 .telemetry-form input:not([type="checkbox"]),
 .telemetry-form select {
-  padding: 6px 10px;
+  padding: 5px 8px;
   font-size: var(--lc-text-sm);
   border: 1px solid var(--lc-rule);
   border-radius: var(--lc-radius-sm);
@@ -6281,32 +6294,31 @@ h6.doc-chunk-title {
   min-width: 0;
 }
 .telemetry-form input[name="sampler_ratio"],
+.telemetry-form input[name="content_max_chars"],
 .telemetry-form select {
   max-width: 12rem;
 }
-.telemetry-signals {
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-  margin: 0;
-  font-size: var(--lc-text-sm);
+.telemetry-checks {
   display: flex;
-  gap: var(--lc-space-2);
-  align-items: center;
   flex-wrap: wrap;
+  gap: 4px 16px;
 }
-.telemetry-content {
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-  margin: 0;
-  font-size: var(--lc-text-sm);
-  display: flex;
-  flex-direction: column;
-  gap: var(--lc-space-1);
+.telemetry-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
-.telemetry-form input[name="content_max_chars"] {
-  max-width: 12rem;
+.telemetry-wide {
+  margin-left: calc(9rem + 12px);
+}
+@media (max-width: 640px) {
+  .telemetry-field {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .telemetry-wide {
+    margin-left: 0;
+  }
 }
 /* A consequence the operator should read before saving, not an error. */
 .settings-warning {
