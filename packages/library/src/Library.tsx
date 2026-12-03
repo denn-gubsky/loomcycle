@@ -16,6 +16,7 @@ import LibraryEditModal, {
 } from "./components/LibraryEditModal";
 import ImportModal, { type LocalAgentSeed } from "./components/ImportModal";
 import HookDefEditModal from "./components/HookDefEditModal";
+import { LocaleScope, type LocaleProps } from "@loomcycle/i18n";
 import { ErrorFormatterProvider, useErrorText, type ErrorFormatter } from "./lib/errorText";
 
 // Library is the embeddable Introspection surface — three sub-tabs over the
@@ -92,9 +93,21 @@ export interface LibraryProps {
    *  refusal naming the rule that decided); return undefined to keep the
    *  Library's own. Applies to every banner and modal error. */
   formatError?: ErrorFormatter;
+
+  // ---- Language (RFC HQ), inherited from a host's LoomcycleI18nProvider when
+  // unset. `locale` is a BCP 47 tag; `catalogs` the bundles to use, e.g.
+  // @loomcycle/library/locales/uk with @loomcycle/def-fields/locales/uk for the
+  // definition forms; `overrides` single strings by full key
+  // ({ "library.tabs.agents": "Агенти" }).
+  locale?: LocaleProps["locale"];
+  catalogs?: LocaleProps["catalogs"];
+  overrides?: LocaleProps["overrides"];
 }
 
 export default function Library({
+  locale,
+  catalogs,
+  overrides,
   connection,
   client,
   dataLayer,
@@ -134,23 +147,31 @@ export default function Library({
     );
   }
 
+  // A locale set on the component itself may differ from the page's, so the
+  // root says which language its text is in (screen readers, hyphenation).
   return (
-    <div className="loomcycle-library" {...(theme ? { "data-theme": theme } : {})}>
-      <LibraryDataProvider value={resolvedDataLayer}>
-        <ErrorFormatterProvider value={formatError}>
-          <LibraryBody
-            theme={theme}
-            tab={tab}
-            onTabChange={onTabChange}
-            tabs={tabs}
-            principal={principal}
-            actions={actions}
-            tenantScope={tenantScope}
-            serverCapabilities={serverCapabilities}
-            onError={onError}
-          />
-        </ErrorFormatterProvider>
-      </LibraryDataProvider>
+    <div
+      className="loomcycle-library"
+      {...(theme ? { "data-theme": theme } : {})}
+      {...(locale ? { lang: locale } : {})}
+    >
+      <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+        <LibraryDataProvider value={resolvedDataLayer}>
+          <ErrorFormatterProvider value={formatError}>
+            <LibraryBody
+              theme={theme}
+              tab={tab}
+              onTabChange={onTabChange}
+              tabs={tabs}
+              principal={principal}
+              actions={actions}
+              tenantScope={tenantScope}
+              serverCapabilities={serverCapabilities}
+              onError={onError}
+            />
+          </ErrorFormatterProvider>
+        </LibraryDataProvider>
+      </LocaleScope>
     </div>
   );
 }
@@ -169,7 +190,10 @@ export function HooksLibrary(props: Omit<LibraryProps, "tabs">) {
   return <Library {...props} tabs={["hooks"]} />;
 }
 
-type LibraryBodyProps = Omit<LibraryProps, "connection" | "client" | "dataLayer" | "formatError">;
+type LibraryBodyProps = Omit<
+  LibraryProps,
+  "connection" | "client" | "dataLayer" | "formatError" | "locale" | "catalogs" | "overrides"
+>;
 
 function LibraryBody({
   theme: _theme,

@@ -30,3 +30,9 @@ export type { LibraryDataLayer } from "./lib/dataLayer";
 // The error-wording seam: a host that already words the runtime's refusals
 // (access-control denials and the like) hands its formatter to <Library formatError>.
 export type { ErrorFormatter } from "./lib/errorText";
+
+// Localization (RFC HQ). The bundles are subpath exports —
+// `@loomcycle/library/locales/uk`, `…/ru` — and the components take `locale`,
+// `catalogs` and `overrides`, or inherit them from a LoomcycleI18nProvider.
+// The English and namespace are exported for a host that writes its own bundle.
+export { en as libraryEnglish, NAMESPACE as LIBRARY_NAMESPACE } from "./i18n/en";
