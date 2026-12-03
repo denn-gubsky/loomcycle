@@ -38,10 +38,11 @@ const linkWorkerToken = "tok-link-worker"
 // workspace that declares channels (an update channel among them), ws_b,
 // one that does not, and ws_c, one that declares channels but no update.
 type linkRig struct {
-	d   *dispatch.Dispatcher
-	w   *worker
-	st  *sqlite.Store
-	pub *channels.StorePublisher
+	d    *dispatch.Dispatcher
+	w    *worker
+	st   *sqlite.Store
+	pub  *channels.StorePublisher
+	rows *rowStore
 }
 
 func newLinkRig(t *testing.T) *linkRig {
@@ -112,7 +113,7 @@ func newLinkRig(t *testing.T) *linkRig {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	return &linkRig{d: d, w: w, st: st, pub: pub}
+	return &linkRig{d: d, w: w, st: st, pub: pub, rows: rows}
 }
 
 // op runs one op on the worker as the core would send it.
@@ -497,19 +498,57 @@ func TestLinkUpdate_WithoutAnUpdateChannelAPostGoesToAwait(t *testing.T) {
 	}
 }
 
-// A linked post the core cannot be asked about is refused for a retry, never
-// queued: whether the channel takes it is the core's to say.
-func TestLinkUpdate_ALinkedPostWithNoRuntimeIsRefusedNotQueued(t *testing.T) {
+// Whenever the core does not take a linked post it is queued for await as
+// before the link (owner ruling, 2026-12-03): here the core cannot be
+// reached at all. The inbox keeps its own bound: once full, 429.
+func TestLinkUpdate_ALinkedPostTheCoreCannotReachIsQueued(t *testing.T) {
 	w, _ := newTestWorker(t)
 	t.Cleanup(w.servers.Close)
 	b := w.servers.inboxFor("ws1")
 	b.setLinked(true)
-	rep := w.deliverUpdate(context.Background(), "ws1", b, []byte(`{}`))
-	if rep.code != http.StatusServiceUnavailable || rep.retryAfter == 0 {
-		t.Fatalf("a linked post with no runtime = %+v, want 503 with Retry-After", rep)
+	if rep := w.deliverUpdate(context.Background(), "ws1", b, []byte(`{"n":0}`)); rep.code != http.StatusAccepted {
+		t.Fatalf("a linked post with no runtime = %+v, want 202", rep)
 	}
-	if a := awaitUpdate(t, w, "ws1", 100*time.Millisecond); !a.TimedOut {
-		t.Errorf("the post was queued: %+v", a)
+	if a := awaitUpdate(t, w, "ws1", time.Second); updateText(a) != `{"n":0}` {
+		t.Fatalf("await = %+v, want the post", a)
+	}
+	for i := range workspace.MaxUpdates {
+		if rep := w.deliverUpdate(context.Background(), "ws1", b, []byte("u")); rep.code != http.StatusAccepted {
+			t.Fatalf("post %d = %+v", i, rep)
+		}
+	}
+	if rep := w.deliverUpdate(context.Background(), "ws1", b, []byte("over")); rep.code != http.StatusTooManyRequests {
+		t.Errorf("past the inbox's bound = %+v, want 429", rep)
+	}
+}
+
+// A parked durable workspace's posts reach no channel (the core holds no
+// ready row a run owns for it) and are queued for await.
+func TestLinkUpdate_AParkedWorkspacesPostIsQueued(t *testing.T) {
+	g := newLinkRig(t)
+	if a := g.op(t, "ws_a", workspace.OpServerStart, true, workspace.ServerStartArgs{Command: "sleep 60"}); a.class != "" {
+		t.Fatalf("start: %s %s", a.class, a.detail)
+	}
+	g.rows.mu.Lock()
+	for i := range g.rows.rows {
+		if g.rows.rows[i].ID == "ws_a" {
+			g.rows.rows[i].OwnerKind = store.WorkspaceOwnerParked
+			g.rows.rows[i].OwnerRunID = store.WorkspaceParkedKey("ws_a")
+		}
+	}
+	g.rows.mu.Unlock()
+	u, err := g.w.updateURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := post(t, u, []byte(`{"parked":true}`)); code != http.StatusAccepted || body != "" {
+		t.Fatalf("a parked workspace's post = %d %q, want a bare 202", code, body)
+	}
+	if a := awaitUpdate(t, g.w, "ws_a", 5*time.Second); updateText(a) != `{"parked":true}` {
+		t.Fatalf("await = %+v, want the post", a)
+	}
+	if got := g.channelHolds(t, "ws_a", wsspec.UpdateChannel); len(got) != 0 {
+		t.Errorf("the update channel holds %q", got)
 	}
 }
 

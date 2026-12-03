@@ -46,10 +46,12 @@ import (
 //
 // In a linked workspace (RFC HL D9, plan B12) a post goes to the core first,
 // as the Link call update: the core publishes it on the workspace's update
-// channel when the workspace declares one from: app, and answers
-// not_declared otherwise, when the post is queued here as before. The
-// container relay can only answer 202 or 429, so any other refusal reaches
-// the application there as 429.
+// channel when the workspace declares one from: app. Whenever the core does
+// not take it, the post is queued here for await as before (owner ruling,
+// 2026-12-03): the workspace declares no update channel, the workspace is
+// parked, or the core is unreachable or fails for a moment. Only the
+// channel's own refusals (413, 422, 429) reach the application. The
+// container relay can only answer 202 or 429, so those reach it as 429.
 
 // updateSecretBytes is the secret path's length: 256 bits.
 const updateSecretBytes = 32
@@ -218,21 +220,26 @@ type updateReply struct {
 const updateLinkTimeout = 20 * time.Second
 
 // deliverUpdate takes one post p to workspace id's update address: to the
-// core first when the workspace is linked (plan B12), else, or when the core
-// says the workspace declares no update channel, into b for await.
+// core first when the workspace is linked (plan B12), and into b for await
+// when it is not, or when the core did not take the post. A post the core
+// published (202) is never also queued; a post the channel refused (413,
+// 422, 429) is answered with the refusal and not queued.
+//
+// A post whose answer is lost after the core wrote it (a stream that broke
+// on the way back) is queued too, so in that rare case it is both on the
+// channel and queued for await: at-least-once, as a retry by the
+// application would be.
 func (w *worker) deliverUpdate(ctx context.Context, id string, b *inbox, p []byte) updateReply {
 	if b.isLinked() {
-		ctx, cancel := context.WithTimeout(ctx, updateLinkTimeout)
-		defer cancel()
-		ans, err := w.linkCall(ctx, &workspacepb.LinkStart{WorkerId: w.opt.ID, WorkspaceId: id, Call: wsspec.LinkCallUpdate, Body: p})
-		if err != nil {
-			// Not queued: whether the workspace declares the channel
-			// is the core's to say, so the application tries again.
-			return updateReply{code: http.StatusServiceUnavailable, retryAfter: 1}
-		}
-		if !queueForAwait(ans) {
+		lctx, cancel := context.WithTimeout(ctx, updateLinkTimeout)
+		ans, err := w.linkCall(lctx, &workspacepb.LinkStart{WorkerId: w.opt.ID, WorkspaceId: id, Call: wsspec.LinkCallUpdate, Body: p})
+		cancel()
+		// Not reached, refused at the stream (a parked workspace: the
+		// core finds no ready row), or failed in the core: the core did
+		// not take the post.
+		if err == nil && !queueForAwait(ans) && ans.GetStatus() < http.StatusInternalServerError {
 			code := int(ans.GetStatus())
-			if code < 100 || code > 599 {
+			if code < 100 {
 				code = http.StatusBadGateway
 			}
 			return updateReply{code: code, retryAfter: ans.GetRetryAfterS(), body: ans.GetBody()}
