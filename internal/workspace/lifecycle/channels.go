@@ -112,3 +112,32 @@ func SweepOrphanChannels(ctx context.Context, st OrphanChannelStore, limit int) 
 	}
 	return n, errors.Join(errs...)
 }
+
+// LostNotifier publishes lost on a workspace's _runtime channel (RFC HL §4,
+// plan B14): the workspace's row was just marked lost. It publishes nothing
+// for a workspace without a declaration.
+type LostNotifier func(ctx context.Context, r store.WorkspaceRow) error
+
+// SetLostNotifier sets what tells a linked workspace's run that its worker
+// went away. Boot wiring, only when workspace.link is on; until set, and
+// when never set, no one is told.
+func (m *Manager) SetLostNotifier(fn LostNotifier) { m.lostNotice.Store(&fn) }
+
+// markedLost follows the compare-and-set that marked r lost, here (MarkLost)
+// or at its worker's attach (dispatch's markAbsentLost): the one caller whose
+// set won, so of several replicas only one closes the pages and publishes
+// lost. A lost the store cannot take is logged: the agent then learns it
+// when the workspace refuses its next op.
+func (m *Manager) markedLost(ctx context.Context, r store.WorkspaceRow) {
+	m.closeLostPages(ctx, r)
+	if r.Channels == nil || len(*r.Channels) == 0 {
+		return
+	}
+	fn := m.lostNotice.Load()
+	if fn == nil {
+		return
+	}
+	if err := (*fn)(ctx, r); err != nil {
+		m.log.Warn("cannot tell a linked workspace's run that it is lost", "workspace_id", r.ID, "err", err)
+	}
+}

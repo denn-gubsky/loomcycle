@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
@@ -147,6 +148,10 @@ type Manager struct {
 	// templateDir is where template archives are kept (SetTemplateDir);
 	// empty keeps none.
 	templateDir string
+	// lostNotice publishes lost for a linked workspace marked lost
+	// (SetLostNotifier). Atomic: a worker's attach may mark a row lost
+	// while boot still wires it.
+	lostNotice atomic.Pointer[LostNotifier]
 }
 
 // New builds a manager. A zero MaxPerRun is 1: a run that may open
@@ -174,10 +179,11 @@ func New(d *dispatch.Dispatcher, st Store, l Limits, log *slog.Logger) *Manager 
 		log = slog.Default()
 	}
 	m := &Manager{disp: d, store: st, limits: l, log: log.With("component", "workspaces"), now: time.Now}
-	// A workspace reconciliation marks lost closes its pages, as one the
-	// lost sweep marks does (RFC GW P12 plan §3.4, G-D).
+	// A workspace reconciliation marks lost closes its pages, and a linked
+	// one tells its run lost, as one the lost sweep marks does (RFC GW P12
+	// plan §3.4, G-D; RFC HL §4).
 	if d != nil {
-		d.SetOnLost(m.closeLostPages)
+		d.SetOnLost(m.markedLost)
 	}
 	return m
 }
@@ -812,7 +818,7 @@ func (m *Manager) MarkLost(ctx context.Context) (int, error) {
 		}
 		if ok {
 			n++
-			m.closeLostPages(ctx, r)
+			m.markedLost(ctx, r)
 		}
 	}
 	if n > 0 {
