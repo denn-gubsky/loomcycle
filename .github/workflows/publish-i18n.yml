@@ -1,0 +1,95 @@
+name: Publish @loomcycle/i18n to npm
+
+# @loomcycle/i18n is the i18n core (RFC HQ) every loomcycle React package
+# depends on. It is versioned INDEPENDENTLY of the Go binary and of the other
+# packages, so it publishes on its OWN tag namespace `i18n-v*` (e.g.
+# `i18n-v0.1.0`), mirroring `def-fields-v*`, `library-v*` and the rest — NOT the
+# binary's `v*`. The other packages depend on it by published version.
+#
+# Safety: the workflow HARD-FAILS if packages/i18n/package.json's version
+# doesn't match the tag (a dedicated tag should always match — a mismatch is a
+# mistake, surfaced loudly, npm untouched).
+#
+# Auth: npm Trusted Publishing (OIDC). The package's npm Access tab names this
+# repository and this workflow file as its trusted publisher; npm exchanges the
+# job's GitHub OIDC token (id-token: write) for a short-lived publish token, so
+# no npm token is stored in the repository. Trusted Publishing needs npm CLI
+# 11.5.1 or later, hence the upgrade step below.
+#
+# Provenance: `npm publish --provenance` works with token auth too. npm signs a
+# SLSA provenance statement through the job's GitHub OIDC token (id-token: write)
+# and shows it on the package page; package.json's `repository` must name this
+# repository, or the publish is refused.
+#
+# Inputs reaching `run` steps are limited to GITHUB_REF_NAME (a git tag — git
+# rejects metacharacters in ref names) and constants; the tag is routed through
+# `env:` per the GitHub workflow-injection guidance.
+on:
+  push:
+    tags:
+      - "i18n-v*"
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish @loomcycle/i18n
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm publish --provenance signs its provenance statement through the
+      # job's GitHub OIDC token, which also authenticates the publish (Trusted Publishing).
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+          cache-dependency-path: packages/i18n/package-lock.json
+
+      - name: Upgrade npm CLI for Trusted Publishing
+        # npm 11.5.1+ negotiates the OIDC exchange; npm 11 still runs on Node 20.
+        run: npm install -g npm@^11.5.1
+
+      - name: Verify package version matches tag
+        working-directory: packages/i18n
+        # Strip the `i18n-v` prefix — npm versions don't carry it. A
+        # dedicated tag should always match the package version; a mismatch is a
+        # mistake.
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PKG_VER=$(node -p "require('./package.json').version")
+          TAG_VER="${TAG_REF#i18n-v}"
+          if [ "$PKG_VER" != "$TAG_VER" ]; then
+            echo "::error::packages/i18n/package.json version ($PKG_VER) does not match tag ($TAG_VER). Bump the package.json to $TAG_VER and re-tag, or fix the tag."
+            exit 1
+          fi
+          echo "::notice::Publishing @loomcycle/i18n@$PKG_VER (tag $TAG_REF)"
+
+      - name: Install
+        working-directory: packages/i18n
+        run: npm ci
+
+      - name: Build
+        working-directory: packages/i18n
+        run: npm run build:lib
+
+      - name: Test
+        working-directory: packages/i18n
+        run: npm test
+
+      - name: Publish
+        working-directory: packages/i18n
+        # --access public for the scoped package. prepack rebuilds dist from a
+        # clean tree, so the published tarball is fresh regardless. --provenance
+        # attaches the signed build provenance (see the header).
+        run: npm publish --access public --provenance

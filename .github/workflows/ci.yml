@@ -1227,6 +1227,16 @@ jobs:
           node-version: "20"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # @loomcycle/i18n (RFC HQ) is the i18n core the other packages will build
+      # on. Its tests pin the resolution order, the CLDR plural forms for uk and
+      # ru, the locale formatters on this job's Node ICU, and the shared React
+      # context that keeps two installed copies on one language.
+      - name: Install @loomcycle/i18n deps
+        working-directory: packages/i18n
+        run: npm ci
+      - name: Test @loomcycle/i18n
+        working-directory: packages/i18n
+        run: npm run typecheck && npm test && npm run build:lib
       # @loomcycle/library (RFC AY) is consumed from SOURCE via a Vite alias, so the
       # web typecheck/build compiles the package's TSX and must resolve its
       # react / js-yaml / @loomcycle/client imports from packages/library/node_modules

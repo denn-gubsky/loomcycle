@@ -1,0 +1,33 @@
+{
+  "_source": "Mirror of the confirmed store document /loomcycle/docs/i18n-glossary (RFC HQ P0, confirmed 2026-12-03). The store document is authoritative; change it first, then this file. Only the turned-down renderings are mirrored: they are what the catalog check warns about.",
+  "uk": {
+    "rejected": [
+      { "term": "орендар", "use": "тенант" },
+      { "term": "принципал", "use": "обліковий запис" },
+      { "term": "журнал розмови", "use": "транскрипт" },
+      { "term": "тека", "use": "папка" },
+      { "term": "відгалуження", "use": "форк" },
+      { "term": "зробити активною", "use": "активувати" },
+      { "term": "вивести з обігу", "use": "архівувати" },
+      { "term": "перехоплювач", "use": "хук" },
+      { "term": "смуга", "use": "потік" },
+      { "term": "неактуальн", "use": "застаріле" },
+      { "term": "вивантаж", "use": "надіслати" },
+      { "term": "настройки", "use": "налаштування" },
+      { "term": "удалити", "use": "видалити" }
+    ]
+  },
+  "ru": {
+    "rejected": [
+      { "term": "арендатор", "use": "тенант" },
+      { "term": "принципал", "use": "учетная запись" },
+      { "term": "журнал разговора", "use": "транскрипт" },
+      { "term": "ответвлени", "use": "форк" },
+      { "term": "сделать активной", "use": "активировать" },
+      { "term": "вывести из оборота", "use": "архивировать" },
+      { "term": "перехватчик", "use": "хук" },
+      { "term": "полоса", "use": "поток" },
+      { "term": "неактуальн", "use": "устарело" }
+    ]
+  }
+}
