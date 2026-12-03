@@ -118,6 +118,7 @@ func (w *worker) syncLinkMarker(id string) {
 // again.
 func writeMarker(path string) error {
 	for range 2 {
+		// #nosec G304 -- path is linkMarkerPath's: the worker's root and a ValidID (no separator, no dot), a marker beside the workspaces
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
 			return f.Close()
