@@ -134,9 +134,14 @@ export function sortRows(rows: BoardRow[], by?: SortField, dir: "asc" | "desc" =
   return sorted;
 }
 
-/** unix-nanoseconds → a short human "when" (or "" when unset). */
-export function formatWhen(ns?: number): string {
+/** unix-nanoseconds → a short human "when" (or "" when unset). `format`
+ *  writes the date (epoch ms); the board passes its locale's formatter
+ *  (useFormat().date), and without one it is the runtime's own date. */
+export function formatWhen(
+  ns?: number,
+  format: (ms: number) => string = (ms) => new Date(ms).toLocaleDateString(),
+): string {
   if (!ns) return "";
-  const d = new Date(ns / 1e6);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
+  const ms = ns / 1e6;
+  return Number.isNaN(new Date(ms).getTime()) ? "" : format(ms);
 }

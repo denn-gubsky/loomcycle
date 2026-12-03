@@ -9,6 +9,7 @@ import type {
   ViewQuery,
 } from "../types";
 import { useLoomboardData } from "../lib/dataLayer";
+import { useLbT } from "../i18n/text";
 
 // ViewEditor creates or edits a saved view — the query builder (the RFC BS axes:
 // source / type / status / tag / under_path) + the layout picker. On save it
@@ -27,6 +28,7 @@ export default function ViewEditor({
   onError?: (e: unknown) => void;
 }) {
   const data = useLoomboardData();
+  const t = useLbT();
   const q0 = existing?.query;
   const l0 = existing?.layout;
 
@@ -64,7 +66,7 @@ export default function ViewEditor({
     e.preventDefault();
     if (busy) return;
     if (!title.trim()) {
-      setErr("A view needs a title.");
+      setErr(t("editor.needsTitle"));
       return;
     }
     setBusy(true);
@@ -89,77 +91,77 @@ export default function ViewEditor({
 
   return (
     <form className="view-editor" onSubmit={onSubmit}>
-      <div className="view-editor-head">{existing ? "Edit view" : "New view"}</div>
+      <div className="view-editor-head">{existing ? t("editor.editHead") : t("editor.newHead")}</div>
 
       <label className="field">
-        <span>Title</span>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. RFCs by status" />
+        <span>{t("editor.title")}</span>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("editor.titlePlaceholder")} />
       </label>
 
       <div className="field-row">
         <label className="field">
-          <span>Source</span>
+          <span>{t("editor.source")}</span>
           <select value={source} onChange={(e) => setSource(e.target.value as "documents" | "chunks")}>
-            <option value="documents">Documents</option>
-            <option value="chunks">Chunks</option>
+            <option value="documents">{t("editor.sourceDocuments")}</option>
+            <option value="chunks">{t("editor.sourceChunks")}</option>
           </select>
         </label>
         <label className="field">
-          <span>Layout</span>
+          <span>{t("editor.layout")}</span>
           <select value={kind} onChange={(e) => setKind(e.target.value as LayoutKind)}>
-            <option value="table">Table</option>
-            <option value="cards">Cards</option>
-            <option value="kanban">Kanban</option>
-            <option value="list">List</option>
+            <option value="table">{t("editor.layoutTable")}</option>
+            <option value="cards">{t("editor.layoutCards")}</option>
+            <option value="kanban">{t("editor.layoutKanban")}</option>
+            <option value="list">{t("editor.layoutList")}</option>
           </select>
         </label>
       </div>
 
       <div className="field-row">
         <label className="field">
-          <span>Type</span>
-          <input value={type} onChange={(e) => setType(e.target.value)} placeholder="e.g. rfc" />
+          <span>{t("editor.type")}</span>
+          <input value={type} onChange={(e) => setType(e.target.value)} placeholder={t("editor.typePlaceholder")} />
         </label>
         <label className="field">
-          <span>Status</span>
-          <input value={status} onChange={(e) => setStatus(e.target.value)} placeholder="e.g. draft" />
+          <span>{t("editor.status")}</span>
+          <input value={status} onChange={(e) => setStatus(e.target.value)} placeholder={t("editor.statusPlaceholder")} />
         </label>
       </div>
 
       <div className="field-row">
         <label className="field">
-          <span>Tag</span>
-          <input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="e.g. area/ui" />
+          <span>{t("editor.tag")}</span>
+          <input value={tag} onChange={(e) => setTag(e.target.value)} placeholder={t("editor.tagPlaceholder")} />
         </label>
         <label className="field">
-          <span>Under path</span>
+          <span>{t("editor.underPath")}</span>
           <input value={underPath} onChange={(e) => setUnderPath(e.target.value)} placeholder="/loomcycle/rfcs" />
         </label>
       </div>
 
       {source === "chunks" && (
         <label className="field">
-          <span>Document id (chunks source)</span>
+          <span>{t("editor.documentId")}</span>
           <input value={documentId} onChange={(e) => setDocumentId(e.target.value)} placeholder="document_id" />
         </label>
       )}
 
       {kind === "kanban" && (
         <label className="field">
-          <span>Group by</span>
+          <span>{t("editor.groupBy")}</span>
           <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupAxis)}>
-            <option value="status">Status</option>
-            <option value="type">Type</option>
+            <option value="status">{t("editor.groupStatus")}</option>
+            <option value="type">{t("editor.groupType")}</option>
           </select>
         </label>
       )}
 
       <label className="field">
-        <span>Sort by</span>
+        <span>{t("editor.sortBy")}</span>
         <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortField)}>
-          <option value="updated">Updated</option>
-          <option value="title">Title</option>
-          <option value="position">Position</option>
+          <option value="updated">{t("editor.sortUpdated")}</option>
+          <option value="title">{t("editor.sortTitle")}</option>
+          <option value="position">{t("editor.sortPosition")}</option>
         </select>
       </label>
 
@@ -167,10 +169,10 @@ export default function ViewEditor({
 
       <div className="view-editor-actions">
         <button type="button" className="btn-ghost" onClick={onCancel} disabled={busy}>
-          Cancel
+          {t("editor.cancel")}
         </button>
         <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? "Saving…" : existing ? "Save" : "Create"}
+          {busy ? t("editor.saving") : existing ? t("editor.save") : t("editor.create")}
         </button>
       </div>
     </form>

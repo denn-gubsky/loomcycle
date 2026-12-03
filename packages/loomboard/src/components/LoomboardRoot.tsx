@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import { LocaleScope, type LocaleProps } from "@loomcycle/i18n";
 import type { LoomcycleClient } from "@loomcycle/client";
 import { createLoomcycleClient, type Connection } from "../lib/createClient";
 import {
@@ -6,6 +7,7 @@ import {
   dataLayerFromClient,
   type LoomboardDataLayer,
 } from "../lib/dataLayer";
+import { useLbT } from "../i18n/text";
 
 // LoomboardDataSource is the data-source contract for the public <Loomboard>
 // root. Provide exactly one; precedence is dataLayer > client > connection. The
@@ -17,6 +19,19 @@ export interface LoomboardDataSource {
   client?: LoomcycleClient;
   /** A fully custom data layer (e.g. a cookie-authed same-origin fetcher). */
   dataLayer?: LoomboardDataLayer;
+}
+
+// LoomboardLocale is the localization contract of the public root (RFC HQ): the
+// locale to render in, the bundles a host loaded (`@loomcycle/loomboard/
+// locales/uk`), and single-string overrides. Omit all three to inherit them
+// from a LoomcycleI18nProvider around the component; with neither, English.
+export interface LoomboardLocale {
+  /** The locale to render in ("uk", "ru-RU"). The root carries it as `lang`. */
+  locale?: LocaleProps["locale"];
+  /** The catalog bundles to translate from, e.g. `@loomcycle/loomboard/locales/uk`. */
+  catalogs?: LocaleProps["catalogs"];
+  /** Single strings by full key: `{ "loomboard.list.new": "+ Нове" }`. */
+  overrides?: LocaleProps["overrides"];
 }
 
 // useResolvedDataLayer picks the data layer from the source props once per
@@ -39,19 +54,49 @@ export function useResolvedDataLayer(src: LoomboardDataSource): LoomboardDataLay
 export function LoomboardRoot({
   theme,
   dataLayer,
+  locale,
+  catalogs,
+  overrides,
   children,
-}: {
+}: LoomboardLocale & {
   theme?: "light" | "dark";
   dataLayer: LoomboardDataLayer | null;
   children: ReactNode;
 }) {
-  const themeAttr = theme ? { "data-theme": theme } : {};
+  return (
+    <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+      <LoomboardFrame theme={theme} lang={locale} dataLayer={dataLayer}>
+        {children}
+      </LoomboardFrame>
+    </LocaleScope>
+  );
+}
+
+function LoomboardFrame({
+  theme,
+  lang,
+  dataLayer,
+  children,
+}: {
+  theme?: "light" | "dark";
+  lang?: string;
+  dataLayer: LoomboardDataLayer | null;
+  children: ReactNode;
+}) {
+  // Inside LocaleScope, so the banner below is in the root's language.
+  const t = useLbT();
+  // The root says which language it renders in only when a locale was set on
+  // it; otherwise it inherits the page's (or an ancestor's) lang.
+  const themeAttr = { ...(theme ? { "data-theme": theme } : {}), ...(lang ? { lang } : {}) };
   if (!dataLayer) {
     return (
       <div className="loomcycle-loomboard" {...themeAttr}>
         <div className="error-banner">
-          @loomcycle/loomboard: provide a <code>connection</code>, <code>client</code>, or{" "}
-          <code>dataLayer</code> prop.
+          {t.rich("root.noSource", {
+            connection: <code>connection</code>,
+            client: <code>client</code>,
+            dataLayer: <code>dataLayer</code>,
+          })}
         </div>
       </div>
     );
