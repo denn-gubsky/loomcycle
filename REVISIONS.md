@@ -12,7 +12,7 @@ For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
 *A run can listen to a channel and take its messages as turns, and a workspace can declare channels for the programs it runs, so a parked agent wakes when its job publishes `done` (RFC HL, the application link). A tenant member can make its own version of an agent, team, skill, hook or MCP server active only over a name it holds or nobody holds (RFC HP). The fixes from the 2026-11-29 code review land: stdio MCP servers start from a scrubbed environment, `enforce` follows a caller's rules live by default, a token mint needs the audit stream, the A2A extended card and the usage report are bound to the caller, chunk-body writes are serialised, and the workspace and conversion worker endpoints bound what a worker may hold. Competency questions can be listed and run on every transport, and a class merge is accepted (RFC GQ P7). The embeddable packages gain Ukrainian and Russian (RFC HQ), and most Web UI pages are now two-pane consoles.*
 
-The v1.178 line: #3117 to #3293.
+The v1.178 line: #3117 to #3295.
 - `@loomcycle/client` moves to 1.178.0 with `acceptOntologyChange`, `runQuestions` on the ontology plan, the `merge` change, declared-question types and `with_questions` (#3117, #3196, #3269), `peekWorkspaceChannel` and `ChannelDescriptor.workspace` (#3264), `listener` / `wake` on channel events (#3122), and `after` on the memory key listing (#3219). The Python adapter moves to 1.178.0 (`python-v1.178.0`) with `accept_ontology_change`, `run_questions` on the plan, `AgentEvent.channel` (#3122, #3196), and `tls=` / `root_certificates=` options with a warning when a bearer goes over cleartext to a non-loopback target (#3181).
 - Three migrations (Postgres `0150_def_active_promoter` #3127, `0151_workspace_channels` #3130, `0152_replicas_boot_nonce` #3228). Proto: `ChannelEventInfo` as field 28 of `Event` (#3122) and the `AcceptOntologyChange` RPC (#3196); the workspace protocol goes to 4 with the `Link` stream (#3199). Code-js ABI unchanged (1.5.0).
 - Packages: the new `@loomcycle/i18n` 0.1.0 (#3263); `@loomcycle/explorer` 0.20.2 (#3180); `@loomcycle/bridge-teams` 0.7.2 and `@loomcycle/bridge-core` 0.8.1 (#3182, #3212). The localized def-fields, library, explorer, memory-view, universe, loomboard and code-editor are published together in RFC HQ P6, not with this release.
@@ -92,7 +92,7 @@ The v1.178 line: #3117 to #3293.
 
 ### Web UI
 
-- Two-pane consoles for Ontology (#3222), Audit (#3274), Telemetry (#3284) and Erasure (#3289), and the 21-page stack that had merged into dead base branches: review, schedules, channels, integrations, volumes, users, groups, policies, bindings, simulator, tokens, usage, limits, routing, credentials, Library, teams, interrupts, runs and New run (#3257).
+- Two-pane consoles for Ontology (#3222), Audit (#3274), Telemetry (#3284), Erasure (#3289) and Retention (#3286; it now shows definition-version counts and reads internal-agent chats as deleted, not exported), and the 21-page stack that had merged into dead base branches: review, schedules, channels, integrations, volumes, users, groups, policies, bindings, simulator, tokens, usage, limits, routing, credentials, Library, teams, interrupts, runs and New run (#3257).
 - The Memory page's Entries and Facts follow the Documents layout, keys show as a prefix tree, the key listing takes an `after` cursor, and a key that never expires no longer shows a TTL (#3219).
 - The sign-in code is its own step with field names password managers recognise (#3148). The explorer's Path toolbar wraps in a narrow pane (#3216).
 
@@ -106,7 +106,7 @@ The v1.178 line: #3117 to #3293.
 
 - The Go jobs, then the short jobs, run on self-hosted runners behind a switch (#3151, #3215, #3224); CI diff-selects on `main` and cancels superseded PR runs (#3149); the Web UI job runs on Node 24 (#3278); Dependabot is monthly and paused until 2026-12-17 (#3149, #3285).
 - SECURITY.md lists the `main` ruleset's required checks (#3150), and the ruleset is kept as code with weekly drift and open-alert checks (#3152). Every new Postgres migration must be above the last released one, read from `internal/store/postgres/released_migrations.txt` (#3192). The doc-version check runs on tags only, and now also covers SECURITY.md's "This model describes" line and the own-image tags of shipped composes (#3155, #3159, #3177).
-- Runtime suites boot on a free port and print diagnostics on failure; flaky heap, calc, conversion, workspace and HTTP tests made deterministic (#3213, #3214, #3217, #3218, #3256, #3258, #3259, #3276, #3279, #3287, #3288, #3292). The fixed `LOOMCYCLE_SECRET_KEY` test fixture is marked for the secret scanner (#3261).
+- Runtime suites boot on a free port and print diagnostics on failure; flaky heap, calc, conversion, workspace and HTTP tests made deterministic (#3213, #3214, #3217, #3218, #3256, #3258, #3259, #3276, #3279, #3287, #3288, #3292, #3295). The fixed `LOOMCYCLE_SECRET_KEY` test fixture is marked for the secret scanner (#3261).
 - Dependency bumps (#3131 to #3145, #3161 to #3171, #3209, #3272, #3273, #3275, #3293).
 
 ## What's in v1.177.0
