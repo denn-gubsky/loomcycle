@@ -188,6 +188,22 @@ export interface HealthResponse {
   built?: string;
   uptime_seconds?: number;
   metrics_enabled?: boolean;
+  // Cluster view (v0.12.0): set only when LOOMCYCLE_REPLICA_ID is.
+  replica_id?: string;
+  replicas?: HealthReplica[];
+  ui_api_level?: number;
+  ui_bundle?: { source: string; ui_version?: string; fallback_reason?: string };
+  // Conditions an operator should fix; absent when there are none.
+  warnings?: string[];
+}
+
+// HealthReplica is one row of the replicas table (coord.Replica).
+export interface HealthReplica {
+  id: string;
+  hostname: string;
+  started_at: string;
+  last_heartbeat_at: string;
+  version: string;
 }
 
 export function getHealth(): Promise<HealthResponse> {

@@ -10166,3 +10166,15 @@ button.danger:disabled {
 .lanes-table tbody tr:hover {
   background: var(--bg-soft);
 }
+
+/* Health page: replica and team tables whose rows open the item, and the server's warnings. */
+.health-table tbody tr {
+  cursor: pointer;
+}
+.health-table tbody tr:hover {
+  background: var(--bg-soft);
+}
+.health-warnings {
+  margin: 0 0 0 16px;
+  padding: 0;
+}
