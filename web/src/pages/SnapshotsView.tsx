@@ -14,6 +14,8 @@ import {
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { summarizeRestore } from "../lib/restoreSummary";
+import { useFormat } from "@loomcycle/i18n";
+import { useSystemT, type SystemT } from "../i18n/system";
 import { captureFindings, displayName, findingText, formatBytes, sectionCounts, shortTime } from "./snapshots/model";
 
 // SnapshotsView (/snapshots) captures, restores, exports and deletes runtime
@@ -35,8 +37,8 @@ function needsAttention(f: Flash): boolean {
   return !!f.notRestored || (f.warnings?.length ?? 0) > 0;
 }
 
-function restoreFlash(resp: SnapshotRestoreResponse): Flash {
-  const summary = summarizeRestore(resp.restored);
+function restoreFlash(resp: SnapshotRestoreResponse, t: SystemT): Flash {
+  const summary = summarizeRestore(resp.restored, t);
   return { message: summary.restored, notRestored: summary.notRestored, warnings: resp.warnings };
 }
 
@@ -46,6 +48,8 @@ type Envelope = { detail: SnapshotDetail } | { error: string } | "loading";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function SnapshotsView() {
+  const t = useSystemT();
+  const fmt = useFormat();
   const [rows, setRows] = useState<SnapshotListEntry[]>([]);
   const [listed, setListed] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -76,16 +80,16 @@ export default function SnapshotsView() {
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(refresh, POLL_MS);
-    return () => clearInterval(t);
+    const timer = setInterval(refresh, POLL_MS);
+    return () => clearInterval(timer);
   }, []);
 
   // Auto-dismiss a flash after 8 s: long enough to read the per-section counts,
   // short enough that the page is clean again soon. One that needs attention stays.
   useEffect(() => {
     if (!flash || needsAttention(flash)) return;
-    const t = setTimeout(() => setFlash(null), 8_000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setFlash(null), 8_000);
+    return () => clearTimeout(timer);
   }, [flash]);
 
   const selected = rows.find((r) => r.id === selectedId);
@@ -126,7 +130,10 @@ export default function SnapshotsView() {
       // The capture's warnings (a literal-looking credential in a captured
       // definition, a paused run parked on a pending interrupt) render in the
       // same list a restore's warnings do.
-      setFlash({ message: `captured ${created.id} (${formatBytes(created.byte_size)})`, warnings: created.warnings });
+      setFlash({
+        message: t("system.snapshots.captured", { id: created.id, size: formatBytes(created.byte_size, t, fmt) }),
+        warnings: created.warnings,
+      });
       setErr(null);
     } catch (e) {
       setErr(errText(e));
@@ -136,7 +143,7 @@ export default function SnapshotsView() {
   };
 
   const doDelete = async (s: SnapshotListEntry) => {
-    if (!confirm(`Delete snapshot ${displayName(s)} (${s.id})? This cannot be undone.`)) return;
+    if (!confirm(t("system.snapshots.confirmDelete", { name: displayName(s), id: s.id }))) return;
     try {
       await deleteSnapshot(s.id);
       const i = rows.findIndex((r) => r.id === s.id);
@@ -153,14 +160,12 @@ export default function SnapshotsView() {
   const restore = async (what: string, run: () => Promise<SnapshotRestoreResponse>) => {
     if (restoreBusy) return false;
     if (
-      !confirm(
-        `Restore ${what} into this runtime?\n\nIdempotent: existing rows with the same key aren't overwritten (per-section ON CONFLICT DO NOTHING). The counts reported are the rows actually written.`,
-      )
+      !confirm(t("system.snapshots.confirmRestore", { what }))
     )
       return false;
     setRestoreBusy(true);
     try {
-      setFlash(restoreFlash(await run()));
+      setFlash(restoreFlash(await run(), t));
       setErr(null);
       // The restore may have brought snapshots of its own.
       void refresh();
@@ -183,7 +188,11 @@ export default function SnapshotsView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {listed ? `${rows.length} snapshot${rows.length === 1 ? "" : "s"}` : loading ? "loading…" : ""}
+          {listed
+            ? t("system.snapshots.count", { count: rows.length })
+            : loading
+              ? t("system.common.loading")
+              : ""}
         </span>
         <div className="console-toolbar-actions">
           <button
@@ -191,16 +200,16 @@ export default function SnapshotsView() {
             className="console-btn"
             onClick={() => fileInputRef.current?.click()}
             disabled={restoreBusy}
-            title="Restore a snapshot file exported from this or another loomcycle"
+            title={t("system.snapshots.restoreFileTitle")}
           >
-            {restoreBusy ? "restoring…" : "Restore file…"}
+            {restoreBusy ? t("system.snapshots.restoring") : t("system.snapshots.restoreFile")}
           </button>
           <input
             ref={fileInputRef}
             type="file"
             accept="application/json"
             hidden
-            aria-label="Snapshot file to restore"
+            aria-label={t("system.snapshots.fileLabel")}
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void doRestoreFile(f);
@@ -210,12 +219,12 @@ export default function SnapshotsView() {
             type="button"
             className="console-btn console-icon-btn"
             onClick={() => void refresh()}
-            title="Reload the snapshot list"
-            aria-label="Reload the snapshot list"
+            title={t("system.snapshots.reload")}
+            aria-label={t("system.snapshots.reload")}
           >
             ↻
           </button>
-          <CollapseButton label="snapshot list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("system.snapshots.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <form className="console-toolbar snapshot-capture" onSubmit={doCapture}>
@@ -224,18 +233,18 @@ export default function SnapshotsView() {
           value={captureLabel}
           onChange={(e) => setCaptureLabel(e.target.value)}
           disabled={captureBusy}
-          placeholder="description (optional)"
-          aria-label="Snapshot description"
+          placeholder={t("system.snapshots.descriptionPlaceholder")}
+          aria-label={t("system.snapshots.descriptionLabel")}
         />
-        <button type="submit" className="console-btn" disabled={captureBusy} title="Capture the runtime's state now">
-          {captureBusy ? "capturing…" : "Capture"}
+        <button type="submit" className="console-btn" disabled={captureBusy} title={t("system.snapshots.captureTitle")}>
+          {captureBusy ? t("system.snapshots.capturing") : t("system.snapshots.capture")}
         </button>
       </form>
       <div className="console-tree-box">
         {rows.length === 0 ? (
-          <p className="console-tree-note">{listed ? "No snapshots yet: capture one above." : "loading…"}</p>
+          <p className="console-tree-note">{listed ? t("system.snapshots.none") : t("system.common.loading")}</p>
         ) : (
-          <ul className="etree" role="tree" aria-label="Snapshots" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("system.snapshots.title")} onKeyDown={treeKeyDown}>
             {rows.map((s) => {
               const isSel = s.id === selected?.id;
               return (
@@ -249,7 +258,7 @@ export default function SnapshotsView() {
                   onSelect={() => setSelectedId(s.id)}
                   tabbable={isSel}
                   name={displayName(s)}
-                  title={`${s.id}, captured ${s.created_at}`}
+                  title={t("system.snapshots.rowTitle", { id: s.id, at: s.created_at })}
                   marks={
                     <span className="etree-marks">
                       <span className="console-mark" title={s.created_at}>
@@ -257,7 +266,7 @@ export default function SnapshotsView() {
                       </span>
                     </span>
                   }
-                  count={<span className="etree-count">{formatBytes(s.byte_size)}</span>}
+                  count={<span className="etree-count">{formatBytes(s.byte_size, t, fmt)}</span>}
                 />
               );
             })}
@@ -270,8 +279,8 @@ export default function SnapshotsView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Snapshots</h2>
-        <span className="settings-muted">the runtime's state, captured to restore here or on another loomcycle</span>
+        <h2>{t("system.snapshots.title")}</h2>
+        <span className="settings-muted">{t("system.snapshots.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       {flash && (
@@ -287,7 +296,7 @@ export default function SnapshotsView() {
           )}
           {needsAttention(flash) && (
             <button type="button" className="console-btn snapshot-dismiss" onClick={() => setFlash(null)}>
-              Dismiss
+              {t("system.snapshots.dismiss")}
             </button>
           )}
         </div>
@@ -300,7 +309,7 @@ export default function SnapshotsView() {
         storageKey="loomcycle.split.snapshots"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="snapshot list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("system.snapshots.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
@@ -314,7 +323,7 @@ export default function SnapshotsView() {
             />
           ) : (
             <div className="console-detail">
-              <DetailHeader crumbs={[{ label: "Snapshots" }]} />
+              <DetailHeader crumbs={[{ label: t("system.snapshots.title") }]} />
               <div className="console-detail-body">
                 <SnapshotsAbout />
               </div>
@@ -327,13 +336,8 @@ export default function SnapshotsView() {
 }
 
 function SnapshotsAbout() {
-  return (
-    <p className="settings-help">
-      A snapshot is the runtime&rsquo;s state as one JSON envelope: definitions, memory, channels, schedules, paused and
-      queued runs. Restore one here or on another loomcycle; a restore never overwrites a row that already exists.
-      Pause the runtime first for a capture that no run is changing under.
-    </p>
-  );
+  const t = useSystemT();
+  return <p className="settings-help">{t("system.snapshots.about")}</p>;
 }
 
 function SnapshotDetailPane({
@@ -349,6 +353,8 @@ function SnapshotDetailPane({
   onRestore: () => void;
   onDelete: () => void;
 }) {
+  const t = useSystemT();
+  const fmt = useFormat();
   const env = envelope && envelope !== "loading" && "detail" in envelope ? envelope.detail.json_content : undefined;
   const sections = sectionCounts(env);
   const full = sections.filter((x) => x.count > 0);
@@ -358,17 +364,23 @@ function SnapshotDetailPane({
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: "Snapshots" }, { label: displayName(s), title: s.id }]}
+        crumbs={[{ label: t("system.snapshots.title") }, { label: displayName(s), title: s.id }]}
         actions={
           <>
-            <a className="console-btn" href={exportSnapshotURL(s.id)} download={`${s.id}.json`} title="Download the JSON envelope">
-              Export
+            <a className="console-btn" href={exportSnapshotURL(s.id)} download={`${s.id}.json`} title={t("system.snapshots.exportTitle")}>
+              {t("system.snapshots.export")}
             </a>
-            <button type="button" className="console-btn" onClick={onRestore} disabled={restoreBusy} title="Restore this snapshot into this runtime">
-              Restore
+            <button
+              type="button"
+              className="console-btn"
+              onClick={onRestore}
+              disabled={restoreBusy}
+              title={t("system.snapshots.restoreTitle")}
+            >
+              {t("system.snapshots.restore")}
             </button>
-            <button type="button" className="console-btn" onClick={onDelete} title="Delete this snapshot for good">
-              Delete
+            <button type="button" className="console-btn" onClick={onDelete} title={t("system.snapshots.deleteTitle")}>
+              {t("system.snapshots.delete")}
             </button>
           </>
         }
@@ -376,42 +388,43 @@ function SnapshotDetailPane({
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["id", <code key="id">{s.id}</code>],
-            ["description", s.label || null],
-            ["captured", s.created_at],
-            ["size", formatBytes(s.byte_size)],
-            ["schema", `v${s.schema_version}`],
-            ["checksum", env ? (env.checksum ? "sha256, verified on restore" : "none: restored unverified") : null],
+            [t("system.snapshots.meta.id"), <code key="id">{s.id}</code>],
+            [t("system.snapshots.meta.description"), s.label || null],
+            [t("system.snapshots.meta.captured"), s.created_at],
+            [t("system.snapshots.meta.size"), formatBytes(s.byte_size, t, fmt)],
+            [t("system.snapshots.meta.schema"), `v${s.schema_version}`],
+            [
+              t("system.snapshots.meta.checksum"),
+              env ? (env.checksum ? t("system.snapshots.checksumVerified") : t("system.snapshots.checksumNone")) : null,
+            ],
           ]}
         />
         {findings.length > 0 && (
           <div className="settings-warning">
-            The capture reported {findings.length} finding{findings.length === 1 ? "" : "s"}. A literal-looking credential
-            travels in the envelope as written, so treat the exported file as a secret; a paused run parked on a pending
-            interrupt travels without the interrupt.
+            {t("system.snapshots.findings", { count: findings.length })}
             <ul className="restore-warnings">
               {findings.map((f, i) => (
-                <li key={i}>{findingText(f)}</li>
+                <li key={i}>{findingText(f, t)}</li>
               ))}
             </ul>
           </div>
         )}
-        <div className="console-section-label">contents</div>
+        <div className="console-section-label">{t("system.snapshots.contents")}</div>
         {envelope === undefined || envelope === "loading" ? (
-          <p className="settings-muted">reading the envelope…</p>
+          <p className="settings-muted">{t("system.snapshots.reading")}</p>
         ) : "error" in envelope ? (
           <div className="settings-error">{envelope.error}</div>
         ) : full.length === 0 ? (
-          <p className="settings-muted">Every section is empty.</p>
+          <p className="settings-muted">{t("system.snapshots.allEmpty")}</p>
         ) : (
-          <MetaGrid rows={full.map((x) => [x.key, x.count.toLocaleString()])} />
+          <MetaGrid rows={full.map((x) => [x.key, fmt.number(x.count)])} />
         )}
         {env && empty.length > 0 && (
           <p className="settings-muted snapshot-empty-sections">
-            empty: {empty.map((x) => x.key).join(", ")}
+            {t("system.snapshots.emptySections", { sections: empty.map((x) => x.key).join(", ") })}
           </p>
         )}
-        <div className="console-section-label">about snapshots</div>
+        <div className="console-section-label">{t("system.snapshots.aboutLabel")}</div>
         <SnapshotsAbout />
       </div>
     </div>

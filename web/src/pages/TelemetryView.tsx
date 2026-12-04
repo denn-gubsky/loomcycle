@@ -15,6 +15,8 @@ import { usePrincipal } from "../components/Layout";
 import ErrorNotice from "../components/ErrorNotice";
 import TenantCombobox from "../components/TenantCombobox";
 import { DetailHeader, MetaGrid } from "../components/console/parts";
+import { useFormat } from "@loomcycle/i18n";
+import { useSystemT } from "../i18n/system";
 
 // TelemetryView — a tenant's own telemetry export: where the tenant's spans and
 // its own metric series go beside the operator's. An admin manages any tenant (picked
@@ -52,6 +54,7 @@ export function parseMaxChars(text: string): number | undefined | null {
 }
 
 export default function TelemetryView() {
+  const t = useSystemT();
   const principal = usePrincipal();
   // A null principal is open mode, which is admin-equivalent.
   const isAdmin = !principal || principal.is_admin;
@@ -86,7 +89,7 @@ export default function TelemetryView() {
     }
   }, []);
 
-  const load = useCallback((t: string) => run(() => getTelemetry(t.trim() || undefined)), [run]);
+  const load = useCallback((tn: string) => run(() => getTelemetry(tn.trim() || undefined)), [run]);
 
   useEffect(() => {
     void load("");
@@ -105,25 +108,25 @@ export default function TelemetryView() {
   return (
     <div className="console-page telemetry-view">
       <div className="console-title">
-        <h2>Telemetry</h2>
-        <span className="settings-muted">this tenant&rsquo;s traces and metrics, to a collector of yours</span>
+        <h2>{t("system.telemetry.title")}</h2>
+        <span className="settings-muted">{t("system.telemetry.subtitle")}</span>
         {isAdmin && (
           <span className="telemetry-tenant">
             <label>
-              tenant
+              {t("system.telemetry.tenant")}
               <TenantCombobox
                 value={tenant}
                 onChange={setTenant}
-                onPick={(t) => {
-                  setTenant(t);
-                  void load(t);
+                onPick={(picked) => {
+                  setTenant(picked);
+                  void load(picked);
                 }}
                 enabled={isAdmin}
-                placeholder="tenant id"
+                placeholder={t("system.telemetry.tenantPlaceholder")}
               />
             </label>
             <button type="button" className="console-btn" onClick={() => void load(tenant)} disabled={busy}>
-              {busy ? "Loading…" : "Load"}
+              {busy ? t("system.telemetry.loading") : t("system.telemetry.load")}
             </button>
           </span>
         )}
@@ -140,18 +143,18 @@ export default function TelemetryView() {
             status={result.status}
             test={result.test}
             busy={busy}
-            onSave={(input) => run(() => putTelemetry(input, shown), "policy saved")}
+            onSave={(input) => run(() => putTelemetry(input, shown), t("system.telemetry.saved"))}
             onRemove={() => {
-              if (!window.confirm(`Stop exporting tenant "${result.tenant}"'s traces and remove its telemetry policy?`)) {
+              if (!window.confirm(t("system.telemetry.confirmRemove", { tenant: result.tenant }))) {
                 return;
               }
-              void run(() => deleteTelemetry(shown), "policy removed");
+              void run(() => deleteTelemetry(shown), t("system.telemetry.removed"));
             }}
             onTest={() => run(() => testTelemetry(shown))}
           />
         ) : (
           <div className="console-detail">
-            <DetailHeader crumbs={[{ label: "Telemetry" }]} />
+            <DetailHeader crumbs={[{ label: t("system.telemetry.title") }]} />
             <div className="console-detail-body">
               <TelemetryAbout />
             </div>
@@ -163,28 +166,23 @@ export default function TelemetryView() {
 }
 
 function TelemetryAbout() {
-  return (
-    <p className="settings-help">
-      Send this tenant&rsquo;s own traces and metrics to an OpenTelemetry collector of yours, beside the
-      operator&rsquo;s. Only the tenant&rsquo;s spans are sent, with a minimal resource and no error text; runs that
-      keep no trace are never sent. Metrics are the tenant&rsquo;s own series, pushed every minute.
-    </p>
-  );
+  const t = useSystemT();
+  return <p className="settings-help">{t("system.telemetry.about")}</p>;
 }
 
 export function TelemetryDisabled() {
+  const t = useSystemT();
   return (
     <div className="console-page telemetry-view">
       <div className="console-title">
-        <h2>Telemetry</h2>
+        <h2>{t("system.telemetry.title")}</h2>
       </div>
       <div className="console-pane">
         <div className="console-detail">
-          <DetailHeader crumbs={[{ label: "Telemetry" }]} />
+          <DetailHeader crumbs={[{ label: t("system.telemetry.title") }]} />
           <div className="console-detail-body">
             <p className="settings-help">
-              Tenant telemetry export is not enabled on this deployment (the operator sets{" "}
-              <code>LOOMCYCLE_TENANT_TELEMETRY=1</code>).
+              {t.rich("system.telemetry.disabled", { env: <code>LOOMCYCLE_TENANT_TELEMETRY=1</code> })}
             </p>
           </div>
         </div>
@@ -226,6 +224,10 @@ export function TelemetryForm({
   onRemove: () => void;
   onTest: () => Promise<void> | void;
 }) {
+  const t = useSystemT();
+  const fmt = useFormat();
+  const signalLabel = (sig: string) =>
+    sig === "traces" ? t("system.telemetry.signal.traces") : sig === "metrics" ? t("system.telemetry.signal.metrics") : sig;
   const [endpoint, setEndpoint] = useState(policy?.endpoint ?? "");
   const [protocol, setProtocol] = useState(policy?.protocol || PROTOCOLS[0]);
   const [credential, setCredential] = useState(policy?.headers_credential ?? "");
@@ -243,23 +245,23 @@ export function TelemetryForm({
     e.preventDefault();
     const r = parseRatio(ratio);
     if (!endpoint.trim()) {
-      setErr("endpoint is required: the OTLP base URL of your collector");
+      setErr(t("system.telemetry.err.endpoint"));
       return;
     }
     if (r === null) {
-      setErr("sampler ratio must be a number from 0 to 1");
+      setErr(t("system.telemetry.err.ratio"));
       return;
     }
     // None ticked would reach the server as its default, traces: not what the
     // boxes said.
     const picked = SIGNALS.filter((s) => signals.includes(s));
     if (picked.length === 0) {
-      setErr("pick traces, metrics or both");
+      setErr(t("system.telemetry.err.signals"));
       return;
     }
     const m = capture ? parseMaxChars(maxChars) : undefined;
     if (m === null) {
-      setErr("content length must be a whole number from 256 to 65536");
+      setErr(t("system.telemetry.err.maxChars"));
       return;
     }
     setErr("");
@@ -276,17 +278,23 @@ export function TelemetryForm({
   return (
     <form className="console-detail telemetry-form" onSubmit={submit}>
       <DetailHeader
-        crumbs={[{ label: "Telemetry" }, { label: tenant || "(no tenant)" }]}
+        crumbs={[{ label: t("system.telemetry.title") }, { label: tenant || t("system.telemetry.noTenant") }]}
         actions={
           <>
-            <button type="button" onClick={() => void onTest()} disabled={busy || !policy} title="Send one test span to the saved collector">
-              Send test
+            <button type="button" onClick={() => void onTest()} disabled={busy || !policy} title={t("system.telemetry.testTitle")}>
+              {t("system.telemetry.test")}
             </button>
-            <button type="button" className="danger" onClick={onRemove} disabled={busy || !policy} title="Stop exporting and remove the policy">
-              Remove
+            <button
+              type="button"
+              className="danger"
+              onClick={onRemove}
+              disabled={busy || !policy}
+              title={t("system.telemetry.removeTitle")}
+            >
+              {t("system.telemetry.remove")}
             </button>
             <button type="submit" className="console-btn console-primary" disabled={busy}>
-              Save
+              {t("system.telemetry.save")}
             </button>
           </>
         }
@@ -295,19 +303,21 @@ export function TelemetryForm({
         <MetaGrid
           rows={[
             [
-              "state",
+              t("system.telemetry.meta.state"),
               !policy
-                ? "no policy: nothing is sent"
+                ? t("system.telemetry.state.none")
                 : status?.exporting
-                  ? `exporting ${(policy.signals?.length ? policy.signals : ["traces"]).join(" and ")}`
-                  : "saved, not exporting on this replica",
+                  ? t("system.telemetry.state.exporting", {
+                      signals: fmt.list((policy.signals?.length ? policy.signals : ["traces"]).map(signalLabel)),
+                    })
+                  : t("system.telemetry.state.idle"),
             ],
             [
-              "saved",
+              t("system.telemetry.meta.saved"),
               policy?.updated_at ? (
                 <span key="s">
                   <time dateTime={policy.updated_at}>{policy.updated_at}</time>
-                  {policy.updated_by && <> by {policy.updated_by}</>}
+                  {policy.updated_by && <> {t("system.telemetry.by", { who: policy.updated_by })}</>}
                 </span>
               ) : null,
             ],
@@ -316,17 +326,9 @@ export function TelemetryForm({
         {test && <TelemetryTestOutcome test={test} />}
         {!policy && <TelemetryAbout />}
 
-        <div className="console-section-label">destination</div>
+        <div className="console-section-label">{t("system.telemetry.destination")}</div>
         <div className="telemetry-fields">
-          <Field
-            name="endpoint"
-            help={
-              <>
-                The collector&rsquo;s OTLP base URL. It must be https unless the operator allows http for a lab; a grpc
-                endpoint is a host and port with no path.
-              </>
-            }
-          >
+          <Field name={t("system.telemetry.field.endpoint")} help={t("system.telemetry.help.endpoint")}>
             <input
               name="endpoint"
               type="text"
@@ -338,7 +340,7 @@ export function TelemetryForm({
               onChange={(e) => setEndpoint(e.target.value)}
             />
           </Field>
-          <Field name="protocol">
+          <Field name={t("system.telemetry.field.protocol")}>
             <select name="protocol" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
               {PROTOCOLS.map((p) => (
                 <option key={p} value={p}>
@@ -348,25 +350,22 @@ export function TelemetryForm({
             </select>
           </Field>
           <Field
-            name="headers credential"
-            help={
-              <>
-                The name of a tenant credential (tenant credentials page) whose value is a header block,{" "}
-                <code>name=value,name=value</code> — for example <code>authorization=Basic …,x-scope-orgid=…</code>.
-                Its allowed URLs must restrict it to this endpoint.
-              </>
-            }
+            name={t("system.telemetry.field.headersCredential")}
+            help={t.rich("system.telemetry.help.headersCredential", {
+              format: <code>name=value,name=value</code>,
+              example: <code>authorization=Basic …,x-scope-orgid=…</code>,
+            })}
           >
             <input
               name="headers_credential"
               value={credential}
-              placeholder="(none)"
+              placeholder={t("system.telemetry.nonePlaceholder")}
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setCredential(e.target.value)}
             />
           </Field>
-          <Field name="sampler ratio" help="The share of traces sent, 0 to 1. Empty means 1; the operator may cap it lower.">
+          <Field name={t("system.telemetry.field.samplerRatio")} help={t("system.telemetry.help.samplerRatio")}>
             <input
               name="sampler_ratio"
               type="number"
@@ -382,10 +381,10 @@ export function TelemetryForm({
           </Field>
         </div>
 
-        <div className="console-section-label">signals</div>
+        <div className="console-section-label">{t("system.telemetry.signals")}</div>
         <div className="telemetry-fields">
           <div className="telemetry-field">
-            <span className="telemetry-field-name">send</span>
+            <span className="telemetry-field-name">{t("system.telemetry.field.send")}</span>
             <span className="telemetry-field-body">
               <span className="telemetry-checks">
                 {SIGNALS.map((s) => (
@@ -398,38 +397,32 @@ export function TelemetryForm({
                         setSignals((cur) => (e.target.checked ? [...cur.filter((x) => x !== s), s] : cur.filter((x) => x !== s)))
                       }
                     />{" "}
-                    {s}
+                    {signalLabel(s)}
                   </label>
                 ))}
               </span>
-              <span className="settings-muted">
-                Metrics are this tenant&rsquo;s own series (runs, tokens, model and tool calls), pushed every minute.
-              </span>
+              <span className="settings-muted">{t("system.telemetry.help.metrics")}</span>
             </span>
           </div>
         </div>
 
-        <div className="console-section-label">content</div>
+        <div className="console-section-label">{t("system.telemetry.content")}</div>
         <div className="telemetry-fields">
           <div className="telemetry-field">
-            <span className="telemetry-field-name">capture</span>
+            <span className="telemetry-field-name">{t("system.telemetry.field.capture")}</span>
             <span className="telemetry-field-body">
               <span className="telemetry-checks">
                 <label>
                   <input name="content_capture" type="checkbox" checked={capture} onChange={(e) => setCapture(e.target.checked)} />{" "}
-                  capture content
+                  {t("system.telemetry.captureContent")}
                 </label>
               </span>
-              <span className="settings-muted">
-                Also send what each run&rsquo;s model was given and answered, and what its tools were called with and
-                returned, with secrets masked. Only where the operator allows it; agents that opt out and runs that keep
-                no trace never send it.
-              </span>
+              <span className="settings-muted">{t("system.telemetry.help.capture")}</span>
             </span>
           </div>
           {capture && (
             <>
-              <Field name="content length" help="Each captured field is cut to this many characters. Empty means 4096.">
+              <Field name={t("system.telemetry.field.contentLength")} help={t("system.telemetry.help.contentLength")}>
                 <input
                   name="content_max_chars"
                   type="number"
@@ -442,8 +435,7 @@ export function TelemetryForm({
                 />
               </Field>
               <div className="settings-warning telemetry-wide" role="note">
-                Content sent to your collector is outside loomcycle&rsquo;s erasure: erasing a person here cannot remove
-                what was already sent there. An erasure report names the time span in which content was sent.
+                {t("system.telemetry.erasureWarning")}
               </div>
             </>
           )}
@@ -460,13 +452,17 @@ export function TelemetryForm({
 // the part that is the tenant's to read (the collector's answer, a refused
 // credential), and paraphrasing it would lose the detail that fixes it.
 export function TelemetryTestOutcome({ test }: { test: TelemetryTest }) {
+  const t = useSystemT();
   return test.ok ? (
     <div className="settings-flash" role="status">
-      test delivered in {test.duration_ms} ms
+      {t("system.telemetry.testDelivered", { duration: test.duration_ms })}
     </div>
   ) : (
     <div className="settings-error" role="alert">
-      test failed after {test.duration_ms} ms: {test.error || "no reason given"}
+      {t("system.telemetry.testFailed", {
+        duration: test.duration_ms,
+        error: test.error || t("system.telemetry.noReason"),
+      })}
     </div>
   );
 }
@@ -474,19 +470,21 @@ export function TelemetryTestOutcome({ test }: { test: TelemetryTest }) {
 // TelemetryStatusBlock is the export as the answering replica sees it. Each
 // replica exports on its own, so the counts are that replica's alone.
 export function TelemetryStatusBlock({ status }: { status: TelemetryStatus }) {
+  const t = useSystemT();
   return (
     <>
-      <div className="console-section-label" title="Each replica exports on its own, so these counts are this replica's alone">
-        export status{status.replica ? ` · replica ${status.replica}` : ""}
+      <div className="console-section-label" title={t("system.telemetry.statusTitle")}>
+        {t("system.telemetry.exportStatus")}
+        {status.replica ? ` · ${t("system.telemetry.replica", { replica: status.replica })}` : ""}
       </div>
       <MetaGrid
         rows={[
-          ["exporting", status.exporting ? "yes" : "no"],
-          ["exported spans", String(status.exported_spans)],
-          ["dropped spans", String(status.dropped_spans)],
-          ["export failures", String(status.export_failures)],
+          [t("system.telemetry.meta.exporting"), status.exporting ? t("system.telemetry.yes") : t("system.telemetry.no")],
+          [t("system.telemetry.meta.exportedSpans"), String(status.exported_spans)],
+          [t("system.telemetry.meta.droppedSpans"), String(status.dropped_spans)],
+          [t("system.telemetry.meta.exportFailures"), String(status.export_failures)],
           [
-            "last success",
+            t("system.telemetry.meta.lastSuccess"),
             status.last_success_at ? (
               <time key="ok" className="telemetry-time" dateTime={status.last_success_at}>
                 {status.last_success_at}
@@ -499,14 +497,12 @@ export function TelemetryStatusBlock({ status }: { status: TelemetryStatus }) {
       />
       {status.last_error && (
         <div className="settings-error">
-          last error
-          {status.last_error_at && (
-            <>
-              {" "}
-              at <time dateTime={status.last_error_at}>{status.last_error_at}</time>
-            </>
-          )}
-          : {status.last_error}
+          {status.last_error_at
+            ? t.rich("system.telemetry.lastErrorAt", {
+                at: <time dateTime={status.last_error_at}>{status.last_error_at}</time>,
+                error: status.last_error,
+              })
+            : t("system.telemetry.lastError", { error: status.last_error })}
         </div>
       )}
     </>

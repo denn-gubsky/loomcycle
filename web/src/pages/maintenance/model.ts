@@ -53,7 +53,3 @@ export function selectionOf(report: MemoryOrphanReport, t: RepairTarget): Select
 export function distinctScopeIds(groups: MemoryOrphanGroup[]): number {
   return new Set(groups.map((g) => g.scope_id)).size;
 }
-
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
-}
