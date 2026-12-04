@@ -225,3 +225,62 @@ func testWorkspaceExposureLeaseLatestExpiryWins(t *testing.T, s store.Store) {
 		t.Errorf("the closed row's lease = %v, want it as it closed (%v)", e.LeaseExpiresAt, near)
 	}
 }
+
+// A surface's tree (RFC HM D7) moves one command at a time: a write lands
+// only while the tree is still the one it was written against, another
+// tenant writes nothing, every read carries the tree, and a closed page's
+// tree is never written.
+func testWorkspaceExposureTreeIsACompareAndSet(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	createWorkspace(t, s, mkWorkspace("ws1", "acme", "run1", "w", "wk1"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex1", "acme", "ws1", 8790), 4); err != nil {
+		t.Fatal(err)
+	}
+	str := func(v string) *string { return &v }
+	tree := func() *string {
+		t.Helper()
+		e, err := s.WorkspaceExposureGet(ctx, "acme", "ex1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.FluidTree
+	}
+	if got := tree(); got != nil {
+		t.Fatalf("a new exposure has tree %q, want none", *got)
+	}
+	r1, r2 := str(`{"rev":1,"root":{"id":"a","type":"text"}}`), str(`{"rev":2,"root":{"id":"b","type":"text"}}`)
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", r1, r2); err != nil || ok {
+		t.Fatalf("a write against a tree that is not there = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", nil, r1); err != nil || !ok {
+		t.Fatalf("the first tree = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", nil, r2); err != nil || ok {
+		t.Fatalf("a second first tree = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "other", "ex1", r1, r2); err != nil || ok {
+		t.Fatalf("another tenant's write = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", r1, r2); err != nil || !ok {
+		t.Fatalf("the next revision = %v, %v", ok, err)
+	}
+	if got := tree(); got == nil || *got != *r2 {
+		t.Fatalf("tree = %v, want revision 2", got)
+	}
+	list, err := s.WorkspaceExposureListByWorkspace(ctx, "acme", "ws1")
+	if err != nil || len(list) != 1 || list[0].FluidTree == nil || *list[0].FluidTree != *r2 {
+		t.Fatalf("the list does not carry the tree: %+v, %v", list, err)
+	}
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", r2, nil); err != nil || !ok {
+		t.Fatalf("clearing = %v, %v", ok, err)
+	}
+	if got := tree(); got != nil {
+		t.Fatalf("a cleared tree reads %q", *got)
+	}
+	if _, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", nil, r1); err != nil || ok {
+		t.Fatalf("a closed page's tree was written: %v, %v", ok, err)
+	}
+}
