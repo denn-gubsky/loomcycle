@@ -177,6 +177,11 @@ var layers = []layer{
 			// A workspace's channel prefix (RFC HL P2): stdlib only, so the
 			// store's drop and the config layer's reserved names share it.
 			"internal/wsspec",
+			// FluidUI (RFC HM): the UI tree, its commands and the event check
+			// (fluid), and the shell a surface's page is (fluid/shell, its
+			// files embedded). Stdlib only, so the link's handler and the
+			// Surface tool both check against it.
+			"internal/fluid",
 		},
 		// RFC FE P2: the leaves internal/providers needs, as their own modules
 		// so the module that requires them can be one too (P3).
