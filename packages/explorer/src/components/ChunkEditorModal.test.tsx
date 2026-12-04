@@ -68,8 +68,10 @@ async function mount(c: ChunkDetail, data: ExplorerDataLayer, onSaved = vi.fn(),
   );
   mounted = { root, el };
   // The editor module loads lazily; let it (and the fields' parser) settle
-  // inside act.
-  for (let i = 0; i < 50 && el.querySelectorAll('[data-testid="code-editor"]').length < 2; i++) {
+  // inside act. The first test in the file pays the cold import, which took
+  // over the old 0.5 s budget on a loaded CI runner (PR #3286); allow 3 s,
+  // still under vitest's 5 s test timeout.
+  for (let i = 0; i < 300 && el.querySelectorAll('[data-testid="code-editor"]').length < 2; i++) {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 10));
     });
