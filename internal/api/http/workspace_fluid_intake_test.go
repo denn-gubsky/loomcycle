@@ -3,10 +3,12 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +56,7 @@ func surfaceExposure(t *testing.T, withLink bool) *exposureFixture {
 		srv.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60))
 	}
 	f.fluid = srv.fluidSurface
+	f.recheck = 50 * time.Millisecond
 	f.rebuild()
 	return f
 }
@@ -157,6 +160,35 @@ func TestFluidSurface_StreamsTheStoredTree(t *testing.T) {
 	}
 	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
 		t.Errorf("content type %q", ct)
+	}
+}
+
+// The stream is held to what the page's socket is: a credential that no
+// longer resolves ends it at the next recheck.
+func TestFluidSurface_AStreamEndsWithItsCredential(t *testing.T) {
+	f := surfaceExposure(t, true)
+	var revoked atomic.Bool
+	f.reauth = func(r *http.Request) (auth.Principal, error) {
+		if revoked.Load() {
+			return auth.Principal{}, errors.New("revoked")
+		}
+		return *alice, nil
+	}
+	f.rebuild()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, surfaceBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *alice))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+	w.waitFor(t, `"rev":3`)
+	revoked.Store(true)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream outlived its credential")
 	}
 }
 

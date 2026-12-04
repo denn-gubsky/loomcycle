@@ -94,7 +94,7 @@ type exposureHandler struct {
 	// fluid serves a FluidUI surface's every path itself (RFC HM
 	// Amendments 1, 2) and reports whether the exposure is one; nil leaves
 	// every path to the workspace.
-	fluid func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) bool
+	fluid func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string, frame *frameAdmission) bool
 }
 
 func newExposureHandler(x workspaceExposures, lim exposeRouteLimits) *exposureHandler {
@@ -242,7 +242,7 @@ func (h *exposureHandler) serve(w http.ResponseWriter, r *http.Request, p auth.P
 	// tree, pictures and the person's posts are answered here, and nothing
 	// of it reaches the workspace, whose programs could otherwise serve a
 	// script or post as the person.
-	if h.fluid != nil && h.fluid(h, w, r, e, row, p, rest) {
+	if h.fluid != nil && h.fluid(h, w, r, e, row, p, rest, frame) {
 		return
 	}
 	if isWebSocketUpgrade(r) {

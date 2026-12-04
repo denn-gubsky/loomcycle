@@ -51,7 +51,9 @@ type exposureFixture struct {
 	// exposure is still open.
 	recheck time.Duration
 	// fluid, when set, serves a surface (RFC HM Amendments 1, 2).
-	fluid func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) bool
+	fluid func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string, frame *frameAdmission) bool
+	// reauth, when set, replaces the route's credential re-check.
+	reauth func(r *http.Request) (auth.Principal, error)
 }
 
 // testExposures is the real bookkeeping with the dial sent to the fixture's
@@ -162,6 +164,9 @@ func (f *exposureFixture) rebuild() {
 	}
 	h.fluid = f.fluid
 	withRequestPrincipal(h)
+	if f.reauth != nil {
+		h.reauth = f.reauth
+	}
 	f.mux.Handle(exposureRoutePattern, h)
 }
 

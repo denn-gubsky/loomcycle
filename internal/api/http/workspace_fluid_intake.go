@@ -93,7 +93,7 @@ func (s *Server) SetFluidIntake(h *workspacelink.Handler) {
 // fluidSurface serves every path of a surface's exposure, and reports
 // whether the exposure is a surface: anything else goes on to the
 // workspace, as any page's requests do.
-func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) bool {
+func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string, frame *frameAdmission) bool {
 	if e.FluidTree == nil {
 		return false
 	}
@@ -106,7 +106,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	case rest == fluidTreePath:
 		fluidTreeAnswer(w, *e.FluidTree, false)
 	case rest == fluidStreamPath:
-		fluidStream(x, w, r, e, p)
+		fluidStream(x, w, r, e, p, frame)
 	case strings.HasPrefix(rest, fluidFilesPath):
 		fluidPicture(x, w, r, row, strings.TrimPrefix(rest, fluidFilesPath))
 	default:
@@ -158,7 +158,17 @@ func fluidTreeAnswer(w http.ResponseWriter, stored string, closed bool) {
 // fluidStream streams the surface's tree as server-sent events: at once,
 // on every change, and when the surface closes, which ends the stream. A
 // page that reconnects reads the whole tree again, so it misses nothing.
-func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal) {
+//
+// It is held to what an open socket of the page is (serveSocket): it ends
+// at the credential's own end, and every recheck it resolves the credential
+// again (a token revoked, retired or expired, or a user disabled, ends it),
+// opens the page again (closed, it ends) and, through a frame, checks the
+// frame's life. Without those checks it is not opened.
+func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission) {
+	if x.reauth == nil || x.expiry == nil {
+		http.Error(w, "the page's stream cannot be checked on this server", http.StatusServiceUnavailable)
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
@@ -186,12 +196,35 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	if !send(last, false) {
 		return
 	}
+	var credentialEnd <-chan time.Time
+	if until := x.expiry(r); !until.IsZero() {
+		t := time.NewTimer(time.Until(until))
+		defer t.Stop()
+		credentialEnd = t.C
+	}
+	recheck := time.NewTicker(x.recheckEvery())
+	defer recheck.Stop()
 	poll, quiet := time.NewTicker(fluidStreamPoll), time.Now()
 	defer poll.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-credentialEnd:
+			return
+		case <-recheck.C:
+			if cur, err := x.reauth(r); err != nil || cur.TenantID != p.TenantID || cur.Subject != p.Subject {
+				return
+			}
+			open, _, err := x.x.OpenExposure(ctx, p.TenantID, p.Subject, e.ID)
+			if err != nil {
+				send(last, true)
+				return
+			}
+			if frame != nil && !frame.validFor(open, time.Now()) {
+				return
+			}
+			continue
 		case <-poll.C:
 		}
 		cur, err := x.x.ExposureState(ctx, p.TenantID, p.Subject, e.ID)
