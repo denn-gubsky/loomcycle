@@ -368,8 +368,11 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	if re != nil {
 		// Past the gates the reaction and the event's write go together: a
 		// client that hangs up between them must not leave the tree moved
-		// and the event unwritten.
-		ctx = context.WithoutCancel(ctx)
+		// and the event unwritten. Bounded, so a hung store cannot hold the
+		// request for ever.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
+		defer cancel()
 		beforeWrite = re.apply
 	}
 	a := h.PublishPersonAfter(ctx, row, channel, body, p.Subject, beforeWrite)
@@ -391,39 +394,36 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	_, _ = w.Write(a.Body)
 }
 
+// fluidReactionTimeout bounds a reacted event's tree write and publish,
+// which outlive the request.
+const fluidReactionTimeout = 10 * time.Second
+
 // fluidReaction is the prepared reaction of one event (RFC HM Amendment 3).
 type fluidReaction struct {
 	trees     fluidTreeWriter
+	limits    fluid.Limits
 	tenantID  string
 	exposure  string
 	node, evt string
-	// from is the stored tree the event was checked against; next the tree
-	// after the reaction, nil when it no longer applies (why says why).
+	// from is the stored tree the event was checked against, as stored;
+	// tree is the same, as read.
 	from    *string
-	next    *fluid.Tree
-	why     error
+	tree    fluid.Tree
 	applied bool
 }
 
 // fluidReactionOf is the prepared reaction of the event in body, when its
-// node's entry carries one; nil otherwise. It is applied only once the
-// event has passed the link's every check and gate (apply, run by
-// PublishPersonAfter), so a refused or throttled event never moves the tree
-// and nothing has to be put back.
+// node's entry carries one; nil otherwise. The patch is worked out and
+// stored only once the event has passed the link's every check and gate
+// (apply, run by PublishPersonAfter): a refused or throttled event never
+// moves the tree, costs no patch, and nothing has to be put back.
 func (s *Server) fluidReactionOf(e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, body []byte) *fluidReaction {
 	var m fluid.Message
-	if err := json.Unmarshal(body, &m); err != nil {
+	if err := json.Unmarshal(body, &m); err != nil || !fluid.HasReaction(tree, m.Node, m.Name) {
 		return nil
 	}
-	next, reacted, err := fluid.React(tree, m.Node, m.Name, s.fluidLimits)
-	if !reacted && err == nil {
-		return nil
-	}
-	re := &fluidReaction{trees: s.fluidTrees, tenantID: row.TenantID, exposure: e.ID, node: m.Node, evt: m.Name, from: e.FluidTree, why: err}
-	if err == nil {
-		re.next = &next
-	}
-	return re
+	return &fluidReaction{trees: s.fluidTrees, limits: s.fluidLimits, tenantID: row.TenantID, exposure: e.ID,
+		node: m.Node, evt: m.Name, from: e.FluidTree, tree: tree}
 }
 
 // apply stores the reacted tree by compare-and-set, just before the event
@@ -433,22 +433,27 @@ func (s *Server) fluidReactionOf(e store.WorkspaceExposure, row store.WorkspaceR
 // is skipped; the event is still the person's and is written. One event
 // applies its reaction once.
 func (re *fluidReaction) apply(ctx context.Context) {
-	switch {
-	case re.why != nil:
-		slog.DebugContext(ctx, "fluid surface: a prepared reaction no longer applies; skipped", "exposure_id", re.exposure, "node", re.node, "event", re.evt, "err", re.why)
-		return
-	case re.trees == nil:
+	if re.trees == nil {
 		slog.DebugContext(ctx, "fluid surface: no tree writer; the prepared reaction is skipped", "exposure_id", re.exposure)
 		return
 	}
-	stored, err := json.Marshal(*re.next)
+	next, reacted, err := fluid.React(re.tree, re.node, re.evt, re.limits)
+	if err != nil || !reacted {
+		slog.DebugContext(ctx, "fluid surface: a prepared reaction no longer applies; skipped", "exposure_id", re.exposure, "node", re.node, "event", re.evt, "err", err)
+		return
+	}
+	stored, err := json.Marshal(next)
 	if err != nil {
 		return
 	}
 	text := string(stored)
 	ok, err := re.trees.WorkspaceExposureSetTree(ctx, re.tenantID, re.exposure, re.from, &text)
-	if err != nil || !ok {
-		slog.DebugContext(ctx, "fluid surface: the tree moved before the prepared reaction was stored; skipped", "exposure_id", re.exposure, "node", re.node, "event", re.evt, "err", err)
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "fluid surface: the prepared reaction could not be stored; skipped", "exposure_id", re.exposure, "node", re.node, "event", re.evt, "err", err)
+		return
+	case !ok:
+		slog.DebugContext(ctx, "fluid surface: the tree moved before the prepared reaction was stored; skipped", "exposure_id", re.exposure, "node", re.node, "event", re.evt)
 		return
 	}
 	re.applied = true

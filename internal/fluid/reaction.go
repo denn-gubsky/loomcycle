@@ -184,6 +184,21 @@ func handlerFor(n *Node, name string) (Handler, bool) {
 	return Handler{}, false
 }
 
+// HasReaction reports whether node's on entry for the event name carries a
+// then: a cheap look the intake takes before the link's gates, leaving the
+// patch itself (React) to after them.
+func HasReaction(t Tree, node, name string) bool {
+	if t.Root == nil {
+		return false
+	}
+	n, _ := find(t.Root, node)
+	if n == nil {
+		return false
+	}
+	h, ok := handlerFor(n, name)
+	return ok && len(h.Then) > 0
+}
+
 // React applies the prepared reaction of node's event name to t: the tree
 // after it, its revision one higher, and true. A node whose entry carries
 // no then answers t and false with no error. A then that no longer applies
