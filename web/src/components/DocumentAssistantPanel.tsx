@@ -4,6 +4,7 @@ import { usePrincipal } from "./Layout";
 import { useRunStream } from "../hooks/useRunStream";
 import { buildChunkTree, type ChunkNode } from "./DocumentChunkTree";
 import LiveRunPane from "./LiveRunPane";
+import { useKnowledgeT } from "../i18n/knowledge";
 
 // DocumentAssistantPanel is the RFC AM Phase 3 Document Assistant: instead of a
 // manual structural-editing UI, the operator types instructions and a
@@ -22,6 +23,8 @@ import LiveRunPane from "./LiveRunPane";
 // fires when the run reaches a terminal state so the viewer closes the panel.
 
 const ASSISTANT_AGENT = "doc/manager";
+// The bundle that registers it, named in the hint when it is missing.
+const ASSISTANT_BUNDLE = "bundles/document-agent";
 // Cap the injected outline so a huge document can't blow up the first prompt.
 const MAX_OUTLINE_CHUNKS = 200;
 
@@ -80,6 +83,7 @@ export default function DocumentAssistantPanel({
   onChanged,
   onStopped,
 }: DocumentAssistantPanelProps) {
+  const tr = useKnowledgeT();
   const principal = usePrincipal();
   const run = useRunStream();
   const [available, setAvailable] = useState<boolean | null>(null); // null = checking
@@ -169,17 +173,19 @@ export default function DocumentAssistantPanel({
       run.status === "completed" || run.status === "cancelled" || run.status === "failed";
     if (started && terminal && !prevTerminal.current) {
       onChanged();
-      onStopped(run.status === "failed" ? run.error || "the assistant run failed" : undefined);
+      onStopped(run.status === "failed" ? run.error || tr("knowledge.assistant.failed") : undefined);
     }
     prevTerminal.current = terminal;
-  }, [run.status, run.error, started, onChanged, onStopped]);
+  }, [run.status, run.error, started, onChanged, onStopped, tr]);
 
   if (available === false) {
     return (
       <div className="doc-assistant doc-assistant-hint">
         <p>
-          The Document Assistant needs the <code>{ASSISTANT_AGENT}</code> agent. Enable the{" "}
-          <code>bundles/document-agent</code> bundle (see its README), then reload.
+          {tr.rich("knowledge.assistant.missing", {
+            agent: <code>{ASSISTANT_AGENT}</code>,
+            bundle: <code>{ASSISTANT_BUNDLE}</code>,
+          })}
         </p>
       </div>
     );
@@ -221,8 +227,8 @@ export default function DocumentAssistantPanel({
           value={draft}
           placeholder={
             available === null
-              ? "Checking assistant…"
-              : "Ask the assistant to restructure, import, link, or clean up this document…"
+              ? tr("knowledge.assistant.checking")
+              : tr("knowledge.assistant.placeholder")
           }
           disabled={available !== true}
           onChange={(e) => setDraft(e.target.value)}
@@ -235,7 +241,7 @@ export default function DocumentAssistantPanel({
           }}
         />
         <button type="submit" className="primary" disabled={available !== true || !draft.trim()}>
-          send
+          {tr("knowledge.assistant.send")}
         </button>
       </form>
     </div>

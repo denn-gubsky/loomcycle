@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type VolumeDefRow, type VolumeMode, createVolume } from "../api";
+import { useKnowledgeT } from "../i18n/knowledge";
 
 // VolumeEditModal — RFC AH Phase 4 create form for a dynamic VolumeDef.
 //
@@ -14,6 +15,8 @@ import { type VolumeDefRow, type VolumeMode, createVolume } from "../api";
 // authoritative (a refusal surfaces in the error banner).
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+// An example name: an identifier, the same in every language.
+const NAME_EXAMPLE = "repo-a";
 
 export interface VolumeEditModalProps {
   /** Names already taken (static + dynamic) so create can warn before the
@@ -28,6 +31,7 @@ export default function VolumeEditModal({
   onClose,
   onSaved,
 }: VolumeEditModalProps) {
+  const t = useKnowledgeT();
   const [name, setName] = useState("");
   const [mode, setMode] = useState<VolumeMode>("rw");
   const [submitting, setSubmitting] = useState(false);
@@ -45,7 +49,7 @@ export default function VolumeEditModal({
       const row = await createVolume(trimmed, mode);
       onSaved(row);
     } catch (e) {
-      setErr(explainRefusal(e instanceof Error ? e.message : String(e)));
+      setErr(explainRefusal(e instanceof Error ? e.message : String(e), t("knowledge.volumeEdit.noRoot")));
     } finally {
       setSubmitting(false);
     }
@@ -54,43 +58,40 @@ export default function VolumeEditModal({
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Create volume</h3>
+        <h3>{t("knowledge.volumeEdit.title")}</h3>
 
         <div className="library-modal-fields">
           <label className="library-modal-field">
-            <span>Name</span>
+            <span>{t("knowledge.volumeEdit.name")}</span>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="repo-a"
+              placeholder={NAME_EXAMPLE}
               autoFocus
             />
           </label>
           {trimmed !== "" && !nameValid && (
             <div className="library-modal-field-hint">
-              Lowercase letters, digits, <code>_</code> and <code>-</code> only
-              (1–64 chars, no leading dot or slash).
+              {t.rich("knowledge.volumeEdit.nameHint", { underscore: <code>_</code>, dash: <code>-</code> })}
             </div>
           )}
           {nameTaken && (
             <div className="library-modal-field-hint">
-              A volume named <code>{trimmed}</code> already exists — pick another
-              name (static yaml names and existing dynamic volumes are reserved).
+              {t.rich("knowledge.volumeEdit.nameTaken", { name: <code>{trimmed}</code> })}
             </div>
           )}
 
           <label className="library-modal-field">
-            <span>Mode</span>
+            <span>{t("knowledge.volumeEdit.mode")}</span>
             <select value={mode} onChange={(e) => setMode(e.target.value as VolumeMode)}>
-              <option value="rw">rw — read + write (Write/Edit allowed)</option>
-              <option value="ro">ro — read-only (Write/Edit refused)</option>
+              <option value="rw">{t("knowledge.volumeEdit.modeRw")}</option>
+              <option value="ro">{t("knowledge.volumeEdit.modeRo")}</option>
             </select>
           </label>
 
           <div className="library-modal-field-hint">
-            The path is derived by the runtime inside the operator-blessed
-            dynamic root — you choose only the name + mode.
+            {t("knowledge.volumeEdit.pathHint")}
           </div>
         </div>
 
@@ -98,10 +99,10 @@ export default function VolumeEditModal({
 
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("knowledge.volumeEdit.cancel")}
           </button>
           <button type="button" className="primary" onClick={submit} disabled={!canSubmit}>
-            {submitting ? "Creating…" : "Create"}
+            {submitting ? t("knowledge.volumeEdit.creating") : t("knowledge.volumeEdit.create")}
           </button>
         </div>
       </div>
@@ -111,11 +112,10 @@ export default function VolumeEditModal({
 
 // explainRefusal lifts the human-readable text out of the substrate's
 // {"code":"tool_refused","error":"…"} 422 envelope that jsonFetch surfaces in
-// the thrown Error message; falls back to the raw message.
-function explainRefusal(msg: string): string {
-  if (msg.includes("no dynamic volume root configured")) {
-    return "No dynamic volume root is configured — an operator must mark a static volume `dynamic_root: true` in the loomcycle yaml before dynamic volumes can be created.";
-  }
+// the thrown Error message; falls back to the raw message. noRoot is the
+// page's own explanation of the one refusal it words itself.
+function explainRefusal(msg: string, noRoot: string): string {
+  if (msg.includes("no dynamic volume root configured")) return noRoot;
   const match = msg.match(/"error":"([^"]+)"/);
   if (match && match[1]) return match[1];
   return msg;

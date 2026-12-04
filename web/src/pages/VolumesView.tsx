@@ -24,6 +24,7 @@ import {
   type VolumeItem,
   type VolumeSection,
 } from "./volumes/model";
+import { useKnowledgeT, type KnowledgeT } from "../i18n/knowledge";
 
 // VolumesView (/volumes, RFC AH) — the filesystem volumes as the two-pane console
 // of the other pages: the static (operator yaml), dynamic (this tenant's) and
@@ -39,6 +40,14 @@ const REFRESH_MS = 10_000;
 
 type Selection = { section: VolumeSection; key?: string } | null;
 
+// The section's label and its one-line description, in the page's language.
+function sectionLabel(t: KnowledgeT, id: VolumeSection): string {
+  return t(`knowledge.volumes.section.${id}.label`);
+}
+function sectionAbout(t: KnowledgeT, id: VolumeSection): string {
+  return t(`knowledge.volumes.section.${id}.about`);
+}
+
 function sectionFromPath(pathname: string): VolumeSection | undefined {
   if (/\/volumes\/ephemeral/.test(pathname)) return "ephemeral";
   if (/\/volumes\/persistent/.test(pathname)) return "dynamic";
@@ -46,6 +55,7 @@ function sectionFromPath(pathname: string): VolumeSection | undefined {
 }
 
 export default function VolumesView() {
+  const t = useKnowledgeT();
   const loc = useLocation();
   const navigate = useNavigate();
   const [persistent, setPersistent] = useState<PersistentVolumeEntry[]>([]);
@@ -118,9 +128,7 @@ export default function VolumesView() {
 
   const handleDelete = async (row: PersistentVolumeEntry) => {
     if (
-      !window.confirm(
-        `Delete (unmap) volume "${row.name}"? This removes the mapping but LEAVES the files on disk. Use Purge to also delete the directory tree.`,
-      )
+      !window.confirm(t("knowledge.volumes.deleteConfirm", { name: row.name }))
     ) {
       return;
     }
@@ -130,7 +138,7 @@ export default function VolumesView() {
       setSelection({ section: "dynamic" });
       refreshNow();
     } catch (e) {
-      setActionErr(`Delete failed: ${liftRefusal(e)}`);
+      setActionErr(t("knowledge.volumes.deleteFailed", { error: liftRefusal(e) }));
     }
   };
 
@@ -138,15 +146,15 @@ export default function VolumesView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {items.length.toLocaleString("en-US")} volume{items.length === 1 ? "" : "s"}
+          {t("knowledge.volumes.count", { count: items.length })}
         </span>
         <div className="console-toolbar-actions">
           <button
             type="button"
             className="console-btn console-icon-btn"
             onClick={refreshNow}
-            title="Reload the volumes"
-            aria-label="Reload the volumes"
+            title={t("knowledge.volumes.reload")}
+            aria-label={t("knowledge.volumes.reload")}
           >
             ↻
           </button>
@@ -154,24 +162,24 @@ export default function VolumesView() {
             type="button"
             className="console-btn console-primary"
             onClick={() => setShowCreate(true)}
-            title="Create a dynamic volume for this tenant"
+            title={t("knowledge.volumes.newTitle")}
           >
-            + New
+            {t("knowledge.volumes.new")}
           </button>
-          <CollapseButton label="volume list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("knowledge.volumes.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name or path…"
-          aria-label="Filter volumes by name or path"
+          placeholder={t("knowledge.volumes.filterPlaceholder")}
+          aria-label={t("knowledge.volumes.filterLabel")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Volumes" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("knowledge.volumes.treeLabel")} onKeyDown={treeKeyDown}>
           {SECTIONS.map((sec) => {
             const all = items.filter((i) => i.section === sec.id);
             const rows = all.filter((i) => matchesName(i, filter));
@@ -188,10 +196,13 @@ export default function VolumesView() {
                 selected={sectionSelected}
                 onSelect={() => select({ section: sec.id })}
                 tabbable={sectionSelected || (!selection && sec.id === "static")}
-                name={sec.label}
-                title={sec.about}
+                name={sectionLabel(t, sec.id)}
+                title={sectionAbout(t, sec.id)}
                 count={
-                  <span className="etree-count" aria-label={`${all.length} ${sec.label} volumes`}>
+                  <span
+                    className="etree-count"
+                    aria-label={t("knowledge.volumes.sectionCount", { count: all.length, section: sectionLabel(t, sec.id) })}
+                  >
                     {all.length}
                   </span>
                 }
@@ -211,7 +222,7 @@ export default function VolumesView() {
         </ul>
         {filtering && !items.some((i) => matchesName(i, filter)) && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("knowledge.volumes.noMatch")}
           </p>
         )}
       </div>
@@ -234,11 +245,15 @@ export default function VolumesView() {
     detail = (
       <div className="console-detail">
         <DetailHeader
-          crumbs={sec ? [{ label: "Volumes", onClick: () => select(null) }, { label: sec.label }] : [{ label: "Volumes" }]}
+          crumbs={
+            sec
+              ? [{ label: t("knowledge.volumes.title"), onClick: () => select(null) }, { label: sectionLabel(t, sec.id) }]
+              : [{ label: t("knowledge.volumes.title") }]
+          }
           actions={
             (!sec || sec.id === "dynamic") && (
               <button type="button" className="console-primary" onClick={() => setShowCreate(true)}>
-                + New volume
+                {t("knowledge.volumes.newVolume")}
               </button>
             )
           }
@@ -246,21 +261,18 @@ export default function VolumesView() {
         <div className="console-detail-body">
           {(sec ? [sec] : SECTIONS).map((s) => (
             <p className="settings-help" key={s.id}>
-              {!sec && <strong>{s.label}: </strong>}
-              {s.about}
+              {!sec && <strong>{t("knowledge.volumes.sectionLead", { section: sectionLabel(t, s.id) })}</strong>}
+              {sectionAbout(t, s.id)}
             </p>
           ))}
-          <p className="settings-help">
-            &ldquo;Bound by&rdquo; lists the static-config agents that bind a volume; a runtime-created agent
-            may bind one without appearing there.
-          </p>
+          <p className="settings-help">{t("knowledge.volumes.boundByHelp")}</p>
           {loaded && sec && items.every((i) => i.section !== sec.id) && (
             <p className="settings-help">
               {sec.id === "ephemeral"
-                ? "No live ephemeral volumes. They appear here while a run that created one is active."
+                ? t("knowledge.volumes.empty.ephemeral")
                 : sec.id === "static"
-                  ? "No static volumes in the loomcycle yaml."
-                  : "No dynamic volumes yet. Create one here."}
+                  ? t("knowledge.volumes.empty.static")
+                  : t("knowledge.volumes.empty.dynamic")}
             </p>
           )}
         </div>
@@ -271,9 +283,9 @@ export default function VolumesView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Volumes</h2>
+        <h2>{t("knowledge.volumes.title")}</h2>
       </div>
-      {err && <div className="settings-error">Failed to load volumes: {err}</div>}
+      {err && <div className="settings-error">{t("knowledge.volumes.loadFailed", { error: err })}</div>}
       {actionErr && <div className="settings-error">{actionErr}</div>}
       <Splitter
         className="console-split"
@@ -283,7 +295,7 @@ export default function VolumesView() {
         storageKey="loomcycle.split.volumes"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="volume list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("knowledge.volumes.listLabel")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -310,7 +322,7 @@ export default function VolumesView() {
           }}
           onError={(m) => {
             setPurgeTarget(null);
-            setActionErr(`Purge failed: ${m}`);
+            setActionErr(t("knowledge.volumes.purgeFailed", { error: m }));
           }}
         />
       )}
@@ -331,12 +343,13 @@ function VolumeRow({
   selected: boolean;
   onSelect: () => void;
 }) {
+  const t = useKnowledgeT();
   const marks: string[] = [String(it.v.mode)];
   if (it.section !== "ephemeral") {
-    if (it.v.default) marks.push("default");
-    if (it.v.dynamic_root) marks.push("dynamic root");
+    if (it.v.default) marks.push(t("knowledge.volumes.mark.default"));
+    if (it.v.dynamic_root) marks.push(t("knowledge.volumes.mark.dynamicRoot"));
   } else {
-    marks.push(`run ${it.v.root_run_id.slice(0, 12)}`);
+    marks.push(t("knowledge.volumes.mark.run", { run: it.v.root_run_id.slice(0, 12) }));
   }
   return (
     <TreeItem
@@ -348,7 +361,7 @@ function VolumeRow({
       onSelect={onSelect}
       tabbable={selected}
       name={it.name}
-      title={[it.name, it.v.path, agents > 0 ? `bound by ${agents} agent${agents === 1 ? "" : "s"}` : ""].filter(Boolean).join(" — ")}
+      title={[it.name, it.v.path, agents > 0 ? t("knowledge.volumes.boundByAgents", { count: agents }) : ""].filter(Boolean).join(" — ")}
       marks={
         <span className="etree-marks">
           {marks.map((m) => (
@@ -360,7 +373,7 @@ function VolumeRow({
       }
       count={
         agents > 0 ? (
-          <span className="etree-count" aria-label={`bound by ${agents} agents`}>
+          <span className="etree-count" aria-label={t("knowledge.volumes.boundByAgentsLabel", { count: agents })}>
             {agents}
           </span>
         ) : undefined
@@ -382,19 +395,19 @@ function VolumeDetail({
   onDelete?: () => void;
   onPurge?: () => void;
 }) {
-  const sec = SECTIONS.find((s) => s.id === it.section)!;
+  const t = useKnowledgeT();
   const v = it.v;
   const pv = it.section !== "ephemeral" ? it.v : undefined;
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: sec.label, onClick: onSelectSection }, { label: it.name }]}
+        crumbs={[{ label: sectionLabel(t, it.section), onClick: onSelectSection }, { label: it.name }]}
         actions={
           (onDelete || onPurge) && (
             <>
               {onDelete && (
-                <button type="button" onClick={onDelete} title="Unmap the volume: removes the mapping, keeps the files on disk">
-                  Delete
+                <button type="button" onClick={onDelete} title={t("knowledge.volumes.deleteTitle")}>
+                  {t("knowledge.volumes.delete")}
                 </button>
               )}
               {onPurge && (
@@ -402,9 +415,9 @@ function VolumeDetail({
                   type="button"
                   className="danger"
                   onClick={onPurge}
-                  title="Destructive: removes the mapping AND deletes the directory tree"
+                  title={t("knowledge.volumes.purgeTitle")}
                 >
-                  Purge…
+                  {t("knowledge.volumes.purgeAction")}
                 </button>
               )}
             </>
@@ -414,25 +427,25 @@ function VolumeDetail({
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["source", it.section],
-            ["path", v.path ? <code key="p">{v.path}</code> : "—"],
-            ["mode", <code key="m">{String(v.mode)}</code>],
-            ["default", pv?.default ? "yes" : null],
-            ["dynamic root", pv?.dynamic_root ? "yes — dynamic volumes are provisioned inside it" : null],
+            [t("knowledge.volumes.field.source"), sectionLabel(t, it.section)],
+            [t("knowledge.volumes.field.path"), v.path ? <code key="p">{v.path}</code> : "—"],
+            [t("knowledge.volumes.field.mode"), <code key="m">{String(v.mode)}</code>],
+            [t("knowledge.volumes.field.default"), pv?.default ? t("knowledge.volumes.yes") : null],
+            [t("knowledge.volumes.field.dynamicRoot"), pv?.dynamic_root ? t("knowledge.volumes.dynamicRootYes") : null],
             [
-              "run",
+              t("knowledge.volumes.field.run"),
               it.section === "ephemeral" ? (
                 <Link key="r" to={`/agents?run=${encodeURIComponent(it.v.root_run_id)}`}>
                   <code>{it.v.root_run_id}</code>
                 </Link>
               ) : null,
             ],
-            ["created", v.created_at ? <time dateTime={v.created_at}>{v.created_at}</time> : null],
+            [t("knowledge.volumes.field.created"), v.created_at ? <time dateTime={v.created_at}>{v.created_at}</time> : null],
           ]}
         />
         {it.section !== "ephemeral" && (
           <>
-            <div className="console-section-label">bound by</div>
+            <div className="console-section-label">{t("knowledge.volumes.boundBy")}</div>
             {agents.length > 0 ? (
               <div className="etree-marks volumes-agents">
                 {agents.map((a) => (
@@ -442,15 +455,14 @@ function VolumeDetail({
                 ))}
               </div>
             ) : (
-              <p className="settings-help">No static-config agent binds it.</p>
+              <p className="settings-help">{t("knowledge.volumes.noBinding")}</p>
             )}
             <p className="settings-help">
-              Static-config agents only: a runtime-created agent may bind this volume without appearing here
-              {onPurge ? ", so check before a purge." : "."}
+              {onPurge ? t("knowledge.volumes.staticOnlyPurge") : t("knowledge.volumes.staticOnly")}
             </p>
           </>
         )}
-        <p className="settings-help">{sec.about}</p>
+        <p className="settings-help">{sectionAbout(t, it.section)}</p>
       </div>
     </div>
   );
@@ -469,6 +481,7 @@ function PurgeConfirmModal({
   onPurged: (row: VolumeDefRow) => void;
   onError: (msg: string) => void;
 }) {
+  const t = useKnowledgeT();
   const [typed, setTyped] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const confirmed = typed === volume.name;
@@ -489,26 +502,24 @@ function PurgeConfirmModal({
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Purge volume · {volume.name}</h3>
+        <h3>{t("knowledge.volumes.purge.title", { name: volume.name })}</h3>
         <div className="warning-banner">
-          This is <strong>destructive</strong>. Purge removes the mapping AND
-          recursively deletes the directory tree
-          {volume.path ? (
-            <>
-              {" "}
-              (<code className="mono">{volume.path}</code>)
-            </>
-          ) : null}{" "}
-          on disk. This cannot be undone. To unmap without deleting files, use
-          Delete instead. <strong>A runtime-created agent may still be using this
-          volume even if “bound by” shows none</strong> — that column reflects
-          static-config agents only.
+          {t.rich("knowledge.volumes.purge.warning", {
+            destructive: <strong>{t("knowledge.volumes.purge.destructive")}</strong>,
+            path: volume.path ? (
+              <>
+                {" "}
+                (<code className="mono">{volume.path}</code>)
+              </>
+            ) : (
+              ""
+            ),
+            stillUsed: <strong>{t("knowledge.volumes.purge.stillUsed")}</strong>,
+          })}
         </div>
         <div className="library-modal-fields">
           <label className="library-modal-field">
-            <span>
-              Type the volume name <code className="mono">{volume.name}</code> to confirm
-            </span>
+            <span>{t.rich("knowledge.volumes.purge.typeName", { name: <code className="mono">{volume.name}</code> })}</span>
             <input
               type="text"
               value={typed}
@@ -521,7 +532,7 @@ function PurgeConfirmModal({
         </div>
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("knowledge.volumes.purge.cancel")}
           </button>
           <button
             type="button"
@@ -529,7 +540,7 @@ function PurgeConfirmModal({
             onClick={submit}
             disabled={!confirmed || submitting}
           >
-            {submitting ? "Purging…" : "Purge"}
+            {submitting ? t("knowledge.volumes.purge.submitting") : t("knowledge.volumes.purge.submit")}
           </button>
         </div>
       </div>

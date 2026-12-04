@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { bindSubjectPrincipal, loadSubjectPrincipal } from "../api";
 import ErrorNotice from "./ErrorNotice";
+import { useKnowledgeT } from "../i18n/knowledge";
 
 // SubjectPrincipalPanel is the operator's "this subject is that user" control on a
 // tenant document's page. Erasing the bound user finds the subject, reports it,
@@ -24,36 +25,32 @@ export function SubjectPrincipalControl({
   onBind: (principal: string) => void;
   onClear: () => void;
 }) {
+  const t = useKnowledgeT();
   const [user, setUser] = useState("");
   if (principal) {
     return (
       <div className="subject-principal-row">
-        <span>
-          Bound to user <code>{principal}</code>
-        </span>
+        <span>{t.rich("knowledge.subjectPrincipal.boundTo", { user: <code>{principal}</code> })}</span>
         <button type="button" onClick={onClear} disabled={busy}>
-          {busy ? "Clearing…" : "Clear binding"}
+          {busy ? t("knowledge.subjectPrincipal.clearing") : t("knowledge.subjectPrincipal.clear")}
         </button>
       </div>
     );
   }
   return (
     <details className="subject-principal">
-      <summary>Bind to a user…</summary>
-      <p className="settings-muted">
-        Record which user of the tenant this subject is. Erasing that user then reports this subject,
-        clears the binding and announces it; the subject and what the tenant knows about it are kept.
-      </p>
+      <summary>{t("knowledge.subjectPrincipal.summary")}</summary>
+      <p className="settings-muted">{t("knowledge.subjectPrincipal.help")}</p>
       <div className="subject-principal-row">
         <input
           type="text"
           value={user}
-          placeholder="User: subject id (u-ada)"
+          placeholder={t("knowledge.subjectPrincipal.placeholder")}
           onChange={(e) => setUser(e.target.value)}
           disabled={busy}
         />
         <button type="button" onClick={() => onBind(user.trim())} disabled={busy || user.trim() === ""}>
-          {busy ? "Binding…" : "Bind"}
+          {busy ? t("knowledge.subjectPrincipal.binding") : t("knowledge.subjectPrincipal.bind")}
         </button>
       </div>
     </details>
@@ -61,6 +58,7 @@ export function SubjectPrincipalControl({
 }
 
 export default function SubjectPrincipalPanel({ documentId, tenant }: { documentId: string; tenant?: string }) {
+  const t = useKnowledgeT();
   // null until the current binding is read; a read that fails leaves it unknown
   // and shows the error, rather than offering a bind over a binding we did not see.
   const [principal, setPrincipal] = useState<string | null>(null);
@@ -95,7 +93,7 @@ export default function SubjectPrincipalPanel({ documentId, tenant }: { document
 
   function clear() {
     // An erasure of the bound user would no longer find this subject: ask once more.
-    if (!window.confirm(`Clear this subject's binding to ${principal}? Erasing that user will no longer find this subject.`)) {
+    if (!window.confirm(t("knowledge.subjectPrincipal.confirmClear", { user: principal ?? "" }))) {
       return;
     }
     void apply("");
