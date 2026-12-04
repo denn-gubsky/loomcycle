@@ -6,7 +6,7 @@ images:
     # compose, ../docker-compose.browser.yaml) runs one; see ../INSTALL.md.
     repository: denngubsky/loomcycle
     # Bump this + app_version in app.yaml in lockstep on an image bump.
-    tag: "1.177.0"
+    tag: "1.178.0"
 consts:
   app_container_name: loomcycle
   # distroless nonroot — the image is fixed at uid/gid 65532 (no arbitrary-uid

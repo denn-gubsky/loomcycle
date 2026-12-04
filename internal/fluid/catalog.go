@@ -1,0 +1,253 @@
+package fluid
+
+import (
+	"encoding/json"
+	"math"
+	"unicode/utf8"
+)
+
+// The value rules' bounds.
+const (
+	DefaultMaxLength = 2000
+	MaxMaxLength     = 10000
+	MaxOptions       = 100
+)
+
+// typeSpec is what the catalog knows of a node type: whether it holds
+// children, which gestures it may declare, what its props must say, and how
+// to check the value an event of it carries.
+type typeSpec struct {
+	container bool
+	gestures  map[string]bool
+	check     func(n *Node) error
+	// value checks an event's value against the node. nil: the type sends
+	// no events.
+	value func(n *Node, v json.RawMessage) error
+}
+
+func gestures(gs ...string) map[string]bool {
+	m := make(map[string]bool, len(gs))
+	for _, g := range gs {
+		m[g] = true
+	}
+	return m
+}
+
+// catalog is version 1 (RFC HM §2.1). Custom x- components are P2.
+var catalog = map[string]typeSpec{
+	// Layout.
+	"stack":  {container: true},
+	"row":    {container: true},
+	"grid":   {container: true},
+	"card":   {container: true},
+	"screen": {container: true},
+	// Content.
+	"text":     {},
+	"heading":  {},
+	"image":    {},
+	"markdown": {},
+	"progress": {},
+	"badge":    {},
+	// Feedback.
+	"thinking": {},
+	"toast":    {},
+	// Input.
+	"choice":     {gestures: gestures("press"), check: checkChoice, value: valueChoice},
+	"choices":    {gestures: gestures("change"), check: checkChoices, value: valueChoices},
+	"button":     {gestures: gestures("press"), value: valueNone},
+	"text_input": {gestures: gestures("change", "submit"), check: checkTextInput, value: valueText},
+	"slider":     {gestures: gestures("change"), check: checkSlider, value: valueSlider},
+	"toggle":     {gestures: gestures("change"), value: valueToggle},
+}
+
+// The form's value check reads the catalog for its inputs' rules, so it
+// joins the catalog after the catalog is built.
+func init() {
+	catalog["form"] = typeSpec{container: true, gestures: gestures("submit"), value: valueForm}
+}
+
+func checkChoice(n *Node) error {
+	if _, ok := n.Props["value"]; !ok {
+		return invalidf("node %q: a choice needs a value", n.ID)
+	}
+	return nil
+}
+
+func valueChoice(n *Node, v json.RawMessage) error {
+	if !sameJSON(v, n.Props["value"]) {
+		return invalidf("node %q: the value is not the choice's value", n.ID)
+	}
+	return nil
+}
+
+type option struct {
+	Value json.RawMessage `json:"value"`
+}
+
+func options(n *Node) ([]option, bool) {
+	var opts []option
+	if err := json.Unmarshal(n.Props["options"], &opts); err != nil {
+		return nil, false
+	}
+	return opts, true
+}
+
+func multiple(n *Node) bool {
+	var m bool
+	_ = json.Unmarshal(n.Props["multiple"], &m)
+	return m
+}
+
+func checkChoices(n *Node) error {
+	opts, ok := options(n)
+	if !ok || len(opts) == 0 || len(opts) > MaxOptions {
+		return invalidf("node %q: choices needs options, 1 to %d of {value, label}", n.ID, MaxOptions)
+	}
+	for i, o := range opts {
+		if len(o.Value) == 0 {
+			return invalidf("node %q: option %d has no value", n.ID, i)
+		}
+	}
+	if raw, ok := n.Props["multiple"]; ok {
+		var b bool
+		if json.Unmarshal(raw, &b) != nil {
+			return invalidf("node %q: multiple must be a boolean", n.ID)
+		}
+	}
+	return nil
+}
+
+func isOption(opts []option, v json.RawMessage) bool {
+	for _, o := range opts {
+		if sameJSON(o.Value, v) {
+			return true
+		}
+	}
+	return false
+}
+
+func valueChoices(n *Node, v json.RawMessage) error {
+	opts, _ := options(n)
+	if !multiple(n) {
+		if !isOption(opts, v) {
+			return invalidf("node %q: the value is not one of its options", n.ID)
+		}
+		return nil
+	}
+	var picked []json.RawMessage
+	if err := json.Unmarshal(v, &picked); err != nil {
+		return invalidf("node %q: a multiple choices sends an array of option values", n.ID)
+	}
+	for i, p := range picked {
+		if !isOption(opts, p) {
+			return invalidf("node %q: value %d is not one of its options", n.ID, i)
+		}
+		for _, q := range picked[:i] {
+			if sameJSON(p, q) {
+				return invalidf("node %q: value %d is picked twice", n.ID, i)
+			}
+		}
+	}
+	return nil
+}
+
+func valueNone(n *Node, v json.RawMessage) error {
+	if !isNull(v) {
+		return invalidf("node %q: a %s sends no value", n.ID, n.Type)
+	}
+	return nil
+}
+
+func maxLength(n *Node) int {
+	var m int
+	if raw, ok := n.Props["max_length"]; ok && json.Unmarshal(raw, &m) == nil && m > 0 {
+		return m
+	}
+	return DefaultMaxLength
+}
+
+func checkTextInput(n *Node) error {
+	if raw, ok := n.Props["max_length"]; ok {
+		var m int
+		if json.Unmarshal(raw, &m) != nil || m < 1 || m > MaxMaxLength {
+			return invalidf("node %q: max_length must be 1 to %d", n.ID, MaxMaxLength)
+		}
+	}
+	return nil
+}
+
+func valueText(n *Node, v json.RawMessage) error {
+	var s string
+	if err := json.Unmarshal(v, &s); err != nil {
+		return invalidf("node %q: a text_input sends a string", n.ID)
+	}
+	if utf8.RuneCountInString(s) > maxLength(n) {
+		return invalidf("node %q: the text is over its max_length %d", n.ID, maxLength(n))
+	}
+	return nil
+}
+
+// sliderRange is min..max, 0..100 when unset.
+func sliderRange(n *Node) (lo, hi float64, ok bool) {
+	lo, hi = 0, 100
+	if raw, has := n.Props["min"]; has && json.Unmarshal(raw, &lo) != nil {
+		return 0, 0, false
+	}
+	if raw, has := n.Props["max"]; has && json.Unmarshal(raw, &hi) != nil {
+		return 0, 0, false
+	}
+	return lo, hi, lo < hi && !math.IsInf(lo, 0) && !math.IsInf(hi, 0)
+}
+
+func checkSlider(n *Node) error {
+	if _, _, ok := sliderRange(n); !ok {
+		return invalidf("node %q: a slider needs numbers min < max", n.ID)
+	}
+	return nil
+}
+
+func valueSlider(n *Node, v json.RawMessage) error {
+	var f float64
+	if err := json.Unmarshal(v, &f); err != nil {
+		return invalidf("node %q: a slider sends a number", n.ID)
+	}
+	lo, hi, _ := sliderRange(n)
+	if f < lo || f > hi {
+		return invalidf("node %q: the value is outside %v..%v", n.ID, lo, hi)
+	}
+	return nil
+}
+
+func valueToggle(n *Node, v json.RawMessage) error {
+	var b bool
+	if err := json.Unmarshal(v, &b); err != nil {
+		return invalidf("node %q: a toggle sends a boolean", n.ID)
+	}
+	return nil
+}
+
+// valueForm checks a submit's object: each key a bind key of an input in
+// the form, each value by that input's rule. A key left out is allowed.
+func valueForm(n *Node, v json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(v, &fields); err != nil || fields == nil {
+		return invalidf("node %q: a form sends an object of its inputs' bind keys", n.ID)
+	}
+	inputs := map[string]*Node{}
+	walk(n, nil, func(c, _ *Node) bool {
+		if c != n && c.Bind != "" {
+			inputs[c.Bind] = c
+		}
+		return true
+	})
+	for _, k := range sortedKeys(fields) {
+		in, ok := inputs[k]
+		if !ok {
+			return invalidf("node %q: %q is not the bind key of an input in the form", n.ID, k)
+		}
+		if err := catalog[in.Type].value(in, fields[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
