@@ -14,12 +14,14 @@ import SidebarNav from "./SidebarNav";
 import Combobox, { type ComboRow } from "./Combobox";
 import AccountMenu from "./AccountMenu";
 import TenantCombobox from "./TenantCombobox";
+import LanguageMenu from "./LanguageMenu";
+import { useWebT, type WebT } from "../i18n";
 
 const USER_ID_KEY = "loomcycle.userId";
 const SIDEBAR_KEY = "loomcycle.sidebar.collapsed";
 
-function userRow(u: UserOption): ComboRow {
-  if (u.id === "") return { id: "", label: "no user", quiet: true };
+function userRow(t: WebT, u: UserOption): ComboRow {
+  if (u.id === "") return { id: "", label: t("shell.user.none"), quiet: true };
   return { id: u.id, label: u.id, hint: u.hint };
 }
 
@@ -27,6 +29,10 @@ function userRow(u: UserOption): ComboRow {
 // drift fast on busy deployments; the dropdown is rendered with the
 // most recent counts each time it opens.
 const REFRESH_MS = 30_000;
+
+// The top bar's version slot: still loading (null), the server's version, or
+// why there is none — the last two are shown translated.
+type VersionSlot = null | { version: string } | "unknown" | "offline";
 
 export default function Layout() {
   // user_id is the gating context for the run-list query. Persisted in
@@ -39,8 +45,9 @@ export default function Layout() {
   // What the user field shows: the applied userId, or text being typed that has
   // not been applied yet.
   const [draftUser, setDraftUser] = useState(userId);
-  const [version, setVersion] = useState<string | null>(null);
+  const [version, setVersion] = useState<VersionSlot>(null);
   const { theme, toggle: toggleTheme } = useTheme();
+  const t = useWebT();
 
   // The authenticated principal (RFC L / multi-tenant UI authz), resolved
   // from GET /v1/_me on boot. Drives the role: super-admin (is_admin) sees
@@ -116,7 +123,7 @@ export default function Layout() {
   useEffect(() => {
     let cancelled = false;
     getHealth()
-      .then((h) => !cancelled && setVersion(h.version || "unknown"))
+      .then((h) => !cancelled && setVersion(h.version ? { version: h.version } : "unknown"))
       .catch(() => !cancelled && setVersion("offline"));
     return () => {
       cancelled = true;
@@ -159,20 +166,32 @@ export default function Layout() {
   // already redirected to /login by here). A non-auth failure shows a
   // clear error rather than a half-rendered, mis-scoped UI.
   if (principal === undefined && principalErr === null) {
-    return <div className="auth-splash">Authenticating…</div>;
+    return <div className="auth-splash">{t("shell.authenticating")}</div>;
   }
   if (principalErr !== null) {
     return (
       <div className="auth-splash auth-error">
-        Could not load your identity: {principalErr}
+        {t("shell.identityError", { error: principalErr })}
         <div>
-          <a href="/ui/login">Sign in again</a>
+          <a href="/ui/login">{t("shell.signInAgain")}</a>
         </div>
       </div>
     );
   }
 
-  const knownUsers = userOptions(users);
+  const knownUsers = userOptions(users, (u) =>
+    u.running_count > 0
+      ? t("shell.count.running", { count: u.running_count })
+      : t("shell.count.runs", { count: u.total_count }),
+  );
+  const versionText =
+    version === null
+      ? "…"
+      : version === "unknown"
+        ? t("shell.version.unknown")
+        : version === "offline"
+          ? t("shell.version.offline")
+          : version.version;
 
   return (
     <div className="layout">
@@ -186,17 +205,17 @@ export default function Layout() {
         <button
           type="button"
           className="sidebar-toggle"
-          title={navCollapsed ? "Expand menu" : "Collapse menu"}
+          title={navCollapsed ? t("shell.expandMenu") : t("shell.collapseMenu")}
           onClick={() => setNavCollapsed((c) => !c)}
         >
           {navCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-          {!navCollapsed && <span className="sidebar-label">collapse</span>}
+          {!navCollapsed && <span className="sidebar-label">{t("shell.collapse")}</span>}
         </button>
       </aside>
       <div className="main-col">
         <header className="topbar">
           <div className="brand">
-            <Link to="/" aria-label="loomcycle home">
+            <Link to="/" aria-label={t("shell.home")}>
               {/* Wordmark from web/public (served under the Vite base "/ui/").
                   Two variants — the wordmark is recoloured per theme so it reads
                   on the topbar; the loom-mark keeps its brand colours in both.
@@ -207,26 +226,27 @@ export default function Layout() {
                 className="brand-logo"
               />
             </Link>
-            <span className="version">{version === null ? "…" : version}</span>
+            <span className="version">{versionText}</span>
           </div>
           <button
             type="button"
             className="theme-toggle"
             onClick={toggleTheme}
-            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            aria-label="Toggle color theme"
+            title={theme === "dark" ? t("shell.theme.toLight") : t("shell.theme.toDark")}
+            aria-label={t("shell.theme.toggle")}
           >
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
+          <LanguageMenu />
           {isAdmin && <PauseControls />}
           {/* Role/tenant badge — super-admin sees all tenants; a tenant is
               scoped to its own. */}
           {principal && (
             <span
               className={"role-badge " + (isAdmin ? "role-admin" : "role-tenant")}
-              title={`subject: ${principal.subject}`}
+              title={t("shell.role.subject", { subject: principal.subject })}
             >
-              {isAdmin ? "super-admin" : `tenant: ${principal.tenant_id}`}
+              {isAdmin ? t("shell.role.superAdmin") : t("shell.role.tenant", { tenant: principal.tenant_id })}
             </span>
           )}
           {/* Super-admin tenant-focus switcher: narrows the workspace to one
@@ -242,7 +262,7 @@ export default function Layout() {
                 setUserId("");
               }}
             >
-              <label htmlFor="tenant_focus">tenant</label>
+              <label htmlFor="tenant_focus">{t("shell.tenant.label")}</label>
               <TenantCombobox
                 id="tenant_focus"
                 value={draftTenant}
@@ -255,14 +275,14 @@ export default function Layout() {
                   setUserId("");
                 }}
                 enabled={isAdmin}
-                placeholder="all tenants"
-                title="Focus one tenant's workspace; blank = all"
+                placeholder={t("shell.tenant.all")}
+                title={t("shell.tenant.title")}
               />
               {focusTenant && (
                 <button
                   type="button"
                   className="manual-btn"
-                  title="Clear tenant focus (show all)"
+                  title={t("shell.tenant.clear")}
                   onClick={() => {
                     setFocusTenant("");
                     setDraftTenant("");
@@ -289,24 +309,24 @@ export default function Layout() {
           >
             {usersErr && (
               <span className="picker-err" title={usersErr}>
-                users unavailable
+                {t("shell.user.unavailable")}
               </span>
             )}
-            <label htmlFor="user_select">user</label>
+            <label htmlFor="user_select">{t("shell.user.label")}</label>
             <Combobox
               id="user_select"
               value={draftUser}
               onChange={setDraftUser}
               onPick={setUserId}
-              rows={(q) => filterUsers(knownUsers, q).map(userRow)}
+              rows={(q) => filterUsers(knownUsers, q).map((u) => userRow(t, u))}
               // Unapplied text is discarded on leaving the field, so what it
               // shows at rest is always the user the views are actually scoped
               // to — never a half-typed id that was not applied.
               onBlur={() => setDraftUser(userId)}
-              placeholder="pick or type a user id"
-              title="Pick a known user, or type any user id and press Enter"
-              listLabel="Known users"
-              toggleLabel="Show known users"
+              placeholder={t("shell.user.placeholder")}
+              title={t("shell.user.title")}
+              listLabel={t("shell.user.known")}
+              toggleLabel={t("shell.user.showKnown")}
             />
           </form>
           {/* The account menu, rightmost, is rendered for EVERY role: it holds

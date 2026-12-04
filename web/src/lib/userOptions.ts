@@ -13,23 +13,24 @@ export interface UserOption {
 
 export const NO_USER: UserOption = { id: "" };
 
+type UserActivity = { user_id: string; running_count: number; total_count: number };
+
+// The English hint; the top bar passes its translated one.
+const englishHint = (u: UserActivity) =>
+  u.running_count > 0 ? `${u.running_count} running` : `${u.total_count} ${u.total_count === 1 ? "run" : "runs"}`;
+
 // userOptions turns the GET /v1/_users rows into drop-down rows, in the server's
 // order (most recently active first), dropping blanks and duplicates.
 export function userOptions(
-  users: ReadonlyArray<{ user_id: string; running_count: number; total_count: number }>,
+  users: ReadonlyArray<UserActivity>,
+  hint: (u: UserActivity) => string = englishHint,
 ): UserOption[] {
   const seen = new Set<string>();
   const out: UserOption[] = [];
   for (const u of users) {
     if (!u.user_id || seen.has(u.user_id)) continue;
     seen.add(u.user_id);
-    out.push({
-      id: u.user_id,
-      hint:
-        u.running_count > 0
-          ? `${u.running_count} running`
-          : `${u.total_count} ${u.total_count === 1 ? "run" : "runs"}`,
-    });
+    out.push({ id: u.user_id, hint: hint(u) });
   }
   return out;
 }

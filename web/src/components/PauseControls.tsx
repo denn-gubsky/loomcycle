@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getRuntimeState, pauseRuntime, resumeRuntime, RuntimeStateResponse } from "../api";
+import { useWebT } from "../i18n";
 
 // PauseControls is the v0.8.17 runtime-quiesce surface in the topbar.
 // Polls /v1/_state every 5 s; renders a pill showing the current state
@@ -18,6 +19,7 @@ export default function PauseControls() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
+  const t = useWebT();
 
   useEffect(() => {
     let cancelled = false;
@@ -58,16 +60,16 @@ export default function PauseControls() {
 
   const doPause = async () => {
     if (busy) return;
-    if (!confirm("Pause the runtime? Each in-flight run finishes the call it is in and parks at its next step; nothing is cancelled. New runs return 503 until you resume.")) {
+    if (!confirm(t("pause.confirm"))) {
       return;
     }
     setBusy(true);
     try {
       const res = await pauseRuntime();
       setState({ state: res.state as RuntimeStateResponse["state"], paused_runs_count: res.paused_runs_count });
-      setFlash(
-        `paused (${res.duration_ms} ms, ${res.paused_runs_count} paused runs)`,
-      );
+      // The duration is printed as the server reports it (no thousands
+      // separator), as the English always showed it.
+      setFlash(t("pause.paused", { duration: String(res.duration_ms), count: res.paused_runs_count }));
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -82,7 +84,7 @@ export default function PauseControls() {
     try {
       const res = await resumeRuntime();
       setState({ state: res.state as RuntimeStateResponse["state"], paused_runs_count: 0 });
-      setFlash(`resumed (${res.resumed_runs_count} runs)`);
+      setFlash(t("pause.resumed", { count: res.resumed_runs_count }));
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -102,21 +104,21 @@ export default function PauseControls() {
     <div className="pause-controls">
       {state && (
         <span className={`runtime-state runtime-state-${state.state}`} title={`paused_runs_count=${state.paused_runs_count}`}>
-          {state.state}
+          {t.dynamic(`pause.state.${state.state}`, state.state)}
           {state.paused_runs_count > 0 && ` · ${state.paused_runs_count}`}
         </span>
       )}
       {state?.state === "running" && (
-        <button type="button" disabled={busy} onClick={doPause} title="Quiesce the runtime: park in-flight runs at their next step, reject new runs.">
-          {busy ? "pausing…" : "pause"}
+        <button type="button" disabled={busy} onClick={doPause} title={t("pause.pauseTitle")}>
+          {busy ? t("pause.pausing") : t("pause.pause")}
         </button>
       )}
       {state?.state === "paused" && (
-        <button type="button" disabled={busy} onClick={doResume} title="Release the pause: resume paused runs, accept new runs again.">
-          {busy ? "resuming…" : "resume"}
+        <button type="button" disabled={busy} onClick={doResume} title={t("pause.resumeTitle")}>
+          {busy ? t("pause.resuming") : t("pause.resume")}
         </button>
       )}
-      {state?.state === "pausing" && <span className="hint">draining…</span>}
+      {state?.state === "pausing" && <span className="hint">{t("pause.draining")}</span>}
       {flash && <span className="flash">{flash}</span>}
       {err && (
         <span className="err" title={err}>

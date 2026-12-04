@@ -7,7 +7,8 @@
     <meta name="color-scheme" content="dark light" />
     <title>loomcycle</title>
     <!-- Resolve the theme before first paint (override ?? OS) so there's no
-         flash-of-wrong-theme. useTheme.ts mirrors + maintains this at runtime. -->
+         flash-of-wrong-theme, and the page language the browser chose.
+         useTheme.ts and src/i18n mirror + maintain these at runtime. -->
     <script>
       (function () {
         try {
@@ -22,6 +23,10 @@
           document.documentElement.setAttribute("data-theme", t);
           var m = document.querySelector('meta[name="color-scheme"]');
           if (m) m.setAttribute("content", t);
+          // The language this browser chose (RFC HQ P7, src/i18n/language.ts),
+          // so <html lang> is right before the first paint.
+          var l = localStorage.getItem("loomcycle.lang");
+          if (l === "uk" || l === "ru") document.documentElement.lang = l;
         } catch (e) {}
       })();
     </script>

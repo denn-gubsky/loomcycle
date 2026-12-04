@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { CredentialScope, listCredentials } from "../api";
 import { ReauthItem, reauthItems, reconnectHref } from "../lib/oauthConnect";
+import { useWebT } from "../i18n";
 
 // An OAuth credential that lost its grant (a refused refresh, an expired
 // code, a restore from a snapshot) refuses every call that names it until its
@@ -49,19 +50,18 @@ export default function OAuthReauthBanner({ canManageTenant }: { canManageTenant
 
 // OAuthReauthNotice renders the banner for items (nothing when empty).
 export function OAuthReauthNotice({ items }: { items: ReauthItem[] }) {
+  const t = useWebT();
   if (items.length === 0) return null;
   return (
     <div className="oauth-reauth-banner" role="alert">
-      <strong>
-        {items.length === 1 ? "An account connection needs" : "Account connections need"} to be connected again.
-      </strong>{" "}
-      Calls that use {items.length === 1 ? "it" : "them"} are refused until then.
+      <strong>{t("banner.reauth.lead", { count: items.length })}</strong>{" "}
+      {t("banner.reauth.refused", { count: items.length })}
       <ul>
         {items.map((it) => (
           <li key={`${it.scope}/${it.name}`}>
             <code>{it.name}</code> ({it.scope}){it.reason ? ` — ${it.reason}` : ""}{" "}
             <Link to={reconnectHref(it.scope)} className="ghost-btn">
-              Reconnect
+              {t("banner.reauth.reconnect")}
             </Link>
           </li>
         ))}
