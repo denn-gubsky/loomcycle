@@ -7,6 +7,8 @@
 // opens can be made to by any link.
 
 import { UI_REQUEST_HEADER } from "./uiSession";
+import { type AccessT, englishAccessT } from "../i18n/access";
+import { accessSignin } from "../i18n/en/access/signin";
 
 /** Signs in through a header gate. "" on success, else the refusal code. */
 export async function signInThroughProxy(gate: string, fetchImpl: typeof fetch = fetch): Promise<string> {
@@ -29,19 +31,9 @@ export async function signInThroughProxy(gate: string, fetchImpl: typeof fetch =
   }
 }
 
-/** What to tell the person for a refusal. */
-export function proxyRefusalText(code: string, label: string): string {
-  switch (code) {
-    case "no_assertion":
-      return `This page did not reach loomcycle through ${label}. Open loomcycle at the address ${label} protects.`;
-    case "invalid_credentials":
-      return `${label} did not vouch for you, or your account here is not enabled. Ask your administrator.`;
-    case "insecure_transport":
-      return "This server only signs you in over HTTPS.";
-    case "cross_site_login_refused":
-      return "Sign-in must start from this page.";
-    case "network":
-      return "The server could not be reached — try again.";
-  }
-  return "Sign-in failed — try again.";
+/** What to tell the person for a refusal, in the page's language when the
+ *  caller passes its translator. */
+export function proxyRefusalText(code: string, label: string, t: AccessT = englishAccessT): string {
+  const key = `access.signin.header.refusal.${code}`;
+  return Object.hasOwn(accessSignin, key) ? t(key as keyof typeof accessSignin, { label }) : t("access.signin.failed");
 }
