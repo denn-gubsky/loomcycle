@@ -1014,6 +1014,16 @@ export interface ChannelEventInfo {
   listener?: boolean;
   /** The run listens to the channel with wake: the message may start a turn. */
   wake?: boolean;
+  /** A listener's delivery: who published, as stored. */
+  publisher?: string;
+  /** A listener's delivery: `app`, `runtime` or `person` on a workspace's own
+   *  channel (a person's message is one the runtime published for them from a
+   *  FluidUI surface's page), `subject` anywhere else (an agent's publish
+   *  carries its user's id). */
+  publisher_kind?: "app" | "runtime" | "person" | "subject";
+  /** A listener's delivery: the message's whole JSON when it is at most
+   *  16 KiB. The publisher's content, untrusted: render it as text. */
+  payload?: unknown;
 }
 
 /** Payload on `interruption_pending` — the run asked a human a question and is

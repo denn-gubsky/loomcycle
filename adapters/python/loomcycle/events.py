@@ -247,6 +247,13 @@ class ChannelEventInfo:
     cursor: str = ""  # channel_delivery: the cursor after this message
     listener: bool = False  # a delivery to a listening run
     wake: bool = False  # the run listens to the channel with wake
+    # A listener's delivery: who published, as stored, and its kind (app |
+    # runtime | person on a workspace's own channel, subject elsewhere).
+    publisher: str = ""
+    publisher_kind: str = ""
+    # A listener's delivery: the message's whole JSON text when it is at most
+    # 16 KiB. The publisher's content, untrusted.
+    payload: str = ""
 
 
 @dataclass(frozen=True)
@@ -645,6 +652,9 @@ class AgentEvent:
                 cursor=c.cursor,
                 listener=c.listener,
                 wake=c.wake,
+                publisher=c.publisher,
+                publisher_kind=c.publisher_kind,
+                payload=c.payload,
             )
         tr: Optional[TranscriptionInfo] = None
         if ev.HasField("transcription"):

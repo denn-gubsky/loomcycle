@@ -62,6 +62,9 @@ func publisherName(stored, p string) string {
 		case wsspec.PublisherRuntime:
 			return "the runtime"
 		}
+		if person, ok := wsspec.PersonOf(p); ok {
+			return "the person using its surface, " + person
+		}
 	}
 	return p
 }

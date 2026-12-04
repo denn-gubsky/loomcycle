@@ -1291,13 +1291,13 @@ Every successful `publish` and every delivered message surfaces a structured eve
 | Event type | Fires on | Payload |
 |---|---|---|
 | `channel_publish` | Successful Channel.publish | `channel`, `message_id`, `scope`, `scope_id`, `payload_bytes`, `payload_preview` (truncated at 200 chars), `dropped_oldest` (overflow trim count) |
-| `channel_delivery` | One per message in a subscribe response (incl. replay batches), and one per message delivered to a listening run | `channel`, `message_id`, `scope`, `scope_id`, `payload_bytes`, `payload_preview`, `cursor` (= the message's own id); for a listening run also `listener: true` and `wake` |
+| `channel_delivery` | One per message in a subscribe response (incl. replay batches), and one per message delivered to a listening run | `channel`, `message_id`, `scope`, `scope_id`, `payload_bytes`, `payload_preview`, `cursor` (= the message's own id); for a listening run also `listener: true`, `wake`, `publisher` (as stored), `publisher_kind` (`app`, `runtime` or `person` on a workspace's own channel, where a person's message is one the runtime published for them from a FluidUI surface's page; `subject` elsewhere: an agent's publish carries its user's id) and `payload` (the whole JSON, when at most 16 KiB; the publisher's content, untrusted) |
 
 Publish events count **production** (one per successful `Channel.publish`). Delivery events count **consumption** (one per message returned to a subscriber — on a `cur_0` replay, every message in the batch fires a fresh delivery event). All the same information is available in the `tool_result` envelope; the typed events exist purely to avoid the need to parse every `tool_result` JSON to detect channel activity. A delivery to a listening run has no `tool_result`: the message is in the `channel_input` transcript row.
 
-The payload preview is capped at 200 UTF-8 characters with a trailing `…` when truncated; adapters that need the full payload read it from the `tool_result` envelope (which carries the untruncated JSON). `payload_bytes` is always the full untruncated byte length.
+The payload preview is capped at 200 UTF-8 characters with a trailing `…` when truncated; adapters that need the full payload read it from the `tool_result` envelope (which carries the untruncated JSON). A delivery to a listening run has no envelope, so it carries the whole JSON itself as `payload` when the message is at most 16 KiB. `payload_bytes` is always the full untruncated byte length.
 
-On gRPC both events carry the same fields in `Event.channel` (`ChannelEventInfo`); the Python adapter reads it as `AgentEvent.channel`, and the TS adapter's `ChannelEventInfo` has `listener` and `wake`.
+On gRPC both events carry the same fields in `Event.channel` (`ChannelEventInfo`); the Python adapter reads it as `AgentEvent.channel`, and the TS adapter's `ChannelEventInfo` has `listener`, `wake`, `publisher`, `publisher_kind` and `payload`.
 
 ### Out of scope for v0.8.4
 
