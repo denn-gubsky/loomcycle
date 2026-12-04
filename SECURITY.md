@@ -6,7 +6,7 @@ Security fixes land on `main` and ship in the next release of the **latest minor
 
 | Version | Supported |
 | ------- | --------- |
-| 1.177.x (latest minor) | Yes |
+| 1.178.x (latest minor) | Yes |
 | Anything older | No |
 
 The table moves with each minor release; the [releases page](https://github.com/denn-gubsky/loomcycle/releases) is authoritative. The same rule covers the adapters and packages published from this repo (`@loomcycle/client`, the `loomcycle` Python package, the `@loomcycle/*` npm packages, the Docker images): the latest published version is the supported one.
@@ -49,7 +49,7 @@ Please give us the time to ship a fix before you disclose publicly. We will agre
 
 In scope: the `loomcycle` binary and its Web UI (embedded or loaded at runtime), the wire surfaces (HTTP/SSE, gRPC, the MCP server), the adapters and packages in this repo (the chat bridges included), the deployment files under `deploy/` and `cloud-deployment/`, and the Docker images and release artifacts built from it.
 
-This model describes v1.177.0 (2026-11-30). The 2026-11-04 re-assessment (RFC FZ) was mostly shipped by v1.142.0 (2026-11-06): the store-backed audit trail, each SQLite scope's documents in a file of their own, bounded table extraction and the extraction limit, fact provenance for runs and `sync`, the required `issued_token` ceiling on an external gate, the response headers, `cidr_only`, the redactor bound, the helper wrapper, the SQL result byte cap, and signed releases with SBOMs and provenance. v1.141.0 brought SQLite defensive mode and the Memory SQL name guard, and v1.140.0 the member-plane confinement (RFC FY). The bridge changes ship in the bridge packages' own 0.4.0 releases.
+This model describes v1.178.0 (2026-12-04). The 2026-11-04 re-assessment (RFC FZ) was mostly shipped by v1.142.0 (2026-11-06): the store-backed audit trail, each SQLite scope's documents in a file of their own, bounded table extraction and the extraction limit, fact provenance for runs and `sync`, the required `issued_token` ceiling on an external gate, the response headers, `cidr_only`, the redactor bound, the helper wrapper, the SQL result byte cap, and signed releases with SBOMs and provenance. v1.141.0 brought SQLite defensive mode and the Memory SQL name guard, and v1.140.0 the member-plane confinement (RFC FY). The bridge changes ship in the bridge packages' own 0.4.0 releases.
 
 ### Who is trusted
 

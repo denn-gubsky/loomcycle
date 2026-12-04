@@ -41,6 +41,12 @@ type WorkspaceExposure struct {
 	// (RFC HI D6), and every reader that serves a page treats it as absent.
 	ClosedAt     *time.Time
 	ClosedReason string
+	// FluidTree is the tree of the FluidUI surface the page shows (RFC HM
+	// D7): a JSON object {rev, root}, the UI its agent last sent, which the
+	// core checks the surface's events against. nil when the page is not a
+	// surface. The fluid package reads and writes it; the store keeps it
+	// as text.
+	FluidTree *string
 }
 
 // Live reports whether the page has not closed.
@@ -100,6 +106,13 @@ type WorkspaceExposureStore interface {
 	// WorkspaceExposurePurgeClosed deletes every tenant's exposures closed
 	// before the given time, and returns how many.
 	WorkspaceExposurePurgeClosed(ctx context.Context, before time.Time) (int64, error)
+	// WorkspaceExposureSetTree replaces the live exposure's FluidUI tree
+	// with to, only if it still holds from (nil is none): the surface's
+	// revisions move one command at a time, and a command written against
+	// a tree that has moved on must not overwrite the newer one. It reports
+	// whether it wrote; false when the tree is no longer from, or the
+	// tenant has no live exposure of this id. to nil clears the tree.
+	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 }
 
 // ErrExposureLimit is an exposure refused because its workspace holds the

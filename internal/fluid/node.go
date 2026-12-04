@@ -1,0 +1,269 @@
+package fluid
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+)
+
+// Version is the protocol version every message carries as "fluid".
+const Version = 1
+
+// Bounds of a tree. The node and byte limits are operator settings
+// (workspace.surface); these are their defaults and ceilings.
+const (
+	MaxDepth            = 32
+	DefaultMaxNodes     = 2000
+	MaxMaxNodes         = 10000
+	DefaultMaxTreeBytes = 256 << 10
+	MaxMaxTreeBytes     = 1 << 20
+	// MaxCommandBytes is one command: one channel message (RFC HL max_bytes).
+	MaxCommandBytes = 64 << 10
+	// MaxPatchOps bounds one patch.
+	MaxPatchOps = 500
+)
+
+// Limits are the operator's bounds on a surface's tree. A zero field takes
+// its default.
+type Limits struct {
+	MaxNodes     int
+	MaxTreeBytes int
+}
+
+func (l Limits) nodes() int {
+	if l.MaxNodes > 0 {
+		return l.MaxNodes
+	}
+	return DefaultMaxNodes
+}
+
+func (l Limits) treeBytes() int {
+	if l.MaxTreeBytes > 0 {
+		return l.MaxTreeBytes
+	}
+	return DefaultMaxTreeBytes
+}
+
+// ErrInvalid is wrapped by every refusal of a tree, a command or a message.
+var ErrInvalid = errors.New("fluid: invalid")
+
+func invalidf(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
+}
+
+var (
+	idPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	namePattern  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	bindPattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	reservedKeys = map[string]bool{"id": true, "type": true, "children": true, "on": true, "bind": true}
+)
+
+// Handler is one entry of a node's "on": the event the gesture sends, and
+// whether it wakes the agent (RFC HM D2).
+type Handler struct {
+	Event string `json:"event"`
+	Wake  bool   `json:"wake,omitempty"`
+}
+
+// Node is one node of the tree. Props holds every other key as the agent
+// sent it (text, label, value, transition, ...): the shell reads them, the
+// core reads only the ones its checks need.
+type Node struct {
+	ID       string
+	Type     string
+	Children []*Node
+	On       map[string]Handler
+	Bind     string
+	Props    map[string]json.RawMessage
+}
+
+// ParseNode decodes and checks the shape of a node and its subtree: ids,
+// types, gestures, binds and the props its type requires. Uniqueness and
+// size are the tree's checks (Validate).
+func ParseNode(raw []byte) (*Node, error) {
+	return parseNode(raw, 1)
+}
+
+func parseNode(raw []byte, depth int) (*Node, error) {
+	if depth > MaxDepth {
+		return nil, invalidf("the tree is deeper than %d levels", MaxDepth)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, invalidf("a node must be a JSON object")
+	}
+	n := &Node{Props: map[string]json.RawMessage{}}
+	if err := decodeString(fields, "id", &n.ID); err != nil {
+		return nil, err
+	}
+	if !idPattern.MatchString(n.ID) {
+		return nil, invalidf("node id %q: 1-64 of A-Z a-z 0-9 _ -", n.ID)
+	}
+	if err := decodeString(fields, "type", &n.Type); err != nil {
+		return nil, err
+	}
+	spec, ok := catalog[n.Type]
+	if !ok {
+		return nil, invalidf("node %q: unknown type %q", n.ID, n.Type)
+	}
+	if err := decodeString(fields, "bind", &n.Bind); err != nil {
+		return nil, err
+	}
+	if raw, ok := fields["children"]; ok && !isNull(raw) {
+		var kids []json.RawMessage
+		if err := json.Unmarshal(raw, &kids); err != nil {
+			return nil, invalidf("node %q: children must be an array", n.ID)
+		}
+		for _, k := range kids {
+			child, err := parseNode(k, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			n.Children = append(n.Children, child)
+		}
+	}
+	if raw, ok := fields["on"]; ok && !isNull(raw) {
+		if err := json.Unmarshal(raw, &n.On); err != nil {
+			return nil, invalidf("node %q: on must map a gesture to {event, wake}", n.ID)
+		}
+	}
+	for k, v := range fields {
+		if !reservedKeys[k] {
+			n.Props[k] = v
+		}
+	}
+	if err := checkNode(n, spec); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+func checkNode(n *Node, spec typeSpec) error {
+	if len(n.Children) > 0 && !spec.container {
+		return invalidf("node %q: a %s has no children", n.ID, n.Type)
+	}
+	for gesture, h := range n.On {
+		if !spec.gestures[gesture] {
+			return invalidf("node %q: a %s has no gesture %q", n.ID, n.Type, gesture)
+		}
+		if !namePattern.MatchString(h.Event) {
+			return invalidf("node %q: event name %q: a-z, 0-9 and _, starting with a letter, at most 32", n.ID, h.Event)
+		}
+	}
+	if n.Bind != "" {
+		if spec.value == nil || n.Type == "form" || n.Type == "button" || n.Type == "choice" {
+			return invalidf("node %q: a %s cannot bind", n.ID, n.Type)
+		}
+		if !bindPattern.MatchString(n.Bind) {
+			return invalidf("node %q: bind key %q: a letter or _, then letters, digits and _, at most 64", n.ID, n.Bind)
+		}
+	}
+	if spec.check != nil {
+		return spec.check(n)
+	}
+	return nil
+}
+
+// MarshalJSON writes the node back in the shape the agent sent, its props
+// beside the reserved keys.
+func (n *Node) MarshalJSON() ([]byte, error) {
+	m := make(map[string]any, len(n.Props)+5)
+	for k, v := range n.Props {
+		m[k] = v
+	}
+	m["id"] = n.ID
+	m["type"] = n.Type
+	if len(n.Children) > 0 {
+		m["children"] = n.Children
+	}
+	if len(n.On) > 0 {
+		m["on"] = n.On
+	}
+	if n.Bind != "" {
+		m["bind"] = n.Bind
+	}
+	return json.Marshal(m)
+}
+
+// UnmarshalJSON is ParseNode, so a stored tree is checked as it is read.
+func (n *Node) UnmarshalJSON(raw []byte) error {
+	p, err := ParseNode(raw)
+	if err != nil {
+		return err
+	}
+	*n = *p
+	return nil
+}
+
+// clone copies a subtree deeply, so a patch never touches the tree it was
+// applied to when it fails.
+func (n *Node) clone() *Node {
+	c := &Node{ID: n.ID, Type: n.Type, Bind: n.Bind}
+	if n.On != nil {
+		c.On = make(map[string]Handler, len(n.On))
+		for k, v := range n.On {
+			c.On[k] = v
+		}
+	}
+	c.Props = make(map[string]json.RawMessage, len(n.Props))
+	for k, v := range n.Props {
+		c.Props[k] = append(json.RawMessage(nil), v...)
+	}
+	for _, k := range n.Children {
+		c.Children = append(c.Children, k.clone())
+	}
+	return c
+}
+
+// walk visits every node depth first, with its parent (nil for the root).
+func walk(n, parent *Node, fn func(n, parent *Node) bool) bool {
+	if !fn(n, parent) {
+		return false
+	}
+	for _, k := range n.Children {
+		if !walk(k, n, fn) {
+			return false
+		}
+	}
+	return true
+}
+
+// find returns the node with this id and its parent.
+func find(root *Node, id string) (node, parent *Node) {
+	walk(root, nil, func(n, p *Node) bool {
+		if n.ID == id {
+			node, parent = n, p
+			return false
+		}
+		return true
+	})
+	return node, parent
+}
+
+func decodeString(fields map[string]json.RawMessage, key string, dst *string) error {
+	raw, ok := fields[key]
+	if !ok || isNull(raw) {
+		return nil
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return invalidf("%s must be a string", key)
+	}
+	return nil
+}
+
+func isNull(raw json.RawMessage) bool {
+	return len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null"
+}
+
+// sortedKeys is for messages that list keys, so they read the same each time.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

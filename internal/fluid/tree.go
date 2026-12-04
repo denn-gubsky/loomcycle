@@ -1,0 +1,282 @@
+package fluid
+
+import (
+	"bytes"
+	"encoding/json"
+)
+
+// Tree is a surface's current UI and its revision. Rev counts the commands
+// applied; the first render makes it 1.
+type Tree struct {
+	Rev  int   `json:"rev"`
+	Root *Node `json:"root,omitempty"`
+}
+
+// ParseTree reads a stored tree.
+func ParseTree(raw []byte) (Tree, error) {
+	var t Tree
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return Tree{}, invalidf("stored tree: %v", err)
+	}
+	return t, nil
+}
+
+// Validate checks what no single node can: ids unique across the tree, and
+// the tree within the operator's node and byte bounds.
+func Validate(root *Node, lim Limits) error {
+	if root == nil {
+		return invalidf("the tree is empty")
+	}
+	seen := map[string]bool{}
+	count := 0
+	var dup string
+	walk(root, nil, func(n, _ *Node) bool {
+		count++
+		if seen[n.ID] {
+			dup = n.ID
+			return false
+		}
+		seen[n.ID] = true
+		return true
+	})
+	if dup != "" {
+		return invalidf("node id %q is used twice", dup)
+	}
+	if count > lim.nodes() {
+		return invalidf("the tree has %d nodes, over %d", count, lim.nodes())
+	}
+	b, err := json.Marshal(root)
+	if err != nil {
+		return invalidf("the tree does not encode: %v", err)
+	}
+	if len(b) > lim.treeBytes() {
+		return invalidf("the tree is %d bytes, over %d", len(b), lim.treeBytes())
+	}
+	return nil
+}
+
+// Command kinds the agent sends on the ui channel.
+const (
+	KindRender = "render"
+	KindPatch  = "patch"
+	KindClose  = "close"
+)
+
+// Patch operations.
+const (
+	PatchReplace = "replace"
+	PatchUpdate  = "update"
+	PatchInsert  = "insert"
+	PatchRemove  = "remove"
+)
+
+// PatchOp is one operation of a patch.
+type PatchOp struct {
+	Op     string                     `json:"op"`
+	ID     string                     `json:"id,omitempty"`
+	Node   *Node                      `json:"node,omitempty"`
+	Props  map[string]json.RawMessage `json:"props,omitempty"`
+	Parent string                     `json:"parent,omitempty"`
+	Index  *int                       `json:"index,omitempty"`
+}
+
+// Command is one message on the ui channel.
+type Command struct {
+	Fluid   int       `json:"fluid"`
+	Kind    string    `json:"kind"`
+	Tree    *Node     `json:"tree,omitempty"`
+	Ops     []PatchOp `json:"ops,omitempty"`
+	BaseRev *int      `json:"base_rev,omitempty"`
+	// Rev is the revision the command makes. The Surface tool stamps it
+	// before publishing, so the shell knows which tree it now shows.
+	Rev int `json:"rev,omitempty"`
+	// Transition is the agent's animation hint for this command; the shell
+	// reads it, the core passes it through.
+	Transition json.RawMessage `json:"transition,omitempty"`
+}
+
+// ParseCommand decodes a command and checks its shape. Applying it (Apply)
+// checks it against the tree.
+func ParseCommand(raw []byte) (Command, error) {
+	if len(raw) > MaxCommandBytes {
+		return Command{}, invalidf("a command is %d bytes, over %d", len(raw), MaxCommandBytes)
+	}
+	if err := strictKeys(raw); err != nil {
+		return Command{}, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var c Command
+	if err := dec.Decode(&c); err != nil {
+		return Command{}, invalidf("command: %v", err)
+	}
+	if c.Fluid != Version {
+		return Command{}, invalidf("fluid must be %d", Version)
+	}
+	switch c.Kind {
+	case KindRender:
+		if c.Tree == nil || len(c.Ops) > 0 {
+			return Command{}, invalidf("render takes a tree and no ops")
+		}
+	case KindPatch:
+		if c.Tree != nil || len(c.Ops) == 0 {
+			return Command{}, invalidf("patch takes ops and no tree")
+		}
+		if len(c.Ops) > MaxPatchOps {
+			return Command{}, invalidf("a patch has %d ops, over %d", len(c.Ops), MaxPatchOps)
+		}
+	case KindClose:
+		if c.Tree != nil || len(c.Ops) > 0 {
+			return Command{}, invalidf("close takes no tree and no ops")
+		}
+	default:
+		return Command{}, invalidf("kind must be render, patch or close")
+	}
+	return c, nil
+}
+
+// Apply returns the tree after the command, with its revision one higher.
+// It never changes t. A patch whose base_rev is not the tree's revision is
+// refused: it was written against a tree that has moved on.
+func Apply(t Tree, c Command, lim Limits) (Tree, error) {
+	var root *Node
+	switch c.Kind {
+	case KindRender:
+		root = c.Tree.clone()
+	case KindPatch:
+		if t.Root == nil {
+			return Tree{}, invalidf("there is no tree to patch: render first")
+		}
+		if c.BaseRev != nil && *c.BaseRev != t.Rev {
+			return Tree{}, invalidf("base_rev %d is not the current revision %d", *c.BaseRev, t.Rev)
+		}
+		root = t.Root.clone()
+		for i, op := range c.Ops {
+			var err error
+			if root, err = applyOp(root, op); err != nil {
+				return Tree{}, invalidf("op %d: %v", i, err)
+			}
+		}
+	case KindClose:
+		return Tree{Rev: t.Rev + 1}, nil
+	default:
+		return Tree{}, invalidf("kind must be render, patch or close")
+	}
+	if err := Validate(root, lim); err != nil {
+		return Tree{}, err
+	}
+	return Tree{Rev: t.Rev + 1, Root: root}, nil
+}
+
+func applyOp(root *Node, op PatchOp) (*Node, error) {
+	switch op.Op {
+	case PatchReplace:
+		if op.Node == nil {
+			return nil, invalidf("replace needs a node")
+		}
+		n, parent := find(root, op.ID)
+		if n == nil {
+			return nil, invalidf("no node %q", op.ID)
+		}
+		if parent == nil {
+			return op.Node.clone(), nil
+		}
+		parent.Children[indexOf(parent, n)] = op.Node.clone()
+	case PatchUpdate:
+		n, _ := find(root, op.ID)
+		if n == nil {
+			return nil, invalidf("no node %q", op.ID)
+		}
+		if err := updateProps(n, op.Props); err != nil {
+			return nil, err
+		}
+	case PatchInsert:
+		if op.Node == nil {
+			return nil, invalidf("insert needs a node")
+		}
+		parent, _ := find(root, op.Parent)
+		if parent == nil {
+			return nil, invalidf("no parent %q", op.Parent)
+		}
+		if !catalog[parent.Type].container {
+			return nil, invalidf("a %s has no children", parent.Type)
+		}
+		at := len(parent.Children)
+		if op.Index != nil {
+			if *op.Index < 0 || *op.Index > len(parent.Children) {
+				return nil, invalidf("index %d is outside 0..%d", *op.Index, len(parent.Children))
+			}
+			at = *op.Index
+		}
+		kids := append([]*Node{}, parent.Children[:at]...)
+		kids = append(kids, op.Node.clone())
+		parent.Children = append(kids, parent.Children[at:]...)
+	case PatchRemove:
+		n, parent := find(root, op.ID)
+		if n == nil {
+			return nil, invalidf("no node %q", op.ID)
+		}
+		if parent == nil {
+			return nil, invalidf("the root cannot be removed: render a new tree")
+		}
+		i := indexOf(parent, n)
+		parent.Children = append(parent.Children[:i:i], parent.Children[i+1:]...)
+	default:
+		return nil, invalidf("op must be replace, update, insert or remove")
+	}
+	return root, nil
+}
+
+// updateProps merges props into a node: a key set to null is removed. The
+// id, the type and the children are not props; on and bind are, and the node
+// is checked again as a whole afterwards.
+func updateProps(n *Node, props map[string]json.RawMessage) error {
+	if len(props) == 0 {
+		return invalidf("update needs props")
+	}
+	fields := map[string]json.RawMessage{}
+	for k, v := range n.Props {
+		fields[k] = v
+	}
+	if len(n.On) > 0 {
+		b, _ := json.Marshal(n.On)
+		fields["on"] = b
+	}
+	if n.Bind != "" {
+		b, _ := json.Marshal(n.Bind)
+		fields["bind"] = b
+	}
+	for k, v := range props {
+		switch k {
+		case "id", "type", "children":
+			return invalidf("update cannot change %s: replace the node", k)
+		}
+		if isNull(v) {
+			delete(fields, k)
+		} else {
+			fields[k] = v
+		}
+	}
+	fields["id"], _ = json.Marshal(n.ID)
+	fields["type"], _ = json.Marshal(n.Type)
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return invalidf("props do not encode: %v", err)
+	}
+	updated, err := ParseNode(raw)
+	if err != nil {
+		return err
+	}
+	updated.Children = n.Children
+	*n = *updated
+	return nil
+}
+
+func indexOf(parent, n *Node) int {
+	for i, k := range parent.Children {
+		if k == n {
+			return i
+		}
+	}
+	return -1
+}
