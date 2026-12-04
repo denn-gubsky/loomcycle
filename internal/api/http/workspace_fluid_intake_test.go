@@ -349,3 +349,21 @@ func (s *syncRecorder) waitFor(t *testing.T, want string) {
 	}
 	t.Fatalf("the stream never carried %s:\n%s", want, s.body())
 }
+
+// The snapshot the page reads, by GET and on the stream, carries the
+// transition hint of the command that made the revision: without it the
+// page always morphs, whatever the agent asked.
+func TestFluidSurface_TheSnapshotCarriesTheTransitionHint(t *testing.T) {
+	snap, err := snapshotOf(`{"rev":2,"root":{"id":"a","type":"text"},"transition":"fade"}`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(snap)
+	if !strings.Contains(string(b), `"transition":"fade"`) {
+		t.Errorf("snapshot %s lacks the transition", b)
+	}
+	none, _ := snapshotOf(`{"rev":1,"root":{"id":"a","type":"text"}}`, false)
+	if b, _ := json.Marshal(none); strings.Contains(string(b), "transition") {
+		t.Errorf("a revision without a hint sends %s", b)
+	}
+}

@@ -50,7 +50,9 @@
       return;
     }
     tree = snap.tree;
-    transition(snap.transition, () => {
+    // The hint is the revision's: a snapshot of the revision already shown
+    // (a reconnect) is drawn without motion.
+    transition(changed ? snap.transition : "none", () => {
       const keep = new Set();
       root.replaceChildren(build(tree, keep));
       for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);

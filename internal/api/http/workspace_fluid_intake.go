@@ -136,6 +136,9 @@ type fluidSnapshot struct {
 	Rev    int         `json:"rev"`
 	Tree   *fluid.Node `json:"tree"`
 	Closed bool        `json:"closed"`
+	// Transition is the hint of the command that made Rev, for the page
+	// to animate it by; absent, the page morphs.
+	Transition json.RawMessage `json:"transition,omitempty"`
 }
 
 func snapshotOf(stored string, closed bool) (fluidSnapshot, error) {
@@ -143,7 +146,7 @@ func snapshotOf(stored string, closed bool) (fluidSnapshot, error) {
 	if err != nil {
 		return fluidSnapshot{}, err
 	}
-	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed}, nil
+	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Transition: t.Transition}, nil
 }
 
 func fluidTreeAnswer(w http.ResponseWriter, stored string, closed bool) {

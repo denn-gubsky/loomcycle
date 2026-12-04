@@ -439,3 +439,26 @@ func TestCheckMessage_ComparesAChoicesNumberExactly(t *testing.T) {
 	wantInvalid(t, ev(`1e1000000000`), "not the choice's value")
 	wantInvalid(t, ev(`9007199254740993`+strings.Repeat("0", maxNumberLength)+`e-100`), "not the choice's value")
 }
+
+// The tree a command makes keeps that command's transition hint, so the
+// page that draws the revision animates it as the agent asked; the next
+// command's own hint (or none) replaces it.
+func TestApply_TheTreeKeepsItsCommandsTransition(t *testing.T) {
+	c, err := ParseCommand([]byte(`{"fluid":1,"kind":"render","tree":{"id":"a","type":"text","text":"hi"},"transition":{"kind":"fade","ms":150}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := Apply(Tree{}, c, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(tr)
+	back, err := ParseTree(b)
+	if err != nil || string(back.Transition) != `{"kind":"fade","ms":150}` {
+		t.Fatalf("stored tree %s; transition %s, %v", b, back.Transition, err)
+	}
+	next, err := patch(t, back, `[{"op":"update","id":"a","props":{"text":"there"}}]`)
+	if err != nil || next.Transition != nil {
+		t.Errorf("a patch without a hint kept %s, %v", next.Transition, err)
+	}
+}

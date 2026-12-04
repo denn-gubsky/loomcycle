@@ -10,6 +10,10 @@ import (
 type Tree struct {
 	Rev  int   `json:"rev"`
 	Root *Node `json:"root,omitempty"`
+	// Transition is the hint of the command that made this revision. The
+	// page follows the stored tree, not the commands, so the hint is kept
+	// here for it to animate the revision as the agent asked.
+	Transition json.RawMessage `json:"transition,omitempty"`
 }
 
 // ParseTree reads a stored tree.
@@ -165,7 +169,7 @@ func Apply(t Tree, c Command, lim Limits) (Tree, error) {
 	if err := Validate(root, lim); err != nil {
 		return Tree{}, err
 	}
-	return Tree{Rev: t.Rev + 1, Root: root}, nil
+	return Tree{Rev: t.Rev + 1, Root: root, Transition: c.Transition}, nil
 }
 
 func applyOp(root *Node, op PatchOp) (*Node, error) {
