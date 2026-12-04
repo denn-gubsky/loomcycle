@@ -1,5 +1,7 @@
 import type { ProcessSample, SummaryBucket } from "../../api";
+import { formattersFor, type Formatters } from "@loomcycle/i18n/catalog";
 import type { Series, SeriesPoint } from "../../components/activity/LineChart";
+import { dateTimeFormat } from "../../lib/intlDate";
 
 // The Activity page's metrics, the series each one charts and the numbers its
 // list row and detail show. Kept out of the view so the arithmetic is tested on
@@ -12,55 +14,20 @@ export type MetricKey = "memory" | "runs" | "cpu" | "goroutines" | "heap" | "hos
 
 export interface MetricDef {
   key: MetricKey;
-  label: string;
   // The summary endpoint (1h / 24h / 7d) buckets only memory, CPU and active
   // runs; these exist only in the live window.
   liveOnly: boolean;
-  about: string;
 }
 
+// The metrics, in list order. Their names and descriptions are in the catalog
+// (i18n/en/cost.ts: cost.activity.metric.<key>.label / .about).
 export const METRICS: MetricDef[] = [
-  {
-    key: "memory",
-    label: "memory",
-    liveOnly: false,
-    about:
-      "The loomcycle process's resident memory, against the number of agents running. Memory that climbs while the agent count stays flat is the shape of a leak.",
-  },
-  {
-    key: "runs",
-    label: "runs",
-    liveOnly: false,
-    about:
-      "Runs executing now, and runs admitted but waiting for a slot. A queue that stays above zero means the concurrency caps are the bottleneck. The 1h, 24h and 7d windows keep only the peak of active runs per bucket.",
-  },
-  {
-    key: "cpu",
-    label: "CPU",
-    liveOnly: false,
-    about:
-      "CPU used by the loomcycle process, in percent of one core summed over cores. The 1h, 24h and 7d windows show the 95th percentile of each bucket. The host's CPU can be drawn over it when the server collects host metrics.",
-  },
-  {
-    key: "goroutines",
-    label: "goroutines",
-    liveOnly: true,
-    about:
-      "Goroutines in the Go runtime. A count that only grows, run after run, is a goroutine leak.",
-  },
-  {
-    key: "heap",
-    label: "heap",
-    liveOnly: true,
-    about:
-      "The Go heap: bytes allocated to live objects, and bytes held in in-use spans. A wide gap between them is fragmentation the runtime has not returned.",
-  },
-  {
-    key: "host-memory",
-    label: "host memory",
-    liveOnly: true,
-    about: "Memory on the host, used and available, as the operating system reports it.",
-  },
+  { key: "memory", liveOnly: false },
+  { key: "runs", liveOnly: false },
+  { key: "cpu", liveOnly: false },
+  { key: "goroutines", liveOnly: true },
+  { key: "heap", liveOnly: true },
+  { key: "host-memory", liveOnly: true },
 ];
 
 // Series colours. Accent / running / muted are theme-aware design tokens (inline
@@ -86,12 +53,48 @@ export interface MetricData {
   showHost: boolean;
 }
 
-const mbTick = (v: number) => `${v.toFixed(0)} MB`;
-const countTick = (v: number) => v.toFixed(0);
+const EN = formattersFor("en");
+
+// SeriesId names a series a chart draws; its words are in the catalog
+// (cost.activity.series.<id>). The English here is the default.
+export type SeriesId = keyof typeof EN_SERIES;
+export const EN_SERIES = {
+  memory: "memory",
+  memoryMean: "memory (mean)",
+  activeAgents: "active agents",
+  activeAgentsMax: "active agents (max)",
+  active: "active",
+  queued: "queued",
+  activeMax: "active (max)",
+  processCpu: "process CPU",
+  processCpuP95: "process CPU (p95)",
+  hostCpu: "host CPU",
+  goroutines: "goroutines",
+  heapAlloc: "heap alloc",
+  heapInUse: "heap in use",
+  used: "used",
+  available: "available",
+} as const;
+
+const unit = (f: Formatters, v: number, u: "megabyte" | "gigabyte" | "percent", digits: number) =>
+  f.number(u === "percent" ? v / 100 : v, {
+    style: u === "percent" ? "percent" : "unit",
+    ...(u === "percent" ? {} : { unit: u, unitDisplay: "short" as const }),
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
 
 // metricChart builds the series one metric draws. The first series is always the
-// metric's own: its points are what the list row and the stats read.
-export function metricChart(key: MetricKey, d: MetricData): MetricChart {
+// metric's own: its points are what the list row and the stats read. f writes
+// the axis numbers and label the series' names (both English by default).
+export function metricChart(
+  key: MetricKey,
+  d: MetricData,
+  f: Formatters = EN,
+  label: (id: SeriesId) => string = (id) => EN_SERIES[id],
+): MetricChart {
+  const mbTick = (v: number) => unit(f, v, "megabyte", 0);
+  const countTick = (v: number) => f.number(Math.round(v));
   const live = d.mode === "live";
   const s = d.samples;
   const b = d.buckets;
@@ -100,12 +103,12 @@ export function metricChart(key: MetricKey, d: MetricData): MetricChart {
       return {
         series: [
           {
-            label: live ? "memory" : "memory (mean)",
+            label: live ? label("memory") : label("memoryMean"),
             color: C_ACCENT,
             points: live ? s.map((x) => pt(x.sampled_at, bytesToMB(x.loomcycle_rss_bytes))) : b.map((x) => pt(x.at, bytesToMB(x.mean_rss_bytes))),
           },
           {
-            label: live ? "active agents" : "active agents (max)",
+            label: live ? label("activeAgents") : label("activeAgentsMax"),
             color: C_ORANGE,
             yAxis: "right",
             points: live ? s.map((x) => pt(x.sampled_at, x.active_runs)) : b.map((x) => pt(x.at, x.active_runs_max)),
@@ -118,16 +121,16 @@ export function metricChart(key: MetricKey, d: MetricData): MetricChart {
       return {
         series: live
           ? [
-              { label: "active", color: C_RUNNING, fill: true, points: s.map((x) => pt(x.sampled_at, x.active_runs)) },
-              { label: "queued", color: C_ACCENT, fill: true, points: s.map((x) => pt(x.sampled_at, x.queued_runs)) },
+              { label: label("active"), color: C_RUNNING, fill: true, points: s.map((x) => pt(x.sampled_at, x.active_runs)) },
+              { label: label("queued"), color: C_ACCENT, fill: true, points: s.map((x) => pt(x.sampled_at, x.queued_runs)) },
             ]
-          : [{ label: "active (max)", color: C_RUNNING, fill: true, points: b.map((x) => pt(x.at, x.active_runs_max)) }],
+          : [{ label: label("activeMax"), color: C_RUNNING, fill: true, points: b.map((x) => pt(x.at, x.active_runs_max)) }],
         yLeftFormat: countTick,
       };
     case "cpu": {
       const series: Series[] = [
         {
-          label: live ? "process CPU" : "process CPU (p95)",
+          label: live ? label("processCpu") : label("processCpuP95"),
           color: C_ACCENT,
           points: live
             ? s.map((x) => pt(x.sampled_at, x.loomcycle_cpu_pct_x100 / 100))
@@ -137,23 +140,23 @@ export function metricChart(key: MetricKey, d: MetricData): MetricChart {
       // The summary endpoint does not bucket the host's CPU.
       if (live && d.showHost) {
         series.push({
-          label: "host CPU",
+          label: label("hostCpu"),
           color: C_MUTED,
           points: s.filter((x) => x.system_cpu_pct_x100 != null).map((x) => pt(x.sampled_at, (x.system_cpu_pct_x100 as number) / 100)),
         });
       }
-      return { series, yLeftFormat: (v) => `${v.toFixed(0)}%`, yLeftDomain: [0, 100] };
+      return { series, yLeftFormat: (v) => unit(f, v, "percent", 0), yLeftDomain: [0, 100] };
     }
     case "goroutines":
       return {
-        series: [{ label: "goroutines", color: C_GREEN, points: live ? s.map((x) => pt(x.sampled_at, x.loomcycle_num_goroutines)) : [] }],
+        series: [{ label: label("goroutines"), color: C_GREEN, points: live ? s.map((x) => pt(x.sampled_at, x.loomcycle_num_goroutines)) : [] }],
         yLeftFormat: countTick,
       };
     case "heap":
       return {
         series: [
-          { label: "heap alloc", color: C_ACCENT, points: live ? s.map((x) => pt(x.sampled_at, bytesToMB(x.loomcycle_heap_alloc_bytes))) : [] },
-          { label: "heap in use", color: C_VIOLET, points: live ? s.map((x) => pt(x.sampled_at, bytesToMB(x.loomcycle_heap_inuse_bytes))) : [] },
+          { label: label("heapAlloc"), color: C_ACCENT, points: live ? s.map((x) => pt(x.sampled_at, bytesToMB(x.loomcycle_heap_alloc_bytes))) : [] },
+          { label: label("heapInUse"), color: C_VIOLET, points: live ? s.map((x) => pt(x.sampled_at, bytesToMB(x.loomcycle_heap_inuse_bytes))) : [] },
         ],
         yLeftFormat: mbTick,
       };
@@ -161,9 +164,9 @@ export function metricChart(key: MetricKey, d: MetricData): MetricChart {
       const withMem = live ? s.filter((x) => x.system_mem_used_mb != null) : [];
       return {
         series: [
-          { label: "used", color: C_ORANGE, points: withMem.map((x) => pt(x.sampled_at, x.system_mem_used_mb as number)) },
+          { label: label("used"), color: C_ORANGE, points: withMem.map((x) => pt(x.sampled_at, x.system_mem_used_mb as number)) },
           {
-            label: "available",
+            label: label("available"),
             color: C_GREEN,
             points: withMem.filter((x) => x.system_mem_available_mb != null).map((x) => pt(x.sampled_at, x.system_mem_available_mb as number)),
           },
@@ -175,16 +178,16 @@ export function metricChart(key: MetricKey, d: MetricData): MetricChart {
 }
 
 // formatValue renders one of a metric's own values (its first series) in its unit.
-export function formatValue(key: MetricKey, v: number): string {
+export function formatValue(key: MetricKey, v: number, f: Formatters = EN): string {
   switch (key) {
     case "memory":
     case "heap":
     case "host-memory":
-      return formatMB(v);
+      return formatMB(v, f);
     case "cpu":
-      return `${v.toFixed(1)}%`;
+      return unit(f, v, "percent", 1);
     default:
-      return Math.round(v).toLocaleString();
+      return f.number(Math.round(v));
   }
 }
 
@@ -229,22 +232,21 @@ export function readMode(v: string | null): ActivityMode {
   return v === "1h" || v === "24h" || v === "7d" ? v : "live";
 }
 
-export function windowText(mode: ActivityMode): string {
-  return mode === "live" ? "the last 15 minutes, every 5 s" : `the last ${mode}, in buckets`;
+export function formatMB(v: number, f: Formatters = EN): string {
+  return v >= 1024 ? unit(f, v / 1024, "gigabyte", 2) : unit(f, v, "megabyte", 0);
 }
 
-export function formatMB(v: number): string {
-  return v >= 1024 ? `${(v / 1024).toFixed(2)} GB` : `${v.toFixed(0)} MB`;
-}
-
-export function xFormatForMode(mode: ActivityMode) {
-  return (t: number) => {
-    const d = new Date(t);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    if (mode === "live" || mode === "1h") return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-    if (mode === "24h") return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
+// xFormatForMode writes a chart time in the page's locale, on a 24-hour clock
+// as the chart always has: seconds in the short windows, the date in the week.
+export function xFormatForMode(mode: ActivityMode, f: Formatters = EN) {
+  const opts: Intl.DateTimeFormatOptions =
+    mode === "live" || mode === "1h"
+      ? { hour: "2-digit", minute: "2-digit", second: "2-digit" }
+      : mode === "24h"
+        ? { hour: "2-digit", minute: "2-digit" }
+        : { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" };
+  const dtf = dateTimeFormat(f, { ...opts, hourCycle: "h23" });
+  return (t: number) => dtf.format(new Date(t));
 }
 
 function pt(iso: string, y: number): SeriesPoint {

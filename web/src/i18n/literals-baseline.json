@@ -2,13 +2,11 @@
   ".": 1,
   "components": 770,
   "components/access": 208,
-  "components/activity": 5,
   "components/console": 1,
-  "pages": 666,
+  "pages": 580,
   "pages/channels": 62,
   "pages/integrations": 17,
   "pages/ontology": 236,
   "pages/review": 106,
-  "pages/usage": 66,
   "pages/users": 11
 }

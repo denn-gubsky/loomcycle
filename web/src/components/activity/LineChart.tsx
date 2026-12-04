@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import type { Formatters } from "@loomcycle/i18n/catalog";
+import { useCostT } from "../../i18n/cost";
+import { dateTimeFormat } from "../../lib/intlDate";
 
 // LineChart — hand-rolled SVG time series chart used by the
 // Activity Monitor tab. Zero dependencies. Supports:
@@ -62,12 +66,17 @@ export default function LineChart({
   series,
   yLeftDomain,
   yRightDomain,
-  yLeftFormat = formatNumber,
-  yRightFormat = formatNumber,
-  xFormat = formatTimeHMS,
+  yLeftFormat: yLeftFormatProp,
+  yRightFormat: yRightFormatProp,
+  xFormat: xFormatProp,
   height = 180,
   gapThresholdMs = 30_000,
 }: LineChartProps) {
+  const t = useCostT();
+  const f = useFormat();
+  const yLeftFormat = yLeftFormatProp ?? ((v: number) => formatNumber(f, v));
+  const yRightFormat = yRightFormatProp ?? ((v: number) => formatNumber(f, v));
+  const xFormat = useMemo(() => xFormatProp ?? timeHMS(f), [xFormatProp, f]);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<{ x: number; t: number } | null>(null);
@@ -304,7 +313,7 @@ export default function LineChart({
       )}
 
       {!hasAnyPoints && (
-        <div className="line-chart-empty">awaiting first sample…</div>
+        <div className="line-chart-empty">{t("cost.activity.awaitingSample")}</div>
       )}
     </div>
   );
@@ -451,15 +460,14 @@ function makeYTicks(domain: [number, number]): number[] {
   return out;
 }
 
-function formatNumber(v: number): string {
-  if (Math.abs(v) >= 1000) return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
-  if (Math.abs(v) >= 10) return v.toFixed(0);
-  if (Math.abs(v) >= 1) return v.toFixed(1);
-  return v.toFixed(2);
+function formatNumber(f: Formatters, v: number): string {
+  const a = Math.abs(v);
+  const digits = a >= 10 ? 0 : a >= 1 ? 1 : 2;
+  return f.number(v, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: a >= 1000 });
 }
 
-function formatTimeHMS(t: number): string {
-  const d = new Date(t);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+// timeHMS is the default tick: a 24-hour clock with seconds, in the page's locale.
+function timeHMS(f: Formatters): (t: number) => string {
+  const dtf = dateTimeFormat(f, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  return (t) => dtf.format(new Date(t));
 }
