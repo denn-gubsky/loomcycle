@@ -385,7 +385,18 @@ def make_handler(surface, root_dir):
 
         def do_POST(self):
             p = self.path_only()
-            n = int(self.headers.get("Content-Length") or 0)
+            # Only the page's own fetch posts here: application/json, which
+            # a cross-site form cannot send without a preflight this server
+            # never answers.
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                return self.send(415, {"error": "unsupported_media_type"})
+            try:
+                n = int(self.headers.get("Content-Length") or "")
+            except ValueError:
+                return self.send(411, {"error": "length_required"})
+            if n < 0:
+                return self.send(400, {"error": "invalid_length"})
             if n > MAX_BODY:
                 return self.send(413, {"error": "too_large"})
             try:

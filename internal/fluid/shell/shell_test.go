@@ -465,3 +465,62 @@ func TestCommand_RunsTheShellIsolatedOnThePort(t *testing.T) {
 		}
 	}
 }
+
+// The page's posts are its own fetches: a form another site submits
+// (text/plain, no preflight) and a length the server cannot bound are
+// refused before anything is read or published.
+func TestShell_RefusesPostsThePageDidNotMake(t *testing.T) {
+	link := newFakeLink()
+	ls := linkServer(t, link)
+	sh := start(t, workspace(t), ls)
+	link.send(render1)
+	sh.waitRev(t, 1)
+	post := func(ctype, length, body string) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, sh.base+"/event", strings.NewReader(body))
+		req.Header.Set("Content-Type", ctype)
+		if length != "" {
+			req.Header.Set("Content-Length", length)
+			req.ContentLength = -1
+			req.TransferEncoding = nil
+		}
+		raw, err := net.Dial("tcp", strings.TrimPrefix(sh.base, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = raw.Close() }()
+		// A server that reads an unbounded body waits for an end that
+		// never comes: fail, never hang.
+		_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+		hdr := "POST /event HTTP/1.1\r\nHost: x\r\nContent-Type: " + ctype + "\r\n"
+		if length != "" {
+			hdr += "Content-Length: " + length + "\r\n"
+		}
+		hdr += "Connection: close\r\n\r\n" + body
+		if _, err := raw.Write([]byte(hdr)); err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.ReadResponse(bufio.NewReader(raw), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	ev := `{"node":"yes","name":"choose","value":true}`
+	if code := post("text/plain", fmt.Sprint(len(ev)), ev); code != http.StatusUnsupportedMediaType {
+		t.Errorf("text/plain: %d, want 415", code)
+	}
+	if code := post("application/json", "-1", ev); code != http.StatusBadRequest {
+		t.Errorf("a negative length: %d, want 400", code)
+	}
+	if code := post("application/json", "", ev); code != http.StatusLengthRequired {
+		t.Errorf("no length: %d, want 411", code)
+	}
+	if n := len(link.publishedOn("events")); n != 0 {
+		t.Fatalf("%d refused posts were published", n)
+	}
+	if code := post("application/json; charset=utf-8", fmt.Sprint(len(ev)), ev); code != http.StatusAccepted {
+		t.Errorf("the page's own post: %d, want 202", code)
+	}
+}
