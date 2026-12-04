@@ -2285,17 +2285,7 @@ button.primary:disabled {
   word-break: break-word;
 }
 
-.activity-toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.activity-toolbar-label {
-  color: var(--fg-soft);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
+/* Activity (/activity): the window switch, the chart and its legend. */
 .mode-tabs {
   display: flex;
   background: var(--bg);
@@ -2322,100 +2312,37 @@ button.primary:disabled {
   background: var(--bg-soft-2);
   color: var(--fg);
 }
-.toggle {
-  background: var(--bg);
-  color: var(--fg-soft);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 10px;
-  font-size: 12px;
-  font-family: var(--mono);
-  cursor: pointer;
+.activity-chart {
+  min-height: 280px;
 }
-.toggle.on {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
-}
-.toggle:hover:not(:disabled):not(.disabled) {
-  background: var(--bg-soft-2);
-  color: var(--fg);
-}
-.toggle.on:hover {
-  background: var(--accent);
-  color: white;
-}
-.toggle:disabled,
-.toggle.disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.activity-toolbar-status {
-  margin-left: auto;
-  color: var(--fg-soft);
-  font-size: 11px;
-  font-family: var(--mono);
-}
-
-.activity-grid {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-  gap: 12px;
-  padding-bottom: 12px;
-}
-
-.chart-card {
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 220px;
-}
-.chart-card-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.chart-card-title {
-  font-size: 13px;
-  color: var(--fg);
-  font-weight: 600;
-}
-.chart-card-current {
-  font-family: var(--mono);
-  font-size: 13px;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-.chart-card-body {
-  flex: 1;
-  min-height: 180px;
-  position: relative;
-}
-.chart-card-legend {
+.activity-legend {
+  margin-bottom: var(--lc-space-2);
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-  font-size: 11px;
+  font-size: var(--lc-text-xs);
   color: var(--fg-soft);
 }
-.legend-entry {
+.activity-legend-entry {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
-.legend-swatch {
+.activity-legend-swatch {
   display: inline-block;
   width: 8px;
   height: 8px;
   border-radius: 2px;
+}
+.etree-count.activity-count-off {
+  font-style: italic;
+}
+.activity-host-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
 }
 
 .metrics-disabled {
@@ -2437,28 +2364,6 @@ button.primary:disabled {
   line-height: 1.6;
 }
 .metrics-disabled code {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  padding: 1px 6px;
-  font-family: var(--mono);
-  color: var(--fg);
-}
-
-/* Note card rendered when 'advanced' is on but mode != live —
- * diagnostic series aren't bucketed by the summary endpoint. */
-.advanced-window-note {
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 6px;
-}
-.advanced-window-note p {
-  color: var(--fg-soft);
-  font-size: 12px;
-  line-height: 1.5;
-  margin: 0;
-}
-.advanced-window-note code {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 3px;
