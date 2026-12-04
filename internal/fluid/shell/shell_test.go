@@ -39,3 +39,53 @@ func TestPage_TalksOnlyToTheCoresPaths(t *testing.T) {
 		}
 	}
 }
+
+// RFC HM P3: the host channel. The page takes a message only from its
+// parent and only the two types a client sends, and answers with the four
+// it may; nothing a message says is run or parsed as HTML.
+func TestPage_HostChannelTakesOnlyItsParentsContext(t *testing.T) {
+	js, _, _ := Asset("/shell.js")
+	src := string(js)
+	for _, want := range []string{
+		`e.source !== window.parent`, `d.fluidHost !== 1`, `d.type === "context"`, `d.type === "visibility"`,
+		`type: "ready"`, `type: "size"`, `type: "title"`, `type: "attention"`,
+		`function cleanTokens(`, `"--lc-" + name`, `url\(|expression\(|@import`, `/^[a-z0-9-]{1,48}$/`,
+		`$host\.(locale|color_scheme|width|height|reduced_motion|visible)`, "ResizeObserver",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("shell.js lacks %s", want)
+		}
+	}
+	for _, gone := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "new Function", "document.write", "location.href ="} {
+		if strings.Contains(src, gone) {
+			t.Errorf("shell.js uses %s", gone)
+		}
+	}
+}
+
+// The stylesheet reads the fixed set of the client's tokens the Surface
+// help lists, each with the shell's own value to fall back on.
+func TestPage_StylesheetReadsTheHostTokens(t *testing.T) {
+	css, _, _ := Asset("/shell.css")
+	src := string(css)
+	for _, name := range []string{"accent", "accent-fg", "bg", "fg", "muted", "card", "border", "radius", "font-body", "font-heading"} {
+		if !strings.Contains(src, "var(--lc-"+name+",") {
+			t.Errorf("shell.css does not read --lc-%s with a fallback", name)
+		}
+	}
+	for _, want := range []string{`[data-theme="dark"]`, `[data-motion="reduce"]`, `:not([data-motion="full"])`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("shell.css lacks %s", want)
+		}
+	}
+}
+
+// The host channel needs no source beyond the page's own: postMessage is no
+// fetch, and tokens are set through the CSSOM.
+func TestPolicy_StaysTheOwnSourcesOnly(t *testing.T) {
+	want := "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+	if Policy != want {
+		t.Errorf("Policy = %q", Policy)
+	}
+}
