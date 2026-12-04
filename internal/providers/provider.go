@@ -1320,7 +1320,24 @@ type ChannelEventInfo struct {
 	// every other event, and omitted.
 	Listener bool `json:"listener,omitempty"`
 	Wake     bool `json:"wake,omitempty"`
+	// Publisher is who published the message, as stored: the id the run's
+	// channel_input transcript row holds. PublisherKind classifies it:
+	// "app" (a workspace's application) or "runtime" on a workspace's own
+	// channel, "subject" anywhere else (RFC HL Amendment 1, G40). Both on
+	// a listener's delivery only.
+	Publisher     string `json:"publisher,omitempty"`
+	PublisherKind string `json:"publisher_kind,omitempty"`
+	// Payload is the message's whole JSON when it is at most
+	// MaxDeliveryPayloadBytes (RFC HL Amendment 1, G41), on a listener's
+	// delivery only; PayloadPreview stays on every event. The content is
+	// the publisher's, untrusted: render it as text.
+	Payload json.RawMessage `json:"payload,omitempty"`
 }
+
+// MaxDeliveryPayloadBytes bounds the payload a listener's channel_delivery
+// carries whole: a FluidUI text of its default 2000 characters, in any
+// script, fits.
+const MaxDeliveryPayloadBytes = 16 << 10
 
 // InterruptionEventInfo is the structured payload on
 // EventInterruptionPending (v0.8.16). Carries enough for the Web UI

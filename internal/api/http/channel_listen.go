@@ -429,6 +429,8 @@ func (l *runListener) onChannel(m steer.Message) error {
 			Channel: b.Channel, MessageID: it.ID, Scope: ch.Scope, ScopeID: ch.ScopeID,
 			PayloadBytes: len(it.Payload), PayloadPreview: previewOf(it.Payload), Cursor: it.ID,
 			Listener: true, Wake: b.Wake,
+			Publisher: it.Publisher, PublisherKind: wsspec.PublisherKind(b.Stored, it.Publisher),
+			Payload: deliveryPayload(it.Payload),
 		}})
 	}
 	return nil
@@ -455,6 +457,16 @@ func (l *runListener) stopIfAny() {
 	if l != nil {
 		l.stop()
 	}
+}
+
+// deliveryPayload is a listener delivery's whole payload, when it is JSON
+// of at most providers.MaxDeliveryPayloadBytes (RFC HL Amendment 1, G41);
+// nil otherwise, and the event carries the preview alone.
+func deliveryPayload(s string) json.RawMessage {
+	if s == "" || len(s) > providers.MaxDeliveryPayloadBytes || !json.Valid([]byte(s)) {
+		return nil
+	}
+	return json.RawMessage(s)
 }
 
 // previewOf is the first 200 characters of a payload, as subscribe's events

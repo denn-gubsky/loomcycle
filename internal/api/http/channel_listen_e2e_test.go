@@ -143,6 +143,13 @@ func TestChannelListen_AWakingMessageWakesAParkedRun(t *testing.T) {
 	if !strings.Contains(tr, rowChannelInput) || !strings.Contains(tr, `"listener":true`) {
 		t.Errorf("the transcript lacks the channel_input row or a listener's channel_delivery:\n%s", tr)
 	}
+	// RFC HL Amendment 1: the delivery names its publisher and carries the
+	// whole payload, so a client can show who woke the run and what they said.
+	for _, want := range []string{`"publisher":"bob"`, `"publisher_kind":"subject"`, `"payload":{"guess":"owl"}`} {
+		if !strings.Contains(tr, want) {
+			t.Errorf("the listener's channel_delivery lacks %s:\n%s", want, tr)
+		}
+	}
 	key := store.ChannelCursorKey{Channel: "app/events", Scope: store.MemoryScopeTenant, Subscriber: store.ChannelRunSubscriber(run.ID)}
 	waitFor(t, "the run's cursor to move", func() bool {
 		c, err := h.st.ChannelCommittedCursorAs(context.Background(), key)

@@ -5750,8 +5750,15 @@ type ChannelEventInfo struct {
 	Cursor         string                 `protobuf:"bytes,8,opt,name=cursor,proto3" json:"cursor,omitempty"`                                       // channel_delivery: the cursor after this message
 	Listener       bool                   `protobuf:"varint,9,opt,name=listener,proto3" json:"listener,omitempty"`                                  // a delivery to a listening run (RFC HL)
 	Wake           bool                   `protobuf:"varint,10,opt,name=wake,proto3" json:"wake,omitempty"`                                         // the run listens to the channel with wake
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// On a listener's delivery (RFC HL Amendment 1): who published, as
+	// stored, and its kind (app | runtime on a workspace's own channel,
+	// subject elsewhere); and the message's whole JSON when it is at most
+	// 16 KiB, as text. The payload is the publisher's, untrusted.
+	Publisher     string `protobuf:"bytes,11,opt,name=publisher,proto3" json:"publisher,omitempty"`
+	PublisherKind string `protobuf:"bytes,12,opt,name=publisher_kind,json=publisherKind,proto3" json:"publisher_kind,omitempty"`
+	Payload       string `protobuf:"bytes,13,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChannelEventInfo) Reset() {
@@ -5852,6 +5859,27 @@ func (x *ChannelEventInfo) GetWake() bool {
 		return x.Wake
 	}
 	return false
+}
+
+func (x *ChannelEventInfo) GetPublisher() string {
+	if x != nil {
+		return x.Publisher
+	}
+	return ""
+}
+
+func (x *ChannelEventInfo) GetPublisherKind() string {
+	if x != nil {
+		return x.PublisherKind
+	}
+	return ""
+}
+
+func (x *ChannelEventInfo) GetPayload() string {
+	if x != nil {
+		return x.Payload
+	}
+	return ""
 }
 
 // InterruptionInfo is the type=interruption_pending payload. Mirrors
@@ -20807,7 +20835,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\btrace_id\x18\x19 \x01(\tR\atraceId\x123\n" +
 	"\asurface\x18\x1a \x01(\v2\x19.loomcycle.v1.SurfaceInfoR\asurface\x12B\n" +
 	"\finterruption\x18\x1b \x01(\v2\x1e.loomcycle.v1.InterruptionInfoR\finterruption\x128\n" +
-	"\achannel\x18\x1c \x01(\v2\x1e.loomcycle.v1.ChannelEventInfoR\achannel\"\xb9\x02\n" +
+	"\achannel\x18\x1c \x01(\v2\x1e.loomcycle.v1.ChannelEventInfoR\achannel\"\x98\x03\n" +
 	"\x10ChannelEventInfo\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x12\x1d\n" +
 	"\n" +
@@ -20820,7 +20848,10 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06cursor\x18\b \x01(\tR\x06cursor\x12\x1a\n" +
 	"\blistener\x18\t \x01(\bR\blistener\x12\x12\n" +
 	"\x04wake\x18\n" +
-	" \x01(\bR\x04wake\"\x91\x02\n" +
+	" \x01(\bR\x04wake\x12\x1c\n" +
+	"\tpublisher\x18\v \x01(\tR\tpublisher\x12%\n" +
+	"\x0epublisher_kind\x18\f \x01(\tR\rpublisherKind\x12\x18\n" +
+	"\apayload\x18\r \x01(\tR\apayload\"\x91\x02\n" +
 	"\x10InterruptionInfo\x12!\n" +
 	"\finterrupt_id\x18\x01 \x01(\tR\vinterruptId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
