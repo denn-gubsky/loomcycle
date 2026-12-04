@@ -126,7 +126,7 @@ const ALLOW = [
   "ANTHROPIC_API_KEY",
   "invoice-signing",
   "ed25519",
-  "https://docs.example.com/mcp",
+  /https:\/\/docs\.example\.com\/mcp/,
   "ada@example.com",
   "docs",
   "bot",
