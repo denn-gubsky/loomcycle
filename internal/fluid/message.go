@@ -3,24 +3,26 @@ package fluid
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"unicode/utf8"
 )
 
-// The channels a surface declares on its workspace (RFC HM §1).
+// The channels a surface declares on its workspace (RFC HM §1, Amendment
+// 2). The core publishes on all three, for the person using the surface.
 const (
-	// ChannelUI carries the agent's commands to the shell.
-	ChannelUI = "ui"
 	// ChannelEvents carries events the tree marked wake.
 	ChannelEvents = "events"
-	// ChannelInput carries the other events, and the shell's ready and
-	// error notices; they wait for the run's next turn.
+	// ChannelInput carries the other events; they wait for the run's next
+	// turn.
 	ChannelInput = "input"
-	// ChannelState keeps the shell's latest state: one message, replaced.
+	// ChannelState keeps the person's latest bound input and host context:
+	// one message, replaced.
 	ChannelState = "state"
 )
 
 // Channels lists them in declaration order.
-var Channels = []string{ChannelUI, ChannelEvents, ChannelInput, ChannelState}
+var Channels = []string{ChannelEvents, ChannelInput, ChannelState}
 
 // Message kinds the shell publishes.
 const (
@@ -208,4 +210,32 @@ func checkState(t Tree, raw []byte) error {
 		}
 	}
 	return nil
+}
+
+// ErrNoNode is an event of a node the tree does not have: the page that sent
+// it shows an older tree.
+var ErrNoNode = errors.New("fluid: no such node")
+
+// EventChannel is the channel an event of node goes on: events when the
+// node's on entry for name wakes the agent, input when not. It refuses a
+// node the tree lacks (wrapping ErrNoNode) and an event the node does not
+// declare. The core's intake uses it to place the person's event (RFC HM
+// Amendment 1).
+func EventChannel(t Tree, node, name string) (string, error) {
+	if t.Root == nil {
+		return "", invalidf("the surface shows no tree")
+	}
+	n, _ := find(t.Root, node)
+	if n == nil {
+		return "", fmt.Errorf("%w: %q", ErrNoNode, node)
+	}
+	for _, g := range sortedKeys(n.On) {
+		if h := n.On[g]; h.Event == name {
+			if h.Wake {
+				return ChannelEvents, nil
+			}
+			return ChannelInput, nil
+		}
+	}
+	return "", invalidf("node %q declares no event %q", node, name)
 }

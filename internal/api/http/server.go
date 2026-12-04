@@ -76,6 +76,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/webui"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
@@ -545,6 +546,9 @@ type Server struct {
 	// exposures serves /v1/workspaces/exposures/… (RFC GW §5.3); nil while
 	// workspace.mode is off, and the route then answers 404.
 	exposures *exposureHandler
+	// fluidLink publishes a FluidUI surface's events for the person (RFC
+	// HM Amendment 1); nil while the link is off.
+	fluidLink *workspacelink.Handler
 	// frameCreds keeps a page frame capability's resolved credential for
 	// at most 30 s (RFC HI §1).
 	frameCreds exposureFrameCache
@@ -1290,6 +1294,10 @@ func (s *Server) SetWorkspaceExposures(x workspaceExposures, c config.WorkspaceE
 	s.exposures.expiry = s.exposureSocketExpiry
 	// A frame's capability (RFC HI §1): the route checks its life.
 	s.exposures.frame = s.exposureFrameAdmission
+	// A FluidUI surface is served by the core (RFC HM Amendments 1, 2). The
+	// link's handler is set later in boot (SetFluidIntake), so it is read
+	// at each request, never captured here.
+	s.exposures.fluid = s.fluidSurface
 }
 
 // exposureFrameAdmission verifies a frame request's capability for the

@@ -91,6 +91,34 @@ func TestSurfaceCheck_NoProgramPublishesOnASurfacesChannels(t *testing.T) {
 	}
 }
 
+// The core's intake publishes the person's checked event under their own
+// id, within the channel's declaration and the link's bounds.
+func TestHandlerPublishPerson_WritesUnderThePersonWithinTheBounds(t *testing.T) {
+	h, st, row := surfaceHarness(t, surfaceTree)
+	ctx := context.Background()
+	ev := []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)
+	if a := h.PublishPerson(ctx, row, "events", ev, "alice"); a.Status != http.StatusAccepted {
+		t.Fatalf("the person's event: %d %s", a.Status, a.Body)
+	}
+	msgs, err := st.ChannelPeek(ctx, "acme", wsspec.StoredName("ws1", "events"), store.MemoryScopeTenant, "", "", 10)
+	if err != nil || len(msgs) != 1 || msgs[0].PublishedByUserID != wsspec.PersonPublisher("alice") {
+		t.Fatalf("stored %+v, %v; want one message published for the person alice", msgs, err)
+	}
+	if a := h.PublishPerson(ctx, row, "ui", ev, "alice"); a.Status != http.StatusForbidden {
+		t.Errorf("on a from: agent channel: %d %s", a.Status, a.Body)
+	}
+	if a := h.PublishPerson(ctx, row, "nope", ev, "alice"); errorClass(a) != "not_declared" {
+		t.Errorf("on an undeclared channel: %d %s", a.Status, a.Body)
+	}
+	// The workspace's wake bound holds the person's waking events too.
+	h.WakesPerMinute = 1
+	h.Wakes = NewRateGate(nil)
+	_ = h.PublishPerson(ctx, row, "events", ev, "alice")
+	if a := h.PublishPerson(ctx, row, "events", ev, "alice"); a.Status != http.StatusTooManyRequests {
+		t.Errorf("past the wake bound: %d %s", a.Status, a.Body)
+	}
+}
+
 // A workspace that shows no surface checks events, input and state by
 // their declaration only: an agent may name its own channels so.
 func TestSurfaceCheck_AWorkspaceWithoutASurfaceIsNotHeldToATree(t *testing.T) {

@@ -127,6 +127,23 @@ func (m *Manager) GetFile(ctx context.Context, o Owner, name string, args worksp
 	return cw.n, err
 }
 
+// GetFileRow is GetFile for a workspace the caller has already resolved,
+// as the exposure route has for a FluidUI surface's pictures (RFC HM
+// Amendment 2): it reads from r's worker, which confines args.Path to the
+// workspace.
+func (m *Manager) GetFileRow(ctx context.Context, r store.WorkspaceRow, args workspace.GetArgs, out io.Writer, maxBytes int64) (int64, error) {
+	if r.State != store.WorkspaceReady {
+		return 0, ErrNotFound
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return 0, err
+	}
+	cw := &countingWriter{w: out}
+	_, err = m.disp.Stream(ctx, r.WorkerID, dispatch.Request{TenantID: r.TenantID, UserID: r.UserID, WorkspaceID: r.ID, Op: workspace.OpGet, Args: raw, MaxOutput: maxBytes}, nil, cw)
+	return cw.n, err
+}
+
 // PutFile writes exactly args.Size bytes of in to args.Path (in a stage,
 // with args.Stage), streamed: the worker writes them to a temporary file
 // and renames it into place only when all arrived; otherwise nothing is
