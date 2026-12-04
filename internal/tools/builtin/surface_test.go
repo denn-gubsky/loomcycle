@@ -217,6 +217,11 @@ func TestSurface_RefusesWithoutItsGrantSwitchOrSurface(t *testing.T) {
 	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"busy"}`); refusalClass(res) != "conflict" {
 		t.Errorf("a channel name taken: %s", res.Text)
 	}
+	// The page and its tree came first; a declaration refused takes them
+	// back, so nothing of the surface is left.
+	if live, err := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", f.row(t, ctx, "busy").ID); err != nil || len(live) != 0 {
+		t.Errorf("a refused open left %d live exposures, %v", len(live), err)
+	}
 
 	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`)
 	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game"}`); refusalClass(res) != "exists" {

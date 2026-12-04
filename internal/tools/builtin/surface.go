@@ -253,10 +253,10 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		}
 		first = next
 	}
-	row, refusal, ok := s.declare(ctx, row)
-	if !ok {
-		return refusal
-	}
+	// The page and its tree come first, the channels after: the link
+	// refuses a program on a surface's channels from the moment the
+	// exposure holds a tree, so no channel of the surface is ever declared
+	// without that refusal standing.
 	e, err := s.Workspace.Manager.Expose(ctx, owner, row.Name, port, in.Title, in.Kind, in.IdleTimeoutS)
 	if err != nil {
 		return s.exposeRefusal(err, row.Name, port)
@@ -266,6 +266,11 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, e.ID, nil, &text); err != nil || !ok {
 		_, _ = s.Workspace.Manager.Unexpose(ctx, owner, row.Name, port)
 		return workspaceRefusal("internal", "the surface's tree could not be kept")
+	}
+	row, refusal, ok := s.declare(ctx, row)
+	if !ok {
+		_, _ = s.Workspace.Manager.Unexpose(ctx, owner, row.Name, port)
+		return refusal
 	}
 	ev := surfaceOpened(row.Name, e.ID, e.Title, e.Kind, s.Workspace.Manager.ExposureIdleTimeout(e))
 	ev.Surface.Fluid = fluid.Version
