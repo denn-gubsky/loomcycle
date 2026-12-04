@@ -6,12 +6,8 @@ import {
   ConfigDeprecations,
   ConfigTeamsResponse,
   HealthResponse,
-  PresetUnit,
   getConfigTeams,
-  getEnvTemplate,
   getHealth,
-  listPresets,
-  showPreset,
 } from "../api";
 import { usePrincipal } from "../components/Layout";
 import { CredentialsPanel } from "../components/CredentialsPanel";
@@ -22,6 +18,7 @@ import RoutingView from "./RoutingView";
 import TelemetryView from "./TelemetryView";
 import RetentionView from "./RetentionView";
 import ErasureView from "./ErasureView";
+import PresetsView from "./PresetsView";
 import MaintenanceView from "./MaintenanceView";
 import RuntimeView from "./RuntimeView";
 
@@ -52,7 +49,7 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "maintenance"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "presets", "maintenance"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
@@ -106,7 +103,7 @@ export default function SectionPage({ id }: { id: SectionId }) {
         {id === "telemetry" && <TelemetryView />}
         {id === "retention" && <RetentionView />}
         {id === "erasure" && <ErasureView />}
-        {id === "presets" && <PresetsSection />}
+        {id === "presets" && <PresetsView />}
         {id === "runtime" && <RuntimeView />}
         {id === "lanes" && <LanesView />}
         {id === "maintenance" && <MaintenanceView />}
@@ -119,94 +116,6 @@ export default function SectionPage({ id }: { id: SectionId }) {
 // ─── Credentials (RFC AR) — the panel lives in ../components/CredentialsPanel
 // (shared with the standalone My Credentials page, RFC CN). ──────────────────
 
-
-// ─── Presets ─────────────────────────────────────────────────────────────────
-
-function PresetsSection() {
-  const [units, setUnits] = useState<PresetUnit[]>([]);
-  const [err, setErr] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [yaml, setYaml] = useState<string>("");
-  const [yamlBusy, setYamlBusy] = useState(false);
-
-  useEffect(() => {
-    listPresets()
-      .then((r) => setUnits(r.units ?? []))
-      .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
-  }, []);
-
-  const view = async (name: string) => {
-    setSelected(name);
-    setYamlBusy(true);
-    try {
-      if (name === "__env__") {
-        const r = await getEnvTemplate();
-        setYaml(r.env);
-      } else {
-        const r = await showPreset(name);
-        setYaml(r.yaml);
-      }
-    } catch (e) {
-      setYaml("# error: " + (e instanceof Error ? e.message : String(e)));
-    } finally {
-      setYamlBusy(false);
-    }
-  };
-
-  return (
-    <div className="settings-panel">
-      <h2>Embedded presets &amp; bundles</h2>
-      <p className="settings-help">
-        Config layers shipped inside the binary (RFC AQ). Select them with{" "}
-        <code>LOOMCYCLE_PRESETS=base,document-agent</code> as the base of the
-        config stack. These are read-only here — copy a unit's YAML to fork it.
-      </p>
-      {err && <div className="settings-error">{err}</div>}
-      <div className="presets-layout">
-        <div className="presets-list">
-          {units.map((u) => (
-            <button
-              key={u.name}
-              type="button"
-              className={"presets-item" + (selected === u.name ? " active" : "")}
-              onClick={() => view(u.name)}
-            >
-              <div className="presets-item-head">
-                <code>{u.name}</code>
-                <span className={"kind-pill kind-" + u.kind}>{u.kind}</span>
-              </div>
-              <div className="presets-item-desc">{u.description}</div>
-            </button>
-          ))}
-          <button
-            type="button"
-            className={"presets-item" + (selected === "__env__" ? " active" : "")}
-            onClick={() => view("__env__")}
-          >
-            <div className="presets-item-head">
-              <code>.env.insecure.example</code>
-              <span className="kind-pill kind-env">env</span>
-            </div>
-            <div className="presets-item-desc">
-              The non-secret env catalogue (the <code>env-template</code> CLI).
-            </div>
-          </button>
-        </div>
-        <div className="presets-viewer">
-          {selected ? (
-            yamlBusy ? (
-              <div className="settings-muted">loading…</div>
-            ) : (
-              <pre className="settings-code">{yaml}</pre>
-            )
-          ) : (
-            <div className="settings-muted">Select a unit to view its YAML.</div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ─── Health ──────────────────────────────────────────────────────────────────
 
