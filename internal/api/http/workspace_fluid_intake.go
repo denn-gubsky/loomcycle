@@ -387,6 +387,7 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(a.Status)
+	// #nosec G705 -- the link's own JSON answer (a message id or a refusal), re-encoded by encoding/json with the reaction's outcome, served as application/json under the exposure route's nosniff and sandbox policy
 	_, _ = w.Write(a.Body)
 }
 
