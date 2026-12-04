@@ -391,6 +391,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:
       - "--platform=linux/amd64"
@@ -414,6 +415,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:
       - "--platform=linux/arm64"
@@ -445,6 +447,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:
       - "--platform=linux/amd64"
@@ -469,6 +472,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:
       - "--platform=linux/arm64"

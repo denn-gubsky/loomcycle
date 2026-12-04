@@ -512,6 +512,9 @@ export const registry: Catalog = {
   "agentdef.workspace.link.label": "Связь",
   "agentdef.workspace.link.hint":
     "Позволяет объявлять каналы в открытом им рабочем пространстве, через которые приложения этого рабочего пространства пишут ему; требует включенного workspace.link.",
+  "agentdef.workspace.surface.label": "Поверхность",
+  "agentdef.workspace.surface.hint":
+    "Позволяет открывать поверхность FluidUI: страницу, которую среда выполнения рисует из дерева интерфейса агента и чьи события доходят до него; требует также open, link и expose, а ещё включенного workspace.surface.",
   "agentdef.workspace.egress.label": "Маршруты исходящего трафика",
   "agentdef.workspace.egress.hint":
     "Маршруты исходящего трафика, через которые открытое им рабочее пространство может выходить в сеть, например pypi, pypi-files.",
