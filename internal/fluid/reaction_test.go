@@ -3,6 +3,7 @@ package fluid
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -141,4 +142,49 @@ func TestReact_ThenRoundTripsAndCountsTowardTheTreeBytes(t *testing.T) {
 	big := `[{"op":"update","id":"q","props":{"text":"` + strings.Repeat("a", 2000) + `"}}]`
 	root := mustNode(t, `{"id":"s","type":"stack","children":[{"id":"c","type":"button","on":{"press":{"event":"go","then":`+big+`}}}]}`)
 	wantInvalid(t, Validate(root, Limits{MaxTreeBytes: 1000}), "bytes")
+}
+
+// thenChain is n buttons, each one's reaction replacing a node with the
+// next: a chain of reactions n deep.
+func thenChain(n int) string {
+	node := `{"id":"leaf","type":"button"}`
+	for i := 0; i < n; i++ {
+		node = fmt.Sprintf(`{"id":"c%d","type":"button","on":{"press":{"event":"go","then":[{"op":"replace","id":"x","node":%s}]}}}`, i, node)
+	}
+	return node
+}
+
+func deepStacks(d int, inner string) string {
+	for i := 0; i < d; i++ {
+		inner = fmt.Sprintf(`{"id":"st%d","type":"stack","children":[%s]}`, i, inner)
+	}
+	return inner
+}
+
+// A tree is never stored deeper than it reads back: an update that gives a
+// deep node a long chain of reactions, a reaction that inserts one under a
+// deep parent, and a plain insert of a deep subtree are refused, where they
+// were stored and then made the surface unreadable.
+func TestApply_RefusesATreeThatWouldNotReadBack(t *testing.T) {
+	t.Run("an update gives a deep node a chain of reactions", func(t *testing.T) {
+		deepButton := rendered(t, `{"id":"s","type":"screen","children":[`+deepStacks(25, `{"id":"b","type":"button"}`)+`]}`)
+		on := `{"press":{"event":"go","then":[{"op":"replace","id":"x","node":` + thenChain(20) + `}]}}`
+		_, err := patch(t, deepButton, `[{"op":"update","id":"b","props":{"on":`+on+`}}]`)
+		wantInvalid(t, err, "deeper than")
+	})
+	t.Run("a reaction inserts a chain under a deep parent", func(t *testing.T) {
+		btn := `{"id":"b","type":"button","on":{"press":{"event":"go","then":[{"op":"insert","parent":"st0","node":` + thenChain(20) + `}]}}}`
+		tr := rendered(t, `{"id":"s","type":"screen","children":[`+btn+`,`+deepStacks(25, `{"id":"z","type":"text","text":"z"}`)+`]}`)
+		next, reacted, err := React(tr, "b", "go", Limits{})
+		if reacted || next.Rev != tr.Rev {
+			t.Error("a reaction stored a tree too deep to read back")
+		}
+		wantInvalid(t, err, "deeper than")
+	})
+	t.Run("a plain insert of a deep subtree", func(t *testing.T) {
+		deep := rendered(t, `{"id":"s","type":"screen","children":[`+deepStacks(25, `{"id":"z","type":"text","text":"z"}`)+`]}`)
+		sub := strings.ReplaceAll(deepStacks(20, `{"id":"y","type":"text","text":"y"}`), `"id":"st`, `"id":"q`)
+		_, err := patch(t, deep, `[{"op":"insert","parent":"st0","node":`+sub+`}]`)
+		wantInvalid(t, err, "deeper than")
+	})
 }
