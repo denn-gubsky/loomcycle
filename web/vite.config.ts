@@ -56,6 +56,11 @@ const codeEditorStyles = path.resolve(webRoot, "../packages/code-editor/src/styl
 // subpath keys MUST precede the bare key: a Vite alias matches by prefix, so
 // "@loomcycle/i18n" first would turn "@loomcycle/i18n/catalog" into
 // ".../index.ts/catalog".
+// Each package's `locales/<lang>` bundle, from SOURCE like the package (the
+// hidden `?lang=` switch loads them, src/i18n/reviewLocale.ts). The key is a
+// prefix, so "@loomcycle/explorer/locales/uk" lands on src/locales/uk.ts; it
+// MUST precede the bare-package key for the reason given above.
+const pkgLocales = (name: string) => path.resolve(webRoot, `../packages/${name}/src/locales`);
 const i18nSrc = path.resolve(webRoot, "../packages/i18n/src/index.ts");
 const i18nCatalog = path.resolve(webRoot, "../packages/i18n/src/catalog.ts");
 const i18nTesting = path.resolve(webRoot, "../packages/i18n/src/testing.ts");
@@ -79,16 +84,22 @@ export default defineConfig({
     // the note above the libSrc/libStyles definitions).
     alias: {
       "@loomcycle/library/styles.css": libStyles,
+      "@loomcycle/library/locales": pkgLocales("library"),
       "@loomcycle/library": libSrc,
       "@loomcycle/explorer/styles.css": explorerStyles,
+      "@loomcycle/explorer/locales": pkgLocales("explorer"),
       "@loomcycle/explorer": explorerSrc,
       "@loomcycle/memory-view/styles.css": memoryViewStyles,
+      "@loomcycle/memory-view/locales": pkgLocales("memory-view"),
       "@loomcycle/memory-view": memoryViewSrc,
       "@loomcycle/def-fields/styles.css": defFieldsStyles,
+      "@loomcycle/def-fields/locales": pkgLocales("def-fields"),
       "@loomcycle/def-fields": defFieldsSrc,
       "@loomcycle/universe/styles.css": universeStyles,
+      "@loomcycle/universe/locales": pkgLocales("universe"),
       "@loomcycle/universe": universeSrc,
       "@loomcycle/code-editor/styles.css": codeEditorStyles,
+      "@loomcycle/code-editor/locales": pkgLocales("code-editor"),
       "@loomcycle/code-editor": codeEditorSrc,
       "@loomcycle/i18n/catalog": i18nCatalog,
       "@loomcycle/i18n/testing": i18nTesting,
