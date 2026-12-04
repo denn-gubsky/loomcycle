@@ -1,53 +1,42 @@
-// Package shell carries the FluidUI shell (RFC HM §3) in the binary: the
-// server half (shell.py, python3 and its standard library) and the browser
-// half (index.html, shell.js, shell.css) a surface's page is.
-//
-// The Surface tool writes these files into the workspace under Dir and
-// starts the server half as one of the workspace's servers, so the shell
-// runs the same on the host and the container engine, and needs nothing
-// from the session image but python3 (which the link relay needs already).
-// What the shell publishes is checked by the core against the agent's tree
-// (internal/workspacelink SurfaceCheck): an agent that edits these files
-// in its own workspace changes its own page, never what reaches it.
+// Package shell carries the FluidUI page (RFC HM §3, Amendment 2) in the
+// binary: index.html, shell.js and shell.css, which the core's exposure
+// route serves for a surface. Nothing of a surface's page comes from the
+// workspace, so every script in its frame is this package's: a post of the
+// person's event is the person's (Amendment 1).
 package shell
 
 import (
 	"embed"
-	"fmt"
-	"io/fs"
 	"path"
 )
 
-//go:embed shell.py index.html shell.js shell.css
+//go:embed index.html shell.js shell.css
 var files embed.FS
 
-// Dir is where the shell's files go in the workspace. The shell keeps its
-// tree there too (tree.json).
-const Dir = ".fluid"
-
-// DefaultPort is the port a surface's shell listens on unless the agent
-// names another.
-const DefaultPort = 8790
-
-// Files returns the shell's files by their path in the workspace.
-func Files() (map[string]string, error) {
-	out := map[string]string{}
-	err := fs.WalkDir(files, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		b, err := files.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		out[path.Join(Dir, p)] = string(b)
-		return nil
-	})
-	return out, err
+// assets maps a path the page asks for to its file and type.
+var assets = map[string]struct{ file, contentType string }{
+	"/":           {"index.html", "text/html; charset=utf-8"},
+	"/index.html": {"index.html", "text/html; charset=utf-8"},
+	"/shell.js":   {"shell.js", "text/javascript; charset=utf-8"},
+	"/shell.css":  {"shell.css", "text/css; charset=utf-8"},
 }
 
-// Command is the command line that starts the shell, from the workspace's
-// root, listening on port.
-func Command(port int) string {
-	return fmt.Sprintf("python3 -I %s/shell.py --port %d", Dir, port)
+// Asset is the page's file at p (a path of the page, from "/"), with its
+// content type; false for any other path.
+func Asset(p string) ([]byte, string, bool) {
+	a, ok := assets[path.Clean("/"+p)]
+	if !ok {
+		return nil, "", false
+	}
+	b, err := files.ReadFile(a.file)
+	if err != nil {
+		return nil, "", false
+	}
+	return b, a.contentType, true
 }
+
+// Policy is the page's content security policy, on top of the exposure
+// route's sandbox: its own scripts and styles only, pictures from itself or
+// inline, connections to itself.
+const Policy = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'"

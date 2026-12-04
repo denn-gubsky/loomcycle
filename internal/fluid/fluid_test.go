@@ -304,7 +304,7 @@ func TestCheckMessage_RefusesWhatNoClickCouldSend(t *testing.T) {
 		{"error too long", ChannelInput, `{"fluid":1,"kind":"error","rev":1,"message":"` + strings.Repeat("x", MaxErrorMessage+1) + `"}`, "1 to"},
 		{"event with a message", ChannelEvents, `{"fluid":1,"kind":"event","rev":1,"node":"answer-yes","name":"choose","value":true,"message":"hi"}`, "carries no message"},
 		{"unknown kind", ChannelInput, `{"fluid":1,"kind":"render","rev":1}`, "kind must be"},
-		{"the ui channel", ChannelUI, `{"fluid":1,"kind":"event","rev":1}`, "not a channel the shell publishes on"},
+		{"another channel", "ui", `{"fluid":1,"kind":"event","rev":1}`, "not a channel the shell publishes on"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

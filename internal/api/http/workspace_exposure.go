@@ -91,6 +91,10 @@ type exposureHandler struct {
 	// §1) for the route's half of its check, its life against the page's
 	// lease. Without it no frame is served.
 	frame func(frameCap, id string) (frameAdmission, bool)
+	// fluid serves a FluidUI surface's every path itself (RFC HM
+	// Amendments 1, 2) and reports whether the exposure is one; nil leaves
+	// every path to the workspace.
+	fluid func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) bool
 }
 
 func newExposureHandler(x workspaceExposures, lim exposeRouteLimits) *exposureHandler {
@@ -233,6 +237,13 @@ func (h *exposureHandler) serve(w http.ResponseWriter, r *http.Request, p auth.P
 			http.Error(w, "this page's frame is not valid", http.StatusUnauthorized)
 			return
 		}
+	}
+	// A surface is the core's whole (RFC HM Amendments 1, 2): its page,
+	// tree, pictures and the person's posts are answered here, and nothing
+	// of it reaches the workspace, whose programs could otherwise serve a
+	// script or post as the person.
+	if h.fluid != nil && h.fluid(h, w, r, e, row, p, rest) {
+		return
 	}
 	if isWebSocketUpgrade(r) {
 		h.serveSocket(w, r, e, row, p.TenantID, p.Subject, rest, frame)

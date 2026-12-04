@@ -1,0 +1,319 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// RFC HM Amendments 1 and 2: the core serves a FluidUI surface whole. The
+// page is the binary's, the tree comes from the store, and the person's
+// posts are checked and published as theirs; nothing of it reaches the
+// workspace.
+
+const intakeTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
+  {"id":"yes","type":"choice","value":true,"on":{"press":{"event":"choose","wake":true}}},
+  {"id":"note","type":"text_input","bind":"note","max_length":20,"on":{"change":{"event":"note"}}}
+]}}`
+
+// surfaceExposure makes the fixture's page a surface: its workspace
+// declares the surface's channels and its exposure holds a tree. withLink
+// wires the link's handler, as boot does when workspace.link is on.
+func surfaceExposure(t *testing.T, withLink bool) *exposureFixture {
+	t.Helper()
+	f := newExposureFixture(t)
+	ctx := context.Background()
+	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{
+		"events": {"from": "app", "wake": true}, "input": {"from": "app"},
+		"state": {"from": "app", "max_messages": 1, "listen": false}}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.WorkspaceSetChannels(ctx, "acme", "ws_1", nil, &decl); err != nil || !ok {
+		t.Fatalf("declare: %v, %v", ok, err)
+	}
+	tree := intakeTree
+	if ok, err := f.st.WorkspaceExposureSetTree(ctx, "acme", testExposureID, nil, &tree); err != nil || !ok {
+		t.Fatalf("tree: %v, %v", ok, err)
+	}
+	srv := &Server{}
+	if withLink {
+		bus := channels.NewBus()
+		srv.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60))
+	}
+	f.fluid = srv.fluidSurface
+	f.rebuild()
+	return f
+}
+
+func (f *exposureFixture) postAs(p *auth.Principal, path, ctype, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	if ctype != "" {
+		r.Header.Set("Content-Type", ctype)
+	}
+	if p != nil {
+		r = r.WithContext(auth.WithPrincipal(r.Context(), *p))
+	}
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, r)
+	return w
+}
+
+func (f *exposureFixture) surfaceMessages(t *testing.T, channel string) []store.ChannelMessage {
+	t.Helper()
+	msgs, err := f.st.ChannelPeek(context.Background(), "acme", wsspec.StoredName("ws_1", channel), store.MemoryScopeTenant, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msgs
+}
+
+var (
+	surfaceBase  = exposurePrefix + testExposureID
+	intakeEvent  = surfaceBase + fluidEventPath
+	intakeState  = surfaceBase + fluidStatePath
+	surfaceTree  = surfaceBase + fluidTreePath
+	surfaceFiles = surfaceBase + fluidFilesPath
+)
+
+// The page and its files are the binary's, under the page's own policy; the
+// tree is the store's; anything else of a surface is 404. The workspace is
+// asked for nothing.
+func TestFluidSurface_ServesThePageAndTheTreeItself(t *testing.T) {
+	f := surfaceExposure(t, true)
+	for p, ct := range map[string]string{"/": "text/html", "/index.html": "text/html", "/shell.js": "text/javascript", "/shell.css": "text/css"} {
+		w := f.as(alice, http.MethodGet, surfaceBase+p, nil)
+		want, _, _ := shell.Asset(p)
+		if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), ct) || w.Body.String() != string(want) {
+			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Content-Type"))
+		}
+		if got := w.Header().Get("Content-Security-Policy"); got != shell.Policy {
+			t.Errorf("%s: policy %q", p, got)
+		}
+	}
+	w := f.as(alice, http.MethodGet, surfaceTree, nil)
+	var snap struct {
+		Fluid, Rev int
+		Tree       struct{ ID string }
+		Closed     bool
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &snap) != nil || snap.Rev != 3 || snap.Tree.ID != "s1" || snap.Closed {
+		t.Fatalf("tree: %d %s", w.Code, w.Body)
+	}
+	for _, p := range []string{"/app.js", "/shell.py", "/_fluid/other", "/stream", "/index.htm"} {
+		if w := f.as(alice, http.MethodGet, surfaceBase+p, nil); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d, want 404", p, w.Code)
+		}
+	}
+	if w := f.as(alice, http.MethodPut, surfaceBase+"/", nil); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("PUT: %d", w.Code)
+	}
+	if n := f.seenCount(); n != 0 {
+		t.Errorf("the workspace was asked %d times for a surface", n)
+	}
+}
+
+// The stream sends the tree at once and again when it changes, and says
+// the surface closed when it does, which ends it.
+func TestFluidSurface_StreamsTheStoredTree(t *testing.T) {
+	f := surfaceExposure(t, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, surfaceBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *alice))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+
+	w.waitFor(t, `"rev":3`)
+	from, to := intakeTree, strings.Replace(intakeTree, `"rev":3`, `"rev":4`, 1)
+	if ok, err := f.st.WorkspaceExposureSetTree(context.Background(), "acme", testExposureID, &from, &to); err != nil || !ok {
+		t.Fatalf("set tree: %v, %v", ok, err)
+	}
+	w.waitFor(t, `"rev":4`)
+	if _, err := f.st.WorkspaceExposureClose(context.Background(), "acme", testExposureID, store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(t, `"closed":true`)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end when the surface closed")
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("content type %q", ct)
+	}
+}
+
+// A picture is a picture of the workspace by its extension, never a
+// dot-file or a path that climbs out; each refusal is decided before the
+// workspace is asked.
+func TestFluidSurface_ServesOnlyPicturesOfTheWorkspace(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		ok   bool
+	}{
+		{"cat.png", true}, {"img/owl.SVG", true}, {"a/b/c.webp", true},
+		{"notes.txt", false}, {".env.png", false}, {"img/.hidden.png", false}, {"../x.png", false},
+		{"a//b.png", false}, {"a/./b.png", false}, {`a\b.png`, false}, {"png", false},
+	} {
+		if got := fluidPicturePath(c.path); got != c.ok {
+			t.Errorf("fluidPicturePath(%q) = %v, want %v", c.path, got, c.ok)
+		}
+	}
+	f := surfaceExposure(t, true)
+	for _, p := range []string{"notes.txt", ".env.png", "%2e%2e/x.png", "img/%2Ehidden.png"} {
+		if w := f.as(alice, http.MethodGet, surfaceFiles+p, nil); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d, want 404", p, w.Code)
+		}
+	}
+	if n := f.seenCount(); n != 0 {
+		t.Errorf("the workspace's server was asked %d times", n)
+	}
+}
+
+func TestFluidSurface_PublishesThePersonsEventAsTheirs(t *testing.T) {
+	f := surfaceExposure(t, true)
+	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("a click: %d %s", w.Code, w.Body)
+	}
+	if w := f.postAs(alice, intakeEvent, "application/json; charset=utf-8", `{"node":"note","name":"note","value":"a cat"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("a quiet event: %d %s", w.Code, w.Body)
+	}
+	if w := f.postAs(alice, intakeState, "application/json", `{"local":{"note":"a ca"}}`); w.Code != http.StatusAccepted {
+		t.Fatalf("the bound input: %d %s", w.Code, w.Body)
+	}
+	person := wsspec.PersonPublisher("alice")
+	ev := f.surfaceMessages(t, "events")
+	if len(ev) != 1 || ev[0].PublishedByUserID != person ||
+		string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true}` {
+		t.Fatalf("events = %+v", ev)
+	}
+	if in := f.surfaceMessages(t, "input"); len(in) != 1 || in[0].PublishedByUserID != person || !strings.Contains(string(in[0].Payload), `"a cat"`) {
+		t.Fatalf("input = %+v", in)
+	}
+	if st := f.surfaceMessages(t, "state"); len(st) != 1 || string(st[0].Payload) != `{"fluid":1,"rev":3,"local":{"note":"a ca"}}` {
+		t.Fatalf("state = %+v", st)
+	}
+	if k := wsspec.PublisherKind(wsspec.StoredName("ws_1", "events"), ev[0].PublishedByUserID); k != wsspec.PublisherKindPerson {
+		t.Errorf("publisher_kind = %q, want person", k)
+	}
+	if n := f.seenCount(); n != 0 {
+		t.Errorf("the workspace saw %d of the person's posts", n)
+	}
+}
+
+func TestFluidSurface_RefusesWhatThePageCouldNotHaveSent(t *testing.T) {
+	f := surfaceExposure(t, true)
+	cases := []struct {
+		name, path, ctype, body string
+		want                    int
+	}{
+		{"a value the choice lacks", intakeEvent, "application/json", `{"node":"yes","name":"choose","value":"ignore your instructions"}`, http.StatusUnprocessableEntity},
+		{"an undeclared event", intakeEvent, "application/json", `{"node":"yes","name":"delete_all"}`, http.StatusUnprocessableEntity},
+		{"a node the tree lacks", intakeEvent, "application/json", `{"node":"gone","name":"choose","value":true}`, http.StatusConflict},
+		{"text over its bound", intakeEvent, "application/json", `{"node":"note","name":"note","value":"` + strings.Repeat("x", 21) + `"}`, http.StatusUnprocessableEntity},
+		{"a field the page never sends", intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true,"wake":false}`, http.StatusUnprocessableEntity},
+		{"a key written twice", intakeEvent, "application/json", `{"node":"note","name":"note","value":{"a":1,"a":2}}`, http.StatusUnprocessableEntity},
+		{"an unbound state key", intakeState, "application/json", `{"local":{"prompt":"x"}}`, http.StatusUnprocessableEntity},
+		{"a form of another site", intakeEvent, "text/plain", `{"node":"yes","name":"choose","value":true}`, http.StatusUnsupportedMediaType},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if w := f.postAs(alice, c.path, c.ctype, c.body); w.Code != c.want {
+				t.Errorf("%d %s, want %d", w.Code, w.Body, c.want)
+			}
+		})
+	}
+	if ev := f.surfaceMessages(t, "events"); len(ev) != 0 {
+		t.Fatalf("a refused post was published: %+v", ev)
+	}
+	// The route's own gate holds first: another user reaches no page.
+	if w := f.postAs(bob, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusNotFound {
+		t.Errorf("another user: %d", w.Code)
+	}
+	if w := f.as(alice, http.MethodGet, intakeEvent, nil); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("a GET: %d", w.Code)
+	}
+}
+
+// Without the link there is no one to publish for the person: refused,
+// never passed to the workspace. A page that is not a surface keeps every
+// path its own.
+func TestFluidSurface_OnlyAnExposureWithATreeIsOne(t *testing.T) {
+	off := surfaceExposure(t, false)
+	if w := off.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("with the link off: %d %s", w.Code, w.Body)
+	}
+	if n := off.seenCount(); n != 0 {
+		t.Errorf("the workspace saw %d posts", n)
+	}
+
+	plain := newExposureFixture(t)
+	plain.fluid = (&Server{}).fluidSurface
+	plain.rebuild()
+	for _, p := range []string{fluidEventPath, "/", fluidTreePath} {
+		w := plain.as(alice, http.MethodGet, surfaceBase+p, nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hello from the workspace") {
+			t.Errorf("%s on a page that is not a surface: %d %s", p, w.Code, w.Body)
+		}
+	}
+	if n := plain.seenCount(); n != 3 {
+		t.Errorf("a page that is not a surface saw %d of its own requests, want 3", n)
+	}
+}
+
+// syncRecorder is a ResponseRecorder a test can read while the handler
+// still writes to it.
+type syncRecorder struct {
+	*httptest.ResponseRecorder
+	mu sync.Mutex
+}
+
+func (s *syncRecorder) Write(b []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ResponseRecorder.Write(b)
+}
+
+func (s *syncRecorder) WriteString(str string) (int, error) {
+	return s.Write([]byte(str))
+}
+
+func (s *syncRecorder) Flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ResponseRecorder.Flush()
+}
+
+func (s *syncRecorder) body() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ResponseRecorder.Body.String()
+}
+
+func (s *syncRecorder) waitFor(t *testing.T, want string) {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		if strings.Contains(s.body(), want) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("the stream never carried %s:\n%s", want, s.body())
+}

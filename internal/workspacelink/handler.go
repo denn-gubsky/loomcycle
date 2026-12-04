@@ -163,6 +163,38 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 			return refusal(http.StatusUnprocessableEntity, "invalid_event", err.Error())
 		}
 	}
+	return h.gateAndWrite(ctx, row, ch, c.Channel, c.Body, wsspec.PublisherApp)
+}
+
+// PublishPerson publishes the person's own event or bound input on a
+// workspace's surface channel, for the core's FluidUI intake (RFC HM
+// Amendment 1): the page posted it through the exposure route, which
+// authenticated subject, and the intake checked it against the surface's
+// tree. It is held to the channel's declaration and the link's bounds as an
+// application's publish is, and published as wsspec.PersonPublisher(subject),
+// a publisher no principal can carry, so a listener's delivery names the
+// person.
+func (h *Handler) PublishPerson(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string) Answer {
+	if row.Channels == nil || len(*row.Channels) == 0 {
+		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
+	}
+	ch, refused := declared(*row.Channels, channel, store.WorkspaceChannelFromApp)
+	if refused != nil {
+		return *refused
+	}
+	if err := ValidateMessage(ch, body); err != nil {
+		if errors.Is(err, ErrTooLarge) {
+			return refusal(http.StatusRequestEntityTooLarge, "too_large", err.Error())
+		}
+		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
+	}
+	return h.gateAndWrite(ctx, row, ch, channel, body, wsspec.PersonPublisher(subject))
+}
+
+// gateAndWrite applies the channel's rate and the workspace's wake bound to
+// a checked message, then writes it under publisher.
+func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch store.WorkspaceChannel, channel string, body []byte, publisher string) Answer {
+	c := Call{Channel: channel, Body: body}
 	// A call refused by the wake bound has already been counted against
 	// the channel's rate: the cheaper check first, at the price of a
 	// refused call costing one of the channel's publishes that minute.
@@ -184,7 +216,7 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 		// Bounds the declaration wrote in at its defaults; a stored zero
 		// (none) is the store's default.
 		ExpiresAt:   expiry(h.clock(), ch.TTLSeconds),
-		PublishedBy: wsspec.PublisherApp,
+		PublishedBy: publisher,
 		MaxMessages: ch.MaxMessages,
 	})
 	if err != nil {

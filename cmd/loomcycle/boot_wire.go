@@ -399,6 +399,11 @@ func (b *boot) wireWorkspaceLink() {
 	// Surface tool stores a tree, so a workspace that shows none is checked
 	// by its declaration alone, whatever workspace.surface says.
 	h.Check = workspacelink.SurfaceCheck(b.storeIface)
+	// A FluidUI surface's page publishes the person's events through the
+	// same handler, within the same bounds (RFC HM Amendments 1, 2).
+	if b.srv != nil {
+		b.srv.SetFluidIntake(h)
+	}
 	b.workspace.SetLink(func(ctx context.Context, row store.WorkspaceRow, c dispatch.LinkCall) dispatch.LinkAnswer {
 		a := h.Serve(ctx, row, workspacelink.Call{Name: c.Call, Channel: c.Channel, Body: c.Body, Wait: c.Wait, Limit: c.Limit, Cursor: c.Cursor})
 		return dispatch.LinkAnswer{Status: a.Status, Body: a.Body, RetryAfter: a.RetryAfter}

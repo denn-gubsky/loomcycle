@@ -1,6 +1,10 @@
 // The FluidUI shell's browser half (RFC HM §2, §3): renders the agent's
 // tree, morphs it from one revision to the next, and sends what the person
-// does to the server half, which publishes it for the agent.
+// does to the runtime (./_fluid/event and ./_fluid/state), which checks it
+// and publishes it for the agent as the person's (RFC HM Amendments 1, 2).
+// The core serves this page and reads the tree from its store: nothing here
+// comes from the workspace but the pictures, and every handler acts only on
+// a gesture the browser reports as the person's (event.isTrusted).
 //
 // Every node keeps its element while its id stays in the tree, so a change
 // morphs: the View Transitions API where the browser has it (each element
@@ -22,7 +26,7 @@
   // --- the stream ---------------------------------------------------------
 
   function connect() {
-    const es = new EventSource("./stream");
+    const es = new EventSource("./_fluid/stream");
     es.addEventListener("snapshot", (e) => {
       let snap;
       try { snap = JSON.parse(e.data); } catch (_) { return; }
@@ -156,6 +160,7 @@
         el.replaceChildren(...(node.children || []).map((c) => build(c, keep)), submit);
         el.onsubmit = (e) => {
           e.preventDefault();
+          if (!e.isTrusted) return;
           const h = handler(node, "submit");
           if (!h) return;
           const value = {};
@@ -220,7 +225,7 @@
         el.replaceChildren(...kids);
         el.setAttribute("aria-pressed", node.selected ? "true" : "false");
         el.disabled = !!node.disabled;
-        el.onclick = () => { const h = handler(node, "press"); if (h) send(node, h, node.value); };
+        el.onclick = (e) => { if (!e.isTrusted) return; const h = handler(node, "press"); if (h) send(node, h, node.value); };
       },
     },
     button: {
@@ -229,7 +234,7 @@
         el.textContent = str(node.label);
         if (node.tone) el.dataset.tone = str(node.tone); else delete el.dataset.tone;
         el.disabled = !!node.disabled;
-        el.onclick = () => { const h = handler(node, "press"); if (h) send(node, h, null); };
+        el.onclick = (e) => { if (!e.isTrusted) return; const h = handler(node, "press"); if (h) send(node, h, null); };
       },
     },
     choices: {
@@ -245,7 +250,8 @@
           input.type = multi ? "checkbox" : "radio";
           input.name = group;
           input.checked = multi ? Array.isArray(current) && current.some((c) => same(c, o.value)) : same(current, o.value);
-          input.onchange = () => {
+          input.onchange = (e) => {
+            if (!e.isTrusted) return;
             const picked = [...el.querySelectorAll("input")].map((x, j) => (x.checked ? opts[j].value : undefined)).filter((v) => v !== undefined);
             const value = multi ? picked : opts[i].value;
             bindValue(node, value);
@@ -272,10 +278,10 @@
         input.placeholder = str(node.placeholder);
         input.maxLength = Number.isInteger(node.max_length) ? node.max_length : 2000;
         if (document.activeElement !== input) input.value = node.bind && node.bind in local ? str(local[node.bind]) : str(node.value);
-        input.oninput = () => bindValue(node, input.value);
-        input.onchange = () => { const h = handler(node, "change"); if (h) send(node, h, input.value); };
+        input.oninput = (e) => { if (e.isTrusted) bindValue(node, input.value); };
+        input.onchange = (e) => { if (!e.isTrusted) return; const h = handler(node, "change"); if (h) send(node, h, input.value); };
         input.onkeydown = (e) => {
-          if (e.key !== "Enter" || node.multiline) return;
+          if (!e.isTrusted || e.key !== "Enter" || node.multiline) return;
           const h = handler(node, "submit");
           if (h) { e.preventDefault(); send(node, h, input.value); }
         };
@@ -294,8 +300,8 @@
         input.max = str(node.max !== undefined ? node.max : 100);
         input.step = str(node.step !== undefined ? node.step : 1);
         if (document.activeElement !== input && node.bind && node.bind in local) input.value = str(local[node.bind]);
-        input.oninput = () => bindValue(node, Number(input.value));
-        input.onchange = () => { const h = handler(node, "change"); if (h) send(node, h, Number(input.value)); };
+        input.oninput = (e) => { if (e.isTrusted) bindValue(node, Number(input.value)); };
+        input.onchange = (e) => { if (!e.isTrusted) return; const h = handler(node, "change"); if (h) send(node, h, Number(input.value)); };
       },
     },
     toggle: {
@@ -308,7 +314,8 @@
         const input = el.firstChild;
         el.lastChild.textContent = str(node.label);
         input.checked = node.bind && node.bind in local ? !!local[node.bind] : !!node.value;
-        input.onchange = () => {
+        input.onchange = (e) => {
+          if (!e.isTrusted) return;
           bindValue(node, input.checked);
           const h = handler(node, "change");
           if (h) send(node, h, input.checked);
@@ -334,7 +341,7 @@
     if (!node.bind) return;
     local[node.bind] = value;
     clearTimeout(stateTimer);
-    stateTimer = setTimeout(() => post("./state", { local }), 400);
+    stateTimer = setTimeout(() => post("./_fluid/state", { local }), 1000);
   }
 
   async function send(node, h, value) {
@@ -343,7 +350,7 @@
     if (value !== null && value !== undefined) body.value = value;
     let res;
     try {
-      res = await post("./event", body);
+      res = await post("./_fluid/event", body);
     } catch (_) {
       setWaiting(false);
       toast("The agent could not be reached. Try again.");
@@ -402,7 +409,7 @@
     if (node.file) {
       const img = document.createElement("img");
       img.alt = str(node.alt);
-      img.src = "./files/" + str(node.file).split("/").map(encodeURIComponent).join("/");
+      img.src = "./_fluid/files/" + str(node.file).split("/").map(encodeURIComponent).join("/");
       return img;
     }
     const span = document.createElement("span");

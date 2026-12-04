@@ -50,6 +50,8 @@ type exposureFixture struct {
 	// recheck, when set, is how often an open socket asks whether its
 	// exposure is still open.
 	recheck time.Duration
+	// fluid, when set, serves a surface (RFC HM Amendments 1, 2).
+	fluid func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) bool
 }
 
 // testExposures is the real bookkeeping with the dial sent to the fixture's
@@ -158,6 +160,7 @@ func (f *exposureFixture) rebuild() {
 	if f.recheck > 0 {
 		h.socketRecheck = f.recheck
 	}
+	h.fluid = f.fluid
 	withRequestPrincipal(h)
 	f.mux.Handle(exposureRoutePattern, h)
 }
