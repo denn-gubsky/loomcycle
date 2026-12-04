@@ -10075,3 +10075,11 @@ button.danger:disabled {
 .lanes-table tbody tr:hover {
   background: var(--bg-soft);
 }
+
+/* Maintenance page: the target-tenant field in the group list's toolbar. */
+.maintenance-tenant {
+  flex: 1;
+  min-width: 10ch;
+  height: 26px;
+  padding: 2px 8px;
+}
