@@ -1,6 +1,7 @@
 import type { Catalog } from "@loomcycle/i18n/catalog";
 import { shell } from "./en/shell";
 import { nav } from "./en/nav";
+import { access } from "./en/access";
 
 // The Web UI's own English (RFC HQ step 2), one file per area as the pages are
 // translated (P7 the shell and the nav; P8 one area per PR). Every key is under
@@ -10,9 +11,9 @@ import { nav } from "./en/nav";
 // are derived from the menu tables and looked up with t.dynamic.
 export const NAMESPACE = "web";
 
-export const sections = { shell, nav } as const;
+export const sections = { shell, nav, access } as const;
 
-export const en: Catalog = { ...shell, ...nav };
+export const en: Catalog = { ...shell, ...nav, ...access };
 
 /** Keys a translation may leave identical to the English (see the glossary's
  *  "Keep in English"). */

@@ -3,5 +3,6 @@
 // loomcycle store.
 import { shell } from "./ru/shell";
 import { nav } from "./ru/nav";
+import { access } from "./ru/access";
 
-export const messages = { ...shell, ...nav };
+export const messages = { ...shell, ...nav, ...access };
