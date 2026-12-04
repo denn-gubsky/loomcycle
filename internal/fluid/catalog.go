@@ -3,7 +3,6 @@ package fluid
 import (
 	"encoding/json"
 	"math"
-	"reflect"
 	"unicode/utf8"
 )
 
@@ -251,14 +250,4 @@ func valueForm(n *Node, v json.RawMessage) error {
 		}
 	}
 	return nil
-}
-
-// sameJSON compares two JSON values by meaning, not by spelling: 1 and 1.0,
-// and objects whose keys come in another order, are the same value.
-func sameJSON(a, b json.RawMessage) bool {
-	var x, y any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return false
-	}
-	return reflect.DeepEqual(x, y)
 }

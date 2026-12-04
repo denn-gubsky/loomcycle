@@ -47,6 +47,9 @@ type Message struct {
 // against the surface's current tree. It is the core's check, run before
 // the message is stored: everything it refuses never reaches the agent.
 func CheckMessage(t Tree, channel string, raw []byte) error {
+	if err := strictKeys(raw); err != nil {
+		return err
+	}
 	switch channel {
 	case ChannelEvents, ChannelInput:
 		return checkEvent(t, channel, raw)

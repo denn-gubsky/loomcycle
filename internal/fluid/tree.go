@@ -101,6 +101,9 @@ func ParseCommand(raw []byte) (Command, error) {
 	if len(raw) > MaxCommandBytes {
 		return Command{}, invalidf("a command is %d bytes, over %d", len(raw), MaxCommandBytes)
 	}
+	if err := strictKeys(raw); err != nil {
+		return Command{}, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var c Command
