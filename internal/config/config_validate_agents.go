@@ -262,6 +262,7 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	if !c.bundledWorkspace[name] || !slices.Contains(agent.Tools, "Workspace") {
 		c.Warnings = append(c.Warnings, workspaceLinkWarnings(name, agent, c.Workspace.Link)...)
 	}
+	c.Warnings = append(c.Warnings, workspaceSurfaceWarnings(name, agent, c.Workspace)...)
 	if !c.Decision.Configured() {
 		for _, tool := range agent.Tools {
 			if tool == "Decision" {

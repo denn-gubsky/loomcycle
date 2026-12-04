@@ -181,9 +181,9 @@ func TestWorkspaceFromDiscovered_CarriesEveryKey(t *testing.T) {
 	if mirror.NumField() != own.NumField() {
 		t.Fatalf("agents.AgentWorkspace has %d fields, config.AgentWorkspace %d: add the new key to both and to workspaceFromDiscovered", mirror.NumField(), own.NumField())
 	}
-	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
+	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
 	got := workspaceFromDiscovered(in)
-	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
+	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("workspaceFromDiscovered = %+v, want %+v", got, want)
 	}
@@ -265,6 +265,50 @@ func TestWorkspaceLinkWarnings_AdviseAGrantWhileTheLinkIsOff(t *testing.T) {
 			}
 			if !tc.want && len(got) != 0 {
 				t.Errorf("advisories = %q, want none", got)
+			}
+		})
+	}
+}
+
+// RFC HM §8: an agent granted workspace.surface while the operator's
+// workspace.surface is off, or without what opening a surface also takes
+// (open, link, expose, exec), can open none, so load advises on it; with
+// all of it, or without the grant, nothing is said.
+func TestWorkspaceSurfaceWarnings_AdviseAGrantThatCanOpenNoSurface(t *testing.T) {
+	agent := func(grant string) string {
+		return "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Workspace]\n    workspace: {" + grant + "}\n"
+	}
+	full := "ops: [read, exec], open: true, link: true, expose: true, surface: true"
+	on := "workspace:\n  surface:\n    enabled: true\n"
+	for _, tc := range []struct {
+		name, block string
+		want        []string
+	}{
+		{"complete grant, surface off", agent(full), []string{"workspace.surface.enabled is off"}},
+		{"complete grant, surface on", on + agent(full), nil},
+		{"surface alone, surface on", on + agent("surface: true"), []string{"without open, link, expose, ops: exec"}},
+		{"no expose, surface on", on + agent("ops: [exec], open: true, link: true, surface: true"), []string{"without expose,"}},
+		{"surface alone, surface off", agent("surface: true"), []string{"workspace.surface.enabled is off", "without open, link, expose, ops: exec"}},
+		{"not granted", agent("ops: [read], open: true"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadConversion(t, tc.block)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, w := range cfg.Warnings {
+				if strings.Contains(w, "workspace.surface") {
+					got = append(got, w)
+				}
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("advisories = %q, want %d", got, len(tc.want))
+			}
+			for i, w := range tc.want {
+				if !strings.Contains(got[i], w) || !strings.Contains(got[i], `agent "app"`) {
+					t.Errorf("advisory %d = %q, want it to name agent app and say %q", i, got[i], w)
+				}
 			}
 		})
 	}
