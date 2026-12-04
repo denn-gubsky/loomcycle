@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
+import { useFormat } from "@loomcycle/i18n";
+import { formattersFor } from "@loomcycle/i18n/catalog";
 import type { Agent } from "../api";
+import { englishRunsT, shortAgo, statusText, useRunsT, type RunsT } from "../i18n/runs";
 import { awaitedChildrenOf, rowKey, runRowHref, selectionOf, type RunSelection } from "../lib/runLineage";
 
 // AgentsTree renders the parent → children agent hierarchy as a
@@ -62,14 +65,12 @@ export function buildTree(agents: Agent[]): TreeNode[] {
   return roots;
 }
 
-export function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime();
-  if (!Number.isFinite(t)) return iso;
-  const ms = Date.now() - t;
-  if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
-  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
-  return new Date(iso).toLocaleString();
+// relativeTime is a row's short age ("5s ago"), or past a day its date and
+// time in the page's locale (dateTime).
+export function relativeTime(iso: string, t: RunsT, dateTime: (d: string) => string): string {
+  const at = new Date(iso).getTime();
+  if (!Number.isFinite(at)) return iso;
+  return shortAgo(t, Date.now() - at) ?? dateTime(iso);
 }
 
 export interface AgentsTreeProps {
@@ -84,6 +85,8 @@ export interface AgentsTreeProps {
 }
 
 export default function AgentsTree({ tree, selectedId, onSelect }: AgentsTreeProps) {
+  const t = useRunsT();
+  const fmt = useFormat();
   const [expandedMap, setExpandedMap] = useState<Map<string, boolean>>(() => new Map());
   // Clone the Map on every write so React picks up the change via
   // reference inequality — Maps are reference-compared like all
@@ -129,6 +132,8 @@ export default function AgentsTree({ tree, selectedId, onSelect }: AgentsTreePro
           setExpanded={setExpanded}
           selectedId={selectedId}
           onSelect={onSelect}
+          t={t}
+          dateTime={fmt.dateTime}
         />
       ))}
     </ul>
@@ -162,11 +167,26 @@ interface NodeProps {
   setExpanded: (id: string, expanded: boolean) => void;
   selectedId?: string;
   onSelect?: (sel: RunSelection) => void;
+  // The page's translator and date format, handed down from AgentsTree so a
+  // row stays hook-free; English when omitted.
+  t?: RunsT;
+  dateTime?: (d: string) => string;
 }
+
+const englishDateTime = (d: string) => formattersFor("en").dateTime(d);
 
 // Exported for tests: it holds no state of its own, so a test can
 // render it with a given expand map or call it for its handlers.
-export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selectedId, onSelect }: NodeProps) {
+export function AgentsTreeNode({
+  node,
+  depth,
+  expandedMap,
+  setExpanded,
+  selectedId,
+  onSelect,
+  t = englishRunsT,
+  dateTime = englishDateTime,
+}: NodeProps) {
   const a = node.agent;
   const key = rowKey(a);
   const hasChildren = node.children.length > 0;
@@ -174,13 +194,14 @@ export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selected
   const expanded = expandedMap.get(key) !== false;
   const isSelected = selectedId === key;
   const waitingOn = awaitedChildrenOf(a);
+  const status = statusText(t, a.status);
   const title = [
-    a.agent || "(unknown agent)",
-    a.status,
+    a.agent || t("runs.common.unknownAgent"),
+    status,
     a.usage?.model,
-    a.replica_id ? `on ${a.replica_id}` : "",
-    `run ${a.run_id || a.agent_id}`,
-    a.error ? `error: ${a.error}` : "",
+    a.replica_id ? t("runs.row.on", { replica: a.replica_id }) : "",
+    t("runs.row.run", { id: a.run_id || a.agent_id }),
+    a.error ? t("runs.row.error", { error: a.error }) : "",
   ]
     .filter(Boolean)
     .join(" — ");
@@ -193,7 +214,7 @@ export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selected
         <button
           type="button"
           className="tree-caret"
-          aria-label={expanded ? "collapse" : "expand"}
+          aria-label={expanded ? t("runs.row.collapse") : t("runs.row.expand")}
           aria-expanded={hasChildren ? expanded : undefined}
           disabled={!hasChildren}
           onClick={(e) => {
@@ -209,52 +230,53 @@ export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selected
             </svg>
           )}
         </button>
-        <span className={`run-dot run-dot-${a.status}`} role="img" aria-label={a.status} title={a.status} />
+        <span className={`run-dot run-dot-${a.status}`} role="img" aria-label={status} title={status} />
         {onSelect ? (
           <button type="button" className="agent-link" onClick={() => onSelect(selectionOf(a))}>
-            {a.agent || "(unknown agent)"}
+            {a.agent || t("runs.common.unknownAgent")}
           </button>
         ) : (
           <Link to={runRowHref(selectionOf(a))} className="agent-link">
-            {a.agent || "(unknown agent)"}
+            {a.agent || t("runs.common.unknownAgent")}
           </Link>
         )}
         <span className="run-marks">
           {a.interactive && (
-            <span className="pill-interactive" title="Interactive session — parks for operator steering; re-attachable in the run terminal">
-              interactive
+            <span className="pill-interactive" title={t("runs.row.interactive.title")}>
+              {t("runs.row.interactive")}
             </span>
           )}
           {a.resident && (
-            <span className="pill-resident" title="Resident sub-agent — a persistent interactive child driven via Agent open/send/close">
-              resident{a.resident_state ? ` · ${a.resident_state}` : ""}
+            <span className="pill-resident" title={t("runs.row.resident.title")}>
+              {t("runs.row.resident")}
+              {a.resident_state ? ` · ${a.resident_state}` : ""}
             </span>
           )}
           {waitingOn && (
             <span
               className="pill-awaiting-children"
-              title="Ended its turn and waits for its background children; it takes its next turn when every one has ended"
+              title={t("runs.row.waiting.title")}
             >
-              waiting for {childCount(waitingOn)}
+              {childCount(waitingOn, t)}
             </span>
           )}
           {a.status === "running" && a.awaited_state === "channel" && (
-            <span className="console-mark console-mark-warn" title="Blocked on a channel subscribe">
-              on a channel
+            <span className="console-mark console-mark-warn" title={t("runs.row.channel.title")}>
+              {t("runs.row.channel")}
             </span>
           )}
           {a.status === "running" && a.awaited_state === "interrupted" && (
-            <span className="console-mark console-mark-warn" title="Waiting for a person to answer its question">
-              asking you
+            <span className="console-mark console-mark-warn" title={t("runs.row.asking.title")}>
+              {t("runs.row.asking")}
             </span>
           )}
           {a.error && (
             <span className="error-flag" title={a.error}>
-              error
+              {t("runs.row.errorFlag")}
             </span>
           )}
         </span>
-        <span className="time">{relativeTime(a.started_at)}</span>
+        <span className="time">{relativeTime(a.started_at, t, dateTime)}</span>
       </div>
       {hasChildren && expanded && (
         <ul className="children">
@@ -267,6 +289,8 @@ export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selected
               setExpanded={setExpanded}
               selectedId={selectedId}
               onSelect={onSelect}
+              t={t}
+              dateTime={dateTime}
             />
           ))}
         </ul>
@@ -275,10 +299,10 @@ export function AgentsTreeNode({ node, depth, expandedMap, setExpanded, selected
   );
 }
 
-// childCount says how many background children a row waits for.
-export function childCount(w: { runIds: string[]; more: number }): string {
-  const n = w.runIds.length + w.more;
-  return n === 1 ? "1 child" : `${n} children`;
+// childCount says how many background children a row waits for: "waiting for
+// 2 children".
+export function childCount(w: { runIds: string[]; more: number }, t: RunsT = englishRunsT): string {
+  return t("runs.row.waiting", { count: w.runIds.length + w.more });
 }
 
 // awaitClass maps a row to one of three tint classes. Only the

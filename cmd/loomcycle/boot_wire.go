@@ -325,6 +325,7 @@ func (b *boot) bindStoreToTools() {
 		// A run is told when one of its pages goes (RFC GW D24).
 		b.workspaces.SetSurfaceNotifier(builtin.SurfaceNotifier(storeIface))
 		b.workspaceTool.Manager = b.workspaces
+		b.surfaceTool.Store = storeIface
 		b.wireWorkspaceEgress()
 		// File reaches workspaces by reference (RFC GW P2) through the same
 		// bookkeeping, so the same pin and grant hold.
