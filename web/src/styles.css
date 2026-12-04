@@ -6061,6 +6061,11 @@ h6.doc-chunk-title {
   gap: 4px 16px;
   margin: 0;
 }
+/* The grid's margin reset above outranks the body's sibling spacing, which left a
+   grid flush against the section label over it. */
+.console-detail-body > * + .console-meta-grid {
+  margin-top: var(--lc-space-2);
+}
 .console-meta-grid > div {
   display: contents;
 }
@@ -10247,4 +10252,12 @@ button.danger:disabled {
   min-height: 0;
   overflow: auto;
   padding: 12px;
+}
+
+/* Lanes page: a provider's lanes table, whose rows open the lane. */
+.lanes-table tbody tr {
+  cursor: pointer;
+}
+.lanes-table tbody tr:hover {
+  background: var(--bg-soft);
 }
