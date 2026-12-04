@@ -53,6 +53,7 @@
       stored = null;
       local = {};
       els.clear();
+      frames.clear();
       const p = document.createElement("p");
       p.className = "fl-closed";
       p.textContent = snap.closed ? "This surface is closed." : "Waiting for the agent…";
@@ -72,8 +73,8 @@
     tree = t;
     transition(hint, () => {
       const keep = new Set();
-      root.replaceChildren(build(tree, keep));
-      for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
+      setChildren(root, [build(tree, keep)]);
+      for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
     });
   }
 
@@ -193,18 +194,31 @@
       el.style.viewTransitionName = "fl-" + node.id;
       els.set(node.id, el);
     }
-    (types[node.type] || types.text).update(el, withHost(node), keep);
+    typeOf(node).update(el, withHost(node), keep);
     return el;
   }
 
   function create(node) {
-    return (types[node.type] || types.text).create(node);
+    return typeOf(node).create(node);
+  }
+
+  function typeOf(node) {
+    return componentType(node.type) ? component : (types[node.type] || types.text);
+  }
+
+  // setChildren puts kids in el in order, moving only what must move: a
+  // frame that is moved reloads, and a custom component's frame should keep
+  // its state while its siblings change.
+  function setChildren(el, kids) {
+    const want = new Set(kids);
+    for (const c of [...el.childNodes]) if (!want.has(c)) el.removeChild(c);
+    kids.forEach((k, i) => { const at = el.childNodes[i]; if (at !== k) el.insertBefore(k, at || null); });
   }
 
   function container(tag, cls) {
     return {
       create: () => { const el = document.createElement(tag); el.className = cls; return el; },
-      update: (el, node, keep) => { el.replaceChildren(...(node.children || []).map((c) => build(c, keep))); },
+      update: (el, node, keep) => { setChildren(el, (node.children || []).map((c) => build(c, keep))); },
     };
   }
 
@@ -220,7 +234,7 @@
       update: (el, node, keep) => {
         const cols = Number.isInteger(node.columns) ? Math.min(Math.max(node.columns, 1), 6) : 2;
         el.style.setProperty("--fl-cols", String(cols));
-        el.replaceChildren(...(node.children || []).map((c) => build(c, keep)));
+        setChildren(el, (node.children || []).map((c) => build(c, keep)));
       },
     },
     card: {
@@ -229,7 +243,7 @@
         const kids = [];
         if (node.title) { const h = document.createElement("p"); h.className = "fl-card-title"; h.textContent = str(node.title); kids.push(h); }
         for (const c of node.children || []) kids.push(build(c, keep));
-        el.replaceChildren(...kids);
+        setChildren(el, kids);
       },
     },
     form: {
@@ -239,7 +253,7 @@
         submit.type = "submit";
         submit.className = "fl-button fl-form-submit";
         submit.textContent = str(node.submit_label) || "Send";
-        el.replaceChildren(...(node.children || []).map((c) => build(c, keep)), submit);
+        setChildren(el, [...(node.children || []).map((c) => build(c, keep)), submit]);
         el.onsubmit = (e) => {
           e.preventDefault();
           if (!e.isTrusted) return;
@@ -416,6 +430,105 @@
     })(node);
     return out;
   }
+
+  // --- custom components (RFC HM §6, Amendment 3) ------------------------
+  // A node of type x-<name> is drawn in a frame of its own: an opaque origin
+  // (sandbox allow-scripts and nothing more) at the core's component
+  // host, an address that carries no credential. The page fetches the
+  // component's file (./_fluid/component/<name>.js) and hands its source and
+  // props to the frame by postMessage, so the agent's code never sees this
+  // page's address or its capability. What the component emits comes back
+  // by postMessage, taken only from that node's own frame, and is posted to
+  // ./_fluid/component-event: the core publishes it as the component's,
+  // never as the person's.
+
+  const COMPONENT_HOST = (() => {
+    const at = location.pathname.indexOf("/v1/workspaces/exposures/");
+    return (at >= 0 ? location.pathname.slice(0, at) : "") + "/v1/fluid/component-host";
+  })();
+  const frames = new Map(); // node id -> {frame, name, props, ready}
+  const emitBudget = { tokens: 10, at: Date.now() };
+
+  function componentProps(node) {
+    const out = {};
+    for (const [k, v] of Object.entries(node)) if (!["id", "type", "on", "children", "bind"].includes(k)) out[k] = v;
+    return out;
+  }
+
+  function componentType(type) {
+    return /^x-[a-z0-9-]{1,48}$/.test(type) ? type.slice(2) : null;
+  }
+
+  const component = {
+    create: (node) => {
+      const frame = document.createElement("iframe");
+      frame.className = "fl-component";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("referrerpolicy", "no-referrer");
+      frame.setAttribute("title", str(node.title || node.alt || node.type));
+      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false });
+      frame.src = COMPONENT_HOST;
+      return frame;
+    },
+    update: (el, node) => {
+      const c = frames.get(node.id);
+      if (!c || c.frame !== el) return;
+      const props = componentProps(node);
+      const text = JSON.stringify(props);
+      if (c.ready && c.props !== text) el.contentWindow.postMessage({ fluidComponent: 1, type: "update", props }, "*");
+      c.props = text;
+    },
+  };
+
+  async function loadComponent(id, c) {
+    let source;
+    try {
+      const res = await fetch("./_fluid/component/" + encodeURIComponent(c.name) + ".js", { credentials: "same-origin" });
+      if (!res.ok) throw new Error(String(res.status));
+      source = await res.text();
+    } catch (_) {
+      toast("A part of this page could not be loaded.");
+      return;
+    }
+    if (frames.get(id) !== c || !c.frame.contentWindow) return;
+    c.ready = true;
+    c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "load", node: id, source, props: JSON.parse(c.props || "{}") }, "*");
+  }
+
+  function dropComponent(id) {
+    const c = frames.get(id);
+    if (!c) return;
+    frames.delete(id);
+    if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "unmount" }, "*");
+  }
+
+  // takeEmit allows the components ten events at once and one more each
+  // 200 ms: the link bounds what is published, this keeps a loop in a
+  // component from flooding it.
+  function takeEmit() {
+    const now = Date.now();
+    emitBudget.tokens = Math.min(10, emitBudget.tokens + (now - emitBudget.at) / 200);
+    emitBudget.at = now;
+    if (emitBudget.tokens < 1) return false;
+    emitBudget.tokens -= 1;
+    return true;
+  }
+
+  window.addEventListener("message", (e) => {
+    let id = null, c = null;
+    for (const [k, v] of frames) if (e.source && v.frame.contentWindow === e.source) { id = k; c = v; break; }
+    if (!c) return; // only a component's own frame is heard
+    const m = e.data;
+    if (!m || m.fluidComponent !== 1) return;
+    if (m.type === "hello") { c.ready = false; loadComponent(id, c); } // again after the frame reloads
+    else if (m.type === "size" && Number.isFinite(m.height)) c.frame.style.height = Math.min(Math.max(m.height, 16), 2000) + "px";
+    else if (m.type === "emit" && typeof m.name === "string" && takeEmit()) {
+      // The node is the frame's own, whatever the message says.
+      const body = { node: id, name: m.name };
+      if (m.value !== null && m.value !== undefined) body.value = m.value;
+      post("./_fluid/component-event", body).catch(() => {});
+    }
+  });
 
   // --- what the person does ----------------------------------------------
 
@@ -739,8 +852,8 @@
     const named = hostNames(tree, new Set());
     if (changed.some((k) => named.has(k))) {
       const keep = new Set();
-      root.replaceChildren(build(tree, keep));
-      for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
+      setChildren(root, [build(tree, keep)]);
+      for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
     }
   }
 

@@ -123,3 +123,4 @@ body.fl-waiting .fl-thinking { display: flex; }
 :root[data-motion="reduce"]::view-transition-old(*),
 :root[data-motion="reduce"]::view-transition-new(*) { animation: none !important; }
 :root[data-motion="reduce"] .fl-spinner { animation: none; }
+.fl-component { display: block; width: 100%; height: 120px; border: 0; background: transparent; }

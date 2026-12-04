@@ -136,7 +136,8 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		}
 		return invalidf("node %q declares no event %q", n.ID, m.Name)
 	}
-	if err := catalog[n.Type].value(n, m.Value); err != nil {
+	spec, _ := specOf(n.Type)
+	if err := spec.value(n, m.Value); err != nil {
 		return err
 	}
 	// Labels are the core's to set; one that is there must be the tree's.

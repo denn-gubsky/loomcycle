@@ -63,7 +63,7 @@ func TestParseNode_RefusesWhatTheCatalogDoesNotAllow(t *testing.T) {
 		{"bad id", `{"id":"a b","type":"text"}`, "node id"},
 		{"empty id", `{"type":"text"}`, "node id"},
 		{"unknown type", `{"id":"a","type":"question"}`, "unknown type"},
-		{"custom type is P2", `{"id":"a","type":"x-dial"}`, "unknown type"},
+		{"custom type with a bad name", `{"id":"a","type":"x-Dial"}`, "unknown type"},
 		{"children on a leaf", `{"id":"a","type":"text","children":[{"id":"b","type":"text"}]}`, "has no children"},
 		{"gesture the type lacks", `{"id":"a","type":"text","on":{"press":{"event":"go"}}}`, "no gesture"},
 		{"bad event name", `{"id":"a","type":"button","on":{"press":{"event":"Go!"}}}`, "event name"},

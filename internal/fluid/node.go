@@ -109,7 +109,7 @@ func parseNode(raw []byte, depth int) (*Node, error) {
 	if err := decodeString(fields, "type", &n.Type); err != nil {
 		return nil, err
 	}
-	spec, ok := catalog[n.Type]
+	spec, ok := specOf(n.Type)
 	if !ok {
 		return nil, invalidf("node %q: unknown type %q", n.ID, n.Type)
 	}
@@ -151,8 +151,20 @@ func checkNode(n *Node, spec typeSpec) error {
 	if len(n.Children) > 0 && !spec.container {
 		return invalidf("node %q: a %s has no children", n.ID, n.Type)
 	}
-	for gesture, h := range n.On {
-		if !spec.gestures[gesture] {
+	for _, gesture := range sortedKeys(n.On) {
+		h := n.On[gesture]
+		switch {
+		case spec.custom:
+			// A component names its own gestures; the core cannot know them.
+			if !namePattern.MatchString(gesture) {
+				return invalidf("node %q: gesture %q: a-z, 0-9 and _, starting with a letter, at most 32", n.ID, gesture)
+			}
+			// Its events are the component's, not the person's gestures, so
+			// they prepare no reaction (RFC HM Amendment 3).
+			if len(h.Then) > 0 {
+				return invalidf("node %q: a custom component's events carry no then", n.ID)
+			}
+		case !spec.gestures[gesture]:
 			return invalidf("node %q: a %s has no gesture %q", n.ID, n.Type, gesture)
 		}
 		if !namePattern.MatchString(h.Event) {
@@ -160,7 +172,7 @@ func checkNode(n *Node, spec typeSpec) error {
 		}
 	}
 	if n.Bind != "" {
-		if spec.value == nil || n.Type == "form" || n.Type == "button" || n.Type == "choice" {
+		if spec.value == nil || spec.custom || n.Type == "form" || n.Type == "button" || n.Type == "choice" {
 			return invalidf("node %q: a %s cannot bind", n.ID, n.Type)
 		}
 		if !bindPattern.MatchString(n.Bind) {

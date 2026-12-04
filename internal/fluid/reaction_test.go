@@ -98,7 +98,7 @@ func TestParseNode_ChecksAThenAsAPatch(t *testing.T) {
 		{"update type", choice(`[{"op":"update","id":"x","props":{"type":"text"}}]`), "cannot change type"},
 		{"update bad on", choice(`[{"op":"update","id":"x","props":{"on":{"press":{"event":"Bad"}}}}]`), "event name"},
 		{"catalog", choice(`[{"op":"replace","id":"x","node":{"id":"y","type":"marquee"}}]`), `unknown type "marquee"`},
-		{"x- types", choice(`[{"op":"replace","id":"x","node":{"id":"y","type":"x-dial"}}]`), "unknown type"},
+		{"x- names", choice(`[{"op":"replace","id":"x","node":{"id":"y","type":"x-"}}]`), "unknown type"},
 		{"ids in one node", choice(`[{"op":"replace","id":"x","node":{"id":"y","type":"stack","children":[{"id":"y","type":"text"}]}}]`), "used twice"},
 		{"unknown on key", `{"id":"c","type":"choice","value":1,"on":{"press":{"event":"go","when":"now"}}}`, "must be {event"},
 	}

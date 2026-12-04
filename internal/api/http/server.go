@@ -3749,6 +3749,11 @@ func (s *Server) ontologyPlanRoutes(mux *http.ServeMux) *http.ServeMux {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealthz)
+	// RFC HM Amendment 3: a FluidUI custom component's host document. The
+	// same static page for every surface, holding nothing of any of them,
+	// and served without a credential on purpose: a component's frame must
+	// load from an address that carries none (workspace_fluid_component.go).
+	mux.Handle("GET /v1/fluid/component-host", recoveryMiddleware(http.HandlerFunc(handleFluidComponentHost)))
 	mux.Handle("POST /v1/runs", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRuns))))
 	// RFC Y external fan-out: one call spawns N runs concurrently (mode "join").
 	// Literal sibling of /v1/runs — distinct from /v1/runs/{run_id}/* (no slash

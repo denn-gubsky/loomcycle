@@ -2,7 +2,10 @@ package fluid
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -23,6 +26,88 @@ type typeSpec struct {
 	// value checks an event's value against the node. nil: the type sends
 	// no events.
 	value func(n *Node, v json.RawMessage) error
+	// custom is an x-<name> component's type: the agent's own code, which
+	// names its gestures itself and cannot bind or carry a reaction.
+	custom bool
+}
+
+// Custom components (RFC HM §6, Amendment 3): a node of type x-<name> is
+// drawn by the file components/<name>.js of the workspace, in a frame of its
+// own. The core knows nothing of what it shows or emits, so its events are
+// checked by the declared name and the value's size only (§5).
+const (
+	CustomTypePrefix = "x-"
+	// MaxComponentValueBytes bounds the value of one event a component
+	// emits.
+	MaxComponentValueBytes = 8 << 10
+)
+
+var componentNamePattern = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
+
+// ComponentName is the component a node type names: "dial" for x-dial, and
+// whether the type is a well-formed custom one.
+func ComponentName(nodeType string) (string, bool) {
+	name, ok := strings.CutPrefix(nodeType, CustomTypePrefix)
+	return name, ok && componentNamePattern.MatchString(name)
+}
+
+// ValidComponentName reports whether name may name a component's file.
+func ValidComponentName(name string) bool { return componentNamePattern.MatchString(name) }
+
+var customSpec = typeSpec{custom: true, value: valueComponent}
+
+// specOf is the catalog's entry for a node type, or the custom spec for a
+// well-formed x-<name>.
+func specOf(nodeType string) (typeSpec, bool) {
+	if spec, ok := catalog[nodeType]; ok {
+		return spec, true
+	}
+	if _, ok := ComponentName(nodeType); ok {
+		return customSpec, true
+	}
+	return typeSpec{}, false
+}
+
+// NodeComponent is the custom component node id of t is drawn by, and
+// whether it is one; ErrNoNode when t has no such node. The intake reads it
+// to keep each kind of event on its own path: a component's events never
+// pass as the person's, and the person's never as a component's.
+func NodeComponent(t Tree, id string) (string, bool, error) {
+	if t.Root == nil {
+		return "", false, invalidf("the surface shows no tree")
+	}
+	n, _ := find(t.Root, id)
+	if n == nil {
+		return "", false, fmt.Errorf("%w: %q", ErrNoNode, id)
+	}
+	name, ok := ComponentName(n.Type)
+	return name, ok, nil
+}
+
+// UsesComponent reports whether t draws a node with component name: only
+// then does the surface serve that component's file.
+func UsesComponent(t Tree, name string) bool {
+	if t.Root == nil {
+		return false
+	}
+	used := false
+	walk(t.Root, nil, func(n, _ *Node) bool {
+		if got, ok := ComponentName(n.Type); ok && got == name {
+			used = true
+			return false
+		}
+		return true
+	})
+	return used
+}
+
+// valueComponent takes any JSON value up to the bound: what a component
+// emits is its own.
+func valueComponent(n *Node, v json.RawMessage) error {
+	if len(v) > MaxComponentValueBytes {
+		return invalidf("node %q: a component's value is %d bytes, over %d", n.ID, len(v), MaxComponentValueBytes)
+	}
+	return nil
 }
 
 func gestures(gs ...string) map[string]bool {
@@ -33,7 +118,7 @@ func gestures(gs ...string) map[string]bool {
 	return m
 }
 
-// catalog is version 1 (RFC HM §2.1). Custom x- components are P2.
+// catalog is version 1 (RFC HM §2.1). Custom x- components are specOf's.
 var catalog = map[string]typeSpec{
 	// Layout.
 	"stack":  {container: true},

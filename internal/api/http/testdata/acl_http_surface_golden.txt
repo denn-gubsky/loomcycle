@@ -189,6 +189,7 @@ GET /v1/client-tools	runs:create	false	run agent:*
 GET /v1/config	any	true	-
 GET /v1/docs	any	false	-
 GET /v1/docs/x	any	false	-
+GET /v1/fluid/component-host	any	false	-
 GET /v1/openapi.json	any	false	-
 GET /v1/openapi.yaml	any	false	-
 GET /v1/runs	runs:read	true	read run:*
@@ -366,6 +367,7 @@ HEAD /v1/client-tools	runs:create	false	run agent:*
 HEAD /v1/config	any	true	-
 HEAD /v1/docs	any	false	-
 HEAD /v1/docs/x	any	false	-
+HEAD /v1/fluid/component-host	any	false	-
 HEAD /v1/openapi.json	any	false	-
 HEAD /v1/openapi.yaml	any	false	-
 HEAD /v1/runs	runs:read	true	read run:*

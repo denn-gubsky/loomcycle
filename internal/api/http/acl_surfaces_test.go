@@ -22,6 +22,9 @@ var aclUngovernedRoutes = map[string]bool{
 	"GET /healthz": true, "GET /v1/_me": true, "GET /v1/config": true,
 	"GET /v1/openapi.json": true, "GET /v1/openapi.yaml": true, "GET /v1/docs": true, "GET /v1/docs/{file}": true,
 	"GET /ui": true, "GET /ui/": true, "POST /ui/session": true,
+	// A FluidUI custom component's host document (RFC HM Amendment 3):
+	// static, holding nothing of any surface, served with no credential.
+	"GET /v1/fluid/component-host": true,
 	// Signing out ends the caller's own session and runs before any
 	// principal exists (an expired session may still log out).
 	"POST /v1/_auth/logout": true,
