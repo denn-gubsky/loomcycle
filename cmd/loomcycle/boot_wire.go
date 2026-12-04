@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	memory "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -401,9 +402,12 @@ func (b *boot) wireWorkspaceLink() {
 	// by its declaration alone, whatever workspace.surface says.
 	h.Check = workspacelink.SurfaceCheck(b.storeIface)
 	// A FluidUI surface's page publishes the person's events through the
-	// same handler, within the same bounds (RFC HM Amendments 1, 2).
+	// same handler, within the same bounds (RFC HM Amendments 1, 2), and
+	// its prepared reactions change the stored tree within the surface's
+	// bounds, as the Surface tool's patches do (Amendment 3).
 	if b.srv != nil {
-		b.srv.SetFluidIntake(h)
+		surface := b.cfg.Workspace.Surface
+		b.srv.SetFluidIntake(h, b.storeIface, fluid.Limits{MaxNodes: surface.MaxNodes, MaxTreeBytes: surface.MaxTreeBytes})
 	}
 	b.workspace.SetLink(func(ctx context.Context, row store.WorkspaceRow, c dispatch.LinkCall) dispatch.LinkAnswer {
 		a := h.Serve(ctx, row, workspacelink.Call{Name: c.Call, Channel: c.Channel, Body: c.Body, Wait: c.Wait, Limit: c.Limit, Cursor: c.Cursor})

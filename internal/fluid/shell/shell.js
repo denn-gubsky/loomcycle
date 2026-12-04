@@ -35,6 +35,10 @@
     // EventSource reconnects by itself; the next snapshot is whole.
   }
 
+  // stored is the tree the runtime last sent: what the page shows unless a
+  // prepared reaction is being shown ahead of it.
+  let stored = null;
+
   function apply(snap) {
     const changed = snap.rev !== rev;
     rev = snap.rev;
@@ -42,6 +46,7 @@
     if (changed) setWaiting(false);
     if (snap.closed || !snap.tree) {
       tree = null;
+      stored = null;
       els.clear();
       const p = document.createElement("p");
       p.className = "fl-closed";
@@ -49,12 +54,65 @@
       root.replaceChildren(p);
       return;
     }
-    tree = snap.tree;
-    transition(snap.transition, () => {
+    stored = snap.tree;
+    show(snap.tree, snap.transition);
+  }
+
+  function show(t, hint) {
+    tree = t;
+    transition(hint, () => {
       const keep = new Set();
       root.replaceChildren(build(tree, keep));
       for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
     });
+  }
+
+  // --- prepared reactions (RFC HM Amendment 3) ---------------------------
+  // A node's on entry may carry then, a patch the runtime applies to the
+  // stored tree when the event is posted. The page applies it too, at once,
+  // so the person sees the next screen without a round trip; the stream's
+  // tree is the authority and replaces it, and when the runtime skipped the
+  // reaction the page goes back to the stored tree.
+
+  function react(ops) {
+    if (!Array.isArray(ops) || !tree) return false;
+    const next = JSON.parse(JSON.stringify(tree));
+    for (const op of ops) if (!patchOp(next, op)) return false;
+    show(next);
+    return true;
+  }
+
+  function findNode(n, id, parent) {
+    if (n.id === id) return { node: n, parent };
+    for (const c of n.children || []) { const f = findNode(c, id, n); if (f) return f; }
+    return null;
+  }
+
+  function patchOp(t, op) {
+    if (!op || typeof op !== "object") return false;
+    if (op.op === "insert") {
+      const f = findNode(t, op.parent, null);
+      if (!f || !op.node) return false;
+      const kids = f.node.children || (f.node.children = []);
+      const at = Number.isInteger(op.index) ? op.index : kids.length;
+      if (at < 0 || at > kids.length) return false;
+      kids.splice(at, 0, op.node);
+      return true;
+    }
+    const f = findNode(t, op.id, null);
+    if (!f) return false;
+    if (op.op === "update") {
+      for (const [k, v] of Object.entries(op.props || {})) {
+        if (k === "id" || k === "type" || k === "children") return false;
+        if (v === null) delete f.node[k]; else f.node[k] = v;
+      }
+      return true;
+    }
+    if (!f.parent) return false; // the root is replaced only by the runtime
+    const i = f.parent.children.indexOf(f.node);
+    if (op.op === "replace" && op.node) { f.parent.children[i] = op.node; return true; }
+    if (op.op === "remove") { f.parent.children.splice(i, 1); return true; }
+    return false;
   }
 
   // --- motion -------------------------------------------------------------
@@ -345,16 +403,28 @@
   }
 
   async function send(node, h, value) {
-    if (h.wake) setWaiting(true);
+    const sentRev = rev;
+    // A prepared reaction is the next screen already: no waiting line.
+    const ahead = Array.isArray(h.then) && react(h.then);
+    if (h.wake && !ahead) setWaiting(true);
     const body = { node: node.id, name: h.event };
     if (value !== null && value !== undefined) body.value = value;
+    // Back to the runtime's tree when it did not apply the reaction and has
+    // sent nothing newer.
+    const back = () => { if (ahead && rev === sentRev && stored) show(stored); };
     let res;
     try {
       res = await post("./_fluid/event", body);
     } catch (_) {
+      back();
       setWaiting(false);
       toast("The agent could not be reached. Try again.");
       return;
+    }
+    if (ahead) {
+      let answer = null;
+      try { answer = await res.clone().json(); } catch (_) { /* not JSON: not applied */ }
+      if (!answer || answer.reaction !== "applied") back();
     }
     if (res.status === 429) {
       setWaiting(false);

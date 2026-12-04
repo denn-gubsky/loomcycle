@@ -83,11 +83,21 @@ type pictureReader interface {
 	GetFileRow(ctx context.Context, r store.WorkspaceRow, args workspace.GetArgs, out io.Writer, maxBytes int64) (int64, error)
 }
 
+// fluidTreeWriter stores a surface's tree by compare-and-set: the prepared
+// reactions' writer (RFC HM Amendment 3).
+type fluidTreeWriter interface {
+	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+}
+
 // SetFluidIntake lets a surface's page publish the person's events through
-// h, the link's handler (RFC HM Amendment 1). Boot wiring only, with the
-// link; without it the posts are answered 503.
-func (s *Server) SetFluidIntake(h *workspacelink.Handler) {
+// h, the link's handler (RFC HM Amendment 1), and apply their prepared
+// reactions to the tree through trees, within lim (workspace.surface's
+// bounds; Amendment 3). Boot wiring only, with the link; without it the
+// posts are answered 503.
+func (s *Server) SetFluidIntake(h *workspacelink.Handler, trees fluidTreeWriter, lim fluid.Limits) {
 	s.fluidLink = h
+	s.fluidTrees = trees
+	s.fluidLimits = lim
 }
 
 // fluidSurface serves every path of a surface's exposure, and reports
@@ -349,13 +359,106 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
 		return
 	}
+	var re *fluidReaction
+	if rest == fluidEventPath {
+		re = s.fluidReact(r.Context(), e, row, tree, body)
+	}
 	a := h.PublishPerson(r.Context(), row, channel, body, p.Subject)
+	if re != nil {
+		if a.Status != http.StatusAccepted {
+			re.undo(r.Context())
+		}
+		a.Body = re.answer(a.Body)
+	}
 	if a.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(a.RetryAfter))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(a.Status)
 	_, _ = w.Write(a.Body)
+}
+
+// fluidReaction is a prepared reaction the intake tried for one event (RFC
+// HM Amendment 3): applied to the stored tree, or skipped.
+type fluidReaction struct {
+	trees    fluidTreeWriter
+	tenantID string
+	exposure string
+	// from and to are the stored tree before and after; to is nil when the
+	// reaction was skipped.
+	from, to *string
+}
+
+// fluidReact applies the prepared reaction of the event in body, if its
+// node's entry carries one, to the stored tree by compare-and-set, before
+// the event is published: the agent woken by the event then reads the tree
+// the person already sees, and the stream sends it to the page. A reaction
+// that no longer applies, or loses the compare-and-set to the agent's own
+// change, is skipped; the event is still the person's and is published.
+// One event applies its reaction once. nil: the event has no reaction.
+func (s *Server) fluidReact(ctx context.Context, e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, body []byte) *fluidReaction {
+	var m fluid.Message
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil
+	}
+	next, reacted, err := fluid.React(tree, m.Node, m.Name, s.fluidLimits)
+	if !reacted && err == nil {
+		return nil
+	}
+	re := &fluidReaction{trees: s.fluidTrees, tenantID: row.TenantID, exposure: e.ID, from: e.FluidTree}
+	if err != nil {
+		slog.DebugContext(ctx, "fluid surface: a prepared reaction no longer applies; skipped", "exposure_id", e.ID, "node", m.Node, "event", m.Name, "err", err)
+		return re
+	}
+	if s.fluidTrees == nil {
+		slog.DebugContext(ctx, "fluid surface: no tree writer; the prepared reaction is skipped", "exposure_id", e.ID)
+		return re
+	}
+	stored, err := json.Marshal(next)
+	if err != nil {
+		return re
+	}
+	text := string(stored)
+	ok, err := s.fluidTrees.WorkspaceExposureSetTree(ctx, row.TenantID, e.ID, e.FluidTree, &text)
+	if err != nil || !ok {
+		slog.DebugContext(ctx, "fluid surface: the tree moved before the prepared reaction was stored; skipped", "exposure_id", e.ID, "node", m.Node, "event", m.Name, "err", err)
+		return re
+	}
+	re.to = &text
+	return re
+}
+
+// undo puts the tree back when the event the reaction answered was not
+// published (throttled, refused): the person's screen must not move on
+// while the agent never hears why. Only while the tree is still the
+// reaction's; a change since stands.
+func (re *fluidReaction) undo(ctx context.Context) {
+	if re.to == nil {
+		return
+	}
+	if ok, err := re.trees.WorkspaceExposureSetTree(ctx, re.tenantID, re.exposure, re.to, re.from); err != nil || !ok {
+		slog.DebugContext(ctx, "fluid surface: the reaction of an unpublished event was not undone; the tree moved on", "exposure_id", re.exposure, "err", err)
+	}
+	re.to = nil
+}
+
+// answer adds to the publish's answer whether the reaction was applied, so
+// a page that showed it ahead of the stream knows to go back when it was
+// not.
+func (re *fluidReaction) answer(body []byte) []byte {
+	var out map[string]any
+	if json.Unmarshal(body, &out) != nil || out == nil {
+		out = map[string]any{}
+	}
+	out["reaction"] = "skipped"
+	if re.to != nil {
+		out["reaction"] = "applied"
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return body
+	}
+	return b
 }
 
 // fluidEventMessage builds the message of an event the page posted,

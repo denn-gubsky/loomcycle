@@ -41,6 +41,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/errclassify"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/limits"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
@@ -549,6 +550,10 @@ type Server struct {
 	// fluidLink publishes a FluidUI surface's events for the person (RFC
 	// HM Amendment 1); nil while the link is off.
 	fluidLink *workspacelink.Handler
+	// fluidTrees applies a surface's prepared reactions to its stored tree,
+	// within fluidLimits (RFC HM Amendment 3); nil skips every reaction.
+	fluidTrees  fluidTreeWriter
+	fluidLimits fluid.Limits
 	// frameCreds keeps a page frame capability's resolved credential for
 	// at most 30 s (RFC HI §1).
 	frameCreds exposureFrameCache
