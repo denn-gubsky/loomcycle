@@ -4,5 +4,6 @@
 import { shell } from "./ru/shell";
 import { nav } from "./ru/nav";
 import { runs } from "./ru/runs";
+import { cost } from "./ru/cost";
 
-export const messages = { ...shell, ...nav, ...runs };
+export const messages = { ...shell, ...nav, ...runs, ...cost };

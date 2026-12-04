@@ -6,11 +6,19 @@ import type { TokenLimit } from "../../api";
 
 export type LimitScope = "operator" | "tenant" | "user";
 
-export const SCOPES: { id: LimitScope; label: string; about: string }[] = [
-  { id: "operator", label: "operator", about: "The whole runtime's monthly budget: every tenant's runs together." },
-  { id: "tenant", label: "tenants", about: "One tenant's monthly budget: every run in it." },
-  { id: "user", label: "users", about: "One user's monthly budget, within a tenant." },
-];
+// The sections, in order; their names and descriptions are in the catalog
+// (i18n/en/cost.ts: cost.limits.scope.<id>.label / .about).
+export const SCOPES: { id: LimitScope }[] = [{ id: "operator" }, { id: "tenant" }, { id: "user" }];
+
+// LimitWords are the names a budget with no id of its own shows. The default is
+// English; the page passes its own translation.
+export interface LimitWords {
+  everyTenant: string;
+  noSubject: string;
+  shared: string;
+}
+
+export const EN_LIMIT_WORDS: LimitWords = { everyTenant: "every tenant", noSubject: "(no subject)", shared: "(shared)" };
 
 // limitKey uniquely identifies a budget across tenants and scopes (an admin's list
 // can hold same-scope rows for many tenants).
@@ -24,11 +32,16 @@ export function scopeOf(r: TokenLimit): LimitScope {
 
 // limitLabel is a row's name: the user (and its tenant), the tenant, or the
 // operator-wide budget.
-export function limitLabel(r: TokenLimit): string {
-  if (r.scope === "operator") return "every tenant";
-  if (r.scope === "user") return r.scope_id || "(no subject)";
-  return r.tenant_id || r.scope_id || "(shared)";
+// limitLabelWith gives the page a limitLabel in its own words.
+export function limitLabelWith(words: LimitWords): (r: TokenLimit) => string {
+  return (r) => {
+    if (r.scope === "operator") return words.everyTenant;
+    if (r.scope === "user") return r.scope_id || words.noSubject;
+    return r.tenant_id || r.scope_id || words.shared;
+  };
 }
+
+export const limitLabel = limitLabelWith(EN_LIMIT_WORDS);
 
 export type LimitState = "ok" | "soft" | "hard" | "none";
 

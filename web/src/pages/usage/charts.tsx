@@ -21,6 +21,9 @@ import {
   type Slice,
   type Step,
 } from "../../lib/usageReport";
+import { dateTimeFormat } from "../../lib/intlDate";
+import { useCostNumbers, useCostT, type CostT } from "../../i18n/cost";
+import type { Formatters } from "@loomcycle/i18n/catalog";
 
 // The charts read their colours from the theme tokens at render, resolved to
 // concrete values: an SVG presentation attribute is the one place a var() is
@@ -73,8 +76,9 @@ export function colorOf(p: Palette, slots: Map<string, number>, key: string): st
   return p.series[slot % p.series.length] ?? p.other;
 }
 
-// formatPeriod writes a bucket start for its step, in UTC like the buckets.
-export function formatPeriod(iso: string, step: Step, long = false): string {
+// formatPeriod writes a bucket start for its step, in UTC like the buckets, in
+// the page's locale.
+export function formatPeriod(iso: string, step: Step, f: Formatters, t: CostT, long = false): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
   const o: Intl.DateTimeFormatOptions = { timeZone: "UTC" };
@@ -85,12 +89,14 @@ export function formatPeriod(iso: string, step: Step, long = false): string {
     case "month":
       Object.assign(o, { month: "short", year: "numeric" });
       break;
-    case "week":
-      return (long ? "week of " : "") + d.toLocaleDateString(undefined, { ...o, month: "short", day: "numeric" });
+    case "week": {
+      const date = dateTimeFormat(f, { ...o, month: "short", day: "numeric" }).format(d);
+      return long ? t("cost.chart.weekOf", { date }) : date;
+    }
     default:
       Object.assign(o, { month: "short", day: "numeric", ...(long ? { year: "numeric" } : {}) });
   }
-  return step === "hour" && !long ? d.toLocaleTimeString(undefined, o) : d.toLocaleDateString(undefined, o);
+  return dateTimeFormat(f, o).format(d);
 }
 
 // --- donut ---------------------------------------------------------------
@@ -105,20 +111,25 @@ export function Donut(props: {
   size?: number;
   onPick?: (s: Slice) => void;
   // What a click on a slice does, for its title: "open" (the row's detail) or
-  // "filter on" (a split with no report of its own narrows instead).
-  pickVerb?: string;
+  // "filter" (a split with no report of its own narrows instead).
+  pickVerb?: "open" | "filter";
 }) {
   const { slices, palette, measure, currency, onPick } = props;
+  const t = useCostT();
+  const nw = useCostNumbers();
+  const pct = (share: number) => nw.f.percent(share, 0);
   const size = props.size ?? 180;
   const total = slices.reduce((s, x) => s + x.value, 0);
   const data = slices.map((s) => ({ ...s, fill: colorOf(palette, props.slots, s.key) }));
-  const summary =
-    `${props.title}: ` + slices.map((s) => `${s.label} ${Math.round(s.share * 100)}%`).join(", ");
+  const summary = t("cost.chart.summary", {
+    title: props.title,
+    items: slices.map((s) => `${s.label} ${pct(s.share)}`).join(", "),
+  });
   if (slices.length === 0) {
     return (
       <div className="usage-card usage-donut">
         <div className="usage-card-title">{props.title}</div>
-        <div className="usage-empty-chart">nothing in this window</div>
+        <div className="usage-empty-chart">{t("cost.chart.empty")}</div>
       </div>
     );
   }
@@ -153,8 +164,8 @@ export function Donut(props: {
                 return (
                   <div className="usage-tooltip">
                     <div className="usage-tooltip-row">
-                      <strong>{formatMeasure(s.value, measure, currency)}</strong>
-                      <span>{Math.round(s.share * 100)}%</span>
+                      <strong>{formatMeasure(s.value, measure, currency, nw)}</strong>
+                      <span>{pct(s.share)}</span>
                     </div>
                     <div className="usage-tooltip-label">{s.label}</div>
                   </div>
@@ -163,7 +174,7 @@ export function Donut(props: {
             />
           </PieChart>
           <div className="usage-donut-center" aria-hidden>
-            <span className="usage-donut-total">{measure === "cost" ? formatMeasure(total, measure, currency) : compact(total)}</span>
+            <span className="usage-donut-total">{measure === "cost" ? formatMeasure(total, measure, currency, nw) : compact(total, nw)}</span>
           </div>
         </div>
         <ul className="usage-legend">
@@ -174,12 +185,18 @@ export function Donut(props: {
                 className="usage-legend-item"
                 onClick={() => onPick?.(s)}
                 disabled={!onPick}
-                title={s.other ? "show the rest in the table" : `${props.pickVerb ?? "open"} ${s.label}`}
+                title={
+                  s.other
+                    ? t("cost.chart.showRest")
+                    : props.pickVerb === "filter"
+                      ? t("cost.chart.filterOn", { label: s.label })
+                      : t("cost.chart.open", { label: s.label })
+                }
               >
                 <span className="usage-swatch" style={{ background: colorOf(palette, props.slots, s.key) }} />
                 <span className="usage-legend-label">{s.label}</span>
-                <span className="usage-legend-value">{formatMeasure(s.value, measure, currency)}</span>
-                <span className="usage-legend-share">{Math.round(s.share * 100)}%</span>
+                <span className="usage-legend-value">{formatMeasure(s.value, measure, currency, nw)}</span>
+                <span className="usage-legend-share">{pct(s.share)}</span>
               </button>
             </li>
           ))}
@@ -204,6 +221,8 @@ export function TimeChart(props: {
   onPick?: (key: string) => void;
 }) {
   const { data, palette, measure, currency, step, mode } = props;
+  const t = useCostT();
+  const nw = useCostNumbers();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const points = useMemo(() => {
     if (!props.previous || mode !== "lines") return data.points;
@@ -222,12 +241,16 @@ export function TimeChart(props: {
       else n.add(k);
       return n;
     });
-  const summary = `${props.title}: ${data.keys.map((k) => data.labels.get(k) ?? k).join(", ")}, ${data.points.length} periods`;
+  const summary = t("cost.chart.timeSummary", {
+    title: props.title,
+    series: data.keys.map((k) => data.labels.get(k) ?? k).join(", "),
+    count: data.points.length,
+  });
   if (data.points.length === 0) {
     return (
       <div className="usage-card usage-time">
         <div className="usage-card-title">{props.title}</div>
-        <div className="usage-empty-chart">nothing in this window</div>
+        <div className="usage-empty-chart">{t("cost.chart.empty")}</div>
       </div>
     );
   }
@@ -235,7 +258,7 @@ export function TimeChart(props: {
     <div className="usage-card usage-time">
       <div className="usage-card-title">
         {props.title}
-        <span className="usage-card-note">UTC</span>
+        <span className="usage-card-note">{"UTC"}</span>
       </div>
       <div className="usage-time-chart" role="img" aria-label={summary}>
         <ResponsiveContainer width="100%" height={260}>
@@ -243,7 +266,7 @@ export function TimeChart(props: {
             <CartesianGrid vertical={false} stroke={palette.grid} strokeWidth={1} />
             <XAxis
               dataKey="period"
-              tickFormatter={(v: string) => formatPeriod(v, step)}
+              tickFormatter={(v: string) => formatPeriod(v, step, nw.f, t)}
               stroke={palette.axis}
               tick={{ fill: palette.muted, fontSize: 11 }}
               tickLine={false}
@@ -251,7 +274,7 @@ export function TimeChart(props: {
               minTickGap={24}
             />
             <YAxis
-              tickFormatter={(v: number) => compact(v)}
+              tickFormatter={(v: number) => compact(v, nw)}
               stroke={palette.axis}
               tick={{ fill: palette.muted, fontSize: 11 }}
               tickLine={false}
@@ -269,19 +292,19 @@ export function TimeChart(props: {
                 const prev = payload.find((p) => p.dataKey === "__prev");
                 return (
                   <div className="usage-tooltip">
-                    <div className="usage-tooltip-label">{formatPeriod(String(label), step, true)}</div>
+                    <div className="usage-tooltip-label">{formatPeriod(String(label), step, nw.f, t, true)}</div>
                     {rows.map((r) => (
                       <div key={r.key} className="usage-tooltip-row">
                         <span className="usage-line-key" style={{ background: colorOf(palette, props.slots, r.key) }} />
-                        <strong>{formatMeasure(r.value, measure, currency)}</strong>
+                        <strong>{formatMeasure(r.value, measure, currency, nw)}</strong>
                         <span>{data.labels.get(r.key) ?? r.key}</span>
                       </div>
                     ))}
                     {prev && prev.value != null && (
                       <div className="usage-tooltip-row usage-tooltip-prev">
                         <span className="usage-line-key usage-line-key-dashed" />
-                        <strong>{formatMeasure(Number(prev.value), measure, currency)}</strong>
-                        <span>previous period</span>
+                        <strong>{formatMeasure(Number(prev.value), measure, currency, nw)}</strong>
+                        <span>{t("cost.chart.previousPeriod")}</span>
                       </div>
                     )}
                   </div>
@@ -341,7 +364,7 @@ export function TimeChart(props: {
               className={"usage-legend-item" + (hidden.has(k) ? " is-hidden" : "")}
               onClick={() => toggle(k)}
               aria-pressed={!hidden.has(k)}
-              title={hidden.has(k) ? "show this series" : "hide this series"}
+              title={hidden.has(k) ? t("cost.chart.showSeries") : t("cost.chart.hideSeries")}
             >
               {mode === "lines" ? (
                 <span className="usage-line-key" style={{ background: colorOf(palette, props.slots, k) }} />
@@ -356,7 +379,7 @@ export function TimeChart(props: {
           <li>
             <span className="usage-legend-item usage-legend-static">
               <span className="usage-line-key usage-line-key-dashed" />
-              <span className="usage-legend-label">previous period (total)</span>
+              <span className="usage-legend-label">{t("cost.chart.previousTotal")}</span>
             </span>
           </li>
         )}

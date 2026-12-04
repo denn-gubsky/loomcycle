@@ -1852,7 +1852,7 @@ export type MetricsResult<T> =
   | { disabled: false; data: T }
   | { disabled: true; enableHint: string };
 
-const DEFAULT_METRICS_DISABLED_HINT =
+export const DEFAULT_METRICS_DISABLED_HINT =
   "set metrics.enabled: true in the yaml and restart loomcycle";
 
 function asMetricsResult<T>(
