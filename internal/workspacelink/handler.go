@@ -157,6 +157,9 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 			if errors.Is(err, ErrCheckUnavailable) {
 				return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not check the message; try again")
 			}
+			if errors.Is(err, ErrSurfaceOwned) {
+				return refusal(http.StatusForbidden, "surface_owned", err.Error())
+			}
 			return refusal(http.StatusUnprocessableEntity, "invalid_event", err.Error())
 		}
 	}

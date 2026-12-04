@@ -13,18 +13,20 @@ import (
 // answer. The publish is refused (503), never let through unchecked.
 var ErrCheckUnavailable = errors.New("workspacelink: the check could not be made")
 
+// ErrSurfaceOwned is a program's publish on a channel only the person using
+// the workspace's surface writes, through the core (RFC HM Amendment 1).
+var ErrSurfaceOwned = errors.New("workspacelink: the surface's page publishes here, through the runtime")
+
 // ExposureLister reads a workspace's live exposures, each with its FluidUI
 // tree.
 type ExposureLister interface {
 	WorkspaceExposureListByWorkspace(ctx context.Context, tenantID, workspaceID string) ([]store.WorkspaceExposure, error)
 }
 
-// SurfaceCheck is the Check that holds what a FluidUI surface's shell
-// publishes to the surface's tree (RFC HM §5): on a workspace with a live
-// surface, a message on events, input or state must be one a real click on
-// that tree could send. A process in the workspace can publish as the shell
-// does, so this, not the shell, is what keeps a forged event to what the
-// agent left room for. A workspace with no surface, and every other
+// SurfaceCheck is the Check that keeps a workspace's programs off the
+// person's channels (RFC HM §5, Amendments 1, 2): on a workspace with a
+// live surface, events, input and state are written only by the core, for
+// the person using the page. A workspace with no surface, and every other
 // channel, is checked by its declaration alone.
 func SurfaceCheck(st ExposureLister) func(ctx context.Context, row store.WorkspaceRow, channel string, body []byte) error {
 	return func(ctx context.Context, row store.WorkspaceRow, channel string, body []byte) error {
@@ -41,13 +43,10 @@ func SurfaceCheck(st ExposureLister) func(ctx context.Context, row store.Workspa
 			if e.FluidTree == nil {
 				continue
 			}
-			tree, err := fluid.ParseTree([]byte(*e.FluidTree))
-			if err != nil {
-				// The core wrote this tree; one it cannot read checks
-				// nothing, so nothing passes.
-				return fmt.Errorf("the surface's tree is unreadable: %w", err)
-			}
-			return fluid.CheckMessage(tree, channel, body)
+			// The core publishes every message on a surface's channels, for
+			// the person using its page (RFC HM Amendments 1, 2): no
+			// program in the workspace may.
+			return fmt.Errorf("%w: %s carries the person's own events and input, which the runtime publishes", ErrSurfaceOwned, channel)
 		}
 		return nil
 	}
