@@ -393,19 +393,43 @@ func TestFluidSurface_SkipsAStaleReactionAndStillPublishes(t *testing.T) {
 	}
 }
 
-// An event the link does not publish (throttled) takes its reaction back:
-// the screen must not move on while the agent never hears why.
-func TestFluidSurface_UndoesTheReactionOfAnUnpublishedEvent(t *testing.T) {
-	f := surfaceExposureOf(t, true, reactionTree, `{"from": "app", "wake": true, "max_per_minute": 1}`)
+// countingTrees counts the tree writes the intake makes.
+type countingTrees struct {
+	st     fluidTreeWriter
+	writes atomic.Int32
+}
+
+func (c *countingTrees) WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
+	c.writes.Add(1)
+	return c.st.WorkspaceExposureSetTree(ctx, tenantID, id, from, to)
+}
+
+// An event the link refuses (throttled) never moves the tree: the reaction
+// runs only past the link's gates, so nothing is put back and no revision
+// is written twice. Before, the tree moved to 5 and back to a second 4.
+func TestFluidSurface_AThrottledEventNeverMovesTheTree(t *testing.T) {
+	f := surfaceExposureOf(t, false, reactionTree, `{"from": "app", "wake": true, "max_per_minute": 1}`)
+	bus := channels.NewBus()
+	trees := &countingTrees{st: f.st}
+	srv := &Server{}
+	srv.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), trees, fluid.Limits{})
+	f.fluid = srv.fluidSurface
+	f.rebuild()
 	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
 		t.Fatalf("first click: %d %s", w.Code, w.Body)
+	}
+	if n := trees.writes.Load(); n != 1 {
+		t.Fatalf("tree writes after an accepted click: %d, want 1", n)
 	}
 	w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`)
 	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), `"reaction":"skipped"`) {
 		t.Fatalf("second click: %d %s", w.Code, w.Body)
 	}
+	if n := trees.writes.Load(); n != 1 {
+		t.Errorf("a throttled click wrote the tree %d more times", n-1)
+	}
 	if tr := f.storedTree(t); tr.Rev != 4 {
-		t.Errorf("rev %d after a throttled click, want 4 (its reaction undone)", tr.Rev)
+		t.Errorf("rev %d after a throttled click, want 4", tr.Rev)
 	}
 	if ev := f.surfaceMessages(t, "events"); len(ev) != 1 {
 		t.Errorf("events = %d, want 1", len(ev))
