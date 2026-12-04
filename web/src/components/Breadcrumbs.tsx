@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { Agent } from "../api";
 import { runRowHref, type RunSelection } from "../lib/runLineage";
+import { useRunsT } from "../i18n/runs";
 
 // BreadcrumbAncestor is one node in the ancestor chain from root
 // down to (but not including) the currently-selected agent.
@@ -32,10 +33,11 @@ export interface BreadcrumbsProps {
 }
 
 export default function Breadcrumbs({ ancestors, selected, onSelect }: BreadcrumbsProps) {
+  const t = useRunsT();
   return (
-    <nav className="crumbs-bar" aria-label="agent hierarchy">
+    <nav className="crumbs-bar" aria-label={t("runs.crumbs.label")}>
       <Link to="/" className="crumb-link crumb-home">
-        ← runs
+        {t("runs.crumbs.runs")}
       </Link>
       {ancestors.length > 0 && <span className="crumb-sep">›</span>}
       {ancestors.map((a, i) => (

@@ -13,6 +13,7 @@ import EnsembleDashboard from "../components/EnsembleDashboard";
 import OrchestratorView from "../components/OrchestratorView";
 import Splitter from "../components/Splitter";
 import { CollapseButton, PaneRail, usePersistedFlag } from "../components/console/parts";
+import { useRunsT } from "../i18n/runs";
 
 // RunView is the manual run launcher with three modes:
 //   single       — one agent, one prompt, live transcript + multi-turn
@@ -25,6 +26,7 @@ type Tab = "single" | "fanout" | "orchestrator";
 const FORM_COL_COLLAPSE_KEY = "loomcycle.run.form-col.collapsed";
 
 export default function RunView() {
+  const t = useRunsT();
   const defaultUserId = useRunsUserId();
   const [agents, setAgents] = useState<string[]>([]);
   // Each agent's starting context window, from the same library listing —
@@ -57,13 +59,13 @@ export default function RunView() {
   return (
     <div className="console-page run-view">
       <div className="console-title">
-        <h2>New run</h2>
-        <div className="console-segmented" role="group" aria-label="Mode">
+        <h2>{t("runs.view.title")}</h2>
+        <div className="console-segmented" role="group" aria-label={t("runs.view.mode")}>
           {(
             [
-              ["single", "Single", "One agent, one prompt, a live transcript you can steer"],
-              ["fanout", "Fan-out", "N independent runs side by side in a live grid"],
-              ["orchestrator", "Orchestrator", "One parent agent that spawns a live tree of children"],
+              ["single", t("runs.view.mode.single"), t("runs.view.mode.single.title")],
+              ["fanout", t("runs.view.mode.fanout"), t("runs.view.mode.fanout.title")],
+              ["orchestrator", t("runs.view.mode.orchestrator"), t("runs.view.mode.orchestrator.title")],
             ] as const
           ).map(([id, label, title]) => (
             <button
@@ -79,7 +81,7 @@ export default function RunView() {
           ))}
         </div>
       </div>
-      {agentsErr && <div className="settings-error">Failed to load agents: {agentsErr}</div>}
+      {agentsErr && <div className="settings-error">{t("runs.view.agentsError", { error: agentsErr })}</div>}
 
       {tab === "single" && <SingleRunTab agents={agents} windows={windows} defaultUserId={defaultUserId} />}
       {tab === "fanout" && (
@@ -105,6 +107,7 @@ function SingleRunTab({
   windows: Record<string, number>;
   defaultUserId: string;
 }) {
+  const t = useRunsT();
   const run = useRunStream();
   // The agent this tab last started from the form, for its known context
   // window. A re-attached or draft run names no agent up front; its gauge
@@ -183,13 +186,13 @@ function SingleRunTab({
       storageKey="loomcycle.split.run"
       hideLeft={colCollapsed}
       onHandleDoubleClick={() => setColCollapsed(true)}
-      leftRail={<PaneRail label="run form" onExpand={() => setColCollapsed(false)} />}
+      leftRail={<PaneRail label={t("runs.view.formRail")} onExpand={() => setColCollapsed(false)} />}
     >
       <div className="console-pane run-form-pane">
         <div className="console-toolbar">
-          <span className="console-tree-count">single run</span>
+          <span className="console-tree-count">{t("runs.view.singleRun")}</span>
           <div className="console-toolbar-actions">
-            <CollapseButton label="run form (give the terminal the full width)" onClick={() => setColCollapsed(true)} />
+            <CollapseButton label={t("runs.view.collapseForm")} onClick={() => setColCollapsed(true)} />
           </div>
         </div>
         <div className="console-detail-body run-form-body">
@@ -202,7 +205,7 @@ function SingleRunTab({
               run.attach(rid);
             }}
           />
-          <div className="console-section-label">start a run</div>
+          <div className="console-section-label">{t("runs.view.startRun")}</div>
           <RunForm
             agents={agents}
             defaultUserId={defaultUserId}
@@ -218,11 +221,11 @@ function SingleRunTab({
           />
           {savedDraft && (
             <div className="settings-flash">
-              Draft saved — nothing has run yet.{" "}
-              <Link to={`/agents?agent=${encodeURIComponent(savedDraft.agent_id)}`}>Review, edit or start it</Link>
+              {t("runs.view.draftSaved")}{" "}
+              <Link to={`/agents?agent=${encodeURIComponent(savedDraft.agent_id)}`}>{t("runs.view.draftReview")}</Link>
             </div>
           )}
-          {draftErr && <div className="settings-error">Could not save the draft: {draftErr}</div>}
+          {draftErr && <div className="settings-error">{t("runs.view.draftError", { error: draftErr })}</div>}
         </div>
       </div>
       <div className="console-pane run-live-pane">
@@ -254,6 +257,7 @@ function FanOutTab({
   agents: string[];
   defaultUserId: string;
 }) {
+  const t = useRunsT();
   const [batch, setBatch] = useState<StartRunRequest[] | null>(null);
   const [batchKey, setBatchKey] = useState(0);
 
@@ -272,9 +276,9 @@ function FanOutTab({
       ) : (
         <>
           <div className="fanout-running-bar">
-            <span>{batch.length} runs launched</span>
+            <span>{t("runs.view.launched", { count: batch.length })}</span>
             <button type="button" className="console-btn" onClick={() => setBatch(null)}>
-              New batch
+              {t("runs.view.newBatch")}
             </button>
           </div>
           <EnsembleDashboard key={batchKey} specs={batch} />

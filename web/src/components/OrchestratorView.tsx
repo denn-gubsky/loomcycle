@@ -7,6 +7,7 @@ import AgentDetailPane from "./AgentDetailPane";
 import { selectionKey, type RunSelection } from "../lib/runLineage";
 import RunForm from "./RunForm";
 import LiveRunPane from "./LiveRunPane";
+import { useRunsT } from "../i18n/runs";
 
 // OrchestratorView launches ONE run of an orchestrator agent (one whose
 // definition drives Agent.parallel_spawn) and shows the parent's live SSE
@@ -25,6 +26,7 @@ export default function OrchestratorView({
   agents: string[];
   defaultUserId: string;
 }) {
+  const t = useRunsT();
   const run = useRunStream();
   const [treeUserId, setTreeUserId] = useState("");
   const [children, setChildren] = useState<Agent[]>([]);
@@ -73,7 +75,7 @@ export default function OrchestratorView({
       {launched && (
         <div className="orchestrator-body">
           <div className="orchestrator-parent">
-            <h4>Orchestrator (parent)</h4>
+            <h4>{t("runs.orchestrator.parent")}</h4>
             <LiveRunPane
               events={run.events}
               status={run.status}
@@ -84,17 +86,11 @@ export default function OrchestratorView({
             />
           </div>
           <div className="orchestrator-children">
-            <h4>Spawned tree {children.length > 0 ? `(${children.length})` : ""}</h4>
+            <h4>{children.length > 0 ? t("runs.orchestrator.treeCount", { count: children.length }) : t("runs.orchestrator.tree")}</h4>
             {!treeUserId ? (
-              <div className="empty-state">
-                Set a <code>user_id</code> in the form's advanced section to
-                track the spawned children.
-              </div>
+              <div className="empty-state">{t.rich("runs.orchestrator.noUser", { field: <code>{"user_id"}</code> })}</div>
             ) : tree.length === 0 ? (
-              <div className="empty-state">
-                No spawned agents yet — they appear here as the orchestrator
-                calls Agent.parallel_spawn.
-              </div>
+              <div className="empty-state">{t("runs.orchestrator.noChildren")}</div>
             ) : (
               <AgentsTree tree={tree} selectedId={selected && selectionKey(selected)} onSelect={setSelected} />
             )}

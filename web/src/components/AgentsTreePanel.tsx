@@ -2,6 +2,7 @@ import type { Agent } from "../api";
 import AgentsTree, { type TreeNode } from "./AgentsTree";
 import type { RunSelection } from "../lib/runLineage";
 import { CollapseButton } from "./console/parts";
+import { statusText, useRunsT } from "../i18n/runs";
 
 // AgentsTreePanel is the left side of the split agents view: a console toolbar
 // (a status filter, the count and refreshing indicator, collapse) on top and the
@@ -45,29 +46,32 @@ export default function AgentsTreePanel({
   onSelect,
   onCollapse,
 }: AgentsTreePanelProps & { onCollapse?: () => void }) {
+  const t = useRunsT();
   return (
     <div className="console-pane agents-tree-panel">
       <div className="console-toolbar">
         <label className="runs-filter">
-          <select value={filter} onChange={(e) => onFilterChange(e.target.value as StatusFilter)} aria-label="Show runs with this status">
+          <select value={filter} onChange={(e) => onFilterChange(e.target.value as StatusFilter)} aria-label={t("runs.tree.filter")}>
             {STATUS_FILTERS.map((s) => (
               <option key={s} value={s}>
-                {s === "all" ? "all runs" : s}
+                {statusText(t, s)}
               </option>
             ))}
           </select>
         </label>
         <span className="console-tree-count">
-          {agents.length} run{agents.length === 1 ? "" : "s"}
-          {loading ? " · refreshing…" : ""}
+          {t("runs.tree.count", { count: agents.length })}
+          {loading ? ` · ${t("runs.common.refreshing")}` : ""}
         </span>
-        <div className="console-toolbar-actions">{onCollapse && <CollapseButton label="run list" onClick={onCollapse} />}</div>
+        <div className="console-toolbar-actions">{onCollapse && <CollapseButton label={t("runs.common.runList")} onClick={onCollapse} />}</div>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <div className="console-tree-box">
         {tree.length === 0 && !loading ? (
           <p className="console-tree-note">
-            no {filter === "all" ? "" : `${filter} `}runs for {userId}
+            {filter === "all"
+              ? t("runs.tree.empty", { user: userId })
+              : t("runs.tree.emptyStatus", { status: statusText(t, filter), user: userId })}
           </p>
         ) : (
           <AgentsTree tree={tree} selectedId={selectedId} onSelect={onSelect} />
