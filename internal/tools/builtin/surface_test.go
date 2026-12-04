@@ -140,7 +140,7 @@ func TestSurface_OpenPatchStateClose(t *testing.T) {
 	// The person's input reaches the core's route, which publishes it as
 	// theirs; state reads it. No program may publish there.
 	row := f.row(t, ctx, "game")
-	if a := f.link.PublishPerson(context.Background(), row, "state", []byte(`{"fluid":1,"rev":2,"local":{"note":"a fish"}}`), "alice"); a.Status != http.StatusAccepted {
+	if a := f.link.PublishPerson(context.Background(), row, "state", []byte(`{"fluid":1,"rev":2,"local":{"note":"a fish"},"host":{"color_scheme":"dark","locale":"uk-UA","width":390,"reduced_motion":false}}`), "alice"); a.Status != http.StatusAccepted {
 		t.Fatalf("the person's state: %d %s", a.Status, a.Body)
 	}
 	if a := f.link.Serve(context.Background(), row, workspacelink.Call{Name: wsspec.LinkCallPublish, Channel: "events",
@@ -150,6 +150,11 @@ func TestSurface_OpenPatchStateClose(t *testing.T) {
 	st := f.surfaceOK(t, ctx, `{"op":"state","workspace":"game"}`)
 	if l, _ := st["local"].(map[string]any); l["note"] != "a fish" || st["rev"] != float64(2) || st["shown_rev"] != float64(2) {
 		t.Fatalf("state = %v", st)
+	}
+	// The page's host context (RFC HM P3) reads back as the page published
+	// it, false included.
+	if h, _ := st["host"].(map[string]any); h["color_scheme"] != "dark" || h["locale"] != "uk-UA" || h["width"] != float64(390) || h["reduced_motion"] != false {
+		t.Fatalf("state's host = %v", st["host"])
 	}
 
 	// close: the page goes, and so do the channels.

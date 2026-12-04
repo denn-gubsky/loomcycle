@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"unicode/utf8"
 )
 
@@ -140,23 +141,49 @@ type State struct {
 	Host  *Host                      `json:"host,omitempty"`
 }
 
-// Host is the display context the client gave the page (RFC HM §7).
+// Host is the display context the client gave the page (RFC HM §7, P3), as
+// the page publishes it for the agent. The client's design tokens stay in
+// the page (they style it and tell the agent nothing it needs), so a state
+// carrying them is refused as any unknown key is. Every field is a scalar,
+// and the zero values travel: reduced_motion false is an answer.
 type Host struct {
-	ColorScheme   string            `json:"color_scheme,omitempty"`
-	Locale        string            `json:"locale,omitempty"`
-	Width         float64           `json:"width,omitempty"`
-	Height        float64           `json:"height,omitempty"`
-	ReducedMotion bool              `json:"reduced_motion,omitempty"`
-	Visible       *bool             `json:"visible,omitempty"`
-	Tokens        map[string]string `json:"tokens,omitempty"`
+	ColorScheme   string   `json:"color_scheme,omitempty"`
+	Locale        string   `json:"locale,omitempty"`
+	Width         *float64 `json:"width,omitempty"`
+	Height        *float64 `json:"height,omitempty"`
+	ReducedMotion *bool    `json:"reduced_motion,omitempty"`
+	Visible       *bool    `json:"visible,omitempty"`
 }
 
-// Bounds of the host context.
+// Bounds of the host context. The page holds a client's context to the
+// same rules before it publishes it (shell.js, hostContext).
 const (
-	MaxHostString  = 64
-	MaxHostTokens  = 64
-	MaxTokenLength = 200
+	MaxHostLocale = 35
+	MaxHostSize   = 100000
 )
+
+// hostLocale is a conservative reading of BCP 47: a language and up to four
+// subtags. The locale reaches the agent's context, so nothing that is not a
+// tag gets through it.
+var hostLocale = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}$`)
+
+// checkHost holds the host context to values a client can mean.
+func checkHost(h *Host) error {
+	switch h.ColorScheme {
+	case "", "light", "dark":
+	default:
+		return invalidf("host color_scheme is light or dark")
+	}
+	if h.Locale != "" && (len(h.Locale) > MaxHostLocale || !hostLocale.MatchString(h.Locale)) {
+		return invalidf("host locale is a BCP 47 tag of at most %d characters", MaxHostLocale)
+	}
+	for _, v := range []*float64{h.Width, h.Height} {
+		if v != nil && (*v < 0 || *v > MaxHostSize) {
+			return invalidf("host sizes are between 0 and %d", MaxHostSize)
+		}
+	}
+	return nil
+}
 
 // checkState checks the shell's state: each local key the bind key of an
 // input in the tree, holding a value that input could send; the host
@@ -193,21 +220,8 @@ func checkState(t Tree, raw []byte) error {
 			}
 		}
 	}
-	if h := s.Host; h != nil {
-		if len(h.ColorScheme) > MaxHostString || len(h.Locale) > MaxHostString {
-			return invalidf("host strings are at most %d bytes", MaxHostString)
-		}
-		if h.Width < 0 || h.Height < 0 {
-			return invalidf("host sizes are not negative")
-		}
-		if len(h.Tokens) > MaxHostTokens {
-			return invalidf("host tokens: at most %d", MaxHostTokens)
-		}
-		for k, v := range h.Tokens {
-			if len(k) > MaxHostString || len(v) > MaxTokenLength {
-				return invalidf("host token %q is too long", k)
-			}
-		}
+	if s.Host != nil {
+		return checkHost(s.Host)
 	}
 	return nil
 }
