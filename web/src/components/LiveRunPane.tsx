@@ -11,6 +11,7 @@ import { metricsFromEvents } from "../lib/runMetrics";
 import RunMetricsBar from "./RunMetricsBar";
 import AclRemovedNotice from "./AclRemovedNotice";
 import ContextMethodBadge, { useRunContextMethod } from "./ContextMethodBadge";
+import { priorityText, statusText, useRunsT } from "../i18n/runs";
 
 // LiveRunPane renders one run's live transcript + controls. Decoupled
 // from useRunStream (takes plain props) so both the single-run tab and
@@ -58,6 +59,7 @@ export default function LiveRunPane({
   // before the first model call reports one (see RunMetricsBar).
   contextWindow?: number;
 }) {
+  const t = useRunsT();
   const [followUp, setFollowUp] = useState("");
   const taRef = useRef<HTMLTextAreaElement>(null);
   // Auto-grow the input with its content (up to a cap), and shrink back to one
@@ -131,15 +133,15 @@ export default function LiveRunPane({
     const resultIds = settledToolIds(events);
     for (let i = events.length - 1; i >= 0; i--) {
       const tu = events[i].event?.tool_use;
-      if (tu?.id && !resultIds.has(tu.id)) return `running ${tu.name}…`;
+      if (tu?.id && !resultIds.has(tu.id)) return t("runs.live.busyTool", { tool: tu.name ?? "" });
     }
-    return "waiting for the model…";
-  }, [events]);
+    return t("runs.live.busyModel");
+  }, [events, t]);
 
   return (
     <div className={compact ? "live-run-pane live-run-pane-compact" : "live-run-pane"}>
       <div className="live-run-header">
-        <span className={`pill ${status}`}>{status}</span>
+        <span className={`pill ${status}`}>{statusText(t, status)}</span>
         {agentId && <code className="live-run-agentid">{agentId}</code>}
         <ContextMethodBadge method={contextMethod} />
         {onCompact &&
@@ -155,11 +157,11 @@ export default function LiveRunPane({
               }
               title={
                 status === "running" && !awaitingInput
-                  ? "Wait for the current turn to finish, then compact"
-                  : "Summarize the conversation to free up context, then continue"
+                  ? t("runs.live.compact.wait")
+                  : t("runs.live.compact.title")
               }
             >
-              Compact
+              {t("runs.live.compact")}
             </button>
           )}
         {status === "running" && (
@@ -167,9 +169,9 @@ export default function LiveRunPane({
             type="button"
             className="live-run-cancel"
             onClick={onCancel}
-            title="Stop the run"
+            title={t("runs.live.stop.title")}
           >
-            <span aria-hidden="true">✕</span> Stop
+            <span aria-hidden="true">✕</span> {t("runs.live.stop")}
           </button>
         )}
       </div>
@@ -181,9 +183,9 @@ export default function LiveRunPane({
       <AclRemovedNotice events={events} />
 
       {events.length === 0 && status === "idle" ? (
-        <div className="empty-state">No run yet.</div>
+        <div className="empty-state">{t("runs.live.noRun")}</div>
       ) : (
-        <TerminalTranscript events={events} />
+        <TerminalTranscript events={events} t={t} />
       )}
 
       {/* Inline interruption prompt — the agent is blocked on a question; the
@@ -194,7 +196,7 @@ export default function LiveRunPane({
       )}
 
       {awaitingInput && running && (
-        <div className="live-run-awaiting">● agent is idle — waiting for your input</div>
+        <div className="live-run-awaiting">{t("runs.live.awaiting")}</div>
       )}
 
       {busy && (
@@ -216,24 +218,24 @@ export default function LiveRunPane({
             rows={1}
             placeholder={
               promptDisabled
-                ? "Wait for the turn to finish…"
+                ? t("runs.live.placeholder.wait")
                 : running
                   ? awaitingInput
-                    ? "Type to continue…"
-                    : "Steer the running agent…"
-                  : "Continue the conversation…"
+                    ? t("runs.live.placeholder.resume")
+                    : t("runs.live.placeholder.steer")
+                  : t("runs.live.placeholder.continue")
             }
           />
           <div className="composer-footer">
             <div className="composer-meta">
               {model && (
-                <span className="composer-model" title={`serving model: ${model}`}>
+                <span className="composer-model" title={t("runs.live.model.title", { model })}>
                   <span aria-hidden="true">⚙</span> {model}
                 </span>
               )}
               {mcpCount > 0 && (
-                <span className="composer-mcp" title={`${mcpCount} MCP server(s) reached`}>
-                  MCP ({mcpCount})
+                <span className="composer-mcp" title={t("runs.live.mcp.title", { count: mcpCount })}>
+                  {t("runs.live.mcp", { count: mcpCount })}
                 </span>
               )}
             </div>
@@ -241,8 +243,8 @@ export default function LiveRunPane({
               type="submit"
               className="composer-send"
               disabled={!followUp.trim() || promptDisabled}
-              aria-label="Send"
-              title="Send — Enter (Shift+Enter for newline)"
+              aria-label={t("runs.live.send")}
+              title={t("runs.live.send.title")}
             >
               ↑
             </button>
@@ -262,6 +264,7 @@ function InterruptPrompt({
   pending: PendingInterrupt;
   onAnswer: (answer: string) => void;
 }) {
+  const t = useRunsT();
   const [text, setText] = useState("");
   const hasOptions = pending.options && pending.options.length > 0;
 
@@ -275,13 +278,13 @@ function InterruptPrompt({
   return (
     <div className="live-run-interrupt">
       <div className="live-run-interrupt-q">
-        <span className="live-run-interrupt-badge">interruption</span>
+        <span className="live-run-interrupt-badge">{t("runs.live.interruption")}</span>
         {pending.priority && pending.priority !== "normal" && (
           <span className={`live-run-interrupt-prio prio-${pending.priority}`}>
-            {pending.priority}
+            {priorityText(t, pending.priority)}
           </span>
         )}
-        <span>{pending.question || "(the agent is waiting for input)"}</span>
+        <span>{pending.question || t("runs.live.waitingForInput")}</span>
       </div>
       {pending.context && (
         <div className="live-run-interrupt-context">{pending.context}</div>
@@ -308,13 +311,13 @@ function InterruptPrompt({
             type="text"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={hasOptions ? "Other answer…" : "Type your answer…"}
-            aria-label={hasOptions ? "Other answer" : undefined}
+            placeholder={hasOptions ? t("runs.answer.otherPlaceholder") : t("runs.answer.placeholder")}
+            aria-label={hasOptions ? t("runs.answer.other") : undefined}
             maxLength={hasOptions ? OTHER_ANSWER_MAX_CHARS : undefined}
             autoFocus={!hasOptions}
           />
           <button type="submit" disabled={!text.trim()}>
-            Answer
+            {t("runs.live.answer")}
           </button>
         </form>
       )}
