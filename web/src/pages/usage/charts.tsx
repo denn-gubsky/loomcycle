@@ -104,6 +104,9 @@ export function Donut(props: {
   currency?: string;
   size?: number;
   onPick?: (s: Slice) => void;
+  // What a click on a slice does, for its title: "open" (the row's detail) or
+  // "filter on" (a split with no report of its own narrows instead).
+  pickVerb?: string;
 }) {
   const { slices, palette, measure, currency, onPick } = props;
   const size = props.size ?? 180;
@@ -171,7 +174,7 @@ export function Donut(props: {
                 className="usage-legend-item"
                 onClick={() => onPick?.(s)}
                 disabled={!onPick}
-                title={s.other ? "show the rest in the table" : `filter on ${s.label}`}
+                title={s.other ? "show the rest in the table" : `${props.pickVerb ?? "open"} ${s.label}`}
               >
                 <span className="usage-swatch" style={{ background: colorOf(palette, props.slots, s.key) }} />
                 <span className="usage-legend-label">{s.label}</span>
