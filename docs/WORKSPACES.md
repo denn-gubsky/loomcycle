@@ -173,11 +173,12 @@ agents:
       durable: true              # may open durable workspaces, kept for the user's next run (default false)
       roots: true                # may open a workspace on a folder of the user's own machine (default false)
       link: true                 # may declare channels its programs talk to it on (default false); see workspace channels
+      surface: true              # may open a FluidUI surface with the Surface tool; needs link and expose too (default false)
       engine: host               # least isolating engine it accepts; unset = any
       toolchains: [go]           # required on every workspace it opens; see Toolchains
 ```
 
-`exec`, `run_cell`, `reset_kernel`, `start`, `stop`, `logs`, `request` and `await` need `exec`; `write` and `edit` need `write`; `read`, `view`, `glob`, `grep`, `list` and `status` need `read`; `open` needs `open: true`; `expose` and `unexpose` need `expose: true`; `open` with `lifetime: "durable"` needs `durable: true`; `open` with `root` needs `roots: true`; `open` with `channels` and `channels` need `link: true`; `request` on a workspace shared with the run needs `connect: true` instead of `exec`. A sub-agent holds only what both it and its parent hold, before and after a resume; its `toolchains`, which only narrow where a workspace goes, are the union of both. The grant is not per-run overridable, and an agent a tenant member authors may not set it. A grant on an agent without the tool, or while `workspace.mode` is off, does nothing; the boot log and `loomcycle doctor` name such agents.
+`exec`, `run_cell`, `reset_kernel`, `start`, `stop`, `logs`, `request` and `await` need `exec`; `write` and `edit` need `write`; `read`, `view`, `glob`, `grep`, `list` and `status` need `read`; `open` needs `open: true`; `expose` and `unexpose` need `expose: true`; `open` with `lifetime: "durable"` needs `durable: true`; `open` with `root` needs `roots: true`; `open` with `channels` and `channels` need `link: true`; `Surface op=open` needs `surface`, `link` and `expose`; `request` on a workspace shared with the run needs `connect: true` instead of `exec`. A sub-agent holds only what both it and its parent hold, before and after a resume; its `toolchains`, which only narrow where a workspace goes, are the union of both. The grant is not per-run overridable, and an agent a tenant member authors may not set it. A grant on an agent without the tool, or while `workspace.mode` is off, does nothing; the boot log and `loomcycle doctor` name such agents.
 
 ## Egress
 
@@ -561,6 +562,18 @@ A program an agent runs in its workspace (a job that takes hours, a server a per
 - **A long job keeps its run.** While a server started with `start` is still running and the workspace declares a `from: "app"` channel that wakes, the parked interactive run does not end at its idle timeout, up to `workspace.link.max_hold_s` from the start of the park (default 86400, at most 30 days; `0` turns the hold off). A worker restart still ends the program (the agent is told `lost`), and the run's end still releases the workspace.
 - **The update address.** In a workspace that declares a `from: "app"` channel named `update`, a post to `LOOMCYCLE_UPDATE_URL` is published on that channel (**What the person did**, above).
 - **What an operator sees.** The Web UI's Channels page lists each workspace's channels under its workspace, read-only, with their messages; a member sees only its own workspaces. Over HTTP, `GET /v1/_channels` lists them (`source: "workspace"`) and `GET /v1/_channels/_workspace/{id}/{name}/peek` reads one page of a channel's messages without acknowledging anything. Help topic `workspace-channels` is the agent's guide.
+
+## A page the agent draws: FluidUI surfaces
+
+Instead of writing and serving a web application, an agent can show its user a **surface** (RFC HM): a page the runtime draws from a UI tree the agent sends with the `Surface` tool, and changes with `render` and `patch` while the person uses it. The core serves the whole page from the binary; nothing runs in the workspace, which supplies only picture files (`./_fluid/files/<path>`). The person's events reach the agent on the workspace's channels `@<workspace>/events` (wakes it) and `@<workspace>/input` (arrives with the next turn), published by the core as the person's own (`publisher_kind: "person"`); no workspace program may publish on a surface's channels (`403 surface_owned`).
+
+```json
+{"op": "open", "workspace": "game", "title": "Who am I?", "tree": {"id": "s", "type": "screen", "children": [
+  {"id": "q", "type": "heading", "text": "Think of an animal. Ready?"},
+  {"id": "go", "type": "button", "label": "Ready", "on": {"press": {"event": "ready", "wake": true}}}]}}
+```
+
+It needs the agent's `workspace` grant with `surface`, `link` and `expose` (and `open` for its workspace), the `Surface` tool, and the operator's `workspace.surface.enabled`, `workspace.link.enabled` and `workspace.expose.enabled`; listening to the events also needs `channel_listen.enabled`. All are off by default. The FluidUI guide (`/loomcycle/docs/fluidui-guide`, [FLUIDUI.md](FLUIDUI.md)) covers the tree and its catalog, patches, events and wake, the security model and a worked example.
 
 ## Looking at a picture
 

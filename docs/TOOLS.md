@@ -225,6 +225,10 @@ Since #2051 (Phase 1) and #2053 (Phase 2) of RFC FB, `/loomcycle/rfcs/git-tool`.
 - **Audit.** Every lookup of ANOTHER person or of a group is recorded as `identity_lookup` (`identity_op`, `identity_outcome` = `ok` / `refused` / `not_found`, `identity_run_id`, `identity_agent`, the target in `target_subject` or `target_name`) in the audit trail: the store-backed chain when it is on, and the `LOOMCYCLE_AUDIT_LOG_PATH` file when that is set. Looking yourself up is not recorded, and with neither sink nothing is.
 - **Over MCP** the same tool is the `identity` meta-tool (see [MCP_SERVER.md](MCP_SERVER.md)).
 
+### The `Surface` tool — FluidUI surfaces
+
+`Surface` (RFC HM) shows the run's user a page the runtime draws from a UI tree the agent sends, and changes it while the person uses it: `open` (on a workspace of the agent's own run, optionally with the first tree), `render` (replace the tree), `patch` (change it), `state` (what the person's bound inputs hold) and `close`. Always registered; every call is refused until the operator turns on `workspace.surface.enabled` (with `workspace.link.enabled` and `workspace.expose.enabled`) and the agent holds `Surface` in `tools` and a `workspace` grant with `surface: true`, `link: true` and `expose: true` (and `open: true` for the workspace). What the person does reaches the run on `@<workspace>/events` (waking) and `@<workspace>/input`, published by the core as the person's; the core checks every command against catalog v1 and the tree bounds, and every event against the tree. The FluidUI guide ([FLUIDUI.md](FLUIDUI.md)) and help topic `Surface` are the reference.
+
 ### Files tools return — the run inbox and the `File` tool
 
 A tool call is text, so a file cannot reach a model as one: base64 is too long to hold, too easy to corrupt, and unreadable anyway. When a tool returns a file, loomcycle keeps it as a file in the run's **inbox** and the model gets one line in its place:

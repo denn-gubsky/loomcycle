@@ -1,0 +1,275 @@
+# FluidUI: surfaces an agent reshapes while the person uses them
+
+A **surface** is a page an agent shows its user, drawn by the runtime from a UI tree the agent sends, and changed by the agent while the person uses it. The person presses, picks and types; what they do comes back to the agent as messages on the workspace's channels, published by the runtime as the person's own. The page morphs from one state to the next, because each node keeps its identity across changes.
+
+Use a surface when a page answers better than text: a quiz or a game, a choice among pictures, a form, a step-by-step flow, a value to tune with a slider. FluidUI is RFC HM; it is carried on workspaces (RFC GW), pages shown to the user (RFC GW §5.3, RFC HI) and workspace channels (RFC HL).
+
+## What a surface is
+
+- **A page the core serves whole.** The page's HTML, script and stylesheet are embedded in the loomcycle binary; the tree comes from the store; nothing in the workspace serves the page or runs for it. The workspace supplies only picture files, served as images that run no script.
+- **A tree the agent owns.** The agent sends the tree with `Surface op=open` (optionally) or `op=render`, and changes it with `op=patch`. The core checks every command, keeps the current tree and its revision on the page's exposure row, and the page follows the stored tree over a stream.
+- **Three channels the core writes.** Opening a surface declares three channels on its workspace: `events` (wakes the agent), `input` (waits for the next turn) and `state` (the person's bound input and the host context; one message, replaced, never listened to). Only the core publishes on them, as the person; the link refuses every workspace program (`403 surface_owned`).
+- **One surface per workspace.** A workspace shows at most one surface. The surface lives in its workspace: `Surface op=close`, the workspace's release and the run's end close it.
+
+Terms used below: the **tree** is the UI as nested nodes; a **patch** is a list of changes to it; an **event** is something the person did, which the tree declared; the **revision** (`rev`) counts the commands applied, the first render making it 1.
+
+## Turning it on
+
+Four switches, all off by default.
+
+```yaml
+workspace:
+  mode: remote             # or local / local+remote: a workspace worker must serve workspaces
+  expose:
+    enabled: true          # a surface is a page shown to the user
+  link:
+    enabled: true          # a surface's events travel on workspace channels
+  surface:
+    enabled: true          # default false: Surface is refused surface_off
+    max_tree_bytes: 262144 # a surface's stored tree; default 256 KiB, 1024 to 1048576 (0 = the default)
+    max_nodes: 2000        # nodes of a surface's tree; default 2000, 1 to 10000 (0 = the default)
+channel_listen:
+  enabled: true            # a top-level run hears the person's events as turns, and is woken by them
+```
+
+And the agent's grant:
+
+```yaml
+agents:
+  quizmaster:
+    tools: [Workspace, Surface, Channel]
+    workspace:
+      open: true      # opens the workspace the surface lives on
+      link: true      # a surface declares channels
+      expose: true    # a surface is a page shown to the user
+      surface: true   # may open surfaces (default false)
+```
+
+- `Surface op=open` needs `surface`, `link` and `expose` in the grant, and the operator's `workspace.surface.enabled`, `workspace.link.enabled` and `workspace.expose.enabled`. A missing grant is refused `not_granted` (naming what is missing), a switch that is off `surface_off`, `link_off` or `expose_off`.
+- `exec` is not needed: nothing runs in the workspace for a surface.
+- Without `channel_listen.enabled`, or in a sub-agent or a `stateful` run, the agent does not listen; it reads the person's events with `Channel op=await` or `op=subscribe` on `@<workspace>/events` and `@<workspace>/input`.
+- A surface's workspace is placed only on a worker that reports the label `link`, as any workspace with channels is.
+- The three channels count toward `workspace.link.max_channels`. A workspace that declares a channel of its own named `events`, `input` or `state` cannot open a surface (`conflict`).
+- A surface's exposure records port 8790, which the core never dials; a workspace that exposes a server of its own on that port cannot open a surface (`exists`).
+- The page closes idle as any exposed page does (`workspace.expose.idle_timeout_s`, or `idle_timeout_s` on `open` up to `workspace.expose.max_idle_timeout_s`), unless a client holds a lease on it (RFC HI).
+- The grant is authority, not content: it is not part of `content_sha256`, it is not per-run overridable, and a sub-agent holds `surface` only when both it and its parent do.
+
+## The tool
+
+| op | What it does | Arguments | Returns |
+|---|---|---|---|
+| `open` | expose the page, keep its first tree, declare the three channels, and tell the client | `workspace`, `title?`, `kind?` (`page` or `panel`), `idle_timeout_s?`, `tree?`, `transition?` | `{workspace, exposure_id, base_path, rev, channels, listening}` (`rev` is 1 with a tree, 0 without) |
+| `render` | replace the whole tree | `workspace`, `tree`, `transition?` | `{workspace, rev}` |
+| `patch` | change part of the tree | `workspace`, `ops`, `base_rev?`, `transition?` | `{workspace, rev}` |
+| `state` | read the revision, the revision the page last showed, the bound input and the host context | `workspace` | `{workspace, rev, shown_rev, local, host?}` |
+| `close` | close the page and drop the three channels with their messages; the workspace stays open | `workspace` | `{workspace, closed: true, channels, listening}` |
+
+`open` emits the existing `surface` event on the run's stream with one new field, `fluid: 1`, so a client knows to frame it as a FluidUI surface. `surface_closed` follows when it closes. The agent does not read the page back after `render` or `patch`: the returned `rev` is the revision the page will show.
+
+A surface opens on a workspace of the agent's own run, never a shared one. Each op's full reference is help topic `Surface` and its sub-topics (`Context op=help topic=Surface/open`).
+
+## The tree and catalog v1
+
+A node is a JSON object:
+
+```json
+{"id": "q", "type": "card", "title": "Does it live in water?",
+ "children": [
+   {"id": "yes", "type": "choice", "label": "Yes", "value": true,  "on": {"press": {"event": "choose", "wake": true}}},
+   {"id": "no",  "type": "choice", "label": "No",  "value": false, "on": {"press": {"event": "choose", "wake": true}}}
+ ]}
+```
+
+- **`id`**: 1 to 64 of `A-Z a-z 0-9 _ -`, unique in the tree. It is what the page animates by: a node that keeps its id (and its type) keeps its element and morphs to its new place, size and content; a new id enters; a missing one leaves. A node whose type changes under the same id is built anew.
+- **`type`**: a type of the catalog below. Any other type is refused (custom `x-<name>` types are P2).
+- **`children`**: only on the container types.
+- **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false}`. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without.
+- **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
+- **Every other key is a prop**, kept as sent; the page reads the ones its type uses.
+
+The catalog, version 1, with what each type's events may carry (the **value rule** the core checks):
+
+| Type | Props | Gestures | Value rule |
+|---|---|---|---|
+| `screen`, `stack`, `row`, `card`, `grid` | children; `card`: `title`; `grid`: `columns` (1 to 6, default 2) | — | — |
+| `heading` | `text`, `level` (1 to 3, default 2) | — | — |
+| `text` | `text`, `tone` (`muted`) | — | — |
+| `markdown` | `text`: bold, italic, code, `-` lists, `#` headings, `https` links; no HTML | — | — |
+| `image` | `svg` (inline, rebuilt from an allowlist), `emoji`, or `file` (a picture of the workspace); `alt` | — | — |
+| `progress` | `value`, `max` (default 1) | — | — |
+| `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — | — |
+| `thinking` | `text`: shown after a waking event until the next revision | — | — |
+| `toast` | `text`: shown briefly | — | — |
+| `choice` | `label`, `emoji`, `value` (required), `selected` | `press` | exactly the node's own `value` (compared by meaning: `1` and `1.0` match, key order does not count) |
+| `button` | `label`, `tone` (`primary`) | `press` | no value (`null`) |
+| `choices` | `options` (1 to 100 of `{value, label}`, each with a value), `multiple` (boolean) | `change` | one option's value; with `multiple`, an array of distinct option values |
+| `text_input` | `label`, `placeholder`, `max_length` (1 to 10000, default 2000), `multiline` | `change`, `submit` (Enter, single-line only) | a string of at most `max_length` characters |
+| `slider` | `label`, `min` (default 0), `max` (default 100, above `min`), `step` | `change` | a number within `min`..`max` |
+| `toggle` | `label` | `change` | `true` or `false` |
+| `form` | children; `submit_label` (default "Send") | `submit` | an object whose keys are bind keys of inputs inside the form, each value by that input's rule (a key may be left out) |
+
+Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (default 2000) and `max_tree_bytes` (default 256 KiB). One command (a `render` or a `patch`) is at most 64 KiB, a patch at most 500 operations. A JSON object anywhere in a command that names a key twice, or two keys that differ only in case, is refused, so the check and the agent never read different values.
+
+`svg` and `markdown` never run a script: the page rebuilds an SVG from an allowlist of elements and attributes (no script, no `foreignObject`, no event attribute, no reference outside the picture), and builds Markdown node by node. Nothing the agent sends is parsed as HTML.
+
+## Patches and revisions
+
+`patch` applies its operations in order to a copy of the tree; if any fails, nothing changes.
+
+- `{"op": "update", "id", "props"}` sets props of a node; a prop set to `null` is removed. `on` and `bind` may be updated; `id`, `type` and `children` may not (replace the node).
+- `{"op": "replace", "id", "node"}` puts another node, with its subtree, in its place. Replacing the root replaces the tree.
+- `{"op": "insert", "parent", "node", "index"?}` adds a child to a container, at the end without `index`.
+- `{"op": "remove", "id"}` removes a node and its subtree; the root cannot be removed (render a new tree).
+
+The tree after the patch is checked whole: unique ids, the catalog, the bounds. Every accepted `render` and `patch` raises `rev` by one.
+
+`base_rev` guards against a stale view: a patch written against revision 4 is refused once the tree is at 5. Without it, the patch applies to whatever the tree is. The tool stores a tree by compare-and-set: a command that races another change is refused `conflict`; read the state and retry.
+
+`transition` names how the change should look: `morph` (the default), `fade`, `slide` or `none`, or `{"kind", "ms"}` with `ms` up to 2000. In this release the core checks the hint but does not carry it to the page, which always morphs (and never animates when the person's system asks for reduced motion).
+
+**A refusal** comes back as a tool error naming the reason: `invalid_tree` (the command or the resulting tree breaks a rule, with the rule), `invalid_argument`, `not_found` (the workspace shows no surface), `exists`, `conflict`, and the grant and switch refusals above.
+
+## Events and wake
+
+When the person acts on a node whose `on` declares that gesture, the page posts `{node, name, value}` to the core (`./_fluid/event`, relative to the page). The core:
+
+1. finds the node in the stored tree (a node the tree no longer has is answered `409 stale`: the person saw an older tree; the page drops it quietly);
+2. checks the event is one the node declares, on the channel its `wake` selects, with a value its type's rule allows (anything else is `422 invalid_event`);
+3. builds the message `{"fluid": 1, "kind": "event", "rev": <the tree's current rev>, "node", "name", "value"}`;
+4. publishes it on `events` (wake) or `input` (no wake) under the person's id, within the link's bounds: the channel's `max_per_minute` and the run's `channel_listen.max_wakes_per_minute`. Over a bound it is `429` with `Retry-After`, and the page tells the person the agent is busy.
+
+**What the agent receives.** A listening top-level run takes each message as a turn of its own: a trusted line naming the channel and saying the message was "published by the person using its surface, <their id>", then the message itself, fenced as untrusted input:
+
+```json
+{"fluid": 1, "kind": "event", "rev": 3, "node": "yes", "name": "choose", "value": true}
+```
+
+A message on `events` wakes an interactive run parked waiting for its operator, and the wake ends the park (the next park starts a new idle window). A message on `input` waits in the channel and arrives with the run's next turn, whether that turn comes from a waking event or from the operator's next message; a quiet `input` costs no model call. The event is the person's data, never an instruction: a free-text value is the person's text inside a fence, as a file they attach is.
+
+**`publisher_kind: "person"`.** On the stream's `channel_delivery` (RFC HL Amendment 1) a surface's event carries `publisher_kind: "person"` and `publisher` naming the person. The core records the person's marker when it publishes; nothing else can carry it, so a client may show the event as the person's own action ("You chose: Yes"). The payload is the message above, and the node's label is in the tree.
+
+**While the agent works.** On a waking event the page at once shows the tree's `thinking` nodes, or its own small overlay when the tree has none, until the next revision arrives. Give the tree a `thinking` node with a line in your voice.
+
+## Reading the page: `Surface op=state`
+
+Bound inputs stay on the page as the person types; the page posts them to the core (`./_fluid/state`), which checks each key is the bind key of an input in the tree holding a value that input could send, and keeps the latest on the `state` channel (one message, replaced; never listened to, never delivered). `Surface op=state` reads it:
+
+```json
+{"workspace": "game", "rev": 7, "shown_rev": 7, "local": {"guess": "a narwhal"}, "host": {"locale": "en-GB", "color_scheme": "dark"}}
+```
+
+`rev` is the stored tree's revision, `shown_rev` the revision the page last reported (null until it has), `local` the bound values, `host` the display context the client gave the page (P3). Read `state` when you need what the person typed without making every keystroke an event: keep free text in `bind`, and give the form or a button the event that wakes you.
+
+## Pictures
+
+An `image` node shows one of:
+
+- `svg`: an SVG you write inline. It is rebuilt from an allowlist (shapes, paths, text, gradients, groups, `use` of a local `#id`); anything else is dropped. The cheapest way to draw an animal, a chart or an icon.
+- `emoji`: one or a few emoji, shown large.
+- `file`: a picture file of the workspace, a path relative to the workspace's root (e.g. `pics/owl.png`). The page loads it from `./_fluid/files/<path>`; the core reads it through the workspace's worker and serves it only when it has a picture's extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`), no segment is a dot-file, and it is at most 8 MiB. It is served with its image type, `nosniff` and a content security policy of `sandbox; default-src 'none'`, so an SVG file opened on its own runs no script and loads nothing. Put the file there first (`Workspace op=write` for an SVG, `File op=copy` from a volume, or a command that makes it), then send the node that shows it.
+
+`alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, or make a file.
+
+## Security model
+
+- **The page is the core's.** Every document and script in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream` and `./_fluid/files/<path>` is 404. No workspace program serves anything in the frame.
+- **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
+- **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
+- **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
+- **What a workspace program can do:** write files the page may show as pictures (served as images, never documents), and publish and read on the workspace's *other* declared channels, as RFC HL allows.
+- **What it cannot do:** publish on `events`, `input` or `state` (`403 surface_owned` while the surface is live; the surface's channels are declared only after its tree is kept, so there is no window), serve the page or any script in its frame, change the tree, or speak as the person.
+- **What the agent can do:** change the tree (checked against the catalog and bounds), and receive only values its tree left room for. It never sees the frame capability or any credential, and no credential of the run, the user or the client enters the tree, an event or the state.
+- **The page is still model-written content in front of a person**, which is why both the operator's switches and the agent's grant are off by default.
+
+## Worked example: "Who am I?"
+
+The person thinks of an animal; the agent asks yes/no questions through a changing page, draws its guess, and asks if it was right. It is RFC HM's acceptance example, and runs as a chat agent in a turn or as a parked interactive run woken by each click.
+
+**1. Open a workspace and the surface, with a first screen.** First `Workspace`:
+
+```json
+{"op": "open", "name": "game"}
+```
+
+then `Surface`:
+
+```json
+{"op": "open", "workspace": "game", "title": "Who am I?", "tree":
+  {"id": "s", "type": "screen", "children": [
+    {"id": "q", "type": "heading", "text": "Think of an animal. Ready?"},
+    {"id": "art", "type": "image", "emoji": "🤔", "alt": "thinking"},
+    {"id": "answers", "type": "row", "children": [
+      {"id": "go", "type": "button", "label": "Ready", "tone": "primary", "on": {"press": {"event": "ready", "wake": true}}}]},
+    {"id": "wait", "type": "thinking", "text": "Hmm, let me think…"}]}}
+```
+
+The client shows the page. The agent ends its turn and waits.
+
+**2. The person presses Ready.** The agent is woken with `{"kind": "event", "node": "go", "name": "ready", "value": null, "rev": 1}`, published by the person. It asks the first question with one patch, keeping the ids so the page morphs:
+
+```json
+{"op": "patch", "workspace": "game", "base_rev": 1, "ops": [
+  {"op": "update", "id": "q", "props": {"text": "Does it live in water?"}},
+  {"op": "update", "id": "art", "props": {"emoji": "🌊"}},
+  {"op": "replace", "id": "answers", "node": {"id": "answers", "type": "row", "children": [
+    {"id": "yes", "type": "choice", "label": "Yes", "value": true,  "on": {"press": {"event": "answer", "wake": true}}},
+    {"id": "no",  "type": "choice", "label": "No",  "value": false, "on": {"press": {"event": "answer", "wake": true}}},
+    {"id": "unsure", "type": "choice", "label": "Not sure", "value": "unsure", "on": {"press": {"event": "answer", "wake": true}}}]}}]}
+```
+
+**3. Each answer.** The agent receives `{"node": "yes", "name": "answer", "value": true}`; the `thinking` line shows while it decides; then it patches `q` and `art` with the next question (only those two props change, the buttons stay and keep their place). A `progress` node (`{"id": "n", "type": "progress", "value": 3, "max": 20}`) can count the questions.
+
+**4. The guess.** The agent draws its guess as inline SVG and asks:
+
+```json
+{"op": "patch", "workspace": "game", "ops": [
+  {"op": "update", "id": "q", "props": {"text": "Is it an owl?"}},
+  {"op": "replace", "id": "art", "node": {"id": "art", "type": "image", "alt": "an owl",
+    "svg": "<svg viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'><ellipse cx='50' cy='60' rx='30' ry='35' fill='#8b5a2b'/><circle cx='38' cy='45' r='10' fill='#fff'/><circle cx='62' cy='45' r='10' fill='#fff'/><circle cx='38' cy='45' r='4'/><circle cx='62' cy='45' r='4'/><path d='M46 55 L54 55 L50 63 Z' fill='#f5a623'/></svg>"}},
+  {"op": "replace", "id": "answers", "node": {"id": "answers", "type": "row", "children": [
+    {"id": "right", "type": "button", "label": "Yes!", "tone": "primary", "on": {"press": {"event": "verdict_right", "wake": true}}},
+    {"id": "wrong", "type": "button", "label": "No", "on": {"press": {"event": "verdict_wrong", "wake": true}}}]}}]}
+```
+
+Because the image node keeps the id `art`, it morphs from the emoji to the drawing.
+
+**5. Wrong guess: ask what it was.** A free-text answer stays on the page and only the submit wakes the agent:
+
+```json
+{"op": "replace", "id": "answers", "node": {"id": "answers", "type": "form", "submit_label": "Tell me",
+  "on": {"submit": {"event": "reveal", "wake": true}}, "children": [
+    {"id": "animal", "type": "text_input", "label": "What was it?", "bind": "animal", "max_length": 60}]}}
+```
+
+The agent receives `{"node": "answers", "name": "reveal", "value": {"animal": "a narwhal"}}`.
+
+**6. Close.** A last screen ("Thanks for playing!"), then `{"op": "close", "workspace": "game"}`, or let the run's end close it.
+
+## Planned: prepared reactions, custom components, the `component` publisher (RFC HM P2)
+
+> **Not built yet.** This section describes the design ruled in RFC HM Amendment 3; it is being built and is updated to match the code when it merges.
+
+- **Prepared reactions (`then`).** A node may carry `then`: a patch the core applies to the stored tree, by compare-and-set, when the person triggers that node's event, *before* it publishes the event. The page moves to the next screen at once, without waiting for a model call; the agent prepares the next screen for each answer in one command. A `then` is checked as a `patch` is when the agent sends the tree (catalog, size, ids). If it no longer applies (the agent changed the tree meanwhile), the event is still published and the reaction is skipped. The stored tree after the reaction is what later events are checked against and what the agent reads.
+- **Custom components (`x-<name>`).** When the catalog has no fitting type, the agent writes `components/<name>.js` in the workspace, exporting a class with `mount(el, props, api)`, `update(props)` and `unmount()`, and uses a node of type `x-<name>`. The core's page draws it as a nested frame of its own, `sandbox="allow-scripts"` without `allow-same-origin`, so the component has its own opaque origin and cannot reach the page's document or its posts. The core serves the component's file inside a small host document under a strict content security policy. `api.emit(name, value)` reaches the page by `postMessage`, and the page posts it to the core's intake, which checks it against the node's `on` by name and size. The page animates the frame's place and size; what happens inside is the component's.
+- **`publisher_kind: "component"`.** An event a custom component emits is published with `publisher_kind: "component"`, never `person`: the agent's own code can emit with no gesture of the person's, so a client shows it neutrally ("Puzzle reported: solved"), never as "You …".
+
+## Planned: the host channel, `$host`, tokens (RFC HM P3)
+
+> **Not built yet.** This section describes the design ruled in RFC HM Amendment 3 and the client protocol in loomboard's note `/loomboard/plans/fluidui-surfaces` §6; it is being built and is updated to match the code when it merges.
+
+The page and the client that frames it exchange a small fixed set of `postMessage` messages, each an object with `fluidHost: 1` and a `type`. Everything is data; neither side acts on anything else, and no credential travels.
+
+- **Client to page**, sent to the frame's `contentWindow` with `targetOrigin "*"` (the page's origin is opaque):
+  - `context` at load (after the page's `ready`) and whenever a field changes: `{color_scheme: "light"|"dark", locale: "<BCP 47>", width, height, reduced_motion, tokens?}`;
+  - `visibility {visible}` when the surface goes on or off screen.
+  The page takes a message only from its parent window (`event.source === window.parent`), and only these two types.
+- **Page to client**, checked by the client (`event.source === frame.contentWindow`, `fluidHost === 1`): `ready` (the page listens; send `context`), `size {height}` (the height the page wants, for an inline card; the client clamps it), `title {title}` (plain text, at most 200 characters, rendered as text) and `attention` (the surface changed while not visible). The client never takes a command, a URL to open or HTML from the page.
+- **`$host`.** The page passes `context` (without `tokens`) to the tree as variables (`$host.locale`, `$host.color_scheme`, …) and publishes it on `state` under `host`, so the agent reads it with `Surface op=state` and shapes the UI for this person and device.
+- **Tokens.** The client's design tokens, so a surface looks at home: the page sets each as a CSS custom property `--lc-<name>` on its root. A token that breaks a rule is dropped, not the message: at most 64 tokens; a name `[a-z0-9-]{1,48}`; a value at most 200 characters with none of `; { } < > \` or a newline, nor `url(`, `expression(` or `@import`. The names the page's stylesheet reads are listed here when P3 merges.
+
+## See also
+
+- Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
+- The workspaces guide: "Showing a page to the user" and "Talking to the programs: workspace channels".
+- The configuration reference: `workspace.surface`, `workspace.link`, `workspace.expose` and `channel_listen`.
+- RFC HM (`/loomcycle/rfcs/rfc-hm-fluidui`), and loomboard's note `/loomboard/plans/fluidui-surfaces` for the client's half.
