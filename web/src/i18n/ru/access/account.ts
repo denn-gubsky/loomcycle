@@ -43,7 +43,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.totp.removed": "Аутентификатор убран.",
   "access.account.totp.remove": "Убрать аутентификатор",
   "access.account.subtitle.signedInAs": "вход как {login} через {gate}",
-  "access.account.subtitle.noPassword": "вход через поставщика удостоверений или ключ доступа: пароля, которым можно управлять, нет",
+  "access.account.subtitle.noPassword": "вход через провайдера идентификации или ключ доступа: пароля, которым можно управлять, нет",
   "access.account.passkeys.added": "Ключ доступа добавлен.",
   "access.account.passkeys.removed": "Ключ доступа убран.",
   "access.account.passkeys.unavailable": "Ключи доступа недоступны на этом сервере.",
