@@ -359,6 +359,8 @@ def make_handler(surface, root_dir):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", CSP)
+            if self.close_connection:
+                self.send_header("Connection", "close")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -385,6 +387,10 @@ def make_handler(surface, root_dir):
 
         def do_POST(self):
             p = self.path_only()
+            # A refusal returns before the body is read, so the connection
+            # must not carry another request: the unread body would be
+            # parsed as one.
+            self.close_connection = True
             # Only the page's own fetch posts here: application/json, which
             # a cross-site form cannot send without a preflight this server
             # never answers.

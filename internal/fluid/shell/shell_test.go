@@ -524,3 +524,34 @@ func TestShell_RefusesPostsThePageDidNotMake(t *testing.T) {
 		t.Errorf("the page's own post: %d, want 202", code)
 	}
 }
+
+// A refused post's unread body must not be read as the connection's next
+// request: the shell closes the connection on a post.
+func TestShell_APostNeverLeavesItsBodyOnTheConnection(t *testing.T) {
+	link := newFakeLink()
+	ls := linkServer(t, link)
+	sh := start(t, workspace(t), ls)
+	link.send(render1)
+	sh.waitRev(t, 1)
+	raw, err := net.Dial("tcp", strings.TrimPrefix(sh.base, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	// A text/plain post whose body is itself a JSON post of an event.
+	inner := `{"node":"yes","name":"choose","value":true}`
+	smuggled := "POST /event HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: " + fmt.Sprint(len(inner)) + "\r\n\r\n" + inner
+	outer := "POST /event HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nContent-Length: " + fmt.Sprint(len(smuggled)) + "\r\n\r\n" + smuggled
+	if _, err := raw.Write([]byte(outer)); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := io.ReadAll(raw)
+	if n := strings.Count(string(all), "HTTP/1.1 "); n != 1 {
+		t.Fatalf("%d responses on one connection, want 1:\n%s", n, all)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := len(link.publishedOn("events")); n != 0 {
+		t.Fatalf("the smuggled event was published (%d)", n)
+	}
+}
