@@ -1,0 +1,420 @@
+package builtin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// Surface is the FluidUI tool (RFC HM §3, Amendment 2): it opens a page the
+// runtime draws from the agent's UI tree, changes the tree with render and
+// patch, and reads what the person's inputs hold. What the person does
+// reaches the run as workspace channel messages (RFC HL), published by the
+// core as the person's: a waking event on <workspace>/events, any other on
+// <workspace>/input.
+//
+// A surface is an exposure of the workspace that the core serves whole: the
+// page from the binary, the tree from the store (D7), the person's events
+// into the workspace's three declared channels (events, input, state). The
+// tool is the only writer of the tree; nothing runs in the workspace.
+type Surface struct {
+	// Workspace is the Workspace tool, whose manager and link settings the
+	// surface's workspace is reached through.
+	Workspace *Workspace
+	// Store keeps the tree on the exposure and reads the state channel.
+	Store SurfaceStore
+	// Config is workspace.surface, resolved.
+	Config config.WorkspaceSurfaceConfig
+}
+
+// SurfaceStore is what the Surface tool reads and writes in the store.
+type SurfaceStore interface {
+	WorkspaceExposureListByWorkspace(ctx context.Context, tenantID, workspaceID string) ([]store.WorkspaceExposure, error)
+	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
+}
+
+func (s *Surface) Name() string { return "Surface" }
+
+func (s *Surface) Description() string {
+	return "Show the person a FluidUI surface: a page the runtime draws from your UI tree, which you change while they use it. " +
+		"op=open starts one on a workspace you opened (a tree to show at once is optional); render replaces the tree, patch changes it, " +
+		"state reads what the person's inputs hold, close ends it. A node is {id, type, ...props, children?, on?, bind?}; " +
+		"on maps a gesture to {event, wake}. What the person does reaches you as messages on <workspace>/events (wake: true, " +
+		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
+		"leaves room for get through. Help topic Surface for the node types."
+}
+
+func (s *Surface) InputSchema() json.RawMessage {
+	return json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"op":             {"type": "string", "enum": ["open","render","patch","state","close"]},
+			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open)."},
+			"title":          {"type": "string", "description": "open: the page's title, one line."},
+			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
+			"idle_timeout_s": {"type": "integer", "description": "open: the page's own idle timeout."},
+			"tree":           {"type": "object", "description": "open, render: the UI tree's root node."},
+			"ops":            {"type": "array", "items": {"type": "object"}, "description": "patch: [{op: replace|update|insert|remove, id, node?, props?, parent?, index?}]."},
+			"base_rev":       {"type": "integer", "description": "patch: the revision the patch was written against; refused when the tree has moved on."},
+			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."}
+		},
+		"required": ["op", "workspace"]
+	}`)
+}
+
+type surfaceInput struct {
+	Op           string          `json:"op"`
+	Workspace    string          `json:"workspace"`
+	Title        string          `json:"title"`
+	Kind         string          `json:"kind"`
+	IdleTimeoutS int             `json:"idle_timeout_s"`
+	Tree         json.RawMessage `json:"tree"`
+	Ops          json.RawMessage `json:"ops"`
+	BaseRev      *int            `json:"base_rev"`
+	Transition   json.RawMessage `json:"transition"`
+}
+
+// surfaceOpArgs lists the arguments each op takes beside op and workspace.
+var surfaceOpArgs = map[string][]string{
+	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition"},
+	"render": {"tree", "transition"},
+	"patch":  {"ops", "base_rev", "transition"},
+	"state":  nil,
+	"close":  nil,
+}
+
+func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
+	var in surfaceInput
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return in, fmt.Errorf("invalid input: %v", err)
+	}
+	takes, ok := surfaceOpArgs[in.Op]
+	if !ok {
+		return in, fmt.Errorf("op must be open, render, patch, state or close")
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	for k := range fields {
+		if k == "op" || k == "workspace" {
+			continue
+		}
+		found := false
+		for _, t := range takes {
+			found = found || t == k
+		}
+		if !found {
+			return in, fmt.Errorf("%s does not take %s", in.Op, k)
+		}
+	}
+	if strings.TrimSpace(in.Workspace) == "" {
+		return in, fmt.Errorf("%s needs workspace", in.Op)
+	}
+	return in, nil
+}
+
+func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Result, error) {
+	in, err := decodeSurfaceInput(raw)
+	if err != nil {
+		return workspaceRefusal("invalid_argument", err.Error()), nil
+	}
+	pol := tools.PolicyOf(ctx).Workspace
+	if !pol.Surface {
+		return workspaceRefusal("not_granted", "this agent's workspace grant does not allow surfaces (workspace.surface)"), nil
+	}
+	if !s.Config.Enabled {
+		return workspaceRefusal("surface_off", "this runtime does not let agents open surfaces (workspace.surface.enabled is off)"), nil
+	}
+	if s.Workspace == nil || s.Workspace.Manager == nil {
+		return workspaceRefusal("workspaces_off", "this runtime serves no workspaces (workspace.mode is off)"), nil
+	}
+	if tools.RunID(ctx) == "" {
+		return workspaceRefusal("no_run", "a surface belongs to a run, and this call has none"), nil
+	}
+	ident := tools.RunIdentity(ctx)
+	owner := lifecycle.Owner{TenantID: ident.TenantID, UserID: ident.UserID, RunID: tools.RunID(ctx), AgentID: ident.AgentID, RootRunID: ident.RootRunID}
+	if _, _, shared := lifecycle.SplitShared(in.Workspace); shared {
+		return workspaceRefusal("not_granted", "a surface opens on a workspace of your own run, not a shared one"), nil
+	}
+	row, err := s.Workspace.Manager.Get(ctx, owner, in.Workspace)
+	if err != nil {
+		return workspaceError(err, in.Workspace), nil
+	}
+	if in.Op == "open" {
+		return s.open(ctx, owner, pol, row, in), nil
+	}
+	cur, exp, refusal, ok := s.current(ctx, row)
+	if !ok {
+		return refusal, nil
+	}
+	switch in.Op {
+	case "render", "patch":
+		return s.change(ctx, row, exp, cur, in), nil
+	case "state":
+		return s.state(ctx, row, cur), nil
+	default:
+		return s.close(ctx, owner, row, exp), nil
+	}
+}
+
+func (s *Surface) limits() fluid.Limits {
+	return fluid.Limits{MaxNodes: s.Config.MaxNodes, MaxTreeBytes: s.Config.MaxTreeBytes}
+}
+
+// surfacePort is the port a surface's exposure records. The core serves the
+// surface itself and never dials it (RFC HM Amendment 2); a workspace may
+// not expose a server of its own on it while it shows a surface.
+const surfacePort = 8790
+
+// surfaceChannels is the declaration a surface adds to its workspace's: the
+// channels the core publishes the person's events and input on.
+func surfaceChannels() map[string]store.WorkspaceChannel {
+	no := false
+	return map[string]store.WorkspaceChannel{
+		fluid.ChannelEvents: {From: store.WorkspaceChannelFromApp, Wake: true},
+		fluid.ChannelInput:  {From: store.WorkspaceChannelFromApp},
+		fluid.ChannelState:  {From: store.WorkspaceChannelFromApp, MaxMessages: 1, Listen: &no},
+	}
+}
+
+// liveSurface is the workspace's live exposure that shows a surface.
+func (s *Surface) liveSurface(ctx context.Context, row store.WorkspaceRow) (store.WorkspaceExposure, bool, error) {
+	live, err := s.Store.WorkspaceExposureListByWorkspace(ctx, row.TenantID, row.ID)
+	if err != nil {
+		return store.WorkspaceExposure{}, false, err
+	}
+	for _, e := range live {
+		if e.FluidTree != nil {
+			return e, true, nil
+		}
+	}
+	return store.WorkspaceExposure{}, false, nil
+}
+
+// current reads the surface the workspace shows, and its tree.
+func (s *Surface) current(ctx context.Context, row store.WorkspaceRow) (fluid.Tree, store.WorkspaceExposure, tools.Result, bool) {
+	exp, ok, err := s.liveSurface(ctx, row)
+	if err != nil {
+		return fluid.Tree{}, exp, workspaceError(err, row.Name), false
+	}
+	if !ok {
+		return fluid.Tree{}, exp, workspaceRefusal("not_found", fmt.Sprintf("workspace %q shows no surface: open one first", row.Name)), false
+	}
+	tree, err := fluid.ParseTree([]byte(*exp.FluidTree))
+	if err != nil {
+		return fluid.Tree{}, exp, workspaceRefusal("internal", "the surface's stored tree is unreadable: "+err.Error()), false
+	}
+	return tree, exp, tools.Result{}, true
+}
+
+// open starts a surface on the run's own workspace: its channels declared
+// beside the workspace's own, its page exposed, the first tree stored.
+func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.WorkspacePolicyValue, row store.WorkspaceRow, in surfaceInput) tools.Result {
+	var missing []string
+	if !pol.Link {
+		missing = append(missing, "link")
+	}
+	if !pol.Expose {
+		missing = append(missing, "expose")
+	}
+	if len(missing) > 0 {
+		return workspaceRefusal("not_granted", "opening a surface declares channels and exposes its page; this agent's workspace grant lacks "+strings.Join(missing, ", "))
+	}
+	if !s.Workspace.Link.Enabled {
+		return workspaceRefusal("link_off", "a surface talks to you through workspace channels, and workspace.link.enabled is off")
+	}
+	if !s.Workspace.Manager.ExposeEnabled() {
+		return workspaceRefusal("expose_off", "a surface is a page shown to your user, and workspace.expose.enabled is off")
+	}
+	port := surfacePort
+	if _, ok, err := s.liveSurface(ctx, row); err != nil {
+		return workspaceError(err, row.Name)
+	} else if ok {
+		return workspaceRefusal("exists", fmt.Sprintf("workspace %q shows a surface already: render or patch it, or close it first", row.Name))
+	}
+	// The first tree is checked before anything starts.
+	first := fluid.Tree{}
+	if len(in.Tree) > 0 {
+		_, next, refusal, ok := s.command(fluid.Tree{}, fluid.KindRender, in.Tree, nil, nil, in.Transition)
+		if !ok {
+			return refusal
+		}
+		first = next
+	}
+	row, refusal, ok := s.declare(ctx, row)
+	if !ok {
+		return refusal
+	}
+	e, err := s.Workspace.Manager.Expose(ctx, owner, row.Name, port, in.Title, in.Kind, in.IdleTimeoutS)
+	if err != nil {
+		return s.exposeRefusal(err, row.Name, port)
+	}
+	stored, _ := json.Marshal(first)
+	text := string(stored)
+	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, e.ID, nil, &text); err != nil || !ok {
+		_, _ = s.Workspace.Manager.Unexpose(ctx, owner, row.Name, port)
+		return workspaceRefusal("internal", "the surface's tree could not be kept")
+	}
+	ev := surfaceOpened(row.Name, e.ID, e.Title, e.Kind, s.Workspace.Manager.ExposureIdleTimeout(e))
+	ev.Surface.Fluid = fluid.Version
+	tools.EventEmitter(ctx)(ev)
+	out := map[string]any{"workspace": row.Name, "exposure_id": e.ID, "base_path": lifecycle.ExposurePrefix(e.ID), "rev": first.Rev}
+	s.Workspace.declared(ctx, row, out)
+	return workspaceOK(out)
+}
+
+// declare adds the surface's channels to the workspace's declaration. A
+// channel the workspace declares itself under one of those names is a
+// conflict, not overwritten.
+func (s *Surface) declare(ctx context.Context, row store.WorkspaceRow) (store.WorkspaceRow, tools.Result, bool) {
+	decl := store.WorkspaceChannels{}
+	if row.Channels != nil {
+		for k, v := range *row.Channels {
+			decl[k] = v
+		}
+	}
+	for name, ch := range surfaceChannels() {
+		if _, taken := decl[name]; taken {
+			return row, workspaceRefusal("conflict", fmt.Sprintf("workspace %q declares a channel %q of its own, which a surface uses: rename it with Workspace op=channels", row.Name, name)), false
+		}
+		decl[name] = ch
+	}
+	raw, _ := json.Marshal(decl)
+	parsed, refusal, ok := s.Workspace.parseChannels(raw)
+	if !ok {
+		return row, refusal, false
+	}
+	next, err := s.Workspace.Manager.SetChannels(ctx, row, parsed)
+	if err != nil {
+		return row, workspaceError(err, row.Name), false
+	}
+	return next, tools.Result{}, true
+}
+
+func (s *Surface) exposeRefusal(err error, name string, port int) tools.Result {
+	switch {
+	case errors.Is(err, lifecycle.ErrExposeOff):
+		return workspaceRefusal("expose_off", err.Error())
+	case errors.Is(err, lifecycle.ErrExposureLimit):
+		return workspaceRefusal("limit", err.Error())
+	case errors.Is(err, lifecycle.ErrPortExposed):
+		return workspaceRefusal("exists", fmt.Sprintf("workspace %q exposes port %d, which a surface uses: unexpose it first", name, port))
+	case errors.Is(err, lifecycle.ErrExposeArgument):
+		return workspaceRefusal("invalid_argument", err.Error())
+	}
+	return workspaceError(err, name)
+}
+
+// command builds and checks a render or a patch against cur, and returns it
+// stamped with the revision it makes, with the tree after it.
+func (s *Surface) command(cur fluid.Tree, kind string, tree, ops json.RawMessage, baseRev *int, transition json.RawMessage) (fluid.Command, fluid.Tree, tools.Result, bool) {
+	body := map[string]any{"fluid": fluid.Version, "kind": kind}
+	switch kind {
+	case fluid.KindRender:
+		if len(tree) == 0 {
+			return fluid.Command{}, cur, workspaceRefusal("invalid_argument", "render needs tree"), false
+		}
+		body["tree"] = tree
+	case fluid.KindPatch:
+		if len(ops) == 0 {
+			return fluid.Command{}, cur, workspaceRefusal("invalid_argument", "patch needs ops"), false
+		}
+		body["ops"] = ops
+		if baseRev != nil {
+			body["base_rev"] = *baseRev
+		}
+	}
+	if len(transition) > 0 {
+		body["transition"] = transition
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return fluid.Command{}, cur, workspaceRefusal("invalid_argument", err.Error()), false
+	}
+	c, err := fluid.ParseCommand(raw)
+	if err != nil {
+		return fluid.Command{}, cur, workspaceRefusal("invalid_tree", err.Error()), false
+	}
+	next, err := fluid.Apply(cur, c, s.limits())
+	if err != nil {
+		return fluid.Command{}, cur, workspaceRefusal("invalid_tree", err.Error()), false
+	}
+	c.Rev = next.Rev
+	return c, next, tools.Result{}, true
+}
+
+// change is render and patch: the tree checked and stored by
+// compare-and-set. The page follows the stored tree (RFC HM Amendment 2).
+func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, cur fluid.Tree, in surfaceInput) tools.Result {
+	_, next, refusal, ok := s.command(cur, in.Op, in.Tree, in.Ops, in.BaseRev, in.Transition)
+	if !ok {
+		return refusal
+	}
+	stored, _ := json.Marshal(next)
+	text := string(stored)
+	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, exp.ID, exp.FluidTree, &text); err != nil {
+		return workspaceError(err, row.Name)
+	} else if !ok {
+		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")
+	}
+	return workspaceOK(map[string]any{"workspace": row.Name, "rev": next.Rev})
+}
+
+// state reads what the surface's page shows and holds: the revision it
+// last applied, the person's bound input, and the host context.
+func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, cur fluid.Tree) tools.Result {
+	out := map[string]any{"workspace": row.Name, "rev": cur.Rev, "shown_rev": nil, "local": map[string]any{}}
+	msgs, err := s.Store.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, fluid.ChannelState), store.MemoryScopeTenant, "", "", 50)
+	if err != nil {
+		return workspaceError(err, row.Name)
+	}
+	if n := len(msgs); n > 0 {
+		var st fluid.State
+		if json.Unmarshal(msgs[n-1].Payload, &st) == nil {
+			out["shown_rev"] = st.Rev
+			if st.Local != nil {
+				out["local"] = st.Local
+			}
+			if st.Host != nil {
+				out["host"] = st.Host
+			}
+		}
+	}
+	return workspaceOK(out)
+}
+
+// close ends the surface: its page closed (the stream tells an open page),
+// its channels dropped from the workspace's declaration.
+func (s *Surface) close(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, exp store.WorkspaceExposure) tools.Result {
+	if _, err := s.Workspace.Manager.Unexpose(ctx, owner, row.Name, exp.Port); err != nil {
+		return workspaceError(err, row.Name)
+	}
+	if row.Channels != nil {
+		decl := store.WorkspaceChannels{}
+		for k, v := range *row.Channels {
+			if _, ours := surfaceChannels()[k]; !ours {
+				decl[k] = v
+			}
+		}
+		next, err := s.Workspace.Manager.SetChannels(ctx, row, decl)
+		if err != nil {
+			return workspaceError(err, row.Name)
+		}
+		out := map[string]any{"workspace": row.Name, "closed": true}
+		s.Workspace.declared(ctx, next, out)
+		return workspaceOK(out)
+	}
+	return workspaceOK(map[string]any{"workspace": row.Name, "closed": true})
+}

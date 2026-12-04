@@ -825,7 +825,7 @@ func sideEffectClassFor(name string) string {
 	// State mutations.
 	case "Write", "Edit":
 		return "filesystem"
-	case "Agent", "Workspace":
+	case "Agent", "Workspace", "Surface":
 		return "privileged"
 	case "Memory", "Channel", "AgentDef", "Evaluation":
 		// These have op-discriminated surfaces; some ops are pure
