@@ -93,7 +93,10 @@ function type(el: HTMLTextAreaElement, value: string) {
   });
 }
 
-describe("ChunkEditorModal", () => {
+// A mermaid chunk also loads the diagram preview lazily; on a loaded CI runner
+// that import plus the editor's took 8.7 s (PR #3309), over vitest's 5 s
+// default. The work is a cold import, not a hang, so give each test room.
+describe("ChunkEditorModal", { timeout: 20_000 }, () => {
   it("edits the body in the code editor's markdown mode, wrapped, and saves the edited text", async () => {
     const documentUpdateChunk = vi.fn().mockResolvedValue(chunk({ revision: 5 }));
     const onSaved = vi.fn();
