@@ -169,7 +169,9 @@ func start(t *testing.T, root string, link *httptest.Server) *runningShell {
 		t.Skip("python3 is not installed")
 	}
 	port := freePort(t)
-	cmd := exec.Command("/bin/sh", "-c", Command(port))
+	// exec: dash (Linux's /bin/sh) does not replace itself with the last
+	// command as bash does, and a killed sh would leave python running.
+	cmd := exec.Command("/bin/sh", "-c", "exec "+Command(port))
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "LOOMCYCLE_LINK_URL="+link.URL)
 	cmd.Stderr = os.Stderr
