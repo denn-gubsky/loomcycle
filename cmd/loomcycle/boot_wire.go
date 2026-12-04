@@ -395,6 +395,10 @@ func (b *boot) wireWorkspaceLink() {
 		return
 	}
 	h := workspacelink.NewHandler(b.storeIface, b.sysPublisher, b.channelBus, b.cfg.ChannelListen.Resolved().MaxWakesPerMinute)
+	// A FluidUI surface's events are held to its tree (RFC HM §5). Only the
+	// Surface tool stores a tree, so a workspace that shows none is checked
+	// by its declaration alone, whatever workspace.surface says.
+	h.Check = workspacelink.SurfaceCheck(b.storeIface)
 	b.workspace.SetLink(func(ctx context.Context, row store.WorkspaceRow, c dispatch.LinkCall) dispatch.LinkAnswer {
 		a := h.Serve(ctx, row, workspacelink.Call{Name: c.Call, Channel: c.Channel, Body: c.Body, Wait: c.Wait, Limit: c.Limit, Cursor: c.Cursor})
 		return dispatch.LinkAnswer{Status: a.Status, Body: a.Body, RetryAfter: a.RetryAfter}

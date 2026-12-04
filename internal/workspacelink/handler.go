@@ -62,6 +62,11 @@ type Handler struct {
 	// publishes. Per replica (plan §6).
 	Rate  *RateGate
 	Wakes *RateGate
+	// Check is a further check of a message an application publishes, run
+	// after the declaration's own: SurfaceCheck holds a FluidUI surface's
+	// events to its tree (RFC HM §5). nil checks nothing more. An error
+	// wrapping ErrCheckUnavailable answers 503, any other 422.
+	Check func(ctx context.Context, row store.WorkspaceRow, channel string, body []byte) error
 	// Now is the clock a message's expiry is set from, and the throttled
 	// notices' minute; nil is time.Now.
 	Now func() time.Time
@@ -146,6 +151,14 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 			return refusal(http.StatusRequestEntityTooLarge, "too_large", err.Error())
 		}
 		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
+	}
+	if h.Check != nil {
+		if err := h.Check(ctx, row, c.Channel, c.Body); err != nil {
+			if errors.Is(err, ErrCheckUnavailable) {
+				return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not check the message; try again")
+			}
+			return refusal(http.StatusUnprocessableEntity, "invalid_event", err.Error())
+		}
 	}
 	// A call refused by the wake bound has already been counted against
 	// the channel's rate: the cheaper check first, at the price of a
