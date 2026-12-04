@@ -1,10 +1,10 @@
 {
   ".": 1,
-  "components": 770,
+  "components": 683,
   "components/access": 208,
   "components/activity": 5,
   "components/console": 1,
-  "pages": 666,
+  "pages": 634,
   "pages/channels": 62,
   "pages/integrations": 17,
   "pages/ontology": 236,

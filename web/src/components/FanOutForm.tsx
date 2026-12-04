@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type StartRunRequest } from "../api";
+import { useRunsT } from "../i18n/runs";
 
 // FanOutForm collects N run specs (each an {agent, prompt} row) and hands
 // the built StartRunRequest[] up via onLaunch. The caller fires one run
@@ -22,6 +23,7 @@ export default function FanOutForm({
   disabled: boolean;
   onLaunch: (reqs: StartRunRequest[]) => void;
 }) {
+  const t = useRunsT();
   const [rows, setRows] = useState<Row[]>([
     { agent: "", prompt: "" },
     { agent: "", prompt: "" },
@@ -39,7 +41,7 @@ export default function FanOutForm({
     setFormErr(null);
     const filled = rows.filter((r) => r.agent && r.prompt.trim());
     if (filled.length === 0) {
-      setFormErr("Add at least one row with an agent and a prompt.");
+      setFormErr(t("runs.fanout.noRows"));
       return;
     }
     const reqs: StartRunRequest[] = filled.map((r) => {
@@ -53,14 +55,14 @@ export default function FanOutForm({
   return (
     <div className="fanout-form">
       <div className="library-form-row">
-        <label htmlFor="fanout-user">user_id (shared, optional)</label>
+        <label htmlFor="fanout-user">{t("runs.fanout.user")}</label>
         <input
           id="fanout-user"
           type="text"
           value={userId}
           onChange={(e) => setUserId(e.target.value)}
           disabled={disabled}
-          placeholder="optional"
+          placeholder={t("runs.common.optional")}
         />
       </div>
 
@@ -72,7 +74,7 @@ export default function FanOutForm({
               onChange={(e) => update(i, { agent: e.target.value })}
               disabled={disabled}
             >
-              <option value="">— agent —</option>
+              <option value="">{t("runs.fanout.agentPlaceholder")}</option>
               {agents.map((a) => (
                 <option key={a} value={a}>
                   {a}
@@ -84,11 +86,11 @@ export default function FanOutForm({
               onChange={(e) => update(i, { prompt: e.target.value })}
               disabled={disabled}
               rows={2}
-              placeholder="prompt for this run"
+              placeholder={t("runs.fanout.promptPlaceholder")}
             />
             <button
               type="button"
-              title="remove row"
+              title={t("runs.fanout.removeRow")}
               onClick={() => setRows(rows.filter((_, idx) => idx !== i))}
               disabled={disabled || rows.length === 1}
             >
@@ -104,7 +106,7 @@ export default function FanOutForm({
           onClick={() => setRows([...rows, { agent: "", prompt: "" }])}
           disabled={disabled}
         >
-          + add run
+          {t("runs.fanout.addRun")}
         </button>
         <button
           type="button"
@@ -112,7 +114,7 @@ export default function FanOutForm({
           onClick={handleLaunch}
           disabled={disabled}
         >
-          Launch all
+          {t("runs.fanout.launchAll")}
         </button>
       </div>
 

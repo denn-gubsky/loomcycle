@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formattersFor } from "@loomcycle/i18n/catalog";
 import type {
   EventPayload,
   HookDecisionEventInfo,
@@ -10,6 +11,7 @@ import { InboxDownloadButton } from "./InboxDownloadButton";
 import { transcriptionDetail, transcriptionLine } from "../lib/transcription";
 import { toolResultId } from "../lib/toolSettlement";
 import { promptSegments } from "../lib/transcriptPayload";
+import { englishRunsT, type RunsT } from "../i18n/runs";
 
 // TerminalTranscript renders the run's events as a chronological
 // flat stream of "[hh:mm:ss.SSS] event_type | payload" lines,
@@ -32,16 +34,18 @@ const KIND_PAD_WIDTH = 11;       // longest kind label: "tool_result"
 
 export interface TerminalTranscriptProps {
   events: TranscriptEvent[];
+  // The page's translator for the meta lines; English when omitted.
+  t?: RunsT;
 }
 
-export default function TerminalTranscript({ events }: TerminalTranscriptProps) {
+export default function TerminalTranscript({ events, t = englishRunsT }: TerminalTranscriptProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   // stickRef tracks whether the operator is pinned to the bottom (following
   // the tail). Starts true; the onScroll handler flips it when they scroll up
   // to read and back when they return to the bottom. So we follow live output
   // by default but never yank them off a line they're reading.
   const stickRef = useRef(true);
-  const lines = useMemo(() => coalesceTextTerminal(events).map(formatLine), [events]);
+  const lines = useMemo(() => coalesceTextTerminal(events).map((ev) => formatLine(ev, t)), [events, t]);
 
   // Depend on the events array (not lines.length): streaming text deltas
   // COALESCE into one line, so lines.length stays flat while the content
@@ -160,7 +164,11 @@ function coalesceTextTerminal(events: TranscriptEvent[]): TranscriptEvent[] {
 }
 
 // Exported for tests: the pure event → row mapping behind the terminal view.
-export function formatLine(row: TranscriptEvent): FormattedLine {
+// The kind column and the key: value detail stay as the wire names them; the
+// meta lines' words come from t (English by default).
+export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): FormattedLine {
+  const fmt = formattersFor(t.locale);
+  const secs = (ms: number) => fmt.number(ms / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const ts = row.ts_ns > 0 ? `[${formatHMSms(row.ts_ns)}]` : TS_PAD;
   const ev = row.event ?? ({ type: row.type } as EventPayload);
   const kindRaw = ev.type ?? row.type ?? "?";
@@ -171,28 +179,28 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
     case "thinking":
       return { key, ts, kind, cls: "tl-text", payload: ev.text ?? "" };
     case "tool_call": {
-      const t = ev.tool_use;
-      const oneLineInput = t?.input
-        ? typeof t.input === "string"
-          ? oneLine(t.input)
-          : oneLine(JSON.stringify(t.input))
+      const tu = ev.tool_use;
+      const oneLineInput = tu?.input
+        ? typeof tu.input === "string"
+          ? oneLine(tu.input)
+          : oneLine(JSON.stringify(tu.input))
         : "";
       // Expanded detail: the full input, pretty-printed when it's an object so
       // a Write's file content / a multi-field call is readable.
-      const fullInput = t?.input
-        ? typeof t.input === "string"
-          ? t.input
-          : JSON.stringify(t.input, null, 2)
+      const fullInput = tu?.input
+        ? typeof tu.input === "string"
+          ? tu.input
+          : JSON.stringify(tu.input, null, 2)
         : "";
-      const idTail = t?.id ? ` ${t.id.slice(0, 8)}` : "";
+      const idTail = tu?.id ? ` ${tu.id.slice(0, 8)}` : "";
       // Collapsed by default: a tool call's input can be huge (a Write's whole
       // file body) and contaminates the scrollback — show name + id + a short
       // preview, expand on click.
       return {
         key, ts, kind, cls: "tl-tool",
-        payload: `${t?.name ?? "?"}${idTail} ${truncate(oneLineInput, 80)}`.trimEnd(),
+        payload: `${tu?.name ?? "?"}${idTail} ${truncate(oneLineInput, 80)}`.trimEnd(),
         collapsible: true,
-        full: `${t?.name ?? "?"}${idTail}\n${fullInput}`.trimEnd(),
+        full: `${tu?.name ?? "?"}${idTail}\n${fullInput}`.trimEnd(),
       };
     }
     case "tool_result": {
@@ -249,50 +257,60 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
       // full (pre-wrap) like agent text — the operator wants to re-read it.
       return { key, ts, kind, cls: "tl-user", payload: `❯ ${ev.text ?? ""}` };
     case "awaiting_input":
-      return { key, ts, kind, cls: "tl-meta", payload: "idle — waiting for operator input" };
+      return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.awaiting") };
     case "queued": {
       // The run was accepted but waits for a run slot: its user's cap of runs
       // is in use, or every slot of the runtime is taken.
       const a = ev.admission;
-      const pos = a?.position ? `, position ${a.position}` : "";
-      const why = a?.reason === "user_cap" ? "queued — waiting on your run cap" : "queued — waiting for a run slot";
+      const pos = a?.position ? t("runs.terminal.position", { n: a.position }) : "";
+      const why = a?.reason === "user_cap" ? t("runs.terminal.queued.userCap") : t("runs.terminal.queued.slot");
       return { key, ts, kind, cls: "tl-meta", payload: `${why}${pos}` };
     }
     case "admitted": {
       const ms = ev.admission?.wait_ms ?? 0;
-      return { key, ts, kind, cls: "tl-meta", payload: `admitted after ${(ms / 1000).toFixed(1)} s` };
+      return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.admitted", { seconds: secs(ms) }) };
     }
     case "call_queued": {
       // One of the run's model calls waits for its provider: every slot of
       // its call lane is taken, or the provider has its cap of models loaded.
       const a = ev.admission;
-      const pos = a?.position ? `, position ${a.position}` : "";
-      const why = a?.reason === "models_in_flight" ? "waiting for its model to load" : "waiting for a slot";
-      return { key, ts, kind, cls: "tl-meta", payload: `model call queued on ${a?.provider ?? "provider"} — ${why}${pos}` };
+      const pos = a?.position ? t("runs.terminal.position", { n: a.position }) : "";
+      const why =
+        a?.reason === "models_in_flight" ? t("runs.terminal.callQueued.models") : t("runs.terminal.callQueued.slot");
+      return {
+        key, ts, kind, cls: "tl-meta",
+        payload: t("runs.terminal.callQueued", { provider: a?.provider ?? t("runs.terminal.provider"), why, position: pos }),
+      };
     }
     case "call_admitted": {
       const a = ev.admission;
       const ms = a?.wait_ms ?? 0;
-      return { key, ts, kind, cls: "tl-meta", payload: `model call on ${a?.provider ?? "provider"} started after ${(ms / 1000).toFixed(1)} s` };
+      return {
+        key, ts, kind, cls: "tl-meta",
+        payload: t("runs.terminal.callAdmitted", { provider: a?.provider ?? t("runs.terminal.provider"), seconds: secs(ms) }),
+      };
     }
     case "subagent_hold": {
       // A sub-agent this run started is held for a verdict: this run waits on
       // it, and the verdict goes to the child's run.
       const h = ev.subagent_hold;
-      const who = `${h?.subagent ?? "sub-agent"} (${(h?.subagent_run_id ?? "").slice(0, 12)})`;
+      const who = `${h?.subagent ?? t("runs.terminal.subagent")} (${(h?.subagent_run_id ?? "").slice(0, 12)})`;
       if (h?.state === "released") {
-        return { key, ts, kind, cls: "tl-meta", payload: `⏵ ${who} released — ${h.status ?? "ended"}` };
+        return {
+          key, ts, kind, cls: "tl-meta",
+          payload: t("runs.terminal.released", { who, status: h.status ?? t("runs.terminal.ended") }),
+        };
       }
-      const by = h?.held_by ? ` by ${h.held_by}` : "";
-      const round = h?.round && h.round > 1 ? `, round ${h.round}` : "";
-      return { key, ts, kind, cls: "tl-interrupt", payload: `⏸ ${who} is held for review${by}${round} — rule on it on its run` };
+      const by = h?.held_by ? t("runs.terminal.heldBy", { who: h.held_by }) : "";
+      const round = h?.round && h.round > 1 ? t("runs.terminal.round", { n: h.round }) : "";
+      return { key, ts, kind, cls: "tl-interrupt", payload: t("runs.terminal.held", { who, by, round }) };
     }
     case "context_compaction": {
       // The conversation before this point was summarized to free context.
       const before = ev.context_compaction?.before_tokens ?? 0;
       const after = ev.context_compaction?.after_tokens ?? 0;
       const sizes = before > 0 && after > 0 ? ` (~${fmtTokens(before)} → ~${fmtTokens(after)})` : "";
-      return { key, ts, kind, cls: "tl-meta", payload: `↯ context compacted${sizes}` };
+      return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.compacted", { sizes }) };
     }
     case "limit": {
       // RFC AW per-scope token-budget crossing — a banner line, amber for a
@@ -301,12 +319,17 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
       const sev = li?.severity === "hard" ? "hard" : "soft";
       const icon = sev === "hard" ? "⛔" : "⚠";
       const who = li ? (li.scope_id ? `${li.scope} ${li.scope_id}` : li.scope) : "";
-      const when = li?.window === "month" ? "this month" : li?.window ? `this ${li.window}` : "";
-      const used = (li?.used ?? 0).toLocaleString();
-      const limit = (li?.limit ?? 0).toLocaleString();
+      const when =
+        li?.window === "month"
+          ? t("runs.terminal.limit.month")
+          : li?.window
+            ? t("runs.terminal.limit.window", { window: li.window })
+            : "";
+      const used = fmt.number(li?.used ?? 0);
+      const limit = fmt.number(li?.limit ?? 0);
       return {
         key, ts, kind, cls: `limit-banner ${sev}`,
-        payload: `${icon} token budget (${sev}): ${who} used ${used}/${limit} ${when}`.trimEnd(),
+        payload: t("runs.terminal.limit", { icon, severity: sev, who, used, limit, when }).trimEnd(),
       };
     }
     case "file_captured": {
@@ -318,7 +341,7 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
       if (f.run_id) full.push(`run_id: ${f.run_id}`);
       const runId = f.run_id || row.run_id;
       return {
-        key, ts, kind, cls: "tl-tool", collapsible: true, payload: fileCapturedLine(f), full: full.join("\n"),
+        key, ts, kind, cls: "tl-tool", collapsible: true, payload: fileCapturedLine(f, t), full: full.join("\n"),
         download: f.ref && runId ? { runId, ref: f.ref } : undefined,
       };
     }
@@ -326,10 +349,10 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
       // One OCR or speech-to-text pass a tool call made: what it read and
       // spent. A dry run is an estimate, a failure reads as one. The run, the
       // output and the tokens when expanded.
-      const t = ev.transcription;
-      if (!t) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
-      const cls = t.dry_run ? "tl-meta" : t.status === "failed" ? "tl-error" : "tl-tool";
-      return { key, ts, kind, cls, collapsible: true, payload: transcriptionLine(t), full: transcriptionDetail(t) };
+      const tr = ev.transcription;
+      if (!tr) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
+      const cls = tr.dry_run ? "tl-meta" : tr.status === "failed" ? "tl-error" : "tl-tool";
+      return { key, ts, kind, cls, collapsible: true, payload: transcriptionLine(tr, t), full: transcriptionDetail(tr, t) };
     }
     case "hook_decision": {
       // Collapsed to a one-line "who did what to which call" summary; the
@@ -337,7 +360,7 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
       // can be large.
       const hd = ev.hook_decision;
       if (!hd) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
-      return { key, ts, kind, ...hookDecisionLine(hd), collapsible: true };
+      return { key, ts, kind, ...hookDecisionLine(hd, t), collapsible: true };
     }
     case "team_decision": {
       // On a team walk's own run: which way a decision state sent the walk.
@@ -347,7 +370,7 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
       if (!td) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
       return {
         key, ts, kind, cls: "tl-tool", collapsible: true,
-        payload: `◆ ${td.state} decided ${td.edge} → ${td.next}`,
+        payload: t("runs.terminal.teamDecided", { state: td.state, edge: td.edge, next: td.next }),
         full: JSON.stringify(td.answer, null, 2),
       };
     }
@@ -385,7 +408,7 @@ export function formatLine(row: TranscriptEvent): FormattedLine {
       // without the notice. Other gates keep the raw line.
       const ci = ev.capability_inert;
       if (ci?.gate === "acl" && ci.tool) {
-        return { key, ts, kind, cls: "tl-meta", payload: `${ci.tool} withheld by your access rules` };
+        return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.aclWithheld", { tool: ci.tool }) };
       }
       return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
     }
@@ -401,32 +424,37 @@ const HOOK_REFUSALS = new Set(["deny", "block", "drop"]);
 // hookDecisionLine renders what a hook did as "⛨ <hook> <phase> <target> —
 // <what happened>". The target is the tool for a tool phase and the channel
 // for channel_publish; a run phase (agent_stop, ...) has none.
-function hookDecisionLine(hd: HookDecisionEventInfo): Pick<FormattedLine, "cls" | "payload" | "full"> {
+function hookDecisionLine(hd: HookDecisionEventInfo, t: RunsT): Pick<FormattedLine, "cls" | "payload" | "full"> {
   const target = hd.tool_name || hd.channel || "";
   const head = ["⛨", hd.hook || "?", hd.phase || "?", target].filter(Boolean).join(" ");
   const reason = hd.reason ? oneLine(hd.reason) : "";
-  const withReason = (what: string) => (reason ? `${what}: ${truncate(reason, 100)}` : what);
+  const withReason = (what: string) =>
+    reason ? t("runs.terminal.hook.withReason", { what, reason: truncate(reason, 100) }) : what;
   let what: string;
   switch (hd.decision) {
     case "rewrite_input":
-      what = "rewrote the input";
+      what = t("runs.terminal.hook.rewroteInput");
       break;
     case "rewrite_output":
-      what = "rewrote the output";
+      what = t("runs.terminal.hook.rewroteOutput");
       break;
     case "rewrite_body":
-      what = "rewrote the message";
+      what = t("runs.terminal.hook.rewroteMessage");
       break;
     case "context":
       what = hd.additional_context
-        ? `added context: ${truncate(oneLine(hd.additional_context), 100)}`
-        : "added context";
+        ? t("runs.terminal.hook.addedContextWith", { context: truncate(oneLine(hd.additional_context), 100) })
+        : t("runs.terminal.hook.addedContext");
       break;
     case "hold":
-      what = withReason("held for review");
+      what = withReason(t("runs.terminal.hook.held"));
       break;
     case "unavailable":
-      what = withReason(hd.fail_mode ? `unavailable (fail ${hd.fail_mode})` : "unavailable");
+      what = withReason(
+        hd.fail_mode
+          ? t("runs.terminal.hook.unavailableFail", { mode: hd.fail_mode })
+          : t("runs.terminal.hook.unavailable"),
+      );
       break;
     default:
       what = withReason(hd.decision || "?");

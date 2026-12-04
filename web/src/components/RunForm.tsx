@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type StartRunRequest } from "../api";
+import { useRunsT } from "../i18n/runs";
 
 // RunForm collects the inputs for a single run and calls onSubmit with a
 // built StartRunRequest. Presentational — the caller owns the useRunStream
@@ -36,6 +37,7 @@ export default function RunForm({
   defaultAgent?: string;
   defaultPrompt?: string;
 }) {
+  const t = useRunsT();
   const [agent, setAgent] = useState(defaultAgent);
   const [prompt, setPrompt] = useState(defaultPrompt);
   const [userId, setUserId] = useState(defaultUserId);
@@ -53,11 +55,11 @@ export default function RunForm({
   const buildRequest = (): StartRunRequest | null => {
     setFormErr(null);
     if (!agent) {
-      setFormErr("Pick an agent.");
+      setFormErr(t("runs.form.pickAgent"));
       return null;
     }
     if (!prompt.trim()) {
-      setFormErr("Enter a prompt.");
+      setFormErr(t("runs.form.enterPrompt"));
       return null;
     }
 
@@ -81,11 +83,11 @@ export default function RunForm({
       try {
         const parsed = JSON.parse(metadataJSON);
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error("metadata must be a JSON object");
+          throw new Error(t("runs.form.metadataObject"));
         }
         req.metadata = parsed as Record<string, unknown>;
       } catch (e) {
-        setFormErr(`metadata JSON: ${e instanceof Error ? e.message : String(e)}`);
+        setFormErr(t("runs.form.metadataError", { error: e instanceof Error ? e.message : String(e) }));
         return null;
       }
     }
@@ -101,14 +103,14 @@ export default function RunForm({
   return (
     <form className="run-form" onSubmit={handleSubmit}>
       <div className="library-form-row">
-        <label htmlFor="run-agent">agent</label>
+        <label htmlFor="run-agent">{t("runs.form.agent")}</label>
         <select
           id="run-agent"
           value={agent}
           onChange={(e) => setAgent(e.target.value)}
           disabled={submitting}
         >
-          <option value="">— pick an agent —</option>
+          <option value="">{t("runs.form.agentPlaceholder")}</option>
           {agents.map((a) => (
             <option key={a} value={a}>
               {a}
@@ -118,7 +120,7 @@ export default function RunForm({
       </div>
 
       <div className="library-form-row">
-        <label htmlFor="run-prompt">prompt</label>
+        <label htmlFor="run-prompt">{t("runs.common.prompt")}</label>
         <textarea
           id="run-prompt"
           className="library-prompt-textarea"
@@ -126,40 +128,36 @@ export default function RunForm({
           onChange={(e) => setPrompt(e.target.value)}
           disabled={submitting}
           rows={6}
-          placeholder="What should the agent do?"
+          placeholder={t("runs.form.promptPlaceholder")}
         />
       </div>
 
       <details className="run-form-advanced">
-        <summary>advanced</summary>
+        <summary>{t("runs.form.advanced")}</summary>
         <div className="library-form-row library-form-row-quad">
-          <label htmlFor="run-user-id">user_id</label>
+          <label htmlFor="run-user-id">{"user_id"}</label>
           <input
             id="run-user-id"
             type="text"
             value={userId}
             onChange={(e) => setUserId(e.target.value)}
             disabled={submitting}
-            placeholder="optional"
+            placeholder={t("runs.common.optional")}
           />
-          <label htmlFor="run-user-tier">user_tier</label>
+          <label htmlFor="run-user-tier">{"user_tier"}</label>
           <input
             id="run-user-tier"
             type="text"
             value={userTier}
             onChange={(e) => setUserTier(e.target.value)}
             disabled={submitting}
-            placeholder="optional (must match a configured tier)"
+            placeholder={t("runs.form.tierPlaceholder")}
           />
         </div>
         <div className="library-form-row">
           <label htmlFor="run-hosts">
-            allowed_hosts
-            <span className="library-modal-field-hint">
-              {" "}
-              — comma-separated; empty = no narrowing; narrows the operator
-              list, never widens
-            </span>
+            {"allowed_hosts"}
+            <span className="library-modal-field-hint"> {t("runs.form.hostsHint")}</span>
           </label>
           <input
             id="run-hosts"
@@ -178,11 +176,11 @@ export default function RunForm({
               onChange={(e) => setDenyAllHosts(e.target.checked)}
               disabled={submitting}
             />{" "}
-            deny all network hosts for this run
+            {t("runs.form.denyAllHosts")}
           </label>
         </div>
         <div className="library-form-row">
-          <label htmlFor="run-wsf">web_search_filter</label>
+          <label htmlFor="run-wsf">{"web_search_filter"}</label>
           <select
             id="run-wsf"
             value={webSearchFilter}
@@ -191,15 +189,13 @@ export default function RunForm({
             }
             disabled={submitting}
           >
-            <option value="">(default)</option>
-            <option value="drop">drop (only allowed-host results)</option>
-            <option value="keep">keep (full result set)</option>
+            <option value="">{t("runs.form.wsf.default")}</option>
+            <option value="drop">{t("runs.form.wsf.drop")}</option>
+            <option value="keep">{t("runs.form.wsf.keep")}</option>
           </select>
         </div>
         <div className="library-form-row">
-          <label htmlFor="run-metadata">
-            metadata (JSON object, optional)
-          </label>
+          <label htmlFor="run-metadata">{t("runs.form.metadata")}</label>
           <textarea
             id="run-metadata"
             className="library-prompt-textarea mono"
@@ -221,8 +217,7 @@ export default function RunForm({
             onChange={(e) => setInteractive(e.target.checked)}
             disabled={submitting}
           />{" "}
-          interactive session — stays alive for steering (pair with an
-          unbounded-iterations agent; Cancel to end)
+          {t("runs.form.interactive")}
         </label>
       </div>
 
@@ -230,20 +225,20 @@ export default function RunForm({
 
       <div className="run-form-actions">
         <button type="submit" className="console-btn console-primary" disabled={submitting || savingDraft}>
-          {submitting ? "Running…" : "Run agent"}
+          {submitting ? t("runs.form.running") : t("runs.form.run")}
         </button>
         {onSaveDraft && (
           <button
             type="button"
             className="console-btn"
             disabled={submitting || savingDraft}
-            title="Store this run without starting it — no slot, no budget — to review, edit and start later from the runs list"
+            title={t("runs.form.saveDraft.title")}
             onClick={() => {
               const req = buildRequest();
               if (req) onSaveDraft(req);
             }}
           >
-            {savingDraft ? "Saving…" : "Save as draft"}
+            {savingDraft ? t("runs.common.saving") : t("runs.form.saveDraft")}
           </button>
         )}
       </div>
