@@ -4,7 +4,7 @@
 
 import type { BrowseScope, DocEdge, DocScope } from "../types";
 import type { DocRulingAnswer, DocRulingFilter, ExplorerDataLayer } from "./dataLayer";
-import { isProposed } from "./statement";
+import { englishT, isProposed, type ReviewT } from "./statement";
 import { runRuling, type RulingAction, type RulingHooks, type RulingOutcome, type RulingScope } from "./ruling";
 
 // reviewScopeFor is the review scope a document's bulk ruling acts in, or
@@ -92,11 +92,12 @@ export function ruleDocumentProposals(
   );
 }
 
-// rulingNote is the one line a ruling leaves in the panel.
-export function rulingNote(action: RulingAction, o: RulingOutcome): string {
-  const n = (x: number) => x.toLocaleString("en-US");
-  const parts = [`${action === "accept" ? "Accepted" : "Rejected"} ${n(o.ruled)} statement${o.ruled === 1 ? "" : "s"}`];
-  if (o.failed > 0) parts.push(`${n(o.failed)} did not take the ruling`);
-  if (o.skipped > 0) parts.push(`${n(o.skipped)} skipped: not yours to rule`);
+// rulingNote is the one line a ruling leaves in the panel, in the words of `t`
+// (the panel's translator; English without one). Counts are written the way
+// the translator's locale writes numbers.
+export function rulingNote(action: RulingAction, o: RulingOutcome, t: ReviewT = englishT): string {
+  const parts = [t(action === "accept" ? "bulk.note.accepted" : "bulk.note.rejected", { count: o.ruled })];
+  if (o.failed > 0) parts.push(t("bulk.note.failed", { count: o.failed }));
+  if (o.skipped > 0) parts.push(t("bulk.note.skipped", { count: o.skipped }));
   return parts.join("; ") + ".";
 }

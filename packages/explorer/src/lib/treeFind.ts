@@ -1,4 +1,6 @@
+import { buildState, makeT } from "@loomcycle/i18n";
 import type { DocSummary } from "./colorScheme";
+import { NAMESPACE, en, type EnKey } from "../i18n/en";
 import type { PathLsFilters } from "./dataLayer";
 import { documentSummaryOf, isAnnotationEntry, type PathNode } from "../components/PathTree";
 
@@ -36,9 +38,24 @@ export function findCoverage(rootListing: unknown): FindCoverage {
   return echo !== undefined && echo !== null ? "subtree" : "opened";
 }
 
-export function coverageLabel(mode: "search" | "filter", c: FindCoverage): string {
-  const verb = mode === "search" ? "searching" : "filtering";
-  return c === "subtree" ? `${verb} the whole tree` : `${verb} opened folders`;
+// The search line's words come from the catalog: coverageMessage says which
+// message and with what, the console renders it with its translator, and
+// coverageLabel is the English of it (as the tests and older callers read it).
+export type FindMessage = { key: EnKey; vars?: Readonly<Record<string, string | number>> };
+type Translate = (key: EnKey, vars?: Readonly<Record<string, string | number>>) => string;
+const englishT: Translate = makeT(buildState({}), NAMESPACE, en);
+
+// coverageMessage is the search line's coverage note; `base` is the folder a
+// search runs under ("" or omitted = the whole tree; a filter takes none).
+export function coverageMessage(mode: "search" | "filter", c: FindCoverage, base = ""): FindMessage {
+  if (mode === "filter") return { key: c === "subtree" ? "find.filterSubtree" : "find.filterOpened" };
+  if (base !== "") return { key: c === "subtree" ? "find.searchSubtreeUnder" : "find.searchOpenedUnder", vars: { base } };
+  return { key: c === "subtree" ? "find.searchSubtree" : "find.searchOpened" };
+}
+
+export function coverageLabel(mode: "search" | "filter", c: FindCoverage, t: Translate = englishT): string {
+  const m = coverageMessage(mode, c);
+  return t(m.key, m.vars);
 }
 
 // lsFilters is a filter as a one-level ls takes it; undefined when nothing is

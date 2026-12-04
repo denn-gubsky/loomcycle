@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import { LocaleScope, type LocaleProps } from "@loomcycle/i18n";
 import type { LoomcycleClient } from "@loomcycle/client";
 import {
   createLoomcycleClient,
@@ -12,6 +13,7 @@ import {
   type ExplorerDataLayer,
 } from "../lib/dataLayer";
 import { CardCacheProvider } from "./AnnotationCard";
+import { useExT } from "../i18n/text";
 
 // ExplorerDataSource is the data-source contract shared by both public roots
 // (<PathExplorer> / <DocumentViewer>). Provide exactly one; precedence is
@@ -24,6 +26,19 @@ export interface ExplorerDataSource {
   client?: LoomcycleClient;
   /** A fully custom data layer (e.g. a cookie-authed same-origin fetcher). */
   dataLayer?: ExplorerDataLayer;
+}
+
+// ExplorerLocale is the localization contract of both public roots (RFC HQ):
+// the locale to render in, the bundles a host loaded (`@loomcycle/explorer/
+// locales/uk`), and single-string overrides. Omit all three to inherit them
+// from a LoomcycleI18nProvider around the component; with neither, English.
+export interface ExplorerLocale {
+  /** The locale to render in ("uk", "ru-RU"). The root carries it as `lang`. */
+  locale?: LocaleProps["locale"];
+  /** The catalog bundles to translate from, e.g. `@loomcycle/explorer/locales/uk`. */
+  catalogs?: LocaleProps["catalogs"];
+  /** Single strings by full key: `{ "explorer.tree.newFolder": "Нова папка" }`. */
+  overrides?: LocaleProps["overrides"];
 }
 
 // useResolvedDataLayer picks the data layer from the source props once per
@@ -53,19 +68,49 @@ export function useResolvedDataLayer(src: ExplorerDataSource): ExplorerDataLayer
 export function ExplorerRoot({
   theme,
   dataLayer,
+  locale,
+  catalogs,
+  overrides,
   children,
-}: {
+}: ExplorerLocale & {
   theme?: "light" | "dark";
   dataLayer: ExplorerDataLayer | null;
   children: ReactNode;
 }) {
-  const themeAttr = theme ? { "data-theme": theme } : {};
+  return (
+    <LocaleScope locale={locale} catalogs={catalogs} overrides={overrides}>
+      <ExplorerFrame theme={theme} lang={locale} dataLayer={dataLayer}>
+        {children}
+      </ExplorerFrame>
+    </LocaleScope>
+  );
+}
+
+function ExplorerFrame({
+  theme,
+  lang,
+  dataLayer,
+  children,
+}: {
+  theme?: "light" | "dark";
+  lang?: string;
+  dataLayer: ExplorerDataLayer | null;
+  children: ReactNode;
+}) {
+  // Inside LocaleScope, so the banner below is in the root's language.
+  const t = useExT();
+  // The root says which language it renders in only when a locale was set on
+  // it; otherwise it inherits the page's (or an ancestor's) lang.
+  const themeAttr = { ...(theme ? { "data-theme": theme } : {}), ...(lang ? { lang } : {}) };
   if (!dataLayer) {
     return (
       <div className="loomcycle-explorer" {...themeAttr}>
         <div className="error-banner">
-          @loomcycle/explorer: provide a <code>connection</code>, <code>client</code>, or{" "}
-          <code>dataLayer</code> prop.
+          {t.rich("root.noSource", {
+            connection: <code>connection</code>,
+            client: <code>client</code>,
+            dataLayer: <code>dataLayer</code>,
+          })}
         </div>
       </div>
     );

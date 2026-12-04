@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useExT } from "../i18n/text";
 
 // MoreMenu is the document header's "more" button (RFC GZ): one menu holding
 // every document action that is not "edit". Items come in groups; a rule
@@ -27,10 +28,13 @@ export interface MoreMenuProps {
   // busy names an action still running (a download being rendered): the button
   // shows it and stays disabled until it ends.
   busy?: string;
+  // label names the menu; omit → "More actions" in the reader's language.
   label?: string;
 }
 
-export default function MoreMenu({ groups, busy, label = "More actions" }: MoreMenuProps) {
+export default function MoreMenu({ groups, busy, label: labelProp }: MoreMenuProps) {
+  const t = useExT();
+  const label = labelProp ?? t("more.label");
   const shown = groups.filter((g) => g.length > 0);
   const items = shown.flat();
   const [openAt, setOpenAt] = useState<number | null>(null);

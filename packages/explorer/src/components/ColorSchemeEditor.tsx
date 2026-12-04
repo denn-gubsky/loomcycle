@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { BrowseScope, ChunkDetail, DocScope } from "../types";
 import { useExplorerData } from "../lib/dataLayer";
 import { DEFAULT_SCHEME, type ColorScheme } from "../lib/colorScheme";
+import { useExT } from "../i18n/text";
 
 // ColorSchemeEditor edits a document's RFC BN color settings — the color_enabled
 // flag + the per-(doc-type/status) and per-(chunk-status) palette — persisted in
@@ -47,6 +48,7 @@ export default function ColorSchemeEditor({
   onClose,
   onSaved,
 }: ColorSchemeEditorProps) {
+  const t = useExT();
   const data = useExplorerData();
   const [root, setRoot] = useState<ChunkDetail | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -123,7 +125,7 @@ export default function ColorSchemeEditor({
   // its own root revision + fields so the write is a safe merge.
   const copyToType = async () => {
     if (!docType) {
-      setErr("this document has no type to match");
+      setErr(t("color.noType"));
       return;
     }
     setBusy(true);
@@ -135,11 +137,11 @@ export default function ColorSchemeEditor({
         (d) => d.type === docType && d.document_id !== documentId && d.root_chunk_id,
       );
       let applied = 0;
-      for (const t of targets) {
+      for (const target of targets) {
         try {
-          const tr = await data.documentGetChunk(t.root_chunk_id as string, scope, browse);
+          const tr = await data.documentGetChunk(target.root_chunk_id as string, scope, browse);
           await data.documentUpdateChunk(
-            t.root_chunk_id as string,
+            target.root_chunk_id as string,
             tr.revision,
             { fields: fieldsWith(tr.fields) },
             scope,
@@ -150,7 +152,7 @@ export default function ColorSchemeEditor({
           // Skip a target that failed (revision race / gone); keep going.
         }
       }
-      setStatus(`Applied to ${applied} other ${docType} document(s).`);
+      setStatus(t("color.applied", { count: applied, type: docType }));
       onSaved();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -166,19 +168,19 @@ export default function ColorSchemeEditor({
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal scheme-editor" onClick={(e) => e.stopPropagation()}>
         <div className="scheme-editor-head">
-          <h3>Document colors</h3>
+          <h3>{t("color.heading")}</h3>
           <div className="scheme-editor-actions">
             <button type="button" onClick={onClose} disabled={busy}>
-              cancel
+              {t("viewer.cancel")}
             </button>
             <button type="button" className="primary" onClick={() => void save()} disabled={busy || !root}>
-              {busy ? "saving…" : "save"}
+              {busy ? t("viewer.saving") : t("viewer.save")}
             </button>
           </div>
         </div>
         {err && <div className="modal-err">{err}</div>}
         {!root ? (
-          <p className="modal-context">Loading…</p>
+          <p className="modal-context">{t("viewer.loading")}</p>
         ) : (
           <>
             <label className="scheme-toggle">
@@ -187,29 +189,31 @@ export default function ColorSchemeEditor({
                 checked={enabled}
                 onChange={(e) => setEnabled(e.target.checked)}
               />
-              <span>Enable coloring for this document</span>
+              <span>{t("color.enable")}</span>
             </label>
-            <p className="modal-context">
-              Document rows are tinted by type + status; chunk tiles by status. Colors apply as a
-              semi-transparent wash so text stays readable.
-            </p>
+            <p className="modal-context">{t("color.hint")}</p>
 
             <div className="scheme-group">
-              <h4>Document (type · status)</h4>
+              <h4>{t("color.docGroup")}</h4>
               {docKeys.map((k) => (
                 <ColorRow key={k} label={k.slice("doc.".length)} value={scheme[k]} onChange={(hex) => setColor(k, hex)} />
               ))}
             </div>
             <div className="scheme-group">
-              <h4>Chunks (status)</h4>
+              <h4>{t("color.chunkGroup")}</h4>
               {chunkKeys.map((k) => (
                 <ColorRow key={k} label={k.slice("chunk.".length)} value={scheme[k]} onChange={(hex) => setColor(k, hex)} />
               ))}
             </div>
 
             <div className="scheme-editor-foot">
-              <button type="button" onClick={() => void copyToType()} disabled={busy || !docType} title={docType ? `Apply this palette to every other ${docType} document` : "This document has no type"}>
-                copy to all {docType || "same-type"} documents
+              <button
+                type="button"
+                onClick={() => void copyToType()}
+                disabled={busy || !docType}
+                title={docType ? t("color.copyTitle", { type: docType }) : t("color.noTypeTitle")}
+              >
+                {docType ? t("color.copyToType", { type: docType }) : t("color.copyToSameType")}
               </button>
               {status && <span className="scheme-status">{status}</span>}
             </div>

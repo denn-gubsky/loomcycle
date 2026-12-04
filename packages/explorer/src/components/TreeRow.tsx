@@ -1,5 +1,6 @@
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { useAnnotationCard, type CardSpec } from "./AnnotationCard";
+import { useExT } from "../i18n/text";
 
 // The one row design both explorer trees share (RFC GZ): the Path tree and the
 // document's chunk outline. A row is a single 28px line on a fixed grid —
@@ -107,12 +108,13 @@ export function TreeMarks({
   extra?: ReactNode;
   bare?: boolean;
 }) {
+  const t = useExT();
   if (!type && !status && !extra) return null;
   return (
     <span className="etree-marks">
       {extra}
       {type && (
-        <span className="etree-mark etree-mark-type" title={bare ? undefined : `type: ${type}`}>
+        <span className="etree-mark etree-mark-type" title={bare ? undefined : t("tree.typeTitle", { type })}>
           {type}
         </span>
       )}
@@ -120,8 +122,8 @@ export function TreeMarks({
         <span
           className="etree-mark etree-mark-status"
           role="img"
-          title={bare ? undefined : `status: ${status}`}
-          aria-label={`status ${status}`}
+          title={bare ? undefined : t("tree.statusTitle", { status })}
+          aria-label={t("tree.statusLabel", { status })}
           style={statusColor ? ({ "--etree-dot": statusColor } as CSSProperties) : undefined}
         />
       )}
@@ -180,6 +182,7 @@ export function TreeItem({
   className,
   children,
 }: TreeItemProps) {
+  const t = useExT();
   const isOpen = expandable && expanded;
   const c = useAnnotationCard(card);
   return (
@@ -205,7 +208,7 @@ export function TreeItem({
           type="button"
           className="etree-caret"
           tabIndex={-1}
-          aria-label={isOpen ? "collapse" : "expand"}
+          aria-label={isOpen ? t("tree.collapse") : t("tree.expand")}
           aria-expanded={expandable ? isOpen : undefined}
           disabled={!expandable}
           onClick={(e) => {

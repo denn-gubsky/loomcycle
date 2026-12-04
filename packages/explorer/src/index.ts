@@ -122,3 +122,10 @@ export {
 // typing their own wrappers.
 export type { ExplorerDataSource } from "./components/ExplorerRoot";
 export type { NavigatorMode } from "./lib/navigator";
+
+// Localization (RFC HQ). The bundles are subpath exports —
+// `@loomcycle/explorer/locales/uk`, `…/ru` — and both roots take `locale`,
+// `catalogs` and `overrides`, or inherit them from a LoomcycleI18nProvider.
+// The English and namespace are exported for a host that writes its own bundle.
+export type { ExplorerLocale } from "./components/ExplorerRoot";
+export { en as explorerEnglish, NAMESPACE as EXPLORER_NAMESPACE } from "./i18n/en";

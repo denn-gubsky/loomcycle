@@ -1,11 +1,13 @@
 import { useMemo, useState, type FormEvent } from "react";
 import type { BrowseScope, DocScope } from "../types";
 import type { ExplorerDataLayer } from "../lib/dataLayer";
+import { useExT } from "../i18n/text";
 import {
   transferBlocked,
   transferInput,
-  transferProblem,
-  transferSummary,
+  transferLineText,
+  transferLines,
+  transferProblemMessage,
   type TransferOp,
   type TransferRequest,
   type TransferResult,
@@ -40,6 +42,7 @@ export default function TransferModal({
   onClose,
   onDone,
 }: TransferModalProps) {
+  const t = useExT();
   const [op, setOp] = useState<TransferOp>("copy");
   const [toScope, setToScope] = useState<DocScope>(scope === "tenant" ? "user" : "tenant");
   const [to, setTo] = useState(fromPath);
@@ -54,7 +57,8 @@ export default function TransferModal({
     [op, scope, toScope, documentId, underPath, fromPath, to, dropDangling],
   );
   const key = JSON.stringify(transferInput(req));
-  const problem = transferProblem(req);
+  const problemMsg = transferProblemMessage(req);
+  const problem = problemMsg ? t(problemMsg.key, problemMsg.vars) : null;
   const current = checked && checked.key === key ? checked.res : null;
   const blocked = current ? transferBlocked(op, current, dropDangling) : false;
   const n = current ? (op === "move" ? (current.counts?.documents ?? 0) + (current.to_finish?.length ?? 0) : current.counts?.documents ?? 0) : 0;
@@ -85,26 +89,23 @@ export default function TransferModal({
   };
 
   const label = done
-    ? "close"
+    ? t("transfer.close")
     : busy
-      ? "working…"
+      ? t("data.working")
       : !current
-        ? "check"
-        : `${op} ${n} document${n === 1 ? "" : "s"}`;
+        ? t("transfer.check")
+        : t(op === "move" ? "transfer.submitMove" : "transfer.submitCopy", { count: n });
   const shown = done ?? current;
-  const what = documentId ? "document" : "documents under";
 
   return (
     <div className="modal-overlay" onClick={busy ? undefined : onClose}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <div className="modal-header sticky-top">
-          <h3>
-            Copy or move the {what} {fromPath}
-          </h3>
+          <h3>{t(documentId ? "transfer.titleDocument" : "transfer.titleFolder", { path: fromPath })}</h3>
           <div className="modal-buttons modal-buttons-top">
             {!done && (
               <button type="button" onClick={onClose} disabled={busy}>
-                cancel
+                {t("data.cancel")}
               </button>
             )}
             <button
@@ -116,11 +117,8 @@ export default function TransferModal({
             </button>
           </div>
         </div>
-        <p className="modal-context">
-          A copy gets new ids and leaves the source as it is. A move keeps every id and removes the
-          documents from <code>{scope}</code>. Relations between the documents go with them.
-        </p>
-        <div className="paths-nav-switch" role="group" aria-label="Copy or move">
+        <p className="modal-context">{t.rich("transfer.intro", { scope: <code>{scope}</code> })}</p>
+        <div className="paths-nav-switch" role="group" aria-label={t("transfer.opLabel")}>
           {(["copy", "move"] as const).map((o) => (
             <button
               key={o}
@@ -130,20 +128,20 @@ export default function TransferModal({
               disabled={busy || !!done}
               onClick={() => setOp(o)}
             >
-              {o}
+              {t(o === "move" ? "transfer.op.move" : "transfer.op.copy")}
             </button>
           ))}
         </div>
         <label className="path-field">
-          <span>To scope</span>
+          <span>{t("transfer.toScope")}</span>
           <select value={toScope} disabled={busy || !!done} onChange={(e) => setToScope(e.target.value as DocScope)}>
-            <option value="user">user</option>
-            <option value="agent">agent</option>
-            <option value="tenant">tenant</option>
+            <option value="user">{t("scope.user")}</option>
+            <option value="agent">{t("scope.agent")}</option>
+            <option value="tenant">{t("scope.tenant")}</option>
           </select>
         </label>
         <label className="path-field">
-          <span>New path</span>
+          <span>{t("transfer.newPath")}</span>
           <input
             className="path-modal-input"
             value={to}
@@ -160,20 +158,20 @@ export default function TransferModal({
                 disabled={busy || !!done}
                 onChange={(e) => setDropDangling(e.target.checked)}
               />{" "}
-              Drop relations to documents outside the set
+              {t("transfer.dropDangling")}
             </span>
           </label>
         )}
         {problem && <div className="modal-err">{problem}</div>}
         {shown && (
           <div className="modal-context" aria-live="polite">
-            {transferSummary(op, shown).map((line, i) =>
-              line.startsWith("  ") ? (
+            {transferLines(op, shown).map((line, i) =>
+              line.code ? (
                 <div key={i}>
-                  <code>{line.trim()}</code>
+                  <code>{transferLineText(line, shown, t)}</code>
                 </div>
               ) : (
-                <div key={i}>{line}</div>
+                <div key={i}>{transferLineText(line, shown, t)}</div>
               ),
             )}
           </div>

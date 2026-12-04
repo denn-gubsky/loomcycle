@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { collapseTrail, labelOf, type Trail } from "../lib/docTrail";
+import { useExT } from "../i18n/text";
 
 // DocTrail is the breadcrumb over a document reached by following references:
 // every document on the way here, each one a button back to it — and to the
@@ -16,6 +17,7 @@ export interface DocTrailProps {
 }
 
 export default function DocTrail({ trail, onJump }: DocTrailProps) {
+  const t = useExT();
   const [showAll, setShowAll] = useState(false);
   if (trail.length < 2) return null;
 
@@ -24,14 +26,14 @@ export default function DocTrail({ trail, onJump }: DocTrailProps) {
   const items = collapseTrail(trail.length, showAll ? trail.length : undefined);
 
   return (
-    <nav className="doc-trail" aria-label="Documents you came through">
+    <nav className="doc-trail" aria-label={t("trail.label")}>
       <button
         type="button"
         className="doc-trail-back"
         onClick={() => onJump(current - 1)}
-        title={`Back to ${labelOf(previous)}`}
+        title={t("trail.backTitle", { title: labelOf(previous) })}
       >
-        ← Back
+        {t("trail.back")}
       </button>
       <ol className="doc-trail-list">
         {items.map((item) =>
@@ -41,10 +43,11 @@ export default function DocTrail({ trail, onJump }: DocTrailProps) {
                 type="button"
                 className="doc-trail-gap"
                 onClick={() => setShowAll(true)}
-                title={`Show ${item.hidden.length} more: ${item.hidden
-                  .map((i) => labelOf(trail[i]))
-                  .join(" › ")}`}
-                aria-label={`Show ${item.hidden.length} hidden documents`}
+                title={t("trail.gapTitle", {
+                  count: item.hidden.length,
+                  titles: item.hidden.map((i) => labelOf(trail[i])).join(" › "),
+                })}
+                aria-label={t("trail.gapLabel", { count: item.hidden.length })}
               >
                 …
               </button>

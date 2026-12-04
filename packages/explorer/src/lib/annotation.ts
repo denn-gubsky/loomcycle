@@ -1,5 +1,24 @@
 import type { Annotation, AnnotationEdit, AnnotationLevel, BrowseScope, DocScope } from "../types";
 import type { ExplorerDataLayer } from "./dataLayer";
+import { buildState, makeT } from "@loomcycle/i18n";
+import { NAMESPACE, en, type EnKey } from "../i18n/en";
+
+// The helpers below run outside React, so they say what to show as a catalog
+// key and its values; a component renders it with its translator, and the
+// English wrappers (annotationDraftProblem, writtenByLabel) with englishT.
+type Vars = Readonly<Record<string, string | number>>;
+
+/** A message from the package's catalog, or text that is data (an id). */
+export type AnnotationMessage = { key: EnKey; vars?: Vars } | { text: string };
+
+type Translate = (key: EnKey, vars?: Vars) => string;
+
+const englishT: Translate = makeT(buildState({}), NAMESPACE, en);
+
+/** The message as text, through `t` (a component's translator, or English). */
+export function annotationText(m: AnnotationMessage, t: Translate = englishT): string {
+  return "text" in m ? m.text : t(m.key, m.vars);
+}
 
 // Annotations live only in the tenant scope: the runtime refuses to write one
 // anywhere else and reads return nothing. The viewer therefore makes no call at
@@ -64,16 +83,23 @@ export function codePoints(s: string): number {
   return [...s].length;
 }
 
-// annotationDraftProblem says what is wrong with an edit before it is sent, or
-// undefined when it can go.
-export function annotationDraftProblem(brief: string, abstract: string): string | undefined {
-  if (brief.trim() === "") return "The brief is required.";
-  if (codePoints(brief) > BRIEF_MAX_CHARS) return `The brief is longer than ${BRIEF_MAX_CHARS} characters.`;
-  if (abstract.trim() === "") return "The abstract is required.";
+// annotationDraftMessage says what is wrong with an edit before it is sent, or
+// undefined when it can go. The caps are passed as text so they read as the
+// runtime states them ("2000", not "2,000").
+export function annotationDraftMessage(brief: string, abstract: string): AnnotationMessage | undefined {
+  if (brief.trim() === "") return { key: "annotation.briefRequired" };
+  if (codePoints(brief) > BRIEF_MAX_CHARS) return { key: "annotation.briefTooLong", vars: { max: String(BRIEF_MAX_CHARS) } };
+  if (abstract.trim() === "") return { key: "annotation.abstractRequired" };
   if (codePoints(abstract) > ABSTRACT_MAX_CHARS) {
-    return `The abstract is longer than ${ABSTRACT_MAX_CHARS} characters.`;
+    return { key: "annotation.abstractTooLong", vars: { max: String(ABSTRACT_MAX_CHARS) } };
   }
   return undefined;
+}
+
+// annotationDraftProblem is annotationDraftMessage in English.
+export function annotationDraftProblem(brief: string, abstract: string): string | undefined {
+  const m = annotationDraftMessage(brief, abstract);
+  return m && annotationText(m);
 }
 
 // setAnnotationInput is the wire input of an operator's edit: always a manual
@@ -91,20 +117,30 @@ export function setAnnotationInput(edit: AnnotationEdit, scope: DocScope): Recor
   };
 }
 
-// writtenByLabel renders a record's writer for the provenance line.
-export function writtenByLabel(writtenBy: string | undefined): string | undefined {
+// writtenByMessage renders a record's writer for the provenance line.
+export function writtenByMessage(writtenBy: string | undefined): AnnotationMessage | undefined {
   if (!writtenBy) return undefined;
-  if (writtenBy.startsWith("run:")) return `run ${writtenBy.slice(4)}`;
-  if (writtenBy.startsWith("principal:")) return writtenBy.slice(10);
-  return writtenBy;
+  if (writtenBy.startsWith("run:")) return { key: "annotation.writtenByRun", vars: { run: writtenBy.slice(4) } };
+  if (writtenBy.startsWith("principal:")) return { text: writtenBy.slice(10) };
+  return { text: writtenBy };
 }
 
-// writtenAtLabel renders the write time in the reader's locale; an unparseable
+// writtenByLabel is writtenByMessage in English.
+export function writtenByLabel(writtenBy: string | undefined): string | undefined {
+  const m = writtenByMessage(writtenBy);
+  return m && annotationText(m);
+}
+
+// writtenAtLabel renders the write time with `format` (a component passes its
+// locale's formatter; the default is the browser's locale); an unparseable
 // value is shown as the runtime sent it.
-export function writtenAtLabel(writtenAt: string | undefined): string | undefined {
+export function writtenAtLabel(
+  writtenAt: string | undefined,
+  format: (ms: number) => string = (ms) => new Date(ms).toLocaleString(),
+): string | undefined {
   if (!writtenAt) return undefined;
   const t = Date.parse(writtenAt);
-  return Number.isNaN(t) ? writtenAt : new Date(t).toLocaleString();
+  return Number.isNaN(t) ? writtenAt : format(t);
 }
 
 // ANNOTATION_ENTRY is the reserved Path name of a folder's annotation document.

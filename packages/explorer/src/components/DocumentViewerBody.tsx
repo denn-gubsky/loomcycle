@@ -11,7 +11,7 @@ import type {
   DocScope,
   Principal,
 } from "../types";
-import { readImageAsBase64, imageFileFromPaste } from "../lib/imageUpload";
+import { readImageAsBase64, imageFileFromPaste, isSupportedImage } from "../lib/imageUpload";
 import { useExplorerData } from "../lib/dataLayer";
 import { loadDocumentEdges } from "../lib/edgePages";
 import { landingChunk, type DocLocation } from "../lib/docTrail";
@@ -47,13 +47,14 @@ import { CollapseButton, PaneIcon, PaneRail, type PaneIconKind } from "./Pane";
 import { CardScopeContext, useButtonCard, type CardScope, type CardSpec } from "./AnnotationCard";
 import { shortcutApplies, usePersistedChoice, usePersistedFlag } from "../lib/persisted";
 import { useNarrow } from "../lib/useNarrow";
+import { useExT } from "../i18n/text";
 
 // imageAlt derives an image chunk's alt text: the fields.alt override, else the
-// chunk title, else a generic label (RFC BO).
-function imageAlt(chunk: ChunkDetail): string {
+// chunk title, else a generic label (RFC BO), in the reader's language.
+function imageAlt(chunk: ChunkDetail, generic: string): string {
   const f = (chunk.fields ?? {}) as { alt?: unknown };
   if (typeof f.alt === "string" && f.alt.trim() !== "") return f.alt;
-  return chunk.title || "image";
+  return chunk.title || generic;
 }
 
 // DETAIL_BATCH is how many chunk bodies are read at once. The chunk list
@@ -139,12 +140,31 @@ export interface DocumentViewerBodyProps {
 // remembered per browser.
 type Panel = "annotation" | "references" | "classification" | "history";
 const PANELS: readonly Panel[] = ["annotation", "references", "classification", "history"];
-const PANEL_LABEL: Record<Panel, string> = {
-  annotation: "annotation",
-  references: "references",
-  classification: "classification",
-  history: "history",
-};
+const PANEL_LABEL = {
+  annotation: "viewer.panel.annotation",
+  references: "viewer.panel.references",
+  classification: "viewer.panel.classification",
+  history: "viewer.panel.history",
+} as const satisfies Record<Panel, string>;
+
+// What a copy names, and the notes that say it worked or did not.
+type CopyWhat = "chunkId" | "documentId" | "link";
+const COPY_NOTE = {
+  chunkId: ["viewer.copied.chunkId", "viewer.copyFailed.chunkId"],
+  documentId: ["viewer.copied.documentId", "viewer.copyFailed.documentId"],
+  link: ["viewer.copied.link", "viewer.copyFailed.link"],
+} as const satisfies Record<CopyWhat, readonly [string, string]>;
+
+// The catalog's name and description of each download.
+const DOWNLOAD_TEXT = {
+  pdf: ["download.format.pdf", "download.title.pdf"],
+  docx: ["download.format.docx", "download.title.docx"],
+  odt: ["download.format.odt", "download.title.odt"],
+  epub: ["download.format.epub", "download.title.epub"],
+  html: ["download.format.html", "download.title.html"],
+  md: ["download.format.md", "download.title.md"],
+  canvas: ["download.format.canvas", "download.title.canvas"],
+} as const satisfies Record<DownloadKind, readonly [string, string]>;
 
 // Where the layout is remembered, beside the splitter widths.
 const PANEL_KEY = "loomcycle.explorer.panel";
@@ -177,6 +197,7 @@ export default function DocumentViewerBody({
   pathLabel,
   documentActions,
 }: DocumentViewerBodyProps) {
+  const t = useExT();
   const data = useExplorerData();
 
   // Memoize browse on its primitives so a parent passing an inline object
@@ -744,12 +765,17 @@ export default function DocumentViewerBody({
       const parent = selectedId || rootChunkId;
       if (!parent) return;
       setErr(null);
+      // Named here, in the reader's language, before readImageAsBase64 refuses it.
+      if (!isSupportedImage(file.type)) {
+        setErr(t("image.unsupported", { type: file.type || t("image.unknownType") }));
+        return;
+      }
       try {
         const { mediaType, data: b64 } = await readImageAsBase64(file);
         const created = await data.documentCreateChunk(
           documentId,
           parent,
-          { title: file.name || "image", type: "image" },
+          { title: file.name || t("image.alt"), type: "image" },
           scope,
           browse,
         );
@@ -760,7 +786,7 @@ export default function DocumentViewerBody({
         setErr(e instanceof Error ? e.message : String(e));
       }
     },
-    [data, documentId, scope, browse, selectedId, rootChunkId, refresh, goTo],
+    [data, documentId, scope, browse, selectedId, rootChunkId, refresh, goTo, t],
   );
   const addDiagram = useCallback(async () => {
     if (!data.documentCreateChunk) return;
@@ -771,7 +797,7 @@ export default function DocumentViewerBody({
       const created = await data.documentCreateChunk(
         documentId,
         parent,
-        { title: "Diagram", type: "mermaid", body: "graph TD\n  A[Start] --> B[End]" },
+        { title: t("chunk.newDiagram"), type: "mermaid", body: "graph TD\n  A[Start] --> B[End]" },
         scope,
         browse,
       );
@@ -781,7 +807,7 @@ export default function DocumentViewerBody({
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
-  }, [data, documentId, scope, browse, selectedId, rootChunkId, refresh, goTo]);
+  }, [data, documentId, scope, browse, selectedId, rootChunkId, refresh, goTo, t]);
 
   // RFC BP — "add text": a plain text chunk immediately AFTER the current chunk
   // (via after_id) when a non-root chunk is current; otherwise appended under
@@ -797,7 +823,7 @@ export default function DocumentViewerBody({
       const created = await data.documentCreateChunk(
         documentId,
         insertAfter ? "" : parent, // after_id resolves the parent server-side
-        { title: "Text", body: "" },
+        { title: t("chunk.newText"), body: "" },
         scope,
         browse,
         insertAfter,
@@ -808,7 +834,7 @@ export default function DocumentViewerBody({
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
-  }, [data, documentId, scope, browse, selectedId, currentIsRoot, rootChunkId, refresh, goTo]);
+  }, [data, documentId, scope, browse, selectedId, currentIsRoot, rootChunkId, refresh, goTo, t]);
 
   // "add child": a chunk NESTED UNDER the current one.
   //
@@ -825,7 +851,7 @@ export default function DocumentViewerBody({
       const created = await data.documentCreateChunk(
         documentId,
         selectedId,
-        { title: "Text", body: "" },
+        { title: t("chunk.newText"), body: "" },
         scope,
         browse,
       );
@@ -835,7 +861,7 @@ export default function DocumentViewerBody({
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
-  }, [data, documentId, scope, browse, selectedId, refresh, goTo]);
+  }, [data, documentId, scope, browse, selectedId, refresh, goTo, t]);
 
   // RFC BP — the current chunk's siblings (same parent) in position order, to
   // gate move up / down at the level boundaries.
@@ -899,11 +925,14 @@ export default function DocumentViewerBody({
   }, [canCreate, editing, colorsOpen, addImageFile]);
 
   // Copy an id or a link, and say so for a moment in the header.
-  const copy = useCallback(async (text: string, what: string) => {
-    const ok = await copyToClipboard(text);
-    setCopied(ok ? `${what} copied` : `could not copy the ${what}`);
-    window.setTimeout(() => setCopied(null), 1500);
-  }, []);
+  const copy = useCallback(
+    async (text: string, what: CopyWhat) => {
+      const ok = await copyToClipboard(text);
+      setCopied(t(COPY_NOTE[what][ok ? 0 : 1]));
+      window.setTimeout(() => setCopied(null), 1500);
+    },
+    [t],
+  );
 
   // The page's per-chunk handlers take the chunk's id, so they stay the same
   // function across renders and a chunk that did not change is not drawn again.
@@ -917,11 +946,11 @@ export default function DocumentViewerBody({
       }),
     [],
   );
-  const copyChunkId = useCallback((id: string) => void copy(id, "chunk id"), [copy]);
+  const copyChunkId = useCallback((id: string) => void copy(id, "chunkId"), [copy]);
 
   const download = useCallback(
-    async (kind: DownloadKind, label: string) => {
-      setDownloading(`Preparing ${label}`);
+    async (kind: DownloadKind, format: string) => {
+      setDownloading(t("download.preparing", { format }));
       try {
         await runDownload(data, kind, documentId, scope, browse, rootTitle);
       } catch (e) {
@@ -930,7 +959,7 @@ export default function DocumentViewerBody({
         setDownloading(undefined);
       }
     },
-    [data, documentId, scope, browse, rootTitle],
+    [data, documentId, scope, browse, rootTitle, t],
   );
 
   const classifyOffered = !!data.documentClassify || classificationPending;
@@ -984,54 +1013,58 @@ export default function DocumentViewerBody({
   // Everything on the document that is not "edit" (RFC GZ). The chunk actions
   // act on the current chunk — the one picked or scrolled to — as the toolbar's
   // did on the selected one.
-  const currentTitle = selectedDetail?.title || chunks.find((c) => c.id === selectedId)?.title || "(untitled)";
+  const currentTitle =
+    selectedDetail?.title || chunks.find((c) => c.id === selectedId)?.title || t("viewer.untitled");
   const menuGroups: MoreMenuItem[][] = [
     canCreate
       ? [
           {
             key: "add-text",
-            label: "add text",
-            title: `Add a text chunk after “${currentTitle}”, at the same level`,
+            label: t("more.addText"),
+            title: t("more.addTextTitle", { title: currentTitle }),
             run: () => void addText(),
           },
           {
             key: "add-child",
-            label: "add child",
-            title: selectedId
-              ? `Add a chunk nested under “${currentTitle}” (in the ontology, a child is a subclass)`
-              : "Select a chunk first — this nests a new chunk under it",
+            label: t("more.addChild"),
+            title: selectedId ? t("more.addChildTitle", { title: currentTitle }) : t("more.addChildDisabled"),
             disabled: !selectedId,
             run: () => void addChild(),
           },
           {
             key: "add-image",
-            label: "add image",
-            title: "Add an image chunk (upload — or paste a screenshot into the view)",
+            label: t("more.addImage"),
+            title: t("more.addImageTitle"),
             run: () => fileInputRef.current?.click(),
           },
-          { key: "add-diagram", label: "add diagram", title: "Add a Mermaid diagram chunk", run: () => void addDiagram() },
+          {
+            key: "add-diagram",
+            label: t("more.addDiagram"),
+            title: t("more.addDiagramTitle"),
+            run: () => void addDiagram(),
+          },
         ]
       : [],
     selectedId && !currentIsRoot
       ? [
           {
             key: "chunk-up",
-            label: "move chunk up",
-            title: `Move “${currentTitle}” up within its level`,
+            label: t("more.chunkUp"),
+            title: t("more.chunkUpTitle", { title: currentTitle }),
             disabled: !siblingBounds.canUp,
             run: () => void reorderSelected("up"),
           },
           {
             key: "chunk-down",
-            label: "move chunk down",
-            title: `Move “${currentTitle}” down within its level`,
+            label: t("more.chunkDown"),
+            title: t("more.chunkDownTitle", { title: currentTitle }),
             disabled: !siblingBounds.canDown,
             run: () => void reorderSelected("down"),
           },
           {
             key: "chunk-delete",
-            label: "delete chunk…",
-            title: `Delete “${currentTitle}” and its sub-chunks`,
+            label: t("more.chunkDelete"),
+            title: t("more.chunkDeleteTitle", { title: currentTitle }),
             danger: true,
             disabled: !selectedDetail,
             run: () => setConfirmDelete(true),
@@ -1041,8 +1074,8 @@ export default function DocumentViewerBody({
     [
       {
         key: "colors",
-        label: colorEnabled ? "colours (on)" : "colours",
-        title: "Colours — tint chunk rows and the Path tree by type/status",
+        label: colorEnabled ? t("more.colorsOn") : t("more.colors"),
+        title: t("more.colorsTitle"),
         disabled: !rootChunkId,
         run: () => setColorsOpen(true),
       },
@@ -1050,9 +1083,8 @@ export default function DocumentViewerBody({
         ? [
             {
               key: "classify",
-              label: "classify",
-              title:
-                "Classify — what this document is, by the confirmed ontology (a report first; nothing is written until Apply)",
+              label: t("more.classify"),
+              title: t("more.classifyTitle"),
               run: () => {
                 setClassifyKey((n) => n + 1);
                 setPanel("classification");
@@ -1064,8 +1096,8 @@ export default function DocumentViewerBody({
         ? [
             {
               key: "change-type",
-              label: "change subject type",
-              title: "Change this subject's type to another type in force",
+              label: t("more.changeType"),
+              title: t("more.changeTypeTitle"),
               run: () => setRetyping(rootDetail),
             },
           ]
@@ -1074,47 +1106,51 @@ export default function DocumentViewerBody({
         ? [
             {
               key: "assistant",
-              label: assistantOpen ? "close assistant" : "assistant",
-              title: "Document Assistant — instruct an agent to restructure/import/link chunks",
+              label: assistantOpen ? t("more.closeAssistant") : t("more.assistant"),
+              title: t("more.assistantTitle"),
               run: () => setAssistantOpen((o) => !o),
             },
           ]
         : []),
     ],
-    downloadEntries(data).map((e) => ({
-      key: `download-${e.kind}`,
-      label: `download ${e.label}`,
-      title: e.title,
-      run: () => void download(e.kind, e.label),
-    })),
+    downloadEntries(data).map((e) => {
+      const [formatKey, titleKey] = DOWNLOAD_TEXT[e.kind];
+      const format = t(formatKey);
+      return {
+        key: `download-${e.kind}`,
+        label: t("download.item", { format }),
+        title: t(titleKey),
+        run: () => void download(e.kind, format),
+      };
+    }),
     [
-      ...(documentActions?.rename ? [{ key: "rename", label: "rename / move", run: documentActions.rename }] : []),
+      ...(documentActions?.rename ? [{ key: "rename", label: t("more.rename"), run: documentActions.rename }] : []),
       ...(documentActions?.transfer
         ? [
             {
               key: "transfer",
-              label: "copy / move to…",
-              title: "Copy or move to another scope",
+              label: t("more.transfer"),
+              title: t("more.transferTitle"),
               run: documentActions.transfer,
             },
           ]
         : []),
       {
         key: "copy-id",
-        label: "copy document id",
-        title: "Copy this document's id, for a workflow over the MCP/HTTP API",
-        run: () => void copy(documentId, "document id"),
+        label: t("more.copyId"),
+        title: t("more.copyIdTitle"),
+        run: () => void copy(documentId, "documentId"),
       },
       {
         key: "copy-link",
-        label: "copy link",
-        title: "Copy a loom:doc link to this document, the form agents cite it by",
+        label: t("more.copyLink"),
+        title: t("more.copyLinkTitle"),
         run: () => void copy(docLink(documentId, scope), "link"),
       },
-      { key: "reload", label: "reload", title: "Read the document again", run: hardReload },
+      { key: "reload", label: t("more.reload"), title: t("more.reloadTitle"), run: hardReload },
     ],
     documentActions?.delete
-      ? [{ key: "delete", label: "delete document…", danger: true, run: documentActions.delete }]
+      ? [{ key: "delete", label: t("more.deleteDocument"), danger: true, run: documentActions.delete }]
       : [],
   ];
 
@@ -1149,12 +1185,12 @@ export default function DocumentViewerBody({
               className="doc-edit"
               onClick={() => rootDetail && setEditing(rootDetail)}
               disabled={!rootDetail}
-              title="Edit the document's title, type, status and opening text"
+              title={t("viewer.editTitle")}
             >
               <BarIcon kind="edit" />
-              <span className="doc-edit-label">edit</span>
+              <span className="doc-edit-label">{t("viewer.edit")}</span>
             </button>
-            <MoreMenu groups={menuGroups} busy={downloading} label="Document actions" />
+            <MoreMenu groups={menuGroups} busy={downloading} label={t("viewer.documentActions")} />
           </div>
         </div>
         {err && <div className="paths-err">{err}</div>}
@@ -1176,10 +1212,10 @@ export default function DocumentViewerBody({
               leftRail={
                 <PaneRail
                   side="left"
-                  label="chunk outline"
+                  label={t("outline.paneLabel")}
                   icon="outline"
                   count={chunks.length}
-                  countLabel={chunks.length === 1 ? "chunk" : "chunks"}
+                  countLabel={t("outline.countLabel", { count: chunks.length })}
                   shortcut="{"
                   onExpand={() => setOutlineHidden(false)}
                 />
@@ -1187,13 +1223,13 @@ export default function DocumentViewerBody({
             >
               <div className="doc-chunktree">
                 <div className="pane-head">
-                  <span className="pane-head-label">Outline</span>
+                  <span className="pane-head-label">{t("outline.heading")}</span>
                   <span className="pane-head-count">{chunks.length}</span>
-                  <CollapseButton label="chunk outline" side="left" shortcut="{" onClick={() => setOutlineHidden(true)} />
+                  <CollapseButton label={t("outline.paneLabel")} side="left" shortcut="{" onClick={() => setOutlineHidden(true)} />
                 </div>
                 {loading && chunks.length === 0 ? (
                   <div className="empty">
-                    <p>Loading…</p>
+                    <p>{t("viewer.loading")}</p>
                   </div>
                 ) : (
                   <DocumentChunkTree
@@ -1234,16 +1270,25 @@ export default function DocumentViewerBody({
               </div>
             </Splitter>
             {openPanel && (
-              <aside className="doc-side" id="doc-side" aria-label={`${PANEL_LABEL[openPanel]} panel`}>
+              <aside
+                className="doc-side"
+                id="doc-side"
+                aria-label={t("viewer.panelLabel", { panel: t(PANEL_LABEL[openPanel]) })}
+              >
                 <div className="pane-head">
-                  <span className="pane-head-label">{PANEL_LABEL[openPanel]}</span>
-                  <CollapseButton label={`${PANEL_LABEL[openPanel]} panel`} side="right" shortcut="]" onClick={() => setPanel(null)} />
+                  <span className="pane-head-label">{t(PANEL_LABEL[openPanel])}</span>
+                  <CollapseButton
+                    label={t("viewer.panelLabel", { panel: t(PANEL_LABEL[openPanel]) })}
+                    side="right"
+                    shortcut="]"
+                    onClick={() => setPanel(null)}
+                  />
                 </div>
                 <div className="doc-side-body">
                   {openPanel === "annotation" && rootChunkId && (
                     <>
                       <div className="doc-annotation">
-                        <h2 className="doc-panel-heading">Document</h2>
+                        <h2 className="doc-panel-heading">{t("viewer.docHeading")}</h2>
                         <AnnotationBrief record={documentBrief} />
                         <AnnotationPanel
                           key={rootChunkId}
@@ -1270,7 +1315,7 @@ export default function DocumentViewerBody({
                   )}
                   {openPanel === "references" && (
                     <div className="doc-links-pane">
-                      {edges.length === 0 && <p className="doc-refs-empty">This document has no links.</p>}
+                      {edges.length === 0 && <p className="doc-refs-empty">{t("viewer.noLinks")}</p>}
                       <CrossReferences
                         edges={edges}
                         incomplete={edgesIncomplete}
@@ -1297,10 +1342,10 @@ export default function DocumentViewerBody({
                   {openPanel === "classification" &&
                     (classifyKey === 0 && !classificationPending ? (
                       <div className="doc-classify">
-                        <p className="doc-classify-hint">Nothing is waiting for review.</p>
+                        <p className="doc-classify-hint">{t("viewer.nothingWaiting")}</p>
                         {data.documentClassify && (
                           <button type="button" onClick={() => setClassifyKey((n) => n + 1)}>
-                            classify this document
+                            {t("viewer.classifyDocument")}
                           </button>
                         )}
                       </div>
@@ -1323,12 +1368,12 @@ export default function DocumentViewerBody({
                         <HistoryView key={selectedId} chunkId={selectedId} scope={scope} browse={browse} />
                       </>
                     ) : (
-                      <p className="doc-empty-body">Select a chunk to see its history.</p>
+                      <p className="doc-empty-body">{t("viewer.historyHint")}</p>
                     ))}
                 </div>
               </aside>
             )}
-            <nav className="doc-rail" aria-label="Panels">
+            <nav className="doc-rail" aria-label={t("viewer.panels")}>
               {offered.map((p) => (
                 <RailButton
                   key={p}
@@ -1398,17 +1443,16 @@ export default function DocumentViewerBody({
         {confirmDelete && selectedDetail && (
           <div className="modal-overlay" onClick={() => setConfirmDelete(false)}>
             <div className="modal chunk-delete-confirm" onClick={(e) => e.stopPropagation()}>
-              <h3>Delete chunk</h3>
+              <h3>{t("chunk.deleteHeading")}</h3>
               <p className="modal-context">
-                Delete “{selectedDetail.title || "(untitled)"}” and all of its sub-chunks? This
-                cannot be undone.
+                {t("chunk.deleteConfirm", { title: selectedDetail.title || t("viewer.untitled") })}
               </p>
               <div className="modal-buttons">
                 <button type="button" onClick={() => setConfirmDelete(false)}>
-                  cancel
+                  {t("viewer.cancel")}
                 </button>
                 <button type="button" className="danger" onClick={() => void deleteSelected()}>
-                  delete
+                  {t("viewer.delete")}
                 </button>
               </div>
             </div>
@@ -1463,7 +1507,8 @@ const ChunkSection = memo(function ChunkSection({
   onHistory,
   onCopyId,
 }: ChunkSectionProps) {
-  const title = row.title || "(untitled)";
+  const t = useExT();
+  const title = row.title || t("viewer.untitled");
   const level = Math.min(depth + 1, 6);
   const Heading = `h${level}` as "h2";
   return (
@@ -1474,14 +1519,14 @@ const ChunkSection = memo(function ChunkSection({
       aria-label={depth === 0 ? undefined : title}
       onClick={() => onPick(row.id)}
     >
-      <div className="doc-chunk-bar" role="toolbar" aria-label={`${title} — chunk actions`}>
+      <div className="doc-chunk-bar" role="toolbar" aria-label={t("chunk.actions", { title })}>
         <TreeMarks type={row.type} status={row.status} statusColor={statusColor} />
-        <span className="doc-chunk-rev" title="Revision">
-          rev {row.revision}
+        <span className="doc-chunk-rev" title={t("chunk.revisionTitle")}>
+          {t("chunk.revision", { revision: String(row.revision) })}
         </span>
-        {detail?.tags?.map((t) => (
-          <span className="chunk-tag" key={t}>
-            {t}
+        {detail?.tags?.map((tag) => (
+          <span className="chunk-tag" key={tag}>
+            {tag}
           </span>
         ))}
         <button
@@ -1490,8 +1535,8 @@ const ChunkSection = memo(function ChunkSection({
           aria-pressed={source}
           onClick={() => onToggleSource(row.id)}
           disabled={!detail}
-          aria-label="view source"
-          title="Show this chunk's Markdown source"
+          aria-label={t("chunk.viewSource")}
+          title={t("chunk.viewSourceTitle")}
         >
           <BarIcon kind="source" />
         </button>
@@ -1500,8 +1545,8 @@ const ChunkSection = memo(function ChunkSection({
           className="doc-chunk-icon"
           onClick={() => detail && onHistory(detail)}
           disabled={!detail}
-          aria-label="history"
-          title="This chunk's edit history and diffs"
+          aria-label={t("chunk.history")}
+          title={t("chunk.historyTitle")}
         >
           <BarIcon kind="history" />
         </button>
@@ -1509,14 +1554,14 @@ const ChunkSection = memo(function ChunkSection({
           type="button"
           className="doc-chunk-icon"
           onClick={() => onCopyId(row.id)}
-          aria-label="copy id"
-          title="Copy this chunk's id"
+          aria-label={t("chunk.copyId")}
+          title={t("chunk.copyIdTitle")}
         >
           <BarIcon kind="copy" />
         </button>
         <button type="button" className="doc-chunk-edit" onClick={() => detail && onEdit(detail)} disabled={!detail}>
           <BarIcon kind="edit" />
-          edit
+          {t("chunk.edit")}
         </button>
       </div>
       {depth > 0 && <Heading className="doc-chunk-title">{title}</Heading>}
@@ -1550,17 +1595,19 @@ function RailButton({
   dot?: boolean;
   card?: CardSpec;
 }) {
+  const t = useExT();
   const c = useButtonCard(card);
   const what =
     panel === "references"
-      ? `${count ?? 0} on this chunk`
+      ? t("viewer.rail.references", { count: count ?? 0 })
       : panel === "classification"
         ? count
-          ? `${count} waiting for review`
-          : "nothing waiting"
+          ? t("viewer.rail.waiting", { count })
+          : t("viewer.rail.nothingWaiting")
         : panel === "annotation" && dot
-          ? "out of date"
+          ? t("viewer.rail.outOfDate")
           : undefined;
+  const name = t(PANEL_LABEL[panel]);
   return (
     <>
       <button
@@ -1568,8 +1615,8 @@ function RailButton({
         className={`doc-rail-button${count ? " counted" : ""}`}
         aria-pressed={open}
         aria-controls={open ? "doc-side" : undefined}
-        aria-label={`${PANEL_LABEL[panel]}${what ? `, ${what}` : ""}`}
-        title={card ? undefined : PANEL_LABEL[panel]}
+        aria-label={what ? t("viewer.rail.label", { panel: name, what }) : name}
+        title={card ? undefined : name}
         aria-keyshortcuts={open ? "]" : undefined}
         onClick={onClick}
         {...c.props}
@@ -1629,12 +1676,13 @@ function ChunkBody({
   scope: DocScope;
   browse?: BrowseScope;
 }) {
+  const t = useExT();
   if (!detail) {
     return error ? (
-      <p className="doc-empty-body">This chunk could not be read: {error}</p>
+      <p className="doc-empty-body">{t("chunk.readFailed", { error })}</p>
     ) : (
       <p className="doc-chunk-loading" aria-busy="true">
-        Loading…
+        {t("viewer.loading")}
       </p>
     );
   }
@@ -1647,7 +1695,7 @@ function ChunkBody({
   }
   if (detail.type === "mermaid") {
     // RFC BO — a diagram chunk: body IS the Mermaid source.
-    return detail.body ? <MermaidDiagram code={detail.body} /> : <p className="doc-empty-body">(empty diagram)</p>;
+    return detail.body ? <MermaidDiagram code={detail.body} /> : <p className="doc-empty-body">{t("chunk.emptyDiagram")}</p>;
   }
   if (detail.type === "image" || detail.asset) {
     return <ChunkImage detail={detail} scope={scope} browse={browse} />;
@@ -1659,6 +1707,7 @@ function ChunkBody({
 // a blob object-URL for <img src> (a bare <img src=/v1/...> can't carry a
 // bearer), revoked when the chunk changes or leaves the page.
 function ChunkImage({ detail, scope, browse }: { detail: ChunkDetail; scope: DocScope; browse?: BrowseScope }) {
+  const t = useExT();
   const data = useExplorerData();
   const [url, setUrl] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -1684,11 +1733,11 @@ function ChunkImage({ detail, scope, browse }: { detail: ChunkDetail; scope: Doc
     };
     // The revision moves when the image is replaced.
   }, [data, detail.id, detail.revision, scope, browse]);
-  if (err) return <p className="doc-empty-body">Image failed to load: {err}</p>;
-  if (!url) return <p className="doc-chunk-loading">Loading image…</p>;
+  if (err) return <p className="doc-empty-body">{t("image.failed", { error: err })}</p>;
+  if (!url) return <p className="doc-chunk-loading">{t("image.loading")}</p>;
   return (
     <figure className="doc-image">
-      <img src={url} alt={imageAlt(detail)} />
+      <img src={url} alt={imageAlt(detail, t("image.alt"))} />
       {detail.body && <figcaption>{detail.body}</figcaption>}
     </figure>
   );

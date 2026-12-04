@@ -15,6 +15,7 @@ import { createPortal } from "react-dom";
 import type { BrowseScope, ChunkRow, DocScope } from "../types";
 import type { ExplorerDataLayer } from "../lib/dataLayer";
 import { loadAnnotations } from "../lib/annotation";
+import { useExT } from "../i18n/text";
 
 // The annotation card (RFC GZ): one card for whatever names a document or a
 // chunk — a Path tree row, a chunk outline row, a reference link, a breadcrumb
@@ -238,20 +239,21 @@ export function useAnnotationCard(spec: CardSpec | undefined): CardTrigger {
 // CardBody is the card's content, also shown in place (a folder's detail pane
 // is its card).
 export function CardBody({ info, loading }: { info: CardInfo; loading?: boolean }) {
+  const t = useExT();
   const meta = [info.type, info.status].filter(Boolean).join(" · ");
   return (
     <>
-      <div className="ex-card-title">{info.title}</div>
+      <div className="ex-card-title">{info.title || t("viewer.untitled")}</div>
       {(meta || info.stale) && (
         <div className="ex-card-meta">
           {meta}
-          {info.stale && <span className="ex-card-stale">{meta ? " · " : ""}annotation out of date</span>}
+          {info.stale && <span className="ex-card-stale">{meta ? " · " : ""}{t("card.outOfDate")}</span>}
         </div>
       )}
       {info.path && <div className="ex-card-path">{info.path}</div>}
       {info.brief && <p className="ex-card-brief">{info.brief}</p>}
       {info.abstract && <p className="ex-card-abstract">{info.abstract}</p>}
-      {loading && !info.brief && <p className="ex-card-loading">Loading…</p>}
+      {loading && !info.brief && <p className="ex-card-loading">{t("viewer.loading")}</p>}
     </>
   );
 }
@@ -275,7 +277,8 @@ export function rowSummary(row: ChunkRow): Partial<CardInfo> | undefined {
 // `listed` says the list carries the briefs (some row has one): a row without
 // one then has no annotation of its own, and nothing is read for it.
 export function chunkCard(row: ChunkRow, src: CardScope | null, listed?: boolean): CardSpec {
-  const base: CardSpec = { title: row.title || "(untitled)", type: row.type, status: row.status };
+  // An untitled chunk keeps an empty title: CardBody names it in the reader's language.
+  const base: CardSpec = { title: row.title || "", type: row.type, status: row.status };
   const inline = rowSummary(row);
   if (inline) return { ...base, ...inline };
   if (!src || listed) return base;

@@ -1,4 +1,5 @@
 import { useButtonCard, type CardSpec } from "./AnnotationCard";
+import { useExT } from "../i18n/text";
 
 // Breadcrumb is the document header's path (RFC GZ): each folder segment is a
 // button that selects and reveals that folder in the Path tree, and the last
@@ -22,9 +23,10 @@ export function breadcrumbSegments(path: string): { name: string; path: string }
 }
 
 export default function Breadcrumb({ path, onFolder, cardFor }: BreadcrumbProps) {
+  const t = useExT();
   const segs = breadcrumbSegments(path);
   return (
-    <nav className="doc-crumbs" aria-label="Where this document is filed">
+    <nav className="doc-crumbs" aria-label={t("crumb.label")}>
       <ol className="doc-crumbs-list">
         {segs.map((s, i) =>
           i === segs.length - 1 ? (
