@@ -45,6 +45,8 @@ import {
   MemoryTab,
   useAgentTab,
 } from "./AgentDetailTabs";
+import { useFormat, type Formatters } from "@loomcycle/i18n";
+import { useAgentsT, useDuration, type AgentsT } from "../i18n/agents";
 
 // AgentDetailPane renders one agent's status header + the
 // scrollable event-card stream. Takes agentId as a prop so it can
@@ -84,12 +86,13 @@ const WALK_HIDDEN_TABS: readonly AgentTab[] = ["memory", "channels"];
 // RunTraceLink opens the run's trace in the operator's tracing UI, when the
 // server names one (LOOMCYCLE_TRACE_URL_TEMPLATE) and the run was traced.
 export function RunTraceLink({ run }: { run: Pick<Agent, "trace_id"> }) {
+  const t = useAgentsT();
   const href = traceURL(useTraceURLTemplate(), run.trace_id);
   if (!href) return null;
   return (
     <span>
-      <a href={href} target="_blank" rel="noopener noreferrer" title="Open this run's trace in the tracing UI">
-        Open trace
+      <a href={href} target="_blank" rel="noopener noreferrer" title={t("agents.detail.traceTitle")}>
+        {t("agents.detail.openTrace")}
       </a>
     </span>
   );
@@ -111,22 +114,26 @@ export default function AgentDetailPane(props: AgentDetailPaneProps) {
   const { agentId, runId } = props;
   // A team walk id alone names no run (every walk of the team shares it) and
   // GET /v1/agents/{id} rejects it, so ask for one walk instead of reading it.
-  if (!runId && isTeamWalkAgentId(agentId)) {
-    return (
-      <div className="agent-detail">
-        <div className="empty">
-          <code>{agentId}</code> is a team walk. Pick a specific walk run in the list to see it.
-        </div>
-      </div>
-    );
-  }
+  if (!runId && isTeamWalkAgentId(agentId)) return <TeamWalkOnly agentId={agentId ?? ""} />;
   // Keyed on the selection: a new selection mounts fresh state, so the
   // previous run's header, transcript and error never show under the new one,
   // and the previous run's poll stops with its unmount.
   return <AgentDetailPaneBody key={runId ? `run:${runId}` : `agent:${agentId ?? ""}`} {...props} />;
 }
 
+function TeamWalkOnly({ agentId }: { agentId: string }) {
+  const t = useAgentsT();
+  return (
+    <div className="agent-detail">
+      <div className="empty">{t.rich("agents.detail.teamWalkOnly", { id: <code>{agentId}</code> })}</div>
+    </div>
+  );
+}
+
 function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetailPaneProps) {
+  const t = useAgentsT();
+  const f = useFormat();
+  const duration = useDuration();
   const [agent, setAgent] = useState<Agent | null>(null);
   const [events, setEvents] = useState<TranscriptEvent[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -234,7 +241,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
   if (discarded) {
     return (
       <div className="agent-detail">
-        <div className="empty">Draft discarded — it never ran, and its session is gone.</div>
+        <div className="empty">{t("agents.detail.discarded")}</div>
       </div>
     );
   }
@@ -248,20 +255,21 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
           <div className="line1">
             <span className={`pill ${agent.status}`}>{agent.status}</span>
             {agent.interactive && (
-              <span className="pill-interactive" title="Interactive session — parks for operator steering; re-attachable in the run terminal">
-                interactive
+              <span className="pill-interactive" title={t("agents.detail.interactiveTitle")}>
+                {t("agents.detail.interactive")}
               </span>
             )}
             {agent.resident && (
               <span
                 className="pill-resident"
-                title="Resident sub-agent — a persistent interactive child a parent drives via Agent open/send/close; stays warm between turns"
+                title={t("agents.detail.residentTitle")}
               >
-                resident{agent.resident_state ? ` · ${agent.resident_state}` : ""}
+                {t("agents.detail.resident")}
+                {agent.resident_state ? ` · ${agent.resident_state}` : ""}
               </span>
             )}
             <RunTeamBadge run={agent} />
-            <strong>{agent.agent || "(unknown agent)"}</strong>
+            <strong>{agent.agent || t("agents.detail.unknownAgent")}</strong>
             <code className="agent-id">{agent.agent_id}</code>
             {agent.status === "running" && (!isTeamWalkAgentId(agent.agent_id) || agent.run_id) && (
               <button
@@ -278,7 +286,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
                   }
                 }}
               >
-                {cancelInFlight ? "cancelling…" : "cancel"}
+                {cancelInFlight ? t("agents.detail.cancelling") : t("agents.detail.cancel")}
               </button>
             )}
             {agent.resident && agent.run_id && (
@@ -289,7 +297,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
                   <button
                     className="cancel-btn"
                     disabled={residentInFlight}
-                    title="Turn-cancel the child's current turn (it stays alive, awaiting the next instruction)"
+                    title={t("agents.detail.cancelTurnTitle")}
                     onClick={async () => {
                       setResidentInFlight(true);
                       try {
@@ -301,13 +309,13 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
                       }
                     }}
                   >
-                    {residentInFlight ? "…" : "cancel turn"}
+                    {residentInFlight ? "…" : t("agents.detail.cancelTurn")}
                   </button>
                 )}
                 <button
                   className="cancel-btn"
                   disabled={residentInFlight}
-                  title="Close this resident sub-agent (terminate it and free its resources)"
+                  title={t("agents.detail.closeResidentTitle")}
                   onClick={async () => {
                     setResidentInFlight(true);
                     try {
@@ -319,7 +327,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
                     }
                   }}
                 >
-                  {residentInFlight ? "…" : "close resident"}
+                  {residentInFlight ? "…" : t("agents.detail.closeResident")}
                 </button>
               </>
             )}
@@ -327,7 +335,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
               // Re-attach to a live (notably interactive/parked) run in the
               // terminal — the run kept executing after you navigated away.
               <Link className="resume-btn" to={`/run?attach=${encodeURIComponent(agent.run_id)}`}>
-                resume in terminal
+                {t("agents.detail.resumeInTerminal")}
               </Link>
             )}
           </div>
@@ -338,10 +346,10 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
           )}
           <div className="line2">
             <span>{agent.usage?.model || "—"}</span>
-            <span>user: {agent.user_id || "—"}</span>
+            <span>{t("agents.detail.user", { user: agent.user_id || "—" })}</span>
             {agent.parent_agent_id && (
               <span>
-                parent:{" "}
+                {t("agents.detail.parent")}{" "}
                 <Link
                   to={runRowHref(
                     agent.parent_run_id
@@ -355,25 +363,25 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
             )}
             {agent.parent_run_id && (
               <span>
-                parent run:{" "}
-                <Link to={parentRunHref(agent.parent_run_id)} title="Open the run that spawned this one in the run terminal">
+                {t("agents.detail.parentRun")}{" "}
+                <Link to={parentRunHref(agent.parent_run_id)} title={t("agents.detail.parentRunTitle")}>
                   <code>{agent.parent_run_id.slice(0, 12)}…</code>
                 </Link>
               </span>
             )}
             <span>
-              tokens: {agent.usage?.input_tokens ?? "?"} in / {agent.usage?.output_tokens ?? "?"} out
-              {agent.usage?.cache_read_tokens ? `, ${agent.usage.cache_read_tokens} cache-read` : ""}
+              {t("agents.detail.tokens", { in: agent.usage?.input_tokens ?? "?", out: agent.usage?.output_tokens ?? "?" })}
+              {agent.usage?.cache_read_tokens ? t("agents.detail.cacheRead", { n: agent.usage.cache_read_tokens }) : ""}
             </span>
             {agent.completed_at && (
-              <span>{durationLabel(agent.started_at, agent.completed_at)}</span>
+              <span>{durationLabel(agent.started_at, agent.completed_at, duration)}</span>
             )}
             <RunTraceLink run={agent} />
             <RunUsageFacts run={agent} events={events} />
             <RunContextMethod run={agent} />
             <RunClockFacts run={agent} />
           </div>
-          {agent.error && <div className="agent-err">error: {agent.error}</div>}
+          {agent.error && <div className="agent-err">{t("agents.detail.error", { error: agent.error })}</div>}
           {agent.status === "configured" && (
             <DraftPanel
               agent={agent}
@@ -383,15 +391,14 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
           )}
         </div>
       ) : (
-        <div className="empty">loading…</div>
+        <div className="empty">{t("agents.detail.loading")}</div>
       )}
       <AgentTabStrip tab={tab} onChange={setActiveTab} hidden={hiddenTabs} />
       {tab === "transcript" && agent?.retention === "none" && (
         // A no-trace run keeps only markers ({type, bytes}) for its events:
         // there is nothing to show as cards or terminal lines.
         <div className="no-trace-transcript" role="status">
-          <strong>Run trace not saved.</strong> This is a no-trace run: its prompt, replies
-          and tool calls were not stored, so the trace is not available.
+          <strong>{t("agents.detail.noTraceTitle")}</strong> {t("agents.detail.noTraceBody")}
         </div>
       )}
       {tab === "transcript" && agent?.retention !== "none" && (
@@ -400,7 +407,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
           {viewMode === "panels" ? (
             <div className="events">
               {renderedEvents.map((ev) => (
-                <EventCard key={ev.seq} row={ev} />
+                <EventCard key={ev.seq} row={ev} t={t} f={f} />
               ))}
               <div ref={tailRef} />
             </div>
@@ -420,18 +427,19 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
 // and says when the run's agent is one of the team's own — which exists only
 // in the team's definition and cannot be started outside a walk of it.
 export function RunTeamBadge({ run }: { run: Pick<Agent, "spec"> }) {
-  const t = runTeamOf(run);
-  if (!t) return null;
+  const t = useAgentsT();
+  const team = runTeamOf(run);
+  if (!team) return null;
   return (
     <span
       className="pill-team"
       title={
-        t.ownAgent
-          ? `One of team ${t.team}'s own agents: declared in the team's definition and run only inside a walk of it — it cannot be started on its own.`
-          : `Runs inside a walk of team ${t.team}.`
+        team.ownAgent
+          ? t("agents.teamBadge.ownTitle", { team: team.team })
+          : t("agents.teamBadge.walkTitle", { team: team.team })
       }
     >
-      team: {t.team}
+      {t("agents.teamBadge.label", { team: team.team })}
     </span>
   );
 }
@@ -510,17 +518,18 @@ function deriveAwaitedState(events: TranscriptEvent[]): AwaitedState {
 // see — naming each child with a link to its run; any other running run gets
 // the transcript-derived chip.
 export function ChildrenAwaitOrChip({ agent, state }: { agent: Pick<Agent, "status" | "awaited_state" | "awaited_on">; state: AwaitedState }) {
+  const t = useAgentsT();
   const w = awaitedChildrenOf(agent);
   if (!w) return <AwaitChip state={state} />;
   return (
-    <span className="await-chip await-chip-children" title="Ended its turn; it takes its next turn when every background child it started has ended">
-      waiting for background children:
+    <span className="await-chip await-chip-children" title={t("agents.children.title")}>
+      {t("agents.children.waiting")}
       {w.runIds.map((id) => (
         <Link key={id} to={runRowHref({ runId: id, agentId: "" })}>
           <code>{id}</code>
         </Link>
       ))}
-      {w.more > 0 && <span>+{w.more} more</span>}
+      {w.more > 0 && <span>{t("agents.children.more", { count: w.more })}</span>}
     </span>
   );
 }
@@ -557,20 +566,23 @@ export function RunUsageFacts({
 // active time used against it, the time spent waiting (which never counts)
 // and how long the run had lived, as of that pause.
 export function RunClockFacts({ run }: { run: Pick<Agent, "spec" | "usage"> }) {
+  const t = useAgentsT();
   const c = runClockOf(run);
   if (!c) return null;
-  const budget = c.budgetSeconds !== undefined ? shortDuration(c.budgetSeconds * 1000) : "operator default";
+  const budget =
+    c.budgetSeconds !== undefined ? shortDuration(c.budgetSeconds * 1000) : t("agents.clock.operatorDefault");
   const p = c.atLastPause;
   return (
-    <span
-      className="run-clock"
-      title="A code agent's run budget counts its own time only; waits for sub-agents, channels and questions never count. Its lifetime, waits included, is bounded by the operator's wall limit."
-    >
-      code budget: {budget}
+    <span className="run-clock" title={t("agents.clock.title")}>
+      {t("agents.clock.budget", { budget })}
       {p && (
         <>
-          {" "}
-          · at last pause: used {shortDuration(p.activeMs)}, waited {shortDuration(p.waitedMs)}, lived {shortDuration(p.wallMs)}
+          {" · "}
+          {t("agents.clock.atLastPause", {
+            used: shortDuration(p.activeMs),
+            waited: shortDuration(p.waitedMs),
+            lived: shortDuration(p.wallMs),
+          })}
         </>
       )}
     </span>
@@ -580,21 +592,22 @@ export function RunClockFacts({ run }: { run: Pick<Agent, "spec" | "usage"> }) {
 // AwaitChip renders one of three pills next to a running agent's
 // status. Colour comes from CSS class — see styles.css .await-chip.*.
 function AwaitChip({ state }: { state: AwaitedState }) {
+  const t = useAgentsT();
   if (state.kind === "channel") {
     return (
       <span className="await-chip await-chip-channel">
-        channel <code>{state.channel}</code>
+        {t("agents.await.channel")} <code>{state.channel}</code>
       </span>
     );
   }
   if (state.kind === "interrupted") {
     return (
       <span className="await-chip await-chip-interrupted">
-        interrupted: <code>{state.op}</code>
+        {t("agents.await.interrupted")} <code>{state.op}</code>
       </span>
     );
   }
-  return <span className="await-chip await-chip-running">running</span>;
+  return <span className="await-chip await-chip-running">{t("agents.await.running")}</span>;
 }
 
 // coalesceText folds runs of consecutive `text` (and `thinking`) events
@@ -638,7 +651,7 @@ function coalesceText(events: TranscriptEvent[]): TranscriptEvent[] {
 // click to show the full text / inputs / outputs / tool params.
 // Operators scrolling a long transcript see the shape of the run
 // without a wall of text; clicking dives into a specific event.
-function EventCard({ row }: { row: TranscriptEvent }) {
+function EventCard({ row, t, f }: { row: TranscriptEvent; t: AgentsT; f: Formatters }) {
   const [open, setOpen] = useState(false);
   // copyState shows feedback after click: idle → copied → idle.
   // "error" fires when the clipboard API is blocked (insecure
@@ -648,8 +661,8 @@ function EventCard({ row }: { row: TranscriptEvent }) {
   const ev = row.event ?? ({ type: row.type } as EventPayload);
   const kind = ev.type ?? row.type;
 
-  const summary = summaryFor(ev, row);
-  const detail = detailFor(ev, row);
+  const summary = summaryFor(ev, row, t);
+  const detail = detailFor(ev, row, t);
 
   const toggle = () => setOpen((v) => !v);
 
@@ -681,9 +694,9 @@ function EventCard({ row }: { row: TranscriptEvent }) {
     >
       <div className="ev-header">
         <span className="caret">{open ? "▼" : "▶"}</span>
-        <span className="kind">{labelFor(ev, row)}</span>
+        <span className="kind">{labelFor(ev, row, t)}</span>
         {!open && <span className="summary">{summary}</span>}
-        {row.ts_ns > 0 && <span className="ts">{formatTime(row.ts_ns)}</span>}
+        {row.ts_ns > 0 && <span className="ts">{formatTime(row.ts_ns, f)}</span>}
       </div>
       {open && (
         <div className="ev-detail">
@@ -691,16 +704,16 @@ function EventCard({ row }: { row: TranscriptEvent }) {
             type="button"
             className={`copy-btn copy-state-${copyState}`}
             onClick={copyPayload}
-            aria-label="Copy event content to clipboard"
+            aria-label={t("agents.event.copyAria")}
             title={
               copyState === "copied"
-                ? "copied"
+                ? t("agents.event.copiedTitle")
                 : copyState === "error"
-                  ? "copy failed (clipboard blocked)"
-                  : "copy to clipboard"
+                  ? t("agents.event.copyFailedTitle")
+                  : t("agents.event.copyTitle")
             }
           >
-            {copyState === "copied" ? "✓ copied" : copyState === "error" ? "✗" : "⧉ copy"}
+            {copyState === "copied" ? t("agents.event.copied") : copyState === "error" ? "✗" : t("agents.event.copy")}
           </button>
           {detail}
         </div>
@@ -766,20 +779,20 @@ function textPayloadFor(ev: EventPayload, row?: TranscriptEvent): string {
 // labelFor is the small uppercase tag on the left side of each card.
 // Tool calls embed the tool name to reduce the click-to-discover
 // distance for "what tool was this".
-function labelFor(ev: EventPayload, _row?: TranscriptEvent): string {
+function labelFor(ev: EventPayload, _row: TranscriptEvent | undefined, t: AgentsT): string {
   switch (ev.type) {
     case "tool_call":
       return `tool_call · ${ev.tool_use?.name ?? "?"}`;
     case "tool_result":
-      return ev.is_error ? "tool_result · error" : "tool_result";
+      return ev.is_error ? t("agents.event.toolResultError") : "tool_result";
     case "done":
       return `done · ${ev.stop_reason ?? "?"}`;
     case "retry":
       return `retry · ${ev.retry?.reason ?? ""}`.trim();
     case "user_input":
-      return "input · user";
+      return t("agents.event.inputUser");
     case "system_prompt":
-      return "input · system";
+      return t("agents.event.inputSystem");
     default:
       return ev.type ?? "?";
   }
@@ -788,14 +801,14 @@ function labelFor(ev: EventPayload, _row?: TranscriptEvent): string {
 // summaryFor is the one-line preview shown when the card is
 // collapsed. Keeps the transcript scannable; full content opens on
 // click.
-function summaryFor(ev: EventPayload, row?: TranscriptEvent): string {
+function summaryFor(ev: EventPayload, row: TranscriptEvent | undefined, t: AgentsT): string {
   switch (ev.type) {
     case "text":
     case "thinking":
       return firstLine(ev.text ?? "", 200);
     case "tool_call": {
       const args = ev.tool_use?.input;
-      if (!args) return "(no args)";
+      if (!args) return t("agents.event.noArgs");
       const json = typeof args === "string" ? args : JSON.stringify(args);
       return firstLine(json, 200);
     }
@@ -805,13 +818,16 @@ function summaryFor(ev: EventPayload, row?: TranscriptEvent): string {
       return firstLine(ev.error ?? "", 200);
     case "retry": {
       const r = ev.retry ?? {};
-      return `${r.provider ?? "?"} attempt ${r.attempt ?? "?"} · wait ${r.wait_ms ?? "?"}ms`;
+      return t("agents.event.retry", {
+        provider: r.provider ?? "?",
+        attempt: r.attempt ?? "?",
+        wait: r.wait_ms ?? "?",
+      });
     }
     case "done":
       return ev.usage
-        ? `${ev.usage.input_tokens ?? 0} in / ${ev.usage.output_tokens ?? 0} out${
-            ev.usage.model ? ` · ${ev.usage.model}` : ""
-          }`
+        ? t("agents.event.usage", { in: ev.usage.input_tokens ?? 0, out: ev.usage.output_tokens ?? 0 }) +
+            (ev.usage.model ? ` · ${ev.usage.model}` : "")
         : "";
     case "user_input": {
       const segs = promptSegments(row?.payload);
@@ -838,7 +854,7 @@ function summaryFor(ev: EventPayload, row?: TranscriptEvent): string {
 // detailFor is the full content shown when the card is expanded.
 // Returns React nodes so each event type can format its payload how
 // it wants (raw text, pretty-printed JSON, etc).
-function detailFor(ev: EventPayload, row?: TranscriptEvent): ReactNode {
+function detailFor(ev: EventPayload, row: TranscriptEvent | undefined, t: AgentsT): ReactNode {
   switch (ev.type) {
     case "text":
     case "thinking":
@@ -847,16 +863,16 @@ function detailFor(ev: EventPayload, row?: TranscriptEvent): ReactNode {
       return (
         <div className="tool-detail">
           <div className="tool-meta">
-            <span>name:</span> <code>{ev.tool_use?.name ?? "?"}</code>
+            <span>{t("agents.event.name")}</span> <code>{ev.tool_use?.name ?? "?"}</code>
             {ev.tool_use?.id && (
               <>
                 {" · "}
-                <span>id:</span> <code>{ev.tool_use.id}</code>
+                <span>{t("agents.event.id")}</span> <code>{ev.tool_use.id}</code>
               </>
             )}
           </div>
           <div className="tool-params">
-            <span>input:</span>
+            <span>{t("agents.event.input")}</span>
             <pre className="full-text">{prettyJSON(ev.tool_use?.input)}</pre>
           </div>
         </div>
@@ -877,7 +893,7 @@ function detailFor(ev: EventPayload, row?: TranscriptEvent): ReactNode {
           <div>stop_reason: {ev.stop_reason ?? "?"}</div>
           {ev.reasoning && (
             <div>
-              <strong>reasoning trace:</strong>
+              <strong>{t("agents.event.reasoningTrace")}</strong>
               <pre className="full-text">{ev.reasoning}</pre>
             </div>
           )}
@@ -903,7 +919,7 @@ function detailFor(ev: EventPayload, row?: TranscriptEvent): ReactNode {
     case "system_prompt": {
       const p = row?.payload as SystemPromptPayload | undefined;
       if (!p) {
-        return <pre className="full-text">(no payload)</pre>;
+        return <pre className="full-text">{t("agents.event.noPayload")}</pre>;
       }
       return (
         <div className="system-prompt-detail">
@@ -958,18 +974,14 @@ function prettyJSON(v: unknown): string {
   }
 }
 
-function formatTime(ns: number): string {
+function formatTime(ns: number, f: Formatters): string {
   if (!ns) return "";
-  const ms = Math.floor(ns / 1_000_000);
-  return new Date(ms).toLocaleTimeString();
+  return f.time(Math.floor(ns / 1_000_000), true);
 }
 
-function durationLabel(startedAt: string, completedAt: string): string {
+function durationLabel(startedAt: string, completedAt: string, duration: (ms: number) => string): string {
   const a = new Date(startedAt).getTime();
   const b = new Date(completedAt).getTime();
   if (!Number.isFinite(a) || !Number.isFinite(b)) return "";
-  const ms = b - a;
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+  return duration(b - a);
 }

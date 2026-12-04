@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { scheduleDefCreate } from "../api";
 import ScheduleRunPolicyFields, { applyRunPolicy } from "./ScheduleRunPolicyFields";
+import { useAgentsT } from "../i18n/agents";
 
 interface Props {
   existingNames: string[];
@@ -16,6 +17,7 @@ interface Props {
 // (op:"create", promote on by default). The cron-XOR-user_tier_schedules
 // and agent-required invariants are enforced server-side.
 export default function ScheduleCreateForm({ existingNames, onClose, onCreated }: Props) {
+  const t = useAgentsT();
   const [name, setName] = useState("");
   const [agent, setAgent] = useState("");
   const [cron, setCron] = useState("");
@@ -33,19 +35,19 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      setErr("name is required.");
+      setErr(t("agents.scheduleForm.nameRequired"));
       return;
     }
     if (existingNames.includes(name.trim())) {
-      setErr(`A schedule named "${name.trim()}" already exists. Open it and use Fork instead.`);
+      setErr(t("agents.scheduleForm.exists", { name: name.trim() }));
       return;
     }
     if (!agent.trim()) {
-      setErr("agent is required.");
+      setErr(t("agents.scheduleForm.agentRequired"));
       return;
     }
     if (!cron.trim()) {
-      setErr("schedule (cron) is required.");
+      setErr(t("agents.scheduleForm.cronRequired"));
       return;
     }
 
@@ -54,13 +56,13 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
       try {
         const parsed = JSON.parse(credentialsJSON);
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error("credentials must be a JSON object");
+          throw new Error(t("agents.scheduleForm.credentialsObject"));
         }
         for (const [k, v] of Object.entries(parsed)) {
           if (k && typeof v === "string") credentials[k] = v;
         }
       } catch (e) {
-        setErr(`credentials JSON: ${e instanceof Error ? e.message : String(e)}`);
+        setErr(t("agents.scheduleForm.credentialsError", { error: e instanceof Error ? e.message : String(e) }));
         return;
       }
     }
@@ -85,12 +87,14 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
     if (maxFires.trim()) {
       const n = parseInt(maxFires.trim(), 10);
       if (!Number.isInteger(n) || n < 0) {
-        setErr("max_fires must be a non-negative integer (0 = unbounded).");
+        setErr(t("agents.scheduleForm.maxFiresInvalid"));
         return;
       }
       overlay.max_fires = n;
     }
-    const policyErr = applyRunPolicy(overlay, policy, catchUpMax);
+    const policyErr = applyRunPolicy(overlay, policy, catchUpMax, (max) =>
+      t("agents.policy.catchUpInvalid", { max: String(max) }),
+    );
     if (policyErr) {
       setErr(policyErr);
       return;
@@ -113,14 +117,14 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>New schedule</h3>
+          <h3>{t("agents.scheduleForm.newTitle")}</h3>
           <button onClick={onClose} className="modal-close">
             ×
           </button>
         </div>
         <form onSubmit={handleSubmit} className="modal-body">
           <label className="modal-field">
-            <span>name</span>
+            <span>{t("agents.scheduleForm.name")}</span>
             <input
               type="text"
               value={name}
@@ -130,35 +134,35 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
             />
           </label>
           <label className="modal-field">
-            <span>agent</span>
+            <span>{t("agents.scheduleForm.agent")}</span>
             <input
               type="text"
               value={agent}
               onChange={(e) => setAgent(e.target.value)}
-              placeholder="agent name to run"
+              placeholder={t("agents.scheduleForm.agentPlaceholder")}
             />
           </label>
           <label className="modal-field">
-            <span>schedule (cron)</span>
+            <span>{t("agents.scheduleForm.cron")}</span>
             <input
               type="text"
               value={cron}
               onChange={(e) => setCron(e.target.value)}
-              placeholder='e.g. "0 6 * * *"'
+              placeholder={t("agents.scheduleForm.cronPlaceholder")}
             />
           </label>
           <label className="modal-field">
-            <span>prompt (optional)</span>
+            <span>{t("agents.scheduleForm.prompt")}</span>
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               rows={4}
-              placeholder="What the agent should do each run…"
+              placeholder={t("agents.scheduleForm.promptPlaceholder")}
               spellCheck={false}
             />
           </label>
           <label className="modal-field">
-            <span>user_id (optional)</span>
+            <span>{t("agents.scheduleForm.optional", { field: "user_id" })}</span>
             <input
               type="text"
               value={userID}
@@ -167,7 +171,7 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
             />
           </label>
           <label className="modal-field">
-            <span>user_tier (optional)</span>
+            <span>{t("agents.scheduleForm.optional", { field: "user_tier" })}</span>
             <input
               type="text"
               value={userTier}
@@ -176,22 +180,22 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
             />
           </label>
           <label className="modal-field">
-            <span>timezone (optional)</span>
+            <span>{t("agents.scheduleForm.timezone")}</span>
             <input
               type="text"
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
-              placeholder="UTC (default) | America/New_York"
+              placeholder={t("agents.scheduleForm.timezonePlaceholder")}
             />
           </label>
           <label className="modal-field">
-            <span>max_fires (optional)</span>
+            <span>{t("agents.scheduleForm.optional", { field: "max_fires" })}</span>
             <input
               type="number"
               min="0"
               value={maxFires}
               onChange={(e) => setMaxFires(e.target.value)}
-              placeholder="blank or 0 = unbounded; N = retire after N fires"
+              placeholder={t("agents.scheduleForm.maxFiresPlaceholder")}
             />
           </label>
           <ScheduleRunPolicyFields
@@ -201,7 +205,7 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
             onCatchUpMax={setCatchUpMax}
           />
           <label className="modal-field">
-            <span>user_credentials (JSON, optional)</span>
+            <span>{t("agents.scheduleForm.credentialsJsonOptional")}</span>
             <textarea
               value={credentialsJSON}
               onChange={(e) => setCredentialsJSON(e.target.value)}
@@ -211,18 +215,14 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
               spellCheck={false}
             />
           </label>
-          <div className="modal-help">
-            Credentials are stored in the substrate row (plaintext); the
-            operator owns rotation. Leave blank if the agent's MCP tools don't
-            need per-run bearers.
-          </div>
+          <div className="modal-help">{t("agents.scheduleForm.createHelp")}</div>
           {err && <div className="modal-err">{err}</div>}
           <div className="modal-actions">
             <button type="button" onClick={onClose} disabled={busy}>
-              Cancel
+              {t("agents.scheduleForm.cancel")}
             </button>
             <button type="submit" disabled={busy}>
-              {busy ? "Creating…" : "Create"}
+              {busy ? t("agents.scheduleForm.creating") : t("agents.scheduleForm.create")}
             </button>
           </div>
         </form>
