@@ -397,6 +397,9 @@ func columnsSection2() schemaPlan {
 		// The channels a workspace declared (RFC HL P2, D5); NULL, none
 		// declared, for every row before. Mirrors postgres 0151.
 		`ALTER TABLE workspaces ADD COLUMN channels TEXT`,
+		// A FluidUI surface's tree (RFC HM P1, D7); NULL, no surface, for
+		// every row before. Mirrors postgres 0153.
+		`ALTER TABLE workspace_exposures ADD COLUMN fluid_tree TEXT`,
 	}}
 }
 

@@ -158,7 +158,7 @@ func volumesSection() schemaPlan {
 		// state columns, kept closed rows, and moved the one-page-per-port
 		// key to a partial index over live rows (indexesSection), so the
 		// table carries no UNIQUE of its own (rebuildWidenedKeys drops the
-		// old one).
+		// old one). RFC HM P1 (postgres 0153) added fluid_tree.
 		`CREATE TABLE IF NOT EXISTS workspace_exposures (
 			id               TEXT PRIMARY KEY,
 			tenant_id        TEXT NOT NULL DEFAULT '',
@@ -174,7 +174,8 @@ func volumesSection() schemaPlan {
 			idle_timeout_s   INTEGER,
 			lease_expires_at INTEGER,
 			closed_at        INTEGER,
-			closed_reason    TEXT NOT NULL DEFAULT ''
+			closed_reason    TEXT NOT NULL DEFAULT '',
+			fluid_tree       TEXT
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,
