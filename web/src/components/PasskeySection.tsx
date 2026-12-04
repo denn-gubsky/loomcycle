@@ -83,49 +83,75 @@ export default function PasskeySection({ stepUp, onChanged }: { stepUp: () => St
     } else setRefusal(r.refusal);
   };
 
+  // The account page's pane carries the title; this is its body.
   if (!passkeysSupported()) return null;
   return (
-    <section>
-      <h2>Passkeys</h2>
-      {!available && <p>Passkeys are not available on this server.</p>}
+    <>
+      {!available && <p className="settings-muted">Passkeys are not available on this server.</p>}
       {refusal && (
-        <p className="login-error" role="alert">
+        <div className="settings-error" role="alert">
           {refusalText(refusal)}
+        </div>
+      )}
+      {notice && (
+        <div className="settings-flash" role="status">
+          {notice}
+        </div>
+      )}
+      <div className="console-section-label">your passkeys</div>
+      {keys && keys.length === 0 && (
+        <p className="settings-help">
+          None yet. A passkey is a second factor for your password, and signs you in without one where the server
+          offers a passkey sign-in.
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
-      {keys && keys.length === 0 && (
-        <p>None yet. A passkey is a second factor for your password, and signs you in without one where the server offers a passkey sign-in.</p>
-      )}
       {keys && keys.length > 0 && (
-        <ul>
-          {keys.map((k) => (
-            <li key={k.id}>
-              <strong>{k.name}</strong> — added {new Date(k.created_at).toLocaleDateString()}
-              {k.last_used_at ? `, last used ${new Date(k.last_used_at).toLocaleDateString()}` : ""}
-              {k.flagged && " — refused: its signature counter went backwards (a possible copy). Remove it."}{" "}
-              <button className="login-btn" type="button" disabled={busy} onClick={() => remove(k.id)}>
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
+        <table className="settings-table account-passkeys">
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k.id}>
+                <td>
+                  <strong>{k.name}</strong>
+                  {k.flagged && (
+                    <div className="settings-warning">
+                      Refused: its signature counter went backwards (a possible copy). Remove it.
+                    </div>
+                  )}
+                </td>
+                <td className="settings-muted">
+                  added {new Date(k.created_at).toLocaleDateString()}
+                  {k.last_used_at ? `, last used ${new Date(k.last_used_at).toLocaleDateString()}` : ""}
+                </td>
+                <td className="settings-row-actions">
+                  <button className="console-btn" type="button" disabled={busy} onClick={() => remove(k.id)}>
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
       {available && (
         <>
-          <input
-            className="login-input"
-            aria-label="Passkey name"
-            placeholder="Name it (e.g. laptop, security key)"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={busy}
-          />
-          <button className="login-btn" type="button" disabled={busy} onClick={add}>
-            Add a passkey
-          </button>
+          <div className="console-section-label">add one</div>
+          <div className="account-form">
+            <input
+              className="login-input"
+              aria-label="Passkey name"
+              placeholder="Name it (e.g. laptop, security key)"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={busy}
+            />
+            <div className="account-actions">
+              <button className="console-btn console-primary" type="button" disabled={busy} onClick={add}>
+                Add a passkey
+              </button>
+            </div>
+          </div>
         </>
       )}
-    </section>
+    </>
   );
 }
