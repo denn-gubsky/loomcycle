@@ -1,0 +1,497 @@
+// The FluidUI shell's browser half (RFC HM §2, §3): renders the agent's
+// tree, morphs it from one revision to the next, and sends what the person
+// does to the server half, which publishes it for the agent.
+//
+// Every node keeps its element while its id stays in the tree, so a change
+// morphs: the View Transitions API where the browser has it (each element
+// named after its node), a first-last-invert-play animation elsewhere, and
+// no animation when the person's system asks for reduced motion. Nothing the
+// agent sent is ever parsed as HTML: text is set as text, Markdown is built
+// node by node, and a picture's SVG is rebuilt from an allowlist.
+"use strict";
+(function () {
+  const root = document.getElementById("fluid-root");
+  const overlay = document.getElementById("fluid-thinking");
+  const toastEl = document.getElementById("fluid-toast");
+  const els = new Map(); // node id -> element
+  let tree = null;
+  let rev = 0;
+  let local = {};
+  let stateTimer = null;
+
+  // --- the stream ---------------------------------------------------------
+
+  function connect() {
+    const es = new EventSource("./stream");
+    es.addEventListener("snapshot", (e) => {
+      let snap;
+      try { snap = JSON.parse(e.data); } catch (_) { return; }
+      apply(snap);
+    });
+    // EventSource reconnects by itself; the next snapshot is whole.
+  }
+
+  function apply(snap) {
+    const changed = snap.rev !== rev;
+    rev = snap.rev;
+    for (const [k, v] of Object.entries(snap.local || {})) if (!(k in local)) local[k] = v;
+    if (changed) setWaiting(false);
+    if (snap.closed || !snap.tree) {
+      tree = null;
+      els.clear();
+      const p = document.createElement("p");
+      p.className = "fl-closed";
+      p.textContent = snap.closed ? "This surface is closed." : "Waiting for the agent…";
+      root.replaceChildren(p);
+      return;
+    }
+    tree = snap.tree;
+    transition(snap.transition, () => {
+      const keep = new Set();
+      root.replaceChildren(build(tree, keep));
+      for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
+    });
+  }
+
+  // --- motion -------------------------------------------------------------
+
+  function reducedMotion() {
+    return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function transition(hint, render) {
+    const kind = hint && typeof hint === "object" ? hint.kind : hint;
+    const ms = hint && typeof hint === "object" && Number.isFinite(hint.ms) ? Math.min(Math.max(hint.ms, 0), 2000) : null;
+    if (ms !== null) document.documentElement.style.setProperty("--fl-duration", ms + "ms");
+    if (kind === "none" || reducedMotion()) return render();
+    if (document.startViewTransition) {
+      document.startViewTransition(render);
+      return;
+    }
+    flip(render, ms === null ? 280 : ms);
+  }
+
+  // First, last, invert, play: where the browser has no view transitions.
+  function flip(render, ms) {
+    const before = new Map();
+    for (const [id, el] of els) if (el.isConnected) before.set(id, el.getBoundingClientRect());
+    render();
+    for (const [id, el] of els) {
+      const a = before.get(id);
+      if (!el.animate) continue;
+      if (!a) {
+        el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: "ease-out" });
+        continue;
+      }
+      const b = el.getBoundingClientRect();
+      const dx = a.left - b.left, dy = a.top - b.top;
+      const sx = b.width ? a.width / b.width : 1, sy = b.height ? a.height / b.height : 1;
+      if (dx || dy || sx !== 1 || sy !== 1) {
+        el.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+                    { transformOrigin: "0 0", transform: "none" }], { duration: ms, easing: "cubic-bezier(.2,.8,.2,1)" });
+      }
+    }
+  }
+
+  // --- building -----------------------------------------------------------
+
+  // build returns the node's element, the one it had when its id and type
+  // are unchanged, and marks every id it used in keep.
+  function build(node, keep) {
+    keep.add(node.id);
+    let el = els.get(node.id);
+    if (!el || el.dataset.flType !== node.type) {
+      el = create(node);
+      el.dataset.flId = node.id;
+      el.dataset.flType = node.type;
+      el.style.viewTransitionName = "fl-" + node.id;
+      els.set(node.id, el);
+    }
+    (types[node.type] || types.text).update(el, node, keep);
+    return el;
+  }
+
+  function create(node) {
+    return (types[node.type] || types.text).create(node);
+  }
+
+  function container(tag, cls) {
+    return {
+      create: () => { const el = document.createElement(tag); el.className = cls; return el; },
+      update: (el, node, keep) => { el.replaceChildren(...(node.children || []).map((c) => build(c, keep))); },
+    };
+  }
+
+  function str(v) { return v === undefined || v === null ? "" : String(v); }
+  function handler(node, gesture) { const h = (node.on || {})[gesture]; return h && h.event ? h : null; }
+
+  const types = {
+    screen: container("section", "fl-screen"),
+    stack: container("div", "fl-stack"),
+    row: container("div", "fl-row"),
+    grid: {
+      create: () => { const el = document.createElement("div"); el.className = "fl-grid"; return el; },
+      update: (el, node, keep) => {
+        const cols = Number.isInteger(node.columns) ? Math.min(Math.max(node.columns, 1), 6) : 2;
+        el.style.setProperty("--fl-cols", String(cols));
+        el.replaceChildren(...(node.children || []).map((c) => build(c, keep)));
+      },
+    },
+    card: {
+      create: () => { const el = document.createElement("div"); el.className = "fl-card"; return el; },
+      update: (el, node, keep) => {
+        const kids = [];
+        if (node.title) { const h = document.createElement("p"); h.className = "fl-card-title"; h.textContent = str(node.title); kids.push(h); }
+        for (const c of node.children || []) kids.push(build(c, keep));
+        el.replaceChildren(...kids);
+      },
+    },
+    form: {
+      create: () => { const el = document.createElement("form"); el.className = "fl-form"; el.noValidate = true; return el; },
+      update: (el, node, keep) => {
+        const submit = document.createElement("button");
+        submit.type = "submit";
+        submit.className = "fl-button fl-form-submit";
+        submit.textContent = str(node.submit_label) || "Send";
+        el.replaceChildren(...(node.children || []).map((c) => build(c, keep)), submit);
+        el.onsubmit = (e) => {
+          e.preventDefault();
+          const h = handler(node, "submit");
+          if (!h) return;
+          const value = {};
+          for (const k of bindsUnder(node)) if (k in local) value[k] = local[k];
+          send(node, h, value);
+        };
+      },
+    },
+    text: {
+      create: () => { const el = document.createElement("p"); el.className = "fl-text"; return el; },
+      update: (el, node) => { el.textContent = str(node.text); if (node.tone) el.dataset.tone = str(node.tone); else delete el.dataset.tone; },
+    },
+    heading: {
+      create: (node) => {
+        const level = [1, 2, 3].includes(node.level) ? node.level : 2;
+        const el = document.createElement("h" + level); el.className = "fl-heading"; return el;
+      },
+      update: (el, node) => { el.textContent = str(node.text); },
+    },
+    markdown: {
+      create: () => { const el = document.createElement("div"); el.className = "fl-markdown"; return el; },
+      update: (el, node) => { el.replaceChildren(...markdown(str(node.text))); },
+    },
+    image: {
+      create: () => { const el = document.createElement("figure"); el.className = "fl-image"; el.style.margin = "0"; return el; },
+      update: (el, node) => { el.replaceChildren(picture(node)); },
+    },
+    progress: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-progress"; el.setAttribute("role", "progressbar");
+        el.appendChild(document.createElement("span")); return el;
+      },
+      update: (el, node) => {
+        const max = Number(node.max) > 0 ? Number(node.max) : 1;
+        const v = Math.min(Math.max(Number(node.value) || 0, 0), max);
+        el.firstChild.style.width = (100 * v / max) + "%";
+        el.setAttribute("aria-valuenow", String(v)); el.setAttribute("aria-valuemax", String(max));
+      },
+    },
+    badge: {
+      create: () => { const el = document.createElement("span"); el.className = "fl-badge"; return el; },
+      update: (el, node) => { el.textContent = str(node.text); if (node.tone) el.dataset.tone = str(node.tone); else delete el.dataset.tone; },
+    },
+    thinking: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-thinking";
+        const s = document.createElement("span"); s.className = "fl-spinner";
+        el.append(s, document.createElement("span")); return el;
+      },
+      update: (el, node) => { el.lastChild.textContent = str(node.text) || "Thinking…"; },
+    },
+    toast: {
+      create: () => { const el = document.createElement("span"); el.hidden = true; return el; },
+      update: (el, node) => { if (node.text) toast(str(node.text)); },
+    },
+    choice: {
+      create: () => { const el = document.createElement("button"); el.type = "button"; el.className = "fl-choice"; return el; },
+      update: (el, node) => {
+        const kids = [];
+        if (node.emoji) { const e = document.createElement("span"); e.className = "fl-emoji"; e.textContent = str(node.emoji); kids.push(e); }
+        kids.push(document.createTextNode(str(node.label)));
+        el.replaceChildren(...kids);
+        el.setAttribute("aria-pressed", node.selected ? "true" : "false");
+        el.disabled = !!node.disabled;
+        el.onclick = () => { const h = handler(node, "press"); if (h) send(node, h, node.value); };
+      },
+    },
+    button: {
+      create: () => { const el = document.createElement("button"); el.type = "button"; el.className = "fl-button"; return el; },
+      update: (el, node) => {
+        el.textContent = str(node.label);
+        if (node.tone) el.dataset.tone = str(node.tone); else delete el.dataset.tone;
+        el.disabled = !!node.disabled;
+        el.onclick = () => { const h = handler(node, "press"); if (h) send(node, h, null); };
+      },
+    },
+    choices: {
+      create: () => { const el = document.createElement("fieldset"); el.className = "fl-choices"; return el; },
+      update: (el, node) => {
+        const multi = !!node.multiple;
+        const group = "fl-" + node.id;
+        const current = node.bind && node.bind in local ? local[node.bind] : (multi ? [] : undefined);
+        const opts = Array.isArray(node.options) ? node.options : [];
+        el.replaceChildren(...opts.map((o, i) => {
+          const label = document.createElement("label");
+          const input = document.createElement("input");
+          input.type = multi ? "checkbox" : "radio";
+          input.name = group;
+          input.checked = multi ? Array.isArray(current) && current.some((c) => same(c, o.value)) : same(current, o.value);
+          input.onchange = () => {
+            const picked = [...el.querySelectorAll("input")].map((x, j) => (x.checked ? opts[j].value : undefined)).filter((v) => v !== undefined);
+            const value = multi ? picked : opts[i].value;
+            bindValue(node, value);
+            const h = handler(node, "change");
+            if (h) send(node, h, value);
+          };
+          const span = document.createElement("span");
+          span.textContent = str(o.label !== undefined ? o.label : o.value);
+          label.append(input, span);
+          return label;
+        }));
+      },
+    },
+    text_input: {
+      create: (node) => {
+        const label = document.createElement("label"); label.className = "fl-field";
+        label.append(document.createElement("span"), document.createElement(node.multiline ? "textarea" : "input"));
+        return label;
+      },
+      update: (el, node) => {
+        el.firstChild.textContent = str(node.label);
+        const input = el.lastChild;
+        if (input.tagName === "INPUT") input.type = "text";
+        input.placeholder = str(node.placeholder);
+        input.maxLength = Number.isInteger(node.max_length) ? node.max_length : 2000;
+        if (document.activeElement !== input) input.value = node.bind && node.bind in local ? str(local[node.bind]) : str(node.value);
+        input.oninput = () => bindValue(node, input.value);
+        input.onchange = () => { const h = handler(node, "change"); if (h) send(node, h, input.value); };
+        input.onkeydown = (e) => {
+          if (e.key !== "Enter" || node.multiline) return;
+          const h = handler(node, "submit");
+          if (h) { e.preventDefault(); send(node, h, input.value); }
+        };
+      },
+    },
+    slider: {
+      create: () => {
+        const label = document.createElement("label"); label.className = "fl-field";
+        const input = document.createElement("input"); input.type = "range";
+        label.append(document.createElement("span"), input); return label;
+      },
+      update: (el, node) => {
+        el.firstChild.textContent = str(node.label);
+        const input = el.lastChild;
+        input.min = str(node.min !== undefined ? node.min : 0);
+        input.max = str(node.max !== undefined ? node.max : 100);
+        input.step = str(node.step !== undefined ? node.step : 1);
+        if (document.activeElement !== input && node.bind && node.bind in local) input.value = str(local[node.bind]);
+        input.oninput = () => bindValue(node, Number(input.value));
+        input.onchange = () => { const h = handler(node, "change"); if (h) send(node, h, Number(input.value)); };
+      },
+    },
+    toggle: {
+      create: () => {
+        const label = document.createElement("label"); label.className = "fl-toggle";
+        const input = document.createElement("input"); input.type = "checkbox";
+        label.append(input, document.createElement("span")); return label;
+      },
+      update: (el, node) => {
+        const input = el.firstChild;
+        el.lastChild.textContent = str(node.label);
+        input.checked = node.bind && node.bind in local ? !!local[node.bind] : !!node.value;
+        input.onchange = () => {
+          bindValue(node, input.checked);
+          const h = handler(node, "change");
+          if (h) send(node, h, input.checked);
+        };
+      },
+    },
+  };
+
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+  function bindsUnder(node) {
+    const out = [];
+    (function walk(n) {
+      if (n !== node && n.bind) out.push(n.bind);
+      for (const c of n.children || []) walk(c);
+    })(node);
+    return out;
+  }
+
+  // --- what the person does ----------------------------------------------
+
+  function bindValue(node, value) {
+    if (!node.bind) return;
+    local[node.bind] = value;
+    clearTimeout(stateTimer);
+    stateTimer = setTimeout(() => post("./state", { local }), 400);
+  }
+
+  async function send(node, h, value) {
+    if (h.wake) setWaiting(true);
+    const body = { node: node.id, name: h.event };
+    if (value !== null && value !== undefined) body.value = value;
+    let res;
+    try {
+      res = await post("./event", body);
+    } catch (_) {
+      setWaiting(false);
+      toast("The agent could not be reached. Try again.");
+      return;
+    }
+    if (res.status === 429) {
+      setWaiting(false);
+      toast("The agent is busy. Try again in a moment.");
+    } else if (res.status >= 400 && res.status !== 409) {
+      setWaiting(false);
+      toast("That did not reach the agent.");
+    }
+  }
+
+  function post(url, body) {
+    return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" });
+  }
+
+  // A waking event: show the tree's thinking nodes, or the shell's own,
+  // until the agent's next revision arrives.
+  function setWaiting(on) {
+    document.body.classList.toggle("fl-waiting", on);
+    const own = on && !(tree && hasType(tree, "thinking"));
+    overlay.hidden = !own;
+  }
+
+  function hasType(n, type) {
+    if (n.type === type) return true;
+    return (n.children || []).some((c) => hasType(c, type));
+  }
+
+  let toastTimer = null;
+  function toast(text) {
+    toastEl.textContent = text;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 3500);
+  }
+
+  // --- pictures -----------------------------------------------------------
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const SVG_TAGS = new Set(["svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text", "tspan",
+    "defs", "lineargradient", "radialgradient", "stop", "title", "desc", "clippath", "mask", "pattern", "use", "symbol"]);
+  const SVG_ATTRS = new Set(["viewbox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+    "d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-dasharray", "opacity", "transform", "id", "class", "offset", "stop-color", "stop-opacity",
+    "gradientunits", "gradienttransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
+    "clip-path", "mask", "preserveaspectratio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternunits"]);
+
+  function picture(node) {
+    if (node.svg) {
+      const svg = cleanSVG(str(node.svg));
+      if (svg) { if (node.alt) svg.setAttribute("aria-label", str(node.alt)); svg.setAttribute("role", "img"); return svg; }
+    }
+    if (node.file) {
+      const img = document.createElement("img");
+      img.alt = str(node.alt);
+      img.src = "./files/" + str(node.file).split("/").map(encodeURIComponent).join("/");
+      return img;
+    }
+    const span = document.createElement("span");
+    span.className = "fl-emoji";
+    span.textContent = str(node.emoji);
+    if (node.alt) span.setAttribute("aria-label", str(node.alt));
+    return span;
+  }
+
+  // cleanSVG rebuilds an SVG from an allowlist of elements and attributes:
+  // no script, no foreignObject, no event attribute, no reference outside
+  // the picture, no url() but a local one.
+  function cleanSVG(text) {
+    const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+    const src = doc.documentElement;
+    if (!src || src.localName !== "svg" || doc.getElementsByTagName("parsererror").length) return null;
+    return copy(src);
+  }
+
+  function copy(src) {
+    if (!SVG_TAGS.has(src.localName.toLowerCase())) return null;
+    const el = document.createElementNS(SVG_NS, src.localName);
+    for (const a of src.attributes) {
+      const name = a.name.toLowerCase();
+      const v = a.value;
+      if (!SVG_ATTRS.has(name)) continue;
+      if ((name === "href" || name === "xlink:href") && !v.startsWith("#")) continue;
+      if (/url\s*\(/i.test(v) && !/^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i.test(v.trim())) continue;
+      if (/javascript:|data:/i.test(v)) continue;
+      el.setAttribute(name === "xlink:href" ? "href" : a.name, v);
+    }
+    for (const c of src.childNodes) {
+      if (c.nodeType === Node.TEXT_NODE) el.appendChild(document.createTextNode(c.nodeValue));
+      else if (c.nodeType === Node.ELEMENT_NODE) { const k = copy(c); if (k) el.appendChild(k); }
+    }
+    return el;
+  }
+
+  // --- Markdown, built node by node --------------------------------------
+
+  function markdown(text) {
+    const out = [];
+    let list = null;
+    for (const block of text.replace(/\r\n/g, "\n").split(/\n{2,}/)) {
+      const lines = block.split("\n");
+      if (lines.every((l) => /^\s*[-*] /.test(l))) {
+        list = document.createElement("ul");
+        for (const l of lines) { const li = document.createElement("li"); inline(li, l.replace(/^\s*[-*] /, "")); list.appendChild(li); }
+        out.push(list);
+        continue;
+      }
+      const h = /^(#{1,3}) (.*)$/.exec(lines[0]);
+      if (h && lines.length === 1) {
+        const el = document.createElement("h" + (h[1].length + 1));
+        inline(el, h[2]);
+        out.push(el);
+        continue;
+      }
+      const p = document.createElement("p");
+      lines.forEach((l, i) => { if (i) p.appendChild(document.createElement("br")); inline(p, l); });
+      out.push(p);
+    }
+    return out;
+  }
+
+  function inline(parent, text) {
+    const re = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g;
+    let at = 0;
+    for (const m of text.matchAll(re)) {
+      if (m.index > at) parent.appendChild(document.createTextNode(text.slice(at, m.index)));
+      const t = m[0];
+      let el;
+      if (t.startsWith("**")) { el = document.createElement("strong"); el.textContent = t.slice(2, -2); }
+      else if (t.startsWith("*")) { el = document.createElement("em"); el.textContent = t.slice(1, -1); }
+      else if (t.startsWith("`")) { el = document.createElement("code"); el.textContent = t.slice(1, -1); }
+      else {
+        const lm = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(t);
+        if (/^https?:\/\//i.test(lm[2])) {
+          el = document.createElement("a"); el.href = lm[2]; el.target = "_blank"; el.rel = "noopener noreferrer";
+        } else {
+          el = document.createElement("span");
+        }
+        el.textContent = lm[1];
+      }
+      parent.appendChild(el);
+      at = m.index + t.length;
+    }
+    if (at < text.length) parent.appendChild(document.createTextNode(text.slice(at)));
+  }
+
+  connect();
+})();
