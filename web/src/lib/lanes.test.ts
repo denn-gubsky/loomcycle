@@ -6,6 +6,9 @@ import {
   laneSummary,
   lanesView,
   modelsInFlight,
+  providerLoad,
+  providerQueued,
+  resolveSelection,
   sortedLanes,
   sortedProviders,
 } from "./lanes";
@@ -118,5 +121,31 @@ describe("lane formatting", () => {
     expect(laneSummary("chat", lane({ queued_background: 1 }))).toBe(
       "chat: 2 / 4 active, 1 reserved, 3 (1 background) queued; 10 grants, 2 preemptions",
     );
+  });
+});
+
+describe("provider rows", () => {
+  it("counts everything a provider holds back: lane queues and model waiters", () => {
+    const p: ProviderGateStat = { active: 2, queued: 3, lanes: { chat: lane(), decision: lane({ queued: 1 }) }, model_waiters: 2 };
+    expect(providerQueued(p)).toBe(6);
+    expect(providerQueued({ active: 0, queued: 0 })).toBe(0);
+  });
+  it("shows the chat lane's load, else the first lane's, else the models computing", () => {
+    expect(providerLoad({ active: 2, queued: 0, lanes: { decision: lane({ active: 1, max_concurrent: 2 }), chat: lane() } })).toBe("2 / 4");
+    expect(providerLoad({ active: 0, queued: 0, lanes: { embedder: lane({ active: 0, max_concurrent: 1 }) } })).toBe("0 / 1");
+    expect(providerLoad({ active: 0, queued: 0, models_in_flight: { a: 1, b: 3 } })).toBe("2 models");
+    expect(providerLoad({ active: 0, queued: 0 })).toBe("0 models");
+  });
+});
+
+describe("resolveSelection", () => {
+  const stats = { active: 0, queued: 0, providers: { anthropic: { active: 0, queued: 0, lanes: { chat: lane() } } } };
+  it("keeps a selection the stats still hold", () => {
+    expect(resolveSelection({ kind: "lane", id: "anthropic", lane: "chat" }, stats)).toEqual({ kind: "lane", id: "anthropic", lane: "chat" });
+  });
+  it("falls back to the provider for a lane it lost, and to the queue for a provider that went", () => {
+    expect(resolveSelection({ kind: "lane", id: "anthropic", lane: "embedder" }, stats)).toEqual({ kind: "provider", id: "anthropic" });
+    expect(resolveSelection({ kind: "provider", id: "openai" }, stats)).toEqual({ kind: "queue" });
+    expect(resolveSelection({ kind: "provider", id: "openai" }, { active: 0, queued: 0 })).toEqual({ kind: "queue" });
   });
 });
