@@ -2037,8 +2037,8 @@ message ChannelEventInfo {
   bool listener = 9;           // a delivery to a listening run (RFC HL)
   bool wake = 10;              // the run listens to the channel with wake
   // On a listener's delivery (RFC HL Amendment 1): who published, as
-  // stored, and its kind (app | runtime on a workspace's own channel,
-  // subject elsewhere); and the message's whole JSON when it is at most
+  // stored, and its kind (app | runtime | person on a workspace's own
+  // channel, subject elsewhere); and the message's whole JSON when it is at most
   // 16 KiB, as text. The payload is the publisher's, untrusted.
   string publisher = 11;
   string publisher_kind = 12;

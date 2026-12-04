@@ -429,7 +429,7 @@ func (l *runListener) onChannel(m steer.Message) error {
 			Channel: b.Channel, MessageID: it.ID, Scope: ch.Scope, ScopeID: ch.ScopeID,
 			PayloadBytes: len(it.Payload), PayloadPreview: previewOf(it.Payload), Cursor: it.ID,
 			Listener: true, Wake: b.Wake,
-			Publisher: it.Publisher, PublisherKind: wsspec.PublisherKind(b.Stored, it.Publisher),
+			Publisher: deliveryPublisher(it.Publisher), PublisherKind: wsspec.PublisherKind(b.Stored, it.Publisher),
 			Payload: deliveryPayload(it.Payload),
 		}})
 	}
@@ -457,6 +457,16 @@ func (l *runListener) stopIfAny() {
 	if l != nil {
 		l.stop()
 	}
+}
+
+// deliveryPublisher is the publisher a listener's delivery names: the
+// person's own id for a message the core published for them (its kind says
+// so), the stored id otherwise.
+func deliveryPublisher(p string) string {
+	if person, ok := wsspec.PersonOf(p); ok {
+		return person
+	}
+	return p
 }
 
 // deliveryPayload is a listener delivery's whole payload, when it is JSON

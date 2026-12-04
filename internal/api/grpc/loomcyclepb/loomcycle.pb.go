@@ -5751,8 +5751,8 @@ type ChannelEventInfo struct {
 	Listener       bool                   `protobuf:"varint,9,opt,name=listener,proto3" json:"listener,omitempty"`                                  // a delivery to a listening run (RFC HL)
 	Wake           bool                   `protobuf:"varint,10,opt,name=wake,proto3" json:"wake,omitempty"`                                         // the run listens to the channel with wake
 	// On a listener's delivery (RFC HL Amendment 1): who published, as
-	// stored, and its kind (app | runtime on a workspace's own channel,
-	// subject elsewhere); and the message's whole JSON when it is at most
+	// stored, and its kind (app | runtime | person on a workspace's own
+	// channel, subject elsewhere); and the message's whole JSON when it is at most
 	// 16 KiB, as text. The payload is the publisher's, untrusted.
 	Publisher     string `protobuf:"bytes,11,opt,name=publisher,proto3" json:"publisher,omitempty"`
 	PublisherKind string `protobuf:"bytes,12,opt,name=publisher_kind,json=publisherKind,proto3" json:"publisher_kind,omitempty"`

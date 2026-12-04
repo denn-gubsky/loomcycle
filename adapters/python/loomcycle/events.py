@@ -248,7 +248,7 @@ class ChannelEventInfo:
     listener: bool = False  # a delivery to a listening run
     wake: bool = False  # the run listens to the channel with wake
     # A listener's delivery: who published, as stored, and its kind (app |
-    # runtime on a workspace's own channel, subject elsewhere).
+    # runtime | person on a workspace's own channel, subject elsewhere).
     publisher: str = ""
     publisher_kind: str = ""
     # A listener's delivery: the message's whole JSON text when it is at most
