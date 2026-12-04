@@ -61,11 +61,15 @@ var (
 	reservedKeys = map[string]bool{"id": true, "type": true, "children": true, "on": true, "bind": true}
 )
 
-// Handler is one entry of a node's "on": the event the gesture sends, and
-// whether it wakes the agent (RFC HM D2).
+// Handler is one entry of a node's "on": the event the gesture sends,
+// whether it wakes the agent (RFC HM D2), and its prepared reaction (RFC HM
+// §4, Amendment 3): a patch the core applies to the stored tree when the
+// person triggers the event, before the event is published, so the next
+// screen shows at once.
 type Handler struct {
-	Event string `json:"event"`
-	Wake  bool   `json:"wake,omitempty"`
+	Event string    `json:"event"`
+	Wake  bool      `json:"wake,omitempty"`
+	Then  []PatchOp `json:"then,omitempty"`
 }
 
 // Node is one node of the tree. Props holds every other key as the agent
@@ -126,9 +130,11 @@ func parseNode(raw []byte, depth int) (*Node, error) {
 		}
 	}
 	if raw, ok := fields["on"]; ok && !isNull(raw) {
-		if err := json.Unmarshal(raw, &n.On); err != nil {
-			return nil, invalidf("node %q: on must map a gesture to {event, wake}", n.ID)
+		on, err := parseHandlers(raw, n.ID, depth)
+		if err != nil {
+			return nil, err
 		}
+		n.On = on
 	}
 	for k, v := range fields {
 		if !reservedKeys[k] {
