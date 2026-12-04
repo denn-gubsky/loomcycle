@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -253,6 +254,11 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		}
 		first = next
 	}
+	// A name the workspace declares itself is refused before anything
+	// starts, so no rollback has the workspace's own channel to keep.
+	if refusal, ok := surfaceConflict(row); !ok {
+		return refusal
+	}
 	// The page and its tree come first, the channels after: the link
 	// refuses a program on a surface's channels from the moment the
 	// exposure holds a tree, so no channel of the surface is ever declared
@@ -264,12 +270,12 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	stored, _ := json.Marshal(first)
 	text := string(stored)
 	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, e.ID, nil, &text); err != nil || !ok {
-		_, _ = s.Workspace.Manager.Unexpose(ctx, owner, row.Name, port)
+		s.withdraw(ctx, owner, row, e.ID, &text)
 		return workspaceRefusal("internal", "the surface's tree could not be kept")
 	}
 	row, refusal, ok := s.declare(ctx, row)
 	if !ok {
-		_, _ = s.Workspace.Manager.Unexpose(ctx, owner, row.Name, port)
+		s.withdraw(ctx, owner, row, e.ID, &text)
 		return refusal
 	}
 	ev := surfaceOpened(row.Name, e.ID, e.Title, e.Kind, s.Workspace.Manager.ExposureIdleTimeout(e))
@@ -280,10 +286,40 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	return workspaceOK(out)
 }
 
+// withdraw undoes a refused open: the page's tree is cleared first, so its
+// close is a plain page's and drops no channel by a surface's name (any
+// such name declared is the workspace's own, not this surface's). A tree
+// that cannot be cleared still closes: the page must not stay half open.
+func (s *Surface) withdraw(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, id string, tree *string) {
+	if _, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, id, tree, nil); err != nil {
+		slog.WarnContext(ctx, "surface: cannot clear a refused surface's tree", "exposure_id", id, "err", err)
+	}
+	if _, err := s.Workspace.Manager.Unexpose(ctx, owner, row.Name, surfacePort); err != nil {
+		slog.WarnContext(ctx, "surface: cannot close a refused surface's page", "exposure_id", id, "err", err)
+	}
+}
+
+// surfaceConflict refuses a workspace that declares a channel of its own
+// under one of a surface's names: it is not overwritten.
+func surfaceConflict(row store.WorkspaceRow) (tools.Result, bool) {
+	if row.Channels == nil {
+		return tools.Result{}, true
+	}
+	for _, name := range fluid.Channels {
+		if _, taken := (*row.Channels)[name]; taken {
+			return workspaceRefusal("conflict", fmt.Sprintf("workspace %q declares a channel %q of its own, which a surface uses: rename it with Workspace op=channels", row.Name, name)), false
+		}
+	}
+	return tools.Result{}, true
+}
+
 // declare adds the surface's channels to the workspace's declaration. A
 // channel the workspace declares itself under one of those names is a
 // conflict, not overwritten.
 func (s *Surface) declare(ctx context.Context, row store.WorkspaceRow) (store.WorkspaceRow, tools.Result, bool) {
+	if refusal, ok := surfaceConflict(row); !ok {
+		return row, refusal, false
+	}
 	decl := store.WorkspaceChannels{}
 	if row.Channels != nil {
 		for k, v := range *row.Channels {
@@ -291,9 +327,6 @@ func (s *Surface) declare(ctx context.Context, row store.WorkspaceRow) (store.Wo
 		}
 	}
 	for name, ch := range surfaceChannels() {
-		if _, taken := decl[name]; taken {
-			return row, workspaceRefusal("conflict", fmt.Sprintf("workspace %q declares a channel %q of its own, which a surface uses: rename it with Workspace op=channels", row.Name, name)), false
-		}
 		decl[name] = ch
 	}
 	raw, _ := json.Marshal(decl)
@@ -411,9 +444,12 @@ func (s *Surface) close(ctx context.Context, owner lifecycle.Owner, row store.Wo
 	if row.Channels == nil {
 		return workspaceOK(out)
 	}
+	// The surface is closed: a re-read that fails only leaves the
+	// declaration out of the answer.
 	next, err := s.Workspace.Manager.Get(ctx, owner, row.Name)
 	if err != nil {
-		return workspaceError(err, row.Name)
+		slog.WarnContext(ctx, "surface: cannot read a workspace after its surface closed", "workspace", row.ID, "err", err)
+		return workspaceOK(out)
 	}
 	s.Workspace.declared(ctx, next, out)
 	return workspaceOK(out)

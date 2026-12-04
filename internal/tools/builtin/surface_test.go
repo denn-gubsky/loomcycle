@@ -248,3 +248,27 @@ func TestSurface_UnexposingItsPortDropsItsChannels(t *testing.T) {
 		t.Errorf("a program published on the closed surface's channel: %d %s", a.Status, a.Body)
 	}
 }
+
+// A surface refused because the workspace declares a channel of its own
+// under a surface's name leaves that declaration as it was: the refusal's
+// rollback must not drop the workspace's own channels.
+func TestSurface_AConflictRefusalKeepsTheWorkspacesOwnChannels(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"own","channels":{"events":{"from":"app"},"progress":{"from":"app"}}}`)
+	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"own","tree":`+gameTree+`}`); refusalClass(res) != "conflict" {
+		t.Fatalf("open on a workspace declaring events: %s", res.Text)
+	}
+	r := f.row(t, ctx, "own")
+	if r.Channels == nil {
+		t.Fatal("the refusal dropped the workspace's whole declaration")
+	}
+	for _, ch := range []string{"events", "progress"} {
+		if _, ok := (*r.Channels)[ch]; !ok {
+			t.Errorf("the refusal dropped the workspace's own %q: %v", ch, *r.Channels)
+		}
+	}
+	if live, _ := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", r.ID); len(live) != 0 {
+		t.Errorf("the refused surface left %d live exposures", len(live))
+	}
+}
