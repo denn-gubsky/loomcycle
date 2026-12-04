@@ -8,6 +8,107 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.178.0
+
+*A run can listen to a channel and take its messages as turns, and a workspace can declare channels for the programs it runs, so a parked agent wakes when its job publishes `done` (RFC HL, the application link). A tenant member can make its own version of an agent, team, skill, hook or MCP server active only over a name it holds or nobody holds (RFC HP). The fixes from the 2026-11-29 code review land: stdio MCP servers start from a scrubbed environment, `enforce` follows a caller's rules live by default, a token mint needs the audit stream, the A2A extended card and the usage report are bound to the caller, chunk-body writes are serialised, and the workspace and conversion worker endpoints bound what a worker may hold. Competency questions can be listed and run on every transport, and a class merge is accepted (RFC GQ P7). The embeddable packages gain Ukrainian and Russian (RFC HQ), and most Web UI pages are now two-pane consoles.*
+
+The v1.178 line: #3117 to #3293.
+- `@loomcycle/client` moves to 1.178.0 with `acceptOntologyChange`, `runQuestions` on the ontology plan, the `merge` change, declared-question types and `with_questions` (#3117, #3196, #3269), `peekWorkspaceChannel` and `ChannelDescriptor.workspace` (#3264), `listener` / `wake` on channel events (#3122), and `after` on the memory key listing (#3219). The Python adapter moves to 1.178.0 (`python-v1.178.0`) with `accept_ontology_change`, `run_questions` on the plan, `AgentEvent.channel` (#3122, #3196), and `tls=` / `root_certificates=` options with a warning when a bearer goes over cleartext to a non-loopback target (#3181).
+- Three migrations (Postgres `0150_def_active_promoter` #3127, `0151_workspace_channels` #3130, `0152_replicas_boot_nonce` #3228). Proto: `ChannelEventInfo` as field 28 of `Event` (#3122) and the `AcceptOntologyChange` RPC (#3196); the workspace protocol goes to 4 with the `Link` stream (#3199). Code-js ABI unchanged (1.5.0).
+- Packages: the new `@loomcycle/i18n` 0.1.0 (#3263); `@loomcycle/explorer` 0.20.2 (#3180); `@loomcycle/bridge-teams` 0.7.2 and `@loomcycle/bridge-core` 0.8.1 (#3182, #3212). The localized def-fields, library, explorer, memory-view, universe, loomboard and code-editor are published together in RFC HQ P6, not with this release.
+
+### Upgrade notes
+
+- **A stdio MCP server no longer inherits loomcycle's environment (#3172).** It starts from `PATH`, the host variables its new `pass_env` list names, and its own `env:`. A server that relied on an inherited variable (its own token, a proxy setting, `HOME`) needs it named in `pass_env`. Naming one of loomcycle's own secrets or a provider key there refuses config load.
+- **Under `LOOMCYCLE_ACL=enforce` a run follows its caller's rules live by default (#3203)**, as `LOOMCYCLE_ACL_LIVE=1` did: a binding removed mid-run takes effect at the run's next model or tool call. Set `LOOMCYCLE_ACL_LIVE=0` to keep the frozen behaviour. `compat` and `shadow` are unchanged.
+- **`LOOMCYCLE_ACL_LIVE` takes only `1`/`true` and `0`/`false`, any case (#3229).** A value it used to accept silently (`yes`, `on`, anything else, all read as off) now refuses boot. `true` now turns live checking on; it used to turn it off.
+- **A config-declared access-control list (`acls:` in yaml) resolves before a stored list of the same name (#3204).** A stored list of such a name now applies nowhere; boot and a config reload name each one so you can rename or retire it. `POST /v1/_authz/explain` no longer returns `shadowed_lists`.
+- **`conversion.mode` defaults to `local` on every OS (#3185).** macOS and Windows installs now start conversion worker children; write `conversion.mode: inprocess` for the old behaviour. Local workers that cannot start stop the boot instead of falling back to in-process conversion.
+- **`workspace.mode: local` (and `local+remote`) is refused where more than one principal can sign in (#3185)**: a sign-in gate, or more than one of the legacy `LOOMCYCLE_AUTH_TOKEN`, config principals with a token, and live operator tokens. Set `workspace.local_shared: true` to accept it, or move commands to container-engine workers.
+- **A server with a sign-in gate and no credential refuses to start, on loopback too (#3187)**, and a config reload that would leave it so is refused. Set `LOOMCYCLE_AUTH_TOKEN`, declare a principal, or remove the gate.
+- **A token mint that would give a second principal to a server without the store-backed audit stream is refused (#3195, #3255)**, on every transport, naming the fix: set `LOOMCYCLE_SECRET_KEY`, restart, mint again. A local open-mode setup minting its first admin token is unaffected.
+- **A member promotes only over a name it holds or nobody holds (#3270, RFC HP).** On the member plane, making a version of an agent, team, skill, hook or MCP server active (create or fork with promote, promote, MCP `rediscover`) is refused when another member, an operator, a static or bundled definition, or a shared-tier active holds the name; a fork without promote stays open. A pointer with no recorded promoter (written before migration 0150) or one recorded as nobody also refuses a member's promote. Static yaml MCP server names are now operator-held in every tenant. The operator plane and runs are unchanged.
+- **A member's usage report shows only the member's own usage (#3198)**: `GET /v1/_usage`, `/v1/_usage/speed`, gRPC `UsageReport` and the Web UI Usage page. Tenant operators and admins see the tenant as before.
+- **The A2A extended agent card is served only to a `substrate:tenant` operator of the card's tenant, or an admin (#3207).** A member token gets `403 insufficient_scope`, an operator of another tenant `404`; on the `?extended=true` form both get the public card. Open mode is unchanged.
+- **`GET /v1/_memory/embed_stats` with no `?tenant=` measures the caller's own tenant (#3283)**, the one its memory writes land in, for an admin or the legacy `LOOMCYCLE_AUTH_TOKEN` too. It used to measure the shared `""` partition. Pass `?tenant=` for another tenant; an admin whose tenant is not `""` can no longer measure the `""` partition.
+- **`use crypto:<scope>` and `use credential:<scope>:<name>` rules now hold in the Crypto tool (#3200)**, on every transport and inside a run. Before, such a rule was accepted but decided nothing there.
+- **Cluster mode: two live processes must not share a `LOOMCYCLE_REPLICA_ID` (#3228).** Each replica claims its id at boot with a per-process nonce (migration 0152). A replica restarted under the same id fails the earlier process's running runs at boot and gives back their per-user slots. When a later process claims a live id, the earlier one stops admitting runs on every surface (HTTP 503 `runtime_paused`, gRPC `Unavailable`, webhook, A2A and scheduler fires refused as while paused); its runs in flight finish. An operator resume does not lift this; restart the process with a unique id.
+- **A model call cut off before its usage report counts against the token budget by an estimate (#3175)**: a cancelled run or turn, or a mid-stream provider failure. The estimate survives a restart and is not written to the usage ledger, so `/v1/_usage` and cost reports are unchanged.
+- **Git local reads time out after 2 minutes (`timeout`) and are refused `busy` past 2 running per tenant, 8 in total (#3160).** Writes are unchanged.
+- **Calc `csv` output writes a text cell that starts with `= + - @`, TAB or CR with a leading `'` (#3153).**
+- **WebSearch's keyed drivers no longer follow HTTP redirects (#3154).**
+- **An agent's open ontology proposals are capped at 2,000 per tenant and 600 per run, refused with `proposal_quota` (#3184).** `describe_ontology` lists a declared measure only to members of its `@acl` group; an operator still sees all (#3186).
+- **A code-js agent body refuses a one-call allocation over 16 Mi string code units, 1 Mi array elements or 16 MiB buffers (#3156)** with `code_agent_threw: … RangeError`. Code hooks keep their smaller bounds.
+- **The SQL Memory default tenant's open transactions are capped at the per-tenant share once another tenant has used transactions (#3166).**
+- **Workspace and conversion workers of this release need no change, but the core now bounds what a worker holds.** Workspace: idle Op streams as declared, 16 requests out per workspace (64 to 512), 256 streams waiting for a first frame and 20 attaches at once per token grant, 1,024 streams per connection; `exec`, `run_cell`, `await` and `screenshot` end with `timeout` 30 s after their own timeout if the worker never answers (#3178). Conversion: a worker's slots plus 8 streams, 256 streams before a first frame for at most 10 s each (#3206), attaches from the network paced at 20 at once then one a second, at most 128 workers attached (#3227). Refusals are counted in `loomcycle_workspace_streams_refused_total` and `loomcycle_conversion_streams_refused_total{stream,reason}`.
+- **The conversion pool is shared fairly between tenants, and a tenant whose jobs crash a worker 3 times in 10 minutes has its conversions refused for 10 minutes (#3188)**, counted as `tenant_quarantined` in `loomcycle_conversion_jobs_total`. Conversions with no tenant are never refused this way.
+- **In a linked workspace that declares a `from: app` `update` channel, posts to `LOOMCYCLE_UPDATE_URL` go to that channel and no longer reach `await` (#3265).** Workspaces without it work as before.
+- **`loomcycle.cloud` compose (`cloud-deployment/`, profile `workspace`): the workspace worker reaches Docker through `docker-filter` (#3176), now on a Unix socket in a `docker-filter-socket` volume only the filter and the worker mount (#3210).** Redeploy with the new compose file (`make up`); set `LOOMCYCLE_WS_WORKER_VERSION` to a release ≥ 1.175.0 (default 1.177.0). If you run a second worker from INSTALL.md's override example, update the override too. The worker no longer warns of a raw socket when its `DOCKER_HOST` is the filter's socket (#3211, #3254).
+- **`/healthz` may carry a `warnings` array (#3173)**; a missing SQL Memory `temp_file_limit` grant is logged at error level and reported there.
+
+### The application link (RFC HL)
+
+- **Listening (P1).** A top-level run can `Channel op=listen` / `unlisten` a channel its agent's `channels.listen` allows; the runtime reads it under the run's own cursor and puts its messages into the run as a fenced turn, at most 16 a turn. A channel listened to with `wake` starts a turn of a parked run, within `max_wakes_per_minute` and the caller's hard token budget. Everything stays off unless the operator sets `channel_listen.enabled`. Refusals: `not_top_level`, `listen_off`, `stateful`, `limit`. Resume listens again from the stored cursors. Transcript rows `channel_listen`, `channel_unlisten` and `channel_input`; the `channel_delivery` event carries `listener` and `wake`, a wake is audited as `channel_wake` (#3122). Documented in `docs/TOOLS.md` and `docs/CONFIGURATION.md` §9q (#3129).
+- **Workspace channels (P2).** With the operator's `workspace.link` (`enabled`, `max_channels` default 8, `max_hold_s` default 86400) and the agent grant `workspace.link: true`, `Workspace open` takes `channels` and `op=channels` replaces the declaration; refusals `link_off`, `not_granted`, `not_over_mcp`, and `no_link` on a worker without the link (#3130, #3147, #3202, #3262). The agent addresses them as `@<workspace>/<name>` in every Channel op, publishes only on `from: agent` and reads `from: app` and `_runtime`; the declaration's `listen` and `wake` start listening (#3205). A workspace's channels go away with it.
+- **The program's side.** Workspace protocol 4 adds the worker-to-core `Link` stream; a program reaches its channels at `LOOMCYCLE_LINK_URL`, or with the `loomlink` command (`publish`, `read`, `ack`, `channels`) on both engines; a container session gets a loopback relay with a secret path, and the workspace image carries `loomlink` (#3199, #3265). A workspace with channels is placed only on a worker that reports the link (#3262).
+- **Runtime notices** on `@<ws>/_runtime`: `exited {server, exit_code, output_tail}` when a linked server ends without `stop` (a signal reads as 128 plus its number), `lost {}`, and `throttled {channel, dropped}` (#3266).
+- **The hold.** A parked run whose workspace has a `from: app` channel with `wake` and a running `server_start` server is held past `LOOMCYCLE_INTERACTIVE_IDLE_TIMEOUT` in 10-minute steps, up to `max_hold_s` (#3201).
+- **Surfaces.** `GET /v1/_channels` lists workspace channels with `source: "workspace"` and a `workspace` block; `GET /v1/_channels/_workspace/{id}/{name}/peek` reads one, read-only; MCP `list_channels` and gRPC `ListChannels` leave them out. The Channels page has a workspaces section, the agent editor shows the workspace grant as one control per key with `link` a switch, and a `workspace-channels` help guide (#3264).
+- **P3.** The chat bundle's `chat/medium`, `chat/local` and `chat/local-small` gain `Channel` and `workspace.link`, with a `chat/workspace-channels` skill (#3280). `docs/WORKSPACES.md` has "Talking to the programs: workspace channels" (#3277).
+
+### Member promotes (RFC HP)
+
+- Every active pointer of the agent, team, skill, hook and MCP server families records its promoter's subject and class (`operator`, `member`, `nobody`); a pointer from before migration 0150 reads as unrecorded (#3127).
+- One guard over the five families uses it; the refusal names only the holder's class, never the subject (#3270). See the upgrade note.
+
+### Security and authorization (code review 2026-11-29)
+
+- The A2A extended card (#3207), the member usage report (#3198), the Crypto key and credential rules (#3200), the stdio MCP environment (#3172), the audit-stream mint check (#3195, #3255), the sign-in gate without a credential (#3187), the ACL live default and its parsing (#3203, #3229) and config-before-stored lists (#3204): see the upgrade notes.
+- `authz.ModeOf` decides an unstamped request under the deployment's rollout mode, not `compat` (#3197); every surface that evaluates access now stamps a mode explicitly, and a test whose evaluation has no stamped mode fails (#3245, #3246, #3248, #3267).
+- A gate set `on_revoke: unlink`, or removed by a config reload, also ends the app sign-ins (OAuth refresh-token families) made through it (#3170).
+- A user's own password reset or change, or removal of a passkey or authenticator app, no longer retires the personal worker token an operator minted for them; disabling, deleting or erasing the user still does (#3190).
+- `@loomcycle/explorer` 0.20.2 no longer loads remote images from a document body; they show as links (#3180).
+- Teams bridge: a file link needing the bot's token is fetched only when Graph confirms it is in the sender's own OneDrive, the activity dump redacts URLs in text (#3182), and `ws` 7.5.14 for the pong memory advisory (#3209, #3212).
+- `import_scheme` reads a SKOS file in linear time (#3165). The SQL Memory quarantine file is created 0600 (#3166). The cloud deployment's example files lose a deployment's tailnet addresses, the examples lose the removed Bash tool, and the privacy notice covers voice and text recognition (#3179).
+
+### Documents
+
+- `update_chunk` runs in one transaction with its body written last under a per-chunk lease; a concurrent update of the same chunk waits up to 10 s (#3174). The other body writers (`upsert_chunk`, `set_asset`, `mark_source`, re-import, the ontology rename job, `create_chunk`, `create_document`, `import_md`) take the same lease, and an `update_chunk` whose chunk is deleted mid-call answers not-found (#3230).
+- If the body write fails, the chunk keeps its previous revision, title, type, status, validity and tags, and a retire in the same call no longer leaves the subtree retired (#3260, #3281).
+- `copy_documents` and `move_documents` copy again any chunk updated while they run; a move never removes a source holding an update the target lacks (#3238).
+- The retired-chunk prune re-reads eligibility before it deletes (#3189), and an update of a subject's root and an operator's binding write wait for each other instead of both failing (#3240).
+
+### Ontology and knowledge base (RFC GQ P7)
+
+- A class retire with `merge_into` is accepted as a `class_merge` job: plan op `merge`, retire first, then the rename job's walk (P7.10, #3117).
+- Plan with `run_questions` and the accept of a change proposal on gRPC, MCP, TS and Python; HTTP is unchanged (P7.5, #3196).
+- `describe_ontology with_questions: true` and `GET /v1/_ontology` list the competency questions and their issues, operator plane only (P7.3, #3269).
+- `kb/ontologist` takes `signals: maintain` for a maintain report (P7.11, #3268). The runtime's image fields count as declared in `undeclared_fields` (P7.8, #3194).
+
+### Localized UI (RFC HQ)
+
+- `@loomcycle/i18n` 0.1.0: the provider, the resolution order and the catalog format shared by every package (P1, #3263).
+- Ukrainian and Russian for `@loomcycle/def-fields` (P2, #3271), `@loomcycle/library` (P3, #3282), `@loomcycle/explorer` (P4, #3290), and `@loomcycle/memory-view`, `universe`, `loomboard` and `code-editor` (P5, #3291). With no locale set each renders in English as before. The uk and ru catalogs await a native speaker's review before publish.
+
+### Web UI
+
+- Two-pane consoles for Ontology (#3222), Audit (#3274), Telemetry (#3284) and Erasure (#3289), and the 21-page stack that had merged into dead base branches: review, schedules, channels, integrations, volumes, users, groups, policies, bindings, simulator, tokens, usage, limits, routing, credentials, Library, teams, interrupts, runs and New run (#3257).
+- The Memory page's Entries and Facts follow the Documents layout, keys show as a prefix tree, the key listing takes an `after` cursor, and a key that never expires no longer shows a TTL (#3219).
+- The sign-in code is its own step with field names password managers recognise (#3148). The explorer's Path toolbar wraps in a narrow pane (#3216).
+
+### Fixes
+
+- A per-user run count left too high in cluster mode is recounted by the replicas sweeper, and a failed slot release is retried (#3183).
+- The subscribe long-poll registers its waker before it reads, so a publish between the read and the wait is delivered at once (#3191).
+- SQLite read-then-write transactions begin `IMMEDIATE`, so they wait instead of failing `SQLITE_BUSY` (#3193).
+
+### CI and tests
+
+- The Go jobs, then the short jobs, run on self-hosted runners behind a switch (#3151, #3215, #3224); CI diff-selects on `main` and cancels superseded PR runs (#3149); the Web UI job runs on Node 24 (#3278); Dependabot is monthly and paused until 2026-12-17 (#3149, #3285).
+- SECURITY.md lists the `main` ruleset's required checks (#3150), and the ruleset is kept as code with weekly drift and open-alert checks (#3152). Every new Postgres migration must be above the last released one, read from `internal/store/postgres/released_migrations.txt` (#3192). The doc-version check runs on tags only, and now also covers SECURITY.md's "This model describes" line and the own-image tags of shipped composes (#3155, #3159, #3177).
+- Runtime suites boot on a free port and print diagnostics on failure; flaky heap, calc, conversion, workspace and HTTP tests made deterministic (#3213, #3214, #3217, #3218, #3256, #3258, #3259, #3276, #3279, #3287, #3288, #3292). The fixed `LOOMCYCLE_SECRET_KEY` test fixture is marked for the secret scanner (#3261).
+- Dependency bumps (#3131 to #3145, #3161 to #3171, #3209, #3272, #3273, #3275, #3293).
+
 ## What's in v1.177.0
 
 *`HTTP` and `WebFetch` decode a page by its declared charset, so a windows-1251 page or feed reads as text instead of U+FFFD; `WebFetch` marks a non-2xx answer with `[status N]` and can fail on it; and an operator can raise the response ceiling, which only agents that ask for more use (RFC HO). A code agent calls every Agent op as a method (`Agent.parallel_spawn(...)`), and a caller can label its own untrusted blocks `x-<name>`. AgentDef `create` and `promote` take `retire_others`, and the schedules list shows when the token that created a schedule is retired. The ontology's competency questions are read, withheld off the operator plane and can be run on a plan, an accept and a rollback (RFC GQ P7). The store side of the application link landed (RFC HL P1, PRs 1–3); nothing listens yet. A dead-link pass no longer deletes a live chunk's body.*
