@@ -44,4 +44,3 @@ func TestIsReservedSubject_ReservesThePersonsMarker(t *testing.T) {
 		t.Error("an empty person was read")
 	}
 }
-
