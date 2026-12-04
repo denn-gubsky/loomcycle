@@ -52,7 +52,7 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "maintenance"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "maintenance"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
