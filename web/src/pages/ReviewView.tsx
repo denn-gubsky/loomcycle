@@ -15,6 +15,7 @@ import {
   type RulingRecord,
 } from "../api";
 import { RULING_CHUNK, runRuling, undoRulings } from "@loomcycle/explorer";
+import { useKnowledgeT } from "../i18n/knowledge";
 import {
   auditFilter,
   auditOf,
@@ -66,6 +67,7 @@ function isEditing(t: EventTarget | null): boolean {
 type Detail = { kind: "proposal" } | { kind: "group"; key: string } | { kind: "selection" } | null;
 
 export default function ReviewView() {
+  const t = useKnowledgeT();
   const [params, setParams] = useSearchParams();
   const tenant = useFocusTenant() || undefined;
   const pickedUser = useUserId();
@@ -260,12 +262,12 @@ export default function ReviewView() {
     if (out.rulingIds.length > 0 || out.error === undefined) {
       setDialog(null);
       if (out.total > 0 || out.rulingIds.length > 0) {
-        const failed = out.error !== undefined ? ` Stopped: ${errText(out.error)}` : "";
-        setToast({ text: rulingSummary(d.action, out) + failed, rulingIds: out.rulingIds, scope, scopeId });
+        const failed = out.error !== undefined ? ` ${t("knowledge.review.toast.stopped", { error: errText(out.error) })}` : "";
+        setToast({ text: rulingSummary(d.action, out, t) + failed, rulingIds: out.rulingIds, scope, scopeId });
         setSelected(new Set());
         setReload((n) => n + 1);
       } else if (!out.cancelled) {
-        setToast({ text: "Nothing matches to rule.", rulingIds: [], scope });
+        setToast({ text: t("knowledge.review.toast.nothing"), rulingIds: [], scope });
       }
       return;
     }
@@ -282,24 +284,25 @@ export default function ReviewView() {
     const next = visible[at + 1]?.id ?? visible[at - 1]?.id;
     if (!fromKeys && auditOf(s) === "pending" && s.status === "asserted") {
       startRuling(action, {
-        label: `the judge's acceptance ${proposalText(s)}`,
+        label: t("knowledge.review.target.judgeAcceptance", { proposal: proposalText(s) }),
         selection: { ids: [s.id] },
         confirm: false,
       });
       return;
     }
-    const target: RuleTarget = { label: "1 statement", selection: { ids: [s.id] }, confirm: false };
+    const target: RuleTarget = { label: t("knowledge.review.target.one"), selection: { ids: [s.id] }, confirm: false };
     setFocusId(next);
     if (action === "accept") void execute({ action: "accept", target, step: "ruling", reason: "" });
     else startRuling("reject", target);
   };
 
+  const tr = t;
   const undo = async () => {
     if (!toast) return;
     const t = toast;
     setToast({ ...t, undoing: true });
     const u = await undoRulings((id) => revertRuling(id, { scope: t.scope, scopeId: t.scopeId, tenant }), t.rulingIds);
-    setToast({ ...t, undoing: false, undone: true, text: undoSummary(u) });
+    setToast({ ...t, undoing: false, undone: true, text: undoSummary(u, tr) });
     setReload((n) => n + 1);
   };
 
@@ -308,7 +311,7 @@ export default function ReviewView() {
     setUndoingId(r.id);
     const u = await undoRulings((id) => revertRuling(id, { scope, scopeId, tenant }), [r.id]);
     setUndoingId(undefined);
-    setToast({ text: undoSummary(u), rulingIds: [], scope, scopeId });
+    setToast({ text: undoSummary(u, t), rulingIds: [], scope, scopeId });
     setReload((n) => n + 1);
   };
 
@@ -358,7 +361,7 @@ export default function ReviewView() {
     return (
       <div className="console-page review-page">
         <div className="console-title">
-          <h2>Review</h2>
+          <h2>{t("knowledge.review.page.title")}</h2>
         </div>
         <ReviewNoRights message={errText(loadErr)} />
       </div>
@@ -387,7 +390,11 @@ export default function ReviewView() {
   };
   const ruleGroup = (action: "accept" | "reject", g: ReviewGroup) =>
     g.filter &&
-    startRuling(action, { label: `the group ${groupLabel(g)}`, selection: { filter: g.filter }, confirm: true });
+    startRuling(action, {
+      label: t("knowledge.review.target.group", { group: groupLabel(g, t) }),
+      selection: { filter: g.filter },
+      confirm: true,
+    });
 
   let right: ReactNode;
   if (detail?.kind === "selection" && selected.size > 0) {
@@ -400,10 +407,18 @@ export default function ReviewView() {
         onClear={() => setSelected(new Set())}
         onFocus={focusProposal}
         onAccept={() =>
-          startRuling("accept", { label: `${selectedIds.length} selected`, selection: { ids: selectedIds }, confirm: true })
+          startRuling("accept", {
+            label: t("knowledge.review.target.selected", { count: selectedIds.length }),
+            selection: { ids: selectedIds },
+            confirm: true,
+          })
         }
         onReject={() =>
-          startRuling("reject", { label: `${selectedIds.length} selected`, selection: { ids: selectedIds }, confirm: true })
+          startRuling("reject", {
+            label: t("knowledge.review.target.selected", { count: selectedIds.length }),
+            selection: { ids: selectedIds },
+            confirm: true,
+          })
         }
       />
     );
@@ -452,11 +467,11 @@ export default function ReviewView() {
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <div className="console-segmented" role="group" aria-label="Scope">
+        <div className="console-segmented" role="group" aria-label={t("knowledge.review.scope.label")}>
           {(
             [
-              ["tenant", "tenant"],
-              ["user", "my documents"],
+              ["tenant", t("knowledge.review.scope.tenant")],
+              ["user", t("knowledge.review.scope.user")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -470,7 +485,7 @@ export default function ReviewView() {
             </button>
           ))}
         </div>
-        <div className="console-segmented" role="group" aria-label="View">
+        <div className="console-segmented" role="group" aria-label={t("knowledge.review.view.label")}>
           {(["groups", "list"] as const).map((v) => (
             <button
               key={v}
@@ -479,7 +494,7 @@ export default function ReviewView() {
               className={view === v ? "active" : undefined}
               onClick={() => setParam("view", v === "list" ? "list" : undefined)}
             >
-              {v}
+              {t(v === "list" ? "knowledge.review.view.list" : "knowledge.review.view.groups")}
             </button>
           ))}
         </div>
@@ -490,20 +505,22 @@ export default function ReviewView() {
             aria-expanded={filtersOpen}
             aria-controls="review-filter-form"
             onClick={() => setFiltersOpen(!filtersOpen)}
-            title="The queue's filters"
+            title={t("knowledge.review.toolbar.filtersTitle")}
           >
-            filters{filterCount > 0 ? ` (${filterCount})` : ""}
+            {filterCount > 0
+              ? t("knowledge.review.toolbar.filtersCount", { count: filterCount })
+              : t("knowledge.review.toolbar.filters")}
           </button>
           <button
             type="button"
             className="console-btn console-icon-btn"
-            aria-label="Reload"
-            title="Reload"
+            aria-label={t("knowledge.review.toolbar.reload")}
+            title={t("knowledge.review.toolbar.reload")}
             onClick={() => setReload((n) => n + 1)}
           >
             ↻
           </button>
-          <CollapseButton label="review queue" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("knowledge.review.page.queue")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       {filtersOpen && (
@@ -515,31 +532,35 @@ export default function ReviewView() {
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="find in the loaded proposals…"
-          aria-label="Find in the loaded proposals"
+          placeholder={t("knowledge.review.find.placeholder")}
+          aria-label={t("knowledge.review.find.label")}
           value={quick}
           onChange={(e) => setQuick(e.target.value)}
         />
       </div>
       <div className="review-result">
         <span className="settings-muted" role="status">
-          {summary ? `${total.toLocaleString("en-US")} match` : "counting…"}
+          {summary ? t("knowledge.review.result.match", { count: total }) : t("knowledge.review.result.counting")}
         </span>
         <button
           type="button"
           className="console-btn"
           disabled={total === 0 || busy}
-          onClick={() => startRuling("accept", { label: "all matching", selection: { filter }, confirm: true })}
+          onClick={() =>
+            startRuling("accept", { label: t("knowledge.review.target.allMatching"), selection: { filter }, confirm: true })
+          }
         >
-          {auditing ? "Confirm all matching" : "Accept all matching"}
+          {t(auditing ? "knowledge.review.result.confirmAll" : "knowledge.review.result.acceptAll")}
         </button>
         <button
           type="button"
           className="danger"
           disabled={total === 0 || busy}
-          onClick={() => startRuling("reject", { label: "all matching", selection: { filter }, confirm: true })}
+          onClick={() =>
+            startRuling("reject", { label: t("knowledge.review.target.allMatching"), selection: { filter }, confirm: true })
+          }
         >
-          {auditing ? "Overturn all matching…" : "Reject all matching…"}
+          {t(auditing ? "knowledge.review.result.overturnAll" : "knowledge.review.result.rejectAll")}
         </button>
         {selected.size > 0 && (
           <button
@@ -548,15 +569,14 @@ export default function ReviewView() {
             onClick={() => setDetail({ kind: "selection" })}
             aria-pressed={detail?.kind === "selection"}
           >
-            {selected.size.toLocaleString("en-US")} selected
+            {t("knowledge.review.result.selected", { count: selected.size })}
           </button>
         )}
       </div>
       {pendingAudit > 0 && !auditing && (
         <p className="review-audit-chip">
           <button type="button" className="review-link" onClick={() => applyFilter(auditFilter("pending"))}>
-            {pendingAudit.toLocaleString("en-US")} of the judge&rsquo;s acceptance{pendingAudit === 1 ? "" : "s"} await
-            {pendingAudit === 1 ? "s" : ""} your audit
+            {t("knowledge.review.result.auditChip", { count: pendingAudit })}
           </button>
         </p>
       )}
@@ -606,12 +626,12 @@ export default function ReviewView() {
   return (
     <div className="console-page review-page">
       <div className="console-title">
-        <h2>Review</h2>
-        <span className="settings-muted">proposed statements waiting for a ruling</span>
+        <h2>{t("knowledge.review.page.title")}</h2>
+        <span className="settings-muted">{t("knowledge.review.page.subtitle")}</span>
       </div>
       {scopeId && (
         <p className="review-warn console-notice">
-          Reviewing the user documents of <code>{scopeId}</code> (the subject picker&rsquo;s choice).
+          {t.rich("knowledge.review.page.reviewingUser", { subject: <code>{scopeId}</code> })}
         </p>
       )}
       {loadErr !== undefined && <div className="settings-error">{errText(loadErr)}</div>}
@@ -623,7 +643,7 @@ export default function ReviewView() {
         storageKey="loomcycle.split.review"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="review queue" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("knowledge.review.page.queue")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{right}</div>
