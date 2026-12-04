@@ -446,7 +446,7 @@ func TestCheckMessage_ComparesAChoicesNumberExactly(t *testing.T) {
 func TestEventLabels_NameWhatThePersonSaw(t *testing.T) {
 	tree := rendered(t, `{"id":"s","type":"screen","children":[
 	  {"id":"yes","type":"choice","label":"Yes","value":true,"on":{"press":{"event":"choose","wake":true}}},
-	  {"id":"go","type":"button","label":"Go\non","on":{"press":{"event":"go"}}},
+	  {"id":"go","type":"button","label":"Go\n\u202eon","on":{"press":{"event":"go"}}},
 	  {"id":"note","type":"text_input","placeholder":"Your note","on":{"submit":{"event":"note"}}},
 	  {"id":"pick","type":"choices","label":"Pets","options":[{"value":"cat","label":"Cat"},{"value":"dog","label":"Dog"}],"on":{"change":{"event":"pick"}}},
 	  {"id":"many","type":"choices","multiple":true,"options":[{"value":1,"label":"One"},{"value":2},{"value":3,"label":"Three"}],"on":{"change":{"event":"many"}}},

@@ -45,7 +45,8 @@ type Message struct {
 	Message string          `json:"message,omitempty"`
 	// Label and ValueLabel are the text the person saw where they acted
 	// (EventLabels), so a client can say "You chose: Yes". The core sets
-	// them from the stored tree; an event carrying other text is refused.
+	// them from the stored tree after the event passed CheckMessage; the
+	// check refusing labels that are not the tree's is a second guard.
 	Label      string `json:"label,omitempty"`
 	ValueLabel string `json:"value_label,omitempty"`
 }

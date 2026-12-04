@@ -83,11 +83,13 @@ func pickedLabels(n *Node, v json.RawMessage) string {
 	return oneLine(strings.Join(names, ", "))
 }
 
-// oneLine makes s one plain line: control characters and line breaks
-// become spaces, runs of space fold, and it is cut to MaxLabel characters.
+// oneLine makes s one plain line: control and format characters (bidi
+// overrides, zero-width marks) and line breaks become spaces, runs of space
+// fold, and it is cut to MaxLabel characters. A client writes it beside its
+// own text ("You chose: …"), where a bidi override would reorder that too.
 func oneLine(s string) string {
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 	}), " ")
 	if utf8.RuneCountInString(s) <= MaxLabel {
 		return s
