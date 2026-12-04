@@ -185,6 +185,48 @@ func checkHost(h *Host) error {
 	return nil
 }
 
+// MergeState is the state to keep when the page posts next over the stored
+// state prev (the state channel's last message, nil for none). A half the
+// post leaves out is kept from prev: a host-only post (the client's
+// context changed, no gesture) keeps the person's bound input, and a
+// local-only one keeps the host context. Several views of one surface each
+// post their own halves, so neither wipes what the other said. Of prev's
+// local, only the keys the tree t still binds, holding a value their input
+// could send, are kept, so a screen the agent replaced never blocks a later
+// post. An unreadable prev is ignored. The result is checked by
+// CheckMessage as any state is.
+func MergeState(t Tree, prev []byte, next State) State {
+	if prev == nil || (next.Local != nil && next.Host != nil) {
+		return next
+	}
+	var old State
+	if json.Unmarshal(prev, &old) != nil {
+		return next
+	}
+	if next.Host == nil {
+		next.Host = old.Host
+	}
+	if next.Local == nil && len(old.Local) > 0 && t.Root != nil {
+		inputs := map[string]*Node{}
+		walk(t.Root, nil, func(n, _ *Node) bool {
+			if n.Bind != "" {
+				inputs[n.Bind] = n
+			}
+			return true
+		})
+		kept := map[string]json.RawMessage{}
+		for k, v := range old.Local {
+			if in, ok := inputs[k]; ok && catalog[in.Type].value != nil && catalog[in.Type].value(in, v) == nil {
+				kept[k] = v
+			}
+		}
+		if len(kept) > 0 {
+			next.Local = kept
+		}
+	}
+	return next
+}
+
 // checkState checks the shell's state: each local key the bind key of an
 // input in the tree, holding a value that input could send; the host
 // context within small bounds. The agent reads it with Surface op=state.

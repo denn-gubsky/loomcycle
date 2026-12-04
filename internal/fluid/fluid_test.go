@@ -402,6 +402,39 @@ func TestCheckMessage_StateHoldsOnlyBoundValuesAndSmallHostContext(t *testing.T)
 	wantInvalid(t, CheckMessage(Tree{}, ChannelState, []byte(`{"fluid":1,"rev":0,"local":{"a":1}}`)), "no tree to bind")
 }
 
+// A state post replaces only the halves it carries: a host-only post (the
+// client's context, no gesture) keeps the person's bound input, a
+// local-only post keeps the host context, and a stored key the tree no
+// longer binds is dropped rather than left to refuse every later post.
+func TestMergeState_KeepsTheHalfAPostLeavesOut(t *testing.T) {
+	tr := rendered(t, inputs)
+	rev := 1
+	dark, light := &Host{ColorScheme: "dark"}, &Host{ColorScheme: "light"}
+	prev := []byte(`{"fluid":1,"rev":1,"local":{"pick":"cat","gone":"x","size":99},"host":{"color_scheme":"dark"}}`)
+	marshal := func(s State) string { b, _ := json.Marshal(s); return string(b) }
+
+	got := MergeState(tr, prev, State{Fluid: 1, Rev: &rev, Host: light})
+	if want := `{"fluid":1,"rev":1,"local":{"pick":"cat"},"host":{"color_scheme":"light"}}`; marshal(got) != want {
+		t.Errorf("host only = %s, want %s", marshal(got), want)
+	}
+	if err := CheckMessage(tr, ChannelState, []byte(marshal(got))); err != nil {
+		t.Errorf("the merged state is refused: %v", err)
+	}
+	got = MergeState(tr, prev, State{Fluid: 1, Rev: &rev, Local: map[string]json.RawMessage{"tame": json.RawMessage(`true`)}})
+	if want := `{"fluid":1,"rev":1,"local":{"tame":true},"host":{"color_scheme":"dark"}}`; marshal(got) != want {
+		t.Errorf("local only = %s, want %s", marshal(got), want)
+	}
+	both := State{Fluid: 1, Rev: &rev, Local: map[string]json.RawMessage{}, Host: dark}
+	if got := MergeState(tr, prev, both); marshal(got) != marshal(both) {
+		t.Errorf("a whole post = %s", marshal(got))
+	}
+	for _, p := range [][]byte{nil, []byte(`not json`)} {
+		if got := MergeState(tr, p, State{Fluid: 1, Rev: &rev, Host: light}); got.Local != nil || got.Host != light {
+			t.Errorf("prev %q: %s", p, marshal(got))
+		}
+	}
+}
+
 func TestSameJSON_ComparesByMeaning(t *testing.T) {
 	if !sameJSON([]byte(`1`), []byte(`1.0`)) || !sameJSON([]byte(`{"a":1,"b":2}`), []byte(`{"b":2,"a":1}`)) {
 		t.Fatal("equal values compared unequal")

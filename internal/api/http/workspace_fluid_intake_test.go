@@ -319,6 +319,49 @@ func TestFluidSurface_KeepsTheHostContextOnState(t *testing.T) {
 	}
 }
 
+// The page posts the client's context with no gesture of the person's, and
+// another view of the surface posts its own: a post keeps the stored half
+// it leaves out, so the person's bound input survives a host-only post. A
+// bound key the agent's new screen dropped no longer refuses the post.
+func TestFluidSurface_AHostPostKeepsThePersonsInput(t *testing.T) {
+	f := surfaceExposure(t, true)
+	post := func(body string) {
+		t.Helper()
+		if w := f.postAs(alice, intakeState, "application/json", body); w.Code != http.StatusAccepted {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	state := func() string {
+		t.Helper()
+		st := f.surfaceMessages(t, "state")
+		if len(st) != 1 {
+			t.Fatalf("state = %+v", st)
+		}
+		return string(st[0].Payload)
+	}
+	post(`{"local":{"note":"a ca"}}`)
+	post(`{"host":{"color_scheme":"dark","width":390}}`)
+	if got, want := state(), `{"fluid":1,"rev":3,"local":{"note":"a ca"},"host":{"color_scheme":"dark","width":390}}`; got != want {
+		t.Fatalf("after a host-only post: %s, want %s", got, want)
+	}
+	post(`{"local":{"note":"a cat"}}`)
+	if got, want := state(), `{"fluid":1,"rev":3,"local":{"note":"a cat"},"host":{"color_scheme":"dark","width":390}}`; got != want {
+		t.Fatalf("after a local-only post: %s, want %s", got, want)
+	}
+
+	// The agent shows a screen without the note: the stored note is
+	// dropped, and the client's next context still gets through.
+	next := `{"rev":4,"root":{"id":"s2","type":"screen","children":[{"id":"yes","type":"choice","value":true,"on":{"press":{"event":"choose","wake":true}}}]}}`
+	from := intakeTree
+	if ok, err := f.st.WorkspaceExposureSetTree(context.Background(), "acme", testExposureID, &from, &next); err != nil || !ok {
+		t.Fatalf("tree: %v, %v", ok, err)
+	}
+	post(`{"host":{"color_scheme":"light"}}`)
+	if got, want := state(), `{"fluid":1,"rev":4,"host":{"color_scheme":"light"}}`; got != want {
+		t.Fatalf("after the screen changed: %s, want %s", got, want)
+	}
+}
+
 // Without the link there is no one to publish for the person: refused,
 // never passed to the workspace. A page that is not a surface keeps every
 // path its own.

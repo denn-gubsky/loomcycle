@@ -41,6 +41,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // A surface's own paths, beside its page's files.
@@ -337,7 +338,7 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	if rest == fluidEventPath {
 		channel, body, err = fluidEventMessage(tree, raw)
 	} else {
-		channel, body, err = fluidStateMessage(tree, raw)
+		channel, body, err = fluidStateMessage(tree, raw, s.fluidStoredState(r.Context(), row))
 	}
 	switch {
 	case errors.Is(err, fluid.ErrNoNode):
@@ -382,9 +383,32 @@ func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 	return channel, body, fluid.CheckMessage(tree, channel, body)
 }
 
+// statePeeker reads a surface's stored state: the link's store, which is
+// the runtime's own and has it.
+type statePeeker interface {
+	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
+}
+
+// fluidStoredState is the surface's stored state message, nil for none or
+// when it cannot be read: the post then stands alone.
+func (s *Server) fluidStoredState(ctx context.Context, row store.WorkspaceRow) []byte {
+	p, ok := s.fluidLink.Store.(statePeeker)
+	if !ok {
+		return nil
+	}
+	msgs, err := p.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, fluid.ChannelState), store.MemoryScopeTenant, "", "", 50)
+	if err != nil || len(msgs) == 0 {
+		return nil
+	}
+	return msgs[len(msgs)-1].Payload
+}
+
 // fluidStateMessage builds the state message of the page's bound input and
-// host context, {local?, host?}, checked against the tree.
-func fluidStateMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
+// host context, {local?, host?}, merged into the stored state prev (a half
+// the post leaves out is kept, fluid.MergeState) and checked against the
+// tree. Two posts at once may both read the same prev; the later write
+// wins, which loses at most the other's half until its next post.
+func fluidStateMessage(tree fluid.Tree, raw, prev []byte) (string, []byte, error) {
 	var in struct {
 		Local map[string]json.RawMessage `json:"local,omitempty"`
 		Host  *fluid.Host                `json:"host,omitempty"`
@@ -393,7 +417,8 @@ func fluidStateMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 		return "", nil, err
 	}
 	rev := tree.Rev
-	body, err := json.Marshal(fluid.State{Fluid: fluid.Version, Rev: &rev, Local: in.Local, Host: in.Host})
+	st := fluid.MergeState(tree, prev, fluid.State{Fluid: fluid.Version, Rev: &rev, Local: in.Local, Host: in.Host})
+	body, err := json.Marshal(st)
 	if err != nil {
 		return "", nil, err
 	}
