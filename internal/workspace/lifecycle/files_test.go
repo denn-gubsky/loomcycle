@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -69,11 +70,38 @@ func workEntries(t *testing.T, f *fixture, id string) []string {
 	return out
 }
 
+// heapChildEnv marks the process that measures the heap: the test binary run
+// again for that one test.
+const heapChildEnv = "LOOMCYCLE_TEST_PUTGET_HEAP_CHILD"
+
 // A 100 MiB file goes in with put and out with get, byte for byte, while the
 // process's live heap (the core and the worker both run in it) grows by at
 // most gRPC's flow-control window and its buffers, not by the file: neither
 // end holds it.
+//
+// The heap is the process's, and Go cannot tell which goroutine allocated
+// it: measured beside the package's other tests, whatever their leftover
+// goroutines allocate counts against the bound (it failed so on #3317,
+// which changed nothing here). So the measurement runs in a process of its
+// own, the test binary run again for this test alone.
 func TestPutGet_A100MiBFileDoesNotGrowTheHeapByItsSize(t *testing.T) {
+	if os.Getenv(heapChildEnv) != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), heapChildEnv+"=1")
+		out, err := cmd.CombinedOutput()
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line, "heap") {
+				t.Log(strings.TrimSpace(line))
+			}
+		}
+		if err != nil {
+			t.Fatalf("the measuring process failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("the measuring process did not run the test:\n%s", out)
+		}
+		return
+	}
 	const size = 100 << 20
 	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
 	o := f.run(t, "alice")

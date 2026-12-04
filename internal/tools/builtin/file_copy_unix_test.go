@@ -9,10 +9,12 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -95,12 +97,39 @@ func (z *randomReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// heapChildEnv marks the process that measures the copy's heap: the test
+// binary run again for that one test.
+const heapChildEnv = "LOOMCYCLE_TEST_FILE_COPY_HEAP_CHILD"
+
 // A 100 MiB file copied out of a workspace into a volume streams through the
 // core: the process's heap (core and worker both run in it) grows by a few
 // MiB, not by the file, and the bytes arrive exactly.
+//
+// The heap is the process's, and Go cannot tell which goroutine allocated
+// it: measured beside the package's other tests, whatever their leftover
+// goroutines allocate counts against the bound (it failed by 0.3 MiB so, on
+// a PR that changed nothing here). So the measurement runs in a process of
+// its own, the test binary run again for this test alone.
 func TestFileCopy_A100MiBWorkspaceFileToAVolumeKeepsTheHeapSmall(t *testing.T) {
 	if testing.Short() {
 		t.Skip("moves 200 MiB")
+	}
+	if os.Getenv(heapChildEnv) != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), heapChildEnv+"=1")
+		out, err := cmd.CombinedOutput()
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line, "heap") || strings.Contains(line, "copy =") {
+				t.Log(strings.TrimSpace(line))
+			}
+		}
+		if err != nil {
+			t.Fatalf("the measuring process failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("the measuring process did not run the test:\n%s", out)
+		}
+		return
 	}
 	const size = 100 << 20
 	f := newFCFixture(t, inbox.Service{MaxFileBytes: 200 << 20}, lifecycle.Limits{})
