@@ -1330,6 +1330,34 @@ export function exportSnapshotURL(id: string): string {
   return baseURL + `/v1/_snapshots/${encodeURIComponent(id)}/export`;
 }
 
+// SnapshotDetail is one stored snapshot with its envelope: what GET
+// /v1/_snapshots/{id} returns.
+export interface SnapshotDetail extends SnapshotListEntry {
+  json_content: SnapshotEnvelope;
+}
+
+// SnapshotEnvelope is read loosely: the UI counts each section's rows and never
+// interprets a section's fields, so a section added later shows up unchanged.
+export interface SnapshotEnvelope {
+  schema_version?: number;
+  created_at?: string;
+  checksum?: string;
+  sections?: Record<string, unknown>;
+}
+
+export function getSnapshot(id: string): Promise<SnapshotDetail> {
+  return jsonFetch<SnapshotDetail>(`/v1/_snapshots/${encodeURIComponent(id)}`);
+}
+
+// restoreSnapshot restores a stored snapshot by id, the server reading the
+// envelope from its own store.
+export function restoreSnapshot(id: string, includeHistory = false): Promise<SnapshotRestoreResponse> {
+  return postJSON<SnapshotRestoreResponse>(
+    `/v1/_snapshots/${encodeURIComponent(id)}/restore`,
+    JSON.stringify({ include_history: includeHistory }),
+  );
+}
+
 export async function restoreSnapshotFromText(
   envelopeJSON: string,
   includeHistory = false,
