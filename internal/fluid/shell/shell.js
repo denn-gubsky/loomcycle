@@ -77,7 +77,9 @@
   function react(ops) {
     if (!Array.isArray(ops) || !tree) return false;
     const next = JSON.parse(JSON.stringify(tree));
-    for (const op of ops) if (!patchOp(next, op)) return false;
+    // The ops are copied too: an op's node spliced in by reference would let
+    // a later op change the stored tree's own reaction.
+    for (const op of JSON.parse(JSON.stringify(ops))) if (!patchOp(next, op)) return false;
     show(next);
     return true;
   }
@@ -424,7 +426,11 @@
     if (ahead) {
       let answer = null;
       try { answer = await res.clone().json(); } catch (_) { /* not JSON: not applied */ }
-      if (!answer || answer.reaction !== "applied") back();
+      if (!answer || answer.reaction !== "applied") {
+        back();
+        // The event still woke the agent: show that it is working.
+        if (h.wake && res.status === 202 && rev === sentRev) setWaiting(true);
+      }
     }
     if (res.status === 429) {
       setWaiting(false);
