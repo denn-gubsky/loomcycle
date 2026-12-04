@@ -1,14 +1,6 @@
-import { useEffect, useState } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { canSee, grantOf, hasTenantScope as principalHasTenantScope, surfacesOf } from "../lib/visibility";
 import { NAV_ITEMS } from "../components/navItems";
-import {
-  ConfigDeprecations,
-  ConfigTeamsResponse,
-  HealthResponse,
-  getConfigTeams,
-  getHealth,
-} from "../api";
 import { usePrincipal } from "../components/Layout";
 import { CredentialsPanel } from "../components/CredentialsPanel";
 import LanesView from "./LanesView";
@@ -21,6 +13,7 @@ import ErasureView from "./ErasureView";
 import PresetsView from "./PresetsView";
 import MaintenanceView from "./MaintenanceView";
 import RuntimeView from "./RuntimeView";
+import HealthView from "./HealthView";
 
 // The tenant's and the runtime's configuration pages — what the Settings hub
 // (the top bar's gear) used to hold as tabs. Each is now a page of its own in the
@@ -49,7 +42,7 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "presets", "maintenance"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "presets", "maintenance", "health"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
@@ -107,7 +100,7 @@ export default function SectionPage({ id }: { id: SectionId }) {
         {id === "runtime" && <RuntimeView />}
         {id === "lanes" && <LanesView />}
         {id === "maintenance" && <MaintenanceView />}
-        {id === "health" && <HealthSection />}
+        {id === "health" && <HealthView />}
       </div>
     </div>
   );
@@ -115,140 +108,3 @@ export default function SectionPage({ id }: { id: SectionId }) {
 
 // ─── Credentials (RFC AR) — the panel lives in ../components/CredentialsPanel
 // (shared with the standalone My Credentials page, RFC CN). ──────────────────
-
-
-// ─── Health ──────────────────────────────────────────────────────────────────
-
-function HealthSection() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [teams, setTeams] = useState<ConfigTeamsResponse | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  const refresh = async () => {
-    try {
-      setHealth(await getHealth());
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-    try {
-      setTeams(await getConfigTeams());
-    } catch {
-      // An older server has no such route: the panel shows liveness alone.
-      setTeams(null);
-    }
-  };
-
-  useEffect(() => {
-    refresh();
-  }, []);
-
-  return (
-    <div className="settings-panel">
-      <h2>Health</h2>
-      <p className="settings-help">
-        Liveness + the running binary version (the <code>health</code> /{" "}
-        <code>doctor</code> CLIs). For deeper checks (provider keys, storage), run{" "}
-        <code>loomcycle doctor</code> where the binary is available.
-      </p>
-      {err && <div className="settings-error">{err}</div>}
-      {health && (
-        <table className="settings-table">
-          <tbody>
-            <tr>
-              <td>status</td>
-              <td>
-                <span className={"status-pill status-" + (health.ok ? "ok" : "warn")}>
-                  {health.ok ? "ok" : "degraded"}
-                </span>
-              </td>
-            </tr>
-            <tr>
-              <td>version</td>
-              <td>
-                <code>{health.version || "unknown"}</code>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      )}
-      {teams && teams.teams.length > 0 && <ConfigTeamsTable teams={teams} />}
-      {teams?.deprecations && <DeprecationsList deprecations={teams.deprecations} />}
-      <button type="button" className="ghost-btn" onClick={refresh}>
-        refresh
-      </button>
-    </div>
-  );
-}
-
-// ConfigTeamsTable lists the teams of the server's configuration (RFC GS) and
-// whether each was written into the shared tier. The boot only logs a name
-// conflict or a refused team; this is where an operator sees one later.
-// DeprecationsList shows what v1.172.0 removed that stored definitions still
-// name (RFC GW P15 Q3): the runs on this replica whose definition named a
-// removed tool or field and ran without it. The config list is empty on a
-// v1.172.0 server (a config naming a removed item does not load) and is shown
-// only if a server sends lines. Nothing when neither has any.
-function DeprecationsList({ deprecations }: { deprecations: ConfigDeprecations }) {
-  const config = deprecations.config ?? [];
-  const runs = deprecations.runs ?? [];
-  if (config.length === 0 && runs.length === 0) return null;
-  return (
-    <>
-      <h3>Removed items still named by stored definitions</h3>
-      <p className="settings-help">
-        These were removed in v1.172.0. A run whose definition names one runs without it; fork the definition
-        without it. <code>docs/MIGRATING-FROM-BASH.md</code> maps each to its replacement.
-      </p>
-      {config.length > 0 && (
-        <ul className="deprecations-config">
-          {config.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      )}
-      {runs.length > 0 && (
-        <table className="settings-table deprecations-runs">
-          <tbody>
-            {runs.map((r) => (
-              <tr key={r.kind + ":" + r.name}>
-                <td>
-                  <code>{r.name}</code>
-                </td>
-                <td>
-                  {r.count} {r.count === 1 ? "run" : "runs"} on this replica
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </>
-  );
-}
-
-function ConfigTeamsTable({ teams }: { teams: ConfigTeamsResponse }) {
-  return (
-    <>
-      <h3>Configured teams</h3>
-      {teams.reconcile_error && <div className="settings-error">{teams.reconcile_error}</div>}
-      <table className="settings-table">
-        <tbody>
-          {teams.teams.map((t) => (
-            <tr key={t.name}>
-              <td>
-                <code>{t.name}</code>
-              </td>
-              <td>
-                <span className={"status-pill status-" + (t.status === "written" ? "ok" : "warn")}>
-                  {t.status.replace("_", " ")}
-                </span>
-                {t.detail && <div className="settings-help">{t.detail}</div>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </>
-  );
-}
