@@ -10153,3 +10153,11 @@ button.danger:disabled {
   overflow: auto;
   padding: 12px;
 }
+
+/* Maintenance page: the target-tenant field in the group list's toolbar. */
+.maintenance-tenant {
+  flex: 1;
+  min-width: 10ch;
+  height: 26px;
+  padding: 2px 8px;
+}
