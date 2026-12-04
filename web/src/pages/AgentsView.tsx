@@ -8,6 +8,7 @@ import { buildTree } from "../components/AgentsTree";
 import { breadcrumbAncestors, paneRunId, selectedRowKey, type RunSelection } from "../lib/runLineage";
 import Splitter from "../components/Splitter";
 import { PaneRail, usePersistedFlag } from "../components/console/parts";
+import { useRunsT } from "../i18n/runs";
 
 // AgentsView is the v0.8.20 split-view replacement for the
 // sequential RunList → AgentDetail navigation. Two side-by-side
@@ -28,6 +29,7 @@ import { PaneRail, usePersistedFlag } from "../components/console/parts";
 const REFRESH_MS = 3_000;
 
 export default function AgentsView() {
+  const t = useRunsT();
   const userId = useRunsUserId();
   // Super-admin tenant-focus; "" = the caller's own scope. Threaded into
   // the run listing so an admin's tenant switcher narrows the runs view.
@@ -119,7 +121,7 @@ export default function AgentsView() {
     return (
       <div>
         <div className="empty">
-          <p>Enter a <code>user_id</code> in the top bar to see runs.</p>
+          <p>{t.rich("runs.list.noUser", { field: <code>{"user_id"}</code> })}</p>
         </div>
         {hasSelection && (
           <RunDetail agents={[]} runId={detailRunId} agentId={selectedAgentId} onSelect={setSelected} />
@@ -132,8 +134,8 @@ export default function AgentsView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Runs</h2>
-        <span className="settings-muted">every run for {userId}, child runs under the run that started them</span>
+        <h2>{t("runs.list.title")}</h2>
+        <span className="settings-muted">{t("runs.list.subtitle", { user: userId })}</span>
       </div>
       <Splitter
         className="console-split agents-view"
@@ -143,7 +145,7 @@ export default function AgentsView() {
         storageKey="loomcycle.split.agents"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="run list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("runs.common.runList")} onExpand={() => setTreeHidden(false)} />}
       >
         <AgentsTreePanel
           agents={agents}
@@ -169,10 +171,7 @@ export default function AgentsView() {
             />
           ) : (
             <div className="console-detail-body">
-              <p className="settings-help">
-                Select a run on the left to see its transcript, the memory and channels it used, and the questions
-                it asked. Pick a status above the list to see other runs; running runs refresh every few seconds.
-              </p>
+              <p className="settings-help">{t("runs.list.help")}</p>
             </div>
           )}
         </div>

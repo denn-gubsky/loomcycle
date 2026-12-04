@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { deleteConfiguredRun, updateConfiguredRun, type Agent } from "../api";
 import { draftPromptText, draftSettings } from "../lib/draft";
+import { useRunsT } from "../i18n/runs";
 
 // DraftPanel is the detail pane for a CONFIGURED run — created, not started.
 // Nothing has run: it holds no slot and no budget. The operator can edit the
@@ -20,6 +21,7 @@ export default function DraftPanel({
   onDraftChange: (draft: Record<string, unknown>) => void;
   onDiscarded: () => void;
 }) {
+  const t = useRunsT();
   const stored = draftPromptText(agent.draft);
   const [prompt, setPrompt] = useState(stored ?? "");
   const [saving, setSaving] = useState(false);
@@ -40,7 +42,7 @@ export default function DraftPanel({
 
   const save = async () => {
     if (!prompt.trim()) {
-      setErr("The prompt cannot be empty.");
+      setErr(t("runs.draft.empty"));
       return;
     }
     setSaving(true);
@@ -72,15 +74,13 @@ export default function DraftPanel({
   return (
     <div className="draft-panel">
       <div className="draft-panel-head">
-        <strong>Draft — not started</strong>
-        <span className="draft-panel-hint">
-          Nothing has run yet: it holds no slot and no budget until you start it.
-        </span>
+        <strong>{t("runs.draft.title")}</strong>
+        <span className="draft-panel-hint">{t("runs.draft.hint")}</span>
       </div>
 
       {stored !== null ? (
         <div className="library-form-row">
-          <label htmlFor="draft-prompt">prompt</label>
+          <label htmlFor="draft-prompt">{t("runs.common.prompt")}</label>
           <textarea
             id="draft-prompt"
             className="library-prompt-textarea"
@@ -91,15 +91,12 @@ export default function DraftPanel({
           />
         </div>
       ) : (
-        <div className="draft-panel-hint">
-          This draft's prompt is not plain text (several segments, images or untrusted blocks), so it is not
-          editable here. Edit it through the API.
-        </div>
+        <div className="draft-panel-hint">{t("runs.draft.notPlain")}</div>
       )}
 
       {Object.keys(settings).length > 0 && (
         <details className="draft-panel-settings">
-          <summary>runs with</summary>
+          <summary>{t("runs.draft.settings")}</summary>
           <pre className="mono">{JSON.stringify(settings, null, 2)}</pre>
         </details>
       )}
@@ -109,30 +106,30 @@ export default function DraftPanel({
       <div className="run-form-actions">
         {stored !== null && (
           <button type="button" disabled={!dirty || saving || busy} onClick={save}>
-            {saving ? "Saving…" : "Save prompt"}
+            {saving ? t("runs.common.saving") : t("runs.draft.save")}
           </button>
         )}
         {dirty ? (
-          <button type="button" className="primary" disabled title="Save or undo your edit first">
-            Start
+          <button type="button" className="primary" disabled title={t("runs.draft.start.dirty")}>
+            {t("runs.draft.start")}
           </button>
         ) : (
           <Link className="resume-btn" to={startHref}>
-            Start
+            {t("runs.draft.start")}
           </Link>
         )}
         {confirmDiscard ? (
           <>
             <button type="button" className="cancel-btn" disabled={busy} onClick={discard}>
-              {busy ? "Discarding…" : "Confirm discard"}
+              {busy ? t("runs.draft.discarding") : t("runs.draft.confirmDiscard")}
             </button>
             <button type="button" disabled={busy} onClick={() => setConfirmDiscard(false)}>
-              Keep it
+              {t("runs.draft.keep")}
             </button>
           </>
         ) : (
           <button type="button" className="cancel-btn" disabled={saving} onClick={() => setConfirmDiscard(true)}>
-            Discard
+            {t("runs.draft.discard")}
           </button>
         )}
       </div>

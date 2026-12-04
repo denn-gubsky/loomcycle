@@ -3,6 +3,7 @@
 // loomcycle store.
 import { shell } from "./uk/shell";
 import { nav } from "./uk/nav";
+import { runs } from "./uk/runs";
 import { cost } from "./uk/cost";
 
-export const messages = { ...shell, ...nav, ...cost };
+export const messages = { ...shell, ...nav, ...runs, ...cost };
