@@ -80,3 +80,39 @@ export function laneSummary(kind: string, l: LaneStat): string {
     `${l.grants} grants, ${l.preemptions} preemptions`
   );
 }
+
+// providerQueued is everything a provider holds back: the calls queued in its
+// lanes and those waiting for their model to be admitted. Its tree row marks it.
+export function providerQueued(p: ProviderGateStat): number {
+  let n = p.model_waiters ?? 0;
+  for (const l of Object.values(p.lanes ?? {})) n += l.queued;
+  return n;
+}
+
+// providerLoad is a provider row's count: its chat lane against the cap, or, for
+// a provider that caps only models in flight, how many models are computing.
+export function providerLoad(p: ProviderGateStat): string {
+  const chat = p.lanes?.chat;
+  if (chat) return laneActive(chat);
+  const lanes = sortedLanes(p);
+  if (lanes.length > 0) return laneActive(lanes[0]![1]);
+  const n = Object.keys(p.models_in_flight ?? {}).length;
+  return `${n} model${n === 1 ? "" : "s"}`;
+}
+
+// The tree's selection: the run queue, a provider, or one of its lanes.
+export type LaneKey = { kind: "queue" } | { kind: "provider"; id: string } | { kind: "lane"; id: string; lane: string };
+
+export function laneKeyString(k: LaneKey): string {
+  return k.kind === "queue" ? "queue" : k.kind === "provider" ? `p:${k.id}` : `l:${k.id}:${k.lane}`;
+}
+
+// resolveSelection falls back to the run queue when the selected provider or
+// lane is no longer in the stats (a provider's lanes are built on first use).
+export function resolveSelection(k: LaneKey, stats: ConcurrencyStatsResponse): LaneKey {
+  if (k.kind === "queue") return k;
+  const p = stats.providers?.[k.id];
+  if (!p) return { kind: "queue" };
+  if (k.kind === "lane" && !p.lanes?.[k.lane]) return { kind: "provider", id: k.id };
+  return k;
+}
