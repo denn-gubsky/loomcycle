@@ -217,6 +217,7 @@ type AgentWorkspace struct {
 	Durable   bool     `yaml:"durable"`
 	Roots     bool     `yaml:"roots"`
 	Link      bool     `yaml:"link"`
+	Surface   bool     `yaml:"surface"`
 	Egress    []string `yaml:"egress"`
 	Engine    string   `yaml:"engine"`
 	// Toolchains: RFC HH §4; checked by config.ValidateAgentWorkspace.
@@ -227,9 +228,9 @@ func (w *AgentWorkspace) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			switch k := n.Content[i].Value; k {
-			case "ops", "open", "share", "expose", "connect", "durable", "templates", "roots", "link", "egress", "engine", "toolchains":
+			case "ops", "open", "share", "expose", "connect", "durable", "templates", "roots", "link", "surface", "egress", "engine", "toolchains":
 			default:
-				return fmt.Errorf("workspace: unknown key %q (the block takes: connect, durable, egress, engine, expose, link, open, ops, roots, share, templates, toolchains)", k)
+				return fmt.Errorf("workspace: unknown key %q (the block takes: connect, durable, egress, engine, expose, link, open, ops, roots, share, surface, templates, toolchains)", k)
 			}
 		}
 	}

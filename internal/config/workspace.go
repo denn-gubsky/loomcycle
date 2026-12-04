@@ -95,7 +95,34 @@ type WorkspaceConfig struct {
 	// link its applications reach them through (RFC HL §2 to §5). Off
 	// unless enabled.
 	Link WorkspaceLinkConfig `yaml:"link,omitempty"`
+	// Surface is `workspace.surface`: FluidUI surfaces, pages the runtime's
+	// shell renders from an agent's UI tree (RFC HM). Off unless enabled.
+	Surface WorkspaceSurfaceConfig `yaml:"surface,omitempty"`
 }
+
+// WorkspaceSurfaceConfig is `workspace.surface` (RFC HM §8): whether an
+// agent with the surface grant may open a FluidUI surface, and how large
+// the tree it sends may grow. A surface is also a workspace with declared
+// channels and an exposed port, so workspace.link and workspace.expose must
+// be on as well.
+type WorkspaceSurfaceConfig struct {
+	// Enabled lets an agent with the surface grant open surfaces. Off by
+	// default.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// MaxTreeBytes bounds a surface's tree as stored. Default 256 KiB.
+	MaxTreeBytes int `yaml:"max_tree_bytes,omitempty"`
+	// MaxNodes bounds the nodes of a surface's tree. Default 2000.
+	MaxNodes int `yaml:"max_nodes,omitempty"`
+}
+
+// The workspace.surface defaults and bounds. They are the fluid package's
+// (internal/fluid), restated because config imports no runtime package.
+const (
+	DefaultWorkspaceSurfaceMaxTreeBytes = 256 << 10
+	MaxWorkspaceSurfaceMaxTreeBytes     = 1 << 20
+	DefaultWorkspaceSurfaceMaxNodes     = 2000
+	MaxWorkspaceSurfaceMaxNodes         = 10000
+)
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
 // with the link grant may declare channels on a workspace it opens, how
@@ -443,6 +470,12 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	if w.Link.MaxChannels == 0 {
 		w.Link.MaxChannels = DefaultWorkspaceLinkMaxChannels
 	}
+	if w.Surface.MaxTreeBytes == 0 {
+		w.Surface.MaxTreeBytes = DefaultWorkspaceSurfaceMaxTreeBytes
+	}
+	if w.Surface.MaxNodes == 0 {
+		w.Surface.MaxNodes = DefaultWorkspaceSurfaceMaxNodes
+	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
 	}
@@ -631,6 +664,9 @@ func validateWorkspace(c *Config) error {
 	if err := validateWorkspaceLink(w.Link); err != nil {
 		return err
 	}
+	if err := validateWorkspaceSurface(w.Surface); err != nil {
+		return err
+	}
 	if v := w.MCP.IdleReleaseS; v < 0 || v > maxWorkspaceMCPSeconds {
 		return fmt.Errorf("workspace.mcp.idle_release_s: %d is out of range (1 to %d)", v, maxWorkspaceMCPSeconds)
 	}
@@ -795,6 +831,9 @@ func (w *WorkspaceConfig) UnmarshalYAML(n *yaml.Node) error {
 	if err := strictKeys(valueOf(n, "link"), "workspace.link", nil, reflect.TypeOf(WorkspaceLinkConfig{})); err != nil {
 		return err
 	}
+	if err := strictKeys(valueOf(n, "surface"), "workspace.surface", nil, reflect.TypeOf(WorkspaceSurfaceConfig{})); err != nil {
+		return err
+	}
 	type plain WorkspaceConfig
 	return n.Decode((*plain)(w))
 }
@@ -863,6 +902,18 @@ func validateWorkspaceLink(l WorkspaceLinkConfig) error {
 	}
 	if l.MaxHoldS != nil && (*l.MaxHoldS < 0 || *l.MaxHoldS > MaxWorkspaceLinkMaxHoldS) {
 		return fmt.Errorf("workspace.link.max_hold_s: %d is out of range (0 to %d, 30 days; 0 turns the hold off)", *l.MaxHoldS, MaxWorkspaceLinkMaxHoldS)
+	}
+	return nil
+}
+
+// validateWorkspaceSurface refuses a workspace.surface bound out of range;
+// zero is the default.
+func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
+	if b := s.MaxTreeBytes; b < 0 || (b > 0 && b < 1024) || b > MaxWorkspaceSurfaceMaxTreeBytes {
+		return fmt.Errorf("workspace.surface.max_tree_bytes: %d is out of range (0 for the default %d, or 1024 to %d)", b, DefaultWorkspaceSurfaceMaxTreeBytes, MaxWorkspaceSurfaceMaxTreeBytes)
+	}
+	if n := s.MaxNodes; n < 0 || n > MaxWorkspaceSurfaceMaxNodes {
+		return fmt.Errorf("workspace.surface.max_nodes: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceMaxNodes, MaxWorkspaceSurfaceMaxNodes)
 	}
 	return nil
 }

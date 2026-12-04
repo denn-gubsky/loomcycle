@@ -507,6 +507,9 @@ export const registry: Catalog = {
   "agentdef.workspace.link.label": "Зв’язок",
   "agentdef.workspace.link.hint":
     "Дозволяє оголошувати канали на відкритому ним робочому просторі, через які застосунки робочого простору надсилають йому повідомлення; потребує ввімкненого workspace.link.",
+  "agentdef.workspace.surface.label": "Поверхня",
+  "agentdef.workspace.surface.hint":
+    "Дозволяє відкривати поверхню FluidUI: сторінку, яку середовище виконання малює з дерева інтерфейсу агента і чиї події доходять до нього; потребує також open, link та expose, а ще ввімкненого workspace.surface.",
   "agentdef.workspace.egress.label": "Маршрути вихідного трафіку",
   "agentdef.workspace.egress.hint":
     "Маршрути вихідного трафіку, через які відкритий ним робочий простір може виходити в мережу, наприклад pypi, pypi-files.",
