@@ -52,6 +52,12 @@ export const shell: Translations<typeof en> = {
   "shell.language.betaMark": "бета",
   "shell.language.beta": "Переклад у бета-версії: ще не перекладені сторінки показано англійською.",
 
+  "console.collapsePane": "Згорнути {label}",
+  "console.showPane": "Показати {label}",
+  "console.expandRow": "розгорнути",
+  "console.collapseRow": "згорнути",
+  "console.breadcrumb": "Навігаційний ланцюжок",
+
   "shell.account.menu": "Обліковий запис",
 
   "pause.confirm":

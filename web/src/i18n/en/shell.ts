@@ -53,6 +53,14 @@ export const shell = {
   "shell.language.betaMark": "beta",
   "shell.language.beta": "Translations are in beta: pages not translated yet show in English.",
 
+  // The two-pane consoles' shared parts (components/console/parts.tsx). A
+  // page passes {label} worded to follow the verb ("the volume list").
+  "console.collapsePane": "Collapse the {label}",
+  "console.showPane": "Show the {label}",
+  "console.expandRow": "expand",
+  "console.collapseRow": "collapse",
+  "console.breadcrumb": "Breadcrumb",
+
   // The account menu.
   "shell.account.menu": "Account",
 
