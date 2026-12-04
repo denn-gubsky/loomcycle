@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import ErrorNotice from "../../components/ErrorNotice";
 import { forbiddenKind } from "../../lib/apiError";
+import { useKnowledgeT } from "../../i18n/knowledge";
 import {
   type DiffOntologyReleasesResult,
   type GetOntologyReleaseResult,
@@ -15,11 +16,12 @@ import {
 } from "../../api";
 import {
   diffRows,
+  diffChangeLabel,
   diffSideLabel,
   diffSummary,
   previousRelease,
   refusalText,
-  releaseReasonLabel,
+  releaseReasonIn,
   releaseTime,
   releasesRefused,
 } from "../../lib/ontologyReleaseDiff";
@@ -35,16 +37,13 @@ import {
 // every page shows it (ErrorNotice), and the releases routes' own 403 (`forbidden`,
 // which ErrorNotice does not know) in the same "Not permitted" form, saying why.
 function ReleasesError({ error }: { error: unknown }) {
+  const t = useKnowledgeT();
   if (!forbiddenKind(error) && releasesRefused(error)) {
     const message = refusalText(error);
     return (
       <div className="acl-denied" role="alert">
-        <div className="acl-denied-head">Not permitted</div>
-        <div>
-          Releases are read by an admin or a tenant operator. A release keeps the
-          ontology&rsquo;s text after an edit or an erasure removed it, so it is not offered to
-          a member.
-        </div>
+        <div className="acl-denied-head">{t("knowledge.ontology.releases.notPermitted")}</div>
+        <div>{t("knowledge.ontology.releases.refused")}</div>
         {message && <div className="settings-muted">{message}</div>}
       </div>
     );
@@ -77,32 +76,30 @@ function RollbackPlanView({
   onApply: () => void;
   onCancel: () => void;
 }) {
+  const t = useKnowledgeT();
   const rows = rollbackPlanRows(plan);
-  const warning = rollbackRiskWarning(plan);
+  const warning = rollbackRiskWarning(plan, t);
+  const s = String(seq);
   return (
-    <div className="ontology-rollback" role="region" aria-label="rollback plan">
-      <h4>Roll back to release {seq}: the plan</h4>
+    <div className="ontology-rollback" role="region" aria-label={t("knowledge.ontology.rollback.aria")}>
+      <h4>{t("knowledge.ontology.rollback.title", { seq: s })}</h4>
       {replanned && (
         <p className="ontology-warn" role="status">
-          The ontology changed after the plan you read, so the rollback was not applied. This is
-          the plan as it stands now; read it again before applying.
+          {t("knowledge.ontology.rollback.replanned")}
         </p>
       )}
-      <p className="settings-help">
-        Nothing has been written. Applying makes the ontology in force declare what release {seq}{" "}
-        declared, through the same checks as a direct edit, and takes a release of the result.
-      </p>
+      <p className="settings-help">{t("knowledge.ontology.rollback.nothingWritten", { seq: s })}</p>
       {rows.length === 0 ? (
-        <p className="settings-muted">The ontology already declares what release {seq} declared: nothing to roll back.</p>
+        <p className="settings-muted">{t("knowledge.ontology.rollback.nothing", { seq: s })}</p>
       ) : (
         <table className="settings-table ontology-rollback-plan">
           <thead>
             <tr>
-              <th>change</th>
-              <th>entry</th>
-              <th>risk</th>
-              <th>what rests on it</th>
-              <th>notes</th>
+              <th>{t("knowledge.ontology.rollback.col.change")}</th>
+              <th>{t("knowledge.ontology.rollback.col.entry")}</th>
+              <th>{t("knowledge.ontology.rollback.col.risk")}</th>
+              <th>{t("knowledge.ontology.rollback.col.rests")}</th>
+              <th>{t("knowledge.ontology.rollback.col.notes")}</th>
             </tr>
           </thead>
           <tbody>
@@ -117,7 +114,9 @@ function RollbackPlanView({
                   {r.effects.length > 0 ? (
                     r.effects.map((e) => <div key={e}>{e}</div>)
                   ) : (
-                    <span className="settings-muted">{r.uncounted ? "not counted" : "nothing"}</span>
+                    <span className="settings-muted">
+                      {r.uncounted ? t("knowledge.ontology.rollback.notCounted") : t("knowledge.ontology.rollback.nothingRests")}
+                    </span>
                   )}
                 </td>
                 <td>
@@ -139,22 +138,22 @@ function RollbackPlanView({
       )}
       {!plan.complete && (
         <p className="ontology-warn">
-          Not every scope could be counted ({plan.scopes_skipped ?? 0} skipped); the counts may be low.
+          {t("knowledge.ontology.rollback.scopesSkipped", { skipped: plan.scopes_skipped ?? 0 })}
         </p>
       )}
       {(plan.new_issues ?? []).map((i) => (
         <p className="ontology-warn" key={i}>
-          After the rollback: {i}
+          {t("knowledge.ontology.rollback.after", { issue: i })}
         </p>
       ))}
       <div className="settings-row-actions">
         {rows.length > 0 && (
           <button type="button" disabled={busy} onClick={onApply}>
-            {busy ? "Applying…" : `Apply rollback to release ${seq}`}
+            {busy ? t("knowledge.ontology.rollback.applying") : t("knowledge.ontology.rollback.apply", { seq: s })}
           </button>
         )}{" "}
         <button type="button" className="ghost-btn" disabled={busy} onClick={onCancel}>
-          cancel
+          {t("knowledge.ontology.rollback.cancel")}
         </button>
       </div>
     </div>
@@ -163,13 +162,14 @@ function RollbackPlanView({
 
 // RollbackStepList names the writes a rollback made.
 function RollbackStepList({ steps }: { steps: OntologyRollbackStep[] }) {
-  if (steps.length === 0) return <p className="settings-muted">No write was made.</p>;
+  const t = useKnowledgeT();
+  if (steps.length === 0) return <p className="settings-muted">{t("knowledge.ontology.rollback.noWrite")}</p>;
   return (
     <ul className="ontology-rollback-applied">
       {steps.map((s, i) => (
         <li key={`${s.entry}-${i}`}>
           {s.op} <code>{s.name || s.entry}</code>
-          {s.new_id && <span className="settings-muted"> (added back as {s.new_id})</span>}
+          {s.new_id && <span className="settings-muted">{t("knowledge.ontology.rollback.addedBack", { id: s.new_id })}</span>}
         </li>
       ))}
     </ul>
@@ -178,18 +178,21 @@ function RollbackStepList({ steps }: { steps: OntologyRollbackStep[] }) {
 
 // RollbackOutcome is what the apply did, or why it stopped.
 function RollbackOutcome({ state, onClose }: { state: RollbackState; onClose: () => void }) {
+  const t = useKnowledgeT();
   if ("plan" in state) return null;
   const close = (
     <button type="button" className="ghost-btn" onClick={onClose}>
-      close
+      {t("knowledge.ontology.releases.close")}
     </button>
   );
   if ("refused" in state) {
     const partial = state.refused.code === "partially_applied";
     return (
-      <div className="ontology-rollback" role="region" aria-label="rollback result">
+      <div className="ontology-rollback" role="region" aria-label={t("knowledge.ontology.rollback.resultAria")}>
         <h4>
-          {partial ? `Rollback to release ${state.seq} stopped part of the way` : `Rollback to release ${state.seq} refused`}{" "}
+          {partial
+            ? t("knowledge.ontology.rollback.partial", { seq: String(state.seq) })
+            : t("knowledge.ontology.rollback.refused", { seq: String(state.seq) })}{" "}
           {close}
         </h4>
         <p className="settings-error">
@@ -198,10 +201,7 @@ function RollbackOutcome({ state, onClose }: { state: RollbackState; onClose: ()
         </p>
         {partial && (
           <>
-            <p className="settings-help">
-              Another write changed the ontology while the rollback ran, so it stopped. These writes
-              were applied and stay; roll back to the release again to plan what is left.
-            </p>
+            <p className="settings-help">{t("knowledge.ontology.rollback.partialHelp")}</p>
             <RollbackStepList steps={state.applied ?? []} />
           </>
         )}
@@ -209,29 +209,30 @@ function RollbackOutcome({ state, onClose }: { state: RollbackState; onClose: ()
     );
   }
   const rep = state.report;
-  const mismatch = rollbackMatchesText(rep);
+  const mismatch = rollbackMatchesText(rep, t);
   return (
-    <div className="ontology-rollback" role="region" aria-label="rollback result">
+    <div className="ontology-rollback" role="region" aria-label={t("knowledge.ontology.rollback.resultAria")}>
       <h4>
-        Rolled back to release {rep.release} {close}
+        {t("knowledge.ontology.rollback.done", { seq: String(rep.release) })} {close}
       </h4>
       <p>
         {rep.matches ? (
-          <span className="settings-flash">The ontology in force declares exactly what the release did.</span>
+          <span className="settings-flash">{t("knowledge.ontology.rollback.matches")}</span>
         ) : (
           <span className="ontology-warn">{mismatch}</span>
         )}
       </p>
       <p className="settings-muted">
-        content version <code>{rep.content_version || "—"}</code>; the release&rsquo;s{" "}
-        <code>{rep.release_content_version || "—"}</code>
+        {t.rich("knowledge.ontology.rollback.versions", {
+          current: <code>{rep.content_version || "—"}</code>,
+          release: <code>{rep.release_content_version || "—"}</code>,
+        })}
       </p>
-      {rep.rollback_release ? <p>Release {rep.rollback_release} was taken of the rolled-back ontology.</p> : null}
+      {rep.rollback_release ? (
+        <p>{t("knowledge.ontology.rollback.taken", { seq: String(rep.rollback_release) })}</p>
+      ) : null}
       {(rep.rename_jobs ?? []).length > 0 && (
-        <p className="settings-help">
-          A class rename started a rename job; it carries the rename through the stored rows, shown
-          above.
-        </p>
+        <p className="settings-help">{t("knowledge.ontology.rollback.renameJob")}</p>
       )}
       <RollbackStepList steps={rep.applied ?? []} />
       {[...(rep.warnings ?? []), ...(rep.notes ?? [])].map((n) => (
@@ -256,6 +257,7 @@ export default function OntologyReleasesTab({
   canRollBack: boolean;
   onRolledBack: () => void;
 }) {
+  const t = useKnowledgeT();
   const [releases, setReleases] = useState<OntologyRelease[] | null>(null);
   const [listErr, setListErr] = useState<unknown>(null);
   const [viewed, setViewed] = useState<GetOntologyReleaseResult | null>(null);
@@ -344,44 +346,40 @@ export default function OntologyReleasesTab({
     });
 
   if (listErr) return <ReleasesError error={listErr} />;
-  if (releases === null) return <p className="settings-muted">Reading releases…</p>;
+  if (releases === null) return <p className="settings-muted">{t("knowledge.ontology.releases.reading")}</p>;
 
-  const rows = diff ? diffRows(diff) : [];
+  const rows = diff ? diffRows(diff, t) : [];
   return (
     <>
       <p className="settings-help">
-        A <strong>release</strong> is a copy of the ontology the runtime takes each time it is
-        confirmed and each time an accepted change is applied; before either, a{" "}
-        <em>catch-up</em> release records an edit made since the last one. Every fact, statement
-        and annotation written under the ontology carries the <strong>content version</strong> it
-        was written under, so a release says what that version declared. The newest 50 are kept.
-        Compare two to see each entry that was added, removed or changed — a rename is one changed
-        entry, matched by its chunk.
+        {t.rich("knowledge.ontology.releases.help", {
+          release: <strong>{t("knowledge.ontology.releases.helpRelease")}</strong>,
+          catchUp: <em>{t("knowledge.ontology.releases.helpCatchUp")}</em>,
+          contentVersion: <strong>{t("knowledge.ontology.releases.helpContentVersion")}</strong>,
+        })}
         {canRollBack && (
           <>
             {" "}
-            <strong>Roll back to this release</strong> plans the changes that make the ontology in
-            force declare what that release declared and shows them; nothing is written until you
-            apply the plan.
+            {t.rich("knowledge.ontology.releases.helpRollback", {
+              rollBack: <strong>{t("knowledge.ontology.releases.helpRollBackTitle")}</strong>,
+            })}
           </>
         )}
       </p>
 
       {releases.length === 0 ? (
-        <p className="settings-muted">
-          No release yet. The first is taken when the ontology is confirmed.
-        </p>
+        <p className="settings-muted">{t("knowledge.ontology.releases.none")}</p>
       ) : (
         <>
           <table className="settings-table ontology-releases">
             <thead>
               <tr>
                 <th>#</th>
-                <th>taken</th>
-                <th>reason</th>
-                <th>content version</th>
-                <th>by</th>
-                <th>entries</th>
+                <th>{t("knowledge.ontology.releases.col.taken")}</th>
+                <th>{t("knowledge.ontology.releases.col.reason")}</th>
+                <th>{t("knowledge.ontology.releases.col.contentVersion")}</th>
+                <th>{t("knowledge.ontology.releases.col.by")}</th>
+                <th>{t("knowledge.ontology.releases.col.entries")}</th>
                 <th />
               </tr>
             </thead>
@@ -392,20 +390,17 @@ export default function OntologyReleasesTab({
                   <tr key={r.seq}>
                     <td>{r.seq}</td>
                     <td>{releaseTime(r.created_at)}</td>
-                    <td>{releaseReasonLabel(r.reason)}</td>
+                    <td>{releaseReasonIn(r.reason, t)}</td>
                     <td>
                       <code>{r.content_version || "—"}</code>
                       {currentVersion && r.content_version === currentVersion && (
-                        <span className="settings-flash"> in force</span>
+                        <span className="settings-flash">{t("knowledge.ontology.releases.inForce")}</span>
                       )}
                       {r.redacted && (
                         <>
                           {" "}
-                          <span
-                            className="chunk-badge"
-                            title="A subject erasure redacted this release: its copy no longer hashes to the content version it records."
-                          >
-                            redacted
+                          <span className="chunk-badge" title={t("knowledge.ontology.releases.redactedTitle")}>
+                            {t("knowledge.ontology.releases.redacted")}
                           </span>
                         </>
                       )}
@@ -414,7 +409,7 @@ export default function OntologyReleasesTab({
                     <td>{r.entries}</td>
                     <td className="settings-row-actions">
                       <button type="button" className="ghost-btn" disabled={busy} onClick={() => view(r.seq)}>
-                        view
+                        {t("knowledge.ontology.releases.view")}
                       </button>
                       {prev && (
                         <button
@@ -423,7 +418,7 @@ export default function OntologyReleasesTab({
                           disabled={busy}
                           onClick={() => compare(prev.seq, r.seq)}
                         >
-                          diff from {prev.seq}
+                          {t("knowledge.ontology.releases.diffFrom", { seq: String(prev.seq) })}
                         </button>
                       )}
                       <button
@@ -432,17 +427,17 @@ export default function OntologyReleasesTab({
                         disabled={busy}
                         onClick={() => compare(r.seq, "current")}
                       >
-                        diff to current
+                        {t("knowledge.ontology.releases.diffCurrent")}
                       </button>
                       {canRollBack && (
                         <button
                           type="button"
                           className="ghost-btn"
                           disabled={busy}
-                          aria-label={`Roll back to release ${r.seq}`}
+                          aria-label={t("knowledge.ontology.releases.rollBackAria", { seq: String(r.seq) })}
                           onClick={() => planRollback(r.seq)}
                         >
-                          roll back to this release
+                          {t("knowledge.ontology.releases.rollBack")}
                         </button>
                       )}
                     </td>
@@ -454,36 +449,36 @@ export default function OntologyReleasesTab({
 
           <div className="settings-row">
             <label>
-              from{" "}
+              {t("knowledge.ontology.releases.from")}{" "}
               <select
-                aria-label="from release"
+                aria-label={t("knowledge.ontology.releases.fromAria")}
                 value={from ?? ""}
                 onChange={(e) => setFrom(Number(e.target.value))}
               >
                 {releases.map((r) => (
                   <option key={r.seq} value={r.seq}>
-                    release {r.seq}
+                    {t("knowledge.ontology.releases.release", { seq: String(r.seq) })}
                   </option>
                 ))}
               </select>
             </label>{" "}
             <label>
-              to{" "}
+              {t("knowledge.ontology.releases.to")}{" "}
               <select
-                aria-label="to release"
+                aria-label={t("knowledge.ontology.releases.toAria")}
                 value={String(to)}
                 onChange={(e) => setTo(e.target.value === "current" ? "current" : Number(e.target.value))}
               >
-                <option value="current">the ontology in force</option>
+                <option value="current">{t("knowledge.ontology.releases.inForceOption")}</option>
                 {releases.map((r) => (
                   <option key={r.seq} value={r.seq}>
-                    release {r.seq}
+                    {t("knowledge.ontology.releases.release", { seq: String(r.seq) })}
                   </option>
                 ))}
               </select>
             </label>{" "}
             <button type="button" disabled={busy || from === null} onClick={() => from !== null && compare(from, to)}>
-              Compare
+              {t("knowledge.ontology.releases.compare")}
             </button>
           </div>
         </>
@@ -506,11 +501,17 @@ export default function OntologyReleasesTab({
       {diff && (
         <div className="ontology-release-diff">
           <h4>
-            From {diffSideLabel(diff.from)} to {diffSideLabel(diff.to)}: {diffSummary(diff)}
+            {t("knowledge.ontology.releases.diffTitle", {
+              from: diffSideLabel(diff.from, t),
+              to: diffSideLabel(diff.to, t),
+              summary: diffSummary(diff, t),
+            })}
           </h4>
           <p className="settings-muted">
-            content version <code>{diff.from.content_version || "—"}</code> →{" "}
-            <code>{diff.to.content_version || "—"}</code>
+            {t.rich("knowledge.ontology.releases.contentVersion", {
+              from: <code>{diff.from.content_version || "—"}</code>,
+              to: <code>{diff.to.content_version || "—"}</code>,
+            })}
           </p>
           {(diff.issues ?? []).map((i) => (
             <p className="ontology-warn" key={i}>
@@ -521,10 +522,10 @@ export default function OntologyReleasesTab({
             <table className="settings-table ontology-compare">
               <thead>
                 <tr>
-                  <th>entry</th>
-                  <th>field</th>
-                  <th>before</th>
-                  <th>after</th>
+                  <th>{t("knowledge.ontology.releases.col.entry")}</th>
+                  <th>{t("knowledge.ontology.releases.col.field")}</th>
+                  <th>{t("knowledge.ontology.releases.col.before")}</th>
+                  <th>{t("knowledge.ontology.releases.col.after")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -535,7 +536,7 @@ export default function OntologyReleasesTab({
                         <td rowSpan={Math.max(row.lines.length, 1)}>
                           <code>{row.name}</code>{" "}
                           <span className="settings-muted">
-                            {row.kind} · {row.change}
+                            {row.kind} · {diffChangeLabel(row.change, t)}
                           </span>
                         </td>
                       )}
@@ -554,15 +555,18 @@ export default function OntologyReleasesTab({
       {viewed && (
         <div className="ontology-release-view">
           <h4>
-            Release {viewed.release.seq} — {releaseReasonLabel(viewed.release.reason)},{" "}
-            {releaseTime(viewed.release.created_at)}{" "}
+            {t("knowledge.ontology.releases.viewTitle", {
+              seq: String(viewed.release.seq),
+              reason: releaseReasonIn(viewed.release.reason, t),
+              time: releaseTime(viewed.release.created_at),
+            })}{" "}
             <button type="button" className="ghost-btn" onClick={() => setViewed(null)}>
-              close
+              {t("knowledge.ontology.releases.close")}
             </button>
           </h4>
           {viewed.plan_summary && (
             <details className="settings-help">
-              <summary>The plan of the change it applied</summary>
+              <summary>{t("knowledge.ontology.releases.planSummary")}</summary>
               <pre className="ontology-evidence">{JSON.stringify(viewed.plan_summary, null, 2)}</pre>
             </details>
           )}

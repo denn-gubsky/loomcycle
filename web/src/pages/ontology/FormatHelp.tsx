@@ -1,41 +1,57 @@
+import { useKnowledgeT } from "../../i18n/knowledge";
+
 // OntologyFormatHelp states the document's format rather than leaving it to be inferred
 // from a template — guessing it was half of the report that the ontology was unusable.
 export default function OntologyFormatHelp() {
+  const t = useKnowledgeT();
   return (
     <details className="settings-help">
-      <summary>How the document is written</summary>
+      <summary>{t("knowledge.ontology.format.summary")}</summary>
       <p>
-        <strong>Sections.</strong> Each top-level heading may open a section by putting{" "}
-        <code>@section classes</code>, <code>relations</code>, <code>schemes</code> or{" "}
-        <code>instances</code> on its first line. A document with no <code>@section</code> is
-        all classes.
+        <strong>{t("knowledge.ontology.format.sectionsTitle")}</strong>{" "}
+        {t.rich("knowledge.ontology.format.sections", {
+          classes: <code>{"@section classes"}</code>,
+          relations: <code>{"relations"}</code>,
+          schemes: <code>{"schemes"}</code>,
+          instances: <code>{"instances"}</code>,
+          section: <code>{"@section"}</code>,
+        })}
       </p>
       <p>
-        <strong>Classes.</strong> A heading names a class and each <code>- `field`</code>{" "}
-        bullet declares a field; prose around them is documentation. Nest a heading to make a
-        subclass: it inherits every field above it, and a search for the general class also
-        finds the specific ones. Reuse a standard type&rsquo;s name to override it.{" "}
-        A class under <code>Document</code> types documents rather than facts, with{" "}
-        <code>@title_pattern</code>, <code>@identifier_pattern</code>,{" "}
-        <code>@citation_grammar</code> and <code>@anchor_grammar</code>.
+        <strong>{t("knowledge.ontology.format.classesTitle")}</strong>{" "}
+        {t.rich("knowledge.ontology.format.classes", {
+          field: <code>{"- `field`"}</code>,
+          document: <code>{"Document"}</code>,
+          titlePattern: <code>{"@title_pattern"}</code>,
+          identifierPattern: <code>{"@identifier_pattern"}</code>,
+          citationGrammar: <code>{"@citation_grammar"}</code>,
+          anchorGrammar: <code>{"@anchor_grammar"}</code>,
+        })}
       </p>
       <p>
-        <strong>Grammars</strong> sit in the classes section under a heading{" "}
-        <code>grammar:&lt;name&gt;</code>, one rule per line: <code>pattern:</code> and{" "}
-        <code>resolve:</code> for citations, <code>scope: &lt;pattern&gt; =&gt; &lt;alt&gt; |
-        &lt;alt&gt;</code> and <code>anchor: …</code> to key a document&rsquo;s parts.
+        <strong>{t("knowledge.ontology.format.grammarsTitle")}</strong>{" "}
+        {t.rich("knowledge.ontology.format.grammars", {
+          heading: <code>{"grammar:<name>"}</code>,
+          pattern: <code>{"pattern:"}</code>,
+          resolve: <code>{"resolve:"}</code>,
+          scope: <code>{"scope: <pattern> => <alt> | <alt>"}</code>,
+          anchor: <code>{"anchor: …"}</code>,
+        })}
       </p>
       <p>
-        <strong>Relations</strong> nest as sub-kinds (<em>amends</em> under <em>changes</em>);{" "}
-        <strong>schemes</strong> nest concepts broader to narrower, without inheritance;{" "}
-        <strong>instances</strong> are the real organisations, units and posts, each naming its
-        class with <code>@a &lt;class&gt;</code>, adopted into memory on confirm.
+        <strong>{t("knowledge.ontology.format.relationsTitle")}</strong>{" "}
+        {t.rich("knowledge.ontology.format.relations", {
+          amends: <em>{t("knowledge.ontology.format.amends")}</em>,
+          changes: <em>{t("knowledge.ontology.format.changes")}</em>,
+          schemesTitle: <strong>{t("knowledge.ontology.format.schemesTitle")}</strong>,
+          instancesTitle: <strong>{t("knowledge.ontology.format.instancesTitle")}</strong>,
+          a: <code>{"@a <class>"}</code>,
+        })}
       </p>
       <p>
-        Changes take effect on the next run once the document is confirmed. Revise the document
-        in place: a replacement document gives every concept a new id. Each confirm and each
-        applied change keeps a copy of the ontology as a release, listed and compared under{" "}
-        <em>releases</em>.
+        {t.rich("knowledge.ontology.format.effect", {
+          releases: <em>{t("knowledge.ontology.format.releases")}</em>,
+        })}
       </p>
     </details>
   );
