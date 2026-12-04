@@ -185,6 +185,22 @@ func (h *Handler) PublishPerson(ctx context.Context, row store.WorkspaceRow, cha
 // throttled event never moves the surface's tree. A nil beforeWrite is
 // PublishPerson.
 func (h *Handler) PublishPersonAfter(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string, beforeWrite func(context.Context)) Answer {
+	return h.publishForSurface(ctx, row, channel, body, wsspec.PersonPublisher(subject), beforeWrite)
+}
+
+// PublishComponent publishes an event a custom component of the surface
+// emitted on the page of the person subject (RFC HM Amendment 3), checked
+// by the intake against the component's node. It is held as PublishPerson
+// is, and published as wsspec.ComponentPublisher(subject): the agent's code
+// may emit with no gesture of the person's, so a listener's delivery says
+// component, never person.
+func (h *Handler) PublishComponent(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string) Answer {
+	return h.publishForSurface(ctx, row, channel, body, wsspec.ComponentPublisher(subject), nil)
+}
+
+// publishForSurface is the core's own publish on a surface's channel, under
+// one of its reserved publishers.
+func (h *Handler) publishForSurface(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, publisher string, beforeWrite func(context.Context)) Answer {
 	if row.Channels == nil || len(*row.Channels) == 0 {
 		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
 	}
@@ -198,7 +214,7 @@ func (h *Handler) PublishPersonAfter(ctx context.Context, row store.WorkspaceRow
 		}
 		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
 	}
-	return h.gateAndWrite(ctx, row, ch, channel, body, wsspec.PersonPublisher(subject), beforeWrite)
+	return h.gateAndWrite(ctx, row, ch, channel, body, publisher, beforeWrite)
 }
 
 // gateAndWrite applies the channel's rate and the workspace's wake bound to

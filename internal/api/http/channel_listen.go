@@ -460,10 +460,14 @@ func (l *runListener) stopIfAny() {
 }
 
 // deliveryPublisher is the publisher a listener's delivery names: the
-// person's own id for a message the core published for them (its kind says
-// so), the stored id otherwise.
+// person's own id for a message the core published for them or for a
+// custom component on their page (the kind, person or component, tells the
+// two apart), the stored id otherwise.
 func deliveryPublisher(p string) string {
 	if person, ok := wsspec.PersonOf(p); ok {
+		return person
+	}
+	if person, ok := wsspec.ComponentOf(p); ok {
 		return person
 	}
 	return p
