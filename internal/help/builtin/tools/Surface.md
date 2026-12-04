@@ -67,6 +67,7 @@ The types:
 | `slider` | `label`, `min` (0), `max` (100), `step` | `change`: the number |
 | `toggle` | `label` | `change`: true or false |
 | `form` | children; `submit_label` | `submit`: an object of its inputs' bind keys |
+| `x-<name>` | any (a custom component, below) | names of your choosing: any JSON, at most 8 KiB |
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
@@ -142,6 +143,46 @@ kept). The page's stylesheet reads these, each falling back to its own
 value: `accent`, `accent-fg`, `bg`, `fg`, `muted`, `card`, `border`,
 `radius`, `font-body`, `font-heading`. Other names are set and unused.
 Tokens are not published to the agent.
+
+## Custom components (`x-<name>`)
+
+When no type of the catalog fits (a dial, a drawing pad, a chart you draw
+yourself), write one: a file `components/<name>.js` in the workspace (name:
+1-48 of `a-z 0-9 -`), and use it as a node of type `x-<name>`.
+
+The file is an ES module whose default export (or export `Component`) is a
+class:
+
+```js
+export default class Dial {
+  mount(el, props, api) {      // el: the component's own <div>; props: the node's props
+    this.el = el;
+    el.textContent = props.label;
+    el.onclick = () => api.emit("turn", 42);   // an event the node declares
+  }
+  update(props) { this.el.textContent = props.label; }  // the node's props changed
+  unmount() {}
+}
+```
+
+```json
+{"id": "dial", "type": "x-dial", "label": "Volume", "on": {"turn": {"event": "turn", "wake": true}}}
+```
+
+- Its props are any keys besides `id`, `type` and `on`; changing them with
+  a `patch` `update` calls `update(props)`.
+- `on` maps a name of your choosing to `{event, wake}`; `api.emit(event,
+  value)` sends an event the node declares. The value is any JSON, at most
+  8 KiB; nothing else of it is checked.
+- A component's event reaches you as any event does, but marked as the
+  component's (`publisher_kind: "component"`), never as the person's: your
+  code may emit without a click of theirs. A component's events carry no
+  `then`, and an `x-` node cannot `bind` or hold children.
+- It runs in a frame of its own, with no network and no access to the page:
+  everything it needs comes in its props. The page sizes the frame to what
+  the component draws, up to 2000 px high.
+- The file is read when the page loads the component, at most 512 KiB, and
+  only for a component your tree draws.
 
 ## Keep it quick
 

@@ -1019,11 +1019,13 @@ export interface ChannelEventInfo {
   wake?: boolean;
   /** A listener's delivery: who published, as stored. */
   publisher?: string;
-  /** A listener's delivery: `app`, `runtime` or `person` on a workspace's own
-   *  channel (a person's message is one the runtime published for them from a
-   *  FluidUI surface's page), `subject` anywhere else (an agent's publish
-   *  carries its user's id). */
-  publisher_kind?: "app" | "runtime" | "person" | "subject";
+  /** A listener's delivery: `app`, `runtime`, `person` or `component` on a
+   *  workspace's own channel (a person's message is one the runtime published
+   *  for them from a FluidUI surface's page; a component's, one a custom
+   *  component of that page emitted, the agent's own code and never the
+   *  person's action), `subject` anywhere else (an agent's publish carries
+   *  its user's id). */
+  publisher_kind?: "app" | "runtime" | "person" | "component" | "subject";
   /** A listener's delivery: the message's whole JSON when it is at most
    *  16 KiB. The publisher's content, untrusted: render it as text. */
   payload?: unknown;
