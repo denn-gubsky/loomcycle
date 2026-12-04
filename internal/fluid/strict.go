@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The checks read a message with encoding/json, which takes the last of two
@@ -50,7 +51,7 @@ func scanValue(dec *json.Decoder, depth int) error {
 				return invalidf("JSON: %v", err)
 			}
 			key, _ := kt.(string)
-			folded := strings.ToLower(key)
+			folded := foldKey(key)
 			if seen[folded] {
 				return invalidf("key %q appears twice (keys are compared ignoring case)", key)
 			}
@@ -97,13 +98,38 @@ func decodeNumbers(raw json.RawMessage) (any, bool) {
 	return v, true
 }
 
-// maxExponent bounds a number's exponent before it is read exactly: big.Rat
-// expands 1e1000000000 in full, which a forged message must not make the
-// core do. No value a surface sends needs more.
-const maxExponent = 400
+// foldKey folds a key the way encoding/json matches a field name: each rune
+// to the smallest member of its Unicode simple-fold orbit. Lower-casing is
+// not enough: "ſ" (U+017F) is lower case already, yet encoding/json reads
+// "hoſt" as "host".
+func foldKey(key string) string {
+	var b strings.Builder
+	for _, r := range key {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < least {
+				least = f
+			}
+		}
+		b.WriteRune(least)
+	}
+	return b.String()
+}
+
+// maxExponent and maxNumberLength bound a number before it is read exactly:
+// big.Rat expands 1e1000000000 in full, and parses a 64 KiB digit string
+// once per option compared, which a forged message must not make the core
+// do. No value a surface sends needs more.
+const (
+	maxExponent     = 400
+	maxNumberLength = 100
+)
 
 func exactNumber(n json.Number) (*big.Rat, bool) {
 	s := string(n)
+	if len(s) > maxNumberLength {
+		return nil, false
+	}
 	if i := strings.IndexAny(s, "eE"); i >= 0 {
 		exp, err := strconv.Atoi(strings.TrimPrefix(s[i+1:], "+"))
 		if err != nil || exp > maxExponent || exp < -maxExponent {
