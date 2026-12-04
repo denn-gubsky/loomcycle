@@ -1,22 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Navigate, useParams } from "react-router-dom";
 import { canSee, grantOf, hasTenantScope as principalHasTenantScope, surfacesOf } from "../lib/visibility";
 import { NAV_ITEMS } from "../components/navItems";
 import {
   ConfigDeprecations,
   ConfigTeamsResponse,
   HealthResponse,
-  MemoryOrphanReport,
   PresetUnit,
-  RuntimeStateResponse,
   getConfigTeams,
   getEnvTemplate,
   getHealth,
-  getRuntimeState,
   listPresets,
-  pauseRuntime,
-  repairTenantMemory,
-  resumeRuntime,
   showPreset,
 } from "../api";
 import { usePrincipal } from "../components/Layout";
@@ -28,6 +22,8 @@ import RoutingView from "./RoutingView";
 import TelemetryView from "./TelemetryView";
 import RetentionView from "./RetentionView";
 import ErasureView from "./ErasureView";
+import MaintenanceView from "./MaintenanceView";
+import RuntimeView from "./RuntimeView";
 
 // The tenant's and the runtime's configuration pages — what the Settings hub
 // (the top bar's gear) used to hold as tabs. Each is now a page of its own in the
@@ -56,7 +52,7 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "maintenance"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
@@ -111,9 +107,9 @@ export default function SectionPage({ id }: { id: SectionId }) {
         {id === "retention" && <RetentionView />}
         {id === "erasure" && <ErasureView />}
         {id === "presets" && <PresetsSection />}
-        {id === "runtime" && <RuntimeSection />}
+        {id === "runtime" && <RuntimeView />}
         {id === "lanes" && <LanesView />}
-        {id === "maintenance" && <MaintenanceSection />}
+        {id === "maintenance" && <MaintenanceView />}
         {id === "health" && <HealthSection />}
       </div>
     </div>
@@ -208,287 +204,6 @@ function PresetsSection() {
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-// ─── Runtime (pause / resume / state) ────────────────────────────────────────
-
-// ─── Maintenance: legacy-tenant memory repair ────────────────────────────────
-
-// MaintenanceSection repairs memory rows stranded at the legacy "" tenant.
-//
-// RFC BL added tenant_id to the memory table without backfilling pre-existing
-// rows, so anything written before that upgrade is unreadable from a
-// tenant-scoped session. It presents as corruption rather than as an access
-// problem: Document keeps chunk BODIES there but chunk STRUCTURE in SQL Memory,
-// which is not partitioned the same way, so an affected document still lists,
-// still opens, and still exports as a full heading tree with empty sections.
-//
-// This lives in the UI because the deployments most likely to be affected are
-// appliance-style ones with no shell — the alternative is hand-writing a
-// collision-aware UPDATE against a live database.
-function MaintenanceSection() {
-  // Deliberately NOT prefilled from the principal. A legacy/open-mode token
-  // reports tenant "default", which holds none of the stranded rows — prefilling
-  // it would put a plausible-but-wrong destination one click from Apply. The
-  // tenantless discovery call below reports the real candidates instead.
-  const [tenant, setTenant] = useState("");
-  const [candidates, setCandidates] = useState<string[]>([]);
-  const [report, setReport] = useState<MemoryOrphanReport | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  // Discovery: what is stranded, and which tenants could own it. Cannot write.
-  const discover = useCallback(async () => {
-    try {
-      const r = await repairTenantMemory("", true);
-      setCandidates(r.candidate_tenants ?? []);
-      setReport(r);
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    discover();
-  }, [discover]);
-
-  const run = async (dryRun: boolean) => {
-    if (busy) return;
-    if (!dryRun) {
-      const n = report ? report.orphaned - report.collisions : 0;
-      if (!confirm(`Move ${n} memory row(s) onto tenant "${tenant}"? Collisions and global-scope rows are left untouched. This rewrites rows in place.`)) {
-        return;
-      }
-    }
-    setBusy(true);
-    try {
-      const r = await repairTenantMemory(tenant, dryRun);
-      setReport(r);
-      setErr(null);
-      setFlash(
-        r.applied
-          ? `repaired: ${r.moved} row(s) moved onto ${r.tenant}`
-          : `previewed ${r.tenant}: nothing written`,
-      );
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Nothing movable = nothing to apply: all orphans collide, or there are none.
-  const movable = report ? report.orphaned - report.collisions : 0;
-
-  return (
-    <div className="settings-panel">
-      <h2>Maintenance</h2>
-      <p className="settings-help">
-        Re-stamp memory rows stranded at the legacy tenant. Upgrading to v1.33.0
-        partitioned memory by tenant without moving the rows already in it, so
-        anything written earlier is invisible to a tenant-scoped session —
-        documents open with empty sections, and older agent memory reads as
-        absent. Nothing was deleted.
-      </p>
-      <div className="settings-row">
-        <label>
-          Target tenant
-          {candidates.length > 0 ? (
-            <select value={tenant} onChange={(e) => setTenant(e.target.value)}>
-              <option value="">select…</option>
-              {candidates.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              value={tenant}
-              onChange={(e) => setTenant(e.target.value)}
-              placeholder="tenant id"
-            />
-          )}
-        </label>
-        <button type="button" onClick={() => run(true)} disabled={busy || !tenant}>
-          Preview
-        </button>
-        <button
-          type="button"
-          onClick={() => run(false)}
-          disabled={busy || !tenant || movable <= 0}
-          title={movable <= 0 ? "Preview first — nothing movable found" : undefined}
-        >
-          Apply
-        </button>
-      </div>
-      {err && <div className="settings-error">{err}</div>}
-      {flash && <div className="settings-flash">{flash}</div>}
-      {report && (
-        <>
-          <div className="settings-muted">
-            {report.orphaned === 0 ? (
-              <>Nothing stranded — this deployment is not affected.</>
-            ) : (
-              <>
-                {report.orphaned} stranded · {report.collisions} collision(s)
-                skipped · {report.skipped_global} global row(s) left in place
-                {report.applied && <> · {report.moved} moved</>}
-              </>
-            )}
-          </div>
-          {report.collisions > 0 && (
-            <p className="settings-help">
-              A collision means the target tenant already holds a row for the
-              same key. Those are never merged — which side should win depends on
-              content the server cannot judge, and overwriting would destroy live
-              data. Nothing is lost; inspect them directly.
-            </p>
-          )}
-          {report.groups && report.groups.length > 0 && (
-            <table className="settings-table">
-              <thead>
-                <tr>
-                  <th>scope</th>
-                  <th>scope_id</th>
-                  <th>rows</th>
-                  <th>collisions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {report.groups.map((g) => (
-                  <tr key={g.scope + "/" + g.scope_id}>
-                    <td>{g.scope}</td>
-                    <td>{g.scope_id}</td>
-                    <td>{g.rows}</td>
-                    <td>{g.collisions}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {report.groups && report.groups.length > 1 && (
-            <p className="settings-help">
-              More than one scope_id is stranded. If they belong to different
-              tenants, applying here would move them all to{" "}
-              <code>{tenant}</code> — the legacy partition records no owner, so
-              check before applying.
-            </p>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-function RuntimeSection() {
-  const [state, setState] = useState<RuntimeStateResponse | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const refresh = async () => {
-    try {
-      setState(await getRuntimeState());
-      setUnavailable(false);
-      setErr(null);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes("503")) setUnavailable(true);
-      else setErr(msg);
-    }
-  };
-
-  useEffect(() => {
-    refresh();
-    const t = setInterval(refresh, 5_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const doPause = async () => {
-    if (busy) return;
-    if (!confirm("Pause the runtime? Each in-flight run finishes the call it is in and parks at its next step; nothing is cancelled. New runs return 503 until you resume.")) {
-      return;
-    }
-    setBusy(true);
-    try {
-      const r = await pauseRuntime();
-      setState({ state: r.state as RuntimeStateResponse["state"], paused_runs_count: r.paused_runs_count });
-      setFlash(`paused (${r.duration_ms} ms, ${r.paused_runs_count} paused runs)`);
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const doResume = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const r = await resumeRuntime();
-      setState({ state: r.state as RuntimeStateResponse["state"], paused_runs_count: 0 });
-      setFlash(`resumed (${r.resumed_runs_count} runs released)`);
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="settings-panel">
-      <h2>Runtime</h2>
-      <p className="settings-help">
-        Quiesce the runtime for a maintenance window or a consistent snapshot
-        (the <code>pause</code> / <code>resume</code> CLI). Paused: new runs
-        return 503; in-flight runs park at a safe boundary.
-      </p>
-      {unavailable ? (
-        <div className="settings-muted">
-          Pause/resume is not wired on this instance.
-        </div>
-      ) : (
-        <>
-          <div className="runtime-state">
-            state:{" "}
-            <span className={"status-pill status-" + (state?.state === "running" ? "ok" : "warn")}>
-              {state?.state ?? "…"}
-            </span>
-            {state && state.paused_runs_count > 0 && (
-              <span className="settings-muted"> · {state.paused_runs_count} paused runs</span>
-            )}
-          </div>
-          <div className="settings-row-actions">
-            <button type="button" className="ghost-btn danger" disabled={busy || state?.state !== "running"} onClick={doPause}>
-              pause
-            </button>
-            <button type="button" className="primary-btn" disabled={busy || state?.state === "running"} onClick={doResume}>
-              resume
-            </button>
-          </div>
-          {flash && <div className="settings-flash">{flash}</div>}
-        </>
-      )}
-      {err && <div className="settings-error">{err}</div>}
-
-      <h3 className="settings-subhead">Snapshots</h3>
-      <p className="settings-help">
-        Capture / restore runtime state for HA and migration.{" "}
-        <Link to="/snapshots">Open the Snapshots page →</Link>
-      </p>
-      <h3 className="settings-subhead">Audit</h3>
-      <p className="settings-help">
-        Token mint/rotate/retire and other admin actions are recorded.{" "}
-        <Link to="/audit">Open the Audit log →</Link>
-      </p>
     </div>
   );
 }

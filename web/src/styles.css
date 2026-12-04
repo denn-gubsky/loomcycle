@@ -2010,71 +2010,6 @@ button.primary:disabled {
   font-size: 12px;
 }
 
-/* v0.8.17 SnapshotsView — admin page for capture / restore / export. */
-.snapshots-view {
-  padding: 16px 24px;
-}
-.snapshots-view .toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-.snapshots-view .toolbar .meta {
-  display: flex;
-  gap: 12px;
-  color: var(--fg-soft);
-  font-size: 13px;
-}
-.snapshot-actions {
-  display: flex;
-  gap: 24px;
-  padding: 12px 16px;
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.snapshot-actions .capture,
-.snapshot-actions .restore {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.snapshot-actions label {
-  font-size: 13px;
-  color: var(--fg-soft);
-}
-.snapshot-actions input[type="text"] {
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
-  border-radius: 4px;
-  font-family: inherit;
-  font-size: 13px;
-  min-width: 220px;
-}
-.snapshot-actions input[type="file"] {
-  font-size: 13px;
-}
-.snapshot-actions button {
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  background: var(--bg-soft-2);
-  color: var(--fg);
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 13px;
-}
-.snapshot-actions button:hover:not(:disabled) {
-  border-color: var(--running);
-}
-.snapshot-actions button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
 .flash-ok {
   background: rgba(74, 222, 128, 0.12);
   border: 1px solid rgba(74, 222, 128, 0.35);
@@ -2111,55 +2046,21 @@ button.primary:disabled {
   color: var(--fg-soft);
   font-size: 12px;
 }
-.snapshots-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
+/* The Snapshots page's capture form, under its list toolbar. */
+.snapshot-capture input {
+  flex: 1;
+  min-width: 10ch;
+  height: 26px;
+  padding: 2px 8px;
 }
-.snapshots-table th,
-.snapshots-table td {
-  text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+.snapshot-flash {
+  margin-bottom: var(--lc-space-2);
 }
-.snapshots-table th {
-  font-weight: 600;
-  color: var(--fg-soft);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+.snapshot-flash .snapshot-dismiss {
+  margin-top: var(--lc-space-1);
 }
-.snapshots-table td.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-}
-.snapshots-table td.actions {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-.snapshots-table td.actions a,
-.snapshots-table td.actions .link-btn {
-  color: var(--running);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  text-decoration: underline;
-  font-size: 13px;
-  font-family: inherit;
-}
-.snapshots-table td.actions a:hover,
-.snapshots-table td.actions .link-btn:hover {
-  color: var(--fg);
-}
-.snapshots-table .empty {
-  color: var(--fg-soft);
-  text-align: center;
-  font-style: italic;
-}
-.snapshots-table .muted {
-  color: var(--fg-soft);
+.snapshot-empty-sections {
+  font-size: var(--lc-text-xs);
 }
 
 /* v0.8.21 Splitter — draggable resizable two-pane container used by
@@ -2285,17 +2186,7 @@ button.primary:disabled {
   word-break: break-word;
 }
 
-.activity-toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.activity-toolbar-label {
-  color: var(--fg-soft);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
+/* Activity (/activity): the window switch, the chart and its legend. */
 .mode-tabs {
   display: flex;
   background: var(--bg);
@@ -2322,100 +2213,37 @@ button.primary:disabled {
   background: var(--bg-soft-2);
   color: var(--fg);
 }
-.toggle {
-  background: var(--bg);
-  color: var(--fg-soft);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 10px;
-  font-size: 12px;
-  font-family: var(--mono);
-  cursor: pointer;
+.activity-chart {
+  min-height: 280px;
 }
-.toggle.on {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
-}
-.toggle:hover:not(:disabled):not(.disabled) {
-  background: var(--bg-soft-2);
-  color: var(--fg);
-}
-.toggle.on:hover {
-  background: var(--accent);
-  color: white;
-}
-.toggle:disabled,
-.toggle.disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.activity-toolbar-status {
-  margin-left: auto;
-  color: var(--fg-soft);
-  font-size: 11px;
-  font-family: var(--mono);
-}
-
-.activity-grid {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-  gap: 12px;
-  padding-bottom: 12px;
-}
-
-.chart-card {
-  background: var(--bg-soft);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 220px;
-}
-.chart-card-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-.chart-card-title {
-  font-size: 13px;
-  color: var(--fg);
-  font-weight: 600;
-}
-.chart-card-current {
-  font-family: var(--mono);
-  font-size: 13px;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-.chart-card-body {
-  flex: 1;
-  min-height: 180px;
-  position: relative;
-}
-.chart-card-legend {
+.activity-legend {
+  margin-bottom: var(--lc-space-2);
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-  font-size: 11px;
+  font-size: var(--lc-text-xs);
   color: var(--fg-soft);
 }
-.legend-entry {
+.activity-legend-entry {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
-.legend-swatch {
+.activity-legend-swatch {
   display: inline-block;
   width: 8px;
   height: 8px;
   border-radius: 2px;
+}
+.etree-count.activity-count-off {
+  font-style: italic;
+}
+.activity-host-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
 }
 
 .metrics-disabled {
@@ -2437,28 +2265,6 @@ button.primary:disabled {
   line-height: 1.6;
 }
 .metrics-disabled code {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  padding: 1px 6px;
-  font-family: var(--mono);
-  color: var(--fg);
-}
-
-/* Note card rendered when 'advanced' is on but mode != live —
- * diagnostic series aren't bucketed by the summary endpoint. */
-.advanced-window-note {
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 6px;
-}
-.advanced-window-note p {
-  color: var(--fg-soft);
-  font-size: 12px;
-  line-height: 1.5;
-  margin: 0;
-}
-.advanced-window-note code {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -6061,6 +5867,11 @@ h6.doc-chunk-title {
   gap: 4px 16px;
   margin: 0;
 }
+/* The grid's margin reset above outranks the body's sibling spacing, which left a
+   grid flush against the section label over it. */
+.console-detail-body > * + .console-meta-grid {
+  margin-top: var(--lc-space-2);
+}
 .console-meta-grid > div {
   display: contents;
 }
@@ -6334,6 +6145,14 @@ h6.doc-chunk-title {
   color: var(--lc-running);
   background: rgba(240, 160, 64, 0.08);
   border: 1px solid rgba(240, 160, 64, 0.3);
+  border-radius: var(--lc-radius-sm);
+  padding: var(--lc-space-1) var(--lc-space-2);
+  font-size: var(--lc-text-sm);
+}
+/* The success counterpart of .settings-warning, in the theme's completed colour. */
+.settings-ok {
+  color: var(--lc-completed);
+  border: 1px solid var(--lc-completed);
   border-radius: var(--lc-radius-sm);
   padding: var(--lc-space-1) var(--lc-space-2);
   font-size: var(--lc-text-sm);
@@ -10247,4 +10066,20 @@ button.danger:disabled {
   min-height: 0;
   overflow: auto;
   padding: 12px;
+}
+
+/* Lanes page: a provider's lanes table, whose rows open the lane. */
+.lanes-table tbody tr {
+  cursor: pointer;
+}
+.lanes-table tbody tr:hover {
+  background: var(--bg-soft);
+}
+
+/* Maintenance page: the target-tenant field in the group list's toolbar. */
+.maintenance-tenant {
+  flex: 1;
+  min-width: 10ch;
+  height: 26px;
+  padding: 2px 8px;
 }

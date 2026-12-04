@@ -38,6 +38,7 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ExposuresGoWithTheirWorkspace":         testWorkspaceExposuresGoWithTheirWorkspace,
 		"ExposuresKeepClosedRows":               testWorkspaceExposuresKeepClosedRows,
 		"ExposureLeaseLatestExpiryWins":         testWorkspaceExposureLeaseLatestExpiryWins,
+		"ExposureTreeIsACompareAndSet":          testWorkspaceExposureTreeIsACompareAndSet,
 		"DurableNameIsUniquePerUser":            testWorkspaceDurableNameIsUniquePerUser,
 		"PinAndUnpinAreCompareAndSet":           testWorkspacePinAndUnpinAreCompareAndSet,
 		"ParkedRowIsReachedByNoRun":             testWorkspaceParkedRowIsReachedByNoRun,
