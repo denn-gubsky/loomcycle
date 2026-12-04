@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Navigate, useParams } from "react-router-dom";
 import { canSee, grantOf, hasTenantScope as principalHasTenantScope, surfacesOf } from "../lib/visibility";
 import { NAV_ITEMS } from "../components/navItems";
 import {
@@ -8,15 +8,11 @@ import {
   HealthResponse,
   MemoryOrphanReport,
   PresetUnit,
-  RuntimeStateResponse,
   getConfigTeams,
   getEnvTemplate,
   getHealth,
-  getRuntimeState,
   listPresets,
-  pauseRuntime,
   repairTenantMemory,
-  resumeRuntime,
   showPreset,
 } from "../api";
 import { usePrincipal } from "../components/Layout";
@@ -28,6 +24,7 @@ import RoutingView from "./RoutingView";
 import TelemetryView from "./TelemetryView";
 import RetentionView from "./RetentionView";
 import ErasureView from "./ErasureView";
+import RuntimeView from "./RuntimeView";
 
 // The tenant's and the runtime's configuration pages — what the Settings hub
 // (the top bar's gear) used to hold as tabs. Each is now a page of its own in the
@@ -56,7 +53,7 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
@@ -111,7 +108,7 @@ export default function SectionPage({ id }: { id: SectionId }) {
         {id === "retention" && <RetentionView />}
         {id === "erasure" && <ErasureView />}
         {id === "presets" && <PresetsSection />}
-        {id === "runtime" && <RuntimeSection />}
+        {id === "runtime" && <RuntimeView />}
         {id === "lanes" && <LanesView />}
         {id === "maintenance" && <MaintenanceSection />}
         {id === "health" && <HealthSection />}
@@ -211,8 +208,6 @@ function PresetsSection() {
     </div>
   );
 }
-
-// ─── Runtime (pause / resume / state) ────────────────────────────────────────
 
 // ─── Maintenance: legacy-tenant memory repair ────────────────────────────────
 
@@ -381,114 +376,6 @@ function MaintenanceSection() {
           )}
         </>
       )}
-    </div>
-  );
-}
-
-function RuntimeSection() {
-  const [state, setState] = useState<RuntimeStateResponse | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const refresh = async () => {
-    try {
-      setState(await getRuntimeState());
-      setUnavailable(false);
-      setErr(null);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes("503")) setUnavailable(true);
-      else setErr(msg);
-    }
-  };
-
-  useEffect(() => {
-    refresh();
-    const t = setInterval(refresh, 5_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const doPause = async () => {
-    if (busy) return;
-    if (!confirm("Pause the runtime? Each in-flight run finishes the call it is in and parks at its next step; nothing is cancelled. New runs return 503 until you resume.")) {
-      return;
-    }
-    setBusy(true);
-    try {
-      const r = await pauseRuntime();
-      setState({ state: r.state as RuntimeStateResponse["state"], paused_runs_count: r.paused_runs_count });
-      setFlash(`paused (${r.duration_ms} ms, ${r.paused_runs_count} paused runs)`);
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const doResume = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const r = await resumeRuntime();
-      setState({ state: r.state as RuntimeStateResponse["state"], paused_runs_count: 0 });
-      setFlash(`resumed (${r.resumed_runs_count} runs released)`);
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="settings-panel">
-      <h2>Runtime</h2>
-      <p className="settings-help">
-        Quiesce the runtime for a maintenance window or a consistent snapshot
-        (the <code>pause</code> / <code>resume</code> CLI). Paused: new runs
-        return 503; in-flight runs park at a safe boundary.
-      </p>
-      {unavailable ? (
-        <div className="settings-muted">
-          Pause/resume is not wired on this instance.
-        </div>
-      ) : (
-        <>
-          <div className="runtime-state">
-            state:{" "}
-            <span className={"status-pill status-" + (state?.state === "running" ? "ok" : "warn")}>
-              {state?.state ?? "…"}
-            </span>
-            {state && state.paused_runs_count > 0 && (
-              <span className="settings-muted"> · {state.paused_runs_count} paused runs</span>
-            )}
-          </div>
-          <div className="settings-row-actions">
-            <button type="button" className="ghost-btn danger" disabled={busy || state?.state !== "running"} onClick={doPause}>
-              pause
-            </button>
-            <button type="button" className="primary-btn" disabled={busy || state?.state === "running"} onClick={doResume}>
-              resume
-            </button>
-          </div>
-          {flash && <div className="settings-flash">{flash}</div>}
-        </>
-      )}
-      {err && <div className="settings-error">{err}</div>}
-
-      <h3 className="settings-subhead">Snapshots</h3>
-      <p className="settings-help">
-        Capture / restore runtime state for HA and migration.{" "}
-        <Link to="/snapshots">Open the Snapshots page →</Link>
-      </p>
-      <h3 className="settings-subhead">Audit</h3>
-      <p className="settings-help">
-        Token mint/rotate/retire and other admin actions are recorded.{" "}
-        <Link to="/audit">Open the Audit log →</Link>
-      </p>
     </div>
   );
 }
