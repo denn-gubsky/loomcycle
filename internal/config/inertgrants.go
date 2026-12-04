@@ -112,6 +112,22 @@ func InertToolGrants(a AgentDef) []InertToolGrant {
 			Message: "`Workspace` is in this agent's tools but `workspace:` grants nothing, so every Workspace call is refused. Set `workspace:` (e.g. {ops: [read, write, exec], open: true}), or drop the tool.",
 		})
 	}
+	// Surface: its gate is the workspace block's surface flag (RFC HM), and
+	// it opens surfaces only on workspaces the Workspace tool opened.
+	if has("Surface") {
+		switch {
+		case a.Workspace == nil || !a.Workspace.Surface:
+			out = append(out, InertToolGrant{
+				Tool: "Surface", Gate: "workspace.surface",
+				Message: "`Surface` is in this agent's tools but `workspace.surface` is not granted, so every Surface call is refused. Grant `workspace: {surface: true}` (with open, link, expose and ops: [exec]), or drop the tool.",
+			})
+		case !has("Workspace"):
+			out = append(out, InertToolGrant{
+				Tool: "Surface", Gate: "tools",
+				Message: "`Surface` is in this agent's tools but `Workspace` is not, so it can open no workspace to show a surface on. Add `Workspace` to its tools, or drop `Surface`.",
+			})
+		}
+	}
 	return out
 }
 

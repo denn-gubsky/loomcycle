@@ -23,7 +23,7 @@ var buildToolsCatalog = []string{
 	"Read", "Write", "Edit", "Grep", "Glob", "NotebookEdit", "HTTP", "WebFetch",
 	"WebSearch", "Skill", "Calc", "Memory", "Recall", "Channel",
 	"AgentDef", "SkillDef", "TeamDef", "VolumeDef", "File", "Git",
-	"Workspace", "CredentialDef", "Crypto", "Path", "Document", "History", "Evaluation",
+	"Workspace", "Surface", "CredentialDef", "Crypto", "Path", "Document", "History", "Evaluation",
 	"Interruption", "Context", "Identity",
 }
 
