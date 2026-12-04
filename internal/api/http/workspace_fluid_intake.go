@@ -375,7 +375,8 @@ func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 		return "", nil, err
 	}
 	rev := tree.Rev
-	body, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindEvent, Rev: &rev, Node: in.Node, Name: in.Name, Value: in.Value})
+	label, valueLabel := fluid.EventLabels(tree, in.Node, in.Value)
+	body, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindEvent, Rev: &rev, Node: in.Node, Name: in.Name, Value: in.Value, Label: label, ValueLabel: valueLabel})
 	if err != nil {
 		return "", nil, err
 	}
