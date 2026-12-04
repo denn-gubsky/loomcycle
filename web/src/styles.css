@@ -10019,3 +10019,41 @@ button.danger:disabled {
   height: 26px;
   padding: 2px 8px;
 }
+
+/* Account page: the password gate's fields (shared with the sign-in screens,
+   which size them for a login card) at the console's size inside the pane. */
+.account-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 420px;
+}
+.account-form .login-input {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: var(--lc-text-sm);
+}
+.account-form .login-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.account-form .login-fieldset legend {
+  display: none;
+}
+.account-form .login-sub,
+.account-form .login-hint {
+  margin: 0;
+  font-size: var(--lc-text-xs);
+}
+.account-form .login-btn {
+  align-self: flex-start;
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
