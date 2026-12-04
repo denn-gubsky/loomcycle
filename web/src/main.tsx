@@ -40,6 +40,7 @@ import PendingView from "./pages/PendingView";
 import DeviceView from "./pages/DeviceView";
 import AccountView from "./pages/AccountView";
 import { installUIRequestHeader } from "./lib/uiSession";
+import I18nRoot from "./i18n/I18nRoot";
 
 // Before anything fetches: every same-origin request carries the header the
 // server's CSRF check asks of a session-authenticated write.
@@ -54,78 +55,80 @@ installUIRequestHeader(window);
 //   /agents/:agentId → legacy redirect to /agents?agent=:agentId
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <BrowserRouter basename="/ui">
-      <Routes>
-        {/* Login is outside the Layout shell (no nav, no whoami gate) —
-            it's where a 401 bounces and where the token-entry form lives. */}
-        <Route path="login" element={<LoginView />} />
-        {/* Logout is a page, not a server GET: it posts the logout and then
-            goes to the login page, so a link elsewhere cannot end a session. */}
-        <Route path="logout" element={<LogoutView />} />
-        {/* The password gate's invitation and reset links (RFC FA P2): public
-            pages, like login, whose code rides the URL fragment. */}
-        <Route path="invite" element={<InviteView />} />
-        <Route path="reset" element={<ResetView />} />
-        <Route path="pending" element={<PendingView />} />
-        {/* Device login approval (RFC FA P5): public like login; it sends a
-            signed-out visitor to the login page and back. */}
-        <Route path="device" element={<DeviceView />} />
-        <Route path="/" element={<Layout />}>
-          <Route index element={<Navigate to="/agents" replace />} />
-          <Route path="run" element={<RunView />} />
-          <Route path="my-credentials" element={<MyCredentialsView />} />
-          <Route path="account" element={<AccountView />} />
-          <Route path="teams" element={<TeamsView />} />
-          <Route path="agents" element={<AgentsView />} />
-          <Route path="agents/:agentId" element={<AgentIdRedirect />} />
-          <Route path="library" element={<LibraryView />}>
-            <Route index element={<Navigate to="/library/agents" replace />} />
+    <I18nRoot>
+      <BrowserRouter basename="/ui">
+        <Routes>
+          {/* Login is outside the Layout shell (no nav, no whoami gate) —
+              it's where a 401 bounces and where the token-entry form lives. */}
+          <Route path="login" element={<LoginView />} />
+          {/* Logout is a page, not a server GET: it posts the logout and then
+              goes to the login page, so a link elsewhere cannot end a session. */}
+          <Route path="logout" element={<LogoutView />} />
+          {/* The password gate's invitation and reset links (RFC FA P2): public
+              pages, like login, whose code rides the URL fragment. */}
+          <Route path="invite" element={<InviteView />} />
+          <Route path="reset" element={<ResetView />} />
+          <Route path="pending" element={<PendingView />} />
+          {/* Device login approval (RFC FA P5): public like login; it sends a
+              signed-out visitor to the login page and back. */}
+          <Route path="device" element={<DeviceView />} />
+          <Route path="/" element={<Layout />}>
+            <Route index element={<Navigate to="/agents" replace />} />
+            <Route path="run" element={<RunView />} />
+            <Route path="my-credentials" element={<MyCredentialsView />} />
+            <Route path="account" element={<AccountView />} />
+            <Route path="teams" element={<TeamsView />} />
+            <Route path="agents" element={<AgentsView />} />
+            <Route path="agents/:agentId" element={<AgentIdRedirect />} />
+            <Route path="library" element={<LibraryView />}>
+              <Route index element={<Navigate to="/library/agents" replace />} />
+            </Route>
+            <Route path="library/agents" element={<LibraryView />} />
+            <Route path="library/skills" element={<LibraryView />} />
+            <Route path="library/mcp-servers" element={<LibraryView />} />
+            <Route path="library/hooks" element={<LibraryView />} />
+            {/* One route for /integrations and /integrations/<family>, so moving between
+                them keeps the page (and its selection) mounted. */}
+            <Route path="integrations/*" element={<IntegrationsView />} />
+            {/* One route for /volumes and its old tab addresses, so the page stays mounted. */}
+            <Route path="volumes/*" element={<VolumesView />} />
+            {/* The Path tree is shown as Documents; /paths is its old address. */}
+            <Route path="documents" element={<PathTreeView />} />
+            <Route path="paths" element={<Navigate to="/documents" replace />} />
+            <Route path="documents/:documentId" element={<DocumentsView />} />
+            <Route path="review" element={<ReviewView />} />
+            <Route path="channels" element={<ChannelsView />} />
+            <Route path="schedules" element={<SchedulesView />} />
+            <Route path="memory" element={<MemoryView />} />
+            <Route path="interrupts" element={<InterruptInbox />} />
+            <Route path="snapshots" element={<SnapshotsView />} />
+            <Route path="audit" element={<AuditView />} />
+            <Route
+              path="usage/:tab?"
+              element={
+                <Suspense fallback={<div className="usage-view">loading…</div>}>
+                  <UsageDashboard />
+                </Suspense>
+              }
+            />
+            {/* Users, access control and tokens are sections of /access; their
+                old addresses (the settings menu's Users, Settings → Access and
+                Tokens) still land on them. */}
+            <Route path="access/:section?" element={<AccessView />} />
+            <Route path="users" element={<Navigate to="/access/users" replace />} />
+            <Route path="settings/access" element={<Navigate to="/access/groups" replace />} />
+            <Route path="settings/tokens" element={<Navigate to="/access/tokens" replace />} />
+            <Route path="activity" element={<ActivityMonitor />} />
+            {/* The Settings hub's sections are pages of the left nav; its old
+                addresses, /settings/<section>, land on them. */}
+            {SECTION_IDS.map((id) => (
+              <Route key={id} path={id} element={<SectionPage id={id} />} />
+            ))}
+            <Route path="settings/:section?" element={<SettingsRedirect />} />
+            <Route path="*" element={<Navigate to="/agents" replace />} />
           </Route>
-          <Route path="library/agents" element={<LibraryView />} />
-          <Route path="library/skills" element={<LibraryView />} />
-          <Route path="library/mcp-servers" element={<LibraryView />} />
-          <Route path="library/hooks" element={<LibraryView />} />
-          {/* One route for /integrations and /integrations/<family>, so moving between
-              them keeps the page (and its selection) mounted. */}
-          <Route path="integrations/*" element={<IntegrationsView />} />
-          {/* One route for /volumes and its old tab addresses, so the page stays mounted. */}
-          <Route path="volumes/*" element={<VolumesView />} />
-          {/* The Path tree is shown as Documents; /paths is its old address. */}
-          <Route path="documents" element={<PathTreeView />} />
-          <Route path="paths" element={<Navigate to="/documents" replace />} />
-          <Route path="documents/:documentId" element={<DocumentsView />} />
-          <Route path="review" element={<ReviewView />} />
-          <Route path="channels" element={<ChannelsView />} />
-          <Route path="schedules" element={<SchedulesView />} />
-          <Route path="memory" element={<MemoryView />} />
-          <Route path="interrupts" element={<InterruptInbox />} />
-          <Route path="snapshots" element={<SnapshotsView />} />
-          <Route path="audit" element={<AuditView />} />
-          <Route
-            path="usage/:tab?"
-            element={
-              <Suspense fallback={<div className="usage-view">loading…</div>}>
-                <UsageDashboard />
-              </Suspense>
-            }
-          />
-          {/* Users, access control and tokens are sections of /access; their
-              old addresses (the settings menu's Users, Settings → Access and
-              Tokens) still land on them. */}
-          <Route path="access/:section?" element={<AccessView />} />
-          <Route path="users" element={<Navigate to="/access/users" replace />} />
-          <Route path="settings/access" element={<Navigate to="/access/groups" replace />} />
-          <Route path="settings/tokens" element={<Navigate to="/access/tokens" replace />} />
-          <Route path="activity" element={<ActivityMonitor />} />
-          {/* The Settings hub's sections are pages of the left nav; its old
-              addresses, /settings/<section>, land on them. */}
-          {SECTION_IDS.map((id) => (
-            <Route key={id} path={id} element={<SectionPage id={id} />} />
-          ))}
-          <Route path="settings/:section?" element={<SettingsRedirect />} />
-          <Route path="*" element={<Navigate to="/agents" replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+        </Routes>
+      </BrowserRouter>
+    </I18nRoot>
   </React.StrictMode>
 );

@@ -160,6 +160,13 @@ func TestAgentDefCreate_WorkspaceCeiling(t *testing.T) {
 	if res := agentDefOp(t, tool, linker, "create", "sdlc/l2", `{"history_scope":["user"],"workspace":{"ops":["read"],"link":true,"engine":"container"}}`); res.IsError {
 		t.Fatalf("link within the author's own grant refused: %s", res.Text)
 	}
+	// RFC HM §8: surface is held to the author's own, as link is.
+	wantRefused(t, agentDefOp(t, tool, reader, "create", "sdlc/s1", `{"history_scope":["user"],"workspace":{"ops":["read"],"surface":true,"engine":"container"}}`),
+		"surface by an author that may not open surfaces", "workspace.surface")
+	surfacer := tools.UpdateRunPolicy(reader, func(rp *tools.RunPolicy) { rp.Workspace.Surface = true })
+	if res := agentDefOp(t, tool, surfacer, "create", "sdlc/s2", `{"history_scope":["user"],"workspace":{"ops":["read"],"surface":true,"engine":"container"}}`); res.IsError {
+		t.Fatalf("surface within the author's own grant refused: %s", res.Text)
+	}
 	// RFC GW P9: connect is held to the author's own, as share is.
 	wantRefused(t, agentDefOp(t, tool, reader, "create", "sdlc/c1", `{"history_scope":["user"],"workspace":{"ops":["read"],"connect":true,"engine":"container"}}`),
 		"connect by an author that may not connect", "workspace.connect")

@@ -44,6 +44,8 @@ func TestRunPolicy_WorkspaceNarrowsForAChild(t *testing.T) {
 		{"link needs both sides", WorkspacePolicyValue{Read: true, Open: true, Link: true}, WorkspacePolicyValue{Read: true, Open: true}, WorkspacePolicyValue{Read: true, Open: true}},
 		{"a child cannot link past its parent", WorkspacePolicyValue{Read: true, Open: true}, WorkspacePolicyValue{Read: true, Open: true, Link: true}, WorkspacePolicyValue{Read: true, Open: true}},
 		{"a child keeps link when both hold it", WorkspacePolicyValue{Read: true, Open: true, Link: true}, WorkspacePolicyValue{Open: true, Link: true}, WorkspacePolicyValue{Open: true, Link: true}},
+		{"a child cannot open a surface past its parent", WorkspacePolicyValue{Read: true, Open: true}, WorkspacePolicyValue{Read: true, Open: true, Surface: true}, WorkspacePolicyValue{Read: true, Open: true}},
+		{"a child keeps surface when both hold it", WorkspacePolicyValue{Read: true, Open: true, Surface: true}, WorkspacePolicyValue{Open: true, Surface: true}, WorkspacePolicyValue{Open: true, Surface: true}},
 		{"a child keeps templates when both hold it", WorkspacePolicyValue{Read: true, Templates: true}, WorkspacePolicyValue{Read: true, Templates: true}, WorkspacePolicyValue{Read: true, Templates: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

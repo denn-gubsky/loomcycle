@@ -8660,6 +8660,36 @@ func workspaceLinkWarnings(name string, a AgentDef, link WorkspaceLinkConfig) []
 	return []string{fmt.Sprintf("agent %q: workspace.link is granted but workspace.link.enabled is off, so every channel declaration is refused; set workspace.link.enabled to let it declare workspace channels", name)}
 }
 
+// workspaceSurfaceWarnings advises on an agent granted workspace.surface
+// that cannot open a surface: the operator's workspace.surface is off, or
+// the grant lacks what opening one also does (declare the surface's
+// channels, expose its page, open the workspace). The runtime serves the
+// page itself, so no command runs: exec is not needed. Never fatal: the
+// operator may complete either later.
+func workspaceSurfaceWarnings(name string, a AgentDef, ws WorkspaceConfig) []string {
+	w := a.Workspace
+	if w == nil || !w.Surface {
+		return nil
+	}
+	var out []string
+	if !ws.Surface.Enabled {
+		out = append(out, fmt.Sprintf("agent %q: workspace.surface is granted but workspace.surface.enabled is off, so every surface it opens is refused; set workspace.surface.enabled (with workspace.link and workspace.expose) to let it open FluidUI surfaces", name))
+	}
+	var missing []string
+	for _, g := range []struct {
+		name string
+		ok   bool
+	}{{"open", w.Open}, {"link", w.Link}, {"expose", w.Expose}} {
+		if !g.ok {
+			missing = append(missing, g.name)
+		}
+	}
+	if len(missing) > 0 {
+		out = append(out, fmt.Sprintf("agent %q: workspace.surface is granted without %s, which opening a surface also needs (it opens a workspace, declares the surface's channels and exposes its page), so it can open none; grant them too", name, strings.Join(missing, ", ")))
+	}
+	return out
+}
+
 // workspaceFromDiscovered converts a Markdown agent's workspace grant (the
 // agents package cannot import config, so it keeps its own copy of the shape).
 func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
@@ -8667,7 +8697,7 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 		return nil
 	}
 	return &AgentWorkspace{Ops: append([]string(nil), w.Ops...), Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates,
-		Roots: w.Roots, Link: w.Link, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...)}
+		Roots: w.Roots, Link: w.Link, Surface: w.Surface, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...)}
 }
 
 // NetPolicy is the operator's private-address policy (netguard.Policy), the

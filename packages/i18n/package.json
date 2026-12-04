@@ -1,6 +1,6 @@
 {
   "name": "@loomcycle/i18n",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "The small, dependency-free i18n core shared by the loomcycle React components (RFC HQ): a provider, typed per-package catalogs with English built in, CLDR plurals and locale-aware formatting through Intl, and a bridge for hosts that already use i18next or react-intl.",
   "license": "Apache-2.0",

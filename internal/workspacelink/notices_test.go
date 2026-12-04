@@ -39,7 +39,10 @@ func (l *linkHarness) runtimeNotices(t *testing.T) []map[string]any {
 // runtime, rebuilt from their own fields, under the channel's bounds.
 func TestHandlerNotice_PublishesTheWorkersExitedAndLost(t *testing.T) {
 	l := newLinkHarness(t)
-	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	// The handler's clock stands still at the real time: a notice's expiry
+	// is set from it, and the store reads it against the wall clock, so a
+	// fixed date makes every notice expired once that date is a day past.
+	now := time.Now().UTC().Truncate(time.Minute)
 	l.h.Now = func() time.Time { return now }
 	for _, body := range []string{
 		`{"notice":"exited","server":"srv-2","exit_code":-1,"output_tail":"killed\n"}`,
@@ -136,7 +139,10 @@ func TestHandlerNoticeLost_PublishesLost(t *testing.T) {
 func TestHandlerPublish_ThrottledIsReportedOnceAMinutePerChannel(t *testing.T) {
 	l := newLinkHarness(t)
 	var mu sync.Mutex
-	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	// The handler's clock stands still at the real time: a notice's expiry
+	// is set from it, and the store reads it against the wall clock, so a
+	// fixed date makes every notice expired once that date is a day past.
+	now := time.Now().UTC().Truncate(time.Minute)
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
 	l.h.Now, l.h.Rate, l.h.Wakes = clock, NewRateGate(clock), NewRateGate(clock)

@@ -347,6 +347,8 @@ export const agentDefRegistry: DefRegistry = {
           hint: "Lets it open a workspace on a folder of its user's own machine, offered by their personal worker." },
         { key: "link", label: "Link", group: "capabilities", type: "bool",
           hint: "Lets it declare channels on a workspace it opens, through which the workspace's applications message it; needs workspace.link on." },
+        { key: "surface", label: "Surface", group: "capabilities", type: "bool",
+          hint: "Lets it open a FluidUI surface: a page the runtime draws from the agent's UI tree, whose events reach it; needs open, link and expose too, and workspace.surface on." },
         { key: "egress", label: "Egress routes", group: "capabilities", type: "string-list", placeholder: "pypi",
           hint: "The egress routes a workspace it opens may reach the network through, e.g. pypi, pypi-files." },
         { key: "engine", label: "Engine", group: "capabilities", type: "enum", options: ["host", "container"],

@@ -25,8 +25,8 @@ import (
 // Authority, not content: not part of content_sha256.
 //
 // Only the keys built so far exist (P1's, P8's share, P4's egress, P9's
-// expose, P6's templates, P12's durable, P13's roots, RFC HH's toolchains
-// and RFC HL's link). A key a later phase adds is refused as unknown, in yaml and
+// expose, P6's templates, P12's durable, P13's roots, RFC HH's toolchains,
+// RFC HL's link and RFC HM's surface). A key a later phase adds is refused as unknown, in yaml and
 // in JSON, so no stored grant can name something that does nothing yet.
 type AgentWorkspace struct {
 	// Ops is a subset of read, write and exec.
@@ -63,6 +63,12 @@ type AgentWorkspace struct {
 	// workspace.link on. The application gets messaging only, and what
 	// reaches the run is fenced and bounded by the declaration.
 	Link bool `json:"link,omitempty" yaml:"link,omitempty"`
+	// Surface lets the agent open a FluidUI surface on a workspace it owns
+	// (RFC HM): a page the runtime's shell renders from the agent's UI
+	// tree, whose events reach the run. Opening one also declares channels
+	// and exposes a page, so it needs link and expose too, and
+	// workspace.surface on.
+	Surface bool `json:"surface,omitempty" yaml:"surface,omitempty"`
 	// Egress names the routes (workspace.egress.routes, or a tenant's) a
 	// workspace this agent opens may reach the network through (RFC GW
 	// §6.3). A sub-agent holds only the names both it and its parent list.
