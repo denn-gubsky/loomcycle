@@ -51,7 +51,7 @@ services:
     # Override with LOOMCYCLE_IMAGE=denngubsky/loomcycle:<tag> for
     # smoke-testing newer/older builds (e.g., a locally `docker build`
     # ed image while iterating on cluster code).
-    image: ${LOOMCYCLE_IMAGE:-denngubsky/loomcycle:1.177.0}
+    image: ${LOOMCYCLE_IMAGE:-denngubsky/loomcycle:1.178.0}
     container_name: loomcycle-cluster-a
     restart: unless-stopped
     depends_on:
