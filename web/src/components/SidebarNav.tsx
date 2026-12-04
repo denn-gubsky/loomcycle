@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { type NavItem, type VisibleZone, ZONE_LABELS, isNavItemCurrent } from "./navItems";
+import { useWebT } from "../i18n";
+import { navGroupKey, navItemKey, navZoneKey } from "../i18n/en/nav";
 
 const GROUPS_KEY = "loomcycle.nav.groups";
 
@@ -40,6 +42,7 @@ function saveOpen(s: OpenState) {
 export default function SidebarNav({ tree, collapsed }: { tree: VisibleZone[]; collapsed: boolean }) {
   const { pathname } = useLocation();
   const [open, setOpen] = useState<OpenState>(loadOpen);
+  const t = useWebT();
 
   const currentGroup = tree
     .flatMap((z) => z.groups)
@@ -64,23 +67,24 @@ export default function SidebarNav({ tree, collapsed }: { tree: VisibleZone[]; c
 
   const leaf = (it: NavItem, nested: boolean) => {
     const current = isNavItemCurrent(it, pathname);
+    const label = t.dynamic(navItemKey(it), it.label);
     return (
       <Link
         key={it.id}
         to={it.to}
-        title={it.label}
+        title={label}
         className={(nested ? "nav-leaf nav-leaf-nested" : "nav-leaf") + (current ? " active" : "")}
         aria-current={current ? "page" : undefined}
       >
         <it.Icon size={nested ? 16 : 18} className="sidebar-icon" />
-        <span className="sidebar-label">{it.label}</span>
+        <span className="sidebar-label">{label}</span>
       </Link>
     );
   };
 
   if (collapsed) {
     return (
-      <nav className="sidebar-nav" aria-label="Main">
+      <nav className="sidebar-nav" aria-label={t.dynamic("nav.main", "Main")}>
         {tree
           .flatMap((z) => z.groups)
           .map((g, i) => (
@@ -94,10 +98,10 @@ export default function SidebarNav({ tree, collapsed }: { tree: VisibleZone[]; c
 
   const showZones = tree.length > 1;
   return (
-    <nav className="sidebar-nav" aria-label="Main">
+    <nav className="sidebar-nav" aria-label={t.dynamic("nav.main", "Main")}>
       {tree.map((z) => (
         <div key={z.zone} className="nav-zone">
-          {showZones && <div className="nav-zone-label">{ZONE_LABELS[z.zone]}</div>}
+          {showZones && <div className="nav-zone-label">{t.dynamic(navZoneKey(z.zone), ZONE_LABELS[z.zone])}</div>}
           {z.groups.map(({ group, items }) => {
             if (items.length === 1) return leaf(items[0], false);
             const isOpen = open[group.key] !== false;
@@ -112,7 +116,7 @@ export default function SidebarNav({ tree, collapsed }: { tree: VisibleZone[]; c
                   onClick={() => toggle(group.key)}
                 >
                   <group.Icon size={18} className="sidebar-icon" />
-                  <span className="sidebar-label">{group.label}</span>
+                  <span className="sidebar-label">{t.dynamic(navGroupKey(group), group.label)}</span>
                   {isOpen ? (
                     <ChevronDown size={14} className="nav-group-chevron" />
                   ) : (

@@ -1,0 +1,7 @@
+// The Ukrainian text of the Web UI, one file per area as the English (./en.ts).
+// Terms follow the confirmed glossary, /loomcycle/docs/i18n-glossary in the
+// loomcycle store.
+import { shell } from "./uk/shell";
+import { nav } from "./uk/nav";
+
+export const messages = { ...shell, ...nav };

@@ -1,41 +1,57 @@
-// The Web UI's i18n root (RFC HQ P6): English, unless a reviewer asked for a
-// package language with the hidden `?lang=` switch (see reviewLocale.ts).
-import { useEffect, useState, type ReactNode } from "react";
+// The Web UI's i18n root (RFC HQ P7): the language this browser chose (see
+// language.ts), the catalogs it needs, and the menu's way to change it.
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { LoomcycleI18nProvider } from "@loomcycle/i18n";
 import type { CatalogBundle } from "@loomcycle/i18n/catalog";
-import { loadReviewBundles, reviewLocale } from "./reviewLocale";
+import { loadBundles } from "./bundles";
+import { browserStorage, saveLanguage, storedLanguage, type Language } from "./language";
 
-function tabStorage(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null; // storage blocked: the switch then lasts one page load
-  }
+interface LanguageState {
+  language: Language;
+  setLanguage: (lang: Language) => void;
+}
+
+// Outside the root (a component under test) the page is English and the menu
+// changes nothing.
+const LanguageContext = createContext<LanguageState>({ language: "en", setLanguage: () => {} });
+
+/** The language the reader chose, and the way to change it. */
+export function useLanguage(): LanguageState {
+  return useContext(LanguageContext);
 }
 
 export default function I18nRoot({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<{
-    locale: string;
-    catalogs: CatalogBundle[];
-  }>({ locale: "en", catalogs: [] });
+  const [language, setChosen] = useState<Language>(() => storedLanguage(browserStorage()));
+  // What the page renders in: it moves to the chosen language once that
+  // language's catalogs have loaded, so a switch never shows a half-loaded page.
+  const [rendered, setRendered] = useState<{ locale: Language; catalogs: CatalogBundle[] }>({
+    locale: "en",
+    catalogs: [],
+  });
 
   useEffect(() => {
-    const wanted = reviewLocale(window.location.search, tabStorage());
-    if (!wanted) return;
     let live = true;
-    loadReviewBundles(wanted).then(
-      (catalogs) => live && setState({ locale: wanted, catalogs }),
-      (err: unknown) =>
-        console.warn("loomcycle: could not load the", wanted, "bundles", err),
+    loadBundles(language).then(
+      (catalogs) => live && setRendered({ locale: language, catalogs }),
+      (err: unknown) => console.warn("loomcycle: could not load the", language, "catalogs", err),
     );
     return () => {
       live = false;
     };
+  }, [language]);
+
+  const setLanguage = useCallback((lang: Language) => {
+    saveLanguage(lang, browserStorage(), document);
+    setChosen(lang);
   }, []);
 
+  const value = useMemo(() => ({ language, setLanguage }), [language, setLanguage]);
+
   return (
-    <LoomcycleI18nProvider locale={state.locale} catalogs={state.catalogs}>
-      {children}
-    </LoomcycleI18nProvider>
+    <LanguageContext.Provider value={value}>
+      <LoomcycleI18nProvider locale={rendered.locale} catalogs={rendered.catalogs}>
+        {children}
+      </LoomcycleI18nProvider>
+    </LanguageContext.Provider>
   );
 }

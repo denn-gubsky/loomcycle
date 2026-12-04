@@ -57,7 +57,7 @@ const codeEditorStyles = path.resolve(webRoot, "../packages/code-editor/src/styl
 // "@loomcycle/i18n" first would turn "@loomcycle/i18n/catalog" into
 // ".../index.ts/catalog".
 // Each package's `locales/<lang>` bundle, from SOURCE like the package (the
-// hidden `?lang=` switch loads them, src/i18n/reviewLocale.ts). The key is a
+// language menu loads them, src/i18n/bundles.ts). The key is a
 // prefix, so "@loomcycle/explorer/locales/uk" lands on src/locales/uk.ts; it
 // MUST precede the bare-package key for the reason given above.
 const pkgLocales = (name: string) => path.resolve(webRoot, `../packages/${name}/src/locales`);

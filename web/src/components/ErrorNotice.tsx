@@ -1,4 +1,5 @@
 import { ApiError, denyingReasons, forbiddenKind } from "../lib/apiError";
+import { useWebT } from "../i18n";
 
 // ErrorNotice renders a thrown API error. A "you may not" refusal (403
 // acl_denied / insufficient_scope / acl_self_elevation) reads as a refusal —
@@ -7,6 +8,7 @@ import { ApiError, denyingReasons, forbiddenKind } from "../lib/apiError";
 // already readable (lib/apiError), so a page that renders `e.message` alone
 // loses nothing but the layout.
 export default function ErrorNotice({ error }: { error: unknown }) {
+  const t = useWebT();
   if (error === null || error === undefined || error === "") return null;
   const kind = forbiddenKind(error);
   if (kind === "acl_denied" && error instanceof ApiError && error.acl) {
@@ -14,21 +16,24 @@ export default function ErrorNotice({ error }: { error: unknown }) {
     const denies = denyingReasons(d);
     return (
       <div className="acl-denied" role="alert">
-        <div className="acl-denied-head">Access denied</div>
+        <div className="acl-denied-head">{t("error.accessDenied")}</div>
         <div>
-          You may not <code>{d.action || "?"}</code> <code>{d.resource || "?"}</code>.
+          {t.rich("error.mayNot", { action: <code>{d.action || "?"}</code>, resource: <code>{d.resource || "?"}</code> })}
         </div>
         {denies.length > 0 ? (
           <ul className="acl-denied-reasons">
             {denies.map((r, i) => (
               <li key={i}>
-                denied by list <code>{r.acl}</code>
-                {r.version ? <span className="settings-muted"> v{r.version}</span> : null}, rule {r.rule}
+                {t.rich("error.deniedBy", {
+                  acl: <code>{r.acl}</code>,
+                  version: r.version ? <span className="settings-muted"> v{r.version}</span> : "",
+                  rule: String(r.rule),
+                })}
               </li>
             ))}
           </ul>
         ) : (
-          <div className="settings-muted">No rule allows it.</div>
+          <div className="settings-muted">{t("error.noRule")}</div>
         )}
       </div>
     );
@@ -37,7 +42,7 @@ export default function ErrorNotice({ error }: { error: unknown }) {
   if (kind) {
     return (
       <div className="acl-denied" role="alert">
-        <div className="acl-denied-head">{kind === "acl_self_elevation" ? "Refused" : "Not permitted"}</div>
+        <div className="acl-denied-head">{kind === "acl_self_elevation" ? t("error.refused") : t("error.notPermitted")}</div>
         <div>{message.replace(/^\d{3} [^:]*: /, "")}</div>
       </div>
     );

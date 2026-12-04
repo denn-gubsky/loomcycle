@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { listTenants } from "../api";
 import { filterTenants, normaliseTenants, type TenantOption } from "../lib/tenantOptions";
 import Combobox, { type ComboRow } from "./Combobox";
+import { useWebT, type WebT } from "../i18n";
 
 // TenantCombobox is the admin tenant-focus field: a text input the admin can type
 // any tenant id into, plus a drop-down of the tenants the directory knows about.
@@ -25,18 +26,19 @@ interface Props {
   title?: string;
 }
 
-function toRow(t: TenantOption): ComboRow {
-  if (t.id === "") return { id: "", label: "all tenants", quiet: true };
+function toRow(t: WebT, row: TenantOption): ComboRow {
+  if (row.id === "") return { id: "", label: t("shell.tenant.all"), quiet: true };
   return {
-    id: t.id,
-    label: t.id,
-    hint: t.runs === undefined ? undefined : `${t.runs} ${t.runs === 1 ? "run" : "runs"}`,
+    id: row.id,
+    label: row.id,
+    hint: row.runs === undefined ? undefined : t("shell.count.runs", { count: row.runs }),
   };
 }
 
 export default function TenantCombobox({ enabled, ...field }: Props) {
   // null = no list to offer (not loaded yet, or the load failed) → plain input.
   const [known, setKnown] = useState<TenantOption[] | null>(null);
+  const t = useWebT();
 
   const load = useCallback(() => {
     if (!enabled) return;
@@ -53,10 +55,10 @@ export default function TenantCombobox({ enabled, ...field }: Props) {
   return (
     <Combobox
       {...field}
-      rows={enabled && known !== null ? (q) => filterTenants(known, q).map(toRow) : null}
+      rows={enabled && known !== null ? (q) => filterTenants(known, q).map((row) => toRow(t, row)) : null}
       onFocus={load}
-      listLabel="Known tenants"
-      toggleLabel="Show known tenants"
+      listLabel={t("shell.tenant.known")}
+      toggleLabel={t("shell.tenant.showKnown")}
     />
   );
 }

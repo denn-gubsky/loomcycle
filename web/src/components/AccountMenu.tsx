@@ -4,6 +4,8 @@ import { CircleUser, KeyRound, LogOut, type LucideIcon } from "lucide-react";
 import { type AccountMenuItem, accountMenuItems, isMenuItemCurrent } from "../lib/accountMenu";
 import { type Surfaces } from "../lib/visibility";
 import { signOut } from "../lib/uiSession";
+import { useWebT } from "../i18n";
+import { accountItemKey } from "../i18n/en/nav";
 
 /** The menu's "Log out": sign out from this click, and fall back to the
  *  confirm page at href when the server could not end the session. */
@@ -46,7 +48,8 @@ export default function AccountMenu({
   signedIn: boolean;
 }) {
   const items = accountMenuItems(isAdmin, hasTenantScope, surfaces, signedIn);
-  const label = "Account";
+  const t = useWebT();
+  const label = t("shell.account.menu");
   // null = closed; otherwise the index to focus on opening.
   const [openAt, setOpenAt] = useState<number | null>(null);
   const open = openAt !== null;
@@ -165,7 +168,7 @@ export default function AccountMenu({
                     onClick={(e) => void handleLogoutClick(e, item.href)}
                   >
                     <LogOut size={15} />
-                    {item.label}
+                    {t.dynamic(accountItemKey(item), item.label)}
                   </a>
                 </div>
               );
@@ -187,7 +190,7 @@ export default function AccountMenu({
                   onKeyDown={(e) => onItemKeyDown(e, i)}
                 >
                   <Icon size={15} />
-                  {item.label}
+                  {t.dynamic(accountItemKey(item), item.label)}
                 </Link>
               </div>
             );
