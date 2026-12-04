@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -59,24 +61,85 @@ func (m *Manager) SetChannels(ctx context.Context, r store.WorkspaceRow, decl st
 	if !ok {
 		return store.WorkspaceRow{}, ErrChannelsBusy
 	}
-	from := r.Channels
+	m.dropUndeclared(ctx, r, to)
 	r.Channels = to
-	if from == nil {
-		return r, nil
+	return r, nil
+}
+
+// dropUndeclared drops the channels r declared that to, now written, no
+// longer names; a declaration of none drops every channel of the workspace.
+func (m *Manager) dropUndeclared(ctx context.Context, r store.WorkspaceRow, to *store.WorkspaceChannels) {
+	if r.Channels == nil {
+		return
 	}
 	if to == nil {
 		m.dropChannels(ctx, r.TenantID, r.ID)
-		return r, nil
+		return
 	}
-	for name := range *from {
-		if _, kept := decl[name]; kept {
+	for name := range *r.Channels {
+		if _, kept := (*to)[name]; kept {
 			continue
 		}
 		if _, err := m.store.ChannelDropWorkspaceChannel(ctx, r.TenantID, wsspec.StoredName(r.ID, name)); err != nil {
 			m.log.Warn("cannot drop a channel the workspace no longer declares", "workspace_id", r.ID, "channel", name, "err", err)
 		}
 	}
-	return r, nil
+}
+
+// surfaceChannelTries bounds dropSurfaceChannels' compare-and-set retries
+// against a declaration another call keeps moving.
+const surfaceChannelTries = 3
+
+// dropSurfaceChannels takes a FluidUI surface's channels (fluid.Channels)
+// out of workspace id's declaration, and drops them, because its page is
+// about to close. Whatever closes the page comes here (op=unexpose, the
+// idle close, a release, a lost worker): the link refuses a program on a
+// surface's channels only while a live exposure holds the tree, so a
+// channel left declared after the page went would let a program publish
+// on what the run reads as its person's events. It runs before the close,
+// so no moment has the channels declared without that refusal standing.
+// The row is read again, not taken from the caller, whose copy may predate
+// the surface's declaration. No state or link check, unlike SetChannels:
+// taking a channel out of a declaration is always allowed. A failure is
+// logged: the workspace's release drops what is left.
+func (m *Manager) dropSurfaceChannels(ctx context.Context, tenantID, id string) {
+	for range surfaceChannelTries {
+		r, err := m.store.WorkspaceGet(ctx, tenantID, id)
+		var nf *store.ErrNotFound
+		if errors.As(err, &nf) {
+			return
+		}
+		if err != nil {
+			m.log.Warn("cannot read a workspace to drop its surface's channels", "workspace_id", id, "err", err)
+			return
+		}
+		if r.Channels == nil {
+			return
+		}
+		decl := store.WorkspaceChannels{}
+		for name, ch := range *r.Channels {
+			if !slices.Contains(fluid.Channels, name) {
+				decl[name] = ch
+			}
+		}
+		if len(decl) == len(*r.Channels) {
+			return
+		}
+		var to *store.WorkspaceChannels
+		if len(decl) > 0 {
+			to = &decl
+		}
+		ok, err := m.store.WorkspaceSetChannels(ctx, r.TenantID, r.ID, r.Channels, to)
+		if err != nil {
+			m.log.Warn("cannot drop a closed surface's channels", "workspace_id", id, "err", err)
+			return
+		}
+		if ok {
+			m.dropUndeclared(ctx, r, to)
+			return
+		}
+	}
+	m.log.Warn("cannot drop a closed surface's channels: the declaration kept moving", "workspace_id", id)
 }
 
 // dropChannels drops every channel of the workspace, its messages, cursors

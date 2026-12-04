@@ -401,25 +401,20 @@ func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, cur fluid.T
 }
 
 // close ends the surface: its page closed (the stream tells an open page),
-// its channels dropped from the workspace's declaration.
+// its channels dropped from the workspace's declaration. The unexpose drops
+// them, as every path that ends a surface's page does.
 func (s *Surface) close(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, exp store.WorkspaceExposure) tools.Result {
 	if _, err := s.Workspace.Manager.Unexpose(ctx, owner, row.Name, exp.Port); err != nil {
 		return workspaceError(err, row.Name)
 	}
-	if row.Channels != nil {
-		decl := store.WorkspaceChannels{}
-		for k, v := range *row.Channels {
-			if _, ours := surfaceChannels()[k]; !ours {
-				decl[k] = v
-			}
-		}
-		next, err := s.Workspace.Manager.SetChannels(ctx, row, decl)
-		if err != nil {
-			return workspaceError(err, row.Name)
-		}
-		out := map[string]any{"workspace": row.Name, "closed": true}
-		s.Workspace.declared(ctx, next, out)
+	out := map[string]any{"workspace": row.Name, "closed": true}
+	if row.Channels == nil {
 		return workspaceOK(out)
 	}
-	return workspaceOK(map[string]any{"workspace": row.Name, "closed": true})
+	next, err := s.Workspace.Manager.Get(ctx, owner, row.Name)
+	if err != nil {
+		return workspaceError(err, row.Name)
+	}
+	s.Workspace.declared(ctx, next, out)
+	return workspaceOK(out)
 }

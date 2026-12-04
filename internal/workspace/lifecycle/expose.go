@@ -161,7 +161,7 @@ func (m *Manager) Unexpose(ctx context.Context, o Owner, name string, port int) 
 		if e.Port != port {
 			continue
 		}
-		ok, err := m.store.WorkspaceExposureClose(ctx, r.TenantID, e.ID, SurfaceUnexposed, m.now())
+		ok, err := m.closeExposure(ctx, r.TenantID, e, SurfaceUnexposed, m.now())
 		if err != nil {
 			return false, err
 		}
@@ -236,7 +236,7 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 	}
 	now := m.now().UTC()
 	if now.After(m.ExposureDeadline(e)) {
-		ok, err := m.store.WorkspaceExposureClose(ctx, tenantID, id, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)
 		if err != nil {
 			m.log.Warn("cannot close an idle exposure", "exposure_id", id, "err", err)
 		}
@@ -264,7 +264,7 @@ func (m *Manager) SweepExposures(ctx context.Context) (int, error) {
 		if !now.After(m.ExposureDeadline(e)) {
 			continue
 		}
-		ok, err := m.store.WorkspaceExposureClose(ctx, e.TenantID, e.ID, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, e.TenantID, e, SurfaceIdle, now)
 		if err != nil {
 			m.log.Warn("cannot close an idle exposure", "exposure_id", e.ID, "err", err)
 			continue
@@ -327,7 +327,7 @@ func (m *Manager) ExposureState(ctx context.Context, tenantID, userID, id string
 	}
 	now := m.now().UTC()
 	if e.Live() && now.After(m.ExposureDeadline(e)) {
-		ok, err := m.store.WorkspaceExposureClose(ctx, tenantID, id, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)
 		if err != nil {
 			return store.WorkspaceExposure{}, err
 		}
@@ -398,7 +398,7 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 		return
 	}
 	for _, e := range list {
-		ok, err := m.store.WorkspaceExposureClose(ctx, r.TenantID, e.ID, reason, m.now())
+		ok, err := m.closeExposure(ctx, r.TenantID, e, reason, m.now())
 		if err != nil {
 			m.log.Warn("cannot close a released workspace's exposure", "exposure_id", e.ID, "err", err)
 			continue
@@ -407,6 +407,16 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 			m.tellClosed(ctx, r, e, reason)
 		}
 	}
+}
+
+// closeExposure closes live page e of tenantID for reason. A FluidUI
+// surface's channels go first (dropSurfaceChannels), whichever path closes
+// it. Reports whether this call closed it, as WorkspaceExposureClose.
+func (m *Manager) closeExposure(ctx context.Context, tenantID string, e store.WorkspaceExposure, reason string, at time.Time) (bool, error) {
+	if e.FluidTree != nil {
+		m.dropSurfaceChannels(ctx, tenantID, e.WorkspaceID)
+	}
+	return m.store.WorkspaceExposureClose(ctx, tenantID, e.ID, reason, at)
 }
 
 // newExposureID mints an exposure id: 24 hex digits (P9 plan §3.3).

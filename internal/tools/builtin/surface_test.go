@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -226,5 +227,24 @@ func TestSurface_RefusesWithoutItsGrantSwitchOrSurface(t *testing.T) {
 	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`)
 	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game"}`); refusalClass(res) != "exists" {
 		t.Errorf("a second surface on one workspace: %s", res.Text)
+	}
+}
+
+// A surface's page ended by Workspace op=unexpose of its port, not by
+// Surface op=close, takes its channels with it: left declared with no live
+// tree, the link would no longer refuse a program on them.
+func TestSurface_UnexposingItsPortDropsItsChannels(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`)
+	f.mustOK(t, ctx, fmt.Sprintf(`{"op":"unexpose","name":"game","port":%d}`, surfacePort))
+	r := f.row(t, ctx, "game")
+	if r.Channels != nil {
+		t.Fatalf("after the unexpose the workspace declares %v, want none", *r.Channels)
+	}
+	if a := f.link.Serve(context.Background(), r, workspacelink.Call{Name: wsspec.LinkCallPublish, Channel: "events",
+		Body: []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)}); a.Status == http.StatusAccepted {
+		t.Errorf("a program published on the closed surface's channel: %d %s", a.Status, a.Body)
 	}
 }
