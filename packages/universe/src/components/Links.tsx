@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import type { ModelEdge, UniverseModel } from "../lib/model";
 import { kindHex } from "../lib/colors";
 import { toMs } from "../lib/time";
+import { useFormat } from "@loomcycle/i18n";
+import { englishT, useUniverseT, type UniverseT } from "../i18n/text";
 
 // Links.tsx: the selection's links as a list (what the lines on the map are),
 // with a ruling on each proposed one, and the dialog that writes a new link
@@ -11,8 +13,8 @@ import { toMs } from "../lib/time";
 const MAX_ROWS = 200;
 
 /** A chunk's label: its heading, else its document's title (a root). */
-function starTitle(m: UniverseModel, c: number, fallbackId: string, fallbackDoc: string): string {
-  if (c < 0) return fallbackDoc ? `${fallbackId} (in a document not loaded)` : fallbackId;
+function starTitle(m: UniverseModel, c: number, fallbackId: string, fallbackDoc: string, t: UniverseT): string {
+  if (c < 0) return fallbackDoc ? t("links.notLoaded", { id: fallbackId }) : fallbackId;
   const di = m.chunk.doc[c];
   if (m.doc.root[di] === c) return m.doc.title[di] || m.chunk.id[c];
   return `${m.chunk.title[c] || m.chunk.id[c]} — ${m.doc.title[di]}`;
@@ -31,12 +33,14 @@ export interface LinkRow {
  * linkRows lists the edges touching the selected chunks, from the selection's
  * side: an edge whose source is selected reads outgoing, else incoming. Grouped
  * by kind, proposed first within a kind (they are the ones asking for a ruling).
+ * `t` words the title of an end whose document is not loaded (English by default).
  */
 export function linkRows(
   m: UniverseModel,
   edges: readonly ModelEdge[],
   selectedChunks: ReadonlySet<number>,
   nowMs: number,
+  t: UniverseT = englishT,
 ): Map<string, LinkRow[]> {
   const groups = new Map<string, LinkRow[]>();
   for (const e of edges) {
@@ -48,7 +52,7 @@ export function linkRows(
     const row: LinkRow = {
       edge: e,
       other,
-      otherTitle: outgoing ? starTitle(m, e.to, e.toId, e.toDocId) : starTitle(m, e.from, e.fromId, e.fromDocId),
+      otherTitle: outgoing ? starTitle(m, e.to, e.toId, e.toDocId, t) : starTitle(m, e.from, e.fromId, e.fromDocId, t),
       outgoing,
       expired: e.invalidAt !== null && toMs(e.invalidAt) <= nowMs,
     };
@@ -77,12 +81,14 @@ export function LinksPanel({
   onJump: (chunk: number) => void;
   onReview: (edge: ModelEdge, verdict: "accept" | "reject", reason?: string) => Promise<void>;
 }) {
+  const t = useUniverseT();
+  const fmt = useFormat();
   const [open, setOpen] = useState(true);
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const groups = useMemo(() => linkRows(m, edges, selectedChunks, Date.now()), [m, edges, selectedChunks]);
+  const groups = useMemo(() => linkRows(m, edges, selectedChunks, Date.now(), t), [m, edges, selectedChunks, t]);
   let total = 0;
   for (const g of groups.values()) total += g.length;
   if (total === 0) return null;
@@ -105,7 +111,7 @@ export function LinksPanel({
   return (
     <div className="lu-links">
       <button type="button" className="lu-links__head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        {open ? "▾" : "▸"} Links <span>{total}</span>
+        {open ? "▾" : "▸"} {t("links.title")} <span>{fmt.number(total)}</span>
       </button>
       {open && (
         <div className="lu-links__body">
@@ -127,20 +133,20 @@ export function LinksPanel({
                       className="lu-link__target"
                       disabled={r.other < 0}
                       onClick={() => onJump(r.other)}
-                      title={r.other < 0 ? "Its document is not on the map" : "Go to this star"}
+                      title={r.other < 0 ? t("links.offMap") : t("links.goTo")}
                     >
                       {r.outgoing ? "→" : "←"} {r.otherTitle}
                     </button>
                     <span className="lu-link__meta">
                       <span className={`lu-badge lu-badge--${r.expired ? "expired" : e.status}`}>
-                        {r.expired ? "expired" : e.status}
+                        {r.expired ? t("links.status.expired") : t.dynamic(`links.status.${e.status}`, e.status)}
                       </span>
                       {e.method && <span>{e.method}</span>}
-                      {e.confidence !== null && <span>{Math.round(e.confidence * 100)}%</span>}
+                      {e.confidence !== null && <span>{fmt.percent(e.confidence, 0)}</span>}
                     </span>
                     {proposed && canReview && rejecting !== e.id && (
                       <span className="lu-link__rule">
-                        <button type="button" disabled={busy === e.id} onClick={() => rule(e, "accept")} title="Accept">
+                        <button type="button" disabled={busy === e.id} onClick={() => rule(e, "accept")} title={t("links.accept")}>
                           ✓
                         </button>
                         <button
@@ -150,7 +156,7 @@ export function LinksPanel({
                             setRejecting(e.id);
                             setReason("");
                           }}
-                          title="Reject (asks why)"
+                          title={t("links.rejectTitle")}
                         >
                           ✕
                         </button>
@@ -168,14 +174,14 @@ export function LinksPanel({
                           autoFocus
                           value={reason}
                           onChange={(ev) => setReason(ev.target.value)}
-                          placeholder="Why is it wrong?"
-                          aria-label="Reason for rejecting"
+                          placeholder={t("links.reasonPlaceholder")}
+                          aria-label={t("links.reasonLabel")}
                         />
                         <button type="submit" disabled={!reason.trim() || busy === e.id}>
-                          reject
+                          {t("links.reject")}
                         </button>
                         <button type="button" onClick={() => setRejecting(null)}>
-                          cancel
+                          {t("links.cancel")}
                         </button>
                       </form>
                     )}
@@ -184,7 +190,7 @@ export function LinksPanel({
               })}
             </div>
           ))}
-          {total > MAX_ROWS && <div className="lu-links__more">{total - MAX_ROWS} more not listed</div>}
+          {total > MAX_ROWS && <div className="lu-links__more">{t("links.more", { count: total - MAX_ROWS })}</div>}
         </div>
       )}
     </div>
@@ -212,12 +218,13 @@ export function LinkDialog({
   onCancel: () => void;
   onSubmit: (kind: string, mode: "propose" | "assert") => Promise<void>;
 }) {
+  const t = useUniverseT();
   const choices = useMemo(() => linkKindChoices(m.kinds), [m.kinds]);
   const [kind, setKind] = useState(choices[0] ?? "related");
   const [mode, setMode] = useState<"propose" | "assert">("propose");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const title = (c: number) => starTitle(m, c, m.chunk.id[c] ?? "", "");
+  const title = (c: number) => starTitle(m, c, m.chunk.id[c] ?? "", "", t);
 
   const submit = async () => {
     const k = kind.trim();
@@ -236,7 +243,7 @@ export function LinkDialog({
     <form
       className="lu-dialog"
       role="dialog"
-      aria-label="New link"
+      aria-label={t("dialog.title")}
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
@@ -251,13 +258,13 @@ export function LinkDialog({
         <span>{title(to)}</span>
       </div>
       <label>
-        kind
+        {t("dialog.kind")}
         <input
           autoFocus
           list="lu-link-kinds"
           value={kind}
           onChange={(e) => setKind(e.target.value)}
-          aria-label="Link kind"
+          aria-label={t("dialog.kindLabel")}
         />
         <datalist id="lu-link-kinds">
           {choices.map((k) => (
@@ -266,22 +273,22 @@ export function LinkDialog({
         </datalist>
       </label>
       <fieldset>
-        <label title="Lands as proposed (dashed) and waits for a ruling">
+        <label title={t("dialog.proposeTitle")}>
           <input type="radio" name="lu-link-mode" checked={mode === "propose"} onChange={() => setMode("propose")} />
-          propose for review
+          {t("dialog.propose")}
         </label>
-        <label title="Sets the link at once">
+        <label title={t("dialog.assertTitle")}>
           <input type="radio" name="lu-link-mode" checked={mode === "assert"} onChange={() => setMode("assert")} />
-          assert now
+          {t("dialog.assert")}
         </label>
       </fieldset>
       {error && <div className="lu-dialog__error">{error}</div>}
       <div className="lu-dialog__actions">
         <button type="submit" disabled={busy || !kind.trim()}>
-          {mode === "propose" ? "propose" : "link"}
+          {mode === "propose" ? t("dialog.submitPropose") : t("dialog.submitLink")}
         </button>
         <button type="button" onClick={onCancel}>
-          cancel
+          {t("dialog.cancel")}
         </button>
       </div>
     </form>

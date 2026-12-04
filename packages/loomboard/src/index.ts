@@ -49,3 +49,10 @@ export {
   groupRows,
   sortRows,
 } from "./lib/view";
+
+// Localization (RFC HQ). The bundles are subpath exports —
+// `@loomcycle/loomboard/locales/uk`, `…/ru` — and <Loomboard> takes `locale`,
+// `catalogs` and `overrides`, or inherits them from a LoomcycleI18nProvider.
+// The English and namespace are exported for a host that writes its own bundle.
+export type { LoomboardLocale } from "./components/LoomboardRoot";
+export { en as loomboardEnglish, NAMESPACE as LOOMBOARD_NAMESPACE } from "./i18n/en";

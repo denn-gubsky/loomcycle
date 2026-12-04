@@ -1,4 +1,5 @@
 import type { FactEntity } from "../types";
+import { englishT, type MvT } from "../i18n/text";
 
 // How a fact's verification state is read and written (RFC CC).
 //
@@ -63,8 +64,7 @@ export function factActions(v: FactVerdict): { canMarkWrong: boolean; canMarkGoo
 // Without it the two cases look identical, and they are not: confirming a fact against a
 // recorded quote is checking, while confirming one with no quote is vouching. An operator
 // should know which they just did — it is their name that ends up on it.
-export function vouchNotice(entity: FactEntity | undefined): string {
+export function vouchNotice(entity: FactEntity | undefined, t: MvT = englishT): string {
   if (entity?.source_quote) return "";
-  return "This fact records no source span, so there is nothing to check it against — " +
-    "your verdict records that YOU vouch for it, under your own name.";
+  return t("verdict.vouch");
 }

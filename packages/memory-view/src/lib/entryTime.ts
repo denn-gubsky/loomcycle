@@ -10,9 +10,3 @@ export function setTime(t: string | undefined | null): string | null {
   return new Date(ms).getUTCFullYear() <= 1 ? null : t;
 }
 
-// formatTime renders a wire timestamp in the viewer's locale, keeping the raw
-// value when it does not parse (shown rather than hidden: it is still data).
-export function formatTime(t: string): string {
-  const ms = Date.parse(t);
-  return Number.isNaN(ms) ? t : new Date(ms).toLocaleString();
-}

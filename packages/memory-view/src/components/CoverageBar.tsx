@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import { useMvT } from "../i18n/text";
 import type { MemoryScope, VerificationStats } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
 import { coverageSummary } from "../lib/coverage";
@@ -23,6 +25,8 @@ export default function CoverageBar({
   reloadKey?: number;
 }) {
   const data = useMemoryData();
+  const t = useMvT();
+  const fmt = useFormat();
   const [stats, setStats] = useState<VerificationStats | null>(null);
   const [unavailable, setUnavailable] = useState(false);
 
@@ -50,39 +54,33 @@ export default function CoverageBar({
   // for which numbers are misleading when rendered naively.
   const summary = coverageSummary(stats);
   if (unavailable || summary.empty || !stats) return null;
+  // A count in bold, with the plural form chosen by the same number.
+  const counted = (key: Parameters<typeof t.rich>[0], count: number, vars: Record<string, string> = {}) =>
+    t.rich(key, { ...vars, count, n: <strong>{fmt.number(count)}</strong> });
+  const supported = stats.supported ?? 0;
   return (
     <div className="fact-coverage">
+      <span>{counted("coverage.facts", stats.facts)}</span>
       <span>
-        <strong>{stats.facts}</strong> facts
-      </span>
-      <span>
-        <strong>{stats.supported ?? 0}</strong> verified
         {/* Rendered from the SERVER's share, never recomputed: two definitions of
             "verified" would eventually disagree, and the server's is the one the
             gate uses. Absent on an empty store rather than shown as 0%. */}
-        {summary.sharePct !== null && ` (${summary.sharePct}%)`}
+        {summary.sharePct !== null
+          ? counted("coverage.verifiedShare", supported, { share: fmt.percent(summary.sharePct / 100, 0) })
+          : counted("coverage.verified", supported)}
       </span>
       {(stats.withheld ?? 0) > 0 && (
-        <span title="withheld from recall, never deleted — tick “include refused” to read them">
-          <strong>{stats.withheld}</strong> refused
-        </span>
+        <span title={t("coverage.refusedTitle")}>{counted("coverage.refused", stats.withheld ?? 0)}</span>
       )}
       {(stats.awaiting_judge ?? 0) > 0 && (
-        <span title="has a span, no verdict yet — a consolidation pass will judge these">
-          <strong>{stats.awaiting_judge}</strong> awaiting a judge
-        </span>
+        <span title={t("coverage.awaitingTitle")}>{counted("coverage.awaiting", stats.awaiting_judge ?? 0)}</span>
       )}
       {(stats.unverifiable_no_span ?? 0) > 0 && (
-        <span title="no source span — nothing can check these against a source; only a person can vouch for them">
-          <strong>{stats.unverifiable_no_span}</strong> unverifiable
+        <span title={t("coverage.unverifiableTitle")}>
+          {counted("coverage.unverifiable", stats.unverifiable_no_span ?? 0)}
         </span>
       )}
-      {summary.showUnjudgedNote && (
-        <span className="fact-coverage-note">
-          nothing judged yet — verdicts are only recorded when the deployment enables
-          verified writes
-        </span>
-      )}
+      {summary.showUnjudgedNote && <span className="fact-coverage-note">{t("coverage.unjudged")}</span>}
     </div>
   );
 }

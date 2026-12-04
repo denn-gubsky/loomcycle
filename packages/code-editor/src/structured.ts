@@ -18,6 +18,7 @@
 
 import { parser as jsonParser } from "@lezer/json";
 import { isAlias, isMap, isScalar, isSeq, parseDocument, stringify, visit, type Document, type Node as YamlNode } from "yaml";
+import { en } from "./i18n/en";
 
 export type Format = "json" | "yaml";
 
@@ -36,9 +37,25 @@ export interface TextPosition {
 }
 
 export interface ParseError extends TextPosition {
+  /** In English. */
   message: string;
   /** End offset of the offending text (>= offset). */
   to: number;
+  /** For our own rules (not a syntax error worded by the JSON engine or the
+   *  YAML parser): the catalog key of `message` and its values, so an editor
+   *  can show it in its own locale. */
+  messageKey?: ParseMessageKey;
+  messageVars?: Readonly<Record<string, string>>;
+}
+
+/** The catalog keys of the parse errors structured.ts words itself. */
+export type ParseMessageKey = Extract<keyof typeof en, `parse.${string}`>;
+type Rule = { key: ParseMessageKey; vars?: Readonly<Record<string, string>> };
+
+// The English of a rule, from the package's catalog. Kept React-free (no
+// translator here): the editor translates by `messageKey`.
+function english({ key, vars }: Rule): string {
+  return en[key].replace(/\{([A-Za-z0-9_]+)\}/g, (whole, name: string) => vars?.[name] ?? whole);
 }
 
 export type ParseResult = { ok: true; value: JsonObject } | { ok: false; error: ParseError };
@@ -75,11 +92,11 @@ export function parseJson(text: string): ParseResult {
     const at = jsonErrorOffset(text);
     return fail(text, cleanJsonMessage(e), at, at + 1);
   }
-  if (!isPlainObject(value)) return fail(text, "The root must be an object.", 0, Math.min(text.length, 1));
+  if (!isPlainObject(value)) return fail(text, { key: "parse.rootObject" }, 0, Math.min(text.length, 1));
   // JSON.parse keeps the last of two equal keys; the YAML parser reports them.
   const doc = parseDocument(text, { schema: "json", uniqueKeys: true, prettyErrors: false });
   const dup = doc.errors.find((e) => e.code === "DUPLICATE_KEY");
-  if (dup) return fail(text, "Duplicate key.", dup.pos[0], dup.pos[1]);
+  if (dup) return fail(text, { key: "parse.duplicateKey" }, dup.pos[0], dup.pos[1]);
   return { ok: true, value };
 }
 
@@ -92,13 +109,13 @@ export function parseYaml(text: string): ParseResult {
     return fail(text, firstLine(e.message), e.pos[0], e.pos[1]);
   }
   const refused = refusedNode(doc);
-  if (refused) return fail(text, refused.message, refused.from, refused.to);
+  if (refused) return fail(text, refused.rule, refused.from, refused.to);
   if (!isMap(doc.contents)) {
     const r = (doc.contents as YamlNode | null)?.range;
-    return fail(text, "The root must be a mapping (key: value lines).", r?.[0] ?? 0, r?.[1] ?? Math.min(text.length, 1));
+    return fail(text, { key: "parse.rootMapping" }, r?.[0] ?? 0, r?.[1] ?? Math.min(text.length, 1));
   }
   const value = doc.toJS({ maxAliasCount: 0 }) as unknown;
-  if (!isPlainObject(value)) return fail(text, "The root must be a mapping (key: value lines).", 0, Math.min(text.length, 1));
+  if (!isPlainObject(value)) return fail(text, { key: "parse.rootMapping" }, 0, Math.min(text.length, 1));
   return { ok: true, value };
 }
 
@@ -178,9 +195,14 @@ export function positionAt(text: string, offset: number): TextPosition {
   return { offset: o, line, column: o - lineStart + 1 };
 }
 
-function fail(text: string, message: string, from: number, to: number): { ok: false; error: ParseError } {
+// `why` is a syntax error's own wording (a string) or one of our rules.
+function fail(text: string, why: string | Rule, from: number, to: number): { ok: false; error: ParseError } {
   const at = positionAt(text, from);
-  return { ok: false, error: { ...at, message, to: Math.max(at.offset, Math.min(to, text.length)) } };
+  const end = Math.max(at.offset, Math.min(to, text.length));
+  if (typeof why === "string") return { ok: false, error: { ...at, message: why, to: end } };
+  const error: ParseError = { ...at, message: english(why), to: end, messageKey: why.key };
+  if (why.vars) error.messageVars = why.vars;
+  return { ok: false, error };
 }
 
 // A document to read positions from, only when the text is valid in `format`
@@ -190,21 +212,21 @@ function positionsDoc(text: string, format: Format): Document | undefined {
   return parseDocument(text, { schema: format === "json" ? "json" : "core", prettyErrors: false });
 }
 
-function refusedNode(doc: Document): { message: string; from: number; to: number } | undefined {
-  let found: { message: string; from: number; to: number } | undefined;
-  const refuse = (message: string, node: unknown) => {
+function refusedNode(doc: Document): { rule: Rule; from: number; to: number } | undefined {
+  let found: { rule: Rule; from: number; to: number } | undefined;
+  const refuse = (rule: Rule, node: unknown) => {
     const r = rangeOf(node);
-    found = { message, from: r?.from ?? 0, to: r?.to ?? 0 };
+    found = { rule, from: r?.from ?? 0, to: r?.to ?? 0 };
     return visit.BREAK;
   };
   visit(doc, {
-    Alias: (_, node) => refuse("Aliases (*name) are not allowed; write the value out.", node),
+    Alias: (_, node) => refuse({ key: "parse.alias" }, node),
     Node: (_, node) => {
       if (isAlias(node)) return undefined;
-      if (node.anchor) return refuse("Anchors (&name) are not allowed.", node);
-      if (node.tag) return refuse(`Tags (${node.tag.replace(/^tag:yaml\.org,2002:/, "!!")}) are not allowed.`, node);
+      if (node.anchor) return refuse({ key: "parse.anchor" }, node);
+      if (node.tag) return refuse({ key: "parse.tag", vars: { tag: node.tag.replace(/^tag:yaml\.org,2002:/, "!!") } }, node);
       if (isScalar(node) && typeof node.value === "number" && !Number.isFinite(node.value)) {
-        return refuse("Infinity and NaN are not JSON numbers.", node);
+        return refuse({ key: "parse.nonFinite" }, node);
       }
       return undefined;
     },

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { BoardScope, DocRow } from "../types";
 import { useLoomboardData } from "../lib/dataLayer";
+import { useLbT } from "../i18n/text";
 
 // SavedViewList is the left rail: every `type=view` Document in the scope, plus
 // a "New view" affordance. `reloadKey` bumps to re-list after a save / delete.
@@ -20,6 +21,7 @@ export default function SavedViewList({
   onError?: (e: unknown) => void;
 }) {
   const data = useLoomboardData();
+  const t = useLbT();
   const [views, setViews] = useState<DocRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -48,17 +50,17 @@ export default function SavedViewList({
   return (
     <div className="view-list">
       <div className="view-list-head">
-        <span className="view-list-title">Views</span>
-        <button type="button" className="view-new" onClick={onNew} title="New view">
-          + New
+        <span className="view-list-title">{t("list.title")}</span>
+        <button type="button" className="view-new" onClick={onNew} title={t("list.newTitle")}>
+          {t("list.new")}
         </button>
       </div>
       {err ? (
         <div className="view-list-error">{err}</div>
       ) : views === null ? (
-        <div className="view-list-loading">Loading…</div>
+        <div className="view-list-loading">{t("list.loading")}</div>
       ) : views.length === 0 ? (
-        <div className="view-list-empty">No saved views yet.</div>
+        <div className="view-list-empty">{t("list.empty")}</div>
       ) : (
         <ul className="view-list-items">
           {views.map((v) => (
@@ -68,7 +70,7 @@ export default function SavedViewList({
                 className={v.document_id === selectedId ? "view-item on" : "view-item"}
                 onClick={() => onSelect(v)}
               >
-                {v.title || "(untitled view)"}
+                {v.title || t("list.untitled")}
               </button>
             </li>
           ))}

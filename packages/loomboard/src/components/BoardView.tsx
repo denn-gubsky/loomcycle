@@ -3,6 +3,7 @@ import type { BoardRow, BoardScope, SavedView } from "../types";
 import { useLoomboardData } from "../lib/dataLayer";
 import { docRowToBoardRow, chunkRowToBoardRow } from "../lib/view";
 import { BoardLayout } from "./layouts";
+import { useLbT } from "../i18n/text";
 
 // BoardView materializes a saved view's query (documents or chunks) and renders
 // the chosen layout. Load state / errors are surfaced inline; a runtime refusal
@@ -28,19 +29,20 @@ function UniverseHandoff({
   scope: BoardScope;
   onOpenUniverse?: (view: SavedView, scope: BoardScope) => void;
 }) {
+  const t = useLbT();
   return (
     <div className="board-view">
       <div className="board-view-head">
         <span className="board-view-title">{view.title}</span>
-        <span className="board-view-kind">star map</span>
+        <span className="board-view-kind">{t("board.kind.universe")}</span>
       </div>
       <div className="board-universe">
         {onOpenUniverse ? (
           <button type="button" className="btn-primary" onClick={() => onOpenUniverse(view, scope)}>
-            Open in the star map
+            {t("board.openStarMap")}
           </button>
         ) : (
-          <span>A star-map view: open it from the star map's views menu in the document explorer.</span>
+          <span>{t("board.starMapHint")}</span>
         )}
       </div>
     </div>
@@ -57,6 +59,7 @@ function QueriedBoard({
   onError?: (e: unknown) => void;
 }) {
   const data = useLoomboardData();
+  const t = useLbT();
   const [rows, setRows] = useState<BoardRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -96,12 +99,12 @@ function QueriedBoard({
     <div className="board-view">
       <div className="board-view-head">
         <span className="board-view-title">{view.title}</span>
-        <span className="board-view-kind">{view.layout.kind}</span>
+        <span className="board-view-kind">{t(`board.kind.${view.layout.kind}`)}</span>
       </div>
       {err ? (
         <div className="board-error">{err}</div>
       ) : rows === null ? (
-        <div className="board-loading">Loading…</div>
+        <div className="board-loading">{t("board.loading")}</div>
       ) : (
         <BoardLayout rows={rows} layout={view.layout} />
       )}

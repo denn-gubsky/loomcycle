@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useMvT } from "../i18n/text";
 
 // The two-pane console's shared parts, kept in step with @loomcycle/explorer's
 // (components/Pane + components/TreeRow) so the Memory page reads like the
@@ -87,23 +88,19 @@ const ICON_PATHS: Record<MvIconKind, ReactNode> = {
   close: <path d="M4 4l8 8M12 4l-8 8" />,
 };
 
-// CollapseButton hides the left pane.
+// CollapseButton hides the left pane. `label` is the whole action ("Collapse
+// the fact list"), translated by the caller: the pane's name inflects.
 export function CollapseButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      className="mv-icon-btn mv-collapse"
-      onClick={onClick}
-      aria-label={`Collapse the ${label}`}
-      title={`Collapse the ${label}`}
-    >
+    <button type="button" className="mv-icon-btn mv-collapse" onClick={onClick} aria-label={label} title={label}>
       <MvIcon kind="collapse-left" />
     </button>
   );
 }
 
 // PaneRail is the collapsed left pane: one button with the pane's icon (and a
-// count, when there is one) that opens it again.
+// count, when there is one) that opens it again. `label` is the whole action
+// ("Show the fact list"); `countLabel` says what the count counts.
 export function PaneRail({
   label,
   count,
@@ -115,15 +112,16 @@ export function PaneRail({
   countLabel?: string;
   onExpand: () => void;
 }) {
-  const counted = count !== undefined && countLabel ? `, ${countLabel}` : "";
+  const t = useMvT();
+  const ariaLabel = count !== undefined && countLabel ? t("pane.withCount", { label, counted: countLabel }) : label;
   return (
     <div className="mv-rail">
       <button
         type="button"
         className="mv-rail-button"
         onClick={onExpand}
-        aria-label={`Show the ${label}${counted}`}
-        title={`Show the ${label}`}
+        aria-label={ariaLabel}
+        title={label}
         aria-expanded={false}
       >
         <MvIcon kind="tree" />
@@ -192,6 +190,7 @@ export function TreeItem({
   className,
   children,
 }: TreeItemProps) {
+  const t = useMvT();
   const isOpen = expandable && expanded;
   return (
     <li
@@ -212,7 +211,7 @@ export function TreeItem({
           type="button"
           className="etree-caret"
           tabIndex={-1}
-          aria-label={isOpen ? "collapse" : "expand"}
+          aria-label={isOpen ? t("pane.collapse") : t("pane.expand")}
           aria-expanded={expandable ? isOpen : undefined}
           disabled={!expandable}
           onClick={(e) => {
@@ -315,9 +314,10 @@ export interface Crumb {
 // viewer's: the breadcrumb, then the actions on the right. The last crumb is
 // the current item.
 export function DetailHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: ReactNode }) {
+  const t = useMvT();
   return (
     <div className="mv-detail-header">
-      <nav className="mv-crumbs" aria-label="Breadcrumb">
+      <nav className="mv-crumbs" aria-label={t("pane.breadcrumb")}>
         <ol>
           {crumbs.map((c, i) => {
             const last = i === crumbs.length - 1;

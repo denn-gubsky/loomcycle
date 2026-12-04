@@ -4,6 +4,8 @@ import type { UniverseModel } from "../lib/model";
 import { quickSearch } from "../lib/search";
 import { chunkRgb, rgbHex } from "../lib/colors";
 import type { BrowseScope, DocScope } from "../types";
+import { useFormat } from "@loomcycle/i18n";
+import { useUniverseT } from "../i18n/text";
 
 // SearchPanel sits under the map. "names" matches titles and paths among the
 // loaded stars as you type; "content" asks the runtime's Document search
@@ -63,6 +65,8 @@ export default function SearchPanel(props: {
     onQueryPoint,
     memoryScopeId,
   } = props;
+  const t = useUniverseT();
+  const fmt = useFormat();
   const [mode, setMode] = useState<Mode>("names");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -157,36 +161,36 @@ export default function SearchPanel(props: {
             setMode(e.target.value as Mode);
             onQueryPoint(null);
           }}
-          title="Search by name, by content, or the scope's memory"
+          title={t("search.modeTitle")}
         >
-          <option value="names">names</option>
-          <option value="content">content</option>
-          {data?.memorySearch && memoryScopeId !== undefined && <option value="memory">memory</option>}
+          <option value="names">{t("search.mode.names")}</option>
+          <option value="content">{t("search.mode.content")}</option>
+          {data?.memorySearch && memoryScopeId !== undefined && <option value="memory">{t("search.mode.memory")}</option>}
         </select>
         <input
           type="search"
           value={query}
           placeholder={
             mode === "names"
-              ? "Find a document or heading…"
+              ? t("search.placeholder.names")
               : mode === "content"
-                ? "Describe what you are looking for, Enter"
-                : "Ask the scope's memory, Enter"
+                ? t("search.placeholder.content")
+                : t("search.placeholder.memory")
           }
           onChange={(e) => setQuery(e.target.value)}
         />
         {mode !== "names" && (
           <button type="submit" disabled={busy || query.trim().length < 2}>
-            {busy ? "…" : "search"}
+            {busy ? "…" : t("search.submit")}
           </button>
         )}
         <button
           type="button"
           disabled={onMap.length === 0}
           onClick={() => onFrame(checked.size ? [...checked] : onMap.map((r) => r.chunk))}
-          title="Frame the ticked results (or all of them)"
+          title={t("search.frameTitle")}
         >
-          frame
+          {t("search.frame")}
         </button>
         <button
           type="button"
@@ -198,7 +202,7 @@ export default function SearchPanel(props: {
             onQueryPoint(null);
           }}
         >
-          clear
+          {t("search.clear")}
         </button>
       </form>
       {err && <div className="lu-search-err">{err}</div>}
@@ -211,7 +215,7 @@ export default function SearchPanel(props: {
                 disabled={r.chunk < 0}
                 checked={r.chunk >= 0 && checked.has(r.chunk)}
                 onChange={() => toggle(r.chunk)}
-                aria-label={`Select ${r.title}`}
+                aria-label={t("search.select", { title: r.title })}
               />
               <button type="button" onClick={() => onPick(r)} disabled={r.chunk < 0} title={r.path ?? r.chunkId}>
                 <i className="lu-chip" style={{ background: r.color }} />
@@ -221,7 +225,7 @@ export default function SearchPanel(props: {
                 )}
                 {r.path && <code className="lu-result-path">{r.path}</code>}
               </button>
-              {mode !== "names" && <span className="lu-result-score">{r.score.toFixed(2)}</span>}
+              {mode !== "names" && <span className="lu-result-score">{fmt.number(r.score, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>}
             </li>
           ))}
         </ul>

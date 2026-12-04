@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import { useMvT } from "../i18n/text";
 import type { MemorySearchEntry, MemoryScope, MemorySource } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
 import { searchHitLabel } from "../lib/searchLabels";
@@ -66,6 +68,9 @@ export default function SearchPanel({
   onOpenDocument,
 }: SearchPanelProps) {
   const data = useMemoryData();
+  const t = useMvT();
+  const fmt = useFormat();
+  const score3 = (n: number) => fmt.number(n, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
   const [scopes, setScopes] = useState<string[]>(FALLBACK_SCOPES);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<MemoryScope>(scopeProp);
@@ -152,8 +157,8 @@ export default function SearchPanel({
   // Subjects with rows first (you first among them), then the rest suggested.
   const subjectOptions = useMemo(() => {
     const all = [...new Set([...(me ? [me] : []), ...withRows, ...suggested])];
-    return all.map((v) => ({ value: v, label: v === me ? `${v} (you)` : v }));
-  }, [me, withRows, suggested]);
+    return all.map((v) => ({ value: v, label: v === me ? t("search.you", { subject: v }) : v }));
+  }, [me, withRows, suggested, t]);
 
   const pickScope = (s: string) => {
     chosen.current = false;
@@ -194,14 +199,14 @@ export default function SearchPanel({
     }
   };
 
-  const sourceLabel = SOURCE_OPTIONS.find((o) => o.value === source)?.label ?? "all sources";
-  const subjectLabel = (s: string, sid: string) => (s === "tenant" ? "tenant-wide" : sid || "—");
+  const introKey = SOURCE_OPTIONS.find((o) => o.value === source)?.intro ?? "search.intro.all";
+  const subjectLabel = (s: string, sid: string) => (s === "tenant" ? t("common.tenantWide") : sid || "—");
   const hit = results?.find((h) => rowId(h) === selected);
 
   const list = (
     <div className="mv-pane">
       <div className="mv-toolbar">
-        <div className="mv-segmented" role="group" aria-label="Scope">
+        <div className="mv-segmented" role="group" aria-label={t("search.scopeGroup")}>
           {scopes.map((s) => (
             <button
               key={s}
@@ -209,14 +214,14 @@ export default function SearchPanel({
               aria-pressed={s === scope}
               className={s === scope ? "active" : undefined}
               onClick={() => pickScope(s)}
-              title={`Search the ${s} scope`}
+              title={t("search.scopeTitle", { scope: s })}
             >
               {s}
             </button>
           ))}
         </div>
         <div className="mv-toolbar-actions">
-          <CollapseButton label="search results" onClick={() => setListHidden(true)} />
+          <CollapseButton label={t("search.collapse")} onClick={() => setListHidden(true)} />
         </div>
         <div className="mv-toolbar-row">
           <Combobox
@@ -226,20 +231,20 @@ export default function SearchPanel({
               setScopeId(v);
             }}
             options={subjectOptions}
-            placeholder={needsScopeId ? "subject…" : "tenant-wide"}
+            placeholder={needsScopeId ? t("search.subjectPlaceholder") : t("common.tenantWide")}
             disabled={!needsScopeId}
-            ariaLabel="Subject"
+            ariaLabel={t("search.subjectLabel")}
           />
           <select
             className="mv-select"
             value={source}
             onChange={(e) => setSource(e.target.value)}
-            aria-label="Sources"
-            title="Which kinds of memory to search"
+            aria-label={t("search.sourcesLabel")}
+            title={t("search.sourcesTitle")}
           >
             {SOURCE_OPTIONS.map((o) => (
               <option key={o.value || "all"} value={o.value}>
-                {o.label}
+                {t(o.label)}
               </option>
             ))}
           </select>
@@ -256,8 +261,8 @@ export default function SearchPanel({
         <input
           type="search"
           className="mv-find-input"
-          placeholder={noEmbedder ? "search is not available" : "search by meaning…"}
-          aria-label="Search query"
+          placeholder={noEmbedder ? t("search.unavailablePlaceholder") : t("search.placeholder")}
+          aria-label={t("search.queryLabel")}
           value={query}
           disabled={noEmbedder === true}
           onChange={(e) => setQuery(e.target.value)}
@@ -265,8 +270,8 @@ export default function SearchPanel({
         <button
           type="submit"
           className="mv-icon-btn"
-          aria-label="Search"
-          title="Search"
+          aria-label={t("search.submit")}
+          title={t("search.submit")}
           disabled={loading || noEmbedder === true || !query.trim() || (needsScopeId && !scopeId.trim())}
         >
           <MvIcon kind="search" />
@@ -274,21 +279,15 @@ export default function SearchPanel({
       </form>
       <div className="mv-tree-box">
         {noEmbedder ? (
-          <div className="mv-tree-empty">
-            Semantic search needs an embedder, and this deployment has none configured, so nothing here is
-            searchable.
-          </div>
+          <div className="mv-tree-empty">{t("search.noEmbedder")}</div>
         ) : loading ? (
-          <div className="mv-tree-empty">searching…</div>
+          <div className="mv-tree-empty">{t("search.searching")}</div>
         ) : results === null ? (
-          <div className="mv-tree-empty">
-            Searches the {sourceLabel === "all sources" ? "facts, notes and documents" : sourceLabel} of{" "}
-            {scope} › {subjectLabel(scope, scopeId)} by meaning.
-          </div>
+          <div className="mv-tree-empty">{t(introKey, { scope, subject: subjectLabel(scope, scopeId) })}</div>
         ) : results.length === 0 ? (
-          <div className="mv-tree-empty">No results for “{searched?.query}”.</div>
+          <div className="mv-tree-empty">{t("search.noResults", { query: searched?.query ?? "" })}</div>
         ) : (
-          <ul className="etree" role="tree" aria-label="Search results" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("search.tree")} onKeyDown={treeKeyDown}>
             {results.map((h, i) => {
               const id = rowId(h);
               const doc = isDocHit(h);
@@ -303,7 +302,11 @@ export default function SearchPanel({
                   onSelect={() => setSelected(id)}
                   tabbable={id === selected || (!selected && i === 0)}
                   icon={
-                    <span role="img" aria-label={doc ? "document chunk" : "memory key"} title={doc ? "document chunk" : `memory key (${h.kind})`}>
+                    <span
+                      role="img"
+                      aria-label={doc ? t("search.docChunk") : t("search.memoryKey")}
+                      title={doc ? t("search.docChunk") : t("search.memoryKeyKind", { kind: h.kind })}
+                    >
                       <MvIcon kind={doc ? "fact" : "key"} />
                     </span>
                   }
@@ -312,10 +315,10 @@ export default function SearchPanel({
                   count={
                     <span
                       className="etree-count"
-                      aria-label={`score ${h.score.toFixed(3)}`}
-                      title={`similarity ${h.score.toFixed(3)} · rank ${h.rank_score.toFixed(3)}`}
+                      aria-label={t("search.scoreLabel", { score: score3(h.score) })}
+                      title={t("search.scoreTitle", { score: score3(h.score), rank: score3(h.rank_score) })}
                     >
-                      {h.score.toFixed(3)}
+                      {score3(h.score)}
                     </span>
                   }
                 />
@@ -327,10 +330,10 @@ export default function SearchPanel({
     </div>
   );
 
-  let detail: ReactNode = <div className="mv-empty">Pick a result to inspect it.</div>;
+  let detail: ReactNode = <div className="mv-empty">{t("search.pick")}</div>;
   if (hit && searched) {
     const base: Crumb[] = [
-      { label: searched.scope, title: `${searched.scope} scope` },
+      { label: searched.scope, title: t("common.scopeTitle", { scope: searched.scope }) },
       { label: subjectLabel(searched.scope, searched.scopeId) },
     ];
     if (isDocHit(hit)) {
@@ -351,7 +354,7 @@ export default function SearchPanel({
                   className="mv-btn"
                   onClick={() => onOpenDocument(docId, chunkId, searched.scope)}
                 >
-                  Open in Documents
+                  {t("search.openInDocuments")}
                 </button>
               ) : undefined
             }
@@ -373,7 +376,7 @@ export default function SearchPanel({
           <DetailHeader
             crumbs={[
               ...base,
-              ...path.folders.map((f) => ({ label: f.name || "(empty)", title: f.prefix })),
+              ...path.folders.map((f) => ({ label: f.name || t("common.emptySegment"), title: f.prefix })),
               { label: path.leaf, title: hit.key },
             ]}
             actions={
@@ -383,7 +386,7 @@ export default function SearchPanel({
                   className="mv-btn"
                   onClick={() => onSelectEntry(searched.scope, searched.scopeId, hit.key)}
                 >
-                  Open in Entries
+                  {t("common.openInEntries")}
                 </button>
               ) : undefined
             }
@@ -391,17 +394,17 @@ export default function SearchPanel({
           <div className="mv-detail-body">
             <MetaGrid
               rows={[
-                ["key", <code>{hit.key}</code>],
-                ["kind", hit.kind],
-                ["similarity", hit.score.toFixed(3)],
-                ["rank", hit.rank_score.toFixed(3)],
+                [t("common.key"), <code>{hit.key}</code>],
+                [t("search.kind"), hit.kind],
+                [t("search.similarity"), score3(hit.score)],
+                [t("search.rank"), score3(hit.rank_score)],
                 [
-                  "embedded with",
+                  t("search.embeddedWith"),
                   hit.embedded_with ? <code>{`${hit.embedded_with.provider}/${hit.embedded_with.model}`}</code> : null,
                 ],
               ]}
             />
-            <div className="mv-section-label">value</div>
+            <div className="mv-section-label">{t("common.value")}</div>
             <pre className="mv-json">{fmtFullValue(hit.value)}</pre>
           </div>
         </div>
@@ -422,9 +425,9 @@ export default function SearchPanel({
         onHandleDoubleClick={() => setListHidden(true)}
         leftRail={
           <PaneRail
-            label="search results"
-            count={results ? results.length.toLocaleString("en-US") : undefined}
-            countLabel={results ? `${results.length.toLocaleString("en-US")} results` : undefined}
+            label={t("search.show")}
+            count={results ? fmt.number(results.length) : undefined}
+            countLabel={results ? t("search.railCount", { count: results.length }) : undefined}
             onExpand={() => setListHidden(false)}
           />
         }
@@ -447,18 +450,19 @@ function isDocHit(h: MemorySearchEntry): boolean {
 }
 
 // The RFC BW source kinds, plus an explicit "all" (empty selector = every plane).
-const SOURCE_OPTIONS: { value: string; label: string }[] = [
-  { value: "", label: "all sources" },
-  { value: "facts", label: "facts" },
-  { value: "notes", label: "notes" },
-  { value: "documents", label: "documents" },
+// `label` names the option; `intro` is the empty list's sentence for it.
+const SOURCE_OPTIONS = [
+  { value: "", label: "search.source.all", intro: "search.intro.all" },
+  { value: "facts", label: "search.source.facts", intro: "search.intro.facts" },
+  { value: "notes", label: "search.source.notes", intro: "search.intro.notes" },
+  { value: "documents", label: "search.source.documents", intro: "search.intro.documents" },
   // Raw conversation turns (RFC CI). Only reachable by CHOOSING it: an empty
   // selector means "every plane" and deliberately excludes traces, because they are
   // far more numerous than facts and lexically overlap them by construction — the
   // facts were extracted from them. The label says "said" rather than "traces"
   // because that is the question it answers.
-  { value: "traces", label: "what was said (raw turns)" },
-];
+  { value: "traces", label: "search.source.traces", intro: "search.intro.traces" },
+] as const;
 
 // Combobox — a VISIBLE dropdown of suggested values that is also free-text
 // editable. A bare <datalist> reads as an empty text box (its choices only
@@ -481,6 +485,7 @@ function Combobox({
   disabled?: boolean;
   ariaLabel?: string;
 }) {
+  const t = useMvT();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const canOpen = !disabled && options.length > 0;
@@ -511,7 +516,7 @@ function Combobox({
         <button
           type="button"
           className="mv-combobox-toggle"
-          aria-label="show suggestions"
+          aria-label={t("search.suggestions")}
           tabIndex={-1}
           onClick={() => setOpen((o) => !o)}
         >

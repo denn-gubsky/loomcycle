@@ -1,4 +1,5 @@
 import type { MemoryEntry } from "../types";
+import { englishT, type MvT } from "../i18n/text";
 
 // The Entries tree groups a subject's keys into folders by their separators, so
 // a subject with thousands of `doc.chunk:<id>` keys reads as one folder instead
@@ -100,13 +101,20 @@ export function requestPrefix(folderPrefix: string, filter: string): string | nu
 
 // A count is only exact when the listing it came from was complete; a clipped
 // listing gives a floor, shown as "N+", never a number that looks exact.
-export function formatCount(n: number, exact: boolean): string {
-  return n.toLocaleString("en-US") + (exact ? "" : "+");
+// `num` is the locale's number formatter (useFormat().number); the default is
+// the en-US grouping the console has always shown.
+export function formatCount(n: number, exact: boolean, num: (n: number) => string = enNumber): string {
+  return num(n) + (exact ? "" : "+");
 }
 
-export function countLabel(n: number, exact: boolean, noun = "keys"): string {
-  return `${formatCount(n, exact)} ${n === 1 && exact ? noun.replace(/s$/, "") : noun}`;
+// countLabel says what a count counts. A floor stays plural in English ("1+
+// keys"): it is "at least one", not one.
+export function countLabel(n: number, exact: boolean, noun: "keys" | "subjects" = "keys", t: MvT = englishT): string {
+  const key = noun === "keys" ? (exact ? "count.keys" : "count.keysFloor") : exact ? "count.subjects" : "count.subjectsFloor";
+  return t(key, { count: n });
 }
+
+const enNumber = (n: number) => n.toLocaleString("en-US");
 
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

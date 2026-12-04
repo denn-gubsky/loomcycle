@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SavedUniverseView } from "../lib/views";
+import { useUniverseT } from "../i18n/text";
 
 // ViewsMenu is the toolbar's saved-views popover: the scope's universe views to
 // open or delete, and a box to save what is on screen now under a title. It
@@ -16,6 +17,7 @@ export default function ViewsMenu({
   onSave: (title: string) => Promise<void>;
   onDelete: (v: SavedUniverseView) => Promise<void>;
 }) {
+  const t = useUniverseT();
   const [open, setOpen] = useState(false);
   const [views, setViews] = useState<SavedUniverseView[] | null>(null);
   const [title, setTitle] = useState("");
@@ -72,9 +74,9 @@ export default function ViewsMenu({
         aria-expanded={open}
         className={open ? "active" : undefined}
         onClick={() => setOpen((o) => !o)}
-        title="Saved views of this map"
+        title={t("views.buttonTitle")}
       >
-        views
+        {t("views.button")}
       </button>
       {open && (
         <div className="lu-views__pop" role="menu">
@@ -92,18 +94,18 @@ export default function ViewsMenu({
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Save this view as…"
-              aria-label="Title for the saved view"
+              placeholder={t("views.savePlaceholder")}
+              aria-label={t("views.saveLabel")}
             />
             <button type="submit" disabled={busy || !title.trim()}>
-              save
+              {t("views.save")}
             </button>
           </form>
           {error && <div className="lu-views__error">{error}</div>}
           {views === null ? (
-            <div className="lu-views__empty">Loading…</div>
+            <div className="lu-views__empty">{t("views.loading")}</div>
           ) : views.length === 0 ? (
-            <div className="lu-views__empty">No saved views in this scope.</div>
+            <div className="lu-views__empty">{t("views.empty")}</div>
           ) : (
             <ul>
               {views.map((v) => (
@@ -115,7 +117,7 @@ export default function ViewsMenu({
                       onOpen(v);
                       setOpen(false);
                     }}
-                    title={`${v.state.mode} view${v.state.type ? ` · ${v.state.type}` : ""}${v.state.status ? ` · ${v.state.status}` : ""}`}
+                    title={`${v.state.mode === "meaning" ? t("views.item.meaning") : t("views.item.structure")}${v.state.type ? ` · ${v.state.type}` : ""}${v.state.status ? ` · ${v.state.status}` : ""}`}
                   >
                     {v.title || v.documentId}
                   </button>
@@ -124,8 +126,8 @@ export default function ViewsMenu({
                     className="lu-views__delete"
                     disabled={busy}
                     onClick={() => void run(() => onDelete(v))}
-                    title="Delete this saved view"
-                    aria-label={`Delete ${v.title}`}
+                    title={t("views.deleteTitle")}
+                    aria-label={t("views.deleteLabel", { title: v.title })}
                   >
                     ✕
                   </button>

@@ -2,6 +2,7 @@ import {
   LoomboardRoot,
   useResolvedDataLayer,
   type LoomboardDataSource,
+  type LoomboardLocale,
 } from "./components/LoomboardRoot";
 import LoomboardBody from "./components/LoomboardBody";
 import type { BoardScope, SavedView } from "./types";
@@ -11,7 +12,7 @@ import type { BoardScope, SavedView } from "./types";
 // its own page; it resolves its own data layer and wraps in the themeable
 // `.loomcycle-loomboard` root. Styles ship separately:
 // `import "@loomcycle/loomboard/styles.css"`.
-export interface LoomboardProps extends LoomboardDataSource {
+export interface LoomboardProps extends LoomboardDataSource, LoomboardLocale {
   /** Theming. Set → the root carries data-theme; omit → inherit an ancestor's
    *  data-theme (dark is the default palette). */
   theme?: "light" | "dark";
@@ -27,10 +28,10 @@ export interface LoomboardProps extends LoomboardDataSource {
 }
 
 export default function Loomboard(props: LoomboardProps) {
-  const { theme, defaultScope, onError, onOpenUniverse } = props;
+  const { theme, defaultScope, onError, onOpenUniverse, locale, catalogs, overrides } = props;
   const resolved = useResolvedDataLayer(props);
   return (
-    <LoomboardRoot theme={theme} dataLayer={resolved}>
+    <LoomboardRoot theme={theme} dataLayer={resolved} locale={locale} catalogs={catalogs} overrides={overrides}>
       <LoomboardBody defaultScope={defaultScope} onError={onError} onOpenUniverse={onOpenUniverse} />
     </LoomboardRoot>
   );

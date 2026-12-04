@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMvT } from "../i18n/text";
 import type { MemoryScope } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
 
@@ -23,22 +24,23 @@ export default function RememberBox({
   onRemembered?: () => void;
 }) {
   const data = useMemoryData();
+  const t = useMvT();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, setFlash] = useState(false);
 
   const save = async () => {
-    const t = text.trim();
-    if (!t || busy) return;
+    const said = text.trim();
+    if (!said || busy) return;
     setBusy(true);
     try {
-      await data.remember(scope, t, scopeId ? { scopeId } : undefined);
+      await data.remember(scope, said, scopeId ? { scopeId } : undefined);
       setText("");
       setErr(null);
-      setFlash("remembered");
+      setFlash(true);
       onRemembered?.();
-      window.setTimeout(() => setFlash(null), 2000);
+      window.setTimeout(() => setFlash(false), 2000);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -50,16 +52,16 @@ export default function RememberBox({
     <div className="fact-remember">
       <input
         value={text}
-        placeholder="remember a fact — one sentence, as you want it recorded"
+        placeholder={t("remember.placeholder")}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") void save();
         }}
       />
       <button type="button" onClick={() => void save()} disabled={busy || !text.trim()}>
-        {busy ? "saving…" : "remember"}
+        {busy ? t("remember.saving") : t("remember.save")}
       </button>
-      {flash && <span className="fact-remember-flash">{flash}</span>}
+      {flash && <span className="fact-remember-flash">{t("remember.done")}</span>}
       {err && <span className="err">{err}</span>}
     </div>
   );

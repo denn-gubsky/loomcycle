@@ -6,6 +6,7 @@ import Splitter from "./Splitter";
 import SavedViewList from "./SavedViewList";
 import BoardView from "./BoardView";
 import ViewEditor from "./ViewEditor";
+import { useLbT } from "../i18n/text";
 
 type Mode = "empty" | "view" | "editor";
 
@@ -23,6 +24,7 @@ export default function LoomboardBody({
   onOpenUniverse?: (view: SavedView, scope: BoardScope) => void;
 }) {
   const data = useLoomboardData();
+  const t = useLbT();
   const [scope, setScope] = useState<BoardScope>(defaultScope);
   const [mode, setMode] = useState<Mode>("empty");
   const [active, setActive] = useState<SavedView | null>(null);
@@ -61,7 +63,7 @@ export default function LoomboardBody({
   return (
     <div className="loomboard-body">
       <div className="loomboard-toolbar">
-        <div className="scope-toggle" role="tablist" aria-label="Scope">
+        <div className="scope-toggle" role="tablist" aria-label={t("body.scope")}>
           {(["user", "tenant"] as const).map((s) => (
             <button
               key={s}
@@ -75,7 +77,7 @@ export default function LoomboardBody({
                 setMode("empty");
               }}
             >
-              {s}
+              {s === "user" ? t("body.scopeUser") : t("body.scopeTenant")}
             </button>
           ))}
         </div>
@@ -85,11 +87,11 @@ export default function LoomboardBody({
                 would overwrite its settings with a board's. */}
             {active.layout.kind !== "universe" && (
               <button type="button" className="btn-ghost" onClick={() => setMode("editor")}>
-                Edit
+                {t("body.edit")}
               </button>
             )}
             <button type="button" className="btn-ghost danger" onClick={onDelete}>
-              Delete
+              {t("body.delete")}
             </button>
           </div>
         )}
@@ -124,7 +126,7 @@ export default function LoomboardBody({
             <BoardView view={active} scope={scope} onError={onError} onOpenUniverse={onOpenUniverse} />
           ) : (
             <div className="loomboard-placeholder">
-              Select a view, or create one with <strong>+ New</strong>.
+              {t.rich("body.placeholder", { new: <strong>{t("list.new")}</strong> })}
             </div>
           )}
         </div>

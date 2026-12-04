@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
+import { useMvT } from "../i18n/text";
 import type {
   MemoryEmbedModelStats,
   MemoryReembedResponse,
@@ -59,12 +61,15 @@ export interface EntriesTarget {
 
 export default function MemoryConsole({ target }: { target?: EntriesTarget } = {}) {
   const data = useMemoryData();
+  const t = useMvT();
+  const fmt = useFormat();
   const [scopes, setScopes] = useState<MemoryScopeKind[]>([]);
   const [scope, setScope] = useState<string>(target?.scope ?? "");
   // Applied once the scope it names has been set up (the scope effect below
   // resets the tree, which would otherwise undo it).
   const pending = useRef<EntriesTarget | null>(target ?? null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // Kept as what happened, not as text, so it reads in the current language.
+  const [notice, setNotice] = useState<{ key: string; error?: string } | null>(null);
   const [scopeIDs, setScopeIDs] = useState<MemoryScopeIDSummary[]>([]);
   const [filterInput, setFilterInput] = useState("");
   const [filter, setFilter] = useState("");
@@ -95,13 +100,13 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
   const subjects: Subject[] = useMemo(
     () =>
       scope === "tenant"
-        ? [{ id: TENANT_SCOPE_ID, label: "tenant-wide" }]
+        ? [{ id: TENANT_SCOPE_ID, label: t("common.tenantWide") }]
         : scopeIDs.map((s) => ({ id: s.scope_id, label: s.scope_id, summary: s })),
-    [scope, scopeIDs],
+    [scope, scopeIDs, t],
   );
-  const subjectLabel = (id: string) => (id === TENANT_SCOPE_ID && scope === "tenant" ? "tenant-wide" : id);
+  const subjectLabel = (id: string) => (id === TENANT_SCOPE_ID && scope === "tenant" ? t("common.tenantWide") : id);
   // The target as a person reads it, for confirmations.
-  const targetLabel = (id: string) => (scope === "tenant" ? "tenant-wide" : `${scope}/${id}`);
+  const targetLabel = (id: string) => (scope === "tenant" ? t("common.tenantWide") : `${scope}/${id}`);
 
   // Bootstrap: the (constant) scope list, once.
   useEffect(() => {
@@ -165,7 +170,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
       : { kind: "subject", subject };
     if (t.gone) {
       setSelection(fallback);
-      setNotice(`${t.key} no longer exists: it was deleted.`);
+      setNotice({ key: t.key });
       return;
     }
     setSelection(fallback);
@@ -173,7 +178,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
       const r = await data.getEntry(t.scope, subject, t.key);
       setSelection({ kind: "entry", subject, key: t.key, entry: r.entry });
     } catch (e) {
-      setNotice(`${t.key} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+      setNotice({ key: t.key, error: e instanceof Error ? e.message : String(e) });
     }
   };
 
@@ -345,7 +350,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
   }, [selection, listings]);
 
   const handleDelete = async (sel: Extract<Selection, { kind: "entry" }>) => {
-    if (!window.confirm(`Delete ${targetLabel(sel.subject)}/${sel.key}? This also removes any embedding.`)) return;
+    if (!window.confirm(t("console.confirmDelete", { target: targetLabel(sel.subject), key: sel.key }))) return;
     try {
       await data.deleteEntry(scope, sel.subject, sel.key);
       setSelection({ kind: "subject", subject: sel.subject });
@@ -357,12 +362,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
 
   const runMaint = async (subject: string, kind: "backfill" | "purge", dryRun: boolean) => {
     if (kind === "purge" && !dryRun) {
-      if (
-        !window.confirm(
-          `Drop the embeddings of rows under ${targetLabel(subject)} that have no indexable text? ` +
-            `This deletes vectors; the rows themselves are untouched.`,
-        )
-      ) {
+      if (!window.confirm(t("console.confirmPurge", { target: targetLabel(subject) }))) {
         return;
       }
     }
@@ -384,9 +384,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
   const runReembed = async (subject: string, dryRun: boolean) => {
     if (
       !dryRun &&
-      !window.confirm(
-        `Re-embed all rows under ${targetLabel(subject)} using the current embedder? This calls the provider API and may incur cost.`,
-      )
+      !window.confirm(t("console.confirmReembed", { target: targetLabel(subject) }))
     ) {
       return;
     }
@@ -419,7 +417,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
   const tree = (
     <div className="mv-pane">
       <div className="mv-toolbar">
-        <div className="mv-segmented" role="group" aria-label="Scope">
+        <div className="mv-segmented" role="group" aria-label={t("console.scopeGroup")}>
           {scopes.map((sc) => (
             <button
               key={sc.name}
@@ -427,7 +425,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
               aria-pressed={sc.name === scope}
               className={sc.name === scope ? "active" : undefined}
               onClick={() => setScope(sc.name)}
-              title={sc.description || `Browse the ${sc.name} scope`}
+              title={sc.description || t("console.browseScope", { scope: sc.name })}
             >
               {sc.name}
             </button>
@@ -439,23 +437,33 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
             className="mv-icon-btn"
             disabled={!selectedSubject}
             onClick={() => setModal({ kind: "create", subject: selectedSubject })}
-            title={selectedSubject ? `New entry in ${targetLabel(selectedSubject)}` : "Pick a subject to add an entry to it"}
-            aria-label="New entry"
+            title={
+              selectedSubject
+                ? t("console.newEntryIn", { target: targetLabel(selectedSubject) })
+                : t("console.pickSubjectFirst")
+            }
+            aria-label={t("console.newEntry")}
           >
             +
           </button>
-          <button type="button" className="mv-icon-btn" onClick={triggerReload} title="Reload" aria-label="Reload">
+          <button
+            type="button"
+            className="mv-icon-btn"
+            onClick={triggerReload}
+            title={t("common.reload")}
+            aria-label={t("common.reload")}
+          >
             <MvIcon kind="reload" />
           </button>
-          <CollapseButton label="entries tree" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("console.collapse")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="mv-find" role="search">
         <input
           type="search"
           className="mv-find-input"
-          placeholder="filter keys by prefix…"
-          aria-label="Filter keys by prefix"
+          placeholder={t("console.filterPlaceholder")}
+          aria-label={t("console.filterLabel")}
           value={filterInput}
           onChange={(e) => setFilterInput(e.target.value)}
         />
@@ -470,7 +478,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
           onToggle={toggle}
           onSelect={setSelection}
           onLoadMore={(id) => void fetchListing(id, "more")}
-          emptyText={scope ? `no rows under ${scope}` : "loading scopes…"}
+          emptyText={scope ? t("console.noRows", { scope }) : t("console.loadingScopes")}
         />
       </div>
     </div>
@@ -478,7 +486,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
 
   const detail = (
     <div className="mv-pane">
-      {!selection && <div className="mv-empty">Pick a subject or a key to inspect it.</div>}
+      {!selection && <div className="mv-empty">{t("console.pick")}</div>}
       {selection?.kind === "subject" && (
         <SubjectDetail
           base={base(selection.subject)}
@@ -525,8 +533,16 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
       {err && <div className="err memory-err">{err}</div>}
       {notice && (
         <div className="mv-notice" role="status">
-          <span>{notice}</span>
-          <button type="button" className="mv-icon-btn mv-collapse" aria-label="Dismiss" onClick={() => setNotice(null)}>
+          <span>
+            {notice.error === undefined
+              ? t("console.gone", { key: notice.key })
+              : t("console.unreadable", { key: notice.key, error: notice.error })}
+          </span>
+          <button
+            type="button"
+            className="mv-icon-btn mv-collapse"
+            aria-label={t("common.dismiss")}
+            onClick={() => setNotice(null)}>
             <MvIcon kind="close" />
           </button>
         </div>
@@ -541,9 +557,9 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
         onHandleDoubleClick={() => setTreeHidden(true)}
         leftRail={
           <PaneRail
-            label="entries tree"
-            count={scope === "tenant" ? undefined : subjects.length.toLocaleString("en-US")}
-            countLabel={countLabel(subjects.length, true, "subjects")}
+            label={t("console.show")}
+            count={scope === "tenant" ? undefined : fmt.number(subjects.length)}
+            countLabel={countLabel(subjects.length, true, "subjects", t)}
             onExpand={() => setTreeHidden(false)}
           />
         }

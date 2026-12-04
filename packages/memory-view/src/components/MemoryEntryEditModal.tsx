@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MemoryEntry, SetMemoryEntryOptions } from "../types";
 import { useMemoryData } from "../lib/dataLayer";
+import { useMvT } from "../i18n/text";
 
 // MemoryEntryEditModal — a simple set/edit form for one (scope, scope_id, key)
 // memory row. Idempotent PUT: existing rows are overwritten in place; new ones
@@ -39,6 +40,7 @@ export default function MemoryEntryEditModal({
   onSaved,
 }: MemoryEntryEditModalProps) {
   const data = useMemoryData();
+  const t = useMvT();
   const [scope, setScope] = useState(initialScope || "user");
   const [scopeID, setScopeID] = useState(initialScopeID);
   const [key, setKey] = useState(existing?.key ?? "");
@@ -60,7 +62,7 @@ export default function MemoryEntryEditModal({
     try {
       parsed = JSON.parse(valueText);
     } catch (e) {
-      setErr(`Value must be valid JSON. ${e instanceof Error ? e.message : ""}`);
+      setErr(t("modal.invalidJson", { error: e instanceof Error ? e.message : "" }));
       setSubmitting(false);
       return;
     }
@@ -73,7 +75,7 @@ export default function MemoryEntryEditModal({
     try {
       const resp = await data.setEntry(scope, effectiveScopeID, key, body);
       if (embed && resp.embed_warning) {
-        setWarning(`Saved, but embedding failed: ${resp.embed_warning}`);
+        setWarning(t("modal.embedWarning", { warning: resp.embed_warning }));
         // Don't auto-close on a warning — operator should see it.
         setSubmitting(false);
         return;
@@ -91,14 +93,17 @@ export default function MemoryEntryEditModal({
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
         <h3>
           {mode === "create"
-            ? "Set memory entry"
-            : `Edit ${scope === "tenant" ? "tenant-wide" : `${scope}/${scopeID}`}/${existing?.key}`}
+            ? t("modal.create")
+            : t("modal.edit", {
+                target: scope === "tenant" ? t("common.tenantWide") : `${scope}/${scopeID}`,
+                key: existing?.key ?? "",
+              })}
         </h3>
 
         <div className="library-modal-fields">
           <div className="library-modal-field-row">
             <label className="library-modal-field">
-              <span>Scope</span>
+              <span>{t("modal.scope")}</span>
               <select
                 value={scope}
                 onChange={(e) => setScope(e.target.value)}
@@ -111,7 +116,7 @@ export default function MemoryEntryEditModal({
             </label>
 
             <label className="library-modal-field">
-              <span>Scope ID</span>
+              <span>{t("modal.scopeId")}</span>
               <input
                 type="text"
                 // The tenant scope has one keyspace and no scope_id — disable the
@@ -122,7 +127,7 @@ export default function MemoryEntryEditModal({
                 disabled={mode === "edit" || scope === "tenant"}
                 placeholder={
                   scope === "tenant"
-                    ? "tenant-wide (no scope_id)"
+                    ? t("modal.scopeIdTenant")
                     : scope === "user"
                       ? "alice"
                       : "researcher-agent"
@@ -132,7 +137,7 @@ export default function MemoryEntryEditModal({
           </div>
 
           <label className="library-modal-field">
-            <span>Key</span>
+            <span>{t("modal.key")}</span>
             <input
               type="text"
               value={key}
@@ -143,19 +148,19 @@ export default function MemoryEntryEditModal({
           </label>
 
           <label className="library-modal-field">
-            <span>Value (JSON — strings must be quoted)</span>
+            <span>{t("modal.value")}</span>
             <textarea
               rows={8}
               value={valueText}
               onChange={(e) => setValueText(e.target.value)}
-              placeholder={`"All agents must respect rate limits."  or  {"format": "json"}`}
+              placeholder={t("modal.valuePlaceholder")}
               spellCheck={false}
             />
           </label>
 
           <div className="library-modal-field-row">
             <label className="library-modal-field memory-modal-checkbox-field">
-              <span>Embed value (uses configured embedder; may incur cost)</span>
+              <span>{t("modal.embed")}</span>
               <input
                 type="checkbox"
                 checked={embed}
@@ -164,7 +169,7 @@ export default function MemoryEntryEditModal({
             </label>
 
             <label className="library-modal-field">
-              <span>TTL (seconds; blank = no expiry)</span>
+              <span>{t("modal.ttl")}</span>
               <input
                 type="number"
                 min="0"
@@ -181,7 +186,7 @@ export default function MemoryEntryEditModal({
 
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("modal.cancel")}
           </button>
           <button
             type="button"
@@ -195,7 +200,7 @@ export default function MemoryEntryEditModal({
               !valueText.trim()
             }
           >
-            {submitting ? "Saving…" : "Save"}
+            {submitting ? t("modal.saving") : t("modal.save")}
           </button>
         </div>
       </div>
