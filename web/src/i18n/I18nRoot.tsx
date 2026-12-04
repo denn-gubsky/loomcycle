@@ -14,7 +14,10 @@ function tabStorage(): Storage | null {
 }
 
 export default function I18nRoot({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<{ locale: string; catalogs: CatalogBundle[] }>({ locale: "en", catalogs: [] });
+  const [state, setState] = useState<{
+    locale: string;
+    catalogs: CatalogBundle[];
+  }>({ locale: "en", catalogs: [] });
 
   useEffect(() => {
     const wanted = reviewLocale(window.location.search, tabStorage());
@@ -22,7 +25,8 @@ export default function I18nRoot({ children }: { children: ReactNode }) {
     let live = true;
     loadReviewBundles(wanted).then(
       (catalogs) => live && setState({ locale: wanted, catalogs }),
-      (err: unknown) => console.warn("loomcycle: could not load the", wanted, "bundles", err),
+      (err: unknown) =>
+        console.warn("loomcycle: could not load the", wanted, "bundles", err),
     );
     return () => {
       live = false;

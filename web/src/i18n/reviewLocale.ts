@@ -17,7 +17,10 @@ function isReviewLocale(v: string | null): v is ReviewLocale {
 
 /** The review locale asked for by the URL, else the one this tab already
  *  chose. `?lang=en` (or any other value) clears the choice. */
-export function reviewLocale(search: string, store: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null): ReviewLocale | null {
+export function reviewLocale(
+  search: string,
+  store: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null,
+): ReviewLocale | null {
   const asked = new URLSearchParams(search).get("lang");
   if (asked !== null) {
     if (isReviewLocale(asked)) {
@@ -33,28 +36,31 @@ export function reviewLocale(search: string, store: Pick<Storage, "getItem" | "s
 
 // One import per language, so neither language's bundles reach the main chunk
 // and a reviewer of one never downloads the other.
-const loaders: Record<ReviewLocale, () => Promise<CatalogBundle[]>> = {
-  uk: () =>
-    Promise.all([
-      import("@loomcycle/library/locales/uk"),
-      import("@loomcycle/def-fields/locales/uk"),
-      import("@loomcycle/explorer/locales/uk"),
-      import("@loomcycle/memory-view/locales/uk"),
-      import("@loomcycle/universe/locales/uk"),
-      import("@loomcycle/code-editor/locales/uk"),
-    ]).then((mods) => mods.map((m) => m.default)),
-  ru: () =>
-    Promise.all([
-      import("@loomcycle/library/locales/ru"),
-      import("@loomcycle/def-fields/locales/ru"),
-      import("@loomcycle/explorer/locales/ru"),
-      import("@loomcycle/memory-view/locales/ru"),
-      import("@loomcycle/universe/locales/ru"),
-      import("@loomcycle/code-editor/locales/ru"),
-    ]).then((mods) => mods.map((m) => m.default)),
-};
+function loadUk(): Promise<CatalogBundle[]> {
+  return Promise.all([
+    import("@loomcycle/library/locales/uk"),
+    import("@loomcycle/def-fields/locales/uk"),
+    import("@loomcycle/explorer/locales/uk"),
+    import("@loomcycle/memory-view/locales/uk"),
+    import("@loomcycle/universe/locales/uk"),
+    import("@loomcycle/code-editor/locales/uk"),
+  ]).then((mods) => mods.map((m) => m.default));
+}
+
+function loadRu(): Promise<CatalogBundle[]> {
+  return Promise.all([
+    import("@loomcycle/library/locales/ru"),
+    import("@loomcycle/def-fields/locales/ru"),
+    import("@loomcycle/explorer/locales/ru"),
+    import("@loomcycle/memory-view/locales/ru"),
+    import("@loomcycle/universe/locales/ru"),
+    import("@loomcycle/code-editor/locales/ru"),
+  ]).then((mods) => mods.map((m) => m.default));
+}
 
 /** The package bundles of a review locale. */
-export function loadReviewBundles(locale: ReviewLocale): Promise<CatalogBundle[]> {
-  return loaders[locale]();
+export function loadReviewBundles(
+  locale: ReviewLocale,
+): Promise<CatalogBundle[]> {
+  return locale === "ru" ? loadRu() : loadUk();
 }

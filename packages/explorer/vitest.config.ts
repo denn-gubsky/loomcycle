@@ -15,4 +15,12 @@ export default defineConfig({
     },
     dedupe: ["react", "react-dom"],
   },
+  // The editor's source imports @loomcycle/i18n, which resolves to
+  // packages/code-editor/node_modules. Left external, Node loads that copy and
+  // its `require("react")` finds the editor's own React, a second copy whose
+  // hooks are null in this tree. Inlined, it goes through Vite and the dedupe
+  // above.
+  test: {
+    server: { deps: { inline: ["@loomcycle/i18n"] } },
+  },
 });
