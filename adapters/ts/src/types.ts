@@ -785,6 +785,9 @@ export interface SurfaceInfo {
   expires_at?: string;
   /** On `surface_closed`: `unexposed`, `released`, `idle` or `lost` (its worker went away). */
   reason?: string;
+  /** The FluidUI protocol version when the page is a surface the runtime's
+   *  shell draws (RFC HM); absent for any other page. */
+  fluid?: number;
 }
 
 /** A workspace page's state, as `GET /v1/workspaces/exposures/{id}` answers

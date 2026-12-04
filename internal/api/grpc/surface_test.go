@@ -27,6 +27,14 @@ func TestEventToProto_SurfaceCarriesThePage(t *testing.T) {
 	if closed.GetReason() != "idle" || closed.GetExpiresAt() != nil {
 		t.Errorf("surface_closed = %+v", closed)
 	}
+	fluid := eventToProto(providers.Event{Type: providers.EventSurface, Surface: &providers.SurfaceInfo{
+		ExposureID: "x2", Fluid: 1}}).GetSurface()
+	if fluid.GetFluid() != 1 {
+		t.Errorf("a FluidUI surface's fluid = %d, want 1", fluid.GetFluid())
+	}
+	if s.GetFluid() != 0 {
+		t.Errorf("a plain page's fluid = %d, want 0", s.GetFluid())
+	}
 	if eventToProto(providers.Event{Type: providers.EventText, Text: "hi"}).GetSurface() != nil {
 		t.Error("a text frame carries a surface")
 	}
