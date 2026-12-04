@@ -122,6 +122,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		h.Set("Content-Length", strconv.Itoa(len(b)))
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
+			// #nosec G705 -- the shell's own asset embedded in the binary (the path only picks among them), with its fixed content type and the shell's policy
 			_, _ = w.Write(b)
 		}
 	}
