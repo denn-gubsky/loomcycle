@@ -36,8 +36,9 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?}`.
 - `id`: 1-64 of `A-Z a-z 0-9 _ -`, unique in the tree. Keep a node's id when
   you change it: the page morphs it to its new place and content. A new id
   enters, a missing one leaves.
-- `on`: a gesture to `{"event": "<name>", "wake": true|false}`. Name events
-  `a-z0-9_`, starting with a letter.
+- `on`: a gesture to `{"event": "<name>", "wake": true|false, "then"?: [...]}`.
+  Name events `a-z0-9_`, starting with a letter. `then` is a prepared
+  reaction (below).
 - `bind`: keeps an input's value on the page as the person types (read it
   with `state`, or have a `form` send it).
 
@@ -65,12 +66,41 @@ The types:
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
 
+## Prepared reactions (`then`)
+
+An `on` entry may carry `then`: a list of patch operations, in the same
+format as `patch`'s `ops`. When the person triggers that event, the runtime
+applies the patch to the tree itself, before the event reaches you, and the
+page shows the result at once. So you can prepare the next screen for each
+answer in one call, and the person does not wait for you.
+
+```json
+{"id": "yes", "type": "choice", "label": "Yes", "value": true,
+ "on": {"press": {"event": "choose", "wake": true, "then": [
+   {"op": "update", "id": "q", "props": {"text": "Does it have fins?"}},
+   {"op": "remove", "id": "hint"}]}}}
+```
+
+- The event still reaches you, as usual, with the `rev` the person acted
+  on; the tree you then read (and patch against) is the reacted one, one
+  revision higher.
+- With `wake: false` the event waits for your next turn on `input`: the
+  reaction happens instead of waking you.
+- A `then` is checked when you send the tree, as a `patch` is: each op's
+  shape, the nodes it carries against the catalog, their ids. Whether the
+  ids it names are there, and the ids it inserts free, is known only when
+  it is applied: if the tree has changed so that it no longer applies, the
+  reaction is skipped and the event is still delivered.
+- One event applies its `then` once. A node a `then` inserts may carry
+  `then` entries of its own, for the screen after.
+- A `then` counts toward the tree's size.
+
 ## Keep it quick
 
 A waking event is a model call: seconds. Make each answer count: put the
-next question on screen in one `patch`, give the tree a `thinking` node with
-a line in your voice, and mark only the events you must answer at once as
-`wake`; the rest reach you with your next turn.
+next question on screen in one `patch`, or prepare it with `then`, give the
+tree a `thinking` node with a line in your voice, and mark only the events
+you must answer at once as `wake`; the rest reach you with your next turn.
 
 ## What it needs
 

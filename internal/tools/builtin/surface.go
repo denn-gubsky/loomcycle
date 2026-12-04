@@ -50,7 +50,7 @@ func (s *Surface) Description() string {
 	return "Show the person a FluidUI surface: a page the runtime draws from your UI tree, which you change while they use it. " +
 		"op=open starts one on a workspace you opened (a tree to show at once is optional); render replaces the tree, patch changes it, " +
 		"state reads what the person's inputs hold, close ends it. A node is {id, type, ...props, children?, on?, bind?}; " +
-		"on maps a gesture to {event, wake}. What the person does reaches you as messages on <workspace>/events (wake: true, " +
+		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
 		"leaves room for get through. Help topic Surface for the node types."
 }
