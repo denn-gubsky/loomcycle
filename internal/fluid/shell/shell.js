@@ -22,6 +22,7 @@
   let rev = 0;
   let local = {};
   let stateTimer = null;
+  let localBound = false; // the person bound a value since this load
 
   // --- the stream ---------------------------------------------------------
 
@@ -37,6 +38,7 @@
 
   function apply(snap) {
     const changed = snap.rev !== rev;
+    const first = rev === 0;
     rev = snap.rev;
     for (const [k, v] of Object.entries(snap.local || {})) if (!(k in local)) local[k] = v;
     if (changed) setWaiting(false);
@@ -47,16 +49,26 @@
       p.className = "fl-closed";
       p.textContent = snap.closed ? "This surface is closed." : "Waiting for the agent…";
       root.replaceChildren(p);
-      if (changed) hostTreeChanged();
+      if (changed) hostTreeChanged(first);
       return;
     }
     tree = snap.tree;
+    pruneLocal(tree);
     transition(snap.transition, () => {
       const keep = new Set();
       root.replaceChildren(build(tree, keep));
       for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
     });
-    if (changed) hostTreeChanged();
+    if (changed) hostTreeChanged(first);
+  }
+
+  // pruneLocal drops the bound values of inputs the new tree no longer
+  // has: the core checks each local key against the tree it holds, so one
+  // stale key would refuse every later state post, the host context's too.
+  function pruneLocal(t) {
+    const bound = new Set(bindsUnder(t));
+    if (t.bind) bound.add(t.bind);
+    for (const k of Object.keys(local)) if (!bound.has(k)) delete local[k];
   }
 
   // --- motion -------------------------------------------------------------
@@ -345,12 +357,15 @@
   function bindValue(node, value) {
     if (!node.bind) return;
     local[node.bind] = value;
-    clearTimeout(stateTimer);
+    localBound = true;
     scheduleState();
   }
 
-  // The state message is replaced whole, so it always carries both halves:
-  // the bound input and the host context.
+  // The core merges a state post into the stored state: a half the post
+  // leaves out is kept. So the page sends local only once the person has
+  // bound something since this load (another view of the surface, or this
+  // one before a reload, may hold the person's input), and the host
+  // context once the client has given one.
   // Throttled, it tries again, so the last state is the one kept: after the
   // core's Retry-After where the browser lets the page read it (a framed
   // page's fetch is cross-origin, and the header is not safelisted), else
@@ -358,9 +373,11 @@
   function scheduleState(delay) {
     clearTimeout(stateTimer);
     stateTimer = setTimeout(() => {
-      const body = { local };
+      const body = {};
+      if (localBound) body.local = local;
       const h = hostForState();
       if (h) body.host = h;
+      if (!body.local && !body.host) return;
       post("./_fluid/state", body).then((res) => {
         if (res.status !== 429) return;
         const s = parseInt(res.headers.get("Retry-After"), 10);
@@ -597,18 +614,18 @@
 
   function onContext(d) {
     const next = hostContext(d);
-    const before = JSON.stringify(hostForState());
+    const before = Object.assign({}, host);
     for (const k of ["color_scheme", "locale", "width", "height", "reduced_motion"]) {
       if (k in next) host[k] = next[k]; else delete host[k];
     }
     const docEl = document.documentElement;
     if (host.color_scheme) { docEl.dataset.theme = host.color_scheme; docEl.style.colorScheme = host.color_scheme; }
     else { delete docEl.dataset.theme; docEl.style.removeProperty("color-scheme"); }
-    if (host.locale) docEl.lang = host.locale;
+    docEl.lang = host.locale || "en";
     if (typeof host.reduced_motion === "boolean") docEl.dataset.motion = host.reduced_motion ? "reduce" : "full";
     else delete docEl.dataset.motion;
     applyTokens(cleanTokens(d.tokens));
-    if (JSON.stringify(hostForState()) !== before) hostContextChanged();
+    hostContextChanged(before);
   }
 
   // applyTokens sets each token as --lc-<name> on the root, and takes back
@@ -622,16 +639,24 @@
 
   function onVisibility(d) {
     if (typeof d.visible !== "boolean" || d.visible === host.visible) return;
+    const before = Object.assign({}, host);
     host.visible = d.visible;
     if (d.visible) hostAttention = false;
-    hostContextChanged();
+    hostContextChanged(before);
   }
 
-  // A new context: the agent's state, and the tree's $host text.
-  function hostContextChanged() {
+  // A new context: the agent's state, and the tree's $host text. The tree
+  // is rebuilt only when a value its text names has changed: a rebuild
+  // blurs a focused input, and on a phone focusing one opens the keyboard,
+  // which resizes the client and sends a new height.
+  function hostContextChanged(before) {
+    const changed = HOST_KEYS.filter((k) => before[k] !== host[k]);
+    if (!changed.length) return;
     scheduleState();
     hostSendTitle();
-    if (tree && treeUsesHost(tree)) {
+    if (!tree) return;
+    const named = hostNames(tree, new Set());
+    if (changed.some((k) => named.has(k))) {
       const keep = new Set();
       root.replaceChildren(build(tree, keep));
       for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
@@ -672,18 +697,24 @@
     return out;
   }
 
-  function treeUsesHost(n) {
-    if (HOST_TEXT_PROPS.some((k) => typeof n[k] === "string" && n[k].indexOf("$host.") >= 0)) return true;
-    return (n.children || []).some(treeUsesHost);
+  // hostNames collects into out the $host keys the tree's text names.
+  function hostNames(n, out) {
+    for (const k of HOST_TEXT_PROPS) {
+      if (typeof n[k] !== "string") continue;
+      for (const m of n[k].matchAll(HOST_VAR)) out.add(m[1]);
+    }
+    for (const c of n.children || []) hostNames(c, out);
+    return out;
   }
 
   // --- what the page tells its client -------------------------------------
 
   // hostTreeChanged follows each new revision: the title, when the tree's
-  // root names one, and attention, once per period the surface is hidden.
-  function hostTreeChanged() {
+  // root names one, and attention, once per period the surface is hidden
+  // (not for the page's first tree, which is no change).
+  function hostTreeChanged(first) {
     hostSendTitle();
-    if (host.visible === false && !hostAttention) {
+    if (!first && host.visible === false && !hostAttention) {
       hostAttention = true;
       toHost({ fluidHost: 1, type: "attention" });
     }
