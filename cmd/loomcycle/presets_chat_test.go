@@ -267,10 +267,12 @@ func TestChatBundle_AgentsCarryWorkspaceChannels(t *testing.T) {
 //
 // A skill whose tools exceed the agent's, or that the skills allowlist does
 // not admit, is refused at invoke, and one the prompt never names is never
-// loaded. The grant stays the operator's: config load warns of a surface
-// grant while workspace.surface.enabled is off, and the bundle must load
-// with no advisory naming its agents, so an operator turns surfaces on in
-// an overlay (Surface in tools, surface: true in the workspace grant).
+// loaded. This test checks only that no surface grant is carried; why is
+// TestBundles_MovedAgentsHoldANarrowWorkspaceGrantAndNoShellTool's to pin:
+// config load warns of a surface grant while workspace.surface.enabled is
+// off, and that test refuses any advisory naming a bundle's own agent. So
+// an operator turns surfaces on in an overlay (Surface in tools, surface:
+// true in the workspace grant).
 func TestChatBundle_AgentsReachTheFluidUISkillWithoutASurfaceGrant(t *testing.T) {
 	const skill = "chat/fluidui"
 	cfg := chatBundleConfig(t)

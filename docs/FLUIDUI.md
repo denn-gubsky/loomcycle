@@ -61,7 +61,7 @@ agents:
 | `open` | expose the page, keep its first tree, declare the three channels, and tell the client | `workspace`, `title?`, `kind?` (`page` or `panel`), `idle_timeout_s?`, `tree?`, `transition?` | `{workspace, exposure_id, base_path, rev, channels, listening}` (`rev` is 1 with a tree, 0 without) |
 | `render` | replace the whole tree | `workspace`, `tree`, `transition?` | `{workspace, rev}` |
 | `patch` | change part of the tree | `workspace`, `ops`, `base_rev?`, `transition?` | `{workspace, rev}` |
-| `state` | read the revision, the revision the page last showed, the bound input and the host context | `workspace` | `{workspace, rev, shown_rev, local, host?}` |
+| `state` | read the tree's revision, the revision as of the page's last state post, the bound input and (P3) the host context | `workspace` | `{workspace, rev, shown_rev, local, host?}` |
 | `close` | close the page and drop the three channels with their messages; the workspace stays open | `workspace` | `{workspace, closed: true, channels, listening}` |
 
 `open` emits the existing `surface` event on the run's stream with one new field, `fluid: 1`, so a client knows to frame it as a FluidUI surface. `surface_closed` follows when it closes. The agent does not read the page back after `render` or `patch`: the returned `rev` is the revision the page will show.
@@ -94,7 +94,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `screen`, `stack`, `row`, `card`, `grid` | children; `card`: `title`; `grid`: `columns` (1 to 6, default 2) | — | — |
 | `heading` | `text`, `level` (1 to 3, default 2) | — | — |
 | `text` | `text`, `tone` (`muted`) | — | — |
-| `markdown` | `text`: bold, italic, code, `-` lists, `#` headings, `https` links; no HTML | — | — |
+| `markdown` | `text`: bold, italic, code, `-` lists, `#` headings, `http`/`https` links; no HTML | — | — |
 | `image` | `svg` (inline, rebuilt from an allowlist), `emoji`, or `file` (a picture of the workspace); `alt` | — | — |
 | `progress` | `value`, `max` (default 1) | — | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — | — |
@@ -108,7 +108,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `toggle` | `label` | `change` | `true` or `false` |
 | `form` | children; `submit_label` (default "Send") | `submit` | an object whose keys are bind keys of inputs inside the form, each value by that input's rule (a key may be left out) |
 
-Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (default 2000) and `max_tree_bytes` (default 256 KiB). One command (a `render` or a `patch`) is at most 64 KiB, a patch at most 500 operations. A JSON object anywhere in a command that names a key twice, or two keys that differ only in case, is refused, so the check and the agent never read different values.
+Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (default 2000) and `max_tree_bytes` (default 256 KiB). One command (an `open` with a tree, a `render` or a `patch`) is at most 64 KiB, and a patch at most 500 operations, so a tree grows past 64 KiB, up to `max_tree_bytes`, only through patches. A JSON object anywhere in a command that names a key twice, or two keys that differ only in case, is refused, so the check and the agent never read different values.
 
 `svg` and `markdown` never run a script: the page rebuilds an SVG from an allowlist of elements and attributes (no script, no `foreignObject`, no event attribute, no reference outside the picture), and builds Markdown node by node. Nothing the agent sends is parsed as HTML.
 
@@ -125,7 +125,7 @@ The tree after the patch is checked whole: unique ids, the catalog, the bounds. 
 
 `base_rev` guards against a stale view: a patch written against revision 4 is refused once the tree is at 5. Without it, the patch applies to whatever the tree is. The tool stores a tree by compare-and-set: a command that races another change is refused `conflict`; read the state and retry.
 
-`transition` names how the change should look: `morph` (the default), `fade`, `slide` or `none`, or `{"kind", "ms"}` with `ms` up to 2000. In this release the core checks the hint but does not carry it to the page, which always morphs (and never animates when the person's system asks for reduced motion).
+`transition` names how the change should look: `morph` (the default), `fade`, `slide` or `none`, or `{"kind", "ms"}`. The core accepts it as given, without checking it; the page reads only those four kinds and clamps `ms` to 2000. In this release the hint is accepted but not yet carried to the page, which always morphs (and never animates when the person's system asks for reduced motion).
 
 **A refusal** comes back as a tool error naming the reason: `invalid_tree` (the command or the resulting tree breaks a rule, with the rule), `invalid_argument`, `not_found` (the workspace shows no surface), `exists`, `conflict`, and the grant and switch refusals above.
 
@@ -162,10 +162,10 @@ A message on `events` wakes an interactive run parked waiting for its operator, 
 Bound inputs stay on the page as the person types; the page posts them to the core (`./_fluid/state`), which checks each key is the bind key of an input in the tree holding a value that input could send, and keeps the latest on the `state` channel (one message, replaced; never listened to, never delivered). `Surface op=state` reads it:
 
 ```json
-{"workspace": "game", "rev": 7, "shown_rev": 7, "local": {"guess": "a narwhal"}, "host": {"locale": "en-GB", "color_scheme": "dark"}}
+{"workspace": "game", "rev": 7, "shown_rev": 7, "local": {"guess": "a narwhal"}}
 ```
 
-`rev` is the stored tree's revision, `shown_rev` the revision the page last reported (null until it has), `local` the bound values, `host` the display context the client gave the page (P3). Read `state` when you need what the person typed without making every keystroke an event: keep free text in `bind`, and give the form or a button the event that wakes you.
+`rev` is the stored tree's revision; `shown_rev` is the stored tree's revision at the moment the page last posted its state (null until its first post, and it can lag behind `rev`); `local` is the bound values. `host`, the display context the client gave the page, is not built yet: it is absent until the host channel (P3) lands. Read `state` when you need what the person typed without making every keystroke an event: keep free text in `bind`, and give the form or a button the event that wakes you.
 
 ## Pictures
 
@@ -173,13 +173,13 @@ An `image` node shows one of:
 
 - `svg`: an SVG you write inline. It is rebuilt from an allowlist (shapes, paths, text, gradients, groups, `use` of a local `#id`); anything else is dropped. The cheapest way to draw an animal, a chart or an icon.
 - `emoji`: one or a few emoji, shown large.
-- `file`: a picture file of the workspace, a path relative to the workspace's root (e.g. `pics/owl.png`). The page loads it from `./_fluid/files/<path>`; the core reads it through the workspace's worker and serves it only when it has a picture's extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`), no segment is a dot-file, and it is at most 8 MiB. It is served with its image type, `nosniff` and a content security policy of `sandbox; default-src 'none'`, so an SVG file opened on its own runs no script and loads nothing. Put the file there first (`Workspace op=write` for an SVG, `File op=copy` from a volume, or a command that makes it), then send the node that shows it.
+- `file`: a picture file of the workspace, a path relative to the workspace's root (e.g. `pics/owl.png`). The page loads it from `./_fluid/files/<path>`; the core reads it through the workspace's worker and serves it only when it has a picture's extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`), no segment is a dot-file, and it is at most 8 MiB. It is served with its image type, `nosniff` and a content security policy of `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an SVG file opened on its own runs no script and loads nothing. Put the file there first (`Workspace op=write` for an SVG, `File op=copy` from a volume, or a command that makes it), then send the node that shows it.
 
 `alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, or make a file.
 
 ## Security model
 
-- **The page is the core's.** Every document and script in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream` and `./_fluid/files/<path>` is 404. No workspace program serves anything in the frame.
+- **The page is the core's.** Every document and script in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream` and `./_fluid/files/<path>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
 - **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
