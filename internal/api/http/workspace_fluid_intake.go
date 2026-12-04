@@ -338,7 +338,7 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	if rest == fluidEventPath {
 		channel, body, err = fluidEventMessage(tree, raw)
 	} else {
-		channel, body, err = fluidStateMessage(tree, raw, s.fluidStoredState(r.Context(), row))
+		channel, body, err = fluidStateMessage(tree, raw, s.fluidStoredState(r.Context(), row, p.Subject))
 	}
 	switch {
 	case errors.Is(err, fluid.ErrNoNode):
@@ -389,9 +389,12 @@ type statePeeker interface {
 	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
 }
 
-// fluidStoredState is the surface's stored state message, nil for none or
-// when it cannot be read: the post then stands alone.
-func (s *Server) fluidStoredState(ctx context.Context, row store.WorkspaceRow) []byte {
+// fluidStoredState is the surface's stored state message, when subject
+// published it; nil for none, for one another subject published, or when
+// it cannot be read: the post then stands alone. The merged message is
+// published as subject's, so what it carries over must be theirs: another
+// principal's input is never republished as this person's.
+func (s *Server) fluidStoredState(ctx context.Context, row store.WorkspaceRow, subject string) []byte {
 	p, ok := s.fluidLink.Store.(statePeeker)
 	if !ok {
 		return nil
@@ -400,7 +403,11 @@ func (s *Server) fluidStoredState(ctx context.Context, row store.WorkspaceRow) [
 	if err != nil || len(msgs) == 0 {
 		return nil
 	}
-	return msgs[len(msgs)-1].Payload
+	last := msgs[len(msgs)-1]
+	if last.PublishedByUserID != wsspec.PersonPublisher(subject) {
+		return nil
+	}
+	return last.Payload
 }
 
 // fluidStateMessage builds the state message of the page's bound input and

@@ -362,6 +362,29 @@ func TestFluidSurface_AHostPostKeepsThePersonsInput(t *testing.T) {
 	}
 }
 
+// The merged state is published as the poster's, so it carries over only
+// what the poster published: a stored state of another subject's is never
+// republished as this person's.
+func TestFluidSurface_AStatePostCarriesOverOnlyThePostersOwnState(t *testing.T) {
+	f := surfaceExposure(t, true)
+	ctx := context.Background()
+	row, err := f.st.WorkspaceGet(ctx, "acme", "ws_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: channels.NewBus()}, nil, 60)
+	if a := other.PublishPerson(ctx, row, "state", []byte(`{"fluid":1,"rev":3,"local":{"note":"carol's"},"host":{"locale":"de"}}`), "carol"); a.Status != http.StatusAccepted {
+		t.Fatalf("carol's state: %d %s", a.Status, a.Body)
+	}
+	if w := f.postAs(alice, intakeState, "application/json", `{"host":{"color_scheme":"dark"}}`); w.Code != http.StatusAccepted {
+		t.Fatalf("alice's host: %d %s", w.Code, w.Body)
+	}
+	st := f.surfaceMessages(t, "state")
+	if len(st) != 1 || string(st[0].Payload) != `{"fluid":1,"rev":3,"host":{"color_scheme":"dark"}}` || st[0].PublishedByUserID != wsspec.PersonPublisher("alice") {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
 // Without the link there is no one to publish for the person: refused,
 // never passed to the workspace. A page that is not a surface keeps every
 // path its own.
