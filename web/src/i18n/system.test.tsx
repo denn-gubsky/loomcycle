@@ -380,7 +380,7 @@ describe("the system pages leave no English in the pseudo-locale", () => {
     // Data: the tenant, the replica, the saver, the server's errors and times;
     // the protocol names (wire values) in the select and the placeholder's example URL.
     const data = ["acme", "replica-7", "ops", "collector answered 503", "refused", /\d{4}-\d\d-\d\dT[\d:]+Z/, "http/protobuf", "grpc"];
-    expect(untranslated(el, [...data, "https://otel.example.com:4318"])).toEqual([]);
+    expect(untranslated(el, [...data, /https:\/\/otel\.example\.com:4318/])).toEqual([]);
   });
 
   it("TestLanesView_PseudoLocaleLeavesNoEnglish", async () => {
