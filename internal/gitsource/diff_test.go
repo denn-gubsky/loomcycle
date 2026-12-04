@@ -294,13 +294,17 @@ func TestWriteDiff_AChangeTooLongToDiffIsListedWithoutABody(t *testing.T) {
 			defer got.Close()
 
 			lim := DiffLimits{MaxBytes: 64 << 20, MaxFileBytes: 4 << 20, MaxFiles: 1000}
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			// 1s, not less: on a loaded CI runner opening the two trees alone
+			// passed 100ms and cancelled the diff before the length check
+			// (PR #3316). The unbounded search this guards against took 6.7s,
+			// so the 3s bound still tells the two apart.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			dest := t.TempDir()
 			start := time.Now()
 			_, err = got.WriteDiff(ctx, dest, "d.patch", "n.json", lim)
-			if d := time.Since(start); d > 2*time.Second {
-				t.Errorf("a 100ms deadline was kept to within %s", d)
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("a 1s deadline was kept to within %s", d)
 			}
 			if err != nil {
 				t.Fatalf("WriteDiff: %v", err)
