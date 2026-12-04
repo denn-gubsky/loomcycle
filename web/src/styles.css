@@ -6633,12 +6633,10 @@ pre.presets-code {
 }
 
 /* --- RFC AV: usage / cost report (UsageView) --- */
-/* The Usage dashboard keeps one wide column (its charts want the width), in the
-   consoles' look: their title line, underline tabs, a compact toolbar, and
-   cards with the panes' radius. .content already pads the page. */
+/* The Usage page is a two-pane console (.console-page): the filter bar above
+   both panes, the reports and their rows on the left, a report or one row on
+   the right. */
 .usage-view {
-  display: flex;
-  flex-direction: column;
   gap: 12px;
   font-size: var(--lc-text-sm);
 }
@@ -6758,27 +6756,6 @@ pre.presets-code {
 /* --- RFC FM: the Usage dashboard ------------------------------------------
    Tabs, one filter bar, figures, a donut + over-time chart per tab, the table.
    Chart colours are --lc-series-* (tokens.css); text never wears them. */
-.usage-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid var(--border);
-}
-.usage-tab {
-  padding: 6px 12px;
-  font-size: 13px;
-  color: var(--fg-soft);
-  text-decoration: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-}
-.usage-tab:hover {
-  color: var(--fg);
-}
-.usage-tab.is-active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-}
 .usage-filterbar {
   align-items: flex-end;
 }
@@ -6837,6 +6814,15 @@ pre.presets-code {
   flex-direction: column;
   gap: 16px;
   transition: opacity 0.15s;
+  /* The charts lay out by the pane's width, not the window's. */
+  container-type: inline-size;
+}
+/* The pane scrolls; its sections keep their height rather than shrink to fit. */
+.usage-body > * {
+  flex-shrink: 0;
+}
+.console-detail-body.usage-body > * + * {
+  margin-top: 0;
 }
 .usage-body.is-loading {
   opacity: 0.5;
@@ -6847,9 +6833,14 @@ pre.presets-code {
 }
 .usage-charts {
   display: grid;
-  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+@container (min-width: 760px) {
+  .usage-charts {
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  }
 }
 .usage-donut-grid {
   display: grid;
@@ -7121,14 +7112,8 @@ pre.presets-code {
   color: var(--fg-muted);
 }
 @media (max-width: 860px) {
-  .usage-charts {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .usage-filterbar-actions {
     margin-left: 0;
-  }
-  .usage-view {
-    padding: 16px;
   }
 }
 
