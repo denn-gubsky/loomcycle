@@ -74,7 +74,7 @@ services:
   # One-shot schema migration: runs `loomcycle migrate up`, then exits; the runtime
   # waits for it. The browser image carries the loomcycle binary, so it runs migrate too.
   loomcycle-migrate:
-    image: denngubsky/loomcycle-browser:1.177.0   # keep in lockstep with the runtime
+    image: denngubsky/loomcycle-browser:1.178.0   # keep in lockstep with the runtime
     user: "65532:65532"
     restart: "no"
     command: ["migrate", "up"]
@@ -84,7 +84,7 @@ services:
       - /mnt/tank/loomcycle/config/loomcycle.secrets.env
 
   loomcycle:
-    image: denngubsky/loomcycle-browser:1.177.0
+    image: denngubsky/loomcycle-browser:1.178.0
     user: "65532:65532"
     restart: unless-stopped
     networks: [loomnet, workers]
@@ -153,7 +153,7 @@ services:
   # egress directory. The worker and the filter need v1.175.0 or later, on the
   # same release.
   workspace-worker:
-    image: denngubsky/loomcycle-ws-worker:1.177.0
+    image: denngubsky/loomcycle-ws-worker:1.178.0
     command: [--role, workspace, --id, ws1]   # keep the id across restarts: it owns the workspaces on disk
     restart: unless-stopped
     depends_on:
@@ -169,7 +169,7 @@ services:
       LOOMCYCLE_WORKSPACE_ENGINE: container
       # The session image, pulled by the host Docker; the -browser one carries
       # Chromium for Workspace op=screenshot. Keep it on the runtime's release.
-      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:1.177.0
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:1.178.0
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /mnt/tank/loomcycle/wse
       DOCKER_HOST: tcp://docker-filter:2375     # the filter, never the socket itself
     volumes:
@@ -190,7 +190,7 @@ services:
   # logging each refusal. Plain HTTP with no auth: it sits on dockerapi, an
   # internal network only the worker shares, with no published port.
   docker-filter:
-    image: denngubsky/loomcycle-ws-worker:1.177.0   # the worker's release
+    image: denngubsky/loomcycle-ws-worker:1.178.0   # the worker's release
     command: [--role, docker-filter, --id, ws1]     # the worker's own id
     restart: unless-stopped
     environment: *ws1-settings                     # the worker's settings: what it enforces
@@ -238,7 +238,7 @@ services:
   # Needs `conversion: mode: remote` in the overlay. Internal network only: no
   # internet, no runtime API, no datasets; a file reaches a worker only as bytes.
   conversion-worker:
-    image: denngubsky/loomcycle-worker:1.177.0
+    image: denngubsky/loomcycle-worker:1.178.0
     restart: unless-stopped
     depends_on:
       loomcycle:
