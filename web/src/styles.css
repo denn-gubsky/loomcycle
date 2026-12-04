@@ -6329,70 +6329,21 @@ h6.doc-chunk-title {
   font-size: var(--lc-text-sm);
 }
 
-/* Presets viewer */
-.presets-layout {
-  display: grid;
-  grid-template-columns: minmax(220px, 320px) 1fr;
-  gap: var(--lc-space-2);
-}
-@media (max-width: 720px) {
-  .presets-layout {
-    grid-template-columns: 1fr;
-  }
-}
-.presets-list {
+/* Presets page: the unit's text fills the detail pane under its grid. */
+.presets-detail-body {
   display: flex;
   flex-direction: column;
-  gap: var(--lc-space-1);
 }
-.presets-item {
-  text-align: left;
-  background: var(--lc-surface-2);
-  border: 1px solid var(--lc-rule);
-  border-radius: var(--lc-radius-sm);
-  padding: var(--lc-space-1) var(--lc-space-2);
-  cursor: pointer;
-  color: var(--lc-text);
+/* A zero basis keeps the text's own length out of the layout: it would grow the
+   page to the YAML's full height. The editor fills what is left and scrolls. */
+.presets-code {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 240px;
 }
-.presets-item:hover {
-  border-color: var(--lc-accent);
-}
-.presets-item.active {
-  border-color: var(--lc-accent);
-  background: var(--lc-accent-soft);
-}
-.presets-item-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--lc-space-1);
-}
-.presets-item-desc {
-  color: var(--lc-text-muted);
-  font-size: var(--lc-text-xs);
-  margin-top: 3px;
-  line-height: 1.4;
-}
-.kind-pill {
-  font-size: var(--lc-text-xs);
-  padding: 0 7px;
-  border-radius: 999px;
-  font-weight: 600;
-}
-.kind-preset {
-  background: rgba(80, 140, 220, 0.16);
-  color: #6fa8e8;
-}
-.kind-bundle {
-  background: var(--lc-accent-soft);
-  color: var(--lc-accent);
-}
-.kind-env {
-  background: rgba(176, 139, 208, 0.16);
-  color: var(--lc-cancelled);
-}
-.presets-viewer {
-  min-width: 0;
+pre.presets-code {
+  max-height: none;
+  margin: 0;
 }
 .settings-code {
   background: var(--lc-bg);
@@ -6682,12 +6633,10 @@ h6.doc-chunk-title {
 }
 
 /* --- RFC AV: usage / cost report (UsageView) --- */
-/* The Usage dashboard keeps one wide column (its charts want the width), in the
-   consoles' look: their title line, underline tabs, a compact toolbar, and
-   cards with the panes' radius. .content already pads the page. */
+/* The Usage page is a two-pane console (.console-page): the filter bar above
+   both panes, the reports and their rows on the left, a report or one row on
+   the right. */
 .usage-view {
-  display: flex;
-  flex-direction: column;
   gap: 12px;
   font-size: var(--lc-text-sm);
 }
@@ -6807,27 +6756,6 @@ h6.doc-chunk-title {
 /* --- RFC FM: the Usage dashboard ------------------------------------------
    Tabs, one filter bar, figures, a donut + over-time chart per tab, the table.
    Chart colours are --lc-series-* (tokens.css); text never wears them. */
-.usage-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid var(--border);
-}
-.usage-tab {
-  padding: 6px 12px;
-  font-size: 13px;
-  color: var(--fg-soft);
-  text-decoration: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-}
-.usage-tab:hover {
-  color: var(--fg);
-}
-.usage-tab.is-active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-}
 .usage-filterbar {
   align-items: flex-end;
 }
@@ -6886,6 +6814,15 @@ h6.doc-chunk-title {
   flex-direction: column;
   gap: 16px;
   transition: opacity 0.15s;
+  /* The charts lay out by the pane's width, not the window's. */
+  container-type: inline-size;
+}
+/* The pane scrolls; its sections keep their height rather than shrink to fit. */
+.usage-body > * {
+  flex-shrink: 0;
+}
+.console-detail-body.usage-body > * + * {
+  margin-top: 0;
 }
 .usage-body.is-loading {
   opacity: 0.5;
@@ -6896,9 +6833,14 @@ h6.doc-chunk-title {
 }
 .usage-charts {
   display: grid;
-  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+@container (min-width: 760px) {
+  .usage-charts {
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  }
 }
 .usage-donut-grid {
   display: grid;
@@ -7170,14 +7112,8 @@ h6.doc-chunk-title {
   color: var(--fg-muted);
 }
 @media (max-width: 860px) {
-  .usage-charts {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .usage-filterbar-actions {
     margin-left: 0;
-  }
-  .usage-view {
-    padding: 16px;
   }
 }
 
@@ -10082,4 +10018,42 @@ button.danger:disabled {
   min-width: 10ch;
   height: 26px;
   padding: 2px 8px;
+}
+
+/* Account page: the password gate's fields (shared with the sign-in screens,
+   which size them for a login card) at the console's size inside the pane. */
+.account-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 420px;
+}
+.account-form .login-input {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: var(--lc-text-sm);
+}
+.account-form .login-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.account-form .login-fieldset legend {
+  display: none;
+}
+.account-form .login-sub,
+.account-form .login-hint {
+  margin: 0;
+  font-size: var(--lc-text-xs);
+}
+.account-form .login-btn {
+  align-self: flex-start;
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

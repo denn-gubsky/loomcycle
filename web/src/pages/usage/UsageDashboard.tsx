@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   getUsage,
   getUsageSpeed,
@@ -11,6 +11,8 @@ import {
   type UsageSpeed,
 } from "../../api";
 import { useFocusTenant, usePrincipal } from "../../components/Layout";
+import Splitter from "../../components/Splitter";
+import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../../components/console/parts";
 import {
   DIMS,
   FILTER_DIMS,
@@ -51,10 +53,13 @@ import {
 } from "../../lib/usageReport";
 import { Donut, TimeChart, colorOf, usePalette } from "./charts";
 
-// UsageDashboard — the Usage pages (RFC FM): one tab per report, each the same
-// template (figures, a donut of shares, use over time, a ranked table), under
-// one filter bar whose state lives in the URL so a report can be linked.
-// Clicking a slice, a legend entry or a table row narrows every tab.
+// UsageDashboard — the Usage pages (RFC FM), as the two-pane console of the
+// other pages: the reports on the left, the active one opened to its ranked
+// rows; on the right, the report (figures, a donut of shares, use over time, a
+// ranked table) or one row of it alone. One filter bar above both panes, its
+// state in the URL (the report in the path, the open row in ?item=) so a view
+// can be linked. Clicking a slice, a legend entry or a table row opens that row;
+// its detail narrows every report to it.
 //
 // Loaded on its own (React.lazy in main.tsx): the chart library is in this
 // chunk only.
@@ -101,6 +106,9 @@ function sum(rows: Rows, m: Measure): number {
 
 export default function UsageDashboard() {
   const params = useParams();
+  const navigate = useNavigate();
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.usage.collapsed.tree");
+  const [folded, setFolded] = useState(false);
   const principal = usePrincipal();
   const isAdmin = !principal || principal.is_admin;
   const globalFocus = useFocusTenant();
@@ -259,9 +267,9 @@ export default function UsageDashboard() {
     return next;
   };
 
-  // --- clicking narrows every tab ---
+  // --- a row's detail narrows every report to it ---
   const tableRef = useRef<HTMLDivElement>(null);
-  const pickRow = (s: DimSpec, r: UsageAggregate | undefined, other = false) => {
+  const narrow = (s: DimSpec, r: UsageAggregate | undefined, other = false) => {
     if (other || !r) {
       tableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
@@ -275,7 +283,42 @@ export default function UsageDashboard() {
     }
     setParam(changes);
   };
+
+  // --- clicking a row, slice or legend entry opens it: the report in the path,
+  // the row in ?item=, the filters kept ---
+  const openReport = (t: UsageTab, item?: string) => {
+    const next = new URLSearchParams(sp);
+    if (item) next.set("item", item);
+    else next.delete("item");
+    const q = next.toString();
+    navigate(`/usage/${t}${q ? "?" + q : ""}`);
+  };
+  // The report a dimension's rows open in; the class split has none, so a click
+  // there narrows instead, as before.
+  const reportOf = (s: DimSpec): UsageTab | null =>
+    s === DIMS.model
+      ? "models"
+      : s === DIMS.provider
+        ? "providers"
+        : s === DIMS.tier || s === DIMS.user_tier
+          ? "tiers"
+          : s === DIMS.tenant
+            ? "tenants"
+            : s === DIMS.user
+              ? "users"
+              : s === DIMS.purpose
+                ? "background"
+                : null;
+  const pickRow = (s: DimSpec, r: UsageAggregate | undefined, other = false) => {
+    const t = reportOf(s);
+    if (other || !r || !t || (t === "tenants" && !isAdmin)) return narrow(s, r, other);
+    openReport(t, s.key(r));
+  };
   const pickSlice = (s: DimSpec) => (sl: Slice) => pickRow(s, sl.row, sl.other);
+  // isNarrowedTo: the filters (and tenant) already hold all a row's click adds.
+  const isNarrowedTo = (c: ReturnType<DimSpec["click"]>) =>
+    (!c.tenant || !isAdmin || c.tenant === tenant) &&
+    Object.entries(c.filters ?? {}).every(([d, vs]) => (vs ?? []).every((v) => (filters[d as keyof Filters] ?? []).includes(v)));
 
   // --- figures ---
   const totals = cur(data?.classTotals);
@@ -315,6 +358,40 @@ export default function UsageDashboard() {
   };
   const hasBudgets = tableRows.some((r) => budgetOf(r) !== undefined);
 
+  // --- the open row (?item=): its figures from the table, its use over time
+  // fetched narrowed to it (the chart's series fold all but the top five) ---
+  const itemKey = tab === "overview" ? null : sp.get("item");
+  const item = itemKey === null ? undefined : tableRows.find((r) => spec.key(r) === itemKey);
+  const [itemRows, setItemRows] = useState<{ key: string; rows: Rows } | null>(null);
+  useEffect(() => {
+    if (!item) return;
+    let cancelled = false;
+    const c = spec.click(item);
+    const key = spec.key(item);
+    getUsage({
+      from: iso(range.from),
+      to: iso(range.to),
+      tenant: (isAdmin && c.tenant) || tenant || undefined,
+      filters: addFilter(addFilter(filters, forced ?? {}), c.filters ?? {}),
+      group_by: spec.groupBy.join(","),
+      bucket: step,
+    })
+      .then((r) => {
+        if (!cancelled) setItemRows({ key, rows: r.rows ?? [] });
+      })
+      .catch(() => {
+        if (!cancelled) setItemRows({ key, rows: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, itemKey, item === undefined, range, step, tenant, tierDim, filterKey]);
+  const itemSeries =
+    item && itemRows?.key === spec.key(item)
+      ? series(cur(itemRows.rows.filter((r) => spec.key(r) === spec.key(item))), spec, measure, names)
+      : undefined;
+
   const exportCSV = () => {
     const header = [noun, "input", "output", "cache", ...(hasAudio ? ["audio_minutes"] : []), ...(hasChars ? ["characters"] : []), "calls", "unpriced_calls", "cost", "currency"];
     const body = tableRows.map((r) => [
@@ -351,28 +428,82 @@ export default function UsageDashboard() {
     }
   }
 
-  const search = sp.toString();
-  const tabLink = (id: UsageTab) => `/usage/${id}${search ? "?" + search : ""}`;
   const hourOK = hourAllowed(range, detailSince);
   const fmt = (v: number) => formatMeasure(v, measure, currency);
+  const reports = TABS.filter((t) => !t.adminOnly || isAdmin);
+  const reportLabel = (t: UsageTab) => reports.find((x) => x.id === t)?.label ?? t;
+  // The tree lists the active report's rows up to a bound; the table has them all.
+  const TREE_ROWS = 100;
+  const treeRows = tab === "overview" ? [] : tableRows.slice(0, TREE_ROWS);
+  const measureLabel = MEASURES.find((m) => m.id === measure)?.label;
+
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <span className="console-tree-count">{loading ? "loading…" : `${reports.length} reports`}</span>
+        <div className="console-toolbar-actions">
+          <CollapseButton label="report list" onClick={() => setTreeHidden(true)} />
+        </div>
+      </div>
+      <div className="console-tree-box">
+        <ul className="etree" role="tree" aria-label="Usage reports" onKeyDown={treeKeyDown}>
+          {reports.map((t) => {
+            const active = t.id === tab;
+            const hasRows = active && treeRows.length > 0;
+            return (
+              <TreeItem
+                key={t.id}
+                depth={0}
+                expandable={hasRows}
+                expanded={hasRows && !folded}
+                onToggle={() => setFolded((f) => !f)}
+                selected={active && !item}
+                onSelect={() => openReport(t.id)}
+                tabbable={active && !item}
+                name={t.label}
+                count={active && data ? <span className="etree-count">{fmt(total)}</span> : undefined}
+              >
+                {hasRows &&
+                  treeRows.map((r) => {
+                    const k = spec.key(r);
+                    const sel = item !== undefined && spec.key(item) === k;
+                    return (
+                      <TreeItem
+                        key={k}
+                        depth={1}
+                        expandable={false}
+                        expanded={false}
+                        onToggle={() => {}}
+                        selected={sel}
+                        onSelect={() => openReport(tab, k)}
+                        tabbable={sel}
+                        name={spec.label(r, names)}
+                        marks={r.unpriced_calls > 0 ? <span className="console-mark console-mark-warn">unpriced</span> : undefined}
+                        count={<span className="etree-count">{fmt(measureOf(r, measure))}</span>}
+                      />
+                    );
+                  })}
+              </TreeItem>
+            );
+          })}
+        </ul>
+        {tableRows.length > TREE_ROWS && tab !== "overview" && (
+          <div className="console-tree-note">
+            the first {TREE_ROWS} of {tableRows.length.toLocaleString()} {noun}s; the table lists them all
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   return (
-    <div className="usage-view usage-dashboard">
+    <div className="console-page usage-view usage-dashboard">
       <div className="console-title">
         <h2>Usage</h2>
         <span className="settings-muted">
-          what every model call cost, by {noun} · periods are UTC · click a slice, a legend entry or a row to narrow
-          every tab
+          what every model call cost · periods are UTC · click a row, a slice or a legend entry to open it
         </span>
       </div>
-
-      <nav className="usage-tabs" aria-label="usage reports">
-        {TABS.filter((t) => !t.adminOnly || isAdmin).map((t) => (
-          <Link key={t.id} to={tabLink(t.id)} className={"usage-tab" + (t.id === tab ? " is-active" : "")} aria-current={t.id === tab ? "page" : undefined}>
-            {t.label}
-          </Link>
-        ))}
-      </nav>
 
       <div className="usage-controls usage-filterbar">
         <label className="usage-field">
@@ -497,131 +628,275 @@ export default function UsageDashboard() {
         )}
       </div>
 
-      {err && <div className="err">{err}</div>}
+      {err && <div className="settings-error">{err}</div>}
 
-      {data && (
-        <div className={"usage-body" + (loading ? " is-loading" : "")}>
-          <div className="usage-summary usage-figures">
-            <Figure label={`total ${MEASURES.find((m) => m.id === measure)?.label}`} value={fmt(total)} delta={delta} />
-            <Figure label="calls" value={calls.toLocaleString()} />
-            {measure === "cost" && <Figure label="operator-paid" value={fmt(operatorPaid)} />}
-            {measure === "cost" && <Figure label="tenant-paid" value={fmt(tenantPaid)} />}
-            {(tab === "overview" || tab === "background") && allTotal > 0 && (
-              <Figure label="background share" value={`${Math.round((bgTotal / allTotal) * 100)}%`} />
-            )}
-            {unpriced > 0 && <Figure label="unpriced calls" value={unpriced.toLocaleString()} warn />}
-          </div>
-
-          {tab === "overview" && data.overview ? (
-            <Overview
-              data={data.overview}
-              seriesRows={cur(data.series)}
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={280}
+        minLeftWidth={200}
+        minRightWidth={520}
+        storageKey="loomcycle.split.usage"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="report list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">
+          {item ? (
+            <ItemDetail
+              report={reportLabel(tab)}
+              noun={noun}
+              label={spec.label(item, names)}
+              row={item}
+              share={tableTotal > 0 ? measureOf(item, measure) / tableTotal : undefined}
               measure={measure}
+              measureLabel={measureLabel ?? measure}
               currency={currency}
+              speed={speed?.get(item.model ?? "")}
+              budget={budgetOf(item)}
+              series={itemSeries}
+              slots={tabSlots}
+              palette={palette}
               step={step}
               mode={mode}
-              previous={previous}
-              isAdmin={isAdmin}
-              names={names}
-              palette={palette}
-              cur={cur}
-              slotsFor={slotsFor}
-              onPick={pickRow}
+              onReport={() => openReport(tab)}
+              narrowed={isNarrowedTo(spec.click(item))}
+              onNarrow={() => narrow(spec, item)}
             />
           ) : (
-            <div className="usage-charts">
-              <Donut
-                title={`share by ${noun}`}
-                slices={tabSlices}
-                slots={tabSlots}
-                palette={palette}
-                measure={measure}
-                currency={currency}
-                onPick={pickSlice(spec)}
-              />
-              <TimeChart
-                title={`${MEASURES.find((m) => m.id === measure)?.label} per ${step}, by ${noun}`}
-                data={tabSeries}
-                slots={tabSlots}
-                palette={palette}
-                measure={measure}
-                currency={currency}
-                step={step}
-                mode={mode}
-                previous={previous}
-                onPick={(k) => {
-                  const r = (data.main ?? []).find((x) => spec.key(x) === k);
-                  pickRow(spec, r, k === OTHER_KEY);
-                }}
-              />
+            <div className="console-detail">
+              <DetailHeader crumbs={[{ label: "Usage" }, { label: reportLabel(tab) }]} />
+              <div className={"console-detail-body usage-body" + (loading ? " is-loading" : "")}>
+                {!data ? (
+                  !err && <p className="settings-muted">loading…</p>
+                ) : (
+                  <>
+              <div className="usage-summary usage-figures">
+                <Figure label={`total ${MEASURES.find((m) => m.id === measure)?.label}`} value={fmt(total)} delta={delta} />
+                <Figure label="calls" value={calls.toLocaleString()} />
+                {measure === "cost" && <Figure label="operator-paid" value={fmt(operatorPaid)} />}
+                {measure === "cost" && <Figure label="tenant-paid" value={fmt(tenantPaid)} />}
+                {(tab === "overview" || tab === "background") && allTotal > 0 && (
+                  <Figure label="background share" value={`${Math.round((bgTotal / allTotal) * 100)}%`} />
+                )}
+                {unpriced > 0 && <Figure label="unpriced calls" value={unpriced.toLocaleString()} warn />}
+              </div>
+
+              {tab === "overview" && data.overview ? (
+                <Overview
+                  data={data.overview}
+                  seriesRows={cur(data.series)}
+                  measure={measure}
+                  currency={currency}
+                  step={step}
+                  mode={mode}
+                  previous={previous}
+                  isAdmin={isAdmin}
+                  names={names}
+                  palette={palette}
+                  cur={cur}
+                  slotsFor={slotsFor}
+                  onPick={pickRow}
+                />
+              ) : (
+                <div className="usage-charts">
+                  <Donut
+                    title={`share by ${noun}`}
+                    slices={tabSlices}
+                    slots={tabSlots}
+                    palette={palette}
+                    measure={measure}
+                    currency={currency}
+                    onPick={pickSlice(spec)}
+                  />
+                  <TimeChart
+                    title={`${MEASURES.find((m) => m.id === measure)?.label} per ${step}, by ${noun}`}
+                    data={tabSeries}
+                    slots={tabSlots}
+                    palette={palette}
+                    measure={measure}
+                    currency={currency}
+                    step={step}
+                    mode={mode}
+                    previous={previous}
+                    onPick={(k) => {
+                      const r = (data.main ?? []).find((x) => spec.key(x) === k);
+                      pickRow(spec, r, k === OTHER_KEY);
+                    }}
+                  />
+                </div>
+              )}
+
+              <div className="usage-table-wrap" ref={tableRef}>
+                <table className="usage-table">
+                  <thead>
+                    <tr>
+                      <th>{tab === "overview" ? "provider" : noun}</th>
+                      <th className="num">input</th>
+                      <th className="num">output</th>
+                      <th className="num">cache</th>
+                      {hasAudio && <th className="num">audio</th>}
+                      {hasChars && <th className="num">characters</th>}
+                      <th className="num">calls</th>
+                      <th className="num">cost</th>
+                      <th className="num">share</th>
+                      {speed && (
+                        <>
+                          <th className="num" title="median call duration, latest calls in the window">typical</th>
+                          <th className="num" title="95th-percentile call duration">slow</th>
+                          <th className="num" title="median time to the first token">first token</th>
+                          <th className="num" title="median output tokens per second of decode">tokens/s</th>
+                        </>
+                      )}
+                      {hasBudgets && <th title="month-to-date tokens against the token budget (UTC month)">budget this month</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tableRows.map((r) => (
+                      <tr key={spec.key(r)} className="usage-row-pick" onClick={() => pickRow(spec, r)} tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") pickRow(spec, r);
+                        }}>
+                        <td>
+                          <span className="usage-swatch" style={{ background: colorOf(palette, tabSlots, spec.key(r)) }} />
+                          {spec.label(r, names)}
+                        </td>
+                        <td className="num">{formatMeasure(r.input_tokens, "tokens")}</td>
+                        <td className="num">{formatMeasure(r.output_tokens, "tokens")}</td>
+                        <td className="num">{formatMeasure(r.cache_creation_tokens + r.cache_read_tokens, "tokens")}</td>
+                        {hasAudio && <td className="num">{(r.audio_seconds ?? 0) > 0 ? formatMeasure((r.audio_seconds ?? 0) / 60, "audio") : "—"}</td>}
+                        {hasChars && <td className="num">{(r.input_chars ?? 0) > 0 ? formatMeasure(r.input_chars ?? 0, "chars") : "—"}</td>}
+                        <td className="num">
+                          {r.call_count.toLocaleString()}
+                          {r.unpriced_calls > 0 && <span className="usage-unpriced"> ({r.unpriced_calls} unpriced)</span>}
+                        </td>
+                        <td className="num">{formatMeasure(r.cost, "cost", measure === "cost" ? currency : r.currency)}</td>
+                        <td className="num">{tableTotal > 0 ? `${((measureOf(r, measure) / tableTotal) * 100).toFixed(1)}%` : "—"}</td>
+                        {speed && <SpeedCells s={speed.get(r.model ?? "")} />}
+                        {hasBudgets && (
+                          <td>
+                            <BudgetMeter b={budgetOf(r)} />
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {tableRows.length === 0 && <div className="empty">no usage in this window.</div>}
+              </div>
+              {tab === "users" && (
+                <p className="usage-note">A background call (a summary, a rerank, an embedding) is listed under the user it was made for.</p>
+              )}
+              {data.main.length > 0 && detailSince && (
+                <p className="usage-note">Per-call detail starts {new Date(detailSince).toUTCString()}; earlier days come from the daily archive.</p>
+              )}
+                  </>
+                )}
+              </div>
             </div>
           )}
-
-          <div className="usage-table-wrap" ref={tableRef}>
-            <table className="usage-table">
-              <thead>
-                <tr>
-                  <th>{tab === "overview" ? "provider" : noun}</th>
-                  <th className="num">input</th>
-                  <th className="num">output</th>
-                  <th className="num">cache</th>
-                  {hasAudio && <th className="num">audio</th>}
-                  {hasChars && <th className="num">characters</th>}
-                  <th className="num">calls</th>
-                  <th className="num">cost</th>
-                  <th className="num">share</th>
-                  {speed && (
-                    <>
-                      <th className="num" title="median call duration, latest calls in the window">typical</th>
-                      <th className="num" title="95th-percentile call duration">slow</th>
-                      <th className="num" title="median time to the first token">first token</th>
-                      <th className="num" title="median output tokens per second of decode">tokens/s</th>
-                    </>
-                  )}
-                  {hasBudgets && <th title="month-to-date tokens against the token budget (UTC month)">budget this month</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {tableRows.map((r) => (
-                  <tr key={spec.key(r)} className="usage-row-pick" onClick={() => pickRow(spec, r)} tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") pickRow(spec, r);
-                    }}>
-                    <td>
-                      <span className="usage-swatch" style={{ background: colorOf(palette, tabSlots, spec.key(r)) }} />
-                      {spec.label(r, names)}
-                    </td>
-                    <td className="num">{formatMeasure(r.input_tokens, "tokens")}</td>
-                    <td className="num">{formatMeasure(r.output_tokens, "tokens")}</td>
-                    <td className="num">{formatMeasure(r.cache_creation_tokens + r.cache_read_tokens, "tokens")}</td>
-                    {hasAudio && <td className="num">{(r.audio_seconds ?? 0) > 0 ? formatMeasure((r.audio_seconds ?? 0) / 60, "audio") : "—"}</td>}
-                    {hasChars && <td className="num">{(r.input_chars ?? 0) > 0 ? formatMeasure(r.input_chars ?? 0, "chars") : "—"}</td>}
-                    <td className="num">
-                      {r.call_count.toLocaleString()}
-                      {r.unpriced_calls > 0 && <span className="usage-unpriced"> ({r.unpriced_calls} unpriced)</span>}
-                    </td>
-                    <td className="num">{formatMeasure(r.cost, "cost", measure === "cost" ? currency : r.currency)}</td>
-                    <td className="num">{tableTotal > 0 ? `${((measureOf(r, measure) / tableTotal) * 100).toFixed(1)}%` : "—"}</td>
-                    {speed && <SpeedCells s={speed.get(r.model ?? "")} />}
-                    {hasBudgets && (
-                      <td>
-                        <BudgetMeter b={budgetOf(r)} />
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {tableRows.length === 0 && <div className="empty">no usage in this window.</div>}
-          </div>
-          {tab === "users" && (
-            <p className="usage-note">A background call (a summary, a rerank, an embedding) is listed under the user it was made for.</p>
-          )}
-          {data.main.length > 0 && detailSince && (
-            <p className="usage-note">Per-call detail starts {new Date(detailSince).toUTCString()}; earlier days come from the daily archive.</p>
-          )}
         </div>
-      )}
+      </Splitter>
+    </div>
+  );
+}
+
+// ItemDetail is one row of a report alone: its figures, its speed (models) or
+// budget (users, tenants), and its use over time. Narrowing is here, where a
+// click on the row used to do it: every report then shows only this row's calls.
+function ItemDetail(props: {
+  report: string;
+  noun: string;
+  label: string;
+  row: UsageAggregate;
+  share?: number;
+  measure: Measure;
+  measureLabel: string;
+  currency: string;
+  speed?: UsageSpeed;
+  budget?: Budget;
+  series?: ReturnType<typeof series>;
+  slots: Map<string, number>;
+  palette: ReturnType<typeof usePalette>;
+  step: Step;
+  mode: "lines" | "stacked";
+  narrowed: boolean;
+  onReport: () => void;
+  onNarrow: () => void;
+}) {
+  const { row: r, measure, currency, speed: s } = props;
+  const tokens = (n: number) => formatMeasure(n, "tokens");
+  return (
+    <div className="console-detail">
+      <DetailHeader
+        crumbs={[{ label: "Usage" }, { label: props.report, onClick: props.onReport }, { label: props.label }]}
+        actions={
+          <button
+            type="button"
+            className="console-btn"
+            onClick={props.onNarrow}
+            disabled={props.narrowed}
+            title={
+              props.narrowed
+                ? `Every report already shows only this ${props.noun}'s calls`
+                : `Show only this ${props.noun}'s calls in every report`
+            }
+          >
+            Narrow to this {props.noun}
+          </button>
+        }
+      />
+      <div className="console-detail-body usage-body">
+        <MetaGrid
+          rows={[
+            [
+              props.measureLabel,
+              <span key="m">
+                {formatMeasure(measureOf(r, measure), measure, measure === "cost" ? currency : r.currency)}
+                {props.share !== undefined && (
+                  <span className="settings-muted"> · {(props.share * 100).toFixed(1)}% of the report</span>
+                )}
+              </span>,
+            ],
+            ["cost", measure === "cost" ? null : formatMeasure(r.cost, "cost", r.currency)],
+            [
+              "calls",
+              <span key="c">
+                {r.call_count.toLocaleString()}
+                {r.unpriced_calls > 0 && <span className="usage-unpriced"> ({r.unpriced_calls} unpriced)</span>}
+              </span>,
+            ],
+            ["input", tokens(r.input_tokens)],
+            ["output", tokens(r.output_tokens)],
+            ["cache", tokens(r.cache_creation_tokens + r.cache_read_tokens)],
+            ["audio", (r.audio_seconds ?? 0) > 0 ? formatMeasure((r.audio_seconds ?? 0) / 60, "audio") : null],
+            ["characters", (r.input_chars ?? 0) > 0 ? formatMeasure(r.input_chars ?? 0, "chars") : null],
+            ["typical", s ? `${formatMs(s.duration_p50_ms)} (${s.calls} timed calls)` : null],
+            ["slow", s ? formatMs(s.duration_p95_ms) : null],
+            ["first token", s?.ttft_p50_ms ? formatMs(s.ttft_p50_ms) : null],
+            ["tokens/s", s?.output_tokens_per_s ? Math.round(s.output_tokens_per_s).toLocaleString() : null],
+            ["budget", props.budget ? <BudgetMeter key="b" b={props.budget} /> : null],
+          ]}
+        />
+        {props.series ? (
+          props.series.points.length > 0 ? (
+            <TimeChart
+              title={`${props.measureLabel} per ${props.step}`}
+              data={props.series}
+              slots={props.slots}
+              palette={props.palette}
+              measure={measure}
+              currency={currency}
+              step={props.step}
+              mode={props.mode}
+            />
+          ) : (
+            <p className="settings-muted">no use over time in this window.</p>
+          )
+        ) : (
+          <p className="settings-muted">loading…</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -726,6 +1001,7 @@ function Overview(props: {
         measure={measure}
         currency={currency}
         size={140}
+        pickVerb={dim === "overview:class" ? "filter on" : "open"}
         onPick={(sl) => onPick(spec, sl.row, sl.other)}
       />
     );

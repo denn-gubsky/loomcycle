@@ -13,7 +13,7 @@ interface Me {
 // identity provider account, and to unlink one. Linking needs a recent
 // sign-in; when the server says so the panel offers "sign in again" through
 // the gate in use, then the person clicks Link once more.
-export default function LinkedSignIns() {
+export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } = {}) {
   const [me, setMe] = useState<Me | null>(null);
   const [gates, setGates] = useState<LoginGate[]>([]);
   const [ids, setIds] = useState<UserIdentity[]>([]);
@@ -73,25 +73,30 @@ export default function LinkedSignIns() {
       return;
     }
     void load(me.subject);
+    onChanged?.();
   };
 
   return (
-    <section className="settings-section">
-      <h2>Sign-in methods</h2>
-      {linked && <p className="settings-muted">Linked {label(linked)}.</p>}
+    // The account page's pane carries the title; this is its body.
+    <>
+      {linked && (
+        <div className="settings-flash" role="status">
+          Linked {label(linked)}.
+        </div>
+      )}
       {linkError && (
-        <p className="login-error" role="alert">
+        <div className="settings-error" role="alert">
           {linkErrorMessage(linkError)}
-        </p>
+        </div>
       )}
       {error && (
-        <p className="login-error" role="alert">
+        <div className="settings-error" role="alert">
           {error}
-        </p>
+        </div>
       )}
       {needReauth && current && REDIRECT_GATE_KINDS.includes(current.kind) && (
         <p>
-          <a className="ghost-btn" href={redirectLoginHref(current.name, "/ui/account", true)}>
+          <a className="console-btn" href={redirectLoginHref(current.name, "/ui/account", true)}>
             Sign in again with {current.label}
           </a>
         </p>
@@ -99,6 +104,8 @@ export default function LinkedSignIns() {
       {needReauth && (!current || !REDIRECT_GATE_KINDS.includes(current.kind)) && (
         <p className="settings-muted">Sign out and sign in again, then link the account within a few minutes.</p>
       )}
+      <div className="console-section-label">you can sign in with</div>
+      {ids.length === 0 && <p className="settings-muted">No linked sign-in yet.</p>}
       <table className="settings-table">
         <tbody>
           {ids.map((i) => (
@@ -107,8 +114,8 @@ export default function LinkedSignIns() {
               <td className="settings-muted">{i.email || i.external_subject}</td>
               <td className="settings-row-actions">
                 {gates.find((g) => g.name === i.gate)?.kind !== "password" && (
-                  <button type="button" className="ghost-btn danger" onClick={() => void remove(i.gate)}>
-                    unlink
+                  <button type="button" className="console-btn" onClick={() => void remove(i.gate)}>
+                    Unlink
                   </button>
                 )}
               </td>
@@ -116,11 +123,18 @@ export default function LinkedSignIns() {
           ))}
         </tbody>
       </table>
-      {linkable.map((g) => (
-        <button key={g.name} type="button" className="ghost-btn" onClick={() => void link(g.name)}>
-          Link {g.label}
-        </button>
-      ))}
-    </section>
+      {linkable.length > 0 && (
+        <>
+          <div className="console-section-label">link another</div>
+          <div className="account-actions">
+            {linkable.map((g) => (
+              <button key={g.name} type="button" className="console-btn" onClick={() => void link(g.name)}>
+                Link {g.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </>
   );
 }

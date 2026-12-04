@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { NewPasswordFields, RecoveryCodes, TotpEnrolBlock, passwordReady } from "../components/PasswordGateParts";
 import LinkedSignIns from "../components/LinkedSignIns";
 import PasskeySection from "../components/PasskeySection";
-import { type PasskeyAnswer, withPasskeyStepUp } from "../lib/passkeys";
+import Splitter from "../components/Splitter";
+import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { listIdentities } from "../lib/identityLinks";
+import { type PasskeyAnswer, listPasskeys, passkeysSupported, withPasskeyStepUp } from "../lib/passkeys";
 import {
   type AccountInfo,
   type Refusal,
@@ -15,16 +18,42 @@ import {
   totpRemove,
 } from "../lib/passwordGate";
 
-// AccountView is a password-gate user's own account: change the password,
-// add or replace the authenticator app, remove it where the sign-in allows,
-// and add or remove passkeys. Every change asks for the current password
-// again (and the second factor a sign-in would ask for: a code, or the
-// passkey the browser is prompted for). Changing the password signs out
-// every other browser of the account. A session from an identity provider or
-// a passkey has no password: it manages its passkeys and linked sign-ins.
-// Both kinds of session may link another sign-in, so both show the panel.
+// AccountView (/account) is the signed-in person's own account, as the
+// two-pane console of the other pages: its parts on the left (password,
+// authenticator app, passkeys, sign-in methods), the selected one on the right.
+//
+// A password-gate account changes its password, adds or replaces the
+// authenticator app, removes it where the sign-in allows, and adds or removes
+// passkeys. Every change asks for the current password again (and the second
+// factor a sign-in would ask for: a code, or the passkey the browser is
+// prompted for), so the parts that change something show those fields. Changing
+// the password signs out every other browser of the account. A session from an
+// identity provider or a passkey has no password: it manages its passkeys and
+// linked sign-ins.
+
+export type AccountPart = "password" | "totp" | "passkeys" | "methods";
+
+const PART_LABEL: Record<AccountPart, string> = {
+  password: "Password",
+  totp: "Authenticator app",
+  passkeys: "Passkeys",
+  methods: "Sign-in methods",
+};
+
+const LS_SELECTED = "loomcycle.account.selected";
+
+// The parts an account has: a password account all four, any other the two
+// that need no password. Passkeys only where the browser can make one.
+export function accountParts(hasPassword: boolean, passkeys: boolean): AccountPart[] {
+  const parts: AccountPart[] = hasPassword ? ["password", "totp"] : [];
+  if (passkeys) parts.push("passkeys");
+  parts.push("methods");
+  return parts;
+}
+
 export default function AccountView() {
   const [info, setInfo] = useState<AccountInfo | null>(null);
+  const [noPassword, setNoPassword] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [notice, setNotice] = useState("");
   const [current, setCurrent] = useState("");
@@ -35,43 +64,60 @@ export default function AccountView() {
   const [enrolCode, setEnrolCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [passkeyCount, setPasskeyCount] = useState<number | null>(null);
+  // Whether this server offers passkeys at all; null until known.
+  const [passkeysOn, setPasskeysOn] = useState<boolean | null>(null);
+  const [methodCount, setMethodCount] = useState<number | null>(null);
+  const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.account.collapsed.tree");
+  // Back from linking an identity provider (?linked= / ?link_error=), the page
+  // opens on the sign-in methods, where the outcome shows.
+  const [picked, setPicked] = useState<AccountPart | null>(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.has("linked") || q.has("link_error")) return "methods";
+    return (localStorage.getItem(LS_SELECTED) as AccountPart | null) ?? null;
+  });
 
   const load = () =>
     accountInfo().then((r) => {
       if (r.ok) setInfo(r.data);
-      else setRefusal(r.refusal);
+      else {
+        // An identity-provider or passkey session has no password to manage.
+        setNoPassword(true);
+        setRefusal(r.refusal);
+      }
     });
+  const loadCounts = () => {
+    listPasskeys()
+      .then((r) => {
+        setPasskeyCount(r.ok ? r.data.passkeys.length : null);
+        setPasskeysOn(r.ok ? r.data.available : null);
+      })
+      .catch(() => setPasskeyCount(null));
+    fetch("/v1/_me", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(async (p: { subject?: string } | null) => {
+        if (!p?.subject) return;
+        const r = await listIdentities(p.subject);
+        if (r.ok) setMethodCount((r.data.identities ?? []).length);
+      })
+      .catch(() => {});
+  };
   useEffect(() => {
     load();
+    loadCounts();
   }, []);
 
-  if (codes) {
-    return (
-      <div className="page">
-        <RecoveryCodes
-          codes={codes}
-          onDone={() => {
-            setCodes(null);
-            load();
-          }}
-        />
-      </div>
-    );
-  }
-  if (!info) {
-    // A session from an identity provider has no password to manage; its
-    // sign-in methods are still the person's own.
-    return (
-      <div className="page">
-        <h1>Your account</h1>
-        <LinkedSignIns />
-        {refusal && <PasskeySection stepUp={() => ({})} />}
-        {refusal ? null : <p>Loading…</p>}
-      </div>
-    );
-  }
+  const loaded = info !== null || noPassword;
+  const parts = accountParts(info !== null, passkeysSupported());
+  const selected: AccountPart = picked && parts.includes(picked) ? picked : parts[0];
+  const select = (p: AccountPart) => {
+    setPicked(p);
+    localStorage.setItem(LS_SELECTED, p);
+    setRefusal(null);
+    setNotice("");
+  };
 
-  const min = info.has_totp ? 8 : 15;
+  const min = info?.has_totp ? 8 : 15;
   const run = async (f: (webauthn?: PasskeyAnswer) => Promise<{ ok: boolean; refusal?: Refusal }>, ok: string) => {
     setBusy(true);
     setRefusal(null);
@@ -90,21 +136,77 @@ export default function AccountView() {
     }
   };
 
-  return (
-    <div className="page">
-      <h1>Your account</h1>
-      <p>
-        Signed in as <strong>{info.login}</strong> through <code>{info.gate}</code>.
-      </p>
-      {refusal && (
-        <p className="login-error" role="alert">
-          {refusalText(refusal)}
-        </p>
-      )}
-      {notice && <p role="status">{notice}</p>}
+  const marks = (p: AccountPart) => {
+    if (p === "passkeys" && passkeysOn === false && passkeyCount === 0) {
+      return <span className="console-mark">off</span>;
+    }
+    if (p === "totp" && info) {
+      return info.has_totp ? (
+        <span className="console-mark">set up</span>
+      ) : (
+        <span className="console-mark console-mark-warn">not set up</span>
+      );
+    }
+    return undefined;
+  };
+  const count = (p: AccountPart) => {
+    const n =
+      p === "passkeys" ? (passkeysOn === false && passkeyCount === 0 ? null : passkeyCount) : p === "methods" ? methodCount : null;
+    return n === null ? undefined : <span className="etree-count">{n}</span>;
+  };
 
-      <fieldset className="login-fieldset">
-        <legend>Confirm it is you</legend>
+  const tree = (
+    <div className="console-pane">
+      <div className="console-toolbar">
+        <span className="console-tree-count">{loaded ? "your sign-in" : "loading…"}</span>
+        <div className="console-toolbar-actions">
+          <CollapseButton label="account list" onClick={() => setTreeHidden(true)} />
+        </div>
+      </div>
+      <div className="console-tree-box">
+        <ul className="etree" role="tree" aria-label="Account" onKeyDown={treeKeyDown}>
+          {loaded &&
+            parts.map((p) => (
+              <TreeItem
+                key={p}
+                depth={0}
+                expandable={false}
+                expanded={false}
+                onToggle={() => {}}
+                selected={p === selected}
+                onSelect={() => select(p)}
+                tabbable={p === selected}
+                name={PART_LABEL[p]}
+                marks={marks(p)}
+                count={count(p)}
+              />
+            ))}
+        </ul>
+      </div>
+    </div>
+  );
+
+  // The page's own messages show on the password and authenticator parts; the
+  // passkey and sign-in panels report their own.
+  const messages = (
+    <>
+      {refusal && !noPassword && (
+        <div className="settings-error" role="alert">
+          {refusalText(refusal)}
+        </div>
+      )}
+      {notice && (
+        <div className="settings-flash" role="status">
+          {notice}
+        </div>
+      )}
+    </>
+  );
+
+  const confirmFields = info && (
+    <>
+      <div className="console-section-label">confirm it is you</div>
+      <div className="account-form">
         <input
           className="login-input"
           type="password"
@@ -124,87 +226,190 @@ export default function AccountView() {
             onChange={(e) => setOtp(e.target.value)}
           />
         )}
-      </fieldset>
+      </div>
+    </>
+  );
 
-      <section>
-        <h2>Password</h2>
-        <NewPasswordFields value={pw} confirm={pw2} onValue={setPw} onConfirm={setPw2} min={min} disabled={busy} />
-        <button
-          className="login-btn"
-          type="button"
-          disabled={busy || current === "" || !passwordReady(pw, pw2, min)}
-          onClick={() =>
-            run((webauthn) => changePassword(current, pw, otp, fetch, webauthn), "Password changed. Your other browsers are signed out.")
-          }
-        >
-          Change password
-        </button>
-      </section>
-
-      <section>
-        <h2>Authenticator app</h2>
-        <p>
-          {info.has_totp
-            ? `Set up. ${info.recovery_codes_left} recovery code(s) left.`
-            : "Not set up. An authenticator protects the account if the password leaks."}
-        </p>
-        {!enrol && (
-          <button
-            className="login-btn"
-            type="button"
-            disabled={busy}
-            onClick={async () => {
-              const r = await totpBegin();
-              if (r.ok) setEnrol(r.data);
-              else setRefusal(r.refusal);
-            }}
-          >
-            {info.has_totp ? "Replace authenticator" : "Set up authenticator"}
-          </button>
-        )}
-        {enrol && (
-          <>
-            <TotpEnrolBlock totp={enrol} code={enrolCode} onCode={setEnrolCode} disabled={busy} />
+  let body: ReactNode = null;
+  if (!loaded) body = <p className="settings-muted">Loading…</p>;
+  else if (selected === "password" && info) {
+    body = (
+      <>
+        {messages}
+        <MetaGrid
+          rows={[
+            ["signed in as", <strong key="l">{info.login}</strong>],
+            ["sign-in", <code key="g">{info.gate}</code>],
+            ["a change", "signs out your other browsers"],
+          ]}
+        />
+        {confirmFields}
+        <div className="console-section-label">new password</div>
+        <div className="account-form">
+          <NewPasswordFields value={pw} confirm={pw2} onValue={setPw} onConfirm={setPw2} min={min} disabled={busy} />
+          <div className="account-actions">
             <button
-              className="login-btn"
+              className="console-btn console-primary"
               type="button"
-              disabled={busy || current === "" || enrolCode.length !== 6}
-              onClick={async () => {
-                setBusy(true);
-                setRefusal(null);
-                const r = await withPasskeyStepUp((webauthn) =>
-                  totpConfirm({ current_password: current, otp, enrolment: enrol.enrolment, code: enrolCode, webauthn }),
-                );
-                setBusy(false);
-                if (r.ok) {
-                  setEnrol(null);
-                  setEnrolCode("");
-                  setCurrent("");
-                  setOtp("");
-                  setCodes(r.data.recovery_codes);
-                } else {
-                  setRefusal(r.refusal);
-                }
-              }}
+              disabled={busy || current === "" || !passwordReady(pw, pw2, min)}
+              onClick={() =>
+                run(
+                  (webauthn) => changePassword(current, pw, otp, fetch, webauthn),
+                  "Password changed. Your other browsers are signed out.",
+                )
+              }
             >
-              Confirm authenticator
+              Change password
             </button>
-          </>
-        )}
-        {info.has_totp && !info.require_mfa && (
-          <button
-            className="login-btn"
-            type="button"
-            disabled={busy || current === ""}
-            onClick={() => run((webauthn) => totpRemove(current, otp, fetch, webauthn), "Authenticator removed.")}
-          >
-            Remove authenticator
-          </button>
-        )}
-      </section>
+          </div>
+        </div>
+      </>
+    );
+  } else if (selected === "totp" && info) {
+    body = codes ? (
+      <div className="account-form account-codes">
+        <RecoveryCodes
+          codes={codes}
+          onDone={() => {
+            setCodes(null);
+            load();
+          }}
+        />
+      </div>
+    ) : (
+      <>
+        {messages}
+        <MetaGrid
+          rows={[
+            ["status", info.has_totp ? "set up" : "not set up: an authenticator protects the account if the password leaks"],
+            ["recovery codes", info.has_totp ? `${info.recovery_codes_left} left` : null],
+            ["required", info.require_mfa ? "yes, by this sign-in: it can be replaced, not removed" : null],
+          ]}
+        />
+        {confirmFields}
+        <div className="console-section-label">{enrol ? "add it to your app" : "change it"}</div>
+        <div className="account-form">
+          {enrol && <TotpEnrolBlock totp={enrol} code={enrolCode} onCode={setEnrolCode} disabled={busy} />}
+          <div className="account-actions">
+            {!enrol && (
+              <button
+                className="console-btn console-primary"
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  const r = await totpBegin();
+                  if (r.ok) setEnrol(r.data);
+                  else setRefusal(r.refusal);
+                }}
+              >
+                {info.has_totp ? "Replace authenticator" : "Set up authenticator"}
+              </button>
+            )}
+            {enrol && (
+              <>
+                <button
+                  className="console-btn console-primary"
+                  type="button"
+                  disabled={busy || current === "" || enrolCode.length !== 6}
+                  onClick={async () => {
+                    setBusy(true);
+                    setRefusal(null);
+                    const r = await withPasskeyStepUp((webauthn) =>
+                      totpConfirm({ current_password: current, otp, enrolment: enrol.enrolment, code: enrolCode, webauthn }),
+                    );
+                    setBusy(false);
+                    if (r.ok) {
+                      setEnrol(null);
+                      setEnrolCode("");
+                      setCurrent("");
+                      setOtp("");
+                      setCodes(r.data.recovery_codes);
+                    } else {
+                      setRefusal(r.refusal);
+                    }
+                  }}
+                >
+                  Confirm authenticator
+                </button>
+                <button
+                  className="console-btn"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setEnrol(null);
+                    setEnrolCode("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+            {info.has_totp && !info.require_mfa && !enrol && (
+              <button
+                className="console-btn"
+                type="button"
+                disabled={busy || current === ""}
+                onClick={() => run((webauthn) => totpRemove(current, otp, fetch, webauthn), "Authenticator removed.")}
+              >
+                Remove authenticator
+              </button>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  } else if (selected === "passkeys") {
+    body = (
+      <>
+        {/* A server without passkeys can only list (and remove) old ones. */}
+        {(passkeysOn !== false || (passkeyCount ?? 0) > 0) && confirmFields}
+        <PasskeySection
+          stepUp={() => (info ? { current_password: current, otp } : {})}
+          onChanged={() => {
+            load();
+            loadCounts();
+          }}
+        />
+      </>
+    );
+  } else if (selected === "methods") {
+    body = <LinkedSignIns onChanged={loadCounts} />;
+  }
 
-      <LinkedSignIns />
-      <PasskeySection stepUp={() => ({ current_password: current, otp })} onChanged={load} />
+  return (
+    <div className="console-page">
+      <div className="console-title">
+        <h2>Account</h2>
+        <span className="settings-muted">
+          {info ? (
+            <>
+              signed in as <strong>{info.login}</strong> through <code>{info.gate}</code>
+            </>
+          ) : noPassword ? (
+            "signed in through an identity provider or a passkey: there is no password to manage"
+          ) : (
+            "your sign-in"
+          )}
+        </span>
+      </div>
+      <Splitter
+        className="console-split"
+        defaultLeftWidth={280}
+        minLeftWidth={180}
+        minRightWidth={420}
+        storageKey="loomcycle.split.account"
+        hideLeft={treeHidden}
+        onHandleDoubleClick={() => setTreeHidden(true)}
+        leftRail={<PaneRail label="account list" onExpand={() => setTreeHidden(false)} />}
+      >
+        {tree}
+        <div className="console-pane">
+          <div className="console-detail">
+            <DetailHeader crumbs={[{ label: "Account" }, { label: PART_LABEL[selected] }]} />
+            <div className="console-detail-body">{body}</div>
+          </div>
+        </div>
+      </Splitter>
     </div>
   );
 }
