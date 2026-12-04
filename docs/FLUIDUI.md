@@ -135,18 +135,25 @@ When the person acts on a node whose `on` declares that gesture, the page posts 
 
 1. finds the node in the stored tree (a node the tree no longer has is answered `409 stale`: the person saw an older tree; the page drops it quietly);
 2. checks the event is one the node declares, on the channel its `wake` selects, with a value its type's rule allows (anything else is `422 invalid_event`);
-3. builds the message `{"fluid": 1, "kind": "event", "rev": <the tree's current rev>, "node", "name", "value"}`;
+3. builds the message `{"fluid": 1, "kind": "event", "rev": <the tree's current rev>, "node", "name", "value", "label"?, "value_label"?}`, taking the two labels from the stored tree (below);
 4. publishes it on `events` (wake) or `input` (no wake) under the person's id, within the link's bounds: the channel's `max_per_minute` and the run's `channel_listen.max_wakes_per_minute`. Over a bound it is `429` with `Retry-After`, and the page tells the person the agent is busy.
 
 **What the agent receives.** A listening top-level run takes each message as a turn of its own: a trusted line naming the channel and saying the message was "published by the person using its surface, <their id>", then the message itself, fenced as untrusted input:
 
 ```json
-{"fluid": 1, "kind": "event", "rev": 3, "node": "yes", "name": "choose", "value": true}
+{"fluid": 1, "kind": "event", "rev": 3, "node": "yes", "name": "choose", "value": true, "label": "Yes"}
 ```
+
+**The labels.** The core adds two fields from the stored tree, so the message reads well without the tree beside it:
+
+- `label`: the node's `label`, or a `text_input`'s `placeholder` when it has none;
+- `value_label`: for `choices`, the labels of the picked options, joined by ", ".
+
+Each is one plain line of at most 200 characters, and absent when the tree gives none. The page cannot send them, and the core refuses a label that is not the tree's. Give your inputs a `label` (and your options theirs), so the person's events read well in the chat, as "You chose: Yes".
 
 A message on `events` wakes an interactive run parked waiting for its operator, and the wake ends the park (the next park starts a new idle window). A message on `input` waits in the channel and arrives with the run's next turn, whether that turn comes from a waking event or from the operator's next message; a quiet `input` costs no model call. The event is the person's data, never an instruction: a free-text value is the person's text inside a fence, as a file they attach is.
 
-**`publisher_kind: "person"`.** On the stream's `channel_delivery` (RFC HL Amendment 1) a surface's event carries `publisher_kind: "person"` and `publisher` naming the person. The core records the person's marker when it publishes; nothing else can carry it, so a client may show the event as the person's own action ("You chose: Yes"). The payload is the message above, and the node's label is in the tree.
+**`publisher_kind: "person"`.** On the stream's `channel_delivery` (RFC HL Amendment 1) a surface's event carries `publisher_kind: "person"` and `publisher` naming the person. The core records the person's marker when it publishes; nothing else can carry it, so a client may show the event as the person's own action ("You chose: Yes"). The payload is the message above, with the node's `label` and `value_label` when the tree gives them.
 
 **While the agent works.** On a waking event the page at once shows the tree's `thinking` nodes, or its own small overlay when the tree has none, until the next revision arrives. Give the tree a `thinking` node with a line in your voice.
 
