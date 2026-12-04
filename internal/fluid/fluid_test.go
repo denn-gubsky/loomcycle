@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // whoAmI is the first screen of RFC HM's acceptance game: a question, two
@@ -438,4 +439,58 @@ func TestCheckMessage_ComparesAChoicesNumberExactly(t *testing.T) {
 	wantInvalid(t, ev(`9007199254740992`), "not the choice's value")
 	wantInvalid(t, ev(`1e1000000000`), "not the choice's value")
 	wantInvalid(t, ev(`9007199254740993`+strings.Repeat("0", maxNumberLength)+`e-100`), "not the choice's value")
+}
+
+// A client reads the event, not the tree: the event names what the person
+// saw where they acted, one plain bounded line, and only the tree's text.
+func TestEventLabels_NameWhatThePersonSaw(t *testing.T) {
+	tree := rendered(t, `{"id":"s","type":"screen","children":[
+	  {"id":"yes","type":"choice","label":"Yes","value":true,"on":{"press":{"event":"choose","wake":true}}},
+	  {"id":"go","type":"button","label":"Go\n\u202eon","on":{"press":{"event":"go"}}},
+	  {"id":"note","type":"text_input","placeholder":"Your note","on":{"submit":{"event":"note"}}},
+	  {"id":"pick","type":"choices","label":"Pets","options":[{"value":"cat","label":"Cat"},{"value":"dog","label":"Dog"}],"on":{"change":{"event":"pick"}}},
+	  {"id":"many","type":"choices","multiple":true,"options":[{"value":1,"label":"One"},{"value":2},{"value":3,"label":"Three"}],"on":{"change":{"event":"many"}}},
+	  {"id":"bare","type":"toggle","on":{"change":{"event":"flip"}}}
+	]}`)
+	for _, c := range []struct{ node, value, label, valueLabel string }{
+		{"yes", `true`, "Yes", ""},
+		{"go", `null`, "Go on", ""},
+		{"note", `"a fish"`, "Your note", ""},
+		{"pick", `"dog"`, "Pets", "Dog"},
+		{"many", `[3,2,1]`, "", "Three, One"},
+		{"bare", `true`, "", ""},
+		{"gone", `true`, "", ""},
+	} {
+		l, vl := EventLabels(tree, c.node, json.RawMessage(c.value))
+		if l != c.label || vl != c.valueLabel {
+			t.Errorf("%s: labels %q, %q; want %q, %q", c.node, l, vl, c.label, c.valueLabel)
+		}
+	}
+	long := strings.Repeat("é", MaxLabel+50)
+	tl := rendered(t, `{"id":"b","type":"button","label":"`+long+`","on":{"press":{"event":"x"}}}`)
+	if l, _ := EventLabels(tl, "b", nil); utf8.RuneCountInString(l) != MaxLabel {
+		t.Errorf("a long label is %d characters, want %d", utf8.RuneCountInString(l), MaxLabel)
+	}
+
+	ev := func(label string) []byte {
+		return []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true` + label + `}`)
+	}
+	if err := CheckMessage(tree, ChannelEvents, ev(`,"label":"Yes"`)); err != nil {
+		t.Errorf("the tree's label: %v", err)
+	}
+	if err := CheckMessage(tree, ChannelEvents, ev(`,"label":"No"`)); err == nil {
+		t.Error("an event naming a label the tree does not have passed")
+	}
+	if err := CheckMessage(tree, ChannelInput, []byte(`{"fluid":1,"kind":"ready","rev":1,"label":"x"}`)); err == nil {
+		t.Error("a ready notice carrying a label passed")
+	}
+}
+
+// More picks than the node has options was never a checked value: it
+// names nothing, without comparing each pick against every option.
+func TestEventLabels_NameNothingForAValueNoCheckPassed(t *testing.T) {
+	tree := rendered(t, `{"id":"many","type":"choices","multiple":true,"options":[{"value":1,"label":"One"},{"value":2,"label":"Two"}],"on":{"change":{"event":"many"}}}`)
+	if _, vl := EventLabels(tree, "many", json.RawMessage(`[1,2,1]`)); vl != "" {
+		t.Errorf("three picks of two options named %q", vl)
+	}
 }
