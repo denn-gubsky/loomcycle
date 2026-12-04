@@ -526,6 +526,10 @@ func ceilWorkspace(ctx context.Context, def mergedDef, base *mergedDef, held str
 		return fmt.Errorf("workspace.link: true is not within %s workspace grant, which may not declare workspace channels. "+
 			"A new agent can only be granted authority its author holds: remove it, or ask an operator to author this agent", held)
 	}
+	if def.Workspace.Surface && !ceiling.Surface {
+		return fmt.Errorf("workspace.surface: true is not within %s workspace grant, which may not open FluidUI surfaces. "+
+			"A new agent can only be granted authority its author holds: remove it, or ask an operator to author this agent", held)
+	}
 	if !ceiling.Grants() || !ceiling.AcceptsEngineRequirement(def.Workspace.Engine) {
 		return fmt.Errorf("workspace.engine: %q accepts a less isolating engine than %s workspace.engine %q. "+
 			"A new agent can only be granted authority its author holds: require that engine or a stricter one, or ask an operator to author this agent",
@@ -549,7 +553,7 @@ func unionWorkspace(a, b tools.WorkspacePolicyValue) tools.WorkspacePolicyValue 
 	}
 	out := tools.WorkspacePolicyValue{
 		Read: a.Read || b.Read, Write: a.Write || b.Write, Exec: a.Exec || b.Exec,
-		Open: a.Open || b.Open, Share: a.Share || b.Share, Expose: a.Expose || b.Expose, Connect: a.Connect || b.Connect, Durable: a.Durable || b.Durable, Templates: a.Templates || b.Templates, Roots: a.Roots || b.Roots, Link: a.Link || b.Link, Engine: b.Engine,
+		Open: a.Open || b.Open, Share: a.Share || b.Share, Expose: a.Expose || b.Expose, Connect: a.Connect || b.Connect, Durable: a.Durable || b.Durable, Templates: a.Templates || b.Templates, Roots: a.Roots || b.Roots, Link: a.Link || b.Link, Surface: a.Surface || b.Surface, Engine: b.Engine,
 		Egress: slices.Clone(a.Egress),
 	}
 	for _, r := range b.Egress {

@@ -26,7 +26,8 @@ func TestWorkspaceConfig_AbsentIsOffAtTheDefaults(t *testing.T) {
 		Expose: WorkspaceExposeConfig{MaxPerWorkspace: 2, MaxConnections: 32, IdleTimeoutS: 900, MaxIdleTimeoutS: 900, MaxLeaseS: intPtr(28800),
 			RequestsPerSecond: 20, BytesPerSecond: 8 << 20, MaxMessageBytes: 16 << 20, SocketLifetimeS: 14400},
 		Durable: WorkspaceDurableConfig{MaxPerUser: 8},
-		Link:    WorkspaceLinkConfig{MaxHoldS: intPtr(86400), MaxChannels: 8}}
+		Link:    WorkspaceLinkConfig{MaxHoldS: intPtr(86400), MaxChannels: 8},
+		Surface: WorkspaceSurfaceConfig{MaxTreeBytes: 256 << 10, MaxNodes: 2000}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -42,7 +43,8 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 		"  kernel:\n    interrupt_grace_seconds: 12\n  checkpoint:\n    max_per_workspace: 3\n  template:\n    max_mb: 512\n    max_per_tenant: 5\n    max_per_user: 2\n  mcp:\n    enabled: true\n    ops: [read, exec]\n    idle_release_s: 600\n    max_lifetime_s: 7200\n"+
 		"  expose:\n    enabled: true\n    max_per_workspace: 4\n    max_connections: 8\n    idle_timeout_s: 60\n    max_idle_timeout_s: 28800\n    max_lease_s: 0\n    requests_per_second: 5\n    bytes_per_second: 1024\n"+
 		"    max_message_bytes: 4096\n    socket_lifetime_s: 600\n  durable:\n    enabled: true\n    max_per_user: 3\n"+
-		"  git:\n    mirror_max_mb: 512\n    mirror_idle_s: 60\n  link:\n    enabled: true\n    max_hold_s: 0\n    max_channels: 32\n")
+		"  git:\n    mirror_max_mb: 512\n    mirror_idle_s: 60\n  link:\n    enabled: true\n    max_hold_s: 0\n    max_channels: 32\n"+
+		"  surface:\n    enabled: true\n    max_tree_bytes: 1048576\n    max_nodes: 50\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +60,8 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 		Push:    WorkspacePushConfig{RefPrefixes: []string{"refs/heads/"}, MaxBytes: 64 << 20},
 		Git:     WorkspaceGitConfig{MirrorMaxMB: 512, MirrorIdleS: 60},
 		Durable: WorkspaceDurableConfig{Enabled: true, MaxPerUser: 3},
-		Link:    WorkspaceLinkConfig{Enabled: true, MaxHoldS: intPtr(0), MaxChannels: 32}}
+		Link:    WorkspaceLinkConfig{Enabled: true, MaxHoldS: intPtr(0), MaxChannels: 32},
+		Surface: WorkspaceSurfaceConfig{Enabled: true, MaxTreeBytes: 1 << 20, MaxNodes: 50}}
 	if got := cfg.Workspace.Resolved(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -112,6 +115,11 @@ func TestWorkspaceConfig_RefusesWhatItCannotServe(t *testing.T) {
 		{"workspace:\n  link:\n    max_hold_s: -1\n", "workspace.link.max_hold_s: -1 is out of range"},
 		{"workspace:\n  link:\n    max_wakes: 5\n", `unknown key "max_wakes"`},
 		{"workspace:\n  link: true\n", "config.WorkspaceLinkConfig"},
+		{"workspace:\n  surface:\n    max_tree_bytes: 1048577\n", "workspace.surface.max_tree_bytes: 1048577 is out of range (0 for the default 262144, or 1024 to 1048576)"},
+		{"workspace:\n  surface:\n    max_tree_bytes: 100\n", "workspace.surface.max_tree_bytes: 100 is out of range"},
+		{"workspace:\n  surface:\n    max_nodes: 10001\n", "workspace.surface.max_nodes: 10001 is out of range (0 for the default 2000, or 1 to 10000)"},
+		{"workspace:\n  surface:\n    max_nodes: -1\n", "workspace.surface.max_nodes: -1 is out of range"},
+		{"workspace:\n  surface:\n    max_wakes: 5\n", `unknown key "max_wakes"`},
 		{"workspace:\n  copy:\n    max_files: -1\n", "workspace.copy.max_files: -1 is out of range"},
 		{"workspace:\n  copy:\n    max_bytes: 17592186044417\n", "workspace.copy.max_bytes: 17592186044417 is out of range"},
 		{"workspace:\n  convert:\n    memory_limit_mb: 32\n", "workspace.convert.memory_limit_mb: 32 is out of range"},
