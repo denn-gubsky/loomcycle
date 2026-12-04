@@ -172,7 +172,11 @@ func TestFileCopy_A100MiBWorkspaceFileToAVolumeKeepsTheHeapSmall(t *testing.T) {
 	}
 	growth := float64(int64(peak.Load())-int64(base.HeapAlloc)) / (1 << 20)
 	t.Logf("heap before %.1f MiB, growth at peak %.1f MiB (file %d MiB)", float64(base.HeapAlloc)/(1<<20), growth, size>>20)
-	const bound = 16 // MiB: chunk windows and gRPC's buffers, far under the file
+	// MiB: chunk windows and gRPC's buffers, plus garbage the collector has
+	// not reached yet. On a CPU-starved CI runner the background GC lags and
+	// the isolated process measured 23.8 MiB (PR #3326); a copy that does not
+	// stream grows by the whole 100 MiB file, so 32 still tells them apart.
+	const bound = 32
 	if growth > bound {
 		t.Errorf("the heap grew by %.1f MiB, over %d MiB", growth, bound)
 	}
