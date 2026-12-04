@@ -1,7 +1,193 @@
 import type { Translations } from "@loomcycle/i18n/catalog";
 import type { accessCredentials as en } from "../../en/access/credentials";
 
-// Russian for tenant and personal credentials (CredentialsPanel, MyCredentialsView, OAuthConnect). Terms follow the glossary,
-// /loomcycle/docs/i18n-glossary in the loomcycle store.
+// Russian for tenant and personal credentials (CredentialsPanel, MyCredentialsView,
+// OAuthConnect, lib/cryptoKeys.ts, lib/oauthConnect.ts). Terms follow the glossary,
+// /loomcycle/docs/i18n-glossary in the loomcycle store; "retire" a key version is
+// the glossary's «архивировать», connecting OAuth is «подключить» as in the shell.
 export const accessCredentials: Translations<typeof en> = {
+  "access.credentials.title": "Учетные данные",
+  "access.credentials.titleMine": "Мои учетные данные",
+  "access.credentials.subtitle": "зашифрованные учетные данные этого тенанта — значения только для записи",
+  "access.credentials.subtitleMine": "ваши собственные зашифрованные токены — доступны только вам",
+  "access.credentials.disabled":
+    "Хранилище учетных данных отключено. Чтобы включить зашифрованное хранение учетных данных, оператор должен задать {env}.",
+  "access.credentials.section.secret": "секреты",
+  "access.credentials.section.crypto": "криптографические ключи",
+
+  "access.credentials.count": {
+    one: "Учетных данных: {count}",
+    few: "Учетных данных: {count}",
+    many: "Учетных данных: {count}",
+    other: "Учетных данных: {count}",
+  },
+  "access.credentials.reload": "Обновить учетные данные",
+  "access.credentials.listPane": "список учетных данных",
+  "access.credentials.filter.placeholder": "фильтр по названию…",
+  "access.credentials.filter.label": "Фильтровать учетные данные по названию",
+  "access.credentials.tree": "Учетные данные",
+  "access.credentials.mark.expired": "срок истек",
+  "access.credentials.none": "учетные данные не сохранены",
+  "access.credentials.noMatch": "по фильтру ничего не найдено",
+  "access.credentials.new": "+ Создать",
+  "access.credentials.new.secret": "Сохранить секрет",
+  "access.credentials.new.key": "Криптографический ключ",
+  "access.credentials.add.secret": "+ Сохранить секрет",
+  "access.credentials.add.key": "+ Криптографический ключ",
+
+  "access.credentials.confirmDelete.crypto":
+    "Удалить криптографический ключ «{name}» (область {scope})? Его материал будет уничтожен — все, что еще зашифровано или подписано им, больше никогда не удастся расшифровать или проверить. (Сервер откажет, пока какая-либо версия не архивирована.)",
+  "access.credentials.confirmDelete.oauth":
+    "Удалить учетные данные OAuth «{name}» (область {scope})? Сначала будет отозвано их разрешение, и все, что ссылается на $oauth:{name}, перестанет разрешаться.",
+  "access.credentials.confirmDelete.secret":
+    "Удалить учетные данные «{name}» (область {scope})? Все, что ссылается на $cred:{name}, перестанет разрешаться.",
+  "access.credentials.flash.deleted": "учетные данные «{name}» (область {scope}) удалены",
+  "access.credentials.flash.stored": "учетные данные «{name}» (область {scope}) сохранены",
+
+  "access.credentials.about.oauth":
+    "Учетные данные OAuth содержат разрешение от другого сервиса; их подключают отсюда, а ссылаются на них как {ref}. Среда выполнения обновляет токен и подставляет его на сервере.",
+  "access.credentials.about.mine":
+    "Ваши собственные зашифрованные API-токены (RFC AR). На сохраненный секрет ссылаются как {ref} — например, на личный токен бота Slack или Telegram, которым агент публикует в {your} канал, — а среда выполнения подставляет его на сервере, поэтому после сохранения значение больше никогда не показывается. Они доступны только вашему субъекту; никто другой, даже оператор тенанта, не может их прочитать.",
+  "access.credentials.about.your": "ваш",
+  "access.credentials.about.tenant":
+    "Зашифрованные учетные данные API этого тенанта (RFC AR). На сохраненный секрет ссылаются как {ref} в переменных окружения или заголовках MCP-сервера, а среда выполнения подставляет его на сервере — после сохранения значение больше никогда не показывается. Секрет, названный как переменная ключа провайдера (например, {example1}, {example2}), заменяет ключ оператора для запусков этого тенанта (RFC AR / AX). Область {tenant} общая для всего тенанта; область {user} доступна только вашему субъекту (личные токены, например токен собственного бота Telegram).",
+  "access.credentials.about.crypto":
+    "Криптографический ключ агенты используют через инструмент Crypto, чтобы шифровать, подписывать или создавать одноразовые коды — он никуда не отправляется, а его материал никогда не показывается, даже один раз. {generate} создает на сервере ключ, которого никто никогда не видит; импортируйте существующий материал, только когда нужно совпасть с ключом, который уже существует в другом месте.",
+  "access.credentials.about.generate": "Сгенерировать",
+
+  "access.credentials.flash.rotated": "ключ «{name}» ротирован — добавлена новая текущая версия",
+  "access.credentials.flash.retired": "«{name}»: версии ниже v{version} архивированы",
+  "access.credentials.flash.versionDeleted": "«{name}»: версия {version} удалена",
+  "access.credentials.confirmDeleteVersion":
+    "Удалить версию {version} криптографического ключа «{name}»? Ее материал будет уничтожен — все, что еще зашифровано или подписано ею, больше никогда не удастся расшифровать или проверить.",
+  "access.credentials.replace.title": "Сохранить новое значение под этим названием (старое будет заменено)",
+  "access.credentials.replace": "Заменить значение…",
+  "access.credentials.rotate.title":
+    "добавляет новую текущую версию, сгенерированную на сервере; старые версии расшифровывают, пока не архивированы",
+  "access.credentials.rotate": "Ротировать",
+  "access.credentials.delete": "Удалить",
+  "access.credentials.meta.reference": "ссылка",
+  "access.credentials.meta.scope": "область",
+  "access.credentials.meta.kind": "вид",
+  "access.credentials.meta.keyHeldBy": "где хранится ключ",
+  "access.credentials.meta.sentTo": "куда отправляется",
+  "access.credentials.meta.username": "имя пользователя",
+  "access.credentials.meta.expired": "срок истек",
+  "access.credentials.meta.expires": "действует до",
+  "access.credentials.meta.status": "состояние",
+  "access.credentials.meta.created": "создано",
+  "access.credentials.meta.updated": "обновлено",
+  "access.credentials.kind.crypto": "криптографический ключ · {type}",
+  "access.credentials.kind.secret": "секрет",
+  "access.credentials.sentTo.nowhere": "никуда",
+  "access.credentials.sentTo.anywhere": "везде, где на него ссылаются",
+  "access.credentials.versions": "версии",
+  "access.credentials.retireBelow": "архивировать версии ниже…",
+  "access.credentials.retireBelow.label": "новое значение min_version ({lo}–{hi})",
+  "access.credentials.retireBelow.title": "новое значение min_version, {lo}–{hi}: все версии ниже него архивируются",
+  "access.credentials.retire": "Архивировать",
+  "access.credentials.nothingToRetire":
+    "Нечего архивировать: используется только текущая версия. Сначала ротируйте ключ, чтобы добавить более новую версию.",
+  "access.credentials.warning": "Внимание:",
+  "access.credentials.warning.default":
+    "Все, что зашифровано или подписано архивированной версией, перестает расшифровываться или проверяться, если сначала не перешифровать его более новой версией. min_version можно только повысить.",
+  "access.credentials.retiredVersions": "архивированные версии",
+  "access.credentials.noRetiredVersions": "архивированных версий нет.",
+  "access.credentials.deleteVersion.title": "уничтожить материал этой архивированной версии",
+  "access.credentials.deleteVersion": "Удалить v{version}",
+
+  "access.credentials.retireWarning.one": "версию {first}",
+  "access.credentials.retireWarning.range": "версии {first}–{last}",
+  "access.credentials.retireWarning.all":
+    " Это все версии: «{name}» полностью перестает шифровать, подписывать и расшифровывать, пока его не ротируют, а после этого его можно удалить.",
+  "access.credentials.retireWarning":
+    "Это архивирует {which} ключа «{name}». Все, что зашифровано или подписано архивированной версией, перестает расшифровываться или проверяться, если сначала не перешифровать его более новой версией.{all} min_version можно только повысить — это нельзя отменить.",
+  "access.credentials.versionSummary.external": "хранится в {backend} · версиями управляют там",
+  "access.credentials.versionSummary": "текущая v{current} · мин. v{min}",
+
+  "access.credentials.newValueFor": "новое значение для {name}",
+  "access.credentials.storeSecret": "сохранить секрет",
+  "access.credentials.field.name": "название",
+  "access.credentials.field.example": "например, {example}",
+  "access.credentials.field.value": "значение — только для записи, больше никогда не показывается",
+  "access.credentials.field.allowedUrls.title":
+    "URL-адреса https, куда можно отправлять это значение, через запятую. Введите none для значения, которое никогда никуда не отправляется. Пустое поле: без ограничений, либо при ротации сохраняется прежнее. Ограниченные учетные данные используются только там, где адрес охвачен (заголовок MCP-сервера или хука, удаленный узел, источник git), и никогда как ключ провайдера.",
+  "access.credentials.field.allowedUrls": "разрешенные URL (необязательно) — URL-адреса https через запятую, или none",
+  "access.credentials.field.username.title":
+    "Имя пользователя, отправляемое вместе со значением, где адресат его принимает (базовая аутентификация HTTP для источника git). Пустое поле: без имени, либо при ротации сохраняется прежнее.",
+  "access.credentials.field.username":
+    "имя пользователя (необязательно) — отправляется со значением, например для источника git",
+  "access.credentials.field.scope": "область",
+  "access.credentials.field.scope.title": "tenant — общая; user — только ваш субъект",
+  "access.credentials.scope.tenant": "tenant — общая для всего тенанта",
+  "access.credentials.scope.user": "user — только ваш субъект",
+  "access.credentials.replacingHelp":
+    "Если поля пусты, разрешенные URL и имя пользователя сохраняют прежние значения.",
+  "access.credentials.storing": "Сохранение…",
+  "access.credentials.replaceValue": "Заменить значение",
+  "access.credentials.store": "Сохранить",
+  "access.credentials.cancel": "Отмена",
+
+  "access.credentials.key.badExpiry": "срок действия — недопустимые дата и время",
+  "access.credentials.key.flash.imported": "импортирован криптографический ключ {type} «{name}» (область {scope})",
+  "access.credentials.key.flash.generated": "сгенерирован криптографический ключ {type} «{name}» (область {scope})",
+  "access.credentials.key.import": "импорт ключа",
+  "access.credentials.key.generate": "генерация ключа",
+  "access.credentials.key.name": "название ключа",
+  "access.credentials.key.type": "тип — неизменен на протяжении всей жизни ключа",
+  "access.credentials.key.expiry": "срок действия (необязательно) — если пусто, ключ не истекает",
+  "access.credentials.key.expiry.label": "срок действия (необязательно)",
+  "access.credentials.key.material": "материал ключа — только для записи, никогда не показывается",
+  "access.credentials.key.encoding": "кодировка",
+  "access.credentials.key.encoding.title":
+    "как записан материал; по умолчанию: base64 для симметричных ключей, base32 для totp, pem для ed25519 / ecdsa-p256",
+  "access.credentials.key.encoding.default": "по умолчанию",
+  "access.credentials.key.importing": "Импорт…",
+  "access.credentials.key.generating": "Генерация…",
+  "access.credentials.key.importKey": "Импортировать ключ",
+  "access.credentials.key.generateKey": "Сгенерировать ключ",
+  "access.credentials.key.generateInstead": "Вместо этого сгенерировать",
+  "access.credentials.key.importExisting": "Импортировать существующий ключ…",
+  "access.credentials.key.pill.title": "криптографический ключ — его материал никогда не показывается",
+  "access.credentials.key.expiredAt": "срок истек {date}",
+  "access.credentials.key.expiresAt": "действует до {date}",
+  "access.credentials.key.chip.retired.title": "архивировано — больше не расшифровывает и не проверяет",
+  "access.credentials.key.chip.current.title": "текущая — используется для новых данных",
+  "access.credentials.key.chip.live.title": "еще расшифровывает и проверяет",
+  "access.credentials.key.chip.retired": "архивировано",
+  "access.credentials.key.chip.current": "текущая",
+
+  "access.credentials.oauth.confirmDisconnect":
+    "Отключить учетные данные OAuth «{name}» (область {scope})? Их разрешение будет отозвано на сервере авторизации, и все, что упоминает $oauth:{name}, перестанет работать, пока их не подключат заново.",
+  "access.credentials.oauth.for": "для {resource}",
+  "access.credentials.oauth.connectedAs": "подключено как {account}",
+  "access.credentials.oauth.newCode": "Получить новый код",
+  "access.credentials.oauth.disconnect": "Отключить",
+  "access.credentials.oauth.reconnect": "Подключить заново",
+  "access.credentials.oauth.connect": "Подключить учетную запись",
+  "access.credentials.oauth.state.connected": "подключено",
+  "access.credentials.oauth.state.connected.title":
+    "разрешение получено; его токен доступа отправляется туда, где упомянуты учетные данные",
+  "access.credentials.oauth.state.pending": "ожидает подключения",
+  "access.credentials.oauth.state.pending.title": "еще не подключено, или подключение ожидает одобрения",
+  "access.credentials.oauth.state.needsReauth": "нужно подключить заново",
+  "access.credentials.oauth.state.needsReauth.title": "разрешение потеряно; владелец подключает его заново",
+  "access.credentials.oauth.state.revoked": "отключено",
+  "access.credentials.oauth.state.revoked.title": "отключено владельцем; подключите заново, чтобы использовать",
+  "access.credentials.oauth.state.unknown": "неизвестно",
+  "access.credentials.oauth.state.unknown.title": "сервер не сообщил состояние",
+  "access.credentials.oauth.codeHint": "Коды действуют 5 минут; используйте самый новый.",
+  "access.credentials.oauth.starting": "запрос кода у сервера авторизации…",
+  "access.credentials.oauth.approve": "Одобрите этот код, чтобы подключить",
+  "access.credentials.oauth.copied": "скопировано ✓",
+  "access.credentials.oauth.copy": "копировать код",
+  "access.credentials.oauth.openPage": "открыть страницу входа",
+  "access.credentials.oauth.opens": "Откроется {uri}: введите код и одобрите. Ожидание одобрения…",
+  "access.credentials.oauth.open": "Откройте {uri}, введите код и одобрите. Ожидание одобрения…",
+  "access.credentials.oauth.connectedAsDone": "Подключено как {account}.",
+  "access.credentials.oauth.connected": "Подключено.",
+  "access.credentials.oauth.expired": "Срок действия кода истек до одобрения.",
+  "access.credentials.oauth.failed": "Не подключено: {reason}",
+  "access.credentials.oauth.refused": "сервер авторизации отклонил подключение",
+  "access.credentials.oauth.disconnectedWhileWaiting": "учетные данные отключили, пока код ожидал одобрения",
 };
