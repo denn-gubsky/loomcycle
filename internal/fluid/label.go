@@ -59,12 +59,22 @@ func pickedLabels(n *Node, v json.RawMessage) string {
 			return ""
 		}
 	}
+	// A checked value picks each option at most once; anything longer was
+	// never a value the check passed, so it names nothing.
+	if len(picked) > len(opts) || len(picked) > MaxOptions {
+		return ""
+	}
 	var names []string
+	length := 0
 	for _, p := range picked {
+		if length >= MaxLabel {
+			break
+		}
 		for _, o := range opts {
 			if sameJSON(o.Value, p) {
 				if l := oneLine(o.Label); l != "" {
 					names = append(names, l)
+					length += utf8.RuneCountInString(l) + 2
 				}
 				break
 			}

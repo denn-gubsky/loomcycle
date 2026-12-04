@@ -485,3 +485,12 @@ func TestEventLabels_NameWhatThePersonSaw(t *testing.T) {
 		t.Error("a ready notice carrying a label passed")
 	}
 }
+
+// More picks than the node has options was never a checked value: it
+// names nothing, without comparing each pick against every option.
+func TestEventLabels_NameNothingForAValueNoCheckPassed(t *testing.T) {
+	tree := rendered(t, `{"id":"many","type":"choices","multiple":true,"options":[{"value":1,"label":"One"},{"value":2,"label":"Two"}],"on":{"change":{"event":"many"}}}`)
+	if _, vl := EventLabels(tree, "many", json.RawMessage(`[1,2,1]`)); vl != "" {
+		t.Errorf("three picks of two options named %q", vl)
+	}
+}
