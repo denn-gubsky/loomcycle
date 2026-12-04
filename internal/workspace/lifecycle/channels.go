@@ -90,31 +90,49 @@ func (m *Manager) dropUndeclared(ctx context.Context, r store.WorkspaceRow, to *
 // against a declaration another call keeps moving.
 const surfaceChannelTries = 3
 
-// dropSurfaceChannels takes a FluidUI surface's channels (fluid.Channels)
-// out of workspace id's declaration, and drops them, because its page is
-// about to close. Whatever closes the page comes here (op=unexpose, the
-// idle close, a release, a lost worker): the link refuses a program on a
-// surface's channels only while a live exposure holds the tree, so a
-// channel left declared after the page went would let a program publish
-// on what the run reads as its person's events. It runs before the close,
-// so no moment has the channels declared without that refusal standing.
-// The row is read again, not taken from the caller, whose copy may predate
-// the surface's declaration. No state or link check, unlike SetChannels:
-// taking a channel out of a declaration is always allowed. A failure is
-// logged: the workspace's release drops what is left.
-func (m *Manager) dropSurfaceChannels(ctx context.Context, tenantID, id string) {
+// errSurfaceChannelsKept marks a close refused because the surface's
+// channels could not be dropped: its page is left live.
+var errSurfaceChannelsKept = errors.New("a surface's channels could not be dropped; its page stays open")
+
+// dropSurfaceChannels takes the channels of FluidUI surface e
+// (fluid.Channels) out of its workspace's declaration, and drops them,
+// because its page is about to close. Whatever closes the page comes here
+// (op=unexpose, the idle close, a release, a lost worker): the link refuses
+// a program on a surface's channels only while a live exposure holds the
+// tree, so a channel left declared after the page went would let a program
+// publish on what the run reads as its person's events. It runs before the
+// close, so the stored state never has the channels declared without a live
+// tree behind them; a failure is returned, and the caller leaves the page
+// live (the refusal standing) rather than close it.
+//
+// e is a copy read earlier: it is read again, and nothing is dropped unless
+// it is still live and holds a tree. A surface that closed since, and
+// another that opened, keep the newer one's channels. The workspace row is
+// read again too, its declaration being newer than the caller's copy. No
+// state or link check, unlike SetChannels: taking a channel out of a
+// declaration is always allowed.
+func (m *Manager) dropSurfaceChannels(ctx context.Context, tenantID string, e store.WorkspaceExposure) error {
+	var nf *store.ErrNotFound
+	cur, err := m.store.WorkspaceExposureGet(ctx, tenantID, e.ID)
+	if errors.As(err, &nf) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errSurfaceChannelsKept, err)
+	}
+	if !cur.Live() || cur.FluidTree == nil {
+		return nil
+	}
 	for range surfaceChannelTries {
-		r, err := m.store.WorkspaceGet(ctx, tenantID, id)
-		var nf *store.ErrNotFound
+		r, err := m.store.WorkspaceGet(ctx, tenantID, e.WorkspaceID)
 		if errors.As(err, &nf) {
-			return
+			return nil
 		}
 		if err != nil {
-			m.log.Warn("cannot read a workspace to drop its surface's channels", "workspace_id", id, "err", err)
-			return
+			return fmt.Errorf("%w: %w", errSurfaceChannelsKept, err)
 		}
 		if r.Channels == nil {
-			return
+			return nil
 		}
 		decl := store.WorkspaceChannels{}
 		for name, ch := range *r.Channels {
@@ -123,7 +141,7 @@ func (m *Manager) dropSurfaceChannels(ctx context.Context, tenantID, id string) 
 			}
 		}
 		if len(decl) == len(*r.Channels) {
-			return
+			return nil
 		}
 		var to *store.WorkspaceChannels
 		if len(decl) > 0 {
@@ -131,15 +149,14 @@ func (m *Manager) dropSurfaceChannels(ctx context.Context, tenantID, id string) 
 		}
 		ok, err := m.store.WorkspaceSetChannels(ctx, r.TenantID, r.ID, r.Channels, to)
 		if err != nil {
-			m.log.Warn("cannot drop a closed surface's channels", "workspace_id", id, "err", err)
-			return
+			return fmt.Errorf("%w: %w", errSurfaceChannelsKept, err)
 		}
 		if ok {
 			m.dropUndeclared(ctx, r, to)
-			return
+			return nil
 		}
 	}
-	m.log.Warn("cannot drop a closed surface's channels: the declaration kept moving", "workspace_id", id)
+	return fmt.Errorf("%w: %w", errSurfaceChannelsKept, ErrChannelsBusy)
 }
 
 // dropChannels drops every channel of the workspace, its messages, cursors

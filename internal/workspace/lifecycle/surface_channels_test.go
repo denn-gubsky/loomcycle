@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -125,4 +126,82 @@ func TestUnexpose_ASurfacesOnlyChannelsLeaveNoDeclaration(t *testing.T) {
 	if got, _ := f.st.WorkspaceGet(ctx, "acme", r.ID); got.Channels != nil {
 		t.Errorf("declared %#v, want none", got.Channels)
 	}
+}
+
+// failingChannelStore fails every declaration write, as a store fault would.
+type failingChannelStore struct{ store.Store }
+
+func (failingChannelStore) WorkspaceSetChannels(context.Context, string, string, *store.WorkspaceChannels, *store.WorkspaceChannels) (bool, error) {
+	return false, errors.New("store down")
+}
+
+// A surface whose channels cannot be dropped is not closed: its page stays
+// live, so the link's refusal of programs on those channels still stands.
+// Unexpose says so; the idle sweep leaves it for its next pass.
+func TestUnexpose_AFailedChannelDropLeavesTheSurfaceLive(t *testing.T) {
+	f, o, r, surface, _ := surfaceFixture(t, true)
+	m := New(f.h.D, failingChannelStore{f.st}, Limits{MaxPerRun: 4}, nil)
+	m.SetExpose(ExposeLimits{Enabled: true, MaxPerWorkspace: 2, IdleTimeout: 15 * time.Minute})
+	ctx := context.Background()
+	if ok, err := m.Unexpose(ctx, o, "web", 8000); err == nil || ok {
+		t.Errorf("unexpose = %v, %v; want the drop's error", ok, err)
+	}
+	m.now = func() time.Time { return time.Now().Add(20 * time.Minute) }
+	if _, err := m.SweepExposures(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.st.WorkspaceExposureGet(ctx, "acme", surface.ID); err != nil || !got.Live() {
+		t.Errorf("the surface = %+v, %v; want it live", got, err)
+	}
+	wantDeclared(t, f, r, append([]string{"progress"}, fluid.Channels...)...)
+}
+
+// A close acting on a copy of a surface read before that surface closed and
+// another opened leaves the newer surface's channels declared.
+func TestCloseExposure_AStaleSurfaceLeavesTheNewerSurfacesChannels(t *testing.T) {
+	f, o, r, first, _ := surfaceFixture(t, true)
+	ctx := context.Background()
+	stale, err := f.st.WorkspaceExposureGet(ctx, "acme", first.ID)
+	if err != nil || stale.FluidTree == nil {
+		t.Fatalf("read the surface = %+v, %v", stale, err)
+	}
+	if _, err := f.m.Unexpose(ctx, o, "web", 8000); err != nil {
+		t.Fatal(err)
+	}
+	// The run opens a second surface: its page, its tree, then its channels.
+	second := mustExpose(t, f, o, 8000, 0)
+	tree := `{"rev":0}`
+	if ok, err := f.st.WorkspaceExposureSetTree(ctx, "acme", second.ID, nil, &tree); !ok || err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := f.m.Get(ctx, o, "web")
+	if _, err := f.m.SetChannels(ctx, cur, *decl(append([]string{"progress"}, fluid.Channels...)...)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.m.closeExposure(ctx, "acme", stale, SurfaceIdle, time.Now()); ok || err != nil {
+		t.Errorf("closing the stale copy = %v, %v; want nothing closed", ok, err)
+	}
+	got, _ := f.st.WorkspaceGet(ctx, "acme", r.ID)
+	if got.Channels == nil || !reflect.DeepEqual(*got.Channels, *decl(append([]string{"progress"}, fluid.Channels...)...)) {
+		t.Errorf("declared %#v; the live surface's channels must stay", got.Channels)
+	}
+}
+
+// A lost worker's surface drops its channels, and its run is still told the
+// workspace is lost.
+func TestMarkedLost_ASurfaceDropsItsChannelsAndTheRunIsTold(t *testing.T) {
+	f, _, r, _, _ := surfaceFixture(t, true)
+	told := 0
+	f.m.SetLostNotifier(func(ctx context.Context, got store.WorkspaceRow) error {
+		if got.ID == r.ID {
+			told++
+		}
+		return nil
+	})
+	cur, _ := f.st.WorkspaceGet(context.Background(), "acme", r.ID)
+	f.m.markedLost(context.Background(), cur)
+	if told != 1 {
+		t.Errorf("the run was told lost %d times, want 1", told)
+	}
+	wantDeclared(t, f, r, "progress")
 }
