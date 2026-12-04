@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useFormat } from "@loomcycle/i18n";
 import { createUser, deleteUser, listUsers, updateUser, type UpdateUserBody, type UserSummary } from "../api";
 import { useFocusTenant } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import UserAccessCell, { useAccessSnapshot, type AccessSnapshot } from "../components/UserAccessCell";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { approveUser } from "../lib/identityLinks";
-import { SECTIONS, activityLabel, groupUsers, sectionOf, type UserSection } from "./users/model";
+import { useAccessT } from "../i18n/access";
+import { SECTIONS, activityLabel, groupUsers, sectionOf, sectionText, type UserSection } from "./users/model";
 import { UserTokensPanel } from "./users/tokens";
 
 // UsersView — RFC BX P2c: the tenant-operator Users console, laid out as the
@@ -28,6 +30,8 @@ const STATUSES = ["active", "disabled"] as const;
 type Selection = { kind: "user"; id: string } | { kind: "section"; id: UserSection } | { kind: "new" } | null;
 
 export default function UsersView() {
+  const t = useAccessT();
+  const fmt = useFormat();
   const focusTenant = useFocusTenant();
   const tenant = focusTenant || undefined;
   const [users, setUsers] = useState<UserSummary[] | null>(null);
@@ -84,7 +88,7 @@ export default function UsersView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {(users ?? []).length.toLocaleString("en-US")} user{(users ?? []).length === 1 ? "" : "s"}
+          {t("access.users.count", { count: (users ?? []).length })}
         </span>
         <div className="console-toolbar-actions">
           <button
@@ -92,8 +96,8 @@ export default function UsersView() {
             className="console-btn console-icon-btn"
             onClick={() => void fetchUsers()}
             disabled={loading}
-            title="Reload the users"
-            aria-label="Reload the users"
+            title={t("access.users.reload")}
+            aria-label={t("access.users.reload")}
           >
             ↻
           </button>
@@ -101,24 +105,24 @@ export default function UsersView() {
             type="button"
             className="console-btn console-primary"
             onClick={() => setSelection({ kind: "new" })}
-            title="Register a new user"
+            title={t("access.users.newTitle")}
           >
-            + New
+            {t("access.users.new")}
           </button>
-          <CollapseButton label="user list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("access.users.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by subject or name…"
-          aria-label="Filter users by subject or display name"
+          placeholder={t("access.users.filterPlaceholder")}
+          aria-label={t("access.users.filterLabel")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Users" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("access.users.treeLabel")} onKeyDown={treeKeyDown}>
           {SECTIONS.map((sec) => {
             const rows = groups[sec.id];
             if (rows.length === 0) return null;
@@ -134,10 +138,10 @@ export default function UsersView() {
                 selected={sectionSelected}
                 onSelect={() => setSelection({ kind: "section", id: sec.id })}
                 tabbable={sectionSelected}
-                name={sec.label}
-                title={sec.about}
+                name={sectionText(sec.id, t).label}
+                title={sectionText(sec.id, t).about}
                 count={
-                  <span className="etree-count" aria-label={`${rows.length} users`}>
+                  <span className="etree-count" aria-label={t("access.users.count", { count: rows.length })}>
                     {rows.length}
                   </span>
                 }
@@ -153,17 +157,21 @@ export default function UsersView() {
                     onSelect={() => setSelection({ kind: "user", id: u.user_id })}
                     tabbable={selectedUser?.user_id === u.user_id}
                     name={u.display_name || u.user_id}
-                    title={[u.user_id, u.display_name, activityLabel(u)].filter(Boolean).join(" — ")}
+                    title={[u.user_id, u.display_name, activityLabel(u, t)].filter(Boolean).join(" — ")}
                     marks={
                       <span className="etree-marks">
                         {u.display_name && <span className="console-mark users-subject">{u.user_id}</span>}
-                        {u.access_mode === "isolated" && <span className="console-mark">isolated</span>}
-                        {u.running_count > 0 && <span className="console-mark console-mark-warn">{u.running_count} running</span>}
+                        {u.access_mode === "isolated" && <span className="console-mark">{t("access.users.isolated")}</span>}
+                        {u.running_count > 0 && (
+                          <span className="console-mark console-mark-warn">
+                            {t("access.users.activity.running", { count: u.running_count })}
+                          </span>
+                        )}
                       </span>
                     }
                     count={
-                      <span className="etree-count" aria-label={activityLabel(u)}>
-                        {u.total_count.toLocaleString("en-US")}
+                      <span className="etree-count" aria-label={activityLabel(u, t)}>
+                        {fmt.number(u.total_count)}
                       </span>
                     }
                   />
@@ -172,10 +180,10 @@ export default function UsersView() {
             );
           })}
         </ul>
-        {users && users.length === 0 && <p className="console-tree-note">no users yet</p>}
+        {users && users.length === 0 && <p className="console-tree-note">{t("access.users.empty")}</p>}
         {filtering && SECTIONS.every((s) => groups[s.id].length === 0) && (users ?? []).length > 0 && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("access.users.noMatch")}
           </p>
         )}
       </div>
@@ -215,20 +223,26 @@ export default function UsersView() {
     detail = (
       <div className="console-detail">
         <DetailHeader
-          crumbs={sec ? [{ label: "Users", onClick: () => setSelection(null) }, { label: sec.label }] : [{ label: "Users" }]}
+          crumbs={
+            sec
+              ? [{ label: t("access.users.title"), onClick: () => setSelection(null) }, { label: sectionText(sec.id, t).label }]
+              : [{ label: t("access.users.title") }]
+          }
           actions={
             <button type="button" className="console-primary" onClick={() => setSelection({ kind: "new" })}>
-              + New user
+              {t("access.users.newUser")}
             </button>
           }
         />
         <div className="console-detail-body">
-          {sec && <p className="settings-help">{sec.about}</p>}
+          {sec && <p className="settings-help">{sectionText(sec.id, t).about}</p>}
           <p className="settings-help">
-            Tenant-owned member identities and their bearer tokens. Each user&rsquo;s <code>access_mode</code> is
-            the collaboration dial — <code>tenant</code> (full whole-tenant member) or <code>isolated</code>{" "}
-            (sandboxed to their own scope). Minting a token derives its scopes from that dial; the secret is
-            shown <strong>once</strong>.
+            {t.rich("access.users.about", {
+              accessMode: <code>{"access_mode"}</code>,
+              tenant: <code>{"tenant"}</code>,
+              isolated: <code>{"isolated"}</code>,
+              once: <strong>{t("access.users.once")}</strong>,
+            })}
           </p>
         </div>
       </div>
@@ -238,7 +252,7 @@ export default function UsersView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Users</h2>
+        <h2>{t("access.users.title")}</h2>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <Splitter
@@ -249,7 +263,7 @@ export default function UsersView() {
         storageKey="loomcycle.split.users"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="user list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("access.users.listLabel")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -269,6 +283,7 @@ function NewUser({
   onCancel: () => void;
   onCreated: (subject: string) => Promise<void>;
 }) {
+  const t = useAccessT();
   const [subject, setSubject] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [accessMode, setAccessMode] = useState<(typeof ACCESS_MODES)[number]>("tenant");
@@ -280,7 +295,7 @@ function NewUser({
     if (busy) return;
     const s = subject.trim();
     if (!s) {
-      setErr("subject is required");
+      setErr(t("access.users.form.subjectRequired"));
       return;
     }
     setBusy(true);
@@ -297,18 +312,20 @@ function NewUser({
 
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Users", onClick: onCancel }, { label: "new user" }]} />
+      <DetailHeader
+        crumbs={[{ label: t("access.users.title"), onClick: onCancel }, { label: t("access.users.form.newCrumb") }]}
+      />
       <form className="console-detail-body users-form" onSubmit={submit}>
         <label>
-          <span>subject (user id)</span>
+          <span>{t("access.users.form.subject")}</span>
           <input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} autoFocus />
         </label>
         <label>
-          <span>display name (optional)</span>
+          <span>{t("access.users.form.displayNameOptional")}</span>
           <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </label>
         <label>
-          <span>access mode</span>
+          <span>{t("access.users.form.accessMode")}</span>
           <select value={accessMode} onChange={(e) => setAccessMode(e.target.value as (typeof ACCESS_MODES)[number])}>
             {ACCESS_MODES.map((m) => (
               <option key={m} value={m}>
@@ -320,10 +337,10 @@ function NewUser({
         {err && <div className="settings-error">{err}</div>}
         <div className="users-form-buttons">
           <button type="submit" className="console-btn console-primary" disabled={busy}>
-            {busy ? "…" : "Create"}
+            {busy ? "…" : t("access.users.form.create")}
           </button>
           <button type="button" className="console-btn" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t("access.users.form.cancel")}
           </button>
         </div>
       </form>
@@ -354,6 +371,11 @@ function UserDetail({
   onChanged: () => Promise<void>;
   onDeleted: () => Promise<void>;
 }) {
+  const t = useAccessT();
+  const fmt = useFormat();
+  // A user's status is a wire value; anything newer from the server shows as sent.
+  const statusText = (st: string) =>
+    st === "active" || st === "disabled" || st === "pending" ? t(`access.users.status.${st}`) : st;
   const registered = user.registered === true;
   const erased = !!user.erased_at;
   const section = SECTIONS.find((s) => s.id === sectionOf(user))!;
@@ -409,9 +431,7 @@ function UserDetail({
 
   const remove = () => {
     if (
-      !confirm(
-        `Delete user "${user.user_id}"? This removes the identity record; their runs/memory are left intact. Existing tokens keep working until revoked.`,
-      )
+      !confirm(t("access.users.confirmDelete", { subject: user.user_id }))
     ) {
       return;
     }
@@ -425,17 +445,17 @@ function UserDetail({
   if (!registered) {
     actions = (
       <button type="button" className="console-primary" onClick={() => void register()} disabled={busy}>
-        Register
+        {t("access.users.register")}
       </button>
     );
   } else if (editing) {
     actions = (
       <>
         <button type="button" className="console-primary" onClick={() => void save()} disabled={busy}>
-          {busy ? "…" : "Save"}
+          {busy ? "…" : t("access.users.save")}
         </button>
         <button type="button" onClick={() => setEditing(false)} disabled={busy}>
-          Cancel
+          {t("access.users.form.cancel")}
         </button>
       </>
     );
@@ -446,16 +466,16 @@ function UserDetail({
       <>
         {user.status === "pending" && (
           <button type="button" className="console-primary" onClick={() => void approve()} disabled={busy}>
-            Approve
+            {t("access.users.approve")}
           </button>
         )}
         {!erased && (
           <>
             <button type="button" onClick={() => setEditing(true)}>
-              Edit
+              {t("access.users.edit")}
             </button>
             <button type="button" className="danger" onClick={remove} disabled={busy}>
-              Delete
+              {t("access.users.delete")}
             </button>
           </>
         )}
@@ -466,7 +486,7 @@ function UserDetail({
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: section.label, onClick: onSelectSection }, { label: user.display_name || user.user_id, title: user.user_id }]}
+        crumbs={[{ label: sectionText(section.id, t).label, onClick: onSelectSection }, { label: user.display_name || user.user_id, title: user.user_id }]}
         actions={actions}
       />
       <div className="console-detail-body">
@@ -474,11 +494,11 @@ function UserDetail({
         {editing ? (
           <div className="users-form">
             <label>
-              <span>display name</span>
+              <span>{t("access.users.form.displayName")}</span>
               <input type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} disabled={busy} />
             </label>
             <label>
-              <span>access mode</span>
+              <span>{t("access.users.form.accessMode")}</span>
               <select value={accessMode} onChange={(e) => setAccessMode(e.target.value)} disabled={busy}>
                 {ACCESS_MODES.map((m) => (
                   <option key={m} value={m}>
@@ -488,12 +508,12 @@ function UserDetail({
               </select>
             </label>
             <label>
-              <span>status</span>
+              <span>{t("access.users.form.status")}</span>
               <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={busy}>
-                {user.status === "pending" && <option value="pending">pending</option>}
+                {user.status === "pending" && <option value="pending">{t("access.users.status.pending")}</option>}
                 {STATUSES.map((st) => (
                   <option key={st} value={st}>
-                    {st}
+                    {statusText(st)}
                   </option>
                 ))}
               </select>
@@ -502,35 +522,41 @@ function UserDetail({
         ) : (
           <MetaGrid
             rows={[
-              ["subject", <code key="s">{user.user_id}</code>],
-              ["display name", user.display_name || (registered ? "—" : null)],
-              ["access mode", registered ? <code key="a">{user.access_mode}</code> : "unregistered"],
+              [t("access.users.meta.subject"), <code key="s">{user.user_id}</code>],
+              [t("access.users.meta.displayName"), user.display_name || (registered ? "—" : null)],
               [
-                "status",
+                t("access.users.meta.accessMode"),
+                registered ? <code key="a">{user.access_mode}</code> : t("access.users.unregistered"),
+              ],
+              [
+                t("access.users.meta.status"),
                 registered ? (
                   <span
                     key="st"
                     className={"status-pill " + (user.status === "active" && !erased ? "status-ok" : "status-retired")}
                   >
-                    {erased ? "erased" : user.status}
+                    {erased ? t("access.users.status.erased") : statusText(user.status ?? "")}
                   </span>
                 ) : null,
               ],
-              ["erased", erased ? <time dateTime={user.erased_at}>{user.erased_at}</time> : null],
-              ["activity", activityLabel(user)],
               [
-                "last run",
+                t("access.users.meta.erased"),
+                erased ? <time dateTime={user.erased_at}>{fmt.dateTime(user.erased_at!)}</time> : null,
+              ],
+              [t("access.users.meta.activity"), activityLabel(user, t)],
+              [
+                t("access.users.meta.lastRun"),
                 user.last_started_at && !user.last_started_at.startsWith("0001-") ? (
-                  <time dateTime={user.last_started_at}>{user.last_started_at}</time>
+                  <time dateTime={user.last_started_at}>{fmt.dateTime(user.last_started_at)}</time>
                 ) : null,
               ],
             ]}
           />
         )}
 
-        <div className="console-section-label">groups · access</div>
+        <div className="console-section-label">{t("access.users.groupsAccess")}</div>
         {accessErr ? (
-          <p className="settings-muted">groups and bindings unavailable: {accessErr}</p>
+          <p className="settings-muted">{t("access.users.accessUnavailable", { error: accessErr })}</p>
         ) : (
           <UserAccessCell subject={user.user_id} snap={access} />
         )}
@@ -538,8 +564,7 @@ function UserDetail({
         {registered && <UserTokensPanel subject={user.user_id} disabled={user.status !== "active"} />}
         {!registered && (
           <p className="settings-help">
-            This subject ran agents without a user record. Register it to set its access mode and mint tokens
-            for it.
+            {t("access.users.unregisteredHelp")}
           </p>
         )}
       </div>
