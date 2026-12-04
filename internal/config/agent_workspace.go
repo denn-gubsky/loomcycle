@@ -66,7 +66,7 @@ type AgentWorkspace struct {
 	// Surface lets the agent open a FluidUI surface on a workspace it owns
 	// (RFC HM): a page the runtime's shell renders from the agent's UI
 	// tree, whose events reach the run. Opening one also declares channels
-	// and exposes a port, so it needs link and expose too, and
+	// and exposes a page, so it needs link and expose too, and
 	// workspace.surface on.
 	Surface bool `json:"surface,omitempty" yaml:"surface,omitempty"`
 	// Egress names the routes (workspace.egress.routes, or a tenant's) a

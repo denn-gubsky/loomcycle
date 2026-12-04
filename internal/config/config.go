@@ -8663,7 +8663,8 @@ func workspaceLinkWarnings(name string, a AgentDef, link WorkspaceLinkConfig) []
 // workspaceSurfaceWarnings advises on an agent granted workspace.surface
 // that cannot open a surface: the operator's workspace.surface is off, or
 // the grant lacks what opening one also does (declare the surface's
-// channels, expose its page, open the workspace). Never fatal: the
+// channels, expose its page, open the workspace). The runtime serves the
+// page itself, so no command runs: exec is not needed. Never fatal: the
 // operator may complete either later.
 func workspaceSurfaceWarnings(name string, a AgentDef, ws WorkspaceConfig) []string {
 	w := a.Workspace
@@ -8678,13 +8679,13 @@ func workspaceSurfaceWarnings(name string, a AgentDef, ws WorkspaceConfig) []str
 	for _, g := range []struct {
 		name string
 		ok   bool
-	}{{"open", w.Open}, {"link", w.Link}, {"expose", w.Expose}, {"ops: exec", slices.Contains(w.Ops, WorkspaceOpExec)}} {
+	}{{"open", w.Open}, {"link", w.Link}, {"expose", w.Expose}} {
 		if !g.ok {
 			missing = append(missing, g.name)
 		}
 	}
 	if len(missing) > 0 {
-		out = append(out, fmt.Sprintf("agent %q: workspace.surface is granted without %s, which opening a surface also needs (it opens a workspace, declares the surface's channels, starts its shell and exposes its page), so it can open none; grant them too", name, strings.Join(missing, ", ")))
+		out = append(out, fmt.Sprintf("agent %q: workspace.surface is granted without %s, which opening a surface also needs (it opens a workspace, declares the surface's channels and exposes its page), so it can open none; grant them too", name, strings.Join(missing, ", ")))
 	}
 	return out
 }

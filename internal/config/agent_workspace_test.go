@@ -278,7 +278,7 @@ func TestWorkspaceSurfaceWarnings_AdviseAGrantThatCanOpenNoSurface(t *testing.T)
 	agent := func(grant string) string {
 		return "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Workspace]\n    workspace: {" + grant + "}\n"
 	}
-	full := "ops: [read, exec], open: true, link: true, expose: true, surface: true"
+	full := "ops: [read], open: true, link: true, expose: true, surface: true"
 	on := "workspace:\n  surface:\n    enabled: true\n"
 	for _, tc := range []struct {
 		name, block string
@@ -286,9 +286,9 @@ func TestWorkspaceSurfaceWarnings_AdviseAGrantThatCanOpenNoSurface(t *testing.T)
 	}{
 		{"complete grant, surface off", agent(full), []string{"workspace.surface.enabled is off"}},
 		{"complete grant, surface on", on + agent(full), nil},
-		{"surface alone, surface on", on + agent("surface: true"), []string{"without open, link, expose, ops: exec"}},
-		{"no expose, surface on", on + agent("ops: [exec], open: true, link: true, surface: true"), []string{"without expose,"}},
-		{"surface alone, surface off", agent("surface: true"), []string{"workspace.surface.enabled is off", "without open, link, expose, ops: exec"}},
+		{"surface alone, surface on", on + agent("surface: true"), []string{"without open, link, expose,"}},
+		{"no expose, surface on", on + agent("ops: [read], open: true, link: true, surface: true"), []string{"without expose,"}},
+		{"surface alone, surface off", agent("surface: true"), []string{"workspace.surface.enabled is off", "without open, link, expose,"}},
 		{"not granted", agent("ops: [read], open: true"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
