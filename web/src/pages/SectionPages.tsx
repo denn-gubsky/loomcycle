@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { canSee, grantOf, hasTenantScope as principalHasTenantScope, surfacesOf } from "../lib/visibility";
 import { NAV_ITEMS } from "../components/navItems";
-import { countMeaning, exportMisconfigured, familyEffect } from "../lib/retention";
 import {
   ConfigDeprecations,
   ConfigTeamsResponse,
@@ -13,14 +12,12 @@ import {
   getConfigTeams,
   getEnvTemplate,
   getHealth,
-  getRetentionReport,
   getRuntimeState,
   listPresets,
   pauseRuntime,
   repairTenantMemory,
   resumeRuntime,
   showPreset,
-  RetentionReport,
 } from "../api";
 import { usePrincipal } from "../components/Layout";
 import { CredentialsPanel } from "../components/CredentialsPanel";
@@ -29,6 +26,7 @@ import OntologySection from "./OntologyPage";
 import LimitsView from "./LimitsView";
 import RoutingView from "./RoutingView";
 import TelemetryView from "./TelemetryView";
+import RetentionView from "./RetentionView";
 import ErasureView from "./ErasureView";
 
 // The tenant's and the runtime's configuration pages — what the Settings hub
@@ -58,7 +56,7 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
@@ -110,7 +108,7 @@ export default function SectionPage({ id }: { id: SectionId }) {
         {id === "routing" && <RoutingView />}
         {id === "ontology" && <OntologySection />}
         {id === "telemetry" && <TelemetryView />}
-        {id === "retention" && <RetentionSection />}
+        {id === "retention" && <RetentionView />}
         {id === "erasure" && <ErasureView />}
         {id === "presets" && <PresetsSection />}
         {id === "runtime" && <RuntimeSection />}
@@ -230,122 +228,6 @@ function PresetsSection() {
 // This lives in the UI because the deployments most likely to be affected are
 // appliance-style ones with no shell — the alternative is hand-writing a
 // collision-aware UPDATE against a live database.
-// ─── Retention ───────────────────────────────────────────────────────────────
-//
-// What the sweeper is configured to delete, and — for an admin — how much the current
-// settings would match right now.
-//
-// READ-ONLY BY DESIGN. Retention is config: changing it here would mean an operator
-// deleting data through a form whose effect they cannot preview, and the preview IS this
-// page. The report is the instrument; the yaml is the control.
-function RetentionSection() {
-  const [rep, setRep] = useState<RetentionReport | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    getRetentionReport()
-      .then((r) => {
-        setRep(r);
-        setErr(null);
-      })
-      .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
-  }, []);
-
-  const days = (ms: number) => (ms > 0 ? `${Math.round(ms / 86_400_000)}d` : "—");
-
-  const families = rep
-    ? [
-        { key: "defs", label: "definition versions", mode: rep.defs_mode, age: rep.defs_max_age_ms },
-        { key: "chats", label: "chats", mode: rep.chats_mode, age: rep.chats_max_age_ms },
-        {
-          key: "chats_internal",
-          label: "chats (internal agents)",
-          mode: rep.chats_mode,
-          age: rep.chats_internal_max_age_ms,
-        },
-        { key: "mem", label: "retired agents' memory", mode: rep.mem_mode, age: rep.mem_max_age_ms },
-        {
-          key: "mem_content",
-          label: "superseded memory content",
-          mode: rep.mem_content_mode,
-          age: rep.mem_content_max_age_ms,
-        },
-        {
-          key: "empty_dossier",
-          label: "empty subject documents",
-          mode: rep.empty_dossier_mode,
-          age: rep.empty_dossier_max_age_ms,
-        },
-      ]
-    : [];
-
-  return (
-    <div className="settings-panel">
-      <h2>Retention</h2>
-      <p className="settings-help">
-        What the background sweeper is configured to remove, and when. This page reports;
-        the settings themselves live in the operator&rsquo;s yaml — a form that deleted
-        data without a preview would be the wrong control, and this is the preview.
-      </p>
-      {err && <div className="settings-error">{err}</div>}
-      {rep && (
-        <>
-          {/* Without this an operator who edited the yaml and reloaded reads the old
-              values here and concludes the edit was lost, or that the new ones run. */}
-          {rep.pending_restart && (
-            <div className="settings-warning">
-              The yaml now asks for different retention settings. They take effect at
-              the next restart; until then the sweeper runs with what this page shows.
-            </div>
-          )}
-          <div className="settings-muted">
-            {rep.enabled
-              ? `sweeper on, every ${Math.round(rep.interval_ms / 60_000)} min`
-              : "sweeper OFF — nothing is removed on any schedule, whatever the families below say"}
-          </div>
-          <dl className="settings-stats">
-            {families.map((f) => {
-              const effect = familyEffect(f.mode);
-              const count = rep.purgeable?.[f.key];
-              return (
-                <div key={f.key}>
-                  <dt>{f.label}</dt>
-                  <dd>
-                    <code>{f.mode}</code>
-                    {effect !== "inert" && <> · older than {days(f.age)}</>}
-                  </dd>
-                  {/* The count NEVER stands alone — see lib/retention for why a bare
-                      number beside an `off` family reads as a countdown. */}
-                  {count !== undefined && (
-                    <dd className="settings-muted">{countMeaning(f.mode, count)}</dd>
-                  )}
-                  {exportMisconfigured(f.mode, rep.export_dir) && (
-                    <dd className="settings-error">
-                      exports nowhere — no export directory is configured, so the sweeper
-                      refuses this family and nothing is removed
-                    </dd>
-                  )}
-                </div>
-              );
-            })}
-          </dl>
-          {!rep.admin && (
-            <div className="settings-muted">
-              Counts are admin-only, so this shows the configuration without them — an
-              absent number here means &ldquo;not shown to you&rdquo;, never zero.
-            </div>
-          )}
-          {rep.export_dir && (
-            <div className="settings-muted">
-              exports to <code>{rep.export_dir}</code>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 function MaintenanceSection() {
   // Deliberately NOT prefilled from the principal. A legacy/open-mode token
   // reports tenant "default", which holds none of the stranded rows — prefilling

@@ -86,6 +86,18 @@ describe("RetentionSection", () => {
     expect(mounted.el.textContent).toContain("older than 30d");
   });
 
+  it("shows the definition-versions count summed from its per-type keys, with the split", async () => {
+    // The server counts definition versions under each definition type, never "defs".
+    stubReport({ ...running, defs_mode: "prune", defs_max_age_ms: 90 * 86_400_000, purgeable: { chats: 4, agent: 3, skill: 2 } });
+    mounted = await mount();
+    const row = [...mounted.el.querySelectorAll<HTMLElement>("[role=treeitem]")].find(
+      (li) => li.querySelector(".etree-name")?.textContent === "definition versions",
+    );
+    expect(row?.querySelector(".etree-count")?.textContent).toBe("5");
+    await act(async () => row!.querySelector<HTMLElement>(".etree-row")!.click());
+    expect(mounted.el.querySelector(".console-meta-grid")?.textContent).toContain("agent 3 · skill 2");
+  });
+
   it("shows no restart notice when the yaml and the running sweeper agree", async () => {
     // The server omits the field in this state rather than sending false.
     stubReport(running);
@@ -99,11 +111,14 @@ describe("RetentionSection", () => {
     // "nothing deletes these" while the sweeper does.
     stubReport({ ...running, empty_dossier_mode: "prune", empty_dossier_max_age_ms: 14 * 86_400_000 });
     mounted = await mount();
-    const row = [...mounted.el.querySelectorAll(".settings-stats > div")].find(
-      (d) => d.querySelector("dt")?.textContent === "empty subject documents",
+    const row = [...mounted.el.querySelectorAll<HTMLElement>("[role=treeitem]")].find(
+      (li) => li.querySelector(".etree-name")?.textContent === "empty subject documents",
     );
     expect(row).toBeDefined();
-    expect(row?.querySelector("code")?.textContent).toBe("prune");
-    expect(row?.textContent).toContain("older than 14d");
+    expect(row?.textContent).toContain("deletes · 14d");
+    await act(async () => row!.querySelector<HTMLElement>(".etree-row")!.click());
+    const detail = mounted.el.querySelector(".console-meta-grid");
+    expect(detail?.querySelector("code")?.textContent).toBe("prune");
+    expect(detail?.textContent).toContain("older than 14d");
   });
 });

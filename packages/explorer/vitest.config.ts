@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 // explorer is always tested against the editor in the same commit. Its
 // @codemirror modules resolve from packages/code-editor/node_modules; react is
 // deduped to this package's copy — a second React would break the hooks.
+// @loomcycle/i18n is deduped too: the editor source now imports it (RFC HQ
+// P5), and the copy under packages/code-editor/node_modules loaded its own
+// React, so a hook in it read a null dispatcher.
 export default defineConfig({
   resolve: {
     // The styles key first: an alias key also matches every path under it.
@@ -13,6 +16,6 @@ export default defineConfig({
       "@loomcycle/code-editor/styles.css": fileURLToPath(new URL("../code-editor/src/styles.css", import.meta.url)),
       "@loomcycle/code-editor": fileURLToPath(new URL("../code-editor/src/index.ts", import.meta.url)),
     },
-    dedupe: ["react", "react-dom"],
+    dedupe: ["react", "react-dom", "@loomcycle/i18n"],
   },
 });

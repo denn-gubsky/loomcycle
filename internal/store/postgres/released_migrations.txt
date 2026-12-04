@@ -1,6 +1,6 @@
-# The Postgres migration versions the latest release (v1.177.0) shipped, as ranges.
+# The Postgres migration versions the latest release (v1.178.0) shipped, as ranges.
 # The release notes PR rewrites this file for the release it tags.
 # TestMigrations_EveryNewVersionIsAboveTheLastReleasedOne reads it.
 0001-0118
 0121-0137
-0139-0149
+0139-0152

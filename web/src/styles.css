@@ -6225,6 +6225,15 @@ h6.doc-chunk-title {
     margin-left: 0;
   }
 }
+/* Retention (/retention): a sweeper that is off, and a count the next sweep
+   removes, read differently from a preview. */
+.console-tree-count.retention-off {
+  color: var(--lc-running);
+}
+.etree-count.retention-removing {
+  color: var(--lc-running);
+  font-weight: 600;
+}
 /* A consequence the operator should read before saving, not an error. */
 .settings-warning {
   color: var(--lc-running);
