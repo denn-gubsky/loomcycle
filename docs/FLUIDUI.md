@@ -83,7 +83,7 @@ A node is a JSON object:
 - **`id`**: 1 to 64 of `A-Z a-z 0-9 _ -`, unique in the tree. It is what the page animates by: a node that keeps its id (and its type) keeps its element and morphs to its new place, size and content; a new id enters; a missing one leaves. A node whose type changes under the same id is built anew.
 - **`type`**: a type of the catalog below, or a custom component `x-<name>` (see RFC HM P2 below). Any other type is refused.
 - **`children`**: only on the container types.
-- **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false}`. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without.
+- **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see "Prepared reactions" below).
 - **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
 - **Every other key is a prop**, kept as sent; the page reads the ones its type uses.
 
@@ -136,7 +136,7 @@ When the person acts on a node whose `on` declares that gesture, the page posts 
 1. finds the node in the stored tree (a node the tree no longer has is answered `409 stale`: the person saw an older tree; the page drops it quietly);
 2. checks the event is one the node declares, on the channel its `wake` selects, with a value its type's rule allows (anything else is `422 invalid_event`);
 3. builds the message `{"fluid": 1, "kind": "event", "rev": <the tree's current rev>, "node", "name", "value", "label"?, "value_label"?}`, taking the two labels from the stored tree (below);
-4. publishes it on `events` (wake) or `input` (no wake) under the person's id, within the link's bounds: the channel's `max_per_minute` and the run's `channel_listen.max_wakes_per_minute`. Over a bound it is `429` with `Retry-After`, and the page tells the person the agent is busy.
+4. publishes it on `events` (wake) or `input` (no wake) under the person's id, within the link's bounds: the channel's `max_per_minute` and, for a waking event, the workspace's wake bound (`channel_listen.max_wakes_per_minute`). Over a bound it is `429` with `Retry-After`, and the page tells the person the agent is busy.
 
 **What the agent receives.** A listening top-level run takes each message as a turn of its own: a trusted line naming the channel and saying the message was "published by the person using its surface, <their id>", then the message itself, fenced as untrusted input:
 
@@ -254,11 +254,32 @@ The agent receives `{"node": "answers", "name": "reveal", "value": {"animal": "a
 
 **6. Close.** A last screen ("Thanks for playing!"), then `{"op": "close", "workspace": "game"}`, or let the run's end close it.
 
-## Prepared reactions, custom components, the `component` publisher (RFC HM P2)
+## Prepared reactions (`then`) and custom components (RFC HM P2)
 
-- **Prepared reactions (`then`).** An `on` entry may carry `then`: a list of patch ops, the same format as `patch`'s `ops`. When the person triggers that event, the core applies it to the stored tree by compare-and-set, once the event has passed the link's every check and bound and just before the event is written, so the agent woken by the event reads the tree the person already sees, and the page moves at once. The event carries the revision the person acted on; the stored tree is one higher. A `then` is checked when the agent sends the tree, as a `patch` is (op shapes, the catalog, ids); whether it still applies is known only when it is applied, and one that no longer does (the agent changed the tree meanwhile) is skipped while the event is still published. With `wake: false` the reaction happens instead of waking. A refused or throttled event never moves the tree. The page shows the reaction ahead of the stream and goes back when the core answers `reaction: "skipped"`.
+### Prepared reactions (`then`)
+
+An `on` entry may carry `then`: a list of patch operations, in the same format as `patch`'s `ops`. When the person triggers that event, the core applies the patch to the stored tree itself, and the page shows the result at once. The agent prepares the next screen for each answer in one call, and the person does not wait for a model call.
+
+```json
+{"id": "yes", "type": "choice", "label": "Yes", "value": true,
+ "on": {"press": {"event": "choose", "wake": true, "then": [
+   {"op": "update", "id": "q", "props": {"text": "Does it have fins?"}},
+   {"op": "remove", "id": "hint"}]}}}
+```
+
+- **An `on` entry is strict.** It is `{event, wake?, then?}`; any other key is refused when the tree is sent (`invalid_tree`).
+- **Checked when the tree is sent.** `render`, `patch` and `open` check each `then` as far as a patch can be checked without the tree it will meet: the op kinds and the fields each takes, the ids, the nodes it carries against the catalog, ids unique inside each node it carries, an `update`'s props (no `id`, `type` or `children`; `on` and `bind` checked), and 1 to 500 ops. Whether the ids it names are there, and whether the ids it inserts are free, is known only when it is applied. A `then` counts toward the tree's bytes. Nodes inside a `then` count one level deeper, so nested reactions stay within the tree's depth bound. `Validate` re-parses the encoded tree, every reaction included, at its stored depth, so no tree is stored that cannot be read back.
+- **Applied by the core, after every gate.** On `./_fluid/event` the core checks the event against the tree as for any event. It then runs the link's checks and gates: the declaration, the size, the schema, the channel's `max_per_minute` and, for a waking event, the workspace's wake bound (`channel_listen.max_wakes_per_minute`). Only past all of them, just before the event is written, does it apply the reaction to the stored tree, by compare-and-set against the tree the event was checked against. A refused or throttled event never moves the tree, and nothing is ever undone.
+- **The event still reaches the agent.** It carries the `rev` of the stored tree the event was checked against, the revision before the reaction. When the reaction was applied, the tree the agent then reads, and patches against, is the reacted one, one revision higher, and the stream sends it to the page. With `wake: false` the event waits on `input` for the agent's next turn, so the reaction happens without waking the agent.
+- **Skipped when it no longer applies.** A reaction is skipped, and the event still published, when the tree has changed so that its patch no longer applies, or when it loses the compare-and-set to the agent's own change, or when the store fails to write it. When the event's entry carries a `then`, the intake's answer carries `reaction: "applied"` or `reaction: "skipped"` (always `skipped` when the event was refused). If the channel write fails after the reaction was stored (a store error), the tree stays moved and the failure is logged; it is never rolled back to a revision already used.
+- **On the page.** The page applies the `then` at once on the gesture, without the waiting line, when it applies to the page's own tree (otherwise the event waits as any other). It goes back to the stored tree when the answer is not `applied` or the post fails, unless a newer tree has arrived. The stream's tree is authoritative.
+- One event applies its `then` once. A node a `then` inserts may carry `then` entries of its own, for the screen after.
+
+### Custom components (`x-<name>`) and `publisher_kind: "component"`
+
 - **Custom components (`x-<name>`).** When the catalog has no fitting type, the agent writes `components/<name>.js` in the workspace (name `[a-z0-9-]{1,48}`), an ES module whose default export (or export `Component`) is a class with `mount(el, props, api)`, `update(props)` and `unmount()`, and uses a node of type `x-<name>`. Its props are free; its `on` maps names it chooses to `{event, wake}`; it cannot bind, hold children or carry `then`. The core's page draws it as a nested `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, no referrer) whose document is the core's **component host**, `GET /v1/fluid/component-host`: one static page for every surface, served with no credential, so nothing in the component's frame carries the page's frame capability. Its policy is `sandbox allow-scripts; default-src 'none'; script-src 'sha256-…' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'`: the component can fetch, frame or post a form nowhere. CSP does not govern WebRTC, DNS prefetch or the frame navigating itself, so a component can still leak what it holds (its props, what the person types into it); it holds no capability or credential. The page fetches the component's file through its own path, `./_fluid/component/<name>.js` (only a component the tree draws, only from `components/`, at most 512 KiB, served as JavaScript with `nosniff`), and passes the source to the frame by `postMessage`; the host imports it from a blob. `api.emit(event, value)` posts `{fluidComponent: 1, type: "emit", node, name, value}` to the page, which takes it only from that node's own frame and posts it to `./_fluid/component-event` with the frame's own node id. The core checks it against the node's `on` by name and a value of at most 8 KiB. `./_fluid/event` refuses an `x-` node's event (422), so a component's event can never be published as the person's.
 - **`publisher_kind: "component"`.** An event a custom component emits is published under the reserved `_component:<subject>` marker and delivered with `publisher_kind: "component"` (and `publisher` the person whose page showed it), never `person`: the agent's own code can emit with no gesture of the person's, so a client shows it neutrally ("Puzzle reported: solved"), never as "You …". The loop's trusted line names it a custom component of the surface, not the person.
+
 
 ## The host channel, `$host`, tokens (RFC HM P3)
 
