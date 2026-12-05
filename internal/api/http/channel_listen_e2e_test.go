@@ -281,8 +281,8 @@ func TestRunListener_ListenIsRecordedForAResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	rctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	l := h.srv.newRunListener(rctx, run.ID, "", "alice", false, func(providers.Event) {})
+	t.Cleanup(func() { cancel(); joinPump(t, l) })
 	if l.Refusal() != "" {
 		t.Fatalf("refusal = %q", l.Refusal())
 	}
@@ -315,6 +315,23 @@ func TestRunListener_RefusesWhenOffOrStateful(t *testing.T) {
 	}
 }
 
+// joinPump waits for the listener's pump goroutine to return once its run
+// context is cancelled. Until it has, the pump may still be mid-read in the
+// test's SQLite store, and an in-flight connection that outlives the store's
+// Close writes into t.TempDir while its RemoveAll runs ("directory not
+// empty").
+func joinPump(t *testing.T, l *runListener) {
+	t.Helper()
+	if l.pumpDone == nil {
+		return
+	}
+	select {
+	case <-l.pumpDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the listener's pump did not stop after its run context was cancelled")
+	}
+}
+
 // A run's cursors go when it has ended, and stay while it has not: a paused
 // run resumed elsewhere reads on from them.
 func TestRunListener_StopDeletesOnlyAnEndedRunsCursors(t *testing.T) {
@@ -333,6 +350,7 @@ func TestRunListener_StopDeletesOnlyAnEndedRunsCursors(t *testing.T) {
 			t.Fatal(err)
 		}
 		cancel()
+		joinPump(t, l)
 		if ended {
 			if err := h.st.FinishRun(ctx, run.ID, store.RunCompleted, "end_turn", store.Usage{}, ""); err != nil {
 				t.Fatal(err)
