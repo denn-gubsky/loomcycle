@@ -121,6 +121,18 @@ and `edit`. Nothing else takes it: a share never lets you run a command,
 release the workspace or share it on. In `File` it is
 `workspace:<name>@<agent id>:<path>`. Your own grant still applies.
 
+## When its worker goes away
+
+If a workspace's worker is away too long, the workspace is marked `lost`:
+its commands fail and its pages are not served. Your next turn then
+carries a line from the runtime, "Workspace <name> was lost: its worker
+went away, and its commands and surface fail until it is ready again.",
+whether or not it showed a page. If the worker comes back with it while
+your run goes on, the line is "Workspace <name> is ready again." and the
+workspace answers again (a server you started may not have survived:
+check with `status`). If both happened before your next turn, only the latest is
+said. Your run's stream gets `workspace_lost` and `workspace_ready`.
+
 ## Errors
 
 Every refusal is `{"error": <class>, "detail": ...}`:
