@@ -9,6 +9,7 @@ import {
   type ChannelScope,
 } from "../../api";
 import { MessageList } from "./MessageList";
+import { useChannelsT } from "../../i18n/channels";
 
 // The Channels page's forms, one per detail tab: release a hold, publish a message,
 // broadcast one payload to a set of channels, await a set of channels.
@@ -23,6 +24,7 @@ export function ReleaseForm({
   channelName: string;
   onReleased: () => void;
 }) {
+  const t = useChannelsT();
   const [count, setCount] = useState("1");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -35,7 +37,7 @@ export function ReleaseForm({
     setResult(null);
     const n = parseInt(count.trim() || "1", 10);
     if (!Number.isInteger(n) || n <= 0) {
-      setErr("count must be a positive integer.");
+      setErr(t("channels.release.countInvalid"));
       return;
     }
     setBusy(true);
@@ -53,7 +55,7 @@ export function ReleaseForm({
   return (
     <div className="channel-form">
       <label className="modal-field">
-        <span>count</span>
+        <span>{t("channels.release.count")}</span>
         <input
           type="number"
           min="1"
@@ -62,13 +64,15 @@ export function ReleaseForm({
         />
       </label>
       <button type="button" className="console-btn console-primary" onClick={submit} disabled={busy}>
-        {busy ? "Releasing…" : "Release"}
+        {busy ? t("channels.release.releasing") : t("channels.release.submit")}
       </button>
       {err && <div className="error-banner">{err}</div>}
       {result && (
         <div className="flash-ok">
-          Released {result.released} message{result.released === 1 ? "" : "s"};{" "}
-          {result.held} still held.
+          {t("channels.release.result", {
+            released: t("channels.release.released", { count: result.released }),
+            held: t("channels.release.held", { count: result.held }),
+          })}
         </div>
       )}
     </div>
@@ -86,6 +90,7 @@ export function PublishForm({
   channelName: string;
   onPublished: () => void;
 }) {
+  const t = useChannelsT();
   const [payloadJSON, setPayloadJSON] = useState('{\n  "hello": "world"\n}');
   const [deliverAt, setDeliverAt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,18 +108,18 @@ export function PublishForm({
     setOk(null);
     const raw = payloadJSON.trim();
     if (!raw) {
-      setErr("payload is required (non-empty JSON value).");
+      setErr(t("channels.form.payloadRequired"));
       return;
     }
     let payload: unknown;
     try {
       payload = JSON.parse(raw);
     } catch (e) {
-      setErr(`payload is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+      setErr(t("channels.form.payloadInvalid", { error: e instanceof Error ? e.message : String(e) }));
       return;
     }
     if (payload === null) {
-      setErr("payload may not be null.");
+      setErr(t("channels.form.payloadNull"));
       return;
     }
     const body: { payload: unknown; deliver_at?: string } = { payload };
@@ -124,8 +129,8 @@ export function PublishForm({
       const r = await publishChannel(channelName, body);
       setOk(
         r.visible_at
-          ? `Published ${r.msg_id} (deferred to ${r.visible_at}).`
-          : `Published ${r.msg_id}.`,
+          ? t("channels.publish.doneDeferred", { id: r.msg_id, at: r.visible_at })
+          : t("channels.publish.done", { id: r.msg_id }),
       );
       onPublished();
     } catch (e) {
@@ -138,23 +143,23 @@ export function PublishForm({
   return (
     <div className="channel-form">
       <label className="modal-field">
-        <span>payload (JSON)</span>
+        <span>{t("channels.form.payload")}</span>
         <textarea
           value={payloadJSON}
           onChange={(e) => setPayloadJSON(e.target.value)}
           rows={5}
           className="mono"
           spellCheck={false}
-          placeholder='{"key": "value"}'
+          /* i18n-allow: example JSON payload */ placeholder='{"key": "value"}'
         />
       </label>
       <label className="modal-field">
-        <span>deliver_at (optional, RFC3339)</span>
+        <span>{t("channels.form.deliverAt")}</span>
         <input
           type="text"
           value={deliverAt}
           onChange={(e) => setDeliverAt(e.target.value)}
-          placeholder="2026-01-01T00:00:00Z — omit for publish now"
+          placeholder={t("channels.publish.deliverAtHint")}
         />
       </label>
       {err && <div className="error-banner">{err}</div>}
@@ -165,7 +170,7 @@ export function PublishForm({
         onClick={handlePublish}
         disabled={busy}
       >
-        {busy ? "Publishing…" : "Publish"}
+        {busy ? t("channels.publish.publishing") : t("channels.publish.submit")}
       </button>
     </div>
   );
@@ -202,6 +207,7 @@ export function BroadcastForm({
   seedChannel: string;
   onBroadcast: () => void;
 }) {
+  const t = useChannelsT();
   const [channelsRaw, setChannelsRaw] = useState(seedChannel);
   const [scope, setScope] = useState<ChannelScope>("global");
   const [scopeID, setScopeID] = useState("");
@@ -227,31 +233,31 @@ export function BroadcastForm({
     setResult(null);
     const channels = parseChannelList(channelsRaw);
     if (channels.length === 0) {
-      setErr("at least one channel is required.");
+      setErr(t("channels.form.channelRequired"));
       return;
     }
     if (channels.length > MAX_FAN_CHANNELS) {
-      setErr(`too many channels (${channels.length}); the server caps a broadcast at ${MAX_FAN_CHANNELS}.`);
+      setErr(t("channels.broadcast.tooMany", { count: channels.length, max: MAX_FAN_CHANNELS }));
       return;
     }
     if (scope !== "global" && !scopeID.trim()) {
-      setErr(`scope_id is required for scope=${scope}.`);
+      setErr(t("channels.form.scopeIdRequired", { scope }));
       return;
     }
     const raw = payloadJSON.trim();
     if (!raw) {
-      setErr("payload is required (non-empty JSON value).");
+      setErr(t("channels.form.payloadRequired"));
       return;
     }
     let payload: unknown;
     try {
       payload = JSON.parse(raw);
     } catch (e) {
-      setErr(`payload is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+      setErr(t("channels.form.payloadInvalid", { error: e instanceof Error ? e.message : String(e) }));
       return;
     }
     if (payload === null) {
-      setErr("payload may not be null.");
+      setErr(t("channels.form.payloadNull"));
       return;
     }
     setBusy(true);
@@ -284,28 +290,28 @@ export function BroadcastForm({
   return (
     <div className="channel-form">
       <label className="modal-field">
-        <span>channels (comma / newline separated)</span>
+        <span>{t("channels.form.channels")}</span>
         <textarea
           value={channelsRaw}
           onChange={(e) => setChannelsRaw(e.target.value)}
           rows={2}
           className="mono"
           spellCheck={false}
-          placeholder="c1, c2, c3"
+          /* i18n-allow: example channel names */ placeholder="c1, c2, c3"
         />
       </label>
       <div className="channel-fan-row">
         <label className="modal-field">
-          <span>scope</span>
+          <span>{t("channels.form.scope")}</span>
           <select value={scope} onChange={(e) => setScope(e.target.value as ChannelScope)}>
-            <option value="global">global</option>
-            <option value="user">user</option>
-            <option value="agent">agent</option>
+            <option value="global">{/* i18n-allow: scope value */}global</option>
+            <option value="user">{/* i18n-allow: scope value */}user</option>
+            <option value="agent">{/* i18n-allow: scope value */}agent</option>
           </select>
         </label>
         {scope !== "global" && (
           <label className="modal-field">
-            <span>scope_id</span>
+            <span>{/* i18n-allow: field key */}scope_id</span>
             <input
               type="text"
               value={scopeID}
@@ -316,29 +322,29 @@ export function BroadcastForm({
         )}
       </div>
       <label className="modal-field">
-        <span>payload (JSON)</span>
+        <span>{t("channels.form.payload")}</span>
         <textarea
           value={payloadJSON}
           onChange={(e) => setPayloadJSON(e.target.value)}
           rows={4}
           className="mono"
           spellCheck={false}
-          placeholder='{"key": "value"}'
+          /* i18n-allow: example JSON payload */ placeholder='{"key": "value"}'
         />
       </label>
       <label className="modal-field">
-        <span>deliver_at (optional, RFC3339)</span>
+        <span>{t("channels.form.deliverAt")}</span>
         <input
           type="text"
           value={deliverAt}
           onChange={(e) => setDeliverAt(e.target.value)}
-          placeholder="2026-01-01T00:00:00Z — omit for broadcast now"
+          placeholder={t("channels.broadcast.deliverAtHint")}
         />
       </label>
       {err && <div className="error-banner">{err}</div>}
       {result && (
         <div className={result.failed > 0 ? "flash-warn" : "flash-ok"}>
-          Broadcast: {result.published} published, {result.failed} failed.
+          {t("channels.broadcast.result", { published: result.published, failed: result.failed })}
           <ul className="channel-fan-results">
             {result.rows.map((row) => (
               <li key={row.channel} className="mono">
@@ -349,7 +355,7 @@ export function BroadcastForm({
                 ) : (
                   <span>
                     {row.channel}: {row.msg_id}
-                    {row.visible_at ? ` (deferred → ${row.visible_at})` : ""}
+                    {row.visible_at ? t("channels.broadcast.deferred", { at: row.visible_at }) : ""}
                   </span>
                 )}
               </li>
@@ -358,7 +364,7 @@ export function BroadcastForm({
         </div>
       )}
       <button type="button" className="console-btn console-primary" onClick={handleBroadcast} disabled={busy}>
-        {busy ? "Broadcasting…" : "Broadcast"}
+        {busy ? t("channels.broadcast.broadcasting") : t("channels.broadcast.submit")}
       </button>
     </div>
   );
@@ -369,6 +375,7 @@ export function BroadcastForm({
 // elapses. Reads are NON-committing — this is a detection probe, not a
 // subscribe. The whole call blocks (button busy up to wait_ms).
 export function AwaitForm({ seedChannel }: { seedChannel: string }) {
+  const t = useChannelsT();
   const [channelsRaw, setChannelsRaw] = useState(seedChannel);
   const [scope, setScope] = useState<ChannelScope>("global");
   const [scopeID, setScopeID] = useState("");
@@ -398,36 +405,36 @@ export function AwaitForm({ seedChannel }: { seedChannel: string }) {
     setResult(null);
     const channels = parseChannelList(channelsRaw);
     if (channels.length === 0) {
-      setErr("at least one channel is required.");
+      setErr(t("channels.form.channelRequired"));
       return;
     }
     if (channels.length > MAX_FAN_CHANNELS) {
-      setErr(`too many channels (${channels.length}); the server caps an await at ${MAX_FAN_CHANNELS}.`);
+      setErr(t("channels.await.tooMany", { count: channels.length, max: MAX_FAN_CHANNELS }));
       return;
     }
     if (scope !== "global" && !scopeID.trim()) {
-      setErr(`scope_id is required for scope=${scope}.`);
+      setErr(t("channels.form.scopeIdRequired", { scope }));
       return;
     }
     let nVal: number | undefined;
     if (mode === "at_least") {
       nVal = parseInt(n.trim(), 10);
       if (!Number.isInteger(nVal) || nVal <= 0) {
-        setErr("n must be a positive integer for mode=at_least.");
+        setErr(t("channels.await.nInvalid"));
         return;
       }
     }
     // Bounded long-poll: clamp to 60s so an operator typo can't pin the tab.
     const wait = parseInt(waitMS.trim() || "2000", 10);
     if (!Number.isInteger(wait) || wait < 0 || wait > 60000) {
-      setErr("wait_ms must be an integer between 0 and 60000.");
+      setErr(t("channels.await.waitInvalid"));
       return;
     }
     let maxMsg: number | undefined;
     if (maxMessages.trim()) {
       maxMsg = parseInt(maxMessages.trim(), 10);
       if (!Number.isInteger(maxMsg) || maxMsg < 0) {
-        setErr("max_messages must be a non-negative integer.");
+        setErr(t("channels.await.maxInvalid"));
         return;
       }
     }
@@ -464,28 +471,28 @@ export function AwaitForm({ seedChannel }: { seedChannel: string }) {
   return (
     <div className="channel-form">
       <label className="modal-field">
-        <span>channels (comma / newline separated)</span>
+        <span>{t("channels.form.channels")}</span>
         <textarea
           value={channelsRaw}
           onChange={(e) => setChannelsRaw(e.target.value)}
           rows={2}
           className="mono"
           spellCheck={false}
-          placeholder="c1, c2, c3"
+          /* i18n-allow: example channel names */ placeholder="c1, c2, c3"
         />
       </label>
       <div className="channel-fan-row">
         <label className="modal-field">
-          <span>scope</span>
+          <span>{t("channels.form.scope")}</span>
           <select value={scope} onChange={(e) => setScope(e.target.value as ChannelScope)}>
-            <option value="global">global</option>
-            <option value="user">user</option>
-            <option value="agent">agent</option>
+            <option value="global">{/* i18n-allow: scope value */}global</option>
+            <option value="user">{/* i18n-allow: scope value */}user</option>
+            <option value="agent">{/* i18n-allow: scope value */}agent</option>
           </select>
         </label>
         {scope !== "global" && (
           <label className="modal-field">
-            <span>scope_id</span>
+            <span>{/* i18n-allow: field key */}scope_id</span>
             <input
               type="text"
               value={scopeID}
@@ -497,16 +504,16 @@ export function AwaitForm({ seedChannel }: { seedChannel: string }) {
       </div>
       <div className="channel-fan-row">
         <label className="modal-field">
-          <span>mode</span>
+          <span>{t("channels.await.mode")}</span>
           <select value={mode} onChange={(e) => setMode(e.target.value as ChannelAwaitMode)}>
-            <option value="any">any</option>
-            <option value="all">all</option>
-            <option value="at_least">at_least</option>
+            <option value="any">{/* i18n-allow: await mode value */}any</option>
+            <option value="all">{/* i18n-allow: await mode value */}all</option>
+            <option value="at_least">{/* i18n-allow: await mode value */}at_least</option>
           </select>
         </label>
         {mode === "at_least" && (
           <label className="modal-field">
-            <span>n</span>
+            <span>{/* i18n-allow: field key */}n</span>
             <input
               type="number"
               min="1"
@@ -516,7 +523,7 @@ export function AwaitForm({ seedChannel }: { seedChannel: string }) {
           </label>
         )}
         <label className="modal-field">
-          <span>wait_ms (≤ 60000)</span>
+          <span>{t("channels.await.wait")}</span>
           <input
             type="number"
             min="0"
@@ -526,13 +533,13 @@ export function AwaitForm({ seedChannel }: { seedChannel: string }) {
           />
         </label>
         <label className="modal-field">
-          <span>max_messages (optional)</span>
+          <span>{t("channels.await.max")}</span>
           <input
             type="number"
             min="0"
             value={maxMessages}
             onChange={(e) => setMaxMessages(e.target.value)}
-            placeholder="per channel"
+            placeholder={t("channels.await.maxHint")}
           />
         </label>
       </div>
@@ -540,18 +547,20 @@ export function AwaitForm({ seedChannel }: { seedChannel: string }) {
       {result && (
         <div className={result.satisfied ? "flash-ok" : "flash-warn"}>
           {result.satisfied
-            ? `Satisfied (mode=${result.mode}).`
-            : `Timed out (mode=${result.mode}).`}{" "}
-          {result.total} message{result.total === 1 ? "" : "s"} across{" "}
-          {result.fired.length} fired channel{result.fired.length === 1 ? "" : "s"}.
+            ? t("channels.await.satisfied", { mode: result.mode })
+            : t("channels.await.timedOut", { mode: result.mode })}{" "}
+          {t("channels.await.summary", {
+            messages: t("channels.await.messages", { count: result.total }),
+            channels: t("channels.await.fired", { count: result.fired.length }),
+          })}
           {Object.entries(result.results).map(([name, msgs]) => (
             <div key={name} className="channel-fan-channel">
               <div className="channel-fan-channel-name mono">
                 {name}
                 {result.fired.includes(name) && (
-                  <span className="channel-fan-fired">fired</span>
+                  <span className="channel-fan-fired">{t("channels.await.firedMark")}</span>
                 )}{" "}
-                · {msgs.length} msg{msgs.length === 1 ? "" : "s"}
+                · {t("channels.await.msgs", { count: msgs.length })}
               </div>
               {msgs.length > 0 && <MessageList messages={msgs} />}
             </div>
@@ -559,7 +568,7 @@ export function AwaitForm({ seedChannel }: { seedChannel: string }) {
         </div>
       )}
       <button type="button" className="console-btn console-primary" onClick={handleAwait} disabled={busy}>
-        {busy ? `Probing… (up to ${waitMS || "2000"}ms)` : "Await"}
+        {busy ? t("channels.await.probing", { ms: waitMS || "2000" }) : t("channels.await.submit")}
       </button>
     </div>
   );

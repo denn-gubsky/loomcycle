@@ -1,4 +1,5 @@
 import type { ChannelDescriptor } from "../../api";
+import { englishChannelsT, type ChannelsT } from "../../i18n/channels";
 
 // The Channels page's list, as pure functions: which section a channel sits in and
 // what the name filter keeps — tested without a page.
@@ -10,19 +11,34 @@ export const WORKSPACE_SOURCE = "workspace";
 
 // SECTIONS in the order the list draws them. Document change feeds come last and
 // start closed: there is one per document ever edited, and they are nothing an
-// operator publishes to or awaits.
-export const SECTIONS: { id: ChannelSection; label: string; title: string; closed?: boolean }[] = [
-  { id: "runtime", label: "runtime", title: "Created at runtime: editable and deletable here" },
-  { id: "yaml", label: "yaml", title: "Declared in the operator yaml: change the yaml and restart" },
-  {
-    id: "workspace",
-    label: "workspaces",
-    title: "Declared by a workspace for its run and its application: read-only here",
-  },
-  { id: "system", label: "system", title: "_system/* channels the runtime itself publishes to" },
-  { id: "orphan", label: "orphan", title: "Messages kept for a channel nothing declares any more" },
-  { id: "documents", label: "document feeds", title: "One change feed per edited document", closed: true },
+// operator publishes to or awaits. A section's words are in the catalog
+// (sectionText).
+export const SECTIONS: { id: ChannelSection; closed?: boolean }[] = [
+  { id: "runtime" },
+  { id: "yaml" },
+  { id: "workspace" },
+  { id: "system" },
+  { id: "orphan" },
+  { id: "documents", closed: true },
 ];
+
+// sectionText is a section's name in the list and its hover text.
+export function sectionText(id: ChannelSection, t: ChannelsT = englishChannelsT): { label: string; title: string } {
+  switch (id) {
+    case "runtime":
+      return { label: t("channels.section.runtime"), title: t("channels.section.runtime.title") };
+    case "yaml":
+      return { label: t("channels.section.yaml"), title: t("channels.section.yaml.title") };
+    case "workspace":
+      return { label: t("channels.section.workspace"), title: t("channels.section.workspace.title") };
+    case "system":
+      return { label: t("channels.section.system"), title: t("channels.section.system.title") };
+    case "orphan":
+      return { label: t("channels.section.orphan"), title: t("channels.section.orphan.title") };
+    case "documents":
+      return { label: t("channels.section.documents"), title: t("channels.section.documents.title") };
+  }
+}
 
 // sectionOf: a document's change feed under "document feeds", a workspace's own
 // channel under "workspaces", a _system/* channel under "system" whatever declares
@@ -78,8 +94,8 @@ export interface WorkspaceGroup {
 
 // groupWorkspaces splits the "workspaces" section by workspace, by label then id:
 // its declared channels by name, then _runtime. Two workspaces of one name (two
-// runs each open one) are told apart by their id.
-export function groupWorkspaces(channels: ChannelDescriptor[]): WorkspaceGroup[] {
+// runs each open one) are told apart by their id. t writes the group's title.
+export function groupWorkspaces(channels: ChannelDescriptor[], t: ChannelsT = englishChannelsT): WorkspaceGroup[] {
   const byID = new Map<string, WorkspaceGroup>();
   for (const c of channels) {
     const w = c.workspace;
@@ -89,7 +105,13 @@ export function groupWorkspaces(channels: ChannelDescriptor[]): WorkspaceGroup[]
       g = {
         id: w.id,
         label: w.tenant_id ? `${w.tenant_id} / ${w.name}` : w.name,
-        title: [`workspace ${w.name}`, `id ${w.id}`, w.tenant_id && `tenant ${w.tenant_id}`, w.state, w.owner_run_id && `run ${w.owner_run_id}`]
+        title: [
+          t("channels.workspace.name", { name: w.name }),
+          t("channels.workspace.id", { id: w.id }),
+          w.tenant_id && t("channels.workspace.tenant", { tenant: w.tenant_id }),
+          w.state,
+          w.owner_run_id && t("channels.workspace.run", { run: w.owner_run_id }),
+        ]
           .filter(Boolean)
           .join(" — "),
         channels: [],

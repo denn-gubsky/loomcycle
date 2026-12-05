@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
 import { deleteChannel, listChannels, type ChannelDescriptor } from "../api";
 import Splitter from "../components/Splitter";
 import ChannelEditModal from "../components/ChannelEditModal";
 import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import ChannelDetail from "./channels/ChannelDetail";
-import { SECTIONS, displayName, groupChannels, groupWorkspaces, type ChannelSection } from "./channels/sections";
+import { SECTIONS, displayName, groupChannels, groupWorkspaces, sectionText, type ChannelSection } from "./channels/sections";
+import { useChannelsT } from "../i18n/channels";
 
 // The Channels page (/channels): the operator-declared channels as the two-pane
 // console of the Documents, Memory, Ontology, Review and Schedules pages — the
@@ -17,6 +19,8 @@ import { SECTIONS, displayName, groupChannels, groupWorkspaces, type ChannelSect
 const REFRESH_MS = 10_000;
 
 export default function ChannelsView() {
+  const t = useChannelsT();
+  const f = useFormat();
   const [channels, setChannels] = useState<ChannelDescriptor[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -49,15 +53,15 @@ export default function ChannelsView() {
       }
     };
     void fetchOnce();
-    const t = setInterval(fetchOnce, REFRESH_MS);
+    const timer = setInterval(fetchOnce, REFRESH_MS);
     return () => {
       cancelled = true;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, [refreshTick]);
 
   const groups = useMemo(() => groupChannels(channels, filter), [channels, filter]);
-  const workspaces = useMemo(() => groupWorkspaces(groups.workspace), [groups]);
+  const workspaces = useMemo(() => groupWorkspaces(groups.workspace, t), [groups, t]);
   const filtering = filter.trim() !== "";
 
   // Select the first channel of the first open section on load, so the right pane
@@ -89,7 +93,7 @@ export default function ChannelsView() {
     });
 
   const handleDelete = async (channel: ChannelDescriptor) => {
-    if (!window.confirm(`Delete channel "${channel.name}"? This also removes its persisted messages + cursors.`)) {
+    if (!window.confirm(t("channels.page.confirmDelete", { name: channel.name }))) {
       return;
     }
     setDeleteErr(null);
@@ -106,15 +110,15 @@ export default function ChannelsView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {channels.length.toLocaleString("en-US")} channel{channels.length === 1 ? "" : "s"}
+          {t("channels.page.count", { count: channels.length })}
         </span>
         <div className="console-toolbar-actions">
           <button
             type="button"
             className="console-btn console-icon-btn"
             onClick={triggerRefresh}
-            title="Reload the channels"
-            aria-label="Reload the channels"
+            title={t("channels.page.reload")}
+            aria-label={t("channels.page.reload")}
           >
             ↻
           </button>
@@ -122,29 +126,30 @@ export default function ChannelsView() {
             type="button"
             className="console-btn console-primary"
             onClick={() => setModalState({ kind: "create" })}
-            title="Declare a new channel"
+            title={t("channels.page.newTitle")}
           >
-            + New
+            {t("channels.page.new")}
           </button>
-          <CollapseButton label="channel list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("channels.page.listPane")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name or description…"
-          aria-label="Filter channels by name or description"
+          placeholder={t("channels.page.filter")}
+          aria-label={t("channels.page.filterLabel")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Channels" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("channels.page.tree")} onKeyDown={treeKeyDown}>
           {SECTIONS.map((sec) => {
             const rows = groups[sec.id];
             if (rows.length === 0) return null;
             // A filter opens every section it finds something in.
             const open = filtering || !closed.has(sec.id);
+            const text = sectionText(sec.id, t);
             return (
               <TreeItem
                 key={sec.id}
@@ -156,11 +161,11 @@ export default function ChannelsView() {
                 selected={false}
                 onSelect={() => toggle(sec.id)}
                 tabbable={!selected && sec.id === SECTIONS.find((s) => groups[s.id].length > 0)?.id}
-                name={sec.label}
-                title={sec.title}
+                name={text.label}
+                title={text.title}
                 count={
-                  <span className="etree-count" aria-label={`${rows.length} channels`}>
-                    {rows.length.toLocaleString("en-US")}
+                  <span className="etree-count" aria-label={t("channels.page.sectionCount", { count: rows.length })}>
+                    {f.number(rows.length)}
                   </span>
                 }
               >
@@ -178,8 +183,11 @@ export default function ChannelsView() {
                         name={w.label}
                         title={w.title}
                         count={
-                          <span className="etree-count" aria-label={`${w.channels.length} channels`}>
-                            {w.channels.length.toLocaleString("en-US")}
+                          <span
+                            className="etree-count"
+                            aria-label={t("channels.page.sectionCount", { count: w.channels.length })}
+                          >
+                            {f.number(w.channels.length)}
                           </span>
                         }
                       >
@@ -209,7 +217,7 @@ export default function ChannelsView() {
         </ul>
         {loaded && SECTIONS.every((s) => groups[s.id].length === 0) && (
           <p className="console-tree-note" role="status">
-            {filtering ? "nothing matches the filter" : "no channels"}
+            {filtering ? t("channels.page.noMatch") : t("channels.page.none")}
           </p>
         )}
       </div>
@@ -226,12 +234,12 @@ export default function ChannelsView() {
     />
   ) : (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Channels" }]} />
+      <DetailHeader crumbs={[{ label: t("channels.page.crumb") }]} />
       <div className="console-detail-body">
         <p className="settings-help">
           {loaded && channels.length === 0
-            ? "No channels yet. Declare one here, with the ChannelDef tool, or under channels: in loomcycle.yaml."
-            : "Select a channel to see its recent messages, or to publish, broadcast or await."}
+            ? t("channels.page.emptyHelp")
+            : t("channels.page.selectHelp")}
         </p>
       </div>
     </div>
@@ -240,9 +248,9 @@ export default function ChannelsView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Channels</h2>
+        <h2>{t("channels.page.title")}</h2>
       </div>
-      {err && <div className="settings-error">Failed to load channels: {err}</div>}
+      {err && <div className="settings-error">{t("channels.page.loadFailed", { error: err })}</div>}
       {deleteErr && <div className="settings-error">{deleteErr}</div>}
       <Splitter
         className="console-split"
@@ -252,7 +260,7 @@ export default function ChannelsView() {
         storageKey="loomcycle.split.channels"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="channel list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("channels.page.listPane")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -288,27 +296,37 @@ function ChannelRow({
   selected: boolean;
   onSelect: () => void;
 }) {
+  const t = useChannelsT();
+  const f = useFormat();
   const marks: { text: string; warn?: boolean; title: string }[] = [];
   if (c.hold) {
     const held = c.held_count ?? 0;
-    marks.push({ text: held > 0 ? `${held} held` : "hold", warn: held > 0, title: "Publishes are kept until released" });
+    marks.push({
+      text: held > 0 ? t("channels.row.held", { count: held }) : t("channels.row.hold"),
+      warn: held > 0,
+      title: t("channels.row.holdTitle"),
+    });
   }
   if ((c.awaiting_hooks_count ?? 0) > 0) {
-    marks.push({ text: `${c.awaiting_hooks_count} awaiting hooks`, warn: true, title: "Waiting for the channel's hooks" });
+    marks.push({
+      text: t("channels.row.awaitingHooks", { count: c.awaiting_hooks_count ?? 0 }),
+      warn: true,
+      title: t("channels.row.awaitingHooksTitle"),
+    });
   }
   if (c.scope === "user" || c.scope === "agent") marks.push({ text: c.scope, title: `scope=${c.scope}` });
   if (c.workspace) {
     const from = c.workspace.from;
     marks.push({
-      text: `from ${from}`,
+      text: t("channels.row.from", { from }),
       title:
         from === "agent"
-          ? "The agent publishes; the workspace's application reads"
+          ? t("channels.row.fromAgent")
           : from === "runtime"
-            ? "The runtime's notices about the workspace"
-            : "The workspace's application publishes; the agent reads",
+            ? t("channels.row.fromRuntime")
+            : t("channels.row.fromApp"),
     });
-    if (c.workspace.wake) marks.push({ text: "wake", title: "A message wakes the parked run" });
+    if (c.workspace.wake) marks.push({ text: t("channels.row.wake"), title: t("channels.row.wakeTitle") });
   }
   const n = c.message_count;
   return (
@@ -321,7 +339,7 @@ function ChannelRow({
       onSelect={onSelect}
       tabbable={selected}
       name={displayName(c)}
-      title={[displayName(c), c.description, `${n} message${n === 1 ? "" : "s"}`].filter(Boolean).join(" — ")}
+      title={[displayName(c), c.description, t("channels.row.messages", { count: n })].filter(Boolean).join(" — ")}
       marks={
         marks.length > 0 ? (
           <span className="etree-marks">
@@ -334,8 +352,8 @@ function ChannelRow({
         ) : undefined
       }
       count={
-        <span className="etree-count" aria-label={`${n} messages`}>
-          {n.toLocaleString("en-US")}
+        <span className="etree-count" aria-label={t("channels.row.messagesLabel", { count: n })}>
+          {f.number(n)}
         </span>
       }
     />
