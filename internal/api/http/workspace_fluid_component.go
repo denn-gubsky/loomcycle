@@ -58,6 +58,11 @@ func handleFluidComponentHost(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", shell.ComponentHostPolicy)
+	// It exists to be framed: securityHeaders' DENY would refuse every
+	// component's frame. No frame-ancestors either: the page that frames
+	// it runs in an opaque origin, which no source expression matches
+	// (setFrameHeaders, for the same reason).
+	h.Del("X-Frame-Options")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-store")

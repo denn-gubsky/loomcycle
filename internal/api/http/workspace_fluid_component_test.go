@@ -115,6 +115,11 @@ func TestFluidComponent_TheHostIsStaticAndConnectsNowhere(t *testing.T) {
 	if rec.Header().Get("Referrer-Policy") != "no-referrer" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("headers %v", rec.Header())
 	}
+	// It is there to be framed: the server-wide DENY would refuse every
+	// component's frame.
+	if xfo := rec.Header().Values("X-Frame-Options"); len(xfo) != 0 {
+		t.Errorf("X-Frame-Options %v: the browser would refuse the component's frame", xfo)
+	}
 	// Everything else still asks for the credential.
 	rec = httptest.NewRecorder()
 	srv.Mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/_routing", nil))
