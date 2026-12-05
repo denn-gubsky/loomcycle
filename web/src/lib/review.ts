@@ -4,7 +4,16 @@
 // through is @loomcycle/explorer's runRuling, shared with the document viewer.
 
 import type { RulingOutcome, UndoOutcome } from "@loomcycle/explorer";
+import { buildState, makeT, type TFunction } from "@loomcycle/i18n";
 import type { ReviewFilter, ReviewGroupCount, ReviewScope, ReviewStatement, RulingRecord } from "../api";
+import { NAMESPACE } from "../i18n/en";
+import { knowledgeReview } from "../i18n/en/knowledge/review";
+
+// The words below come from the review catalog (RFC HQ P8c). The page passes its
+// translator; called without one (the unit tests, a caller outside React) they
+// write the catalog's English.
+export type ReviewT = TFunction<typeof knowledgeReview>;
+const englishT: ReviewT = makeT(buildState({ locale: "en" }), NAMESPACE, knowledgeReview);
 
 // ---- filters ↔ URL ---------------------------------------------------------
 
@@ -144,9 +153,19 @@ function withTimeBounds(f: ReviewFilter, base: ReviewFilter): ReviewFilter {
   return out;
 }
 
-export function groupLabel(g: Pick<ReviewGroup, "kind" | "method" | "fromPathPrefix" | "judgeVerdict">): string {
-  const parts = [g.kind || "(no kind)", g.method || "(no method)", g.fromPathPrefix || "(not filed)"];
-  if (g.judgeVerdict) parts.push(`judge: ${g.judgeVerdict}`);
+export function groupLabel(
+  g: Pick<ReviewGroup, "kind" | "method" | "fromPathPrefix" | "judgeVerdict">,
+  t: ReviewT = englishT,
+): string {
+  const parts = [
+    g.kind || t("knowledge.review.group.noKind"),
+    g.method || t("knowledge.review.group.noMethod"),
+    g.fromPathPrefix || t("knowledge.review.group.notFiled"),
+  ];
+  if (g.judgeVerdict) {
+    const verdict = t.dynamic(`knowledge.review.verdict.${g.judgeVerdict}`, g.judgeVerdict);
+    parts.push(t("knowledge.review.group.judge", { verdict }));
+  }
   return parts.join(" · ");
 }
 
@@ -180,9 +199,14 @@ export function auditFilter(state: "pending" | "confirmed" | "overturned"): Revi
   return { status: state === "overturned" ? "rejected" : "asserted", judge_audit: state };
 }
 
-// percent renders a 0..1 rate, or a dash when there is none yet.
-export function percent(rate: number | undefined): string {
-  return typeof rate === "number" ? `${Math.round(rate * 100)}%` : "—";
+// percent renders a 0..1 rate, or a dash when there is none yet. The page passes
+// its locale's percent format and its dash.
+export function percent(
+  rate: number | undefined,
+  format: (fraction: number) => string = (f) => `${Math.round(f * 100)}%`,
+  none = "—",
+): string {
+  return typeof rate === "number" ? format(rate) : none;
 }
 
 // ---- keyboard --------------------------------------------------------------
@@ -232,33 +256,38 @@ export function canUndo(r: Pick<RulingRecord, "action" | "reverted" | "ruled">):
 }
 
 // rulingSelection says what a listed ruling selected, in a few words.
-export function rulingSelection(r: Pick<RulingRecord, "action" | "selector">): string {
+export function rulingSelection(r: Pick<RulingRecord, "action" | "selector">, t: ReviewT = englishT): string {
   const sel = r.selector ?? {};
-  if (r.action === "revert") return sel.reverts ? `undid ${sel.reverts.slice(0, 8)}` : "undid a ruling";
-  if (sel.ids_count) return `${n(sel.ids_count)} picked by hand`;
+  if (r.action === "revert")
+    return sel.reverts
+      ? t("knowledge.review.selection.undid", { id: sel.reverts.slice(0, 8) })
+      : t("knowledge.review.selection.undidOne");
+  if (sel.ids_count) return t("knowledge.review.selection.byHand", { count: sel.ids_count });
   const f = sel.filter ?? {};
   const parts = Object.entries(f)
     .filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(",") : String(v)}`);
-  return parts.length > 0 ? parts.join(" ") : "all proposals";
+  return parts.length > 0 ? parts.join(" ") : t("knowledge.review.selection.all");
 }
 
 // ---- words -----------------------------------------------------------------
 
-const n = (x: number) => x.toLocaleString("en-US");
-const statements = (x: number) => `${n(x)} statement${x === 1 ? "" : "s"}`;
+const sentence = (t: ReviewT, parts: string[]) =>
+  t("knowledge.review.summary.end", { parts: parts.join(t("knowledge.review.summary.separator")) });
 
-export function rulingSummary(action: "accept" | "reject", o: RulingOutcome): string {
-  const parts = [`${action === "accept" ? "Accepted" : "Rejected"} ${statements(o.ruled)}`];
-  if (o.failed > 0) parts.push(`${n(o.failed)} did not take the ruling`);
-  if (o.skipped > 0) parts.push(`${n(o.skipped)} skipped: not yours to rule`);
-  if (o.cancelled) parts.push("stopped before the rest");
-  return parts.join("; ") + ".";
+export function rulingSummary(action: "accept" | "reject", o: RulingOutcome, t: ReviewT = englishT): string {
+  const parts = [
+    t(action === "accept" ? "knowledge.review.summary.accepted" : "knowledge.review.summary.rejected", { count: o.ruled }),
+  ];
+  if (o.failed > 0) parts.push(t("knowledge.review.summary.failed", { count: o.failed }));
+  if (o.skipped > 0) parts.push(t("knowledge.review.summary.skipped", { count: o.skipped }));
+  if (o.cancelled) parts.push(t("knowledge.review.summary.cancelled"));
+  return sentence(t, parts);
 }
 
-export function undoSummary(u: UndoOutcome): string {
-  const parts = [`${statements(u.reverted)} came back to review`];
-  if (u.changed > 0) parts.push(`${n(u.changed)} changed since and ${u.changed === 1 ? "was" : "were"} left as ruled`);
-  if (u.errors.length > 0) parts.push(`${n(u.errors.length)} ruling${u.errors.length === 1 ? "" : "s"} could not be undone`);
-  return parts.join("; ") + ".";
+export function undoSummary(u: UndoOutcome, t: ReviewT = englishT): string {
+  const parts = [t("knowledge.review.summary.cameBack", { count: u.reverted })];
+  if (u.changed > 0) parts.push(t("knowledge.review.summary.changed", { count: u.changed }));
+  if (u.errors.length > 0) parts.push(t("knowledge.review.summary.undoFailed", { count: u.errors.length }));
+  return sentence(t, parts);
 }

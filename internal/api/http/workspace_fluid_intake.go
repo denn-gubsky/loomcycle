@@ -533,7 +533,11 @@ func (s *Server) fluidStoredState(ctx context.Context, row store.WorkspaceRow, s
 		return nil
 	}
 	msgs, err := p.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, fluid.ChannelState), store.MemoryScopeTenant, "", "", 50)
-	if err != nil || len(msgs) == 0 {
+	if err != nil {
+		slog.WarnContext(ctx, "fluid surface: the stored state is unreadable; the post stands alone", "workspace_id", row.ID, "err", err)
+		return nil
+	}
+	if len(msgs) == 0 {
 		return nil
 	}
 	last := msgs[len(msgs)-1]

@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import type { OntologyResponse } from "../../api";
+import { useKnowledgeT } from "../../i18n/knowledge";
 import {
   classDirectiveNotes,
+  conceptPolicy,
   instanceStateLabel,
   relationSummary,
   typedFieldLabel,
 } from "../../lib/ontologySections";
-import { classWarnings, type OntologyEntry } from "./entries";
+import { classWarnings, entryKindLabel, markLabel, type OntologyEntry } from "./entries";
 import { DetailHeader, MetaGrid, type Crumb } from "../../components/console/parts";
 
 // EntryActions are the operator's retire, delete and adopt of one ontology entry (RFC
@@ -44,6 +46,7 @@ export default function EntryDetail({
   state: OntologyResponse;
   actions?: EntryActions;
 }) {
+  const t = useKnowledgeT();
   const crumbs: Crumb[] = [
     { label: sectionLabel, onClick: onSelectSection },
     ...path.slice(0, -1).map((e) => ({ label: e.name, onClick: () => onSelectEntry(e.id) })),
@@ -59,9 +62,9 @@ export default function EntryDetail({
           type="button"
           disabled={actions.busy}
           onClick={() => actions.retire(chunkId, entry.name)}
-          title={`Retire "${entry.name}": everything that uses it is kept; nothing new may use it`}
+          title={t("knowledge.ontology.detail.retireTitle", { name: entry.name })}
         >
-          retire
+          {t("knowledge.ontology.detail.retire")}
         </button>,
       );
     }
@@ -72,9 +75,9 @@ export default function EntryDetail({
         className="danger"
         disabled={actions.busy}
         onClick={() => actions.remove(chunkId, entry.name)}
-        title={`Delete "${entry.name}" — refused while anything uses it`}
+        title={t("knowledge.ontology.detail.deleteTitle", { name: entry.name })}
       >
-        delete
+        {t("knowledge.ontology.detail.delete")}
       </button>,
     );
   }
@@ -87,9 +90,9 @@ export default function EntryDetail({
         type="button"
         disabled={actions.busy}
         onClick={() => actions.adopt(entry.name)}
-        title={`Copy the standard "${entry.name}" into your document so you can extend or subclass it`}
+        title={t("knowledge.ontology.detail.adoptTitle", { name: entry.name })}
       >
-        adopt
+        {t("knowledge.ontology.detail.adopt")}
       </button>,
     );
   }
@@ -105,14 +108,14 @@ export default function EntryDetail({
         type="button"
         disabled={actions.busy}
         onClick={() => actions.adopt(entry.name, "relations")}
-        title={`Copy the standard relation kind "${entry.name}" into your Relations section`}
+        title={t("knowledge.ontology.detail.adoptRelationTitle", { name: entry.name })}
       >
-        adopt
+        {t("knowledge.ontology.detail.adopt")}
       </button>,
     );
   }
   return (
-    <div className="console-detail" aria-label={`${entry.kind} ${entry.name}`}>
+    <div className="console-detail" aria-label={t("knowledge.ontology.detail.aria", { kind: entryKindLabel(entry.kind, t), name: entry.name })}>
       <DetailHeader crumbs={crumbs} actions={buttons.length ? buttons : undefined} />
       <div className="console-detail-body">
         <EntryBody entry={entry} />
@@ -122,24 +125,22 @@ export default function EntryDetail({
 }
 
 function Status({ entry }: { entry: OntologyEntry }) {
+  const t = useKnowledgeT();
   const words: ReactNode[] = [];
   for (const m of entry.marks) {
     if (m === "retired") {
       words.push(
-        <span key={m} className="ontology-warn" title="Kept for what already uses it; offered for no new write">
-          retired
+        <span key={m} className="ontology-warn" title={t("knowledge.ontology.detail.retiredTitle")}>
+          {markLabel(m, t)}
         </span>,
       );
     } else if (m === "locked") {
       words.push(
-        <span
-          key={m}
-          title="@locked: it cannot be renamed, moved, retired or deleted until an operator removes the line"
-        >
-          locked
+        <span key={m} title={t("knowledge.ontology.detail.lockedTitle")}>
+          {markLabel(m, t)}
         </span>,
       );
-    } else words.push(<span key={m}>{m}</span>);
+    } else words.push(<span key={m}>{markLabel(m, t)}</span>);
   }
   if (words.length === 0) return null;
   return (
@@ -172,31 +173,47 @@ function Meaning({ text }: { text?: string }) {
 }
 
 function EntryBody({ entry }: { entry: OntologyEntry }) {
+  const t = useKnowledgeT();
+  const yes = t("knowledge.ontology.value.yes");
   const status = <Status entry={entry} />;
   const hasStatus = entry.marks.length > 0;
   if (entry.term) {
-    const t = entry.term;
+    const term = entry.term;
     // Typed classes (RFC FO) show each field's type and flags; an untyped field reads
     // as its bare name. Typed labels carry commas of their own, so they are separated
     // by semicolons.
-    const declared = t.field_specs?.length ? t.field_specs.map(typedFieldLabel) : (t.fields ?? []);
-    const inherited = t.inherited_specs?.length ? t.inherited_specs.map(typedFieldLabel) : (t.inherited ?? []);
+    const declared = term.field_specs?.length ? term.field_specs.map(typedFieldLabel) : (term.fields ?? []);
+    const inherited = term.inherited_specs?.length ? term.inherited_specs.map(typedFieldLabel) : (term.inherited ?? []);
     const sep = [...declared, ...inherited].some((l) => l.includes(":")) ? "; " : ", ";
-    const directives = classDirectiveNotes(t);
+    const directives = classDirectiveNotes(term, t);
     return (
       <>
         <MetaGrid
           rows={[
-            ["kind", t.document_class || entry.kind === "document-class" ? "document class" : "class"],
-            ["source", entry.standard ? "standard type" : "this deployment"],
-            ["status", hasStatus && status],
-            ["parent", t.parent && <code>{t.parent}</code>],
-            ["fields", declared.length > 0 ? declared.join(sep) : "none of its own"],
-            ["inherited", inherited.length > 0 && <span className="ontology-inherited">{inherited.join(sep)}</span>],
-            ["directives", directives.length > 0 && directives.join(" · ")],
+            [
+              t("knowledge.ontology.meta.kind"),
+              term.document_class || entry.kind === "document-class"
+                ? t("knowledge.ontology.value.documentClass")
+                : t("knowledge.ontology.value.class"),
+            ],
+            [
+              t("knowledge.ontology.meta.source"),
+              entry.standard ? t("knowledge.ontology.value.standardType") : t("knowledge.ontology.value.thisDeployment"),
+            ],
+            [t("knowledge.ontology.meta.status"), hasStatus && status],
+            [t("knowledge.ontology.meta.parent"), term.parent && <code>{term.parent}</code>],
+            [
+              t("knowledge.ontology.meta.fields"),
+              declared.length > 0 ? declared.join(sep) : t("knowledge.ontology.value.noneOwn"),
+            ],
+            [
+              t("knowledge.ontology.meta.inherited"),
+              inherited.length > 0 && <span className="ontology-inherited">{inherited.join(sep)}</span>,
+            ],
+            [t("knowledge.ontology.meta.directives"), directives.length > 0 && directives.join(" · ")],
           ]}
         />
-        <Warnings items={classWarnings(t, entry.children.length === 0)} />
+        <Warnings items={classWarnings(term, entry.children.length === 0, t)} />
       </>
     );
   }
@@ -206,14 +223,26 @@ function EntryBody({ entry }: { entry: OntologyEntry }) {
       <>
         <MetaGrid
           rows={[
-            ["kind", "relation kind"],
-            ["source", r.source === "tenant" ? "this deployment" : r.source === "reserved" ? "reserved" : "standard kind"],
-            ["status", hasStatus && status],
-            ["parent", r.parent && <code>{r.parent}</code>],
-            ["declares", relationSummary(r)],
+            [t("knowledge.ontology.meta.kind"), t("knowledge.ontology.value.relationKind")],
+            [
+              t("knowledge.ontology.meta.source"),
+              r.source === "tenant"
+                ? t("knowledge.ontology.value.thisDeployment")
+                : r.source === "reserved"
+                  ? t("knowledge.ontology.value.reserved")
+                  : t("knowledge.ontology.value.standardKind"),
+            ],
+            [t("knowledge.ontology.meta.status"), hasStatus && status],
+            [t("knowledge.ontology.meta.parent"), r.parent && <code>{r.parent}</code>],
+            [t("knowledge.ontology.meta.declares"), relationSummary(r, t)],
           ]}
         />
-        <Warnings items={[...(r.issues ?? []), ...(r.name_issue ? [`name ${r.name_issue}`] : [])]} />
+        <Warnings
+          items={[
+            ...(r.issues ?? []),
+            ...(r.name_issue ? [t("knowledge.ontology.entry.nameIssue", { issue: r.name_issue })] : []),
+          ]}
+        />
         <Meaning text={r.meaning} />
       </>
     );
@@ -224,11 +253,11 @@ function EntryBody({ entry }: { entry: OntologyEntry }) {
       <>
         <MetaGrid
           rows={[
-            ["kind", "concept scheme"],
-            ["status", hasStatus && status],
-            ["concepts", String((s.concepts ?? []).length)],
-            ["ordered", s.ordered && "yes"],
-            ["listed to agents", s.render && "yes"],
+            [t("knowledge.ontology.meta.kind"), t("knowledge.ontology.value.conceptScheme")],
+            [t("knowledge.ontology.meta.status"), hasStatus && status],
+            [t("knowledge.ontology.meta.concepts"), String((s.concepts ?? []).length)],
+            [t("knowledge.ontology.meta.ordered"), s.ordered && yes],
+            [t("knowledge.ontology.meta.listed"), s.render && yes],
           ]}
         />
         <Warnings items={s.issues ?? []} />
@@ -238,20 +267,23 @@ function EntryBody({ entry }: { entry: OntologyEntry }) {
   }
   if (entry.concept) {
     const c = entry.concept;
-    const policy = [c.retention && `retention ${c.retention}`, c.acl && `access ${c.acl}`].filter(Boolean) as string[];
+    const policy = conceptPolicy(c, t);
     return (
       <>
         <MetaGrid
           rows={[
-            ["kind", "concept"],
-            ["scheme", <code>{c.scheme}</code>],
-            ["tag", <code>{c.tag}</code>],
-            ["status", hasStatus && status],
-            ["notation", c.notation],
-            ["rank", c.rank !== undefined && String(c.rank)],
-            ["also", (c.alt ?? []).length > 0 && (c.alt ?? []).join(", ")],
-            ["exact match", c.exact_match],
-            ["policy", policy.length > 0 && `${policy.join(", ")} (not enforced yet)`],
+            [t("knowledge.ontology.meta.kind"), t("knowledge.ontology.value.concept")],
+            [t("knowledge.ontology.meta.scheme"), <code>{c.scheme}</code>],
+            [t("knowledge.ontology.meta.tag"), <code>{c.tag}</code>],
+            [t("knowledge.ontology.meta.status"), hasStatus && status],
+            [t("knowledge.ontology.meta.notation"), c.notation],
+            [t("knowledge.ontology.meta.rank"), c.rank !== undefined && String(c.rank)],
+            [t("knowledge.ontology.meta.also"), (c.alt ?? []).length > 0 && (c.alt ?? []).join(", ")],
+            [t("knowledge.ontology.meta.exactMatch"), c.exact_match],
+            [
+              t("knowledge.ontology.meta.policy"),
+              policy.length > 0 && t("knowledge.ontology.concept.notEnforced", { policy: policy.join(", ") }),
+            ],
           ]}
         />
         <Warnings items={c.issues ?? []} />
@@ -265,11 +297,14 @@ function EntryBody({ entry }: { entry: OntologyEntry }) {
       <>
         <MetaGrid
           rows={[
-            ["kind", "instance"],
-            ["instance of", i.class && <code>{i.class}</code>],
-            ["state", <span className={i.state === "error" ? "ontology-warn" : undefined}>{instanceStateLabel(i)}</span>],
-            ["registry key", i.key && <code>{i.key}</code>],
-            ["status", hasStatus && status],
+            [t("knowledge.ontology.meta.kind"), t("knowledge.ontology.value.instance")],
+            [t("knowledge.ontology.meta.instanceOf"), i.class && <code>{i.class}</code>],
+            [
+              t("knowledge.ontology.meta.state"),
+              <span className={i.state === "error" ? "ontology-warn" : undefined}>{instanceStateLabel(i, t)}</span>,
+            ],
+            [t("knowledge.ontology.meta.registryKey"), i.key && <code>{i.key}</code>],
+            [t("knowledge.ontology.meta.status"), hasStatus && status],
           ]}
         />
       </>
@@ -287,18 +322,18 @@ function EntryBody({ entry }: { entry: OntologyEntry }) {
       <>
         <MetaGrid
           rows={[
-            ["kind", "grammar"],
-            ["under", g.class && <code>{g.class}</code>],
-            ["patterns", String(g.patterns?.length ?? 0)],
-            ["resolves to", g.resolve && <code>{g.resolve}</code>],
-            ["scope rules", (g.scopes?.length ?? 0) > 0 && String(g.scopes?.length)],
-            ["anchor rules", (g.anchors?.length ?? 0) > 0 && String(g.anchors?.length)],
+            [t("knowledge.ontology.meta.kind"), t("knowledge.ontology.value.grammar")],
+            [t("knowledge.ontology.meta.under"), g.class && <code>{g.class}</code>],
+            [t("knowledge.ontology.meta.patterns"), String(g.patterns?.length ?? 0)],
+            [t("knowledge.ontology.meta.resolvesTo"), g.resolve && <code>{g.resolve}</code>],
+            [t("knowledge.ontology.meta.scopeRules"), (g.scopes?.length ?? 0) > 0 && String(g.scopes?.length)],
+            [t("knowledge.ontology.meta.anchorRules"), (g.anchors?.length ?? 0) > 0 && String(g.anchors?.length)],
           ]}
         />
-        <Warnings items={g.issue ? [`disabled: ${g.issue}`] : []} />
+        <Warnings items={g.issue ? [t("knowledge.ontology.entry.disabledIssue", { issue: g.issue })] : []} />
         {rules.length > 0 && (
           <>
-            <div className="console-section-label">rules</div>
+            <div className="console-section-label">{t("knowledge.ontology.meta.rules")}</div>
             <pre className="ontology-evidence ontology-rules">{rules.join("\n")}</pre>
           </>
         )}

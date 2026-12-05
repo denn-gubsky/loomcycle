@@ -6,6 +6,7 @@ import SubjectMergePanel, { canMergeSubjects } from "../components/SubjectMergeP
 import SubjectPrincipalPanel from "../components/SubjectPrincipalPanel";
 import { startRun, type DocScope } from "../api";
 import { canRegenerateAnnotations, regenerateAnnotation } from "../lib/annotationRegen";
+import { useKnowledgeT } from "../i18n/knowledge";
 
 // DocumentsView is the deep-link surface for one document
 // (/documents/:documentId?scope=user&chunk=<chunk_id>) — a shareable full-page
@@ -31,6 +32,7 @@ const cookieFetch: typeof fetch = async (input, init) => {
 };
 
 export default function DocumentsView() {
+  const t = useKnowledgeT();
   const { documentId } = useParams();
   const [params] = useSearchParams();
   // tenant is a real document scope since loomcycle v1.41.0. Reading it out of the
@@ -47,7 +49,7 @@ export default function DocumentsView() {
   if (!documentId) {
     return (
       <div className="empty">
-        <p>No document id in the URL.</p>
+        <p>{t("knowledge.documents.noId")}</p>
       </div>
     );
   }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import ErrorNotice from "../../components/ErrorNotice";
+import { useKnowledgeT } from "../../i18n/knowledge";
 import { type OntologyJobStatus, getOntologyJob, resumeOntologyJob } from "../../api";
 import { jobProgress, jobStateLabel, jobTitle, jobUnfinished } from "../../lib/ontologyJob";
 import { releaseTime } from "../../lib/ontologyReleaseDiff";
@@ -12,6 +13,7 @@ import { releaseTime } from "../../lib/ontologyReleaseDiff";
 // only (the routes are an operator's); a refusal of the read hides the panel, since
 // the page itself stays readable to whoever may read it.
 export default function OntologyJobPanel() {
+  const t = useKnowledgeT();
   const [job, setJob] = useState<OntologyJobStatus | null>(null);
   const [readFailed, setReadFailed] = useState(false);
   const [actErr, setActErr] = useState<unknown>(null);
@@ -49,27 +51,26 @@ export default function OntologyJobPanel() {
 
   if (readFailed || !job) return null;
   const unfinished = jobUnfinished(job);
-  const progress = jobProgress(job);
+  const progress = jobProgress(job, t);
   return (
-    <div className="settings-row ontology-job" aria-label="ontology job">
+    <div className="settings-row ontology-job" aria-label={t("knowledge.ontology.job.aria")}>
       <div>
-        <strong>{unfinished ? "Rename job" : "Last rename job"}</strong>{" "}
-        <span className="settings-muted">{jobStateLabel(job.state)}</span>
-        <div>{jobTitle(job)}</div>
+        <strong>{unfinished ? t("knowledge.ontology.job.current") : t("knowledge.ontology.job.last")}</strong>{" "}
+        <span className="settings-muted">{jobStateLabel(job.state, t)}</span>
+        <div>{jobTitle(job, t)}</div>
         {progress && <div className="settings-muted">{progress}</div>}
         {job.state === "blocked" && job.error && <div className="settings-error">{job.error}</div>}
         {unfinished && (
           <div className="settings-help">
-            Until it finishes, every class rename and concept move is refused; rows not yet
-            rewritten still read under the old name. Each rename also carries it on.
+            {t("knowledge.ontology.job.until")}
           </div>
         )}
-        {job.updated_at ? <div className="settings-muted">updated {releaseTime(job.updated_at)}</div> : null}
+        {job.updated_at ? <div className="settings-muted">{t("knowledge.ontology.job.updated", { time: releaseTime(job.updated_at) })}</div> : null}
         {actErr != null && <ErrorNotice error={actErr} />}
       </div>
       {unfinished && (
         <button type="button" onClick={() => void resume()} disabled={busy}>
-          {busy ? "Resuming…" : "Resume"}
+          {busy ? t("knowledge.ontology.job.resuming") : t("knowledge.ontology.job.resume")}
         </button>
       )}
     </div>

@@ -3,6 +3,7 @@
 // and fork forms. Blank = omit from the overlay — the default on create,
 // the parent's value on fork — so a form never sends a value the operator
 // did not choose.
+import { useAgentsT } from "../i18n/agents";
 
 export const CATCH_UP_MAX_LIMIT = 1000;
 
@@ -17,26 +18,27 @@ interface Props {
 }
 
 export default function ScheduleRunPolicyFields({ policy, onPolicy, catchUpMax, onCatchUpMax, inherit }: Props) {
+  const t = useAgentsT();
   return (
     <>
       <label className="modal-field">
-        <span>concurrency_policy (optional)</span>
+        <span>{t("agents.scheduleForm.optional", { field: "concurrency_policy" })}</span>
         <select value={policy} onChange={(e) => onPolicy(e.target.value)}>
-          <option value="">{inherit ? "inherit" : "default: forbid"}</option>
-          <option value="forbid">forbid — skip a slot while the last run is still going</option>
-          <option value="allow">allow — start another run alongside it</option>
-          <option value="replace">replace — cancel the running one, then start</option>
+          <option value="">{inherit ? t("agents.policy.inherit") : t("agents.policy.default")}</option>
+          <option value="forbid">{t("agents.policy.forbid")}</option>
+          <option value="allow">{t("agents.policy.allow")}</option>
+          <option value="replace">{t("agents.policy.replace")}</option>
         </select>
       </label>
       <label className="modal-field">
-        <span>catch_up_max (optional)</span>
+        <span>{t("agents.scheduleForm.optional", { field: "catch_up_max" })}</span>
         <input
           type="number"
           min="0"
           max={CATCH_UP_MAX_LIMIT}
           value={catchUpMax}
           onChange={(e) => onCatchUpMax(e.target.value)}
-          placeholder={inherit ? "blank = inherit" : "blank or 0 = an outage collapses into one fire; N = run the newest N missed slots"}
+          placeholder={inherit ? t("agents.policy.catchUpInherit") : t("agents.policy.catchUpPlaceholder")}
         />
       </label>
     </>
@@ -44,13 +46,19 @@ export default function ScheduleRunPolicyFields({ policy, onPolicy, catchUpMax, 
 }
 
 // applyRunPolicy writes the chosen values into a create/fork overlay. Returns
-// an error message for a value the server would refuse, else null.
-export function applyRunPolicy(overlay: Record<string, unknown>, policy: string, catchUpMax: string): string | null {
+// an error message for a value the server would refuse, else null; invalid
+// words it in the page's language (English by default).
+export function applyRunPolicy(
+  overlay: Record<string, unknown>,
+  policy: string,
+  catchUpMax: string,
+  invalid: (max: number) => string = (max) => `catch_up_max must be an integer from 0 to ${max}.`,
+): string | null {
   if (policy) overlay.concurrency_policy = policy;
   if (catchUpMax.trim()) {
     const n = Number(catchUpMax.trim());
     if (!Number.isInteger(n) || n < 0 || n > CATCH_UP_MAX_LIMIT) {
-      return `catch_up_max must be an integer from 0 to ${CATCH_UP_MAX_LIMIT}.`;
+      return invalid(CATCH_UP_MAX_LIMIT);
     }
     overlay.catch_up_max = n;
   }

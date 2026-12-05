@@ -3,33 +3,32 @@ import { Link } from "react-router-dom";
 import type { ReviewScope, ReviewStatement } from "../../api";
 import { auditOf, groupLabel, judgeOf, type ReviewGroup } from "../../lib/review";
 import { DetailHeader, MetaGrid, type Crumb } from "../../components/console/parts";
+import { useFormat } from "@loomcycle/i18n";
+import { useKnowledgeT } from "../../i18n/knowledge";
 import { docHref, formatNs } from "./parts";
-import { proposalText } from "./ReviewTree";
+import { fixed2, proposalText, verdictWord } from "./ReviewTree";
 
 // The Review page's detail pane, one view per thing selected on the left: a
 // proposal, a group, the checked proposals, or nothing (the page's explanation and
 // its reports). Every ruling lives in a view's header; the left pane rules nothing.
 
 export function Overview({ auditing, children }: { auditing: boolean; children?: ReactNode }) {
+  const t = useKnowledgeT();
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Review" }]} />
+      <DetailHeader crumbs={[{ label: t("knowledge.review.page.title") }]} />
       <div className="console-detail-body review-overview">
+        <p className="settings-help">{t("knowledge.review.overview.help")}</p>
         <p className="settings-help">
-          Proposed statements waiting for a ruling. Accept or reject them one at a time, by group, by
-          what you check, or every one the filters match; each bulk ruling is counted first and can be
-          undone while nothing has changed the statements since.
+          {t.rich("knowledge.review.overview.keys", {
+            j: <kbd>j</kbd>,
+            k: <kbd>k</kbd>,
+            a: <kbd>a</kbd>,
+            r: <kbd>r</kbd>,
+            e: <kbd>e</kbd>,
+          })}
         </p>
-        <p className="settings-help">
-          Keys: <kbd>j</kbd>/<kbd>k</kbd> move, <kbd>a</kbd> accept, <kbd>r</kbd> reject, <kbd>e</kbd>{" "}
-          evidence.
-        </p>
-        {auditing && (
-          <p className="settings-help">
-            The judge&rsquo;s acceptances sampled for audit. Confirm one the judge got right; overturn one it
-            got wrong. Each answer counts toward the judge&rsquo;s agreement rate below.
-          </p>
-        )}
+        {auditing && <p className="settings-help">{t("knowledge.review.overview.auditing")}</p>}
         {children}
       </div>
     </div>
@@ -54,6 +53,8 @@ export const ProposalDetail = forwardRef<
     onEvidence: () => void;
   }
 >(function ProposalDetail({ s, scope, group, onSelectGroup, onAccept, onReject, onEvidence }, evidenceRef) {
+  const t = useKnowledgeT();
+  const fmt = useFormat();
   const judge = judgeOf(s);
   const audit = auditOf(s);
   const quotes = s.evidence ?? [];
@@ -62,7 +63,7 @@ export const ProposalDetail = forwardRef<
   // person's ruling, overturn rejects it with a reason.
   const auditing = audit === "pending" && s.status === "asserted";
   const crumbs: Crumb[] = [
-    ...(group ? [{ label: groupLabel(group), onClick: onSelectGroup }] : []),
+    ...(group ? [{ label: groupLabel(group, t), onClick: onSelectGroup }] : []),
     { label: s.from_title || s.from_id, title: proposalText(s) },
   ];
   return (
@@ -76,21 +77,21 @@ export const ProposalDetail = forwardRef<
               className="console-primary"
               disabled={!onAccept}
               onClick={onAccept}
-              title={auditing ? "The judge was right: keep it, as a person's ruling" : "Accept this statement"}
+              title={t(auditing ? "knowledge.review.proposal.confirmTitle" : "knowledge.review.proposal.acceptTitle")}
             >
-              {auditing ? "Confirm" : "Accept"}
+              {t(auditing ? "knowledge.review.proposal.confirm" : "knowledge.review.proposal.accept")}
             </button>
             <button
               type="button"
               className="danger"
               disabled={!onReject}
               onClick={onReject}
-              title={auditing ? "The judge was wrong: reject it, with a reason" : "Reject this statement, with a reason"}
+              title={t(auditing ? "knowledge.review.proposal.overturnTitle" : "knowledge.review.proposal.rejectTitle")}
             >
-              {auditing ? "Overturn…" : "Reject…"}
+              {t(auditing ? "knowledge.review.proposal.overturn" : "knowledge.review.proposal.reject")}
             </button>
-            <button type="button" onClick={onEvidence} title="Go to the evidence (e)">
-              Evidence
+            <button type="button" onClick={onEvidence} title={t("knowledge.review.proposal.evidenceTitle")}>
+              {t("knowledge.review.proposal.evidence")}
             </button>
           </>
         }
@@ -98,41 +99,47 @@ export const ProposalDetail = forwardRef<
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["kind", <code>{s.kind}</code>],
-            ["from", <End title={s.from_title} id={s.from_id} href={docHref(s.from_document_id, scope)} />],
-            ["to", <End title={s.to_title} id={s.to_id} href={docHref(s.to_document_id, scope)} />],
-            ["method", s.method && <span className="review-method">{s.method}</span>],
-            ["actor", s.actor],
-            ["confidence", typeof s.confidence === "number" && s.confidence.toFixed(2)],
+            [t("knowledge.review.meta.kind"), <code>{s.kind}</code>],
             [
-              "judge",
+              t("knowledge.review.meta.from"),
+              <End title={s.from_title} id={s.from_id} href={docHref(s.from_document_id, scope)} />,
+            ],
+            [t("knowledge.review.meta.to"), <End title={s.to_title} id={s.to_id} href={docHref(s.to_document_id, scope)} />],
+            [t("knowledge.review.meta.method"), s.method && <span className="review-method">{s.method}</span>],
+            [t("knowledge.review.meta.actor"), s.actor],
+            [t("knowledge.review.meta.confidence"), typeof s.confidence === "number" && fixed2(fmt, s.confidence)],
+            [
+              t("knowledge.review.meta.judge"),
               judge && (
                 <span className={`review-judge ${judge.verdict}`}>
-                  {judge.verdict}
-                  {typeof judge.confidence === "number" && ` ${judge.confidence.toFixed(2)}`}
+                  {verdictWord(t, judge.verdict)}
+                  {typeof judge.confidence === "number" && ` ${fixed2(fmt, judge.confidence)}`}
                 </span>
               ),
             ],
-            ["audit", audit && <span className={`review-audit ${audit}`}>{audit}</span>],
-            ["rationale", judge?.rationale && <span className="review-rationale">{judge.rationale}</span>],
-            ["status", s.status],
-            ["created", formatNs(s.created_at)],
+            [
+              t("knowledge.review.meta.audit"),
+              audit && <span className={`review-audit ${audit}`}>{t(`knowledge.review.audit.${audit}`)}</span>,
+            ],
+            [t("knowledge.review.meta.rationale"), judge?.rationale && <span className="review-rationale">{judge.rationale}</span>],
+            [t("knowledge.review.meta.status"), s.status && t.dynamic(`knowledge.review.status.${s.status}`, s.status)],
+            [t("knowledge.review.meta.created"), formatNs(s.created_at)],
           ]}
         />
-        <section className="review-evidence" ref={evidenceRef} tabIndex={-1} aria-label="evidence">
-          <div className="console-section-label">evidence</div>
+        <section className="review-evidence" ref={evidenceRef} tabIndex={-1} aria-label={t("knowledge.review.proposal.evidenceLabel")}>
+          <div className="console-section-label">{t("knowledge.review.proposal.evidenceLabel")}</div>
           {quotes.length === 0 ? (
-            <p className="settings-muted">none</p>
+            <p className="settings-muted">{t("knowledge.review.proposal.noEvidence")}</p>
           ) : (
             <ul>
               {quotes.map((q) => (
                 <li key={q.id}>
-                  &ldquo;{q.quote}&rdquo;
-                  {q.part === "title" && <span className="review-part"> (title)</span>}
-                  {q.stale && <span className="review-stale"> (source changed)</span>}
+                  “{q.quote}”
+                  {q.part === "title" && <span className="review-part"> {t("knowledge.review.quote.title")}</span>}
+                  {q.stale && <span className="review-stale"> {t("knowledge.review.quote.stale")}</span>}
                 </li>
               ))}
-              {more > 0 && <li className="settings-muted-inline">+{more} more</li>}
+              {more > 0 && <li className="settings-muted-inline">{t("knowledge.review.proposal.more", { count: more })}</li>}
             </ul>
           )}
         </section>
@@ -161,23 +168,25 @@ export function GroupDetail({
   onSelectShown: () => void;
   onFocus: (id: string) => void;
 }) {
+  const t = useKnowledgeT();
+  const fmt = useFormat();
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: groupLabel(g) }]}
+        crumbs={[{ label: groupLabel(g, t) }]}
         actions={
           g.filter ? (
             <>
               {rows.length > 0 && (
-                <button type="button" onClick={onSelectShown} title="Check the proposals loaded in this group">
-                  select shown
+                <button type="button" onClick={onSelectShown} title={t("knowledge.review.group.selectShownTitle")}>
+                  {t("knowledge.review.group.selectShown")}
                 </button>
               )}
               <button type="button" className="console-primary" disabled={busy} onClick={onAccept}>
-                Accept group
+                {t("knowledge.review.group.accept")}
               </button>
               <button type="button" className="danger" disabled={busy} onClick={onReject}>
-                Reject group…
+                {t("knowledge.review.group.reject")}
               </button>
             </>
           ) : undefined
@@ -186,27 +195,29 @@ export function GroupDetail({
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["proposals", g.count.toLocaleString("en-US")],
-            ["kind", <code>{g.kind || "(no kind)"}</code>],
-            ["method", g.method || "(no method)"],
-            ["under", g.fromPathPrefix || "(not filed)"],
-            ["judge", g.judgeVerdict ? <span className={`review-judge ${g.judgeVerdict}`}>{g.judgeVerdict}</span> : "not judged"],
+            [t("knowledge.review.meta.proposals"), fmt.number(g.count)],
+            [t("knowledge.review.meta.kind"), <code>{g.kind || t("knowledge.review.group.noKind")}</code>],
+            [t("knowledge.review.meta.method"), g.method || t("knowledge.review.group.noMethod")],
+            [t("knowledge.review.meta.under"), g.fromPathPrefix || t("knowledge.review.group.notFiled")],
+            [
+              t("knowledge.review.meta.judge"),
+              g.judgeVerdict ? (
+                <span className={`review-judge ${g.judgeVerdict}`}>{verdictWord(t, g.judgeVerdict)}</span>
+              ) : (
+                t("knowledge.review.group.notJudged")
+              ),
+            ],
           ]}
         />
         {!g.filter && (
-          <p className="settings-muted">
-            The server sent no filter for this group, so it cannot be listed or ruled on its own here.
-            Switch to the list view to rule its rows.
-          </p>
+          <p className="settings-muted">{t("knowledge.review.group.noFilter")}</p>
         )}
         {g.filter && (
-          <p className="settings-help">
-            A group ruling is counted first: you confirm the number it takes before anything is ruled.
-          </p>
+          <p className="settings-help">{t("knowledge.review.group.countedFirst")}</p>
         )}
         {rows.length > 0 && (
           <>
-            <div className="console-section-label">sample</div>
+            <div className="console-section-label">{t("knowledge.review.group.sample")}</div>
             <ul className="review-sample">
               {rows.slice(0, SAMPLE).map((s) => (
                 <li key={s.id}>
@@ -216,7 +227,9 @@ export function GroupDetail({
                 </li>
               ))}
               {g.count > SAMPLE && (
-                <li className="settings-muted-inline">+{(g.count - Math.min(rows.length, SAMPLE)).toLocaleString("en-US")} more</li>
+                <li className="settings-muted-inline">
+                  {t("knowledge.review.proposal.more", { count: g.count - Math.min(rows.length, SAMPLE) })}
+                </li>
               )}
             </ul>
           </>
@@ -248,29 +261,28 @@ export function SelectionDetail({
 }) {
   // A ruling names at most `limit` statements by id; more is a filter's job.
   const tooMany = count > limit;
+  const t = useKnowledgeT();
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: `${count.toLocaleString("en-US")} selected` }]}
+        crumbs={[{ label: t("knowledge.review.selected.crumb", { count }) }]}
         actions={
           <>
             <button type="button" onClick={onClear}>
-              Clear
+              {t("knowledge.review.selected.clear")}
             </button>
             <button type="button" className="console-primary" disabled={busy || tooMany} onClick={onAccept}>
-              Accept selected
+              {t("knowledge.review.selected.accept")}
             </button>
             <button type="button" className="danger" disabled={busy || tooMany} onClick={onReject}>
-              Reject selected…
+              {t("knowledge.review.selected.reject")}
             </button>
           </>
         }
       />
       <div className="console-detail-body">
         {tooMany && (
-          <p className="review-warn">
-            At most {limit.toLocaleString("en-US")} by hand; use a group or all matching.
-          </p>
+          <p className="review-warn">{t("knowledge.review.selected.tooMany", { count: limit })}</p>
         )}
         <ul className="review-sample">
           {rows.map((s) => (

@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -231,5 +232,48 @@ func TestSurface_RefusesWithoutItsGrantSwitchOrSurface(t *testing.T) {
 	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`)
 	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game"}`); refusalClass(res) != "exists" {
 		t.Errorf("a second surface on one workspace: %s", res.Text)
+	}
+}
+
+// A surface's page ended by Workspace op=unexpose of its port, not by
+// Surface op=close, takes its channels with it: left declared with no live
+// tree, the link would no longer refuse a program on them.
+func TestSurface_UnexposingItsPortDropsItsChannels(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`)
+	f.mustOK(t, ctx, fmt.Sprintf(`{"op":"unexpose","name":"game","port":%d}`, surfacePort))
+	r := f.row(t, ctx, "game")
+	if r.Channels != nil {
+		t.Fatalf("after the unexpose the workspace declares %v, want none", *r.Channels)
+	}
+	if a := f.link.Serve(context.Background(), r, workspacelink.Call{Name: wsspec.LinkCallPublish, Channel: "events",
+		Body: []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)}); a.Status == http.StatusAccepted {
+		t.Errorf("a program published on the closed surface's channel: %d %s", a.Status, a.Body)
+	}
+}
+
+// A surface refused because the workspace declares a channel of its own
+// under a surface's name leaves that declaration as it was: the refusal's
+// rollback must not drop the workspace's own channels.
+func TestSurface_AConflictRefusalKeepsTheWorkspacesOwnChannels(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"own","channels":{"events":{"from":"app"},"progress":{"from":"app"}}}`)
+	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"own","tree":`+gameTree+`}`); refusalClass(res) != "conflict" {
+		t.Fatalf("open on a workspace declaring events: %s", res.Text)
+	}
+	r := f.row(t, ctx, "own")
+	if r.Channels == nil {
+		t.Fatal("the refusal dropped the workspace's whole declaration")
+	}
+	for _, ch := range []string{"events", "progress"} {
+		if _, ok := (*r.Channels)[ch]; !ok {
+			t.Errorf("the refusal dropped the workspace's own %q: %v", ch, *r.Channels)
+		}
+	}
+	if live, _ := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", r.ID); len(live) != 0 {
+		t.Errorf("the refused surface left %d live exposures", len(live))
 	}
 }

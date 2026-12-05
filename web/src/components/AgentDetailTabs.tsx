@@ -8,6 +8,8 @@ import {
   listMemoryEntries,
   listRunInterrupts,
 } from "../api";
+import { useFormat } from "@loomcycle/i18n";
+import { useAgentsT } from "../i18n/agents";
 
 // AgentDetailTabs is the per-agent sub-tab strip + the three new
 // scoped-view components (Memory / Interrupts / Channels) that
@@ -48,10 +50,11 @@ export interface AgentTabStripProps {
 const TABS: readonly AgentTab[] = ["transcript", "memory", "interrupts", "channels"];
 
 export function AgentTabStrip({ tab, onChange, hidden = [] }: AgentTabStripProps) {
+  const t = useAgentsT();
   return (
-    <div className="agent-tabs" role="tablist" aria-label="agent detail tabs">
-      {TABS.filter((t) => !hidden.includes(t)).map((t) => (
-        <TabBtn key={t} label={t} tab={t} current={tab} onChange={onChange} />
+    <div className="agent-tabs" role="tablist" aria-label={t("agents.tabs.aria")}>
+      {TABS.filter((x) => !hidden.includes(x)).map((x) => (
+        <TabBtn key={x} label={t(`agents.tabs.${x}`)} tab={x} current={tab} onChange={onChange} />
       ))}
     </div>
   );
@@ -86,6 +89,8 @@ function TabBtn({
 const MEMORY_LIMIT = 100;
 
 export function MemoryTab({ agentName }: { agentName: string }) {
+  const t = useAgentsT();
+  const f = useFormat();
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -112,18 +117,18 @@ export function MemoryTab({ agentName }: { agentName: string }) {
   }, [agentName]);
 
   if (!agentName) {
-    return <div className="empty-state">Agent name unknown — cannot scope memory query.</div>;
+    return <div className="empty-state">{t("agents.tabs.memory.noName")}</div>;
   }
   if (err) {
-    return <div className="error-banner">Failed to load memory: {err}</div>;
+    return <div className="error-banner">{t("agents.tabs.memory.failed", { error: err })}</div>;
   }
   if (loading) {
-    return <div className="loading-indicator">loading memory entries…</div>;
+    return <div className="loading-indicator">{t("agents.tabs.memory.loading")}</div>;
   }
   if (entries.length === 0) {
     return (
       <div className="empty-state">
-        No memory entries in <code className="mono">scope=agent / scope_id={agentName}</code>.
+        {t.rich("agents.tabs.memory.empty", { scope: <code className="mono">scope=agent / scope_id={agentName}</code> })}
       </div>
     );
   }
@@ -132,7 +137,7 @@ export function MemoryTab({ agentName }: { agentName: string }) {
       <div className="agent-tab-meta">
         <span>scope=agent</span>
         <span>scope_id={agentName}</span>
-        <span>{entries.length} entries</span>
+        <span>{t("agents.tabs.memory.count", { count: entries.length })}</span>
       </div>
       <ul className="memory-entry-list">
         {entries.map((e) => (
@@ -142,15 +147,17 @@ export function MemoryTab({ agentName }: { agentName: string }) {
               {tryPretty(e.value)}
             </pre>
             <div className="memory-entry-meta">
-              updated {new Date(e.updated_at).toLocaleString()}
+              {t("agents.tabs.updated", { time: f.dateTime(e.updated_at) })}
             </div>
           </li>
         ))}
       </ul>
       {entries.length >= MEMORY_LIMIT && (
         <div className="agent-tab-note">
-          Showing first {MEMORY_LIMIT} entries. For the full picker (search +
-          edit), open <a href="/ui/memory">memory</a>.
+          {t.rich("agents.tabs.memory.first", {
+            limit: MEMORY_LIMIT,
+            link: <a href="/ui/memory">{t("agents.tabs.memory.link")}</a>,
+          })}
         </div>
       )}
     </div>
@@ -160,6 +167,8 @@ export function MemoryTab({ agentName }: { agentName: string }) {
 // ---- Interrupts tab: scoped to the run_id of the agent ----
 
 export function InterruptsTab({ runID }: { runID: string }) {
+  const t = useAgentsT();
+  const f = useFormat();
   const [interrupts, setInterrupts] = useState<InterruptRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -188,18 +197,18 @@ export function InterruptsTab({ runID }: { runID: string }) {
   }, [runID]);
 
   if (!runID) {
-    return <div className="empty-state">Run id unknown — cannot scope interrupt query.</div>;
+    return <div className="empty-state">{t("agents.tabs.interrupts.noRun")}</div>;
   }
   if (err) {
-    return <div className="error-banner">Failed to load interrupts: {err}</div>;
+    return <div className="error-banner">{t("agents.tabs.interrupts.failed", { error: err })}</div>;
   }
   if (loading) {
-    return <div className="loading-indicator">loading interrupts…</div>;
+    return <div className="loading-indicator">{t("agents.tabs.interrupts.loading")}</div>;
   }
   if (interrupts.length === 0) {
     return (
       <div className="empty-state">
-        No interrupts on run <code className="mono">{runID}</code>.
+        {t.rich("agents.tabs.interrupts.empty", { run: <code className="mono">{runID}</code> })}
       </div>
     );
   }
@@ -207,7 +216,7 @@ export function InterruptsTab({ runID }: { runID: string }) {
     <div className="agent-tab-body">
       <div className="agent-tab-meta">
         <span>run_id={runID}</span>
-        <span>{interrupts.length} interrupts</span>
+        <span>{t("agents.tabs.interrupts.count", { count: interrupts.length })}</span>
       </div>
       <ul className="interrupt-list">
         {interrupts.map((it) => (
@@ -220,20 +229,22 @@ export function InterruptsTab({ runID }: { runID: string }) {
             {it.question && <div className="interrupt-question">{it.question}</div>}
             {it.answer && (
               <div className="interrupt-answer">
-                <span className="agent-tab-meta-key">answer:</span> {it.answer}
+                <span className="agent-tab-meta-key">{t("agents.tabs.interrupts.answer")}</span> {it.answer}
               </div>
             )}
             <div className="agent-tab-meta">
-              <span>created {new Date(it.created_at).toLocaleString()}</span>
+              <span>{t("agents.tabs.interrupts.created", { time: f.dateTime(it.created_at) })}</span>
               {it.resolved_at && (
-                <span>resolved {new Date(it.resolved_at).toLocaleString()}</span>
+                <span>{t("agents.tabs.interrupts.resolved", { time: f.dateTime(it.resolved_at) })}</span>
               )}
             </div>
           </li>
         ))}
       </ul>
       <div className="agent-tab-note">
-        To resolve a pending interrupt, open <a href="/ui/interrupts">interrupts</a>.
+        {t.rich("agents.tabs.interrupts.note", {
+          link: <a href="/ui/interrupts">{t("agents.tabs.interrupts.link")}</a>,
+        })}
       </div>
     </div>
   );
@@ -242,6 +253,8 @@ export function InterruptsTab({ runID }: { runID: string }) {
 // ---- Channels tab: scope=agent cursors for this agent name ----
 
 export function ChannelsTab({ agentName }: { agentName: string }) {
+  const t = useAgentsT();
+  const f = useFormat();
   const [channels, setChannels] = useState<ChannelCursorEntry[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -268,18 +281,18 @@ export function ChannelsTab({ agentName }: { agentName: string }) {
   }, [agentName]);
 
   if (!agentName) {
-    return <div className="empty-state">Agent name unknown — cannot scope channel query.</div>;
+    return <div className="empty-state">{t("agents.tabs.channels.noName")}</div>;
   }
   if (err) {
-    return <div className="error-banner">Failed to load channels: {err}</div>;
+    return <div className="error-banner">{t("agents.tabs.channels.failed", { error: err })}</div>;
   }
   if (loading) {
-    return <div className="loading-indicator">loading channels…</div>;
+    return <div className="loading-indicator">{t("agents.tabs.channels.loading")}</div>;
   }
   if (channels.length === 0) {
     return (
       <div className="empty-state">
-        Agent <code className="mono">{agentName}</code> has no channel cursors.
+        {t.rich("agents.tabs.channels.empty", { agent: <code className="mono">{agentName}</code> })}
       </div>
     );
   }
@@ -288,7 +301,7 @@ export function ChannelsTab({ agentName }: { agentName: string }) {
       <div className="agent-tab-meta">
         <span>scope=agent</span>
         <span>scope_id={agentName}</span>
-        <span>{channels.length} channels</span>
+        <span>{t("agents.tabs.channels.count", { count: channels.length })}</span>
       </div>
       <ul className="channel-cursor-list">
         {channels.map((c) => (
@@ -296,16 +309,17 @@ export function ChannelsTab({ agentName }: { agentName: string }) {
             <div className="channel-cursor-name mono">{c.channel}</div>
             <div className="channel-cursor-meta">
               <span className="mono" title={c.cursor}>
-                cursor: {shortCursor(c.cursor)}
+                {t("agents.tabs.channels.cursor", { cursor: shortCursor(c.cursor) })}
               </span>
-              <span>updated {new Date(c.updated_at).toLocaleString()}</span>
+              <span>{t("agents.tabs.updated", { time: f.dateTime(c.updated_at) })}</span>
             </div>
           </li>
         ))}
       </ul>
       <div className="agent-tab-note">
-        To inspect channel content + recent messages, open{" "}
-        <a href="/ui/channels">channels</a>.
+        {t.rich("agents.tabs.channels.note", {
+          link: <a href="/ui/channels">{t("agents.tabs.channels.link")}</a>,
+        })}
       </div>
     </div>
   );

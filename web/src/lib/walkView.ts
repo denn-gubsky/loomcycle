@@ -55,15 +55,28 @@ export function walkVarsOf(walk: Pick<Agent, "spec">): [string, string][] {
 /** graphCaption says which definition the walk's graph is drawn from: the
  *  version the walk recorded, or — for a walk that recorded none — whatever
  *  is active now. */
-export function graphCaption(team: WalkTeam | undefined): string {
+export function graphCaption(team: WalkTeam | undefined, m: WalkMessages = ENGLISH_WALK): string {
   if (!team) return "";
-  if (team.defId) {
-    return team.version
-      ? `Drawn from version ${team.version} of the team's definition, the version this walk ran.`
-      : "Drawn from the version of the team's definition this walk ran.";
-  }
-  return "Drawn from the team's current definition. This walk started before walks recorded the version they ran, so a team changed since it started can show states the walk did not have.";
+  if (team.defId) return team.version ? m.captionVersion(team.version) : m.captionRan();
+  return m.captionCurrent();
 }
+
+/** The walk view's text from this file, in the page's language. ENGLISH_WALK
+ *  is the default. */
+export interface WalkMessages {
+  captionVersion(version: number): string;
+  captionRan(): string;
+  captionCurrent(): string;
+  ttlInvalid(): string;
+}
+
+export const ENGLISH_WALK: WalkMessages = {
+  captionVersion: (version) => `Drawn from version ${version} of the team's definition, the version this walk ran.`,
+  captionRan: () => "Drawn from the version of the team's definition this walk ran.",
+  captionCurrent: () =>
+    "Drawn from the team's current definition. This walk started before walks recorded the version they ran, so a team changed since it started can show states the walk did not have.",
+  ttlInvalid: () => "review deadline must be a whole number of seconds (0 = none)",
+};
 
 /** One run as the walk view needs it. */
 export interface WalkRunRow {
@@ -556,25 +569,14 @@ export function holdSecondsLeft(expiresAt: string | undefined, nowMs: number): n
   return Math.max(0, Math.floor((t - nowMs) / 1000));
 }
 
-export function countdownLabel(seconds: number): string {
-  if (seconds <= 0) return "expiring";
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  const ss = String(s).padStart(2, "0");
-  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
-  return m > 0 ? `${m}m ${ss}s` : `${s}s`;
-}
-
-export function durationLabel(startedAt: string | undefined, endedAt: string | number | undefined): string {
-  if (!startedAt || endedAt === undefined) return "";
+/** durationMs is how long a run took (or has taken, given now as endedAt);
+ *  undefined when either end is missing or unreadable. */
+export function durationMs(startedAt: string | undefined, endedAt: string | number | undefined): number | undefined {
+  if (!startedAt || endedAt === undefined) return undefined;
   const a = Date.parse(startedAt);
   const b = typeof endedAt === "number" ? endedAt : Date.parse(endedAt);
-  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return "";
-  const ms = b - a;
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return undefined;
+  return b - a;
 }
 
 /** The HTTP status an api.ts call failed with ("403 Forbidden: …"), if any. */
@@ -596,10 +598,13 @@ export function parseBreakpointList(text: string): string[] {
 }
 
 /** The review-deadline field → whole seconds (0 = no deadline). */
-export function parseReviewTTL(text: string): { ok: true; seconds: number } | { ok: false; error: string } {
+export function parseReviewTTL(
+  text: string,
+  m: WalkMessages = ENGLISH_WALK,
+): { ok: true; seconds: number } | { ok: false; error: string } {
   const t = text.trim();
   if (t === "") return { ok: true, seconds: 0 };
-  if (!/^\d+$/.test(t)) return { ok: false, error: "review deadline must be a whole number of seconds (0 = none)" };
+  if (!/^\d+$/.test(t)) return { ok: false, error: m.ttlInvalid() };
   return { ok: true, seconds: Number(t) };
 }
 

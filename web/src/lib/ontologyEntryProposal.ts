@@ -5,17 +5,24 @@
 
 import type { OntologyProposal, OntologyResponse, OntologySignals, ProposedEntry } from "../api";
 import type { OntologyPlanResult } from "./ontologyRetirePlan";
-
-const SIGNAL_LABELS: Record<string, string> = {
-  undeclared_type: "type in use that no class declares",
-  undeclared_kind: "relation kind in use that no relation declares",
-  invalid_ends: "statements whose ends the kind does not admit",
-};
+import type { KnowledgeT } from "../i18n/knowledge";
+import { englishKnowledgeT } from "./ontologyText";
 
 // entrySignalLabel names the building signal a proposal answers; "" for none.
-export function entrySignalLabel(signal?: string): string {
-  if (!signal) return "";
-  return SIGNAL_LABELS[signal] ?? signal;
+export function entrySignalLabel(signal?: string, tr: KnowledgeT = englishKnowledgeT): string {
+  switch (signal) {
+    case undefined:
+    case "":
+      return "";
+    case "undeclared_type":
+      return tr("knowledge.ontology.signal.undeclaredType");
+    case "undeclared_kind":
+      return tr("knowledge.ontology.signal.undeclaredKind");
+    case "invalid_ends":
+      return tr("knowledge.ontology.signal.invalidEnds");
+    default:
+      return signal;
+  }
 }
 
 export interface ProposalCounts {
@@ -52,15 +59,16 @@ export function proposalCounts(p: OntologyProposal, signals?: OntologySignals): 
   );
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 // proposalCountsText is the counts as one line.
-export function proposalCountsText(c: ProposalCounts): string {
+export function proposalCountsText(c: ProposalCounts, tr: KnowledgeT = englishKnowledgeT): string {
   const head =
     c.documents === undefined
-      ? plural(c.rows, "statement", "statements")
-      : `${plural(c.rows, "row", "rows")} in ${plural(c.documents, "document", "documents")}`;
-  return `${head} · ${c.tenant} in the tenant scope, ${c.other} in other scopes`;
+      ? tr("knowledge.ontology.counts.statements", { count: c.rows })
+      : tr("knowledge.ontology.counts.rowsIn", {
+          rows: tr("knowledge.ontology.counts.rows", { count: c.rows }),
+          documents: tr("knowledge.ontology.counts.documents", { count: c.documents }),
+        });
+  return tr("knowledge.ontology.counts.line", { head, tenant: c.tenant, other: c.other });
 }
 
 // entryDirectiveLines is the proposed directives as the document would carry them.
@@ -77,27 +85,43 @@ const countName = (k: string) => k.replace(/_/g, " ");
 
 // entryPlanText is the plan as filed: its risk and the tenant-scope rows that would
 // become declared.
-export function entryPlanText(plan: NonNullable<ProposedEntry["plan"]>): string {
+export function entryPlanText(plan: NonNullable<ProposedEntry["plan"]>, tr: KnowledgeT = englishKnowledgeT): string {
   const declared = Object.entries(plan.would_declare ?? {})
     .filter(([, n]) => n > 0)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, n]) => `${countName(k)} ${n}`);
-  return `risk ${plan.risk || "none"} · ${
-    declared.length > 0 ? `would become declared: ${declared.join(", ")}` : "nothing stored would become declared"
-  } (tenant scope, when filed)`;
+  return tr("knowledge.ontology.plan.filed", {
+    risk: tr("knowledge.ontology.plan.risk", { risk: plan.risk || "none" }),
+    declared:
+      declared.length > 0
+        ? tr("knowledge.ontology.plan.wouldDeclare", { list: declared.join(", ") })
+        : tr("knowledge.ontology.plan.nothingDeclared"),
+  });
 }
 
 // replanText is a live plan of the proposal: the risk of its change and what it counts
 // across every scope.
-export function replanText(plan: OntologyPlanResult): string {
+export function replanText(plan: OntologyPlanResult, tr: KnowledgeT = englishKnowledgeT): string {
   const ch = plan.changes[0];
-  if (!ch) return "The plan lists no change.";
+  if (!ch) return tr("knowledge.ontology.plan.noChange");
   const counts = Object.entries(ch.counts)
     .filter(([, c]) => c.n > 0)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, c]) => `${countName(k)} ${c.n} (${c.tenant_scope} tenant, ${c.other_scopes ?? 0} other)`);
-  const parts = [`risk ${ch.risk}`, counts.length > 0 ? `would become declared: ${counts.join(", ")}` : "nothing stored would become declared"];
-  if (!plan.complete) parts.push(`not every scope counted (${plan.scopes_skipped ?? 0} skipped)`);
+    .map(([k, c]) =>
+      tr("knowledge.ontology.plan.countScopes", {
+        name: countName(k),
+        n: c.n,
+        tenant: c.tenant_scope,
+        other: c.other_scopes ?? 0,
+      }),
+    );
+  const parts = [
+    tr("knowledge.ontology.plan.risk", { risk: ch.risk }),
+    counts.length > 0
+      ? tr("knowledge.ontology.plan.wouldDeclare", { list: counts.join(", ") })
+      : tr("knowledge.ontology.plan.nothingDeclared"),
+  ];
+  if (!plan.complete) parts.push(tr("knowledge.ontology.plan.notEveryScope", { skipped: plan.scopes_skipped ?? 0 }));
   return parts.join(" · ");
 }
 

@@ -171,10 +171,33 @@ export function chunkPickerEnabled(field: FormField, values: FormValues): boolea
   return typeof doc === "string" && doc.trim() !== "";
 }
 
+/** The refusals below, in the page's language. ENGLISH_START is the default. */
+export interface StartMessages {
+  notANumber(label: string, value: string): string;
+  notJson(label: string): string;
+  tooLong(bytes: number, max: number): string;
+  braces(): string;
+  secret(): string;
+  variable(name: string, problem: string): string;
+}
+
+export const ENGLISH_START: StartMessages = {
+  notANumber: (label, value) => `${label}: "${value}" is not a number`,
+  notJson: (label) => `${label}: not valid JSON`,
+  tooLong: (bytes, max) => `${bytes} bytes, more than the maximum ${max}`,
+  braces: () => "may not contain {{ or }}",
+  secret: () => "may not name the credentials namespace",
+  variable: (name, problem) => `Variable ${name}: ${problem}`,
+};
+
 // buildInput turns the filled-in form into the walk's input string (a JSON
 // object). Empty fields are omitted; a number or JSON box that does not parse
 // is reported here because there is no value to send for it.
-export function buildInput(fields: FormField[], values: FormValues): { ok: true; input: string } | { ok: false; error: string } {
+export function buildInput(
+  fields: FormField[],
+  values: FormValues,
+  m: StartMessages = ENGLISH_START,
+): { ok: true; input: string } | { ok: false; error: string } {
   const out: Obj = {};
   for (const f of fields) {
     const v = values[f.name];
@@ -188,7 +211,7 @@ export function buildInput(fields: FormField[], values: FormValues): { ok: true;
       case "number":
       case "integer": {
         const n = Number(s);
-        if (!Number.isFinite(n)) return { ok: false, error: `${f.label}: "${s}" is not a number` };
+        if (!Number.isFinite(n)) return { ok: false, error: m.notANumber(f.label, s) };
         out[f.name] = n;
         break;
       }
@@ -201,7 +224,7 @@ export function buildInput(fields: FormField[], values: FormValues): { ok: true;
         try {
           out[f.name] = JSON.parse(s);
         } catch {
-          return { ok: false, error: `${f.label}: not valid JSON` };
+          return { ok: false, error: m.notJson(f.label) };
         }
         break;
       default:
@@ -253,11 +276,11 @@ export function initialVarValues(fields: VarField[]): VarValues {
 }
 
 /** varValueProblem says why the server would refuse a value, or undefined. */
-export function varValueProblem(value: string): string | undefined {
+export function varValueProblem(value: string, m: StartMessages = ENGLISH_START): string | undefined {
   const bytes = new TextEncoder().encode(value).length;
-  if (bytes > MAX_VAR_VALUE_BYTES) return `${bytes} bytes, more than the maximum ${MAX_VAR_VALUE_BYTES}`;
-  if (value.includes("{{") || value.includes("}}")) return "may not contain {{ or }}";
-  if (SECRET_NAMESPACES.some((ns) => value.includes(ns))) return "may not name the credentials namespace";
+  if (bytes > MAX_VAR_VALUE_BYTES) return m.tooLong(bytes, MAX_VAR_VALUE_BYTES);
+  if (value.includes("{{") || value.includes("}}")) return m.braces();
+  if (SECRET_NAMESPACES.some((ns) => value.includes(ns))) return m.secret();
   return undefined;
 }
 
@@ -267,13 +290,14 @@ export function varValueProblem(value: string): string | undefined {
 export function buildVars(
   fields: VarField[],
   values: VarValues,
+  m: StartMessages = ENGLISH_START,
 ): { ok: true; vars?: Record<string, string> } | { ok: false; error: string } {
   const out: Record<string, string> = {};
   for (const f of fields) {
     const v = values[f.name] ?? f.defaultValue;
     if (v === f.defaultValue) continue;
-    const problem = varValueProblem(v);
-    if (problem) return { ok: false, error: `Variable ${f.name}: ${problem}` };
+    const problem = varValueProblem(v, m);
+    if (problem) return { ok: false, error: m.variable(f.name, problem) };
     out[f.name] = v;
   }
   return { ok: true, vars: Object.keys(out).length > 0 ? out : undefined };

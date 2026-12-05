@@ -4,6 +4,7 @@ import { useFocusTenant, usePrincipal, useUserId } from "../components/Layout";
 import DocumentAssistantPanel from "../components/DocumentAssistantPanel";
 import { startRun, type DocScope } from "../api";
 import { canRegenerateAnnotations, regenerateAnnotation } from "../lib/annotationRegen";
+import { useKnowledgeT } from "../i18n/knowledge";
 
 // PathTreeView is a thin wrapper around the standalone <PathExplorer> component
 // from @loomcycle/explorer (RFC AZ). The full Path VFS console — the dirent tree
@@ -45,6 +46,7 @@ const cookieFetch: typeof fetch = async (input, init) => {
 const UniverseNavigatorPane = lazy(() => import("../components/UniverseNavigatorPane"));
 
 export default function PathTreeView() {
+  const t = useKnowledgeT();
   const principal = usePrincipal();
   const userId = useUserId();
   const focusTenant = useFocusTenant();
@@ -83,7 +85,7 @@ export default function PathTreeView() {
         />
       )}
       renderNavigator={(ctx) => (
-        <Suspense fallback={<div className="empty">Loading the star map…</div>}>
+        <Suspense fallback={<div className="empty">{t("knowledge.paths.loadingStars")}</div>}>
           <UniverseNavigatorPane ctx={ctx} fetchFn={cookieFetch} />
         </Suspense>
       )}

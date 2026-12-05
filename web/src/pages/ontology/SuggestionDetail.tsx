@@ -1,4 +1,5 @@
 import type { OntologyProposal, OntologySignals } from "../../api";
+import { useKnowledgeT } from "../../i18n/knowledge";
 import { proposedChangeText } from "../../lib/ontologyProposedChange";
 import { proposalKind } from "./proposalKind";
 import { EntryProposalDetail, ProposedSchemeDetail } from "./SuggestionParts";
@@ -24,18 +25,19 @@ export default function SuggestionDetail({
   onAccept: () => void;
   onReject: () => void;
 }) {
+  const t = useKnowledgeT();
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: "suggestions", onClick: onSelectSection }, { label: p.name }]}
+        crumbs={[{ label: t("knowledge.ontology.tab.suggestions"), onClick: onSelectSection }, { label: p.name }]}
         actions={
           decides ? (
             <>
               <button type="button" className="console-primary" disabled={busy} onClick={onAccept}>
-                accept
+                {t("knowledge.ontology.suggestion.accept")}
               </button>
               <button type="button" disabled={busy} onClick={onReject}>
-                reject
+                {t("knowledge.ontology.suggestion.reject")}
               </button>
             </>
           ) : undefined
@@ -44,14 +46,12 @@ export default function SuggestionDetail({
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["would become", proposalKind(p)],
-            ["under", p.parent && <code>{p.parent}</code>],
-            ["fields", p.fields && p.fields.length > 0 && p.fields.join(", ")],
+            [t("knowledge.ontology.meta.wouldBecome"), proposalKind(p, t)],
+            [t("knowledge.ontology.meta.under"), p.parent && <code>{p.parent}</code>],
+            [t("knowledge.ontology.meta.fields"), p.fields && p.fields.length > 0 && p.fields.join(", ")],
             [
-              "status",
-              decides
-                ? "not in force until you accept — accepting keeps it exactly where it sits in the document"
-                : "not in force until a tenant operator accepts it",
+              t("knowledge.ontology.meta.status"),
+              decides ? t("knowledge.ontology.suggestion.statusDecides") : t("knowledge.ontology.suggestion.statusMember"),
             ],
           ]}
         />
@@ -59,12 +59,12 @@ export default function SuggestionDetail({
         {p.entry && <EntryProposalDetail p={p} entry={p.entry} signals={signals} decides={decides} />}
         {p.body && p.entry && (
           <details className="settings-help">
-            <summary>The proposal&rsquo;s text</summary>
+            <summary>{t("knowledge.ontology.suggestion.text")}</summary>
             <pre className="ontology-evidence">{p.body.trim()}</pre>
           </details>
         )}
         {p.scheme && <ProposedSchemeDetail scheme={p.scheme} />}
-        {p.change && <pre className="ontology-evidence">{proposedChangeText(p.change)}</pre>}
+        {p.change && <pre className="ontology-evidence">{proposedChangeText(p.change, t)}</pre>}
       </div>
     </div>
   );

@@ -1,5 +1,7 @@
 import type { ProposedChange } from "../api";
 import type { OntologyPlanResult } from "./ontologyRetirePlan";
+import type { KnowledgeT } from "../i18n/knowledge";
+import { englishKnowledgeT } from "./ontologyText";
 
 /** One change the plan route takes (POST /v1/_ontology/plan): a direct change of an
  *  entry, or an open proposal by its chunk id (RFC GQ P4.3), which the runtime plans as
@@ -12,8 +14,15 @@ export type OntologyPlanChange =
 
 // changeConfirmText is what the operator reads before accepting a change proposal: the
 // change, and what the plan found resting on it.
-export function changeConfirmText(c: ProposedChange, plan: OntologyPlanResult | null): string {
-  const lines = [`Accept this change to the ${c.kind} "${c.target_name}"?`, proposedChangeText(c)];
+export function changeConfirmText(
+  c: ProposedChange,
+  plan: OntologyPlanResult | null,
+  tr: KnowledgeT = englishKnowledgeT,
+): string {
+  const lines = [
+    tr("knowledge.ontology.change.acceptConfirm", { kind: c.kind, name: c.target_name }),
+    proposedChangeText(c, tr),
+  ];
   // A proposal that renames and moves (or renames and edits) one entry plans as several
   // changes of that entry, each counting the same dependents: per entry take the largest
   // count of each kind, and sum only across different entries.
@@ -32,9 +41,14 @@ export function changeConfirmText(c: ProposedChange, plan: OntologyPlanResult | 
   const named = [...counts.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, n]) => `${k.replace(/_/g, " ")}: ${n}`);
-  if (plan) lines.push(named.length > 0 ? `What rests on it: ${named.join(", ")}.` : "Nothing rests on it.");
+  if (plan)
+    lines.push(
+      named.length > 0
+        ? tr("knowledge.ontology.change.restsOn", { list: named.join(", ") })
+        : tr("knowledge.ontology.change.nothingRests"),
+    );
   if (plan && !plan.complete) {
-    lines.push(`Not every scope could be counted (${plan.scopes_skipped ?? 0} skipped); the counts may be low.`);
+    lines.push(tr("knowledge.ontology.change.notCounted", { skipped: plan.scopes_skipped ?? 0 }));
   }
   return lines.join("\n");
 }
@@ -42,18 +56,19 @@ export function changeConfirmText(c: ProposedChange, plan: OntologyPlanResult | 
 // proposedChangeText is what a change or retire proposal (RFC GQ P4.1) would do to the
 // entry it names, one line per change, as plain text (rendered in a <pre>, so markup in
 // a name or value stays text).
-export function proposedChangeText(c: ProposedChange): string {
+export function proposedChangeText(c: ProposedChange, tr: KnowledgeT = englishKnowledgeT): string {
   if (c.op === "retire") {
-    return `retire the ${c.kind} ${c.target_name}: nothing new may use it; what uses it stays`;
+    return tr("knowledge.ontology.change.retire", { kind: c.kind, name: c.target_name });
   }
   const lines: string[] = [];
-  if (c.name) lines.push(`rename ${c.target_name} to ${c.name}`);
-  if (c.parent) lines.push(`move under ${c.parent_name || "the section"}`);
-  if (c.meaning) lines.push(`meaning: ${c.meaning}`);
+  if (c.name) lines.push(tr("knowledge.ontology.change.rename", { from: c.target_name, to: c.name }));
+  if (c.parent)
+    lines.push(tr("knowledge.ontology.change.move", { parent: c.parent_name || tr("knowledge.ontology.change.theSection") }));
+  if (c.meaning) lines.push(tr("knowledge.ontology.change.meaning", { meaning: c.meaning }));
   if (c.sets_directives) {
     const ds = c.directives ?? [];
     lines.push(
-      ds.length === 0 ? "directives: none (clears them)" : "directives:",
+      ds.length === 0 ? tr("knowledge.ontology.change.directivesNone") : tr("knowledge.ontology.change.directives"),
     );
     for (const d of ds)
       lines.push(`    @${d.name}${d.value ? " " + d.value : ""}`);
