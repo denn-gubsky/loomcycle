@@ -178,9 +178,14 @@ export default class Dial {
   component's (`publisher_kind: "component"`), never as the person's: your
   code may emit without a click of theirs. A component's events carry no
   `then`, and an `x-` node cannot `bind` or hold children.
-- It runs in a frame of its own, with no network and no access to the page:
+- It runs in a frame of its own, with no fetch and no access to the page:
   everything it needs comes in its props. The page sizes the frame to what
   the component draws, up to 2000 px high.
+- What it holds is not sealed in: the browser's content policy does not
+  govern WebRTC or DNS prefetch, so a component can leak its own props and
+  what the person types into it. It holds no credential of theirs. Do not
+  put in its props, or ask the person to type into it, anything that must
+  not leave the page.
 - The file is read when the page loads the component, at most 512 KiB, and
   only for a component your tree draws.
 

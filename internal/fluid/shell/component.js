@@ -1,10 +1,13 @@
 // The host of a FluidUI custom component (RFC HM §6, Amendment 3). This
 // document is the core's, the same for every surface, and is served from an
 // address that carries no credential: the component, the agent's own code,
-// runs here in an opaque origin of its own and can reach nothing but this
-// frame. Its source arrives from the surface's page by postMessage and is
+// runs here in an opaque origin of its own and cannot reach the page's
+// document. Its source arrives from the surface's page by postMessage and is
 // loaded from a blob, so neither its document nor its module address holds
-// the page's frame capability. The policy lets it connect nowhere.
+// the page's frame capability. The policy allows no fetch, frame or form;
+// CSP does not govern WebRTC, DNS prefetch or the frame navigating itself,
+// so a component can still leak what it holds (its props, what the person
+// types into it), but it holds no capability or credential.
 //
 // The module exports (default, or as Component) a class with mount(el,
 // props, api), update(props) and unmount(); api.emit(name, value) sends an

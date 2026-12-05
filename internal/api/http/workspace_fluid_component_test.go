@@ -86,11 +86,11 @@ func TestFluidComponent_RefusesAFileOverTheBound(t *testing.T) {
 	}
 }
 
-// The host document holds no credential and lets the component connect
-// nowhere: an opaque origin, its own script by hash and the module from a
-// blob, no connection, frame, form or base. It is served with no credential
-// even where the runtime asks one for everything else.
-func TestFluidComponent_TheHostIsStaticAndConnectsNowhere(t *testing.T) {
+// The host document holds no credential and lets the component fetch
+// nothing: an opaque origin, its own script by hash and the module from a
+// blob, no fetch, frame, form or base. It may be framed, and is served with
+// no credential even where the runtime asks one for everything else.
+func TestFluidComponent_TheHostIsStaticFramableAndFetchesNothing(t *testing.T) {
 	cfg := &config.Config{Env: config.Env{AuthToken: "test-token"}, Concurrency: config.Concurrency{MaxConcurrentRuns: 1, MaxQueueDepth: 1}}
 	srv := New(cfg, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), nil)
 	rec := httptest.NewRecorder()

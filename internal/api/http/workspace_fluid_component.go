@@ -9,7 +9,10 @@ package http
 //
 //   - The frame's document is the core's component host, served from an
 //     address with no credential in it (/v1/fluid/component-host), in an
-//     opaque origin of its own, under a policy that lets it connect nowhere.
+//     opaque origin of its own, under a policy that allows no fetch, frame
+//     or form (CSP does not govern WebRTC, DNS prefetch or the frame
+//     navigating itself: a component can leak its own props and what the
+//     person types into it, never a capability, since it holds none).
 //     The surface's page fetches the component's file through its own,
 //     authenticated, address and hands the source to the frame by
 //     postMessage; the frame loads it from a blob. So the component never

@@ -62,8 +62,10 @@ func ComponentHost() []byte { return componentHost }
 
 // ComponentHostPolicy is the component host's policy: an opaque origin of
 // its own, the host script by its hash and the component's module from a
-// blob, inline styles and pictures, and no connection, frame, form or base
-// anywhere. What the component draws it draws from its props.
+// blob, inline styles and pictures, and no fetch, frame, form or base
+// anywhere. What the component draws it draws from its props. CSP does not
+// govern WebRTC or DNS prefetch: a component can leak what it holds, which
+// is no capability or credential.
 var ComponentHostPolicy = func() string {
 	sum := sha256.Sum256([]byte(componentJS))
 	return "sandbox allow-scripts; default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
