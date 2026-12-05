@@ -1,4 +1,5 @@
 import type { AclBinding, GroupMember, TranscriptEvent } from "../api";
+import { englishAccessT, type AccessT } from "../i18n/access";
 
 // Group closure, binding labelling, the rollout-mode sentence and the /run
 // notice's tool list for the Access console, the Users page and the terminal.
@@ -131,20 +132,19 @@ export function bindingsForUser(
 
 export const ACL_MODES = ["compat", "shadow", "enforce"] as const;
 
-const MODE_SENTENCES: Record<string, string> = {
-  compat:
-    "compat — the token scopes decide as before; an explicit deny in a rule list bound to the caller is honoured on top of them.",
-  shadow:
-    "shadow — the token scopes still decide; the rule lists are evaluated alongside, and every disagreement is logged and audited.",
-  enforce:
-    "enforce — the rule lists decide: anything no rule allows is refused, and a request whose rules cannot be read is refused rather than admitted.",
-};
+const MODE_KEYS = {
+  compat: "access.acl.mode.compat",
+  shadow: "access.acl.mode.shadow",
+  enforce: "access.acl.mode.enforce",
+} as const;
 
-export function aclModeText(mode: string | undefined): { label: string; sentence: string } {
-  if (mode && MODE_SENTENCES[mode]) return { label: mode, sentence: MODE_SENTENCES[mode] };
+// aclModeText is the mode's label and its sentence; `t` translates the
+// sentence (English by default, for a caller outside React).
+export function aclModeText(mode: string | undefined, t: AccessT = englishAccessT): { label: string; sentence: string } {
+  if (mode && Object.hasOwn(MODE_KEYS, mode)) return { label: mode, sentence: t(MODE_KEYS[mode as keyof typeof MODE_KEYS]) };
   return {
-    label: mode || "unknown",
-    sentence: "The server did not report its access-control mode (open mode has no principal and no rules of its own).",
+    label: mode || t("access.acl.mode.unknown"),
+    sentence: t("access.acl.mode.unreported"),
   };
 }
 

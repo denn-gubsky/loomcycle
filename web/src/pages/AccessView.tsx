@@ -6,6 +6,7 @@ import TokenManager from "../components/TokenManager";
 import { visibleGroupItems } from "../components/navItems";
 import { hasTenantScope as principalHasTenantScope, surfacesOf } from "../lib/visibility";
 import UsersView from "./UsersView";
+import { useAccessT } from "../i18n/access";
 
 const ACL_TABS: ReadonlySet<string> = new Set<AccessTab>(["policies", "bindings", "simulator"]);
 
@@ -18,6 +19,7 @@ const ACL_TABS: ReadonlySet<string> = new Set<AccessTab>(["policies", "bindings"
 // An absent, unknown or not-permitted section opens the viewer's first one, so a
 // pasted link never lands on a page whose every call is refused.
 export default function AccessView() {
+  const t = useAccessT();
   const principal = usePrincipal();
   // A null principal = open mode / pre-resolution → admin-equivalent, as in
   // SectionPage; Layout renders this only once the principal has resolved.
@@ -35,11 +37,8 @@ export default function AccessView() {
     return (
       <div className="settings-view">
         <div className="settings-panel">
-          <h2>Access</h2>
-          <p className="settings-help">
-            Nothing here is available to your access level. Access administers a tenant's users and
-            permissions; your token holds neither.
-          </p>
+          <h2>{t("access.acl.view.title")}</h2>
+          <p className="settings-help">{t("access.acl.view.none")}</p>
         </div>
       </div>
     );

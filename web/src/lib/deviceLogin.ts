@@ -5,6 +5,8 @@
 // server log.
 
 import { UI_REQUEST_HEADER } from "./uiSession";
+import { type AccessT, englishAccessT } from "../i18n/access";
+import { accessSignin } from "../i18n/en/access/signin";
 
 export interface DeviceRequest {
   client_id: string;
@@ -59,15 +61,7 @@ export function userCodeFromHash(hash: string): string {
   return /^[A-Za-z]{4}-?[A-Za-z]{4}$/.test(raw) ? raw.toUpperCase() : "";
 }
 
-const messages: Record<string, string> = {
-  code_invalid: "That code is not valid or has expired. Check it, or start the login again on your device.",
-  too_many_attempts: "Too many wrong codes. Wait a few minutes and try again.",
-  device_not_allowed: "Your account cannot approve a device login here.",
-  session_required: "Sign in first, then come back to this page.",
-  device_login_disabled: "Device login is not enabled on this server.",
-  network: "The server could not be reached.",
-};
-
-export function deviceRefusalText(code: string): string {
-  return messages[code] ?? "That did not work. Try again.";
+export function deviceRefusalText(code: string, t: AccessT = englishAccessT): string {
+  const key = `access.signin.device.refusal.${code}`;
+  return Object.hasOwn(accessSignin, key) ? t(key as keyof typeof accessSignin) : t("access.signin.refusal.other");
 }

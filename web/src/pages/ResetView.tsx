@@ -12,6 +12,7 @@ import {
   resetInfo,
 } from "../lib/passwordGate";
 import { withPasskeyStepUp } from "../lib/passkeys";
+import { useAccessT } from "../i18n/access";
 
 // ResetView is loomcycle's page for a password reset link
 // (https://<server>/ui/reset#lcr_…). An account with an authenticator also
@@ -20,6 +21,7 @@ import { withPasskeyStepUp } from "../lib/passkeys";
 // and such an account is offered no new authenticator. Completing it signs this browser in and every other session
 // of the account out.
 export default function ResetView() {
+  const t = useAccessT();
   const [code] = useState(() => codeFromHash(window.location.hash));
   const [info, setInfo] = useState<ResetInfo | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
@@ -116,28 +118,28 @@ export default function ResetView() {
     <div className="login-page">
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">loomcycle</div>
-        <h1 className="login-title">Set a new password</h1>
+        <h1 className="login-title">{t("access.signin.reset.title")}</h1>
         {refusal && (
           <p className="login-error" role="alert">
-            {refusalText(refusal)}
+            {refusalText(refusal, t)}
           </p>
         )}
-        {info === null && !refusal && <p className="login-sub">Loading…</p>}
+        {info === null && !refusal && <p className="login-sub">{t("access.signin.loading")}</p>}
         {info && (
           <>
             {info.login && (
               <p className="login-sub">
-                For <strong>{info.login}</strong>
+                {t.rich("access.signin.reset.for", { login: <strong>{info.login}</strong> })}
               </p>
             )}
             <NewPasswordFields value={pw} confirm={pw2} onValue={setPw} onConfirm={setPw2} min={min} disabled={busy} />
-            {info.has_passkey && <p className="login-sub">You will confirm with your passkey.</p>}
+            {info.has_passkey && <p className="login-sub">{t("access.signin.confirmWithPasskey")}</p>}
             {info.has_totp && (
               <input
                 className="login-input"
                 autoComplete="one-time-code"
-                aria-label="Authenticator or recovery code"
-                placeholder="Code from your authenticator app, or a recovery code"
+                aria-label={t("access.signin.codeLabel")}
+                placeholder={t("access.signin.codePlaceholder")}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value)}
                 disabled={busy}
@@ -145,15 +147,15 @@ export default function ResetView() {
             )}
             {!info.has_totp && !info.require_mfa && info.totp && (
               <label className="login-check">
-                <input type="checkbox" checked={addTotp} onChange={(e) => setAddTotp(e.target.checked)} /> Also add an
-                authenticator app
+                <input type="checkbox" checked={addTotp} onChange={(e) => setAddTotp(e.target.checked)} />{" "}
+                {t("access.signin.reset.addTotp")}
               </label>
             )}
             {enrolling && info.totp && (
               <TotpEnrolBlock totp={info.totp} code={totpCode} onCode={setTotpCode} disabled={busy} />
             )}
             <button className="login-btn" type="submit" disabled={busy || !ready}>
-              Set password and sign in
+              {t("access.signin.reset.submit")}
             </button>
           </>
         )}

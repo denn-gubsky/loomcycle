@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { forgetHash } from "../lib/passwordGate";
 import { type DeviceRequest, decideDevice, deviceInfo, deviceRefusalText, userCodeFromHash } from "../lib/deviceLogin";
+import { useFormat } from "@loomcycle/i18n";
+import { useAccessT } from "../i18n/access";
 
 // DeviceView is /ui/device (RFC FA P5, RFC 8628): where a person approves a
 // device login a CLI or the MCP thin client started. It needs a Web UI session
@@ -30,6 +32,8 @@ function takeRememberedCode(): string {
 }
 
 export default function DeviceView() {
+  const t = useAccessT();
+  const fmt = useFormat();
   const [code, setCode] = useState("");
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [req, setReq] = useState<DeviceRequest | null>(null);
@@ -76,13 +80,13 @@ export default function DeviceView() {
 
   let body: React.ReactNode;
   if (signedIn === null) {
-    body = <p className="login-sub">Checking your session…</p>;
+    body = <p className="login-sub">{t("access.signin.device.checking")}</p>;
   } else if (!signedIn) {
     body = (
       <>
-        <p className="login-sub">Sign in first. You will come back here to approve the device.</p>
+        <p className="login-sub">{t("access.signin.device.signInFirst")}</p>
         <a className="login-btn" href="/ui/login?next=/ui/device">
-          Sign in
+          {t("access.signin.signIn")}
         </a>
       </>
     );
@@ -90,38 +94,46 @@ export default function DeviceView() {
     body = (
       <p className="login-sub">
         {done === "approved"
-          ? "Approved. You can return to your terminal; it signs in within a few seconds."
-          : "Denied. The device was not signed in."}
+          ? t("access.signin.device.approved")
+          : t("access.signin.device.denied")}
       </p>
     );
   } else if (req) {
     body = (
       <>
         <p className="login-sub">
-          <strong>{req.client_id}</strong> is asking to sign in as <strong>{req.subject}</strong>
-          {req.tenant_id ? ` (tenant ${req.tenant_id})` : ""}.
+          {req.tenant_id
+            ? t.rich("access.signin.device.askingTenant", {
+                client: <strong>{req.client_id}</strong>,
+                subject: <strong>{req.subject}</strong>,
+                tenant: req.tenant_id,
+              })
+            : t.rich("access.signin.device.asking", {
+                client: <strong>{req.client_id}</strong>,
+                subject: <strong>{req.subject}</strong>,
+              })}
         </p>
         <dl className="login-details">
-          <dt>Requested from</dt>
-          <dd>{req.source_addr || "unknown address"}</dd>
-          <dt>Started</dt>
-          <dd>{new Date(req.created_at).toLocaleString()}</dd>
-          <dt>Access</dt>
-          <dd>{req.scopes.length ? req.scopes.join(", ") : "your own"}</dd>
+          <dt>{t("access.signin.device.requestedFrom")}</dt>
+          <dd>{req.source_addr || t("access.signin.device.unknownAddress")}</dd>
+          <dt>{t("access.signin.device.started")}</dt>
+          <dd>{fmt.dateTime(req.created_at)}</dd>
+          <dt>{t("access.signin.device.access")}</dt>
+          <dd>{req.scopes.length ? req.scopes.join(", ") : t("access.signin.device.ownAccess")}</dd>
         </dl>
-        <p className="login-hint">Approve only if you started this login yourself, just now.</p>
+        <p className="login-hint">{t("access.signin.device.approveHint")}</p>
         <button className="login-btn" type="button" disabled={busy} onClick={() => decide(true)}>
-          Approve
+          {t("access.signin.device.approve")}
         </button>
         <button className="login-btn secondary" type="button" disabled={busy} onClick={() => decide(false)}>
-          Deny
+          {t("access.signin.device.deny")}
         </button>
       </>
     );
   } else {
     body = (
       <form onSubmit={lookup}>
-        <p className="login-sub">Enter the code your device shows.</p>
+        <p className="login-sub">{t("access.signin.device.enterCode")}</p>
         <input
           className="login-input"
           value={code}
@@ -131,10 +143,10 @@ export default function DeviceView() {
           autoCapitalize="characters"
           spellCheck={false}
           maxLength={16}
-          aria-label="Device code"
+          aria-label={t("access.signin.device.code")}
         />
         <button className="login-btn" type="submit" disabled={busy || code.trim() === ""}>
-          Continue
+          {t("access.signin.continue")}
         </button>
       </form>
     );
@@ -144,10 +156,10 @@ export default function DeviceView() {
     <div className="login-page">
       <div className="login-card">
         <div className="login-brand">loomcycle</div>
-        <h1 className="login-title">Sign in a device</h1>
+        <h1 className="login-title">{t("access.signin.device.title")}</h1>
         {refusal && (
           <p className="login-error" role="alert">
-            {deviceRefusalText(refusal)}
+            {deviceRefusalText(refusal, t)}
           </p>
         )}
         {body}

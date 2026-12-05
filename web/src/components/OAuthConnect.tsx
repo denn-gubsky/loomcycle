@@ -7,10 +7,10 @@ import {
   oauthDisconnect,
 } from "../api";
 import { refusalText } from "../lib/cryptoKeys";
+import { useAccessT } from "../i18n/access";
 import {
   ConnectDeps,
   ConnectPhase,
-  OAUTH_CODE_HINT,
   abortableSleep,
   connectLabel,
   runOAuthConnect,
@@ -42,6 +42,7 @@ export function OAuthConnect({
   onChanged: () => void;
   deps?: ConnectDeps;
 }) {
+  const t = useAccessT();
   const [phase, setPhase] = useState<ConnectPhase | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -55,7 +56,7 @@ export function OAuthConnect({
 
   const ref = { scope, name: meta.name };
   const o = meta.oauth;
-  const badge = stateBadge(o?.state);
+  const badge = stateBadge(o?.state, t);
   const watching = phase?.kind === "starting" || phase?.kind === "waiting";
 
   const connect = () => {
@@ -72,14 +73,13 @@ export function OAuthConnect({
         if (p.kind === "connected" || p.kind === "failed" || p.kind === "expired") onChangedRef.current();
       },
       ctl.signal,
+      t,
     );
   };
 
   const disconnect = async () => {
     if (
-      !confirm(
-        `Disconnect the ${scope} OAuth credential "${meta.name}"? Its grant is revoked at the authorization server, and anything naming $oauth:${meta.name} stops working until it is connected again.`,
-      )
+      !confirm(t("access.credentials.oauth.confirmDisconnect", { scope, name: meta.name }))
     ) {
       return;
     }
@@ -109,22 +109,23 @@ export function OAuthConnect({
   return (
     <div className="oauth-connect">
       <span className={`status-pill ${badge.className}`} title={badge.title}>
-        OAuth · {badge.label}
+        {/* "OAuth" is a protocol name, kept in every language. */}
+        {`OAuth · ${badge.label}`}
       </span>
-      {o?.resource && <div className="settings-muted">for {o.resource}</div>}
+      {o?.resource && <div className="settings-muted">{t("access.credentials.oauth.for", { resource: o.resource })}</div>}
       {o?.state === "connected" && o.connected_as && (
-        <div className="settings-muted">connected as {o.connected_as}</div>
+        <div className="settings-muted">{t("access.credentials.oauth.connectedAs", { account: o.connected_as })}</div>
       )}
       {o?.state !== "connected" && o?.last_error && !watching && (
         <div className="settings-muted">{o.last_error}</div>
       )}
       <div className="oauth-connect-actions">
         <button type="button" className="ghost-btn" onClick={connect} disabled={busy || phase?.kind === "starting"}>
-          {watching ? "Get a new code" : connectLabel(o?.state)}
+          {watching ? t("access.credentials.oauth.newCode") : connectLabel(o?.state, t)}
         </button>{" "}
         {o?.state && o.state !== "revoked" && (
           <button type="button" className="ghost-btn danger" onClick={() => void disconnect()} disabled={busy}>
-            Disconnect
+            {t("access.credentials.oauth.disconnect")}
           </button>
         )}
       </div>
@@ -146,50 +147,55 @@ export function ConnectPhaseView({
   onCopy: (code: string) => void;
   onRestart: () => void;
 }) {
+  const t = useAccessT();
+  const hint = t("access.credentials.oauth.codeHint");
   switch (phase.kind) {
     case "starting":
-      return <div className="settings-muted">asking the authorization server for a code…</div>;
+      return <div className="settings-muted">{t("access.credentials.oauth.starting")}</div>;
     case "waiting":
       return (
         <div className="token-reveal oauth-code" role="status">
           <div className="token-reveal-head">
-            <strong>Approve this code to connect</strong>
-            <span className="token-reveal-warn">{OAUTH_CODE_HINT}</span>
+            <strong>{t("access.credentials.oauth.approve")}</strong>
+            <span className="token-reveal-warn">{hint}</span>
           </div>
           <div className="token-reveal-row">
             <code className="token-secret">{phase.userCode}</code>
             <button type="button" className="primary-btn" onClick={() => onCopy(phase.userCode)}>
-              {copied ? "copied ✓" : "copy code"}
+              {copied ? t("access.credentials.oauth.copied") : t("access.credentials.oauth.copy")}
             </button>
             {phase.link && (
               <a className="ghost-btn" href={phase.link} target="_blank" rel="noopener noreferrer">
-                open sign-in page
+                {t("access.credentials.oauth.openPage")}
               </a>
             )}
           </div>
           <div className="token-reveal-meta">
-            {phase.link ? "Opens " : "Open "}
-            <code>{phase.verificationURI}</code>, enter the code and approve. Waiting for the approval…
+            {t.rich(phase.link ? "access.credentials.oauth.opens" : "access.credentials.oauth.open", {
+              uri: <code>{phase.verificationURI}</code>,
+            })}
           </div>
         </div>
       );
     case "connected":
       return (
         <div className="settings-flash">
-          {phase.connectedAs ? `Connected as ${phase.connectedAs}.` : "Connected."}
+          {phase.connectedAs
+            ? t("access.credentials.oauth.connectedAsDone", { account: phase.connectedAs })
+            : t("access.credentials.oauth.connected")}
         </div>
       );
     case "expired":
       return (
         <div className="settings-error">
-          The code expired before it was approved.{" "}
+          {t("access.credentials.oauth.expired")}{" "}
           <button type="button" className="ghost-btn" onClick={onRestart}>
-            Get a new code
+            {t("access.credentials.oauth.newCode")}
           </button>{" "}
-          {OAUTH_CODE_HINT}
+          {hint}
         </div>
       );
     case "failed":
-      return <div className="settings-error">Not connected: {phase.reason}</div>;
+      return <div className="settings-error">{t("access.credentials.oauth.failed", { reason: phase.reason })}</div>;
   }
 }
