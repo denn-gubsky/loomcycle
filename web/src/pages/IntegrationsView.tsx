@@ -15,6 +15,7 @@ import { usePrincipal } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { FamilyOverview, IntegrationDetail } from "./integrations/IntegrationDetail";
+import { useIntegrationsT } from "../i18n/integrations";
 import { FAMILIES, familyFromPath, matchesName, toEntries, type FamilyKey, type IntegrationEntry } from "./integrations/model";
 
 // canDeclareTrust mirrors the server's operator plane: an admin, the legacy
@@ -37,6 +38,7 @@ const REFRESH_MS = 10_000;
 type Selection = { family: FamilyKey; key?: string } | null;
 
 export default function IntegrationsView() {
+  const t = useIntegrationsT();
   const principal = usePrincipal();
   const navigate = useNavigate();
   const loc = useLocation();
@@ -115,13 +117,13 @@ export default function IntegrationsView() {
     });
 
   const handleRetire = async (family: FamilyKey, row: DefRow) => {
-    if (!window.confirm(`Retire ${row.name} v${row.version}? It stays in the versions but stops being active.`)) return;
+    if (!window.confirm(t("integrations.confirmRetire", { name: row.name, version: String(row.version) }))) return;
     const sub = FAMILIES.find((f) => f.key === family)!.substrate;
     try {
       await retireDef(sub, row.def_id);
       refreshNow();
     } catch (e) {
-      setErr(`Retire failed: ${e instanceof Error ? e.message : String(e)}`);
+      setErr(t("integrations.retireFailed", { error: e instanceof Error ? e.message : String(e) }));
     }
   };
 
@@ -129,37 +131,38 @@ export default function IntegrationsView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {all.length.toLocaleString("en-US")} integration{all.length === 1 ? "" : "s"}
+          {t("integrations.count", { count: all.length })}
         </span>
         <div className="console-toolbar-actions">
           <button
             type="button"
             className="console-btn console-icon-btn"
             onClick={refreshNow}
-            title="Reload the integrations"
-            aria-label="Reload the integrations"
+            title={t("integrations.reload")}
+            aria-label={t("integrations.reload")}
           >
             ↻
           </button>
-          <CollapseButton label="integration list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("integrations.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name…"
-          aria-label="Filter integrations by name"
+          placeholder={t("integrations.filterPlaceholder")}
+          aria-label={t("integrations.filterLabel")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Integrations" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("integrations.title")} onKeyDown={treeKeyDown}>
           {FAMILIES.map((f) => {
             const rows = byFamily[f.key].filter((e) => matchesName(e, filter));
             if (filtering && rows.length === 0) return null;
             const total = byFamily[f.key].length;
             const sectionSelected = selection?.family === f.key && !selection.key;
+            const label = t(`integrations.family.${f.key}`);
             return (
               <TreeItem
                 key={f.key}
@@ -171,10 +174,10 @@ export default function IntegrationsView() {
                 selected={sectionSelected}
                 onSelect={() => select({ family: f.key })}
                 tabbable={sectionSelected || (!selection && f.key === "webhooks")}
-                name={f.label}
-                title={f.about}
+                name={label}
+                title={t(`integrations.family.${f.key}.about`)}
                 count={
-                  <span className="etree-count" aria-label={`${total} ${f.label}`}>
+                  <span className="etree-count" aria-label={t("integrations.familyCount", { count: total, family: label })}>
                     {total}
                   </span>
                 }
@@ -190,16 +193,21 @@ export default function IntegrationsView() {
                     onSelect={() => select({ family: f.key, key: e.key })}
                     tabbable={selection?.key === e.key}
                     name={e.name}
-                    title={`${e.name} — ${e.version_count} version${e.version_count === 1 ? "" : "s"}${e.active_def_id ? `, v${e.latest_version} latest` : ", none active"}`}
+                    title={
+                      e.active_def_id
+                        ? t("integrations.rowTitleActive", { name: e.name, count: e.version_count, latest: String(e.latest_version) })
+                        : t("integrations.rowTitleNoActive", { name: e.name, count: e.version_count })
+                    }
                     marks={
                       <span className="etree-marks">
                         {showTenant && e.tenant_id && <span className="console-mark">{e.tenant_id}</span>}
-                        {!e.active_def_id && <span className="console-mark console-mark-warn">no active</span>}
+                        {!e.active_def_id && <span className="console-mark console-mark-warn">{t("integrations.noActive")}</span>}
                       </span>
                     }
                     count={
-                      <span className="etree-count" aria-label={`${e.version_count} versions`}>
-                        v{e.latest_version}
+                      <span className="etree-count" aria-label={t("integrations.versionCount", { count: e.version_count })}>
+                        {/* A version mark, the same in every language. */}
+                        {`v${e.latest_version}`}
                       </span>
                     }
                   />
@@ -210,7 +218,7 @@ export default function IntegrationsView() {
         </ul>
         {filtering && FAMILIES.every((f) => !byFamily[f.key].some((e) => matchesName(e, filter))) && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("integrations.noMatch")}
           </p>
         )}
       </div>
@@ -241,20 +249,17 @@ export default function IntegrationsView() {
   } else {
     detail = (
       <div className="console-detail">
-        <DetailHeader crumbs={[{ label: "Integrations" }]} />
+        <DetailHeader crumbs={[{ label: t("integrations.title") }]} />
         <div className="console-detail-body">
-          <p className="settings-help">
-            What connects this runtime to the outside world. Select a family on the left to see what
-            it is and to create one, or an integration to see its definition and versions.
-          </p>
+          <p className="settings-help">{t("integrations.intro")}</p>
           {loaded && (
             <ul className="integ-overview">
               {FAMILIES.map((f) => (
                 <li key={f.key}>
                   <button type="button" className="console-btn" onClick={() => select({ family: f.key })}>
-                    {f.label} {byFamily[f.key].length}
+                    {t(`integrations.family.${f.key}`)} {byFamily[f.key].length}
                   </button>
-                  <span className="settings-help">{f.about}</span>
+                  <span className="settings-help">{t(`integrations.family.${f.key}.about`)}</span>
                 </li>
               ))}
             </ul>
@@ -268,9 +273,9 @@ export default function IntegrationsView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Integrations</h2>
+        <h2>{t("integrations.title")}</h2>
       </div>
-      {err && <div className="settings-error">Failed to load integrations: {err}</div>}
+      {err && <div className="settings-error">{t("integrations.loadFailed", { error: err })}</div>}
       <Splitter
         className="console-split"
         defaultLeftWidth={320}
@@ -279,7 +284,7 @@ export default function IntegrationsView() {
         storageKey="loomcycle.split.integrations"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="integration list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("integrations.listLabel")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>

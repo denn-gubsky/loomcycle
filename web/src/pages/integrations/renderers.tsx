@@ -1,13 +1,22 @@
 import { useEffect, useState } from "react";
 import { getWebhookDeliveries, type DefRow, type WebhookDeliveries } from "../../api";
 import CaptureDisabledBadge from "../../components/CaptureDisabledBadge";
+import { useIntegrationsT } from "../../i18n/integrations";
 import type { FamilyKey } from "./model";
 
-// How each Integrations family's definition is drawn in the detail pane.
+// How each Integrations family's definition is drawn in the detail pane. Each
+// render* returns a component, so the drawing can read the page's translator.
+// The definition's field keys (enabled, auth.kind, dedup_key…) are shown as
+// written in it, in every language.
 
 // ---- per-family Definition renderers ----
 
 export function renderWebhook(row: DefRow) {
+  return <WebhookDefinition row={row} />;
+}
+
+function WebhookDefinition({ row }: { row: DefRow }) {
+  const t = useIntegrationsT();
   const d = (row.definition as Record<string, unknown>) ?? {};
   const auth = obj(d.auth);
   const rl = obj(d.rate_limit);
@@ -21,7 +30,7 @@ export function renderWebhook(row: DefRow) {
   return (
     <div className="def-body">
       <CaptureDisabledBadge def={d} />
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
+      {str(d.description) && <Field label={t("integrations.def.description")} value={str(d.description)} />}
       <MetaRow
         items={[
           ["enabled", String(d.enabled === true)],
@@ -30,7 +39,7 @@ export function renderWebhook(row: DefRow) {
           ["channel", str(d.channel)],
           ["team", str(d.team)],
           ["provider", str(d.provider)],
-          ["auth.kind", str(auth.kind) || (str(d.provider) ? "(provider default)" : "hmac")],
+          ["auth.kind", str(auth.kind) || (str(d.provider) ? t("integrations.def.providerDefault") : "hmac")],
           ["auth.secret", str(auth.secret)],
           ["auth.previous_secret", str(auth.previous_secret)],
           ["auth.signing_secret_env", str(auth.signing_secret_env)],
@@ -41,14 +50,14 @@ export function renderWebhook(row: DefRow) {
           ["rate_limit.rpm", numStr(rl.requests_per_minute)],
           ["rate_limit.burst", numStr(rl.burst)],
           ["body_size_limit_bytes", numStr(d.body_size_limit_bytes)],
-          ["on_complete hooks", onComplete > 0 ? String(onComplete) : ""],
+          [t("integrations.def.hooks", { key: "on_complete" }), onComplete > 0 ? String(onComplete) : ""],
         ]}
       />
-      {events.length > 0 && <Pills label="events" items={events} />}
-      {shapes.length > 0 && <Pills label="event_shapes (own)" items={shapes} />}
+      {events.length > 0 && <Pills label={t("integrations.def.events")} items={events} />}
+      {shapes.length > 0 && <Pills label={t("integrations.def.ownShapes", { key: "event_shapes" })} items={shapes} />}
       {filters.length > 0 && (
         <Pills
-          label="filters"
+          label={t("integrations.def.filters")}
           items={filters.map((f) => {
             const o = obj(f);
             const rhs = o.value_from !== undefined ? str(o.value_from) : JSON.stringify(o.value);
@@ -56,7 +65,7 @@ export function renderWebhook(row: DefRow) {
           })}
         />
       )}
-      {dedupKey.length > 0 && <Pills label="dedup_key" items={dedupKey} />}
+      {dedupKey.length > 0 && <Pills label="dedup_key" ident items={dedupKey} />}
       <KVField label="user_credentials_from_env" map={creds} />
       <KVField label="payload_mapping" map={mapping} />
       <KVField label="vars" map={strMap(d.vars)} />
@@ -68,6 +77,7 @@ export function renderWebhook(row: DefRow) {
 // WebhookDeliveriesField shows how the webhook's deliveries were answered.
 // The counts belong to the webhook's name, so every version shows the same.
 function WebhookDeliveriesField({ defID }: { defID: string }) {
+  const t = useIntegrationsT();
   const [counts, setCounts] = useState<WebhookDeliveries | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -79,28 +89,33 @@ function WebhookDeliveriesField({ defID }: { defID: string }) {
       live = false;
     };
   }, [defID]);
-  if (failed) return <Field label="deliveries" value="could not be read" />;
+  if (failed) return <Field label={t("integrations.def.deliveries")} value={t("integrations.def.deliveriesUnread")} />;
   if (!counts) return null;
   const refused = Object.entries(counts.refused ?? {});
   const other = Object.entries(counts.other ?? {});
   const items = [
-    `accepted ${counts.accepted}`,
-    `duplicate ${counts.duplicate}`,
-    `ping ${counts.ping}`,
-    `ignored ${counts.ignored}`,
-    `filtered ${counts.filtered}`,
-    ...refused.map(([why, n]) => `refused: ${why} ${n}`),
-    ...other.map(([why, n]) => `other: ${why} ${n}`),
+    t("integrations.def.delivery.accepted", { count: counts.accepted }),
+    t("integrations.def.delivery.duplicate", { count: counts.duplicate }),
+    t("integrations.def.delivery.ping", { count: counts.ping }),
+    t("integrations.def.delivery.ignored", { count: counts.ignored }),
+    t("integrations.def.delivery.filtered", { count: counts.filtered }),
+    ...refused.map(([why, n]) => t("integrations.def.delivery.refused", { why, count: n })),
+    ...other.map(([why, n]) => t("integrations.def.delivery.other", { why, count: n })),
   ];
   return (
     <>
-      <Pills label="deliveries (all replicas, up to 30 s behind)" items={items} />
-      {counts.last_at && <Field label="deliveries last written" value={counts.last_at} />}
+      <Pills label={t("integrations.def.deliveriesAll")} items={items} />
+      {counts.last_at && <Field label={t("integrations.def.deliveriesLast")} value={counts.last_at} />}
     </>
   );
 }
 
 export function renderServerCard(row: DefRow) {
+  return <ServerCardDefinition row={row} />;
+}
+
+function ServerCardDefinition({ row }: { row: DefRow }) {
+  const t = useIntegrationsT();
   const d = (row.definition as Record<string, unknown>) ?? {};
   const provider = obj(d.provider);
   const caps = obj(d.capabilities);
@@ -113,7 +128,7 @@ export function renderServerCard(row: DefRow) {
   ].filter(Boolean);
   return (
     <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
+      {str(d.description) && <Field label={t("integrations.def.description")} value={str(d.description)} />}
       <MetaRow
         items={[
           ["provider.organization", str(provider.organization)],
@@ -121,16 +136,18 @@ export function renderServerCard(row: DefRow) {
           ["sign_with_key_env", str(d.sign_with_key_env)],
         ]}
       />
-      {capList.length > 0 && <Pills label="capabilities" items={capList} />}
+      {capList.length > 0 && <Pills label={t("integrations.def.capabilities")} items={capList} />}
       {exposed.length > 0 && (
         <Pills
           label="exposed_agents"
-          items={exposed.map((e) => str(obj(e).agent_name) || "(unnamed)")}
+          ident
+          items={exposed.map((e) => str(obj(e).agent_name) || t("integrations.def.unnamed"))}
         />
       )}
       {schemes.length > 0 && (
         <Pills
           label="security_schemes"
+          ident
           items={schemes.map((s) => {
             const o = obj(s);
             return `${str(o.kind)}${o.scheme ? `:${str(o.scheme)}` : ""}`;
@@ -142,12 +159,17 @@ export function renderServerCard(row: DefRow) {
 }
 
 export function renderA2AAgent(row: DefRow) {
+  return <A2AAgentDefinition row={row} />;
+}
+
+function A2AAgentDefinition({ row }: { row: DefRow }) {
+  const t = useIntegrationsT();
   const d = (row.definition as Record<string, unknown>) ?? {};
   const auth = obj(d.auth);
   const skills = Array.isArray(d.expected_skills) ? d.expected_skills : [];
   return (
     <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
+      {str(d.description) && <Field label={t("integrations.def.description")} value={str(d.description)} />}
       <MetaRow
         items={[
           ["agent_card_url", str(d.agent_card_url)],
@@ -161,9 +183,10 @@ export function renderA2AAgent(row: DefRow) {
       {skills.length > 0 && (
         <Pills
           label="expected_skills"
+          ident
           items={skills.map((s) => {
             const o = obj(s);
-            return `${str(o.id)}${o.required === true ? " (required)" : ""}`;
+            return o.required === true ? t("integrations.def.required", { id: str(o.id) }) : str(o.id);
           })}
         />
       )}
@@ -172,12 +195,17 @@ export function renderA2AAgent(row: DefRow) {
 }
 
 export function renderMemoryBackend(row: DefRow) {
+  return <MemoryBackendDefinition row={row} />;
+}
+
+function MemoryBackendDefinition({ row }: { row: DefRow }) {
+  const t = useIntegrationsT();
   const d = (row.definition as Record<string, unknown>) ?? {};
   const config = obj(d.config);
   const tenancy = obj(d.tenancy_strategy);
   return (
     <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
+      {str(d.description) && <Field label={t("integrations.def.description")} value={str(d.description)} />}
       <MetaRow
         items={[
           ["kind", str(d.kind) || "inprocess"],
@@ -196,12 +224,17 @@ export function renderMemoryBackend(row: DefRow) {
 }
 
 export function renderDocumentSource(row: DefRow) {
+  return <DocumentSourceDefinition row={row} />;
+}
+
+function DocumentSourceDefinition({ row }: { row: DefRow }) {
+  const t = useIntegrationsT();
   const d = (row.definition as Record<string, unknown>) ?? {};
   const config = obj(d.config);
   const tenancy = obj(d.tenancy_strategy);
   return (
     <div className="def-body">
-      {str(d.description) && <Field label="description" value={str(d.description)} />}
+      {str(d.description) && <Field label={t("integrations.def.description")} value={str(d.description)} />}
       <MetaRow
         items={[
           ["config.base_url", str(config.base_url)],
@@ -226,10 +259,13 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Pills({ label, items }: { label: string; items: string[] }) {
+// ident marks a label that is the definition's own field key, kept as written.
+function Pills({ label, items, ident }: { label: string; items: string[]; ident?: boolean }) {
   return (
     <div className="def-field">
-      <span className="def-field-label">{label}</span>
+      <span className="def-field-label" data-i18n-ignore={ident || undefined}>
+        {label}
+      </span>
       <div className="def-pill-row">
         {items.map((t, i) => (
           <span key={`${i}-${t}`} className="def-pill mono">
@@ -241,12 +277,15 @@ function Pills({ label, items }: { label: string; items: string[] }) {
   );
 }
 
+// A KVField's label is always a field key of the definition.
 function KVField({ label, map }: { label: string; map: Record<string, string> }) {
   const entries = Object.entries(map);
   if (entries.length === 0) return null;
   return (
     <div className="def-field">
-      <span className="def-field-label">{label}</span>
+      <span className="def-field-label" data-i18n-ignore>
+        {label}
+      </span>
       <pre className="def-prompt mono">
         {entries.map(([k, v]) => `${k}: ${v}`).join("\n")}
       </pre>
@@ -261,7 +300,9 @@ function MetaRow({ items }: { items: [string, string | undefined][] }) {
     <div className="def-meta-row">
       {present.map(([k, v]) => (
         <span key={k} className="def-meta-item">
-          <span className="def-meta-key mono">{k}</span>
+          <span className="def-meta-key mono" data-i18n-ignore>
+            {k}
+          </span>
           <span className="def-meta-value mono">{v}</span>
         </span>
       ))}

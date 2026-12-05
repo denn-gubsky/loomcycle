@@ -7,56 +7,47 @@ import type { IntegrationKind } from "../../components/IntegrationEditModal";
 
 export type FamilyKey = "webhooks" | "a2a-server-cards" | "a2a-agents" | "memory-backends" | "document-sources";
 
+// A family's label, description and "+ New" button are in the catalog
+// (i18n/en/integrations.ts: integrations.family.<key>, .about, .new).
 export interface Family {
   key: FamilyKey;
-  label: string;
   // The edit modal's kind and the substrate the family's defs live in.
   kind: IntegrationKind;
   substrate: SubstrateKind;
-  noun: string;
-  about: string;
+  // The built-in tool that authors one, named in the empty family's hint.
+  tool: string;
 }
 
 export const FAMILIES: Family[] = [
   {
     key: "webhooks",
-    label: "webhooks",
     kind: "webhook",
     substrate: "webhookdef",
-    noun: "Webhook",
-    about: "Inbound HTTP endpoints: each verified delivery starts a run, publishes to a channel, or wakes a team.",
+    tool: "WebhookDef",
   },
   {
     key: "a2a-server-cards",
-    label: "A2A server cards",
     kind: "a2a-server-card",
     substrate: "a2aservercarddef",
-    noun: "A2A Server Card",
-    about: "What this runtime exposes to A2A peers: the agents it serves and how callers authenticate.",
+    tool: "A2AServerCardDef",
   },
   {
     key: "a2a-agents",
-    label: "A2A agents",
     kind: "a2a-agent",
     substrate: "a2aagentdef",
-    noun: "A2A Agent",
-    about: "Remote A2A peers agents here can call, with their card, endpoint and credentials.",
+    tool: "A2AAgentDef",
   },
   {
     key: "memory-backends",
-    label: "memory backends",
     kind: "memory-backend",
     substrate: "memorybackenddef",
-    noun: "Memory Backend",
-    about: "Pluggable memory backends: where the Memory tool keeps and recalls memories when not in the runtime's own store.",
+    tool: "MemoryBackendDef",
   },
   {
     key: "document-sources",
-    label: "document sources",
     kind: "document-source",
     substrate: "documentsourcedef",
-    noun: "Document Source",
-    about: "Remote document stores, registered by name, whose documents agents can read.",
+    tool: "DocumentSourceDef",
   },
 ];
 

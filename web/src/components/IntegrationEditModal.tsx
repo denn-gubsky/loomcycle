@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createDef, forkDef, type DefRow, type SubstrateKind } from "../api";
+import { englishIntegrationEditT, useIntegrationEditT, type IntegrationEditT } from "../i18n/integrations";
 
 // IntegrationEditModal — v0.24.0 manual-management UI for the four
 // "Integrations" substrate families: WebhookDef, A2AServerCardDef,
@@ -154,6 +155,7 @@ export default function IntegrationEditModal({
   onClose,
   onSaved,
 }: IntegrationEditModalProps) {
+  const t = useIntegrationEditT();
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
 
@@ -189,8 +191,7 @@ export default function IntegrationEditModal({
     ),
   );
 
-  const titlePrefix = mode === "create" ? "Create" : "Edit (fork)";
-  const titleLabel = INTEGRATION_LABEL[kind];
+  const title = t(mode === "create" ? CREATE_TITLE[kind] : FORK_TITLE[kind]);
 
   // ESC closes (unless submitting). Holding onClose in a ref keeps the
   // listener registered once across parent re-renders (mirrors
@@ -208,21 +209,21 @@ export default function IntegrationEditModal({
   }, [submitting]);
 
   const validateLocal = (): string | null => {
-    if (!name.trim()) return "Name is required.";
+    if (!name.trim()) return t("integrations.edit.nameRequired");
     if (mode === "create" && existingNames?.includes(name.trim())) {
-      return `An entry named "${name.trim()}" already exists. Use Edit (fork) on its row instead.`;
+      return t("integrations.edit.exists", { name: name.trim() });
     }
     switch (kind) {
       case "webhook":
-        return validateWebhook(webhook);
+        return validateWebhook(webhook, t);
       case "a2a-server-card":
-        return validateServerCard(serverCard);
+        return validateServerCard(serverCard, t);
       case "a2a-agent":
-        return validateA2AAgent(a2aAgent);
+        return validateA2AAgent(a2aAgent, t);
       case "memory-backend":
-        return validateMemoryBackend(memBackend);
+        return validateMemoryBackend(memBackend, t);
       case "document-source":
-        return validateDocumentSource(docSource);
+        return validateDocumentSource(docSource, t);
     }
   };
 
@@ -270,7 +271,7 @@ export default function IntegrationEditModal({
       }
       onSaved(row);
     } catch (e) {
-      setSubmitErr(explainServerError(e));
+      setSubmitErr(explainServerError(e, t));
     } finally {
       setSubmitting(false);
     }
@@ -280,20 +281,17 @@ export default function IntegrationEditModal({
     <div className="modal-overlay" onClick={submitting ? undefined : onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
         <h3>
-          {titlePrefix} {titleLabel}
+          {title}
           {mode === "fork" && forkSource?.def_id?.startsWith("static:") && (
-            <span
-              className="library-modal-bootstrap-hint"
-              title="The first fork of a yaml-static entry auto-bootstraps a v1 lineage root from cfg before attaching this fork as v2."
-            >
+            <span className="library-modal-bootstrap-hint" title={t("integrations.edit.bootstrapTitle")}>
               {" "}
-              — forks from yaml
+              {t("integrations.edit.bootstrap")}
             </span>
           )}
         </h3>
 
         <div className="library-form-row">
-          <label htmlFor="int-name">name</label>
+          <label htmlFor="int-name">{t("integrations.edit.name")}</label>
           <input
             id="int-name"
             type="text"
@@ -306,14 +304,14 @@ export default function IntegrationEditModal({
         </div>
 
         <div className="library-form-row">
-          <label htmlFor="int-desc">description</label>
+          <label htmlFor="int-desc">{t("integrations.edit.description")}</label>
           <input
             id="int-desc"
             type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             disabled={submitting}
-            placeholder="short summary"
+            placeholder={t("integrations.edit.descriptionPlaceholder")}
           />
         </div>
 
@@ -354,7 +352,7 @@ export default function IntegrationEditModal({
               onChange={(e) => setPromote(e.target.checked)}
               disabled={submitting}
             />{" "}
-            Promote immediately (set as active version)
+            {t("integrations.edit.promote")}
           </label>
         </div>
 
@@ -362,7 +360,7 @@ export default function IntegrationEditModal({
 
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("integrations.edit.cancel")}
           </button>
           <button
             type="button"
@@ -370,7 +368,7 @@ export default function IntegrationEditModal({
             onClick={handleSubmit}
             disabled={submitting}
           >
-            {submitting ? "Saving…" : mode === "create" ? "Create" : "Save fork"}
+            {t(submitting ? "integrations.edit.saving" : mode === "create" ? "integrations.edit.create" : "integrations.edit.saveFork")}
           </button>
         </div>
       </div>
@@ -410,6 +408,7 @@ function WebhookFields(props: {
   set: (v: WebhookFormState) => void;
   submitting: boolean;
 }) {
+  const t = useIntegrationEditT();
   const { state: s, set, submitting } = props;
   const patch = (p: Partial<WebhookFormState>) => set({ ...s, ...p });
   const kind = effectiveAuthKind(s);
@@ -423,23 +422,19 @@ function WebhookFields(props: {
             onChange={(e) => patch({ enabled: e.target.checked })}
             disabled={submitting}
           />{" "}
-          enabled
-          <span className="library-modal-field-hint">
-            {" "}
-            — an overlay can only turn this ON. To disable an already-enabled
-            webhook, edit its yaml (a fork with this unchecked won't disable it).
-          </span>
+          {t("integrations.edit.wh.enabled")}
+          <span className="library-modal-field-hint"> {t("integrations.edit.wh.enabledHint")}</span>
         </label>
       </div>
 
       <div className="library-form-row">
-        <label>delivery</label>
+        <label>{t("integrations.edit.wh.delivery")}</label>
         <div className="library-radio-group">
           {(
             [
-              ["spawn", "spawn (run an agent)"],
-              ["channel", "channel (publish)"],
-              ["team", "team (start a team walk)"],
+              ["spawn", t("integrations.edit.wh.delivery.spawn", { value: "spawn" })],
+              ["channel", t("integrations.edit.wh.delivery.channel", { value: "channel" })],
+              ["team", t("integrations.edit.wh.delivery.team", { value: "team" })],
             ] as const
           ).map(([d, text]) => (
             <label key={d}>
@@ -458,46 +453,46 @@ function WebhookFields(props: {
 
       {s.delivery === "spawn" && (
         <div className="library-form-row">
-          <label htmlFor="int-wh-agent">agent</label>
+          <label htmlFor="int-wh-agent">{t("integrations.edit.wh.agent")}</label>
           <input
             id="int-wh-agent"
             type="text"
             value={s.agent}
             onChange={(e) => patch({ agent: e.target.value })}
             disabled={submitting}
-            placeholder="agent name to spawn on delivery"
+            placeholder={t("integrations.edit.wh.agentPlaceholder")}
           />
         </div>
       )}
       {s.delivery === "channel" && (
         <div className="library-form-row">
-          <label htmlFor="int-wh-channel">channel</label>
+          <label htmlFor="int-wh-channel">{t("integrations.edit.wh.channel")}</label>
           <input
             id="int-wh-channel"
             type="text"
             value={s.channel}
             onChange={(e) => patch({ channel: e.target.value })}
             disabled={submitting}
-            placeholder="channel name to publish to"
+            placeholder={t("integrations.edit.wh.channelPlaceholder")}
           />
         </div>
       )}
       {s.delivery === "team" && (
         <>
           <div className="library-form-row">
-            <label htmlFor="int-wh-team">team</label>
+            <label htmlFor="int-wh-team">{t("integrations.edit.wh.team")}</label>
             <input
               id="int-wh-team"
               type="text"
               value={s.team}
               onChange={(e) => patch({ team: e.target.value })}
               disabled={submitting}
-              placeholder="team whose walk a delivery starts"
+              placeholder={t("integrations.edit.wh.teamPlaceholder")}
             />
           </div>
           <KVRows
             label="vars"
-            hint="team variable → JSONPath into the body"
+            hint={t("integrations.edit.wh.varsHint")}
             rows={s.vars}
             setRows={(rows) => patch({ vars: rows })}
             keyPlaceholder="repo"
@@ -509,8 +504,8 @@ function WebhookFields(props: {
 
       <div className="library-form-row library-form-row-quad">
         <label htmlFor="int-wh-provider">
-          provider
-          <span className="library-modal-field-hint"> — a forge preset: headers, auth kind, event shapes</span>
+          {t("integrations.edit.wh.provider")}
+          <span className="library-modal-field-hint"> {t("integrations.edit.wh.providerHint")}</span>
         </label>
         <select
           id="int-wh-provider"
@@ -518,14 +513,14 @@ function WebhookFields(props: {
           onChange={(e) => patch({ provider: e.target.value as WebhookFormState["provider"] })}
           disabled={submitting}
         >
-          <option value="">(none)</option>
-          <option value="github">github</option>
-          <option value="gitea">gitea</option>
-          <option value="gitlab">gitlab</option>
+          <option value="">{t("integrations.edit.none")}</option>
+          <option value="github">{/* i18n-allow: product name */}github</option>
+          <option value="gitea">{/* i18n-allow: product name */}gitea</option>
+          <option value="gitlab">{/* i18n-allow: product name */}gitlab</option>
         </select>
         <label htmlFor="int-wh-events">
-          events
-          <span className="library-modal-field-hint"> — comma-separated; empty = every delivery</span>
+          {t("integrations.edit.wh.events")}
+          <span className="library-modal-field-hint"> {t("integrations.edit.wh.eventsHint")}</span>
         </label>
         <input
           id="int-wh-events"
@@ -533,12 +528,12 @@ function WebhookFields(props: {
           value={s.events}
           onChange={(e) => patch({ events: e.target.value })}
           disabled={submitting}
-          placeholder="push, pull_request"
+          /* i18n-allow: example event names */ placeholder="push, pull_request"
         />
       </div>
 
       <div className="library-form-row">
-        <label>auth.kind</label>
+        <label>{/* i18n-allow: config key */}auth.kind</label>
         <div className="library-radio-group">
           {(["", "hmac", "bearer", "none"] as const).map((k) => (
             <label key={k || "default"}>
@@ -549,7 +544,7 @@ function WebhookFields(props: {
                 onChange={() => patch({ authKind: k })}
                 disabled={submitting}
               />{" "}
-              {k || "(provider default)"}
+              {k || t("integrations.edit.wh.providerDefault")}
             </label>
           ))}
         </div>
@@ -557,7 +552,7 @@ function WebhookFields(props: {
 
       {kind !== "none" && (
         <div className="library-form-row">
-          <label>secret</label>
+          <label>{t("integrations.edit.wh.secret")}</label>
           <div className="library-radio-group">
             <label>
               <input
@@ -567,7 +562,7 @@ function WebhookFields(props: {
                 onChange={() => patch({ secretSource: "stored" })}
                 disabled={submitting}
               />{" "}
-              stored credential (auth.secret)
+              {t("integrations.edit.wh.secretStored", { key: "auth.secret" })}
             </label>
             <label>
               <input
@@ -577,7 +572,7 @@ function WebhookFields(props: {
                 onChange={() => patch({ secretSource: "env" })}
                 disabled={submitting}
               />{" "}
-              env var
+              {t("integrations.edit.wh.secretEnv")}
             </label>
           </div>
         </div>
@@ -585,11 +580,8 @@ function WebhookFields(props: {
       {kind !== "none" && s.secretSource === "stored" && (
         <div className="library-form-row library-form-row-quad">
           <label htmlFor="int-wh-cred">
-            auth.secret
-            <span className="library-modal-field-hint">
-              {" "}
-              — a tenant credential, "$cred:&lt;name&gt;"; store it with allowed_urls: [] so it is never sent
-            </span>
+            {/* i18n-allow: config key */}auth.secret
+            <span className="library-modal-field-hint"> {t("integrations.edit.wh.secretHint", { ref: "$cred:<name>" })}</span>
           </label>
           <input
             id="int-wh-cred"
@@ -597,11 +589,11 @@ function WebhookFields(props: {
             value={s.secret}
             onChange={(e) => patch({ secret: e.target.value })}
             disabled={submitting}
-            placeholder="$cred:hook-secret"
+            /* i18n-allow: example value */ placeholder="$cred:hook-secret"
           />
           <label htmlFor="int-wh-prev">
-            auth.previous_secret
-            <span className="library-modal-field-hint"> — while rotating; either secret is accepted</span>
+            {/* i18n-allow: config key */}auth.previous_secret
+            <span className="library-modal-field-hint"> {t("integrations.edit.wh.previousSecretHint")}</span>
           </label>
           <input
             id="int-wh-prev"
@@ -609,18 +601,15 @@ function WebhookFields(props: {
             value={s.previousSecret}
             onChange={(e) => patch({ previousSecret: e.target.value })}
             disabled={submitting}
-            placeholder="$cred:hook-secret-old"
+            /* i18n-allow: example value */ placeholder="$cred:hook-secret-old"
           />
         </div>
       )}
       {kind === "hmac" && s.secretSource === "env" && (
         <div className="library-form-row">
           <label htmlFor="int-wh-secret">
-            auth.signing_secret_env
-            <span className="library-modal-field-hint">
-              {" "}
-              — env var holding the HMAC secret (NAME only, e.g. LOOMCYCLE_WH_SECRET)
-            </span>
+            {/* i18n-allow: config key */}auth.signing_secret_env
+            <span className="library-modal-field-hint"> {t("integrations.edit.wh.signingSecretEnvHint")}</span>
           </label>
           <input
             id="int-wh-secret"
@@ -628,15 +617,15 @@ function WebhookFields(props: {
             value={s.signingSecretEnv}
             onChange={(e) => patch({ signingSecretEnv: e.target.value })}
             disabled={submitting}
-            placeholder="LOOMCYCLE_WEBHOOK_SECRET"
+            /* i18n-allow: env var name */ placeholder="LOOMCYCLE_WEBHOOK_SECRET"
           />
         </div>
       )}
       {kind === "bearer" && s.secretSource === "env" && (
         <div className="library-form-row">
           <label htmlFor="int-wh-bearer">
-            auth.bearer_token_env
-            <span className="library-modal-field-hint"> — env var NAME holding the expected token</span>
+            {/* i18n-allow: config key */}auth.bearer_token_env
+            <span className="library-modal-field-hint"> {t("integrations.edit.wh.bearerTokenEnvHint")}</span>
           </label>
           <input
             id="int-wh-bearer"
@@ -644,29 +633,29 @@ function WebhookFields(props: {
             value={s.bearerTokenEnv}
             onChange={(e) => patch({ bearerTokenEnv: e.target.value })}
             disabled={submitting}
-            placeholder="LOOMCYCLE_WEBHOOK_BEARER"
+            /* i18n-allow: env var name */ placeholder="LOOMCYCLE_WEBHOOK_BEARER"
           />
         </div>
       )}
       {kind === "hmac" && (
         <div className="library-form-row library-form-row-quad">
-          <label htmlFor="int-wh-algo">algorithm</label>
+          <label htmlFor="int-wh-algo">{t("integrations.edit.wh.algorithm")}</label>
           <input
             id="int-wh-algo"
             type="text"
             value={s.algorithm}
             onChange={(e) => patch({ algorithm: e.target.value })}
             disabled={submitting}
-            placeholder="sha256 (only sha256 is implemented)"
+            placeholder={t("integrations.edit.wh.algorithmPlaceholder")}
           />
-          <label htmlFor="int-wh-header">signature header</label>
+          <label htmlFor="int-wh-header">{t("integrations.edit.wh.signatureHeader")}</label>
           <input
             id="int-wh-header"
             type="text"
             value={s.header}
             onChange={(e) => patch({ header: e.target.value })}
             disabled={submitting}
-            placeholder={s.provider ? "(the provider's)" : "X-Hub-Signature-256"}
+            placeholder={s.provider ? t("integrations.edit.wh.providersHeader") : "X-Hub-Signature-256"}
           />
         </div>
       )}
@@ -674,10 +663,10 @@ function WebhookFields(props: {
       {s.delivery === "spawn" && (
         <div className="library-form-row library-form-row-quad">
           <label htmlFor="int-wh-user-bearer">
-            user_bearer
+            {/* i18n-allow: config key */}user_bearer
             <span className="library-modal-field-hint">
               {" "}
-              — the run's ${"{"}run.user_bearer{"}"}: a tenant credential, "$cred:&lt;name&gt;"
+              {t("integrations.edit.wh.userBearerHint", { field: "${run.user_bearer}", ref: "$cred:<name>" })}
             </span>
           </label>
           <input
@@ -686,27 +675,24 @@ function WebhookFields(props: {
             value={s.userBearer}
             onChange={(e) => patch({ userBearer: e.target.value })}
             disabled={submitting}
-            placeholder="$cred:forge-token"
+            /* i18n-allow: example value */ placeholder="$cred:forge-token"
           />
-          <label htmlFor="int-wh-tier">user_tier</label>
+          <label htmlFor="int-wh-tier">{/* i18n-allow: config key */}user_tier</label>
           <input
             id="int-wh-tier"
             type="text"
             value={s.userTier}
             onChange={(e) => patch({ userTier: e.target.value })}
             disabled={submitting}
-            placeholder="pins the run's tier"
+            placeholder={t("integrations.edit.wh.userTierPlaceholder")}
           />
         </div>
       )}
 
       <div className="library-form-row library-form-row-quad">
         <label htmlFor="int-wh-dedup">
-          dedup_key
-          <span className="library-modal-field-hint">
-            {" "}
-            — JSONPaths, one per line, whose values name one event
-          </span>
+          {/* i18n-allow: config key */}dedup_key
+          <span className="library-modal-field-hint"> {t("integrations.edit.wh.dedupHint")}</span>
         </label>
         <textarea
           id="int-wh-dedup"
@@ -714,9 +700,9 @@ function WebhookFields(props: {
           value={s.dedupKey}
           onChange={(e) => patch({ dedupKey: e.target.value })}
           disabled={submitting}
-          placeholder={"$.repository.id\n$.ref\n$.after"}
+          /* i18n-allow: example JSONPaths */ placeholder={"$.repository.id\n$.ref\n$.after"}
         />
-        <label htmlFor="int-wh-dedup-ttl">dedup_ttl_seconds</label>
+        <label htmlFor="int-wh-dedup-ttl">{/* i18n-allow: config key */}dedup_ttl_seconds</label>
         <input
           id="int-wh-dedup-ttl"
           type="number"
@@ -724,16 +710,16 @@ function WebhookFields(props: {
           value={s.dedupTTLSeconds}
           onChange={(e) => patch({ dedupTTLSeconds: e.target.value })}
           disabled={submitting}
-          placeholder="604800 (7 days)"
+          placeholder={t("integrations.edit.wh.dedupTtlPlaceholder")}
         />
       </div>
 
       <div className="library-form-row">
         <label htmlFor="int-wh-filters">
-          filters (JSON)
+          {t("integrations.edit.wh.filters")}
           <span className="library-modal-field-hint">
             {" "}
-            — [{"{"}"path", "op": eq|ne|glob|in, "value" | "value_from"{"}"}]; a fork replaces the list
+            {t("integrations.edit.wh.filtersHint", { shape: '[{"path", "op": eq|ne|glob|in, "value" | "value_from"}]' })}
           </span>
         </label>
         <textarea
@@ -742,16 +728,13 @@ function WebhookFields(props: {
           value={s.filtersJSON}
           onChange={(e) => patch({ filtersJSON: e.target.value })}
           disabled={submitting}
-          placeholder='[{"path": "$.ref", "op": "glob", "value": "refs/heads/*"}]'
+          /* i18n-allow: example JSON */ placeholder='[{"path": "$.ref", "op": "glob", "value": "refs/heads/*"}]'
         />
       </div>
       <div className="library-form-row">
         <label htmlFor="int-wh-shapes">
-          event_shapes (JSON)
-          <span className="library-modal-field-hint">
-            {" "}
-            — event → rules, for an event the provider has no shape for
-          </span>
+          {/* i18n-allow: config key */}event_shapes (JSON)
+          <span className="library-modal-field-hint"> {t("integrations.edit.wh.eventShapesHint")}</span>
         </label>
         <textarea
           id="int-wh-shapes"
@@ -759,12 +742,12 @@ function WebhookFields(props: {
           value={s.eventShapesJSON}
           onChange={(e) => patch({ eventShapesJSON: e.target.value })}
           disabled={submitting}
-          placeholder='{"star": ["$.action", "$.starred_at", "$.repository.id"]}'
+          /* i18n-allow: example JSON */ placeholder='{"star": ["$.action", "$.starred_at", "$.repository.id"]}'
         />
       </div>
 
       <div className="library-form-row library-form-row-quad">
-        <label htmlFor="int-wh-rpm">rate_limit.requests_per_minute</label>
+        <label htmlFor="int-wh-rpm">{/* i18n-allow: config key */}rate_limit.requests_per_minute</label>
         <input
           id="int-wh-rpm"
           type="number"
@@ -772,9 +755,9 @@ function WebhookFields(props: {
           value={s.requestsPerMinute}
           onChange={(e) => patch({ requestsPerMinute: e.target.value })}
           disabled={submitting}
-          placeholder="0 = unset"
+          placeholder={t("integrations.edit.unset")}
         />
-        <label htmlFor="int-wh-burst">rate_limit.burst</label>
+        <label htmlFor="int-wh-burst">{/* i18n-allow: config key */}rate_limit.burst</label>
         <input
           id="int-wh-burst"
           type="number"
@@ -782,12 +765,12 @@ function WebhookFields(props: {
           value={s.burst}
           onChange={(e) => patch({ burst: e.target.value })}
           disabled={submitting}
-          placeholder="0 = unset"
+          placeholder={t("integrations.edit.unset")}
         />
       </div>
 
       <div className="library-form-row">
-        <label htmlFor="int-wh-bodysize">body_size_limit_bytes</label>
+        <label htmlFor="int-wh-bodysize">{/* i18n-allow: config key */}body_size_limit_bytes</label>
         <input
           id="int-wh-bodysize"
           type="number"
@@ -795,14 +778,14 @@ function WebhookFields(props: {
           value={s.bodySizeLimitBytes}
           onChange={(e) => patch({ bodySizeLimitBytes: e.target.value })}
           disabled={submitting}
-          placeholder="0 = unset"
+          placeholder={t("integrations.edit.unset")}
         />
       </div>
 
       {s.delivery === "spawn" && (
         <KVRows
           label="user_credentials_from_env"
-          hint="map credential ref → env var NAME (value is the env name, not a secret)"
+          hint={t("integrations.edit.wh.credentialsHint")}
           rows={s.userCredentialsFromEnv}
           setRows={(rows) => patch({ userCredentialsFromEnv: rows })}
           keyPlaceholder="jobs"
@@ -813,7 +796,7 @@ function WebhookFields(props: {
 
       <KVRows
         label="payload_mapping"
-        hint="map target field → JSONPath into the inbound payload"
+        hint={t("integrations.edit.wh.payloadHint")}
         rows={s.payloadMapping}
         setRows={(rows) => patch({ payloadMapping: rows })}
         keyPlaceholder="repo"
@@ -830,13 +813,13 @@ function WebhookFields(props: {
               onChange={(e) => patch({ syncEnabled: e.target.checked })}
               disabled={submitting}
             />{" "}
-            sync_response.enabled
+            {/* i18n-allow: config key */}sync_response.enabled
           </label>
         </div>
       )}
       {s.delivery === "spawn" && s.syncEnabled && (
         <div className="library-form-row">
-          <label htmlFor="int-wh-sync-timeout">sync_response.timeout_ms</label>
+          <label htmlFor="int-wh-sync-timeout">{/* i18n-allow: config key */}sync_response.timeout_ms</label>
           <input
             id="int-wh-sync-timeout"
             type="number"
@@ -912,72 +895,72 @@ function parseJSONField(text: string): { value?: unknown; error?: string } {
   }
 }
 
-export function validateWebhook(s: WebhookFormState): string | null {
+// The validate* helpers return the form's first problem in the caller's
+// language; with no translator they speak English (their unit tests).
+export function validateWebhook(s: WebhookFormState, t: IntegrationEditT = englishIntegrationEditT): string | null {
+  const ref = "$cred:<name>";
   if (s.delivery === "spawn") {
-    if (!s.agent.trim()) return "delivery=spawn requires an agent.";
+    if (!s.agent.trim()) return t("integrations.edit.wh.err.spawnAgent");
   } else if (s.delivery === "channel") {
-    if (!s.channel.trim()) return "delivery=channel requires a channel.";
-    if (s.userCredentialsFromEnv.some((r) => r.key.trim()))
-      return "delivery=channel forbids user_credentials_from_env (channel mode has no run identity).";
+    if (!s.channel.trim()) return t("integrations.edit.wh.err.channelChannel");
+    if (s.userCredentialsFromEnv.some((r) => r.key.trim())) return t("integrations.edit.wh.err.channelCredentials");
   } else if (!s.team.trim()) {
-    return "delivery=team requires a team.";
+    return t("integrations.edit.wh.err.teamTeam");
   }
   for (const e of splitEvents(s.events)) {
-    if (!EVENT_RE.test(e)) return `events: "${e}" is not an event name.`;
+    if (!EVENT_RE.test(e)) return t("integrations.edit.wh.err.event", { event: e });
   }
   const kind = effectiveAuthKind(s);
   if (kind !== "none") {
     if (s.secretSource === "stored") {
-      if (!CRED_REF_RE.test(s.secret.trim()))
-        return 'auth.secret must be a stored credential written "$cred:<name>".';
+      if (!CRED_REF_RE.test(s.secret.trim())) return t("integrations.edit.wh.err.secret", { ref });
       if (s.previousSecret.trim() && !CRED_REF_RE.test(s.previousSecret.trim()))
-        return 'auth.previous_secret must be written "$cred:<name>".';
+        return t("integrations.edit.wh.err.previousSecret", { ref });
     } else if (kind === "hmac") {
-      if (!s.signingSecretEnv.trim()) return "auth.kind=hmac requires auth.signing_secret_env (or a stored secret).";
+      if (!s.signingSecretEnv.trim()) return t("integrations.edit.wh.err.hmacEnv");
       if (!ENV_VAR_RE.test(s.signingSecretEnv.trim()))
-        return `signing_secret_env "${s.signingSecretEnv.trim()}" is not a valid env-var name ([A-Z][A-Z0-9_]*).`;
+        return t("integrations.edit.wh.err.envName", { field: "signing_secret_env", value: s.signingSecretEnv.trim() });
     } else {
-      if (!s.bearerTokenEnv.trim()) return "auth.kind=bearer requires auth.bearer_token_env (or a stored secret).";
+      if (!s.bearerTokenEnv.trim()) return t("integrations.edit.wh.err.bearerEnv");
       if (!ENV_VAR_RE.test(s.bearerTokenEnv.trim()))
-        return `bearer_token_env "${s.bearerTokenEnv.trim()}" is not a valid env-var name ([A-Z][A-Z0-9_]*).`;
+        return t("integrations.edit.wh.err.envName", { field: "bearer_token_env", value: s.bearerTokenEnv.trim() });
     }
   }
   if (kind === "hmac") {
     const a = s.algorithm.trim().toLowerCase();
-    if (a && a !== "sha256") return `auth.algorithm "${s.algorithm.trim()}" unsupported (only sha256 is implemented).`;
+    if (a && a !== "sha256") return t("integrations.edit.wh.err.algorithm", { value: s.algorithm.trim() });
   }
   if (s.userBearer.trim()) {
-    if (s.delivery !== "spawn") return "user_bearer authorizes a run: delivery channel and team refuse it.";
-    if (!CRED_REF_RE.test(s.userBearer.trim())) return 'user_bearer must be a stored credential written "$cred:<name>".';
+    if (s.delivery !== "spawn") return t("integrations.edit.wh.err.userBearerDelivery");
+    if (!CRED_REF_RE.test(s.userBearer.trim())) return t("integrations.edit.wh.err.userBearerRef", { ref });
   }
   const ttl = s.dedupTTLSeconds.trim();
   if (ttl) {
     const n = Number(ttl);
-    if (!Number.isInteger(n) || n < 0) return "dedup_ttl_seconds must be a whole number of seconds.";
-    if (n > MAX_DEDUP_TTL_SECONDS) return "dedup_ttl_seconds is at most 7776000 (90 days).";
-    if (n > 0 && splitLines(s.dedupKey).length === 0) return "dedup_ttl_seconds needs a dedup_key.";
+    if (!Number.isInteger(n) || n < 0) return t("integrations.edit.wh.err.ttlWhole");
+    if (n > MAX_DEDUP_TTL_SECONDS) return t("integrations.edit.wh.err.ttlMax");
+    if (n > 0 && splitLines(s.dedupKey).length === 0) return t("integrations.edit.wh.err.ttlKey");
   }
   const filters = parseJSONField(s.filtersJSON);
-  if (filters.error) return `filters is not JSON: ${filters.error}`;
-  if (filters.value !== undefined && !Array.isArray(filters.value)) return "filters must be a JSON list.";
+  if (filters.error) return t("integrations.edit.wh.err.filtersJson", { error: filters.error });
+  if (filters.value !== undefined && !Array.isArray(filters.value)) return t("integrations.edit.wh.err.filtersList");
   const shapes = parseJSONField(s.eventShapesJSON);
-  if (shapes.error) return `event_shapes is not JSON: ${shapes.error}`;
+  if (shapes.error) return t("integrations.edit.wh.err.shapesJson", { error: shapes.error });
   if (shapes.value !== undefined) {
     if (typeof shapes.value !== "object" || shapes.value === null || Array.isArray(shapes.value))
-      return "event_shapes must be a JSON object of event → list of rules.";
+      return t("integrations.edit.wh.err.shapesObject");
     for (const [e, rules] of Object.entries(shapes.value as Record<string, unknown>)) {
       if (!Array.isArray(rules) || rules.some((r) => typeof r !== "string"))
-        return `event_shapes["${e}"] must be a list of rule strings.`;
+        return t("integrations.edit.wh.err.shapesRules", { event: e });
     }
   }
   for (const r of s.userCredentialsFromEnv) {
     if (r.key.trim() && r.value.trim() && !ENV_VAR_RE.test(r.value.trim()))
-      return `user_credentials_from_env["${r.key.trim()}"] = "${r.value.trim()}" is not a valid env-var name.`;
+      return t("integrations.edit.wh.err.credentialEnv", { key: r.key.trim(), value: r.value.trim() });
   }
   if (s.delivery === "spawn" && s.syncEnabled) {
-    const t = Number(s.syncTimeoutMs);
-    if (!Number.isFinite(t) || t <= 0 || t > 60000)
-      return "sync_response.timeout_ms must be in (0, 60000] when sync_response.enabled.";
+    const ms = Number(s.syncTimeoutMs);
+    if (!Number.isFinite(ms) || ms <= 0 || ms > 60000) return t("integrations.edit.wh.err.syncTimeout");
   }
   return null;
 }
@@ -1068,6 +1051,7 @@ function ServerCardFields(props: {
   set: (v: A2AServerCardFormState) => void;
   submitting: boolean;
 }) {
+  const t = useIntegrationEditT();
   const { state: s, set, submitting } = props;
   const patch = (p: Partial<A2AServerCardFormState>) => set({ ...s, ...p });
   const updateAgent = (i: number, p: Partial<ExposedAgentRow>) => {
@@ -1083,28 +1067,28 @@ function ServerCardFields(props: {
   return (
     <>
       <div className="library-form-row library-form-row-quad">
-        <label htmlFor="int-sc-org">provider.organization</label>
+        <label htmlFor="int-sc-org">{/* i18n-allow: config key */}provider.organization</label>
         <input
           id="int-sc-org"
           type="text"
           value={s.providerOrg}
           onChange={(e) => patch({ providerOrg: e.target.value })}
           disabled={submitting}
-          placeholder="Acme Inc"
+          /* i18n-allow: example organization name */ placeholder="Acme Inc"
         />
-        <label htmlFor="int-sc-url">provider.url</label>
+        <label htmlFor="int-sc-url">{/* i18n-allow: config key */}provider.url</label>
         <input
           id="int-sc-url"
           type="text"
           value={s.providerUrl}
           onChange={(e) => patch({ providerUrl: e.target.value })}
           disabled={submitting}
-          placeholder="https://acme.example.com"
+          /* i18n-allow: example URL */ placeholder="https://acme.example.com"
         />
       </div>
 
       <div className="library-form-row">
-        <label>capabilities</label>
+        <label>{t("integrations.edit.sc.capabilities")}</label>
         <div className="library-checkbox-group">
           <label>
             <input
@@ -1113,7 +1097,7 @@ function ServerCardFields(props: {
               onChange={(e) => patch({ capStreaming: e.target.checked })}
               disabled={submitting}
             />{" "}
-            streaming
+            {/* i18n-allow: config key */}streaming
           </label>
           <label>
             <input
@@ -1122,7 +1106,7 @@ function ServerCardFields(props: {
               onChange={(e) => patch({ capPush: e.target.checked })}
               disabled={submitting}
             />{" "}
-            push_notifications
+            {/* i18n-allow: config key */}push_notifications
           </label>
           <label>
             <input
@@ -1131,14 +1115,14 @@ function ServerCardFields(props: {
               onChange={(e) => patch({ capExtended: e.target.checked })}
               disabled={submitting}
             />{" "}
-            extended_agent_card
+            {/* i18n-allow: config key */}extended_agent_card
           </label>
         </div>
       </div>
 
       <div className="library-form-row">
         <label>
-          exposed_agents (at least one)
+          {t("integrations.edit.sc.exposedAgents", { key: "exposed_agents" })}
           <button
             type="button"
             className="library-schema-hint-toggle"
@@ -1149,40 +1133,40 @@ function ServerCardFields(props: {
             }
             disabled={submitting}
           >
-            + add agent
+            {t("integrations.edit.sc.addAgent")}
           </button>
         </label>
         <div className="library-headers-grid">
           {s.exposedAgents.map((a, i) => (
             <div key={i} className="library-models-tier-row">
               <div className="library-form-row-quad">
-                <label>agent_name</label>
+                <label>{/* i18n-allow: config key */}agent_name</label>
                 <input
                   type="text"
                   value={a.agentName}
                   onChange={(e) => updateAgent(i, { agentName: e.target.value })}
                   disabled={submitting}
-                  placeholder="researcher"
+                  /* i18n-allow: example agent name */ placeholder="researcher"
                 />
-                <label>skill_id</label>
+                <label>{/* i18n-allow: config key */}skill_id</label>
                 <input
                   type="text"
                   value={a.skillId}
                   onChange={(e) => updateAgent(i, { skillId: e.target.value })}
                   disabled={submitting}
-                  placeholder="optional"
+                  placeholder={t("integrations.edit.optional")}
                 />
               </div>
               <div className="library-form-row-quad">
-                <label>skill_name</label>
+                <label>{/* i18n-allow: config key */}skill_name</label>
                 <input
                   type="text"
                   value={a.skillName}
                   onChange={(e) => updateAgent(i, { skillName: e.target.value })}
                   disabled={submitting}
-                  placeholder="optional"
+                  placeholder={t("integrations.edit.optional")}
                 />
-                <label>description</label>
+                <label>{/* i18n-allow: config key */}description</label>
                 <input
                   type="text"
                   value={a.description}
@@ -1190,7 +1174,7 @@ function ServerCardFields(props: {
                     updateAgent(i, { description: e.target.value })
                   }
                   disabled={submitting}
-                  placeholder="optional"
+                  placeholder={t("integrations.edit.optional")}
                 />
               </div>
               <input
@@ -1198,14 +1182,14 @@ function ServerCardFields(props: {
                 value={a.tags}
                 onChange={(e) => updateAgent(i, { tags: e.target.value })}
                 disabled={submitting}
-                placeholder="tags (comma-separated)"
+                placeholder={t("integrations.edit.sc.tagsPlaceholder")}
               />
               <input
                 type="text"
                 value={a.inputModes}
                 onChange={(e) => updateAgent(i, { inputModes: e.target.value })}
                 disabled={submitting}
-                placeholder="input_modes (comma-separated)"
+                placeholder={t("integrations.edit.commaSeparated", { key: "input_modes" })}
               />
               <input
                 type="text"
@@ -1214,7 +1198,7 @@ function ServerCardFields(props: {
                   updateAgent(i, { outputModes: e.target.value })
                 }
                 disabled={submitting}
-                placeholder="output_modes (comma-separated)"
+                placeholder={t("integrations.edit.commaSeparated", { key: "output_modes" })}
               />
               <button
                 type="button"
@@ -1224,9 +1208,9 @@ function ServerCardFields(props: {
                   })
                 }
                 disabled={submitting}
-                title="remove agent"
+                title={t("integrations.edit.sc.removeAgentTitle")}
               >
-                × remove
+                {t("integrations.edit.sc.removeAgent")}
               </button>
             </div>
           ))}
@@ -1235,7 +1219,7 @@ function ServerCardFields(props: {
 
       <div className="library-form-row">
         <label>
-          security_schemes
+          {/* i18n-allow: config key */}security_schemes
           <button
             type="button"
             className="library-schema-hint-toggle"
@@ -1249,7 +1233,7 @@ function ServerCardFields(props: {
             }
             disabled={submitting}
           >
-            + add scheme
+            {t("integrations.edit.sc.addScheme")}
           </button>
         </label>
         <div className="library-headers-grid">
@@ -1271,7 +1255,7 @@ function ServerCardFields(props: {
                 value={sc.scheme}
                 onChange={(e) => updateScheme(i, { scheme: e.target.value })}
                 disabled={submitting}
-                placeholder="scheme (e.g. bearer)"
+                placeholder={t("integrations.edit.sc.schemePlaceholder")}
               />
               <button
                 type="button"
@@ -1283,7 +1267,7 @@ function ServerCardFields(props: {
                   })
                 }
                 disabled={submitting}
-                title="remove"
+                title={t("integrations.edit.remove")}
               >
                 ×
               </button>
@@ -1294,11 +1278,8 @@ function ServerCardFields(props: {
 
       <div className="library-form-row">
         <label htmlFor="int-sc-signkey">
-          sign_with_key_env
-          <span className="library-modal-field-hint">
-            {" "}
-            — env var NAME of the signing key (optional)
-          </span>
+          {/* i18n-allow: config key */}sign_with_key_env
+          <span className="library-modal-field-hint"> {t("integrations.edit.sc.signKeyHint")}</span>
         </label>
         <input
           id="int-sc-signkey"
@@ -1306,7 +1287,7 @@ function ServerCardFields(props: {
           value={s.signWithKeyEnv}
           onChange={(e) => patch({ signWithKeyEnv: e.target.value })}
           disabled={submitting}
-          placeholder="LOOMCYCLE_A2A_CARD_SIGNING_KEY"
+          /* i18n-allow: env var name */ placeholder="LOOMCYCLE_A2A_CARD_SIGNING_KEY"
         />
       </div>
     </>
@@ -1353,12 +1334,11 @@ function initServerCard(def: unknown): A2AServerCardFormState {
   };
 }
 
-function validateServerCard(s: A2AServerCardFormState): string | null {
+function validateServerCard(s: A2AServerCardFormState, t: IntegrationEditT = englishIntegrationEditT): string | null {
   const named = s.exposedAgents.filter((a) => a.agentName.trim());
-  if (named.length === 0)
-    return "exposed_agents: at least one agent with an agent_name is required.";
+  if (named.length === 0) return t("integrations.edit.sc.err.exposed");
   if (s.signWithKeyEnv.trim() && !ENV_VAR_RE.test(s.signWithKeyEnv.trim()))
-    return `sign_with_key_env "${s.signWithKeyEnv.trim()}" is not a valid env-var name.`;
+    return t("integrations.edit.sc.err.signKey", { value: s.signWithKeyEnv.trim() });
   return null;
 }
 
@@ -1413,6 +1393,7 @@ function A2AAgentFields(props: {
   set: (v: A2AAgentFormState) => void;
   submitting: boolean;
 }) {
+  const t = useIntegrationEditT();
   const { state: s, set, submitting } = props;
   const patch = (p: Partial<A2AAgentFormState>) => set({ ...s, ...p });
   const updateSkill = (i: number, p: Partial<{ id: string; required: boolean }>) => {
@@ -1423,7 +1404,7 @@ function A2AAgentFields(props: {
   return (
     <>
       <div className="library-form-row">
-        <label>reachability</label>
+        <label>{t("integrations.edit.a2a.reachability")}</label>
         <div className="library-radio-group">
           <label>
             <input
@@ -1433,7 +1414,7 @@ function A2AAgentFields(props: {
               onChange={() => patch({ reach: "card" })}
               disabled={submitting}
             />{" "}
-            agent_card_url
+            {/* i18n-allow: config key */}agent_card_url
           </label>
           <label>
             <input
@@ -1443,35 +1424,35 @@ function A2AAgentFields(props: {
               onChange={() => patch({ reach: "direct" })}
               disabled={submitting}
             />{" "}
-            endpoint + binding
+            {/* i18n-allow: config key */}endpoint + binding
           </label>
         </div>
       </div>
 
       {s.reach === "card" ? (
         <div className="library-form-row">
-          <label htmlFor="int-a2a-cardurl">agent_card_url</label>
+          <label htmlFor="int-a2a-cardurl">{/* i18n-allow: config key */}agent_card_url</label>
           <input
             id="int-a2a-cardurl"
             type="text"
             value={s.agentCardUrl}
             onChange={(e) => patch({ agentCardUrl: e.target.value })}
             disabled={submitting}
-            placeholder="https://peer.example.com/.well-known/agent-card.json"
+            /* i18n-allow: example URL */ placeholder="https://peer.example.com/.well-known/agent-card.json"
           />
         </div>
       ) : (
         <div className="library-form-row library-form-row-quad">
-          <label htmlFor="int-a2a-endpoint">endpoint</label>
+          <label htmlFor="int-a2a-endpoint">{/* i18n-allow: config key */}endpoint</label>
           <input
             id="int-a2a-endpoint"
             type="text"
             value={s.endpoint}
             onChange={(e) => patch({ endpoint: e.target.value })}
             disabled={submitting}
-            placeholder="https://peer.example.com/a2a"
+            /* i18n-allow: example URL */ placeholder="https://peer.example.com/a2a"
           />
-          <label htmlFor="int-a2a-binding">binding</label>
+          <label htmlFor="int-a2a-binding">{/* i18n-allow: config key */}binding</label>
           <select
             id="int-a2a-binding"
             value={s.binding}
@@ -1490,34 +1471,34 @@ function A2AAgentFields(props: {
       )}
 
       <div className="library-form-row library-form-row-quad">
-        <label htmlFor="int-a2a-scheme">auth.scheme</label>
+        <label htmlFor="int-a2a-scheme">{/* i18n-allow: config key */}auth.scheme</label>
         <select
           id="int-a2a-scheme"
           value={s.authScheme}
           onChange={(e) => patch({ authScheme: e.target.value })}
           disabled={submitting}
         >
-          <option value="">(none)</option>
+          <option value="">{t("integrations.edit.none")}</option>
           {["http", "apiKey", "oauth2", "mtls"].map((k) => (
             <option key={k} value={k}>
               {k}
             </option>
           ))}
         </select>
-        <label htmlFor="int-a2a-credref">auth.bearer_credential_ref</label>
+        <label htmlFor="int-a2a-credref">{/* i18n-allow: config key */}auth.bearer_credential_ref</label>
         <input
           id="int-a2a-credref"
           type="text"
           value={s.bearerCredentialRef}
           onChange={(e) => patch({ bearerCredentialRef: e.target.value })}
           disabled={submitting}
-          placeholder="peer-token"
+          /* i18n-allow: example credential name */ placeholder="peer-token"
         />
       </div>
 
       <div className="library-form-row">
         <label>
-          expected_skills
+          {/* i18n-allow: config key */}expected_skills
           <button
             type="button"
             className="library-schema-hint-toggle"
@@ -1531,7 +1512,7 @@ function A2AAgentFields(props: {
             }
             disabled={submitting}
           >
-            + add skill
+            {t("integrations.edit.a2a.addSkill")}
           </button>
         </label>
         <div className="library-headers-grid">
@@ -1542,7 +1523,7 @@ function A2AAgentFields(props: {
                 value={sk.id}
                 onChange={(e) => updateSkill(i, { id: e.target.value })}
                 disabled={submitting}
-                placeholder="skill id"
+                placeholder={t("integrations.edit.a2a.skillIdPlaceholder")}
               />
               <label>
                 <input
@@ -1551,7 +1532,7 @@ function A2AAgentFields(props: {
                   onChange={(e) => updateSkill(i, { required: e.target.checked })}
                   disabled={submitting}
                 />{" "}
-                required
+                {t("integrations.edit.a2a.required")}
               </label>
               <button
                 type="button"
@@ -1563,7 +1544,7 @@ function A2AAgentFields(props: {
                   })
                 }
                 disabled={submitting}
-                title="remove"
+                title={t("integrations.edit.remove")}
               >
                 ×
               </button>
@@ -1580,7 +1561,7 @@ function A2AAgentFields(props: {
             onChange={(e) => patch({ verifySignedCard: e.target.checked })}
             disabled={submitting}
           />{" "}
-          verify_signed_card
+          {/* i18n-allow: config key */}verify_signed_card
         </label>
       </div>
     </>
@@ -1609,15 +1590,13 @@ function initA2AAgent(def: unknown): A2AAgentFormState {
   };
 }
 
-function validateA2AAgent(s: A2AAgentFormState): string | null {
+function validateA2AAgent(s: A2AAgentFormState, t: IntegrationEditT = englishIntegrationEditT): string | null {
   if (s.reach === "card") {
-    if (!s.agentCardUrl.trim()) return "agent_card_url is required.";
-    if (!isHTTPURL(s.agentCardUrl.trim()))
-      return "agent_card_url must be a valid http(s) URL.";
+    if (!s.agentCardUrl.trim()) return t("integrations.edit.a2a.err.cardUrlRequired");
+    if (!isHTTPURL(s.agentCardUrl.trim())) return t("integrations.edit.a2a.err.cardUrlInvalid");
   } else {
-    if (!s.endpoint.trim()) return "endpoint is required.";
-    if (s.binding !== "grpc" && !isHTTPURL(s.endpoint.trim()))
-      return "endpoint must be a valid http(s) URL.";
+    if (!s.endpoint.trim()) return t("integrations.edit.a2a.err.endpointRequired");
+    if (s.binding !== "grpc" && !isHTTPURL(s.endpoint.trim())) return t("integrations.edit.a2a.err.endpointInvalid");
   }
   return null;
 }
@@ -1654,6 +1633,7 @@ function MemoryBackendFields(props: {
   set: (v: MemoryBackendFormState) => void;
   submitting: boolean;
 }) {
+  const t = useIntegrationEditT();
   const { state: s, set, submitting } = props;
   const patch = (p: Partial<MemoryBackendFormState>) => set({ ...s, ...p });
   return (
@@ -1662,7 +1642,7 @@ function MemoryBackendFields(props: {
           memory to a PEER loomcycle's /v1/_memory/* (the peer embeds
           server-side). RFC CD Part B. */}
       <div className="library-form-row">
-        <label>kind</label>
+        <label>{t("integrations.edit.mb.kind")}</label>
         <div className="library-radio-group">
           <label>
             <input
@@ -1672,7 +1652,7 @@ function MemoryBackendFields(props: {
               onChange={() => patch({ kind: "inprocess" })}
               disabled={submitting}
             />{" "}
-            inprocess
+            {/* i18n-allow: wire value */}inprocess
           </label>
           <label>
             <input
@@ -1692,7 +1672,7 @@ function MemoryBackendFields(props: {
               }
               disabled={submitting}
             />{" "}
-            remote (peer loomcycle)
+            {t("integrations.edit.mb.remote", { value: "remote" })}
           </label>
         </div>
       </div>
@@ -1700,24 +1680,20 @@ function MemoryBackendFields(props: {
       {s.kind === "remote" && (
         <>
           <div className="library-form-row">
-            <label htmlFor="int-mb-baseurl">config.base_url</label>
+            <label htmlFor="int-mb-baseurl">{/* i18n-allow: config key */}config.base_url</label>
             <input
               id="int-mb-baseurl"
               type="text"
               value={s.baseUrl}
               onChange={(e) => patch({ baseUrl: e.target.value })}
               disabled={submitting}
-              placeholder="https://peer.example:8787"
+              /* i18n-allow: example URL */ placeholder="https://peer.example:8787"
             />
           </div>
           <div className="library-form-row">
             <label htmlFor="int-mb-apikeyenv">
-              config.api_key_env
-              <span className="library-modal-field-hint">
-                {" "}
-                — env-var NAME of the peer bearer (LOOMCYCLE_-prefixed or a known
-                key; never a secret value)
-              </span>
+              {/* i18n-allow: config key */}config.api_key_env
+              <span className="library-modal-field-hint"> {t("integrations.edit.apiKeyEnvHint")}</span>
             </label>
             <input
               id="int-mb-apikeyenv"
@@ -1725,25 +1701,25 @@ function MemoryBackendFields(props: {
               value={s.apiKeyEnv}
               onChange={(e) => patch({ apiKeyEnv: e.target.value })}
               disabled={submitting}
-              placeholder="LOOMCYCLE_PEER_MEMORY_KEY"
+              /* i18n-allow: env var name */ placeholder="LOOMCYCLE_PEER_MEMORY_KEY"
             />
           </div>
           <div className="library-form-row">
-            <label htmlFor="int-mb-apiversion">config.api_version</label>
+            <label htmlFor="int-mb-apiversion">{/* i18n-allow: config key */}config.api_version</label>
             <input
               id="int-mb-apiversion"
               type="text"
               value={s.apiVersion}
               onChange={(e) => patch({ apiVersion: e.target.value })}
               disabled={submitting}
-              placeholder="(optional)"
+              placeholder={t("integrations.edit.optionalParen")}
             />
           </div>
         </>
       )}
 
       <div className="library-form-row">
-        <label htmlFor="int-mb-tenancy">tenancy_strategy.kind</label>
+        <label htmlFor="int-mb-tenancy">{/* i18n-allow: config key */}tenancy_strategy.kind</label>
         <select
           id="int-mb-tenancy"
           value={s.tenancyKind}
@@ -1754,23 +1730,20 @@ function MemoryBackendFields(props: {
           }
           disabled={submitting}
         >
-          <option value="">(default)</option>
-          <option value="key_per_tenant">key_per_tenant</option>
+          <option value="">{t("integrations.edit.default")}</option>
+          <option value="key_per_tenant">{/* i18n-allow: wire value */}key_per_tenant</option>
           {/* shared_key_with_prefix has no meaning for a remote peer (its
               search API takes no key-prefix), so offer it only for inprocess. */}
           {s.kind !== "remote" && (
-            <option value="shared_key_with_prefix">shared_key_with_prefix</option>
+            <option value="shared_key_with_prefix">{/* i18n-allow: wire value */}shared_key_with_prefix</option>
           )}
         </select>
       </div>
       {s.tenancyKind === "key_per_tenant" && (
         <div className="library-form-row">
           <label htmlFor="int-mb-envpat">
-            tenancy_strategy.env_pattern
-            <span className="library-modal-field-hint">
-              {" "}
-              — must contain {"{tenant_id}"} if set
-            </span>
+            {/* i18n-allow: config key */}tenancy_strategy.env_pattern
+            <span className="library-modal-field-hint"> {t("integrations.edit.envPatternHint", { token: "{tenant_id}" })}</span>
           </label>
           <input
             id="int-mb-envpat"
@@ -1778,18 +1751,15 @@ function MemoryBackendFields(props: {
             value={s.envPattern}
             onChange={(e) => patch({ envPattern: e.target.value })}
             disabled={submitting}
-            placeholder="LOOMCYCLE_MEMORY_KEY_{tenant_id}"
+            /* i18n-allow: env var pattern */ placeholder="LOOMCYCLE_MEMORY_KEY_{tenant_id}"
           />
         </div>
       )}
       {s.tenancyKind === "shared_key_with_prefix" && (
         <div className="library-form-row">
           <label htmlFor="int-mb-prefixpat">
-            tenancy_strategy.prefix_pattern
-            <span className="library-modal-field-hint">
-              {" "}
-              — MUST contain {"{tenant_id}"}
-            </span>
+            {/* i18n-allow: config key */}tenancy_strategy.prefix_pattern
+            <span className="library-modal-field-hint"> {t("integrations.edit.mb.prefixPatternHint", { token: "{tenant_id}" })}</span>
           </label>
           <input
             id="int-mb-prefixpat"
@@ -1797,13 +1767,13 @@ function MemoryBackendFields(props: {
             value={s.prefixPattern}
             onChange={(e) => patch({ prefixPattern: e.target.value })}
             disabled={submitting}
-            placeholder="tenant/{tenant_id}/"
+            /* i18n-allow: example key prefix */ placeholder="tenant/{tenant_id}/"
           />
         </div>
       )}
 
       <div className="library-form-row library-form-row-quad">
-        <label htmlFor="int-mb-fallback">fallback_on_error</label>
+        <label htmlFor="int-mb-fallback">{/* i18n-allow: config key */}fallback_on_error</label>
         <select
           id="int-mb-fallback"
           value={s.fallbackOnError}
@@ -1815,10 +1785,10 @@ function MemoryBackendFields(props: {
           }
           disabled={submitting}
         >
-          <option value="">(none)</option>
-          <option value="inprocess">inprocess</option>
+          <option value="">{t("integrations.edit.none")}</option>
+          <option value="inprocess">{/* i18n-allow: wire value */}inprocess</option>
         </select>
-        <label htmlFor="int-mb-health">health_check_interval_seconds</label>
+        <label htmlFor="int-mb-health">{/* i18n-allow: config key */}health_check_interval_seconds</label>
         <input
           id="int-mb-health"
           type="number"
@@ -1828,7 +1798,7 @@ function MemoryBackendFields(props: {
             patch({ healthCheckIntervalSeconds: e.target.value })
           }
           disabled={submitting}
-          placeholder="0 = unset"
+          placeholder={t("integrations.edit.unset")}
         />
       </div>
     </>
@@ -1861,32 +1831,33 @@ export function initMemoryBackend(def: unknown): MemoryBackendFormState {
   };
 }
 
-export function validateMemoryBackend(s: MemoryBackendFormState): string | null {
+export function validateMemoryBackend(
+  s: MemoryBackendFormState,
+  t: IntegrationEditT = englishIntegrationEditT,
+): string | null {
   if (s.kind === "remote") {
     const url = s.baseUrl.trim();
-    if (!url) return "kind=remote requires config.base_url (the peer loomcycle).";
+    if (!url) return t("integrations.edit.mb.err.baseUrlRequired");
     let u: URL;
     try {
       u = new URL(url);
     } catch {
-      return "config.base_url must be a valid http(s) URL with a host.";
+      return t("integrations.edit.baseUrlInvalid");
     }
-    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.host)
-      return "config.base_url must be an http(s) URL with a host.";
-    if (s.tenancyKind === "shared_key_with_prefix")
-      return "shared_key_with_prefix is not supported for kind=remote (the peer search API has no key-prefix param); use key_per_tenant.";
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.host) return t("integrations.edit.baseUrlNotHttp");
+    if (s.tenancyKind === "shared_key_with_prefix") return t("integrations.edit.mb.err.sharedPrefixRemote");
   }
   if (
     s.tenancyKind === "key_per_tenant" &&
     s.envPattern.trim() &&
     !s.envPattern.includes("{tenant_id}")
   )
-    return "tenancy_strategy.env_pattern must contain {tenant_id}.";
+    return t("integrations.edit.envPatternToken", { token: "{tenant_id}" });
   if (
     s.tenancyKind === "shared_key_with_prefix" &&
     !s.prefixPattern.includes("{tenant_id}")
   )
-    return "tenancy_strategy.prefix_pattern must contain {tenant_id} (the prefix is the only tenant-isolation mechanism).";
+    return t("integrations.edit.mb.err.prefixToken", { token: "{tenant_id}" });
   return null;
 }
 
@@ -1925,29 +1896,26 @@ function DocumentSourceFields(props: {
   submitting: boolean;
   canDeclareTrust: boolean;
 }) {
+  const t = useIntegrationEditT();
   const { state: s, set, submitting, canDeclareTrust } = props;
   const patch = (p: Partial<DocumentSourceFormState>) => set({ ...s, ...p });
   return (
     <>
       <div className="library-form-row">
-        <label htmlFor="int-ds-baseurl">config.base_url</label>
+        <label htmlFor="int-ds-baseurl">{/* i18n-allow: config key */}config.base_url</label>
         <input
           id="int-ds-baseurl"
           type="text"
           value={s.baseUrl}
           onChange={(e) => patch({ baseUrl: e.target.value })}
           disabled={submitting}
-          placeholder="https://peer.example:8787"
+          /* i18n-allow: example URL */ placeholder="https://peer.example:8787"
         />
       </div>
       <div className="library-form-row">
         <label htmlFor="int-ds-apikeyenv">
-          config.api_key_env
-          <span className="library-modal-field-hint">
-            {" "}
-            — env-var NAME of the peer bearer (LOOMCYCLE_-prefixed or a known key;
-            never a secret value)
-          </span>
+          {/* i18n-allow: config key */}config.api_key_env
+          <span className="library-modal-field-hint"> {t("integrations.edit.apiKeyEnvHint")}</span>
         </label>
         <input
           id="int-ds-apikeyenv"
@@ -1955,22 +1923,22 @@ function DocumentSourceFields(props: {
           value={s.apiKeyEnv}
           onChange={(e) => patch({ apiKeyEnv: e.target.value })}
           disabled={submitting}
-          placeholder="LOOMCYCLE_PEER_DOC_KEY"
+          /* i18n-allow: env var name */ placeholder="LOOMCYCLE_PEER_DOC_KEY"
         />
       </div>
       <div className="library-form-row">
-        <label htmlFor="int-ds-apiversion">config.api_version</label>
+        <label htmlFor="int-ds-apiversion">{/* i18n-allow: config key */}config.api_version</label>
         <input
           id="int-ds-apiversion"
           type="text"
           value={s.apiVersion}
           onChange={(e) => patch({ apiVersion: e.target.value })}
           disabled={submitting}
-          placeholder="(optional)"
+          placeholder={t("integrations.edit.optionalParen")}
         />
       </div>
       <div className="library-form-row">
-        <label htmlFor="int-ds-tenancy">tenancy_strategy.kind</label>
+        <label htmlFor="int-ds-tenancy">{/* i18n-allow: config key */}tenancy_strategy.kind</label>
         <select
           id="int-ds-tenancy"
           value={s.tenancyKind}
@@ -1982,18 +1950,15 @@ function DocumentSourceFields(props: {
           }
           disabled={submitting}
         >
-          <option value="">(default)</option>
-          <option value="key_per_tenant">key_per_tenant</option>
+          <option value="">{t("integrations.edit.default")}</option>
+          <option value="key_per_tenant">{/* i18n-allow: wire value */}key_per_tenant</option>
         </select>
       </div>
       {s.tenancyKind === "key_per_tenant" && (
         <div className="library-form-row">
           <label htmlFor="int-ds-envpat">
-            tenancy_strategy.env_pattern
-            <span className="library-modal-field-hint">
-              {" "}
-              — must contain {"{tenant_id}"} if set
-            </span>
+            {/* i18n-allow: config key */}tenancy_strategy.env_pattern
+            <span className="library-modal-field-hint"> {t("integrations.edit.envPatternHint", { token: "{tenant_id}" })}</span>
           </label>
           <input
             id="int-ds-envpat"
@@ -2001,18 +1966,17 @@ function DocumentSourceFields(props: {
             value={s.envPattern}
             onChange={(e) => patch({ envPattern: e.target.value })}
             disabled={submitting}
-            placeholder="LOOMCYCLE_PEER_{tenant_id}_KEY"
+            /* i18n-allow: env var pattern */ placeholder="LOOMCYCLE_PEER_{tenant_id}_KEY"
           />
         </div>
       )}
       {canDeclareTrust && (
         <div className="library-form-row">
           <label htmlFor="int-ds-trust">
-            trust
+            {t("integrations.edit.ds.trust")}
             <span className="library-modal-field-hint">
               {" "}
-              — proposed: a pull files the peer&apos;s statements for review here;
-              asserted: they hold as the peer asserts them
+              {t("integrations.edit.ds.trustHint", { proposed: "proposed", asserted: "asserted" })}
             </span>
           </label>
           <select
@@ -2023,8 +1987,8 @@ function DocumentSourceFields(props: {
             }
             disabled={submitting}
           >
-            <option value="proposed">proposed (default)</option>
-            <option value="asserted">asserted</option>
+            <option value="proposed">{t("integrations.edit.ds.proposedDefault", { value: "proposed" })}</option>
+            <option value="asserted">{/* i18n-allow: wire value */}asserted</option>
           </select>
         </div>
       )}
@@ -2046,23 +2010,25 @@ export function initDocumentSource(def: unknown): DocumentSourceFormState {
   };
 }
 
-export function validateDocumentSource(s: DocumentSourceFormState): string | null {
+export function validateDocumentSource(
+  s: DocumentSourceFormState,
+  t: IntegrationEditT = englishIntegrationEditT,
+): string | null {
   const url = s.baseUrl.trim();
-  if (!url) return "config.base_url is required (the peer loomcycle).";
+  if (!url) return t("integrations.edit.ds.err.baseUrlRequired");
   let u: URL;
   try {
     u = new URL(url);
   } catch {
-    return "config.base_url must be a valid http(s) URL with a host.";
+    return t("integrations.edit.baseUrlInvalid");
   }
-  if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.host)
-    return "config.base_url must be an http(s) URL with a host.";
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.host) return t("integrations.edit.baseUrlNotHttp");
   if (
     s.tenancyKind === "key_per_tenant" &&
     s.envPattern.trim() &&
     !s.envPattern.includes("{tenant_id}")
   )
-    return "tenancy_strategy.env_pattern must contain {tenant_id}.";
+    return t("integrations.edit.envPatternToken", { token: "{tenant_id}" });
   return null;
 }
 
@@ -2100,6 +2066,7 @@ function KVRows(props: {
   valuePlaceholder: string;
   submitting: boolean;
 }) {
+  const t = useIntegrationEditT();
   const update = (i: number, p: Partial<KV>) => {
     const next = [...props.rows];
     next[i] = { ...next[i]!, ...p };
@@ -2116,7 +2083,7 @@ function KVRows(props: {
           onClick={() => props.setRows([...props.rows, { key: "", value: "" }])}
           disabled={props.submitting}
         >
-          + add row
+          {t("integrations.edit.addRow")}
         </button>
       </label>
       <div className="library-headers-grid">
@@ -2142,7 +2109,7 @@ function KVRows(props: {
                 props.setRows(props.rows.filter((_, idx) => idx !== i))
               }
               disabled={props.submitting}
-              title="remove"
+              title={t("integrations.edit.remove")}
             >
               ×
             </button>
@@ -2155,14 +2122,26 @@ function KVRows(props: {
 
 // ===================== constants + helpers =====================
 
-const INTEGRATION_LABEL: Record<IntegrationKind, string> = {
-  webhook: "webhook",
-  "a2a-server-card": "A2A server card",
-  "a2a-agent": "A2A agent",
-  "memory-backend": "memory backend",
-  "document-source": "document source",
-};
+// The dialog's title per kind: whole phrases, so a language can decline the
+// family's name after the verb.
+const CREATE_TITLE = {
+  webhook: "integrations.edit.title.create.webhook",
+  "a2a-server-card": "integrations.edit.title.create.a2a-server-card",
+  "a2a-agent": "integrations.edit.title.create.a2a-agent",
+  "memory-backend": "integrations.edit.title.create.memory-backend",
+  "document-source": "integrations.edit.title.create.document-source",
+} as const satisfies Record<IntegrationKind, string>;
 
+const FORK_TITLE = {
+  webhook: "integrations.edit.title.fork.webhook",
+  "a2a-server-card": "integrations.edit.title.fork.a2a-server-card",
+  "a2a-agent": "integrations.edit.title.fork.a2a-agent",
+  "memory-backend": "integrations.edit.title.fork.memory-backend",
+  "document-source": "integrations.edit.title.fork.document-source",
+} as const satisfies Record<IntegrationKind, string>;
+
+// i18n-allow: example names (identifiers). A definition name is ASCII by rule
+// ([A-Za-z0-9_-]), so these examples stay English in every language.
 const INTEGRATION_NAME_PLACEHOLDER: Record<IntegrationKind, string> = {
   webhook: "github-push",
   "a2a-server-card": "my-card",
@@ -2262,7 +2241,7 @@ function isHTTPURL(s: string): boolean {
 // message and maps known substrings to friendlier text. Mirrors
 // LibraryEditModal.explainServerError but with the integration families'
 // refusal phrasings; kept local to avoid touching the shipped modal.
-function explainServerError(e: unknown): string {
+function explainServerError(e: unknown, t: IntegrationEditT): string {
   const raw = e instanceof Error ? e.message : String(e);
   const jsonIdx = raw.indexOf("{");
   let inner = raw;
@@ -2274,14 +2253,10 @@ function explainServerError(e: unknown): string {
       // not JSON / truncated — fall through with raw
     }
   }
-  if (inner.includes("matches a static cfg."))
-    return "An entry with this name is defined in yaml. Pick a different name.";
-  if (inner.includes("has neither a DB version nor a static"))
-    return "No existing version found for this name. Use Create instead of Edit.";
-  if (inner.includes("not configured (no Store backend)"))
-    return "Substrate is not configured. Set up a store backend in loomcycle.yaml.";
-  if (inner.includes("not configured (no Config"))
-    return "Substrate is not configured. Operator's root config is missing.";
+  if (inner.includes("matches a static cfg.")) return t("integrations.edit.server.static");
+  if (inner.includes("has neither a DB version nor a static")) return t("integrations.edit.server.noVersion");
+  if (inner.includes("not configured (no Store backend)")) return t("integrations.edit.server.noStore");
+  if (inner.includes("not configured (no Config")) return t("integrations.edit.server.noConfig");
   // Webhook / A2A / memory-backend validator phrasings are already
   // human-readable; surface them verbatim.
   return inner || raw;
