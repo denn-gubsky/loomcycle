@@ -163,7 +163,7 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 			return refusal(http.StatusUnprocessableEntity, "invalid_event", err.Error())
 		}
 	}
-	return h.gateAndWrite(ctx, row, ch, c.Channel, c.Body, wsspec.PublisherApp)
+	return h.gateAndWrite(ctx, row, ch, c.Channel, c.Body, wsspec.PublisherApp, nil)
 }
 
 // PublishPerson publishes the person's own event or bound input on a
@@ -175,6 +175,16 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 // a publisher no principal can carry, so a listener's delivery names the
 // person.
 func (h *Handler) PublishPerson(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string) Answer {
+	return h.PublishPersonAfter(ctx, row, channel, body, subject, nil)
+}
+
+// PublishPersonAfter is PublishPerson with beforeWrite run once the message
+// has passed every check and gate (declaration, size, schema, the channel's
+// rate, the wake bound) and just before it is written: the intake applies
+// the event's prepared reaction there (RFC HM Amendment 3), so a refused or
+// throttled event never moves the surface's tree. A nil beforeWrite is
+// PublishPerson.
+func (h *Handler) PublishPersonAfter(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string, beforeWrite func(context.Context)) Answer {
 	if row.Channels == nil || len(*row.Channels) == 0 {
 		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
 	}
@@ -188,12 +198,13 @@ func (h *Handler) PublishPerson(ctx context.Context, row store.WorkspaceRow, cha
 		}
 		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
 	}
-	return h.gateAndWrite(ctx, row, ch, channel, body, wsspec.PersonPublisher(subject))
+	return h.gateAndWrite(ctx, row, ch, channel, body, wsspec.PersonPublisher(subject), beforeWrite)
 }
 
 // gateAndWrite applies the channel's rate and the workspace's wake bound to
-// a checked message, then writes it under publisher.
-func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch store.WorkspaceChannel, channel string, body []byte, publisher string) Answer {
+// a checked message, runs beforeWrite (if any) once both let it through,
+// then writes it under publisher.
+func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch store.WorkspaceChannel, channel string, body []byte, publisher string, beforeWrite func(context.Context)) Answer {
 	c := Call{Channel: channel, Body: body}
 	// A call refused by the wake bound has already been counted against
 	// the channel's rate: the cheaper check first, at the price of a
@@ -207,6 +218,9 @@ func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch s
 			h.throttledNotice(ctx, row, c.Channel)
 			return throttled(wait, fmt.Sprintf("the workspace's waking channels take %d publishes a minute (channel_listen.max_wakes_per_minute)", h.WakesPerMinute))
 		}
+	}
+	if beforeWrite != nil {
+		beforeWrite(ctx)
 	}
 	res, err := h.Writer.Write(ctx, channels.WriteRequest{
 		Channel:  wsspec.StoredName(row.ID, c.Channel),

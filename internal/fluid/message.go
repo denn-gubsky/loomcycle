@@ -300,13 +300,12 @@ func EventChannel(t Tree, node, name string) (string, error) {
 	if n == nil {
 		return "", fmt.Errorf("%w: %q", ErrNoNode, node)
 	}
-	for _, g := range sortedKeys(n.On) {
-		if h := n.On[g]; h.Event == name {
-			if h.Wake {
-				return ChannelEvents, nil
-			}
-			return ChannelInput, nil
-		}
+	h, ok := handlerFor(n, name)
+	if !ok {
+		return "", invalidf("node %q declares no event %q", node, name)
 	}
-	return "", invalidf("node %q declares no event %q", node, name)
+	if h.Wake {
+		return ChannelEvents, nil
+	}
+	return ChannelInput, nil
 }

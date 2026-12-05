@@ -14,6 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
@@ -35,10 +36,17 @@ const intakeTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
 // wires the link's handler, as boot does when workspace.link is on.
 func surfaceExposure(t *testing.T, withLink bool) *exposureFixture {
 	t.Helper()
+	return surfaceExposureOf(t, withLink, intakeTree, `{"from": "app", "wake": true}`)
+}
+
+// surfaceExposureOf is surfaceExposure with its own stored tree and its
+// events channel's declaration.
+func surfaceExposureOf(t *testing.T, withLink bool, tree, events string) *exposureFixture {
+	t.Helper()
 	f := newExposureFixture(t)
 	ctx := context.Background()
 	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{
-		"events": {"from": "app", "wake": true}, "input": {"from": "app"},
+		"events": `+events+`, "input": {"from": "app"},
 		"state": {"from": "app", "max_messages": 1, "listen": false}}`), 8)
 	if err != nil {
 		t.Fatal(err)
@@ -46,14 +54,13 @@ func surfaceExposure(t *testing.T, withLink bool) *exposureFixture {
 	if ok, err := f.st.WorkspaceSetChannels(ctx, "acme", "ws_1", nil, &decl); err != nil || !ok {
 		t.Fatalf("declare: %v, %v", ok, err)
 	}
-	tree := intakeTree
 	if ok, err := f.st.WorkspaceExposureSetTree(ctx, "acme", testExposureID, nil, &tree); err != nil || !ok {
 		t.Fatalf("tree: %v, %v", ok, err)
 	}
 	srv := &Server{}
 	if withLink {
 		bus := channels.NewBus()
-		srv.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60))
+		srv.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), f.st, fluid.Limits{})
 	}
 	f.fluid = srv.fluidSurface
 	f.recheck = 50 * time.Millisecond
@@ -409,6 +416,125 @@ func TestFluidSurface_OnlyAnExposureWithATreeIsOne(t *testing.T) {
 	}
 	if n := plain.seenCount(); n != 3 {
 		t.Errorf("a page that is not a surface saw %d of its own requests, want 3", n)
+	}
+}
+
+// reactionTree prepares a reaction on each choice: yes asks the next
+// question, no removes a node the tree does not have (the agent removed it
+// after sending the reaction).
+const reactionTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
+  {"id":"q","type":"heading","text":"Does it live in water?"},
+  {"id":"yes","type":"choice","value":true,"on":{"press":{"event":"choose","wake":true,"then":[
+    {"op":"update","id":"q","props":{"text":"Does it have fins?"}}]}}},
+  {"id":"no","type":"choice","value":false,"on":{"press":{"event":"choose","wake":true,"then":[
+    {"op":"remove","id":"picture"}]}}}
+]}}`
+
+func (f *exposureFixture) storedTree(t *testing.T) fluid.Tree {
+	t.Helper()
+	live, err := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", "ws_1")
+	if err != nil || len(live) != 1 || live[0].FluidTree == nil {
+		t.Fatalf("exposures: %+v, %v", live, err)
+	}
+	tr, err := fluid.ParseTree([]byte(*live[0].FluidTree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tr
+}
+
+func headingText(t *testing.T, tr fluid.Tree) string {
+	t.Helper()
+	for _, n := range tr.Root.Children {
+		if n.ID == "q" {
+			var s string
+			_ = json.Unmarshal(n.Props["text"], &s)
+			return s
+		}
+	}
+	t.Fatal("no heading q")
+	return ""
+}
+
+// RFC HM Amendment 3: the person's press applies its prepared reaction to
+// the stored tree by compare-and-set before the event is published. The
+// event carries the revision the person acted on; the stream then sends the
+// tree the reaction made.
+func TestFluidSurface_AppliesAPreparedReactionBeforePublishing(t *testing.T) {
+	f := surfaceExposureOf(t, true, reactionTree, `{"from": "app", "wake": true}`)
+	w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`)
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"reaction":"applied"`) {
+		t.Fatalf("a click: %d %s", w.Code, w.Body)
+	}
+	tr := f.storedTree(t)
+	if tr.Rev != 4 || headingText(t, tr) != "Does it have fins?" {
+		t.Fatalf("stored tree: rev %d, heading %q", tr.Rev, headingText(t, tr))
+	}
+	ev := f.surfaceMessages(t, "events")
+	if len(ev) != 1 || string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true}` {
+		t.Fatalf("events = %+v", ev)
+	}
+	if w := f.as(alice, http.MethodGet, surfaceTree, nil); !strings.Contains(w.Body.String(), `"rev":4`) || !strings.Contains(w.Body.String(), "fins") {
+		t.Errorf("the page reads %s", w.Body)
+	}
+}
+
+// A reaction that no longer applies is skipped; the event is still the
+// person's and still published.
+func TestFluidSurface_SkipsAStaleReactionAndStillPublishes(t *testing.T) {
+	f := surfaceExposureOf(t, true, reactionTree, `{"from": "app", "wake": true}`)
+	w := f.postAs(alice, intakeEvent, "application/json", `{"node":"no","name":"choose","value":false}`)
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"reaction":"skipped"`) {
+		t.Fatalf("a click: %d %s", w.Code, w.Body)
+	}
+	if tr := f.storedTree(t); tr.Rev != 3 {
+		t.Errorf("a skipped reaction moved the tree to rev %d", tr.Rev)
+	}
+	if ev := f.surfaceMessages(t, "events"); len(ev) != 1 || !strings.Contains(string(ev[0].Payload), `"node":"no"`) {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+// countingTrees counts the tree writes the intake makes.
+type countingTrees struct {
+	st     fluidTreeWriter
+	writes atomic.Int32
+}
+
+func (c *countingTrees) WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
+	c.writes.Add(1)
+	return c.st.WorkspaceExposureSetTree(ctx, tenantID, id, from, to)
+}
+
+// An event the link refuses (throttled) never moves the tree: the reaction
+// runs only past the link's gates, so nothing is put back and no revision
+// is written twice. Before, the tree moved to 5 and back to a second 4.
+func TestFluidSurface_AThrottledEventNeverMovesTheTree(t *testing.T) {
+	f := surfaceExposureOf(t, false, reactionTree, `{"from": "app", "wake": true, "max_per_minute": 1}`)
+	bus := channels.NewBus()
+	trees := &countingTrees{st: f.st}
+	srv := &Server{}
+	srv.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), trees, fluid.Limits{})
+	f.fluid = srv.fluidSurface
+	f.rebuild()
+	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("first click: %d %s", w.Code, w.Body)
+	}
+	if n := trees.writes.Load(); n != 1 {
+		t.Fatalf("tree writes after an accepted click: %d, want 1", n)
+	}
+	w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`)
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), `"reaction":"skipped"`) {
+		t.Fatalf("second click: %d %s", w.Code, w.Body)
+	}
+	if n := trees.writes.Load(); n != 1 {
+		t.Errorf("a throttled click wrote the tree %d more times", n-1)
+	}
+	if tr := f.storedTree(t); tr.Rev != 4 {
+		t.Errorf("rev %d after a throttled click, want 4", tr.Rev)
+	}
+	if ev := f.surfaceMessages(t, "events"); len(ev) != 1 {
+		t.Errorf("events = %d, want 1", len(ev))
 	}
 }
 
