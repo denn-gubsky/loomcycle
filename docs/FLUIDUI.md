@@ -61,7 +61,7 @@ agents:
 | `open` | expose the page, keep its first tree, declare the three channels, and tell the client | `workspace`, `title?`, `kind?` (`page` or `panel`), `idle_timeout_s?`, `tree?`, `transition?` | `{workspace, exposure_id, base_path, rev, channels, listening}` (`rev` is 1 with a tree, 0 without) |
 | `render` | replace the whole tree | `workspace`, `tree`, `transition?` | `{workspace, rev}` |
 | `patch` | change part of the tree | `workspace`, `ops`, `base_rev?`, `transition?` | `{workspace, rev}` |
-| `state` | read the tree's revision, the revision as of the page's last state post, the bound input and (P3) the host context | `workspace` | `{workspace, rev, shown_rev, local, host?}` |
+| `state` | read the tree's revision, the revision as of the page's last state post, the bound input and the host context | `workspace` | `{workspace, rev, shown_rev, local, host?}` |
 | `close` | close the page and drop the three channels with their messages; the workspace stays open | `workspace` | `{workspace, closed: true, channels, listening}` |
 
 `open` emits the existing `surface` event on the run's stream with one new field, `fluid: 1`, so a client knows to frame it as a FluidUI surface. `surface_closed` follows when it closes. The agent does not read the page back after `render` or `patch`: the returned `rev` is the revision the page will show.
@@ -162,10 +162,12 @@ A message on `events` wakes an interactive run parked waiting for its operator, 
 Bound inputs stay on the page as the person types; the page posts them to the core (`./_fluid/state`), which checks each key is the bind key of an input in the tree holding a value that input could send, and keeps the latest on the `state` channel (one message, replaced; never listened to, never delivered). `Surface op=state` reads it:
 
 ```json
-{"workspace": "game", "rev": 7, "shown_rev": 7, "local": {"guess": "a narwhal"}}
+{"workspace": "game", "rev": 7, "shown_rev": 7, "local": {"guess": "a narwhal"}, "host": {"color_scheme": "dark", "locale": "uk-UA", "width": 390, "height": 720, "reduced_motion": false, "visible": true}}
 ```
 
-`rev` is the stored tree's revision; `shown_rev` is the stored tree's revision at the moment the page last posted its state (null until its first post, and it can lag behind `rev`); `local` is the bound values. `host`, the display context the client gave the page, is not built yet: it is absent until the host channel (P3) lands. Read `state` when you need what the person typed without making every keystroke an event: keep free text in `bind`, and give the form or a button the event that wakes you.
+`rev` is the stored tree's revision; `shown_rev` is the stored tree's revision at the moment the page last posted its state (null until its first post, and it can lag behind `rev`); `local` is the bound values; `host` is the person's device as the client told the page: `color_scheme` (`light` or `dark`), `locale` (a BCP 47 tag), `width` and `height` (px), `reduced_motion` and `visible`, each present once the client has said it (see "The host channel" below).
+
+The page posts each half when it changes, and the core merges a post into the stored state: a half the post leaves out is kept. A host-only post (the client's context changed, with no gesture) keeps the person's stored `local`, and a local-only post keeps the stored `host`. Of the stored `local`, only keys the tree still binds, holding a value their input could send, are kept, so a screen you replaced never blocks a later post. The stored state carries over only from the same person: a state another principal posted is never republished as this person's, and the post then stands alone. Two posts at once may both read the same stored state; the later one wins, losing at most the other's half until its next post. Read `state` when you need what the person typed without making every keystroke an event: keep free text in `bind`, and give the form or a button the event that wakes you.
 
 ## Pictures
 
@@ -260,19 +262,41 @@ The agent receives `{"node": "answers", "name": "reveal", "value": {"animal": "a
 - **Custom components (`x-<name>`).** When the catalog has no fitting type, the agent writes `components/<name>.js` in the workspace, exporting a class with `mount(el, props, api)`, `update(props)` and `unmount()`, and uses a node of type `x-<name>`. The core's page draws it as a nested frame of its own, `sandbox="allow-scripts"` without `allow-same-origin`, so the component has its own opaque origin and cannot reach the page's document or its posts. The core serves the component's file inside a small host document under a strict content security policy. `api.emit(name, value)` reaches the page by `postMessage`, and the page posts it to the core's intake, which checks it against the node's `on` by name and size. The page animates the frame's place and size; what happens inside is the component's.
 - **`publisher_kind: "component"`.** An event a custom component emits is published with `publisher_kind: "component"`, never `person`: the agent's own code can emit with no gesture of the person's, so a client shows it neutrally ("Puzzle reported: solved"), never as "You …".
 
-## Planned: the host channel, `$host`, tokens (RFC HM P3)
+## The host channel, `$host`, tokens (RFC HM P3)
 
-> **Not built yet.** This section describes the design ruled in RFC HM Amendment 3 and the client protocol in loomboard's note `/loomboard/plans/fluidui-surfaces` §6; it is being built and is updated to match the code when it merges.
+The page and the client that frames it exchange a small fixed set of `postMessage` messages, each an object with `fluidHost: 1` and a `type`. Everything is data. Neither side acts on anything else, and no credential travels. An older client, or none, sends nothing; the page then uses its own defaults and the system's settings. loomboard's note `/loomboard/plans/fluidui-surfaces` §6 is the client's half.
 
-The page and the client that frames it exchange a small fixed set of `postMessage` messages, each an object with `fluidHost: 1` and a `type`. Everything is data; neither side acts on anything else, and no credential travels.
+**Client to page.** The page takes a message only when the browser marks it trusted, it comes from the page's parent window (`event.source === window.parent`, and the page is framed), it carries `fluidHost: 1`, and its type is one of these two. Anything else is ignored silently. The client sends with `targetOrigin "*"`, because the page's origin is opaque.
 
-- **Client to page**, sent to the frame's `contentWindow` with `targetOrigin "*"` (the page's origin is opaque):
-  - `context` at load (after the page's `ready`) and whenever a field changes: `{color_scheme: "light"|"dark", locale: "<BCP 47>", width, height, reduced_motion, tokens?}`;
-  - `visibility {visible}` when the surface goes on or off screen.
-  The page takes a message only from its parent window (`event.source === window.parent`), and only these two types.
-- **Page to client**, checked by the client (`event.source === frame.contentWindow`, `fluidHost === 1`): `ready` (the page listens; send `context`), `size {height}` (the height the page wants, for an inline card; the client clamps it), `title {title}` (plain text, at most 200 characters, rendered as text) and `attention` (the surface changed while not visible). The client never takes a command, a URL to open or HTML from the page.
-- **`$host`.** The page passes `context` (without `tokens`) to the tree as variables (`$host.locale`, `$host.color_scheme`, …) and publishes it on `state` under `host`, so the agent reads it with `Surface op=state` and shapes the UI for this person and device.
-- **Tokens.** The client's design tokens, so a surface looks at home: the page sets each as a CSS custom property `--lc-<name>` on its root. A token that breaks a rule is dropped, not the message: at most 64 tokens; a name `[a-z0-9-]{1,48}`; a value at most 200 characters with none of `; { } < > \` or a newline, nor `url(`, `expression(` or `@import`. The names the page's stylesheet reads are listed here when P3 merges.
+- `context`, at load (after the page's `ready`) and whenever a field changes: `{color_scheme, locale, width, height, reduced_motion, tokens?}`. The page checks each field on its own, and a bad field counts as not given while the others still apply:
+  - `color_scheme` is `light` or `dark` and sets the page's theme;
+  - `locale` is a BCP 47 tag of at most 35 characters and sets `<html lang>`;
+  - `width` and `height` are numbers from 0 to 100000;
+  - `reduced_motion` is a boolean and overrides the system setting for the page's animations.
+
+  A context is whole: tokens it no longer sends are removed.
+- `visibility {visible}`, when the surface goes on or off screen.
+
+**Page to client.** Posted to `"*"`; the client checks `event.source === frame.contentWindow` and `fluidHost === 1`, and never takes a command, a URL to open or HTML from the page.
+
+- `ready`: sent at load, when the page listens. The client sends `context` now.
+- `size {height}`: the height the page's content wants, in whole pixels, for an inline card. It is sent when the height changes (debounced 100 ms), and it can shrink. The client clamps it to its own bounds.
+- `title {title}`: the tree root's `title` prop after `$host` substitution, trimmed, plain text of at most 200 characters, sent when it changes. A tree without a root `title` sends none.
+- `attention {}`: the tree changed while the last `visibility` said hidden, sent once per hidden period. The client may mark its tab.
+
+**Tokens.** The client's design tokens make a surface look at home: the page sets each one that passes as a CSS custom property `--lc-<name>` on its root. The rules:
+
+- at most 64 tokens;
+- a name is `[a-z0-9-]{1,48}`;
+- a value is at most 200 characters, with none of `; { } < > \` or a control character, and with no `url(`, `expression(`, `@import`, `image-set(`, `image(`, `src(`, `element(` or `cross-fade(` (ignoring case).
+
+A token that breaks a rule is dropped; the rest are kept. The page's stylesheet reads these, each falling back to its own value in light and dark: `accent`, `accent-fg`, `bg`, `fg`, `muted`, `card`, `border`, `radius`, `font-body`, `font-heading`. Any other name is set and unused. Tokens are never published to the agent, and the core refuses a state that carries them.
+
+**`$host` in text.** The props `text`, `label`, `title`, `placeholder`, `alt` and `submit_label` may hold `$host.locale`, `$host.color_scheme`, `$host.width`, `$host.height`, `$host.reduced_motion` or `$host.visible`. The page replaces each whole token (one not followed by a letter, digit or `_`) with its value, as text, never as HTML. The value is empty while the client has not said it. Any other `$host.<name>` stays as written. A tree that uses `$host` is drawn again when the context changes.
+
+**`host` on state.** The page posts the context without tokens, plus `visible`, on `./_fluid/state` under `host` (debounced 1 second; a throttled post is retried). The core keeps only `color_scheme`, `locale`, `width`, `height`, `reduced_motion` and `visible`, and checks each against the same rules. The agent reads it with `Surface op=state` (see "Reading the page") to shape the UI for this person and device: write in their language, and use fewer columns on a narrow screen.
+
+The page's content security policy is unchanged: `postMessage` and setting CSS properties need no source.
 
 ## See also
 
