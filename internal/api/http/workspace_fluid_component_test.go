@@ -134,7 +134,7 @@ func TestFluidComponent_PublishesAnEventAsTheComponents(t *testing.T) {
 		t.Fatalf("a quiet emit: %d %s", w.Code, w.Body)
 	}
 	ev := f.surfaceMessages(t, "events")
-	if len(ev) != 1 || string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":5,"node":"dial","name":"turn","value":{"to":7}}` {
+	if len(ev) != 1 || string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":5,"node":"dial","name":"turn","value":{"to":7},"label":"Volume"}` {
 		t.Fatalf("events = %+v", ev)
 	}
 	if ev[0].PublishedByUserID != wsspec.ComponentPublisher("alice") {
