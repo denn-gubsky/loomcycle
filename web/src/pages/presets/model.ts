@@ -1,4 +1,5 @@
 import type { PresetUnit } from "../../api";
+import { englishSystemT, type SystemT } from "../../i18n/system";
 
 // The Presets page's grouping and wording, kept out of the view so they are
 // tested on their own.
@@ -14,11 +15,14 @@ export interface UnitGroup {
   units: PresetUnit[];
 }
 
-const GROUP_LABEL: Record<string, string> = { preset: "presets", bundle: "bundles" };
+const GROUP_LABEL = {
+  preset: "system.presets.group.preset",
+  bundle: "system.presets.group.bundle",
+} as const;
 
 // groupUnits groups the embedded units by kind, presets first, then bundles, then
 // any kind a newer server adds (by name), then the env template.
-export function groupUnits(units: PresetUnit[]): UnitGroup[] {
+export function groupUnits(units: PresetUnit[], t: SystemT = englishSystemT): UnitGroup[] {
   const byKind = new Map<string, PresetUnit[]>();
   for (const u of units) {
     const list = byKind.get(u.kind) ?? [];
@@ -30,13 +34,13 @@ export function groupUnits(units: PresetUnit[]): UnitGroup[] {
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
     .map(([kind, list]) => ({
       key: kind,
-      label: GROUP_LABEL[kind] ?? `${kind}s`,
+      label: kind === "preset" || kind === "bundle" ? t(GROUP_LABEL[kind]) : `${kind}s`,
       units: [...list].sort((a, b) => a.name.localeCompare(b.name)),
     }));
   groups.push({
     key: "env",
-    label: "env template",
-    units: [{ name: ENV_UNIT, kind: "env", description: "The non-secret env catalogue (the env-template CLI)." }],
+    label: t("system.presets.envTemplate"),
+    units: [{ name: ENV_UNIT, kind: "env", description: t("system.presets.envDescription") }],
   });
   return groups;
 }

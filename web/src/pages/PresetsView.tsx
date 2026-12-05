@@ -3,6 +3,7 @@ import { getEnvTemplate, listPresets, type PresetUnit, showPreset } from "../api
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { ENV_UNIT, groupUnits, lineCount, selectHint, unitLabel } from "./presets/model";
+import { useSystemT } from "../i18n/system";
 
 // The code editor is CodeMirror: loaded when a unit is first shown, not with the page.
 const CodeEditor = lazy(() => import("@loomcycle/code-editor").then((m) => ({ default: m.CodeEditor })));
@@ -20,6 +21,7 @@ type UnitText = { text: string } | { error: string } | "loading";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function PresetsView() {
+  const t = useSystemT();
   const [units, setUnits] = useState<PresetUnit[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [selectedName, setSelectedName] = useState<string | null>(() => localStorage.getItem(LS_SELECTED));
@@ -37,7 +39,7 @@ export default function PresetsView() {
       });
   }, []);
 
-  const groups = useMemo(() => groupUnits(units ?? []), [units]);
+  const groups = useMemo(() => groupUnits(units ?? [], t), [units, t]);
   const all = useMemo(() => groups.flatMap((g) => g.units), [groups]);
   const selected = all.find((u) => u.name === selectedName);
 
@@ -58,7 +60,7 @@ export default function PresetsView() {
     setTexts((m) => ({ ...m, [name]: "loading" }));
     const load = name === ENV_UNIT ? getEnvTemplate().then((r) => r.env) : showPreset(name).then((r) => r.yaml);
     load
-      .then((t) => setTexts((m) => ({ ...m, [name]: { text: t } })))
+      .then((body) => setTexts((m) => ({ ...m, [name]: { text: body } })))
       .catch((e) => setTexts((m) => ({ ...m, [name]: { error: errText(e) } })));
   }, [selected, text]);
 
@@ -74,14 +76,14 @@ export default function PresetsView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {units === null ? "loading…" : `${units.length} unit${units.length === 1 ? "" : "s"}`}
+          {units === null ? t("system.common.loading") : t("system.presets.count", { count: units.length })}
         </span>
         <div className="console-toolbar-actions">
-          <CollapseButton label="unit list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("system.presets.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Presets" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("system.presets.title")} onKeyDown={treeKeyDown}>
           {groups.map((g) => (
             <TreeItem
               key={g.key}
@@ -122,8 +124,8 @@ export default function PresetsView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Presets</h2>
-        <span className="settings-muted">config layers built into the binary · read-only, copy one to fork it</span>
+        <h2>{t("system.presets.title")}</h2>
+        <span className="settings-muted">{t("system.presets.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <Splitter
@@ -134,7 +136,7 @@ export default function PresetsView() {
         storageKey="loomcycle.split.presets"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="unit list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("system.presets.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
@@ -142,7 +144,7 @@ export default function PresetsView() {
             <UnitDetail unit={selected} text={text} />
           ) : (
             <div className="console-detail">
-              <DetailHeader crumbs={[{ label: "Presets" }]} />
+              <DetailHeader crumbs={[{ label: t("system.presets.title") }]} />
               <div className="console-detail-body">
                 <PresetsAbout />
               </div>
@@ -155,17 +157,20 @@ export default function PresetsView() {
 }
 
 function PresetsAbout() {
+  const t = useSystemT();
   return (
     <p className="settings-help">
-      Presets and bundles are config built into the binary (RFC AQ). The <code>presets:</code> line of{" "}
-      <code>loomcycle.yaml</code>, or <code>LOOMCYCLE_PRESETS</code> when set, selects them as the base of the config
-      stack, and anything in <code>loomcycle.yaml</code> is merged over them key by key. A preset supplies the agents
-      and the model routing; a bundle adds agents to one.
+      {t.rich("system.presets.about", {
+        presets: <code>presets:</code>,
+        yaml: <code>loomcycle.yaml</code>,
+        env: <code>LOOMCYCLE_PRESETS</code>,
+      })}
     </p>
   );
 }
 
 function UnitDetail({ unit, text }: { unit: PresetUnit; text: UnitText | undefined }) {
+  const t = useSystemT();
   const [copied, setCopied] = useState<"idle" | "copied" | "error">("idle");
   useEffect(() => setCopied("idle"), [unit.name]);
   const loaded = text && text !== "loading" && "text" in text ? text.text : null;
@@ -186,31 +191,38 @@ function UnitDetail({ unit, text }: { unit: PresetUnit; text: UnitText | undefin
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: "Presets" }, { label: unitLabel(unit.name) }]}
+        crumbs={[{ label: t("system.presets.title") }, { label: unitLabel(unit.name) }]}
         actions={
           <button
             type="button"
             className="console-btn"
             onClick={() => void copy()}
             disabled={loaded === null}
-            title={isEnv ? "Copy the env template" : "Copy the YAML, to fork it in your own config"}
+            title={isEnv ? t("system.presets.copyEnvTitle") : t("system.presets.copyYamlTitle")}
           >
-            {copied === "copied" ? "Copied" : copied === "error" ? "Copy failed" : "Copy"}
+            {copied === "copied"
+              ? t("system.common.copied")
+              : copied === "error"
+                ? t("system.common.copyFailed")
+                : t("system.common.copy")}
           </button>
         }
       />
       <div className="console-detail-body presets-detail-body">
         <MetaGrid
           rows={[
-            ["kind", unit.kind === "env" ? "env template" : unit.kind],
-            ["about", unit.description || null],
-            ["select", hint ? <code key="s">{hint}</code> : null],
-            ["use", isEnv ? <span key="u">copy it to <code>.env.insecure</code> and set what you need; it holds no secret</span> : null],
-            ["lines", loaded !== null ? String(lineCount(loaded)) : null],
+            [t("system.presets.meta.kind"), isEnv ? t("system.presets.envTemplate") : <code key="k">{unit.kind}</code>],
+            [t("system.presets.meta.about"), unit.description || null],
+            [t("system.presets.meta.select"), hint ? <code key="s">{hint}</code> : null],
+            [
+              t("system.presets.meta.use"),
+              isEnv ? <span key="u">{t.rich("system.presets.envUse", { file: <code>.env.insecure</code> })}</span> : null,
+            ],
+            [t("system.presets.meta.lines"), loaded !== null ? String(lineCount(loaded)) : null],
           ]}
         />
         {text === undefined || text === "loading" ? (
-          <p className="settings-muted">loading…</p>
+          <p className="settings-muted">{t("system.common.loading")}</p>
         ) : "error" in text ? (
           <div className="settings-error">{text.error}</div>
         ) : (
@@ -222,7 +234,7 @@ function UnitDetail({ unit, text }: { unit: PresetUnit; text: UnitText | undefin
               onChange={() => {}}
               language={isEnv ? "text" : "yaml"}
               readOnly
-              ariaLabel={`${unitLabel(unit.name)}, read-only`}
+              ariaLabel={t("system.presets.editorLabel", { name: unitLabel(unit.name) })}
             />
           </Suspense>
         )}

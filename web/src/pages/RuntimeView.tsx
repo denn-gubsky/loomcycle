@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getRuntimeState, pauseRuntime, resumeRuntime, type RuntimeStateResponse } from "../api";
 import { DetailHeader, MetaGrid } from "../components/console/parts";
+import { useFormat, type Formatters } from "@loomcycle/i18n";
+import { englishFormat, englishSystemT, useSystemT, type SystemT } from "../i18n/system";
 
 // RuntimeView (/runtime) pauses and resumes the runtime (the `pause` / `resume`
 // CLI), in the console frame of the other pages. There is nothing to list, so it
@@ -19,23 +21,35 @@ export interface LastAction {
   warnings?: string[];
 }
 
-export function lastActionText(a: LastAction): string {
-  const time = a.at.toLocaleTimeString();
-  if (a.kind === "resumed") return `resumed at ${time}, ${a.runs} run${a.runs === 1 ? "" : "s"} released`;
-  const parts = [`paused at ${time}`, `in ${a.durationMs ?? 0} ms`, `${a.runs} run${a.runs === 1 ? "" : "s"} parked`];
-  if (a.forceCancelled) parts.push(`${a.forceCancelled} cancelled at the timeout`);
+export function lastActionText(a: LastAction, t: SystemT = englishSystemT, fmt: Formatters = englishFormat): string {
+  const time = fmt.time(a.at, true);
+  if (a.kind === "resumed") return t("system.runtime.last.resumed", { time, count: a.runs });
+  const parts = [
+    t("system.runtime.last.pausedAt", { time }),
+    t("system.runtime.last.took", { duration: a.durationMs ?? 0 }),
+    t("system.runtime.last.parked", { count: a.runs }),
+  ];
+  if (a.forceCancelled) parts.push(t("system.runtime.last.forceCancelled", { count: a.forceCancelled }));
   return parts.join(", ");
 }
 
-const STATE_TEXT: Record<RuntimeStateResponse["state"], string> = {
-  running: "new runs are admitted",
-  pausing: "in-flight runs are parking; new runs return 503",
-  paused: "new runs return 503 until resumed",
-};
+const STATE_TEXT = {
+  running: "system.runtime.stateText.running",
+  pausing: "system.runtime.stateText.pausing",
+  paused: "system.runtime.stateText.paused",
+} as const satisfies Record<RuntimeStateResponse["state"], string>;
+
+const STATE_LABEL = {
+  running: "system.runtime.state.running",
+  pausing: "system.runtime.state.pausing",
+  paused: "system.runtime.state.paused",
+} as const satisfies Record<RuntimeStateResponse["state"], string>;
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function RuntimeView() {
+  const t = useSystemT();
+  const fmt = useFormat();
   const [state, setState] = useState<RuntimeStateResponse | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -57,16 +71,14 @@ export default function RuntimeView() {
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(refresh, POLL_MS);
-    return () => clearInterval(t);
+    const timer = setInterval(refresh, POLL_MS);
+    return () => clearInterval(timer);
   }, []);
 
   const doPause = async () => {
     if (busy) return;
     if (
-      !confirm(
-        "Pause the runtime? Each in-flight run finishes the call it is in and parks at its next step; nothing is cancelled. New runs return 503 until you resume.",
-      )
+      !confirm(t("system.runtime.confirmPause"))
     )
       return;
     setBusy(true);
@@ -109,14 +121,14 @@ export default function RuntimeView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Runtime</h2>
-        <span className="settings-muted">quiesce for a maintenance window or a consistent snapshot</span>
+        <h2>{t("system.runtime.title")}</h2>
+        <span className="settings-muted">{t("system.runtime.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <div className="console-pane">
         <div className="console-detail">
           <DetailHeader
-            crumbs={[{ label: "Runtime" }]}
+            crumbs={[{ label: t("system.runtime.title") }]}
             actions={
               unavailable ? undefined : (
                 <>
@@ -125,18 +137,18 @@ export default function RuntimeView() {
                     className="console-btn"
                     disabled={busy || !running}
                     onClick={() => void doPause()}
-                    title="Stop admitting runs and park the in-flight ones"
+                    title={t("system.runtime.pauseTitle")}
                   >
-                    Pause
+                    {t("system.runtime.pause")}
                   </button>
                   <button
                     type="button"
                     className="console-btn console-primary"
                     disabled={busy || !state || running}
                     onClick={() => void doResume()}
-                    title="Admit runs again and release the parked ones"
+                    title={t("system.runtime.resumeTitle")}
                   >
-                    Resume
+                    {t("system.runtime.resume")}
                   </button>
                 </>
               )
@@ -144,24 +156,26 @@ export default function RuntimeView() {
           />
           <div className="console-detail-body">
             {unavailable ? (
-              <p className="settings-muted">Pause and resume are not wired on this instance.</p>
+              <p className="settings-muted">{t("system.runtime.unavailable")}</p>
             ) : (
               <>
                 <MetaGrid
                   rows={[
                     [
-                      "state",
+                      t("system.runtime.meta.state"),
                       state ? (
                         <span key="s">
-                          <span className={`runtime-state runtime-state-${state.state}`}>{state.state}</span>{" "}
-                          <span className="settings-muted">{STATE_TEXT[state.state]}</span>
+                          <span className={`runtime-state runtime-state-${state.state}`}>
+                            {STATE_LABEL[state.state] ? t(STATE_LABEL[state.state]) : state.state}
+                          </span>{" "}
+                          <span className="settings-muted">{STATE_TEXT[state.state] ? t(STATE_TEXT[state.state]) : null}</span>
                         </span>
                       ) : (
                         "…"
                       ),
                     ],
-                    ["paused runs", state ? String(state.paused_runs_count) : null],
-                    ["last action", last ? lastActionText(last) : null],
+                    [t("system.runtime.meta.pausedRuns"), state ? fmt.number(state.paused_runs_count) : null],
+                    [t("system.runtime.meta.lastAction"), last ? lastActionText(last, t, fmt) : null],
                   ]}
                 />
                 {last?.warnings && last.warnings.length > 0 && (
@@ -175,18 +189,16 @@ export default function RuntimeView() {
                 )}
               </>
             )}
-            <div className="console-section-label">what pause does</div>
+            <div className="console-section-label">{t("system.runtime.aboutLabel")}</div>
             <p className="settings-help">
-              Pausing stops admitting runs: a new run, from any surface, returns 503 until the runtime is resumed. Each
-              in-flight run finishes the call it is in and parks at its next step; nothing is cancelled. Resume releases
-              the parked runs where they stopped. Pause before capturing a snapshot, so no run changes the state under
-              it; the same pause and resume are in the top bar and the <code>loomcycle pause</code> /{" "}
-              <code>resume</code> CLI.
+              {t.rich("system.runtime.about", { pause: <code>loomcycle pause</code>, resume: <code>resume</code> })}
             </p>
-            <div className="console-section-label">related</div>
+            <div className="console-section-label">{t("system.common.related")}</div>
             <p className="settings-help">
-              <Link to="/snapshots">Snapshots →</Link> capture and restore the runtime&rsquo;s state.{" "}
-              <Link to="/audit">Audit →</Link> token mints, restores and the other admin actions.
+              {t.rich("system.runtime.related.snapshots", {
+                link: <Link to="/snapshots">{t("system.runtime.related.snapshotsLink")}</Link>,
+              })}{" "}
+              {t.rich("system.runtime.related.audit", { link: <Link to="/audit">{t("system.runtime.related.auditLink")}</Link> })}
             </p>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import type { ConcurrencyStatsResult, ConcurrencyStatsResponse, LaneStat, ProviderGateStat } from "../api";
+import { englishSystemT, type SystemT } from "../i18n/system";
 
 // Pure derivations for the Lanes page (GET /v1/_concurrency/stats),
 // kept out of the component so the empty-state choice and the formatting are
@@ -66,19 +67,23 @@ export function laneActive(l: LaneStat): string {
 // held back by their model's cap only when there are some: "3",
 // "3 (1 background)" or "3 (1 background, 2 on model cap)". The last is what
 // explains a queue beside a free slot.
-export function laneQueued(l: LaneStat): string {
+export function laneQueued(l: LaneStat, t: SystemT = englishSystemT): string {
   const parts: string[] = [];
-  if (l.queued_background > 0) parts.push(`${l.queued_background} background`);
-  if ((l.blocked_on_model ?? 0) > 0) parts.push(`${l.blocked_on_model} on model cap`);
+  if (l.queued_background > 0) parts.push(t("system.lanes.queued.background", { count: l.queued_background }));
+  if ((l.blocked_on_model ?? 0) > 0) parts.push(t("system.lanes.queued.onModelCap", { count: l.blocked_on_model ?? 0 }));
   return parts.length > 0 ? `${l.queued} (${parts.join(", ")})` : `${l.queued}`;
 }
 
 // laneSummary is one line for a lane, used as the row's hover text.
-export function laneSummary(kind: string, l: LaneStat): string {
-  return (
-    `${kind}: ${laneActive(l)} active, ${l.reserved} reserved, ${laneQueued(l)} queued; ` +
-    `${l.grants} grants, ${l.preemptions} preemptions`
-  );
+export function laneSummary(kind: string, l: LaneStat, t: SystemT = englishSystemT): string {
+  return t("system.lanes.summary", {
+    kind,
+    active: laneActive(l),
+    reserved: l.reserved,
+    queued: laneQueued(l, t),
+    grants: l.grants,
+    preemptions: l.preemptions,
+  });
 }
 
 // providerQueued is everything a provider holds back: the calls queued in its
@@ -91,13 +96,13 @@ export function providerQueued(p: ProviderGateStat): number {
 
 // providerLoad is a provider row's count: its chat lane against the cap, or, for
 // a provider that caps only models in flight, how many models are computing.
-export function providerLoad(p: ProviderGateStat): string {
+export function providerLoad(p: ProviderGateStat, t: SystemT = englishSystemT): string {
   const chat = p.lanes?.chat;
   if (chat) return laneActive(chat);
   const lanes = sortedLanes(p);
   if (lanes.length > 0) return laneActive(lanes[0]![1]);
   const n = Object.keys(p.models_in_flight ?? {}).length;
-  return `${n} model${n === 1 ? "" : "s"}`;
+  return t("system.lanes.modelCount", { count: n });
 }
 
 // The tree's selection: the run queue, a provider, or one of its lanes.

@@ -1,13 +1,8 @@
 {
   ".": 1,
-  "components": 732,
-  "components/access": 208,
-  "components/activity": 5,
-  "components/console": 1,
-  "pages": 596,
+  "components": 236,
+  "pages": 54,
   "pages/channels": 62,
   "pages/integrations": 17,
-  "pages/review": 6,
-  "pages/usage": 66,
-  "pages/users": 11
+  "pages/review": 6
 }

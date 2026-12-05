@@ -9,6 +9,8 @@
 //
 // So a count is only ever rendered together with what its family's mode will actually do
 // with it.
+import { englishSystemT, type SystemT } from "../i18n/system";
+
 export type RetentionMode = "off" | "prune" | "export+prune" | string;
 
 export interface RetentionFamily {
@@ -39,12 +41,12 @@ export function familyEffect(mode: RetentionMode): FamilyEffect {
 
 // countMeaning is what a purgeable count means for THIS family. The count alone is
 // ambiguous; paired with the mode it is not.
-export function countMeaning(mode: RetentionMode, purgeable?: number): string {
+export function countMeaning(mode: RetentionMode, purgeable?: number, t: SystemT = englishSystemT): string {
   if (purgeable === undefined) return "";
-  if (purgeable === 0) return "nothing matches the current age";
+  if (purgeable === 0) return t("system.retention.count.none");
   return familyEffect(mode) === "inert"
-    ? `${purgeable} would match — but this family is off, so nothing is deleted`
-    : `${purgeable} will be removed on the next sweep`;
+    ? t("system.retention.count.wouldMatch", { count: purgeable })
+    : t("system.retention.count.willRemove", { count: purgeable });
 }
 
 // exportMisconfigured reports the one combination that silently does nothing: a family
@@ -97,7 +99,7 @@ export interface RetentionReportFamilies {
 
 // retentionFamilies is the report's families in the order the page lists them,
 // each with its preview count when the report carries counts (admins only).
-export function retentionFamilies(rep: RetentionReportFamilies): RetentionFamilyRow[] {
+export function retentionFamilies(rep: RetentionReportFamilies, t: SystemT = englishSystemT): RetentionFamilyRow[] {
   const p = rep.purgeable;
   let byType: Record<string, number> | undefined;
   let defsCount: number | undefined;
@@ -113,73 +115,77 @@ export function retentionFamilies(rep: RetentionReportFamilies): RetentionFamily
   return [
     {
       key: "defs",
-      label: "definition versions",
+      label: t("system.retention.family.defs.label"),
       mode: rep.defs_mode,
       maxAgeMs: rep.defs_max_age_ms,
       purgeable: defsCount,
       byType,
       keepLastN: rep.defs_keep_last_n,
-      about: "Old versions of definitions (agents, skills and the like) past the age. The newest versions are kept.",
+      about: t("system.retention.family.defs.about"),
     },
     {
       key: "chats",
-      label: "chats",
+      label: t("system.retention.family.chats.label"),
       mode: rep.chats_mode,
       maxAgeMs: rep.chats_max_age_ms,
       purgeable: p?.chats,
-      about: "Chat sessions with their runs and events, once they are older than the age. A pinned session is kept.",
+      about: t("system.retention.family.chats.about"),
     },
     {
       key: "chats_internal",
-      label: "chats (internal agents)",
+      label: t("system.retention.family.chats_internal.label"),
       mode: rep.chats_mode,
       maxAgeMs: rep.chats_internal_max_age_ms,
       purgeable: p?.chats_internal,
       deleteOnly: true,
       about:
-        "Chats of agents declared internal (the runtime's own maintenance agents), on their own, shorter age. These are deleted, never exported.",
+        t("system.retention.family.chats_internal.about"),
     },
     {
       key: "mem",
-      label: "retired agents' memory",
+      label: t("system.retention.family.mem.label"),
       mode: rep.mem_mode,
       maxAgeMs: rep.mem_max_age_ms,
       purgeable: p?.mem,
-      about: "The whole memory of an agent that was retired, once the retirement is older than the age.",
+      about: t("system.retention.family.mem.about"),
     },
     {
       key: "mem_content",
-      label: "superseded memory content",
+      label: t("system.retention.family.mem_content.label"),
       mode: rep.mem_content_mode,
       maxAgeMs: rep.mem_content_max_age_ms,
       purgeable: p?.mem_content,
-      about: "Content replaced by newer content inside memory that is still in use. Evidential content is kept at any age.",
+      about: t("system.retention.family.mem_content.about"),
     },
     {
       key: "empty_dossier",
-      label: "empty subject documents",
+      label: t("system.retention.family.empty_dossier.label"),
       mode: rep.empty_dossier_mode,
       maxAgeMs: rep.empty_dossier_max_age_ms,
       purgeable: p?.empty_dossier,
-      about: "Subject documents left with no facts and nothing pointing at them: the last trace of an entity.",
+      about: t("system.retention.family.empty_dossier.about"),
     },
   ];
 }
 
 // effectLabel is a family's effect as the list's short mark; an inert family
 // shows its raw mode.
-export function effectLabel(mode: RetentionMode, effect: FamilyEffect = familyEffect(mode)): string {
+export function effectLabel(
+  mode: RetentionMode,
+  effect: FamilyEffect = familyEffect(mode),
+  t: SystemT = englishSystemT,
+): string {
   switch (effect) {
     case "deletes":
-      return "deletes";
+      return t("system.retention.effect.deletes");
     case "exports-then-deletes":
-      return "exports";
+      return t("system.retention.effect.exports");
     default:
       return mode || "off";
   }
 }
 
 // ageText is a max age in whole days; 0 or less is no age.
-export function ageText(ms: number): string {
-  return ms > 0 ? `${Math.round(ms / 86_400_000)}d` : "—";
+export function ageText(ms: number, t: SystemT = englishSystemT): string {
+  return ms > 0 ? t("system.retention.days", { days: Math.round(ms / 86_400_000) }) : "—";
 }

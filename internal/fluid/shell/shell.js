@@ -22,6 +22,7 @@
   let rev = 0;
   let local = {};
   let stateTimer = null;
+  let localBound = false; // the person bound a value since this load
 
   // --- the stream ---------------------------------------------------------
 
@@ -37,6 +38,7 @@
 
   function apply(snap) {
     const changed = snap.rev !== rev;
+    const first = rev === 0;
     rev = snap.rev;
     for (const [k, v] of Object.entries(snap.local || {})) if (!(k in local)) local[k] = v;
     if (changed) setWaiting(false);
@@ -47,19 +49,34 @@
       p.className = "fl-closed";
       p.textContent = snap.closed ? "This surface is closed." : "Waiting for the agent…";
       root.replaceChildren(p);
+      if (changed) hostTreeChanged(first);
       return;
     }
     tree = snap.tree;
+    pruneLocal(tree);
     transition(snap.transition, () => {
       const keep = new Set();
       root.replaceChildren(build(tree, keep));
       for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
     });
+    if (changed) hostTreeChanged(first);
+  }
+
+  // pruneLocal drops the bound values of inputs the new tree no longer
+  // has: the core checks each local key against the tree it holds, so one
+  // stale key would refuse every later state post, the host context's too.
+  function pruneLocal(t) {
+    const bound = new Set(bindsUnder(t));
+    if (t.bind) bound.add(t.bind);
+    for (const k of Object.keys(local)) if (!bound.has(k)) delete local[k];
   }
 
   // --- motion -------------------------------------------------------------
 
   function reducedMotion() {
+    // The client's word, when it gave one, over the media query: the
+    // person may have asked the client, not the system, for less motion.
+    if (typeof host.reduced_motion === "boolean") return host.reduced_motion;
     return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
@@ -111,7 +128,7 @@
       el.style.viewTransitionName = "fl-" + node.id;
       els.set(node.id, el);
     }
-    (types[node.type] || types.text).update(el, node, keep);
+    (types[node.type] || types.text).update(el, withHost(node), keep);
     return el;
   }
 
@@ -340,8 +357,33 @@
   function bindValue(node, value) {
     if (!node.bind) return;
     local[node.bind] = value;
+    localBound = true;
+    scheduleState();
+  }
+
+  // The core merges a state post into the stored state: a half the post
+  // leaves out is kept. So the page sends local only once the person has
+  // bound something since this load (another view of the surface, or this
+  // one before a reload, may hold the person's input), and the host
+  // context once the client has given one.
+  // Throttled, it tries again, so the last state is the one kept: after the
+  // core's Retry-After where the browser lets the page read it (a framed
+  // page's fetch is cross-origin, and the header is not safelisted), else
+  // in 5 seconds.
+  function scheduleState(delay) {
     clearTimeout(stateTimer);
-    stateTimer = setTimeout(() => post("./_fluid/state", { local }), 1000);
+    stateTimer = setTimeout(() => {
+      const body = {};
+      if (localBound) body.local = local;
+      const h = hostForState();
+      if (h) body.host = h;
+      if (!body.local && !body.host) return;
+      post("./_fluid/state", body).then((res) => {
+        if (res.status !== 429) return;
+        const s = parseInt(res.headers.get("Retry-After"), 10);
+        scheduleState(Math.min(Math.max(Number.isFinite(s) ? s : 5, 1), 60) * 1000);
+      }, () => {});
+    }, delay || 1000);
   }
 
   async function send(node, h, value) {
@@ -500,5 +542,207 @@
     if (at < text.length) parent.appendChild(document.createTextNode(text.slice(at)));
   }
 
+  // --- the host channel (RFC HM §7, Amendment 3; P3) ----------------------
+  //
+  // The client that frames the page (loomboard) and the page exchange a
+  // small fixed set of postMessage messages, each {fluidHost: 1, type}:
+  // in, context and visibility, only from the parent window; out, ready,
+  // size, title and attention, to the parent. Everything is display data:
+  // nothing here runs, opens or posts what a message says, and no
+  // credential travels. The parent's origin cannot be known from the
+  // page's opaque one, so the page posts to "*"; it says nothing secret.
+
+  // host is the client's context as the page holds it: what $host.* reads
+  // and what goes on state (tokens are applied, never kept here).
+  const host = {};
+  const HOST_KEYS = ["color_scheme", "locale", "width", "height", "reduced_motion", "visible"];
+  const LOCALE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}$/; // as the core's check (fluid.hostLocale)
+  const MAX_SIZE = 100000;
+  let tokenNames = [];
+  let hostAttention = false; // attention sent in this hidden period
+  let hostTitle = null;
+
+  function toHost(msg) {
+    if (window.parent !== window) window.parent.postMessage(msg, "*");
+  }
+
+  function hostListen() {
+    window.addEventListener("message", (e) => {
+      if (!e.isTrusted || e.source !== window.parent || window.parent === window) return;
+      const d = e.data;
+      if (!d || typeof d !== "object" || d.fluidHost !== 1) return;
+      if (d.type === "context") onContext(d);
+      else if (d.type === "visibility") onVisibility(d);
+    });
+    watchSize();
+    toHost({ fluidHost: 1, type: "ready" });
+  }
+
+  // hostContext keeps of a context message only the fields it may hold,
+  // each checked; a bad field is left out, not the message.
+  function hostContext(d) {
+    const out = {};
+    if (d.color_scheme === "light" || d.color_scheme === "dark") out.color_scheme = d.color_scheme;
+    if (typeof d.locale === "string" && d.locale.length <= 35 && LOCALE.test(d.locale)) out.locale = d.locale;
+    for (const k of ["width", "height"]) {
+      if (typeof d[k] === "number" && Number.isFinite(d[k]) && d[k] >= 0 && d[k] <= MAX_SIZE) out[k] = d[k];
+    }
+    if (typeof d.reduced_motion === "boolean") out.reduced_motion = d.reduced_motion;
+    return out;
+  }
+
+  // cleanTokens keeps the client's design tokens that pass the rules of the
+  // host channel: at most 64, a name of [a-z0-9-]{1,48}, a value of at most
+  // 200 characters with no ; { } < > \ or control character, and no url(,
+  // expression( or @import, nor another function that loads (image-set(,
+  // image(, src(, element(, cross-fade(). A token that breaks one is
+  // dropped; the rest are kept.
+  function cleanTokens(t) {
+    const out = {};
+    if (!t || typeof t !== "object" || Array.isArray(t)) return out;
+    let n = 0;
+    for (const [name, value] of Object.entries(t)) {
+      if (n >= 64) break;
+      if (!/^[a-z0-9-]{1,48}$/.test(name) || typeof value !== "string" || value.length > 200) continue;
+      if (/[;{}<>\\\u0000-\u001f\u007f]/.test(value)) continue;
+      if (/url\(|expression\(|@import|image-set\(|image\(|src\(|element\(|cross-fade\(/i.test(value)) continue;
+      out[name] = value;
+      n++;
+    }
+    return out;
+  }
+
+  function onContext(d) {
+    const next = hostContext(d);
+    const before = Object.assign({}, host);
+    for (const k of ["color_scheme", "locale", "width", "height", "reduced_motion"]) {
+      if (k in next) host[k] = next[k]; else delete host[k];
+    }
+    const docEl = document.documentElement;
+    if (host.color_scheme) { docEl.dataset.theme = host.color_scheme; docEl.style.colorScheme = host.color_scheme; }
+    else { delete docEl.dataset.theme; docEl.style.removeProperty("color-scheme"); }
+    docEl.lang = host.locale || "en";
+    if (typeof host.reduced_motion === "boolean") docEl.dataset.motion = host.reduced_motion ? "reduce" : "full";
+    else delete docEl.dataset.motion;
+    applyTokens(cleanTokens(d.tokens));
+    hostContextChanged(before);
+  }
+
+  // applyTokens sets each token as --lc-<name> on the root, and takes back
+  // the ones the client no longer sends: a context is whole.
+  function applyTokens(tokens) {
+    const style = document.documentElement.style;
+    for (const name of tokenNames) if (!(name in tokens)) style.removeProperty("--lc-" + name);
+    for (const [name, value] of Object.entries(tokens)) style.setProperty("--lc-" + name, value);
+    tokenNames = Object.keys(tokens);
+  }
+
+  function onVisibility(d) {
+    if (typeof d.visible !== "boolean" || d.visible === host.visible) return;
+    const before = Object.assign({}, host);
+    host.visible = d.visible;
+    if (d.visible) hostAttention = false;
+    hostContextChanged(before);
+  }
+
+  // A new context: the agent's state, and the tree's $host text. The tree
+  // is rebuilt only when a value its text names has changed: a rebuild
+  // blurs a focused input, and on a phone focusing one opens the keyboard,
+  // which resizes the client and sends a new height.
+  function hostContextChanged(before) {
+    const changed = HOST_KEYS.filter((k) => before[k] !== host[k]);
+    if (!changed.length) return;
+    scheduleState();
+    hostSendTitle();
+    if (!tree) return;
+    const named = hostNames(tree, new Set());
+    if (changed.some((k) => named.has(k))) {
+      const keep = new Set();
+      root.replaceChildren(build(tree, keep));
+      for (const id of [...els.keys()]) if (!keep.has(id)) els.delete(id);
+    }
+  }
+
+  // hostForState is the context the agent reads on state, without tokens;
+  // null before the client said anything.
+  function hostForState() {
+    const out = {};
+    for (const k of HOST_KEYS) if (k in host) out[k] = host[k];
+    return Object.keys(out).length ? out : null;
+  }
+
+  // --- $host in the tree's text --------------------------------------------
+  //
+  // A text prop of a node (text, label, title, placeholder, alt,
+  // submit_label) may hold $host.locale, $host.color_scheme, $host.width,
+  // $host.height, $host.reduced_motion or $host.visible. Each such whole
+  // token is replaced by the value as text (empty while the client has not
+  // said it); any other $host.<name> stays as written. The result is set
+  // as text, as every prop is: never HTML.
+  const HOST_TEXT_PROPS = ["text", "label", "title", "placeholder", "alt", "submit_label"];
+  const HOST_VAR = /\$host\.(locale|color_scheme|width|height|reduced_motion|visible)(?![A-Za-z0-9_])/g;
+
+  function hostText(s) {
+    return s.replace(HOST_VAR, (_, k) => (k in host ? String(host[k]) : ""));
+  }
+
+  function withHost(node) {
+    let out = node;
+    for (const k of HOST_TEXT_PROPS) {
+      const v = node[k];
+      if (typeof v !== "string" || v.indexOf("$host.") < 0) continue;
+      if (out === node) out = Object.assign({}, node);
+      out[k] = hostText(v);
+    }
+    return out;
+  }
+
+  // hostNames collects into out the $host keys the tree's text names.
+  function hostNames(n, out) {
+    for (const k of HOST_TEXT_PROPS) {
+      if (typeof n[k] !== "string") continue;
+      for (const m of n[k].matchAll(HOST_VAR)) out.add(m[1]);
+    }
+    for (const c of n.children || []) hostNames(c, out);
+    return out;
+  }
+
+  // --- what the page tells its client -------------------------------------
+
+  // hostTreeChanged follows each new revision: the title, when the tree's
+  // root names one, and attention, once per period the surface is hidden
+  // (not for the page's first tree, which is no change).
+  function hostTreeChanged(first) {
+    hostSendTitle();
+    if (!first && host.visible === false && !hostAttention) {
+      hostAttention = true;
+      toHost({ fluidHost: 1, type: "attention" });
+    }
+  }
+
+  // hostSendTitle tells the client the surface's title when it changes:
+  // after a new tree, or a context its $host text names.
+  function hostSendTitle() {
+    const t = tree && typeof tree.title === "string" ? Array.from(hostText(tree.title).trim()).slice(0, 200).join("") : "";
+    if (t && t !== hostTitle) {
+      hostTitle = t;
+      document.title = t;
+      toHost({ fluidHost: 1, type: "title", title: t });
+    }
+  }
+
+  // watchSize tells the client the height the page wants, in whole pixels,
+  // when it changes: for an inline card that grows with its content.
+  function watchSize() {
+    if (typeof ResizeObserver !== "function" || window.parent === window) return;
+    let last = -1, timer = null;
+    const report = () => {
+      const h = Math.ceil(document.body.getBoundingClientRect().height);
+      if (h !== last) { last = h; toHost({ fluidHost: 1, type: "size", height: h }); }
+    };
+    new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(report, 100); }).observe(document.body);
+  }
+
+  hostListen();
   connect();
 })();

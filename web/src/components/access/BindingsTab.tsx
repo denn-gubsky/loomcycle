@@ -4,6 +4,9 @@ import { bindingState } from "../../lib/aclAccess";
 import ErrorNotice from "../ErrorNotice";
 import Splitter from "../Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../console/parts";
+import { useFormat } from "@loomcycle/i18n";
+import { englishAccessT, useAccessT, type AccessT } from "../../i18n/access";
+import { kindLabel } from "./labels";
 
 // BindingsTab — who gets which rule list (/access/bindings): a user, a group, a
 // token definition or the whole tenant, optionally until an expiry. Laid out as
@@ -23,8 +26,10 @@ export function bindingKey(b: AclBinding): string {
   return b.binding_id ?? [b.source ?? "store", b.acl, b.subject_kind, b.subject_id ?? ""].join("|");
 }
 
-export function describeSubject(b: Pick<AclBinding, "subject_kind" | "subject_id">): string {
-  return b.subject_kind === "tenant" ? "the whole tenant" : `${b.subject_kind} ${b.subject_id ?? ""}`;
+export function describeSubject(b: Pick<AclBinding, "subject_kind" | "subject_id">, t: AccessT = englishAccessT): string {
+  return b.subject_kind === "tenant"
+    ? t("access.acl.bindings.theWholeTenant")
+    : t("access.acl.bindings.subject", { kind: kindLabel(t, b.subject_kind), id: b.subject_id ?? "" });
 }
 
 // groupBindings sorts the bindings the filter keeps under their rule list: the
@@ -52,6 +57,7 @@ export function groupBindings(bindings: AclBinding[], q: string): { acl: string;
 type Selection = { kind: "binding"; key: string } | { kind: "list"; acl: string } | { kind: "new"; acl?: string } | null;
 
 export default function BindingsTab({ tenant, title }: { tenant?: string; title?: React.ReactNode }) {
+  const t = useAccessT();
   const [bindings, setBindings] = useState<AclBinding[] | null>(null);
   const [includeRetired, setIncludeRetired] = useState(false);
   const [lists, setLists] = useState<string[]>([]);
@@ -109,7 +115,7 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
 
   const retire = async (b: AclBinding) => {
     if (!b.binding_id || b.source === "config") return;
-    if (!confirm(`Remove the binding of "${b.acl}" to ${describeSubject(b)}?`)) return;
+    if (!confirm(t("access.acl.bindings.confirmRemove", { acl: b.acl, subject: describeSubject(b, t) }))) return;
     try {
       await retireAclBinding(b.binding_id, tenant);
       if (!includeRetired) setSelection({ kind: "list", acl: b.acl });
@@ -123,36 +129,40 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <label className="acl-check" title="Show removed bindings too">
-          <input type="checkbox" checked={includeRetired} onChange={(e) => setIncludeRetired(e.target.checked)} /> removed
+        <label className="acl-check" title={t("access.acl.bindings.removedTitle")}>
+          <input type="checkbox" checked={includeRetired} onChange={(e) => setIncludeRetired(e.target.checked)} />{" "}
+          {t("access.acl.bindings.removed")}
         </label>
         <div className="console-toolbar-actions">
-          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title="Reload the bindings" aria-label="Reload the bindings">
+          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()}
+            title={t("access.acl.bindings.reload")}
+            aria-label={t("access.acl.bindings.reload")}
+          >
             ↻
           </button>
           <button
             type="button"
             className="console-btn console-primary"
             onClick={() => setSelection({ kind: "new", acl: selection?.kind === "list" ? selection.acl : selected?.acl })}
-            title="Bind a rule list"
+            title={t("access.acl.bindings.newTitle")}
           >
-            + New
+            {t("access.acl.common.new")}
           </button>
-          <CollapseButton label="binding list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("access.acl.bindings.pane")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by list or subject…"
-          aria-label="Filter bindings by rule list or subject"
+          placeholder={t("access.acl.bindings.filterPlaceholder")}
+          aria-label={t("access.acl.bindings.filterAria")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
         {bindings === null ? (
-          <p className="console-tree-note">loading…</p>
+          <p className="console-tree-note">{t("access.acl.common.loading")}</p>
         ) : (
           <BindingTree
             grouped={grouped}
@@ -164,11 +174,11 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
           />
         )}
         {bindings !== null && total === 0 && (
-          <p className="console-tree-note">no bindings yet — a rule list does nothing until it is bound</p>
+          <p className="console-tree-note">{t("access.acl.bindings.empty")}</p>
         )}
         {filtering && total > 0 && grouped.length === 0 && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("access.acl.common.noMatch")}
           </p>
         )}
       </div>
@@ -204,23 +214,21 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
     detail = (
       <div className="console-detail">
         <DetailHeader
-          crumbs={[{ label: "Bindings", onClick: () => setSelection(null) }, { label: selection.acl }]}
+          crumbs={[{ label: t("access.acl.bindings.title"), onClick: () => setSelection(null) }, { label: selection.acl }]}
           actions={
             <button type="button" className="console-primary" onClick={() => setSelection({ kind: "new", acl: selection.acl })}>
-              + Bind this list
+              {t("access.acl.bindings.bindThis")}
             </button>
           }
         />
         <div className="console-detail-body">
           <p className="settings-help">
-            {rows.length === 0
-              ? "This list has no bindings left: it applies to no one."
-              : `Bound to ${rows.length} subject${rows.length === 1 ? "" : "s"}. Select one on the left to see or remove it.`}
+            {rows.length === 0 ? t("access.acl.bindings.noneLeft") : t("access.acl.bindings.boundTo", { count: rows.length })}
           </p>
           <ul className="acl-members">
             {rows.map((b) => (
               <li key={bindingKey(b)}>
-                <SubjectLabel b={b} /> <span className="settings-muted">— {stateLabel(b)}</span>
+                <SubjectLabel b={b} /> <span className="settings-muted">— {stateLabel(t, b)}</span>
               </li>
             ))}
           </ul>
@@ -231,19 +239,15 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
     detail = (
       <div className="console-detail">
         <DetailHeader
-          crumbs={[{ label: "Bindings" }]}
+          crumbs={[{ label: t("access.acl.bindings.title") }]}
           actions={
             <button type="button" className="console-primary" onClick={() => setSelection({ kind: "new" })}>
-              + New binding
+              {t("access.acl.bindings.newBinding")}
             </button>
           }
         />
         <div className="console-detail-body">
-          <p className="settings-help">
-            A binding attaches a rule list to a user, a group, a token definition or the whole tenant, optionally
-            until an expiry. A rule list does nothing until it is bound. Removing a binding retires it; the server
-            keeps it for the audit trail.
-          </p>
+          <p className="settings-help">{t("access.acl.bindings.help")}</p>
         </div>
       </div>
     );
@@ -252,7 +256,7 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Bindings</h2>
+        <h2>{t("access.acl.bindings.title")}</h2>
         {title}
       </div>
       <ErrorNotice error={err} />
@@ -264,7 +268,7 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
         storageKey="loomcycle.split.bindings"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="binding list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("access.acl.bindings.pane")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -273,16 +277,21 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
   );
 }
 
-function stateLabel(b: AclBinding, now = Date.now()): string {
+function stateLabel(t: AccessT, b: AclBinding, now = Date.now()): string {
   const s = bindingState(b, now);
-  return s === "retired" ? "removed" : s;
+  return s === "retired" ? t("access.acl.state.removed") : s === "expired" ? t("access.acl.state.expired") : t("access.acl.state.active");
 }
 
 function SubjectLabel({ b }: { b: AclBinding }) {
+  const t = useAccessT();
   return (
     <>
-      <span className={"acl-kind acl-kind-" + b.subject_kind}>{b.subject_kind}</span>{" "}
-      {b.subject_kind === "tenant" ? <span className="settings-muted">whole tenant</span> : <code>{b.subject_id}</code>}
+      <span className={"acl-kind acl-kind-" + b.subject_kind}>{kindLabel(t, b.subject_kind)}</span>{" "}
+      {b.subject_kind === "tenant" ? (
+        <span className="settings-muted">{t("access.acl.bindings.wholeTenant")}</span>
+      ) : (
+        <code>{b.subject_id}</code>
+      )}
     </>
   );
 }
@@ -306,8 +315,9 @@ export function BindingTree({
   onSelect: (s: Selection) => void;
   now?: number;
 }) {
+  const t = useAccessT();
   return (
-    <ul className="etree" role="tree" aria-label="Bindings" onKeyDown={treeKeyDown}>
+    <ul className="etree" role="tree" aria-label={t("access.acl.bindings.treeAria")} onKeyDown={treeKeyDown}>
       {grouped.map(({ acl, rows }) => {
         const listSelected = selection?.kind === "list" && selection.acl === acl;
         return (
@@ -323,7 +333,7 @@ export function BindingTree({
             tabbable={listSelected}
             name={acl}
             count={
-              <span className="etree-count" aria-label={`${rows.length} bindings`}>
+              <span className="etree-count" aria-label={t("access.acl.bindings.count", { count: rows.length })}>
                 {rows.length}
               </span>
             }
@@ -332,10 +342,10 @@ export function BindingTree({
               const key = bindingKey(b);
               const state = bindingState(b, now);
               const marks: { text: string; warn?: boolean }[] = [];
-              if (b.source === "config") marks.push({ text: "config" });
-              if (state === "expired") marks.push({ text: "expired", warn: true });
-              if (state === "retired") marks.push({ text: "removed", warn: true });
-              else if (b.expires_at && state === "active") marks.push({ text: "expires" });
+              if (b.source === "config") marks.push({ text: t("access.acl.common.config") });
+              if (state === "expired") marks.push({ text: t("access.acl.state.expired"), warn: true });
+              if (state === "retired") marks.push({ text: t("access.acl.state.removed"), warn: true });
+              else if (b.expires_at && state === "active") marks.push({ text: t("access.acl.state.expires") });
               const isSel = selection?.kind === "binding" && selection.key === key;
               return (
                 <TreeItem
@@ -347,11 +357,11 @@ export function BindingTree({
                   selected={isSel}
                   onSelect={() => onSelect({ kind: "binding", key })}
                   tabbable={isSel}
-                  name={b.subject_kind === "tenant" ? "whole tenant" : b.subject_id ?? ""}
-                  title={`${acl} → ${describeSubject(b)} — ${stateLabel(b, now)}`}
+                  name={b.subject_kind === "tenant" ? t("access.acl.bindings.wholeTenant") : b.subject_id ?? ""}
+                  title={t("access.acl.bindings.rowTitle", { acl, subject: describeSubject(b, t), state: stateLabel(t, b, now) })}
                   marks={
                     <span className="etree-marks">
-                      <span className="console-mark">{b.subject_kind}</span>
+                      <span className="console-mark">{kindLabel(t, b.subject_kind)}</span>
                       {marks.map((m) => (
                         <span key={m.text} className={`console-mark${m.warn ? " console-mark-warn" : ""}`}>
                           {m.text}
@@ -380,16 +390,18 @@ export function BindingDetail({
   onRemove: () => void;
   now?: number;
 }) {
+  const t = useAccessT();
+  const fmt = useFormat();
   const state = bindingState(b, now);
   const config = b.source === "config";
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: b.acl, onClick: onSelectList }, { label: describeSubject(b) }]}
+        crumbs={[{ label: b.acl, onClick: onSelectList }, { label: describeSubject(b, t) }]}
         actions={
           !config && (
-            <button type="button" className="danger" disabled={state === "retired"} onClick={onRemove} title="Retire this binding">
-              Remove
+            <button type="button" className="danger" disabled={state === "retired"} onClick={onRemove} title={t("access.acl.bindings.retireTitle")}>
+              {t("access.acl.common.remove")}
             </button>
           )
         }
@@ -397,27 +409,27 @@ export function BindingDetail({
       <div className="console-detail-body">
         {config && (
           <p className="settings-help">
-            <ConfigPill what="binding" /> Declared in the config; change it there.
+            <ConfigPill what="binding" /> {t("access.acl.bindings.configNote")}
           </p>
         )}
         <MetaGrid
           rows={[
-            ["rule list", <code key="l">{b.acl}</code>],
-            ["subject", <SubjectLabel key="s" b={b} />],
-            ["expires", b.expires_at ? new Date(b.expires_at).toLocaleString() : "never"],
+            [t("access.acl.bindings.ruleList"), <code key="l">{b.acl}</code>],
+            [t("access.acl.bindings.subjectLabel"), <SubjectLabel key="s" b={b} />],
+            [t("access.acl.bindings.expires"), b.expires_at ? fmt.dateTime(b.expires_at) : t("access.acl.common.never")],
             [
-              "state",
+              t("access.acl.bindings.state"),
               <span
                 key="st"
                 className={"status-pill " + (state === "active" ? "status-ok" : state === "expired" ? "status-warn" : "status-retired")}
               >
-                {state === "retired" ? "removed" : state}
+                {stateLabel(t, b, now)}
               </span>,
             ],
-            ["removed", b.retired_at ? new Date(b.retired_at).toLocaleString() : null],
-            ["created by", config ? "config" : b.created_by || "—"],
-            ["created", b.created_at ? new Date(b.created_at).toLocaleString() : null],
-            ["binding id", b.binding_id ? <code key="id">{b.binding_id}</code> : null],
+            [t("access.acl.bindings.removedAt"), b.retired_at ? fmt.dateTime(b.retired_at) : null],
+            [t("access.acl.bindings.createdBy"), config ? t("access.acl.common.config") : b.created_by || "—"],
+            [t("access.acl.bindings.created"), b.created_at ? fmt.dateTime(b.created_at) : null],
+            [t("access.acl.bindings.bindingId"), b.binding_id ? <code key="id">{b.binding_id}</code> : null],
           ]}
         />
       </div>
@@ -440,6 +452,7 @@ function NewBinding({
   onCancel: () => void;
   onCreated: (acl: string) => Promise<void>;
 }) {
+  const t = useAccessT();
   const [acl, setAcl] = useState(initialAcl ?? "");
   const [kind, setKind] = useState<Kind>("user");
   const [subject, setSubject] = useState("");
@@ -475,11 +488,19 @@ function NewBinding({
 
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Bindings", onClick: onCancel }, { label: "new binding" }]} />
+      <DetailHeader crumbs={[{ label: t("access.acl.bindings.title"), onClick: onCancel }, { label: t("access.acl.bindings.newCrumb") }]} />
       <form className="console-detail-body users-form" onSubmit={submit}>
         <label>
-          <span>rule list</span>
-          <input type="text" aria-label="rule list" list="acl-list-names" placeholder="rule list" value={acl} onChange={(e) => setAcl(e.target.value)} autoFocus={!initialAcl} />
+          <span>{t("access.acl.bindings.ruleList")}</span>
+          <input
+            type="text"
+            aria-label={t("access.acl.bindings.ruleList")}
+            list="acl-list-names"
+            placeholder={t("access.acl.bindings.ruleList")}
+            value={acl}
+            onChange={(e) => setAcl(e.target.value)}
+            autoFocus={!initialAcl}
+          />
           <datalist id="acl-list-names">
             {lists.map((l) => (
               <option key={l} value={l} />
@@ -487,21 +508,27 @@ function NewBinding({
           </datalist>
         </label>
         <label>
-          <span>bind to</span>
-          <select aria-label="subject kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+          <span>{t("access.acl.bindings.bindTo")}</span>
+          <select aria-label={t("access.acl.bindings.subjectKind")} value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
             {KINDS.map((k) => (
               <option key={k} value={k}>
-                {k === "tenant" ? "the whole tenant" : k}
+                {k === "tenant" ? t("access.acl.bindings.theWholeTenant") : kindLabel(t, k)}
               </option>
             ))}
           </select>
         </label>
         {needsSubject && (
           <label>
-            <span>{kind === "user" ? "subject" : kind === "group" ? "group name" : "token def id"}</span>
+            <span>
+              {kind === "user"
+                ? t("access.acl.bindings.subjectLabel")
+                : kind === "group"
+                  ? t("access.acl.bindings.groupName")
+                  : t("access.acl.bindings.tokenDefId")}
+            </span>
             <input
               type="text"
-              aria-label="subject id"
+              aria-label={t("access.acl.bindings.subjectId")}
               list={kind === "group" ? "acl-binding-groups" : undefined}
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
@@ -515,16 +542,16 @@ function NewBinding({
           </label>
         )}
         <label>
-          <span>expires (optional)</span>
-          <input type="datetime-local" aria-label="expires at" value={expires} onChange={(e) => setExpires(e.target.value)} />
+          <span>{t("access.acl.bindings.expiresOptional")}</span>
+          <input type="datetime-local" aria-label={t("access.acl.bindings.expiresAt")} value={expires} onChange={(e) => setExpires(e.target.value)} />
         </label>
         <ErrorNotice error={err} />
         <div className="users-form-buttons">
           <button type="submit" className="console-btn console-primary" disabled={busy || !ready}>
-            {busy ? "…" : "Bind"}
+            {busy ? "…" : t("access.acl.bindings.bind")}
           </button>
           <button type="button" className="console-btn" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t("access.acl.common.cancel")}
           </button>
         </div>
       </form>
@@ -534,12 +561,16 @@ function NewBinding({
 
 // ConfigPill marks an entry the config declares: listed, never written here.
 export function ConfigPill({ what }: { what: "list" | "group" | "binding" }) {
+  const t = useAccessT();
+  const title =
+    what === "list"
+      ? t("access.acl.common.configPill.list")
+      : what === "group"
+        ? t("access.acl.common.configPill.group")
+        : t("access.acl.common.configPill.binding");
   return (
-    <span
-      className="status-pill acl-pill-builtin"
-      title={`Declared in the server's config (acls: / groups: / acl_bindings:); change the ${what} there. Read-only here.`}
-    >
-      config · read-only
+    <span className="status-pill acl-pill-builtin" title={title}>
+      {t("access.acl.common.configPill")}
     </span>
   );
 }

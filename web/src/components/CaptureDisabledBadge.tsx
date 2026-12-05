@@ -5,6 +5,8 @@
 // re-supplies every one. Without this the pane showed only "enabled: false"
 // and nothing about how to fix it.
 
+import { useRunsT } from "../i18n/runs";
+
 // captureDisabledKeys reads the marker's keys off a def body. Empty when the
 // def is not marked.
 export function captureDisabledKeys(def: Record<string, unknown> | undefined | null): string[] {
@@ -19,16 +21,13 @@ export default function CaptureDisabledBadge({
 }: {
   def: Record<string, unknown> | undefined | null;
 }) {
+  const t = useRunsT();
   const keys = captureDisabledKeys(def);
   if (keys.length === 0) return null;
   return (
     <div className="capture-disabled-badge" role="status">
-      <strong>Disabled until credentials are re-supplied: {keys.join(", ")}</strong>
-      <div className="capture-disabled-hint">
-        A snapshot restore stripped these literal credentials. Fork this definition with
-        enabled: true and every listed key, as a user_credentials value or a
-        user_credentials_from_env variable the operator has allowlisted and set.
-      </div>
+      <strong>{t("runs.capture.disabled", { keys: keys.join(", ") })}</strong>
+      <div className="capture-disabled-hint">{t("runs.capture.hint")}</div>
     </div>
   );
 }

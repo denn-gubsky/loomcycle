@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { type Agent } from "../api";
+import { useRunsT } from "../i18n/runs";
 
 // Persisted collapse state so the operator's choice survives navigation.
 const COLLAPSE_KEY = "loomcycle.run.interactive-sessions.collapsed";
@@ -24,6 +25,7 @@ export default function InteractiveSessionsPanel({
   currentRunId?: string;
   onOpen: (runId: string) => void;
 }) {
+  const t = useRunsT();
   const [collapsed, setCollapsed] = useState<boolean>(
     () => localStorage.getItem(COLLAPSE_KEY) === "1",
   );
@@ -46,19 +48,19 @@ export default function InteractiveSessionsPanel({
         className="interactive-sessions-head"
         onClick={() => setCollapsed((c) => !c)}
         aria-expanded={!collapsed}
-        title={collapsed ? "Show interactive sessions" : "Hide interactive sessions"}
+        title={collapsed ? t("runs.sessions.show") : t("runs.sessions.hide")}
       >
         <span className="interactive-sessions-caret" aria-hidden="true">
           {collapsed ? "▸" : "▾"}
         </span>
         <span className="interactive-sessions-title">
-          {count} interactive session{count === 1 ? "" : "s"}
+          {t("runs.sessions.count", { count })}
         </span>
       </button>
       {!collapsed && (
         <div className="interactive-sessions-list">
           {count === 0 ? (
-            <div className="interactive-sessions-empty">No interactive sessions.</div>
+            <div className="interactive-sessions-empty">{t("runs.sessions.none")}</div>
           ) : (
             sessions.map((s) => {
               const isCurrent = !!currentRunId && s.run_id === currentRunId;
@@ -73,16 +75,16 @@ export default function InteractiveSessionsPanel({
                   onClick={() => onOpen(s.run_id)}
                   disabled={isCurrent}
                   title={
-                    isCurrent ? "Currently open" : `Open ${s.agent} in the terminal`
+                    isCurrent ? t("runs.sessions.current") : t("runs.sessions.openIn", { agent: s.agent })
                   }
                 >
                   <span className="interactive-session-agent">
-                    {s.agent || "(unknown agent)"}
+                    {s.agent || t("runs.common.unknownAgent")}
                   </span>
                   <code className="interactive-session-runid">
                     {s.run_id.slice(0, 12)}…
                   </code>
-                  {isCurrent && <span className="pill-interactive">open</span>}
+                  {isCurrent && <span className="pill-interactive">{t("runs.sessions.open")}</span>}
                 </button>
               );
             })

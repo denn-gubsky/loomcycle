@@ -1,4 +1,5 @@
 import type { ConfigTeamStatus, ConfigTeamsResponse, HealthResponse } from "../../api";
+import { englishSystemT, type SystemT } from "../../i18n/system";
 
 // The Health page's arithmetic, kept out of the view so it is tested on its own.
 
@@ -56,14 +57,28 @@ export function teamNeedsAttention(t: ConfigTeamStatus): boolean {
   return t.status !== "written";
 }
 
-export const TEAM_STATUS_TEXT: Record<ConfigTeamStatus["status"], string> = {
-  written: "the shared tier holds the version this configuration wrote",
-  conflict: "a team made over the API holds the name, so the configured one was not written",
-  not_written: "the boot refused it; the detail says why",
-};
+const TEAM_STATUS_TEXT = {
+  written: "system.health.teamStatusText.written",
+  conflict: "system.health.teamStatusText.conflict",
+  not_written: "system.health.teamStatusText.not_written",
+} as const satisfies Record<ConfigTeamStatus["status"], string>;
 
-export function teamStatusLabel(s: ConfigTeamStatus["status"]): string {
-  return s.replace("_", " ");
+const TEAM_STATUS_LABEL = {
+  written: "system.health.teamStatus.written",
+  conflict: "system.health.teamStatus.conflict",
+  not_written: "system.health.teamStatus.not_written",
+} as const satisfies Record<ConfigTeamStatus["status"], string>;
+
+// teamStatusText says what a team's status means; "" for a status a newer
+// server adds.
+export function teamStatusText(s: ConfigTeamStatus["status"], t: SystemT = englishSystemT): string {
+  const key = TEAM_STATUS_TEXT[s];
+  return key ? t(key) : "";
+}
+
+export function teamStatusLabel(s: ConfigTeamStatus["status"], t: SystemT = englishSystemT): string {
+  const key = TEAM_STATUS_LABEL[s];
+  return key ? t(key) : s.replace("_", " ");
 }
 
 export function teamCounts(teams: ConfigTeamStatus[]): Record<ConfigTeamStatus["status"], number> {
@@ -80,24 +95,20 @@ export function removedCount(teams: ConfigTeamsResponse | null): number {
 }
 
 // formatUptime renders seconds as the two largest units: "3d 4h", "2h 5m", "42s".
-export function formatUptime(seconds: number): string {
+export function formatUptime(seconds: number, t: SystemT = englishSystemT): string {
   const s = Math.max(0, Math.floor(seconds));
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s % 60}s`;
-  return `${s}s`;
+  if (d > 0) return t("system.health.uptime.days", { d, h });
+  if (h > 0) return t("system.health.uptime.hours", { h, m });
+  if (m > 0) return t("system.health.uptime.minutes", { m, s: s % 60 });
+  return t("system.health.uptime.seconds", { s });
 }
 
 // heartbeatAge says how long ago a replica last checked in, from now.
-export function heartbeatAge(at: string, now: Date): string {
-  const t = Date.parse(at);
-  if (Number.isNaN(t)) return at;
-  return `${formatUptime((now.getTime() - t) / 1000)} ago`;
-}
-
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+export function heartbeatAge(at: string, now: Date, t: SystemT = englishSystemT): string {
+  const ms = Date.parse(at);
+  if (Number.isNaN(ms)) return at;
+  return t("system.health.ago", { age: formatUptime((now.getTime() - ms) / 1000, t) });
 }

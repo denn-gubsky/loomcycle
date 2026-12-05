@@ -8,6 +8,8 @@ import { ConfigPill } from "./BindingsTab";
 import { useFocusTenant, usePrincipal } from "../Layout";
 import Splitter from "../Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../console/parts";
+import { useAccessT, type AccessT } from "../../i18n/access";
+import { kindLabel } from "./labels";
 
 // GroupsTab — the tenant's user groups (/access/groups), as the two-pane console
 // of the other pages: the groups on the left in sections by where they come from
@@ -54,6 +56,18 @@ export const GROUP_SECTIONS: { id: GroupSection; label: string; about: string }[
   { id: "config", label: "from config", about: "Declared in the server's config (groups:); change them there. Read-only here." },
 ];
 
+// The sections' words in the page's language; GROUP_SECTIONS keeps the English.
+export function groupSectionText(t: AccessT, id: GroupSection): { label: string; about: string } {
+  switch (id) {
+    case "stored":
+      return { label: t("access.acl.groups.section.stored"), about: t("access.acl.groups.section.stored.about") };
+    case "external":
+      return { label: t("access.acl.groups.section.external"), about: t("access.acl.groups.section.external.about") };
+    case "config":
+      return { label: t("access.acl.groups.section.config"), about: t("access.acl.groups.section.config.about") };
+  }
+}
+
 export function groupSection(g: GroupRow): GroupSection {
   if (g.source === "config") return "config";
   if (g.external_id) return "external";
@@ -74,6 +88,7 @@ export function memberCounts(name: string, idx: MembersIndex): { users: number; 
 type Selection = { kind: "group"; name: string } | { kind: "section"; id: GroupSection } | { kind: "new" } | null;
 
 export default function GroupsTab() {
+  const t = useAccessT();
   const principal = usePrincipal();
   const focusTenant = useFocusTenant();
   // Admin's ?tenant= focus; a tenant operator is confined server-side and the
@@ -142,7 +157,7 @@ export default function GroupsTab() {
     });
 
   const remove = async (name: string) => {
-    if (!confirm(`Delete group "${name}"? Its memberships go with it; bindings to it stay and apply to no one.`)) return;
+    if (!confirm(t("access.acl.groups.confirmDelete", { name }))) return;
     try {
       await deleteGroup(name, tenant);
       setSelection(null);
@@ -156,7 +171,7 @@ export default function GroupsTab() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {(groups ?? []).length} group{(groups ?? []).length === 1 ? "" : "s"}
+          {t("access.acl.groups.count", { count: (groups ?? []).length })}
         </span>
         <div className="console-toolbar-actions">
           <button
@@ -164,8 +179,8 @@ export default function GroupsTab() {
             className="console-btn console-icon-btn"
             onClick={() => void refresh()}
             disabled={loading}
-            title="Reload the groups"
-            aria-label="Reload the groups"
+            title={t("access.acl.groups.reload")}
+            aria-label={t("access.acl.groups.reload")}
           >
             ↻
           </button>
@@ -173,26 +188,27 @@ export default function GroupsTab() {
             type="button"
             className="console-btn console-primary"
             onClick={() => setSelection({ kind: "new" })}
-            title="Create a group"
+            title={t("access.acl.groups.newTitle")}
           >
-            + New
+            {t("access.acl.common.new")}
           </button>
-          <CollapseButton label="group list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("access.acl.groups.pane")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name or description…"
-          aria-label="Filter groups by name or description"
+          placeholder={t("access.acl.common.filterNameDesc")}
+          aria-label={t("access.acl.groups.filterAria")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Groups" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("access.acl.groups.treeAria")} onKeyDown={treeKeyDown}>
           {GROUP_SECTIONS.map((sec) => {
             const rows = bySection[sec.id];
+            const text = groupSectionText(t, sec.id);
             if (rows.length === 0) return null;
             const sectionSelected = selection?.kind === "section" && selection.id === sec.id;
             return (
@@ -206,10 +222,10 @@ export default function GroupsTab() {
                 selected={sectionSelected}
                 onSelect={() => setSelection({ kind: "section", id: sec.id })}
                 tabbable={sectionSelected}
-                name={sec.label}
-                title={sec.about}
+                name={text.label}
+                title={text.about}
                 count={
-                  <span className="etree-count" aria-label={`${rows.length} groups`}>
+                  <span className="etree-count" aria-label={t("access.acl.groups.countGroups", { count: rows.length })}>
                     {rows.length}
                   </span>
                 }
@@ -227,20 +243,20 @@ export default function GroupsTab() {
                       onSelect={() => setSelection({ kind: "group", name: g.name })}
                       tabbable={selectedGroup?.name === g.name}
                       name={g.name}
-                      title={[g.name, g.description, `${c.users} users, ${c.groups} groups direct; ${c.effective} effective users`]
+                      title={[g.name, g.description, t("access.acl.groups.rowTitle", { users: c.users, groups: c.groups, effective: c.effective })]
                         .filter(Boolean)
                         .join(" — ")}
                       marks={
                         c.groups > 0 ? (
                           <span className="etree-marks">
                             <span className="console-mark">
-                              {c.groups} nested
+                              {t("access.acl.groups.nested", { count: c.groups })}
                             </span>
                           </span>
                         ) : undefined
                       }
                       count={
-                        <span className="etree-count" aria-label={`${c.effective} effective users`}>
+                        <span className="etree-count" aria-label={t("access.acl.groups.countEffective", { count: c.effective })}>
                           {c.effective}
                         </span>
                       }
@@ -251,10 +267,10 @@ export default function GroupsTab() {
             );
           })}
         </ul>
-        {groups && groups.length === 0 && <p className="console-tree-note">no groups yet</p>}
+        {groups && groups.length === 0 && <p className="console-tree-note">{t("access.acl.groups.empty")}</p>}
         {filtering && GROUP_SECTIONS.every((s) => bySection[s.id].length === 0) && (groups ?? []).length > 0 && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("access.acl.common.noMatch")}
           </p>
         )}
       </div>
@@ -287,23 +303,21 @@ export default function GroupsTab() {
       />
     );
   } else {
-    const sec = selection?.kind === "section" ? GROUP_SECTIONS.find((s) => s.id === selection.id) : undefined;
+    const sec = selection?.kind === "section" ? groupSectionText(t, selection.id) : undefined;
+    const pageTitle = t("access.acl.groups.title");
     detail = (
       <div className="console-detail">
         <DetailHeader
-          crumbs={sec ? [{ label: "Groups", onClick: () => setSelection(null) }, { label: sec.label }] : [{ label: "Groups" }]}
+          crumbs={sec ? [{ label: pageTitle, onClick: () => setSelection(null) }, { label: sec.label }] : [{ label: pageTitle }]}
           actions={
             <button type="button" className="console-primary" onClick={() => setSelection({ kind: "new" })}>
-              + New group
+              {t("access.acl.groups.newGroup")}
             </button>
           }
         />
         <div className="console-detail-body">
           {sec && <p className="settings-help">{sec.about}</p>}
-          <p className="settings-help">
-            Groups of users, which rule lists can be bound to. A group may hold other groups; a user in a nested
-            group is in every group above it.
-          </p>
+          <p className="settings-help">{t("access.acl.groups.help")}</p>
         </div>
       </div>
     );
@@ -312,7 +326,7 @@ export default function GroupsTab() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Groups</h2>
+        <h2>{t("access.acl.groups.title")}</h2>
         <AccessTitle mode={principal?.acl_mode} tenantLabel={tenantLabel} />
       </div>
       <ErrorNotice error={err} />
@@ -324,7 +338,7 @@ export default function GroupsTab() {
         storageKey="loomcycle.split.groups"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="group list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("access.acl.groups.pane")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -342,6 +356,7 @@ function NewGroup({
   onCancel: () => void;
   onCreated: (name: string) => Promise<void>;
 }) {
+  const t = useAccessT();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [err, setErr] = useState<unknown>(null);
@@ -363,23 +378,29 @@ function NewGroup({
   };
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Groups", onClick: onCancel }, { label: "new group" }]} />
+      <DetailHeader crumbs={[{ label: t("access.acl.groups.title"), onClick: onCancel }, { label: t("access.acl.groups.newCrumb") }]} />
       <form className="console-detail-body users-form" onSubmit={submit}>
         <label>
-          <span>name</span>
-          <input type="text" placeholder="e.g. support" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <span>{t("access.acl.groups.name")}</span>
+          <input
+            type="text"
+            placeholder={t("access.acl.groups.namePlaceholder")}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+          />
         </label>
         <label>
-          <span>description (optional)</span>
+          <span>{t("access.acl.common.descOptional")}</span>
           <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
         <ErrorNotice error={err} />
         <div className="users-form-buttons">
           <button type="submit" className="console-btn console-primary" disabled={busy || !name.trim()}>
-            {busy ? "…" : "Create"}
+            {busy ? "…" : t("access.acl.common.create")}
           </button>
           <button type="button" className="console-btn" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t("access.acl.common.cancel")}
           </button>
         </div>
       </form>
@@ -404,12 +425,13 @@ export function GroupDetail({
   onChanged: () => Promise<void>;
   onDelete: () => void;
 }) {
+  const t = useAccessT();
   const [kind, setKind] = useState<"user" | "group">("user");
   const [id, setId] = useState("");
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const members = idx[group.name] ?? [];
-  const section = GROUP_SECTIONS.find((s) => s.id === groupSection(group))!;
+  const section = { id: groupSection(group), ...groupSectionText(t, groupSection(group)) };
   const external = section.id === "external";
   const config = section.id === "config";
   const readOnly = external || config;
@@ -446,8 +468,8 @@ export function GroupDetail({
         crumbs={[{ label: section.label, onClick: onSelectSection }, { label: group.name }]}
         actions={
           !config && (
-            <button type="button" className="danger" onClick={onDelete} title="Delete the group and its memberships">
-              Delete
+            <button type="button" className="danger" onClick={onDelete} title={t("access.acl.groups.deleteTitle")}>
+              {t("access.acl.common.delete")}
             </button>
           )
         }
@@ -457,33 +479,34 @@ export function GroupDetail({
         {readOnly && (
           <p className="settings-help">
             {config && <ConfigPill what="group" />}{" "}
-            {external
-              ? "Managed by an identity provider: its members are read-only here."
-              : "Declared in the config: change it there."}
+            {external ? t("access.acl.groups.externalNote") : t("access.acl.groups.configNote")}
           </p>
         )}
         <MetaGrid
           rows={[
-            ["direct members", `${c.users} user${c.users === 1 ? "" : "s"}, ${c.groups} group${c.groups === 1 ? "" : "s"}`],
-            ["effective users", String(c.effective)],
-            ["external id", group.external_id ? <code key="x">{group.external_id}</code> : null],
-            ["created", group.created_at ? <time dateTime={group.created_at}>{group.created_at}</time> : null],
-            ["created by", group.created_by ?? null],
+            [
+              t("access.acl.groups.directMembers"),
+              `${t("access.acl.groups.users", { count: c.users })}, ${t("access.acl.groups.groups", { count: c.groups })}`,
+            ],
+            [t("access.acl.groups.effectiveUsers"), String(c.effective)],
+            [t("access.acl.groups.externalId"), group.external_id ? <code key="x">{group.external_id}</code> : null],
+            [t("access.acl.groups.created"), group.created_at ? <time dateTime={group.created_at}>{group.created_at}</time> : null],
+            [t("access.acl.groups.createdBy"), group.created_by ?? null],
           ]}
         />
 
-        <div className="console-section-label">direct members</div>
-        {members.length === 0 && <div className="settings-muted">no members yet.</div>}
+        <div className="console-section-label">{t("access.acl.groups.directMembers")}</div>
+        {members.length === 0 && <div className="settings-muted">{t("access.acl.groups.noMembers")}</div>}
         <ul className="acl-members">
           {members.map((m) => (
             <li key={m.member_kind + ":" + m.member_id}>
-              <span className={"acl-kind acl-kind-" + m.member_kind}>{m.member_kind}</span> <code>{m.member_id}</code>
+              <span className={"acl-kind acl-kind-" + m.member_kind}>{kindLabel(t, m.member_kind)}</span> <code>{m.member_id}</code>
               {!readOnly && (
                 <button
                   type="button"
                   className="ghost-btn acl-inline-btn"
-                  title="Remove member"
-                  aria-label={`Remove ${m.member_kind} ${m.member_id}`}
+                  title={t("access.acl.groups.removeMember")}
+                  aria-label={t("access.acl.groups.removeMemberAria", { kind: kindLabel(t, m.member_kind), id: m.member_id })}
                   onClick={() => void drop(m.member_kind, m.member_id)}
                 >
                   <X size={12} />
@@ -494,15 +517,15 @@ export function GroupDetail({
         </ul>
         {!readOnly && (
           <form className="acl-form-row" onSubmit={add}>
-            <select aria-label="member kind" value={kind} onChange={(e) => setKind(e.target.value as "user" | "group")}>
-              <option value="user">user</option>
-              <option value="group">group</option>
+            <select aria-label={t("access.acl.groups.memberKind")} value={kind} onChange={(e) => setKind(e.target.value as "user" | "group")}>
+              <option value="user">{kindLabel(t, "user")}</option>
+              <option value="group">{kindLabel(t, "group")}</option>
             </select>
             <input
               type="text"
-              aria-label="member id"
+              aria-label={t("access.acl.groups.memberId")}
               list={kind === "group" ? "acl-group-names" : undefined}
-              placeholder={kind === "user" ? "subject" : "group name"}
+              placeholder={kind === "user" ? t("access.acl.groups.subject") : t("access.acl.groups.groupName")}
               value={id}
               onChange={(e) => setId(e.target.value)}
             />
@@ -514,7 +537,7 @@ export function GroupDetail({
                 ))}
             </datalist>
             <button type="submit" className="console-btn" disabled={busy || !id.trim()}>
-              Add
+              {t("access.acl.common.add")}
             </button>
           </form>
         )}
@@ -522,11 +545,11 @@ export function GroupDetail({
 
         {c.groups > 0 && (
           <>
-            <div className="console-section-label">nesting</div>
+            <div className="console-section-label">{t("access.acl.groups.nesting")}</div>
             <MembershipTree node={membershipTree(group.name, idx)} />
           </>
         )}
-        <div className="console-section-label">effective users</div>
+        <div className="console-section-label">{t("access.acl.groups.effectiveUsers")}</div>
         <EffectiveMembers group={group.name} idx={idx} />
       </div>
     </div>
@@ -534,17 +557,18 @@ export function GroupDetail({
 }
 
 export function MembershipTree({ node }: { node: TreeNode }) {
+  const t = useAccessT();
   return (
     <ul className="acl-tree">
       <li>
-        <span className="acl-kind acl-kind-group">group</span> <code>{node.name}</code>
-        {node.cycle && <span className="settings-muted"> (already above — a cycle)</span>}
-        {node.truncated && <span className="settings-muted"> (deeper than the nesting cap)</span>}
+        <span className="acl-kind acl-kind-group">{kindLabel(t, "group")}</span> <code>{node.name}</code>
+        {node.cycle && <span className="settings-muted">{" "}{t("access.acl.groups.cycle")}</span>}
+        {node.truncated && <span className="settings-muted">{" "}{t("access.acl.groups.truncated")}</span>}
         {(node.users.length > 0 || node.groups.length > 0) && (
           <ul>
             {node.users.map((u) => (
               <li key={"u:" + u}>
-                <span className="acl-kind acl-kind-user">user</span> <code>{u}</code>
+                <span className="acl-kind acl-kind-user">{kindLabel(t, "user")}</span> <code>{u}</code>
               </li>
             ))}
             {node.groups.map((g, i) => (
@@ -560,14 +584,18 @@ export function MembershipTree({ node }: { node: TreeNode }) {
 }
 
 export function EffectiveMembers({ group, idx }: { group: string; idx: MembersIndex }) {
+  const t = useAccessT();
   const eff = effectiveMembers(group, idx);
-  if (eff.length === 0) return <div className="settings-muted">no users, directly or through nested groups.</div>;
+  if (eff.length === 0) return <div className="settings-muted">{t("access.acl.groups.noEffective")}</div>;
   return (
     <ul className="acl-members">
       {eff.map((m) => (
         <li key={m.subject}>
           <code>{m.subject}</code>
-          <span className="settings-muted">{m.via.length === 0 ? " — direct" : ` — via ${m.via.join(" → ")}`}</span>
+          <span className="settings-muted">
+            {" — "}
+            {m.via.length === 0 ? t("access.acl.groups.effDirect") : t("access.acl.groups.effVia", { chain: m.via.join(" → ") })}
+          </span>
         </li>
       ))}
     </ul>

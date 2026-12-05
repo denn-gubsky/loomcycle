@@ -21,6 +21,7 @@ import OpenModeBanner from "../components/OpenModeBanner";
 import { OAuthReauthNotice } from "../components/OAuthReauthBanner";
 import ErrorNotice from "../components/ErrorNotice";
 import { ApiError } from "../lib/apiError";
+import { CollapseButton, DetailHeader, PaneRail, TreeItem } from "../components/console/parts";
 import type { Principal } from "../api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -266,5 +267,31 @@ describe("no untranslated text in the shell", () => {
     const el = await render(pseudo(<ErrorNotice error={err} />));
     expect(el.querySelector(".acl-denied")).not.toBeNull();
     expect(findUntranslatedText(el)).toEqual([]);
+  });
+  it("TestConsoleParts_PseudoLocaleLeavesNoEnglish", async () => {
+    const noop = () => {};
+    const el = await render(
+      pseudo(
+        <>
+          <CollapseButton label="x-list" onClick={noop} />
+          <PaneRail label="x-list" onExpand={noop} />
+          <DetailHeader crumbs={[{ label: "x-crumb" }]} />
+          <ul>
+            <TreeItem depth={0} expandable expanded={false} onToggle={noop} selected={false} onSelect={noop} tabbable name="x-row" />
+          </ul>
+        </>,
+      ),
+    );
+    // The labels are the calling page's own words (here placeholders).
+    expect(findUntranslatedText(el, { allow: ["x-list", "x-crumb", "x-row"] })).toEqual([]);
+  });
+
+  it("TestConsoleParts_UkrainianWrapsThePagesLabel", async () => {
+    const el = await render(
+      <LoomcycleI18nProvider locale="uk" catalogs={[uk]}>
+        <CollapseButton label="список томів" onClick={() => {}} />
+      </LoomcycleI18nProvider>,
+    );
+    expect(el.querySelector("button")?.getAttribute("aria-label")).toBe("Згорнути список томів");
   });
 });

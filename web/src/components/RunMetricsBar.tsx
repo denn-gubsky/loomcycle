@@ -4,6 +4,7 @@ import {
   formatRate,
   type RunMetrics,
 } from "../lib/runMetrics";
+import { useRunsT } from "../i18n/runs";
 
 // RunMetricsBar is the live run pane's metrics strip: the provider/model that
 // served the latest call (so a provider fallback shows), cumulative ▲ input /
@@ -22,13 +23,14 @@ export default function RunMetricsBar({
   // the first call reports one. The run's own report wins once it arrives.
   knownWindow?: number;
 }) {
+  const t = useRunsT();
   const ctxMax = metrics.maxContextTokens || knownWindow || 0;
   const serving = [metrics.provider, metrics.model].filter(Boolean).join("/");
   if (metrics.calls === 0 && ctxMax <= 0 && metrics.streamingTokPerSec <= 0) return null;
   return (
     <div className="run-metrics">
       {serving && (
-        <span className="run-metrics-item run-metrics-model" title="Provider/model that served the latest call">
+        <span className="run-metrics-item run-metrics-model" title={t("runs.metrics.serving.title")}>
           {serving}
         </span>
       )}
@@ -36,13 +38,14 @@ export default function RunMetricsBar({
         <>
           <span
             className="run-metrics-item"
-            title={`Input tokens, summed over ${metrics.calls} call(s)${
-              metrics.cacheReadTokens ? ` — plus ${metrics.cacheReadTokens} read from the prompt cache` : ""
-            }`}
+            title={
+              t("runs.metrics.input.title", { count: metrics.calls }) +
+              (metrics.cacheReadTokens ? t("runs.metrics.input.cache", { cache: metrics.cacheReadTokens }) : "")
+            }
           >
             ▲ {formatCount(metrics.inputTokens)}
           </span>
-          <span className="run-metrics-item" title="Output tokens, summed over the run">
+          <span className="run-metrics-item" title={t("runs.metrics.output.title")}>
             ▼ {formatCount(metrics.outputTokens)}
           </span>
         </>
@@ -60,18 +63,22 @@ export default function RunMetricsBar({
 // call's usage frame arrives. "latest" is the latest timed call only; "average"
 // is the run's, over every timed call, and says so.
 export function RunRate({ metrics, mode }: { metrics: RunMetrics; mode: "live" | "latest" | "average" }) {
-  const avg = `${formatRate(metrics.avgTokPerSec)} tok/s over ${metrics.timedOutputTokens} output tokens in ${(
-    metrics.generationMs / 1000
-  ).toFixed(1)}s of generation`;
+  const t = useRunsT();
+  const avg = t("runs.metrics.average", {
+    rate: formatRate(metrics.avgTokPerSec),
+    tokens: metrics.timedOutputTokens,
+    seconds: (metrics.generationMs / 1000).toFixed(1),
+  });
   if (mode === "live" && metrics.streamingTokPerSec > 0) {
     return (
       <span
         className="run-metrics-item run-metrics-rate live provisional"
-        title={`An estimate for the call still streaming (its text at about 4 characters a token, since the call started); the measured rate replaces it when the call finishes.${
-          metrics.timedOutputTokens > 0 ? ` Run average so far: ${avg}.` : ""
-        }`}
+        title={
+          t("runs.metrics.estimate.title") +
+          (metrics.timedOutputTokens > 0 ? t("runs.metrics.estimate.average", { average: avg }) : "")
+        }
       >
-        ~{Math.round(metrics.streamingTokPerSec)} tok/s
+        {t("runs.metrics.estimate", { rate: Math.round(metrics.streamingTokPerSec) })}
       </span>
     );
   }
@@ -82,11 +89,13 @@ export function RunRate({ metrics, mode }: { metrics: RunMetrics; mode: "live" |
       className={mode === "average" ? "run-metrics-item run-metrics-rate" : "run-metrics-item run-metrics-rate live"}
       title={
         mode === "average"
-          ? `Average output tokens per second over the run: ${avg}.`
-          : `Output tokens per second of the latest model call. Run average: ${avg}.`
+          ? t("runs.metrics.average.title", { average: avg })
+          : t("runs.metrics.latest.title", { average: avg })
       }
     >
-      {formatRate(rate)} tok/s{mode === "average" ? " avg" : ""}
+      {mode === "average"
+        ? t("runs.metrics.rateAverage", { rate: formatRate(rate) })
+        : t("runs.metrics.rate", { rate: formatRate(rate) })}
     </span>
   );
 }
@@ -97,11 +106,12 @@ export function RunRate({ metrics, mode }: { metrics: RunMetrics; mode: "live" |
 // ("ctx — / 200k"); with no known window it shows only the size, with no bar —
 // a window of 0 means unknown, not empty.
 export function ContextMeter({ used, max }: { used: number; max: number }) {
+  const t = useRunsT();
   if (max <= 0) {
     if (used <= 0) return null;
     return (
-      <span className="ctx-gauge" title={`${used} tokens in the latest prompt (window unknown)`}>
-        ctx {formatCount(used)}
+      <span className="ctx-gauge" title={t("runs.metrics.ctx.unknown.title", { used })}>
+        {t("runs.metrics.ctx", { used: formatCount(used) })}
       </span>
     );
   }
@@ -112,16 +122,16 @@ export function ContextMeter({ used, max }: { used: number; max: number }) {
       className="ctx-gauge"
       title={
         used > 0
-          ? `the latest prompt filled ${used} of a ${max}-token context window`
-          : `${max}-token context window — nothing measured yet`
+          ? t("runs.metrics.ctx.filled.title", { used, max })
+          : t("runs.metrics.ctx.empty.title", { max })
       }
     >
       <span className="ctx-bar">
         <span className="ctx-bar-fill" data-level={level} style={{ width: `${used > 0 ? pct : 0}%` }} />
       </span>
       {used > 0
-        ? `ctx ${formatCount(used)} / ${formatCount(max)} (${pct}%)`
-        : `ctx — / ${formatCount(max)}`}
+        ? t("runs.metrics.ctx.gauge", { used: formatCount(used), max: formatCount(max), pct })
+        : t("runs.metrics.ctx.empty", { max: formatCount(max) })}
     </span>
   );
 }

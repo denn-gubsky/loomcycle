@@ -17,6 +17,7 @@ import {
   totpConfirm,
   totpRemove,
 } from "../lib/passwordGate";
+import { type AccessT, useAccessT } from "../i18n/access";
 
 // AccountView (/account) is the signed-in person's own account, as the
 // two-pane console of the other pages: its parts on the left (password,
@@ -33,12 +34,9 @@ import {
 
 export type AccountPart = "password" | "totp" | "passkeys" | "methods";
 
-const PART_LABEL: Record<AccountPart, string> = {
-  password: "Password",
-  totp: "Authenticator app",
-  passkeys: "Passkeys",
-  methods: "Sign-in methods",
-};
+function partLabel(t: AccessT, p: AccountPart): string {
+  return t(`access.account.part.${p}`);
+}
 
 const LS_SELECTED = "loomcycle.account.selected";
 
@@ -52,6 +50,7 @@ export function accountParts(hasPassword: boolean, passkeys: boolean): AccountPa
 }
 
 export default function AccountView() {
+  const t = useAccessT();
   const [info, setInfo] = useState<AccountInfo | null>(null);
   const [noPassword, setNoPassword] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
@@ -138,13 +137,13 @@ export default function AccountView() {
 
   const marks = (p: AccountPart) => {
     if (p === "passkeys" && passkeysOn === false && passkeyCount === 0) {
-      return <span className="console-mark">off</span>;
+      return <span className="console-mark">{t("access.account.mark.off")}</span>;
     }
     if (p === "totp" && info) {
       return info.has_totp ? (
-        <span className="console-mark">set up</span>
+        <span className="console-mark">{t("access.account.mark.setUp")}</span>
       ) : (
-        <span className="console-mark console-mark-warn">not set up</span>
+        <span className="console-mark console-mark-warn">{t("access.account.mark.notSetUp")}</span>
       );
     }
     return undefined;
@@ -158,13 +157,13 @@ export default function AccountView() {
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <span className="console-tree-count">{loaded ? "your sign-in" : "loading…"}</span>
+        <span className="console-tree-count">{loaded ? t("access.account.yourSignIn") : t("access.account.loadingTree")}</span>
         <div className="console-toolbar-actions">
-          <CollapseButton label="account list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("access.account.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Account" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("access.account.title")} onKeyDown={treeKeyDown}>
           {loaded &&
             parts.map((p) => (
               <TreeItem
@@ -176,7 +175,7 @@ export default function AccountView() {
                 selected={p === selected}
                 onSelect={() => select(p)}
                 tabbable={p === selected}
-                name={PART_LABEL[p]}
+                name={partLabel(t, p)}
                 marks={marks(p)}
                 count={count(p)}
               />
@@ -192,7 +191,7 @@ export default function AccountView() {
     <>
       {refusal && !noPassword && (
         <div className="settings-error" role="alert">
-          {refusalText(refusal)}
+          {refusalText(refusal, t)}
         </div>
       )}
       {notice && (
@@ -205,14 +204,14 @@ export default function AccountView() {
 
   const confirmFields = info && (
     <>
-      <div className="console-section-label">confirm it is you</div>
+      <div className="console-section-label">{t("access.account.confirmItIsYou")}</div>
       <div className="account-form">
         <input
           className="login-input"
           type="password"
           autoComplete="current-password"
-          aria-label="Current password"
-          placeholder="Current password"
+          aria-label={t("access.account.currentPassword")}
+          placeholder={t("access.account.currentPassword")}
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
         />
@@ -220,8 +219,8 @@ export default function AccountView() {
           <input
             className="login-input"
             autoComplete="one-time-code"
-            aria-label="Authenticator or recovery code"
-            placeholder="Code from your authenticator app"
+            aria-label={t("access.account.codeLabel")}
+            placeholder={t("access.account.codePlaceholder")}
             value={otp}
             onChange={(e) => setOtp(e.target.value)}
           />
@@ -231,20 +230,20 @@ export default function AccountView() {
   );
 
   let body: ReactNode = null;
-  if (!loaded) body = <p className="settings-muted">Loading…</p>;
+  if (!loaded) body = <p className="settings-muted">{t("access.account.loading")}</p>;
   else if (selected === "password" && info) {
     body = (
       <>
         {messages}
         <MetaGrid
           rows={[
-            ["signed in as", <strong key="l">{info.login}</strong>],
-            ["sign-in", <code key="g">{info.gate}</code>],
-            ["a change", "signs out your other browsers"],
+            [t("access.account.fact.signedInAs"), <strong key="l">{info.login}</strong>],
+            [t("access.account.fact.signIn"), <code key="g">{info.gate}</code>],
+            [t("access.account.fact.aChange"), t("access.account.fact.signsOutOthers")],
           ]}
         />
         {confirmFields}
-        <div className="console-section-label">new password</div>
+        <div className="console-section-label">{t("access.account.newPassword")}</div>
         <div className="account-form">
           <NewPasswordFields value={pw} confirm={pw2} onValue={setPw} onConfirm={setPw2} min={min} disabled={busy} />
           <div className="account-actions">
@@ -255,11 +254,11 @@ export default function AccountView() {
               onClick={() =>
                 run(
                   (webauthn) => changePassword(current, pw, otp, fetch, webauthn),
-                  "Password changed. Your other browsers are signed out.",
+                  t("access.account.passwordChanged"),
                 )
               }
             >
-              Change password
+              {t("access.account.changePassword")}
             </button>
           </div>
         </div>
@@ -281,13 +280,19 @@ export default function AccountView() {
         {messages}
         <MetaGrid
           rows={[
-            ["status", info.has_totp ? "set up" : "not set up: an authenticator protects the account if the password leaks"],
-            ["recovery codes", info.has_totp ? `${info.recovery_codes_left} left` : null],
-            ["required", info.require_mfa ? "yes, by this sign-in: it can be replaced, not removed" : null],
+            [
+              t("access.account.fact.status"),
+              info.has_totp ? t("access.account.totp.setUp") : t("access.account.totp.notSetUp"),
+            ],
+            [
+              t("access.account.fact.recoveryCodes"),
+              info.has_totp ? t("access.account.totp.codesLeft", { count: info.recovery_codes_left }) : null,
+            ],
+            [t("access.account.fact.required"), info.require_mfa ? t("access.account.totp.requiredYes") : null],
           ]}
         />
         {confirmFields}
-        <div className="console-section-label">{enrol ? "add it to your app" : "change it"}</div>
+        <div className="console-section-label">{enrol ? t("access.account.totp.addToApp") : t("access.account.totp.changeIt")}</div>
         <div className="account-form">
           {enrol && <TotpEnrolBlock totp={enrol} code={enrolCode} onCode={setEnrolCode} disabled={busy} />}
           <div className="account-actions">
@@ -302,7 +307,7 @@ export default function AccountView() {
                   else setRefusal(r.refusal);
                 }}
               >
-                {info.has_totp ? "Replace authenticator" : "Set up authenticator"}
+                {info.has_totp ? t("access.account.totp.replace") : t("access.account.totp.setUpButton")}
               </button>
             )}
             {enrol && (
@@ -329,7 +334,7 @@ export default function AccountView() {
                     }
                   }}
                 >
-                  Confirm authenticator
+                  {t("access.account.totp.confirm")}
                 </button>
                 <button
                   className="console-btn"
@@ -340,7 +345,7 @@ export default function AccountView() {
                     setEnrolCode("");
                   }}
                 >
-                  Cancel
+                  {t("access.account.cancel")}
                 </button>
               </>
             )}
@@ -349,9 +354,9 @@ export default function AccountView() {
                 className="console-btn"
                 type="button"
                 disabled={busy || current === ""}
-                onClick={() => run((webauthn) => totpRemove(current, otp, fetch, webauthn), "Authenticator removed.")}
+                onClick={() => run((webauthn) => totpRemove(current, otp, fetch, webauthn), t("access.account.totp.removed"))}
               >
-                Remove authenticator
+                {t("access.account.totp.remove")}
               </button>
             )}
           </div>
@@ -379,16 +384,17 @@ export default function AccountView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Account</h2>
+        <h2>{t("access.account.title")}</h2>
         <span className="settings-muted">
           {info ? (
-            <>
-              signed in as <strong>{info.login}</strong> through <code>{info.gate}</code>
-            </>
+            t.rich("access.account.subtitle.signedInAs", {
+              login: <strong>{info.login}</strong>,
+              gate: <code>{info.gate}</code>,
+            })
           ) : noPassword ? (
-            "signed in through an identity provider or a passkey: there is no password to manage"
+            t("access.account.subtitle.noPassword")
           ) : (
-            "your sign-in"
+            t("access.account.yourSignIn")
           )}
         </span>
       </div>
@@ -400,12 +406,12 @@ export default function AccountView() {
         storageKey="loomcycle.split.account"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="account list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("access.account.listLabel")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
           <div className="console-detail">
-            <DetailHeader crumbs={[{ label: "Account" }, { label: PART_LABEL[selected] }]} />
+            <DetailHeader crumbs={[{ label: t("access.account.title") }, { label: partLabel(t, selected) }]} />
             <div className="console-detail-body">{body}</div>
           </div>
         </div>

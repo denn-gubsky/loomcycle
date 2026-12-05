@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   getScheduleState,
@@ -14,7 +14,8 @@ import {
   ScheduleStateView,
 } from "../api";
 import { SourceChip } from "../pages/SchedulesView";
-import { pausedText, relativeTime, stateMark } from "../pages/schedules/rows";
+import { isPausedUntilResumed, relativeTime, stateMark } from "../pages/schedules/rows";
+import { rowMessages, useAgentsT } from "../i18n/agents";
 import { DetailHeader, MetaGrid } from "./console/parts";
 import ScheduleHookList from "./ScheduleHookList";
 import CaptureDisabledBadge from "./CaptureDisabledBadge";
@@ -33,6 +34,8 @@ interface Props {
 // Polls /state every 5s while mounted so operators see live next/last
 // updates without manual refresh.
 export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }: Props) {
+  const t = useAgentsT();
+  const rm = useMemo(() => rowMessages(t), [t]);
   const [substrateRow, setSubstrateRow] = useState<ScheduleDefRow | null>(null);
   const [substrateVersions, setSubstrateVersions] = useState<ScheduleDefRow[]>([]);
   const [state, setState] = useState<ScheduleStateView | null>(null);
@@ -114,29 +117,29 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
         await fn();
         onMutated();
       } catch (e) {
-        setErr(`${label}: ${e instanceof Error ? e.message : String(e)}`);
+        setErr(t("agents.schedule.failed", { action: label, error: e instanceof Error ? e.message : String(e) }));
       } finally {
         setBusy(false);
       }
     },
-    [onMutated],
+    [onMutated, t],
   );
 
   const handleRunNow = () =>
-    runMutation("run-now", () => scheduleRunNow(entry.active_def_id!));
+    runMutation(t("agents.schedule.action.runNow"), () => scheduleRunNow(entry.active_def_id!));
   const handlePause = () =>
-    runMutation("pause", () => schedulePause(entry.active_def_id!));
+    runMutation(t("agents.schedule.action.pause"), () => schedulePause(entry.active_def_id!));
   const handleResume = () =>
-    runMutation("resume", () => scheduleResume(entry.active_def_id!));
+    runMutation(t("agents.schedule.action.resume"), () => scheduleResume(entry.active_def_id!));
   const handleRetire = () =>
-    runMutation("retire", () => scheduleDefRetire(entry.active_def_id!, true));
+    runMutation(t("agents.schedule.action.retire"), () => scheduleDefRetire(entry.active_def_id!, true));
   const handleUnretire = () =>
-    runMutation("un-retire", () => scheduleDefRetire(entry.active_def_id!, false));
+    runMutation(t("agents.schedule.action.unretire"), () => scheduleDefRetire(entry.active_def_id!, false));
   // Re-activate an older version. ScheduleDef has no standalone promote
   // op, so this forks from the chosen version (auto-promote) — the new
   // version inherits its definition and becomes active.
   const handleActivate = (defID: string) =>
-    runMutation("activate", () => scheduleDefActivate(entry.name, defID));
+    runMutation(t("agents.schedule.action.activate"), () => scheduleDefActivate(entry.name, defID));
 
   // Static-yaml side renderer: parse static_definition for the
   // identity/schedule/hooks blocks.
@@ -145,11 +148,11 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
   const def = (substrateRow?.definition as Record<string, unknown> | undefined) ?? staticDef;
 
   const isPaused = Boolean(state?.paused_until && new Date(state.paused_until).getTime() > Date.now());
-  const mark = stateMark(state ?? undefined, Date.now());
+  const mark = stateMark(state ?? undefined, Date.now(), rm);
 
   const timeValue = (iso?: string) => {
     if (!iso || iso.startsWith("0001-")) return null;
-    const rel = relativeTime(iso, Date.now());
+    const rel = relativeTime(iso, Date.now(), rm);
     return (
       <>
         <time dateTime={iso}>{iso}</time>
@@ -165,7 +168,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
     <div className="console-detail">
       <DetailHeader
         crumbs={[
-          { label: entry.in_substrate ? "schedules" : "yaml templates" },
+          { label: entry.in_substrate ? t("agents.schedules.section.schedules") : t("agents.schedules.section.templates") },
           { label: entry.name },
         ]}
         actions={
@@ -176,34 +179,34 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
                 className="console-primary"
                 onClick={handleRunNow}
                 disabled={busy || retired}
-                title="Sets next_run_at to the past so the sweeper fires this def on its next tick; the regular cadence carries on after it. While a run is still going, concurrency_policy decides: forbid skips it, allow starts another, replace cancels the running one."
+                title={t("agents.schedule.runNowTitle")}
               >
-                Run now
+                {t("agents.schedule.runNow")}
               </button>
             )}
             {held &&
               (isPaused ? (
                 <button type="button" onClick={handleResume} disabled={busy}>
-                  Resume
+                  {t("agents.schedule.resume")}
                 </button>
               ) : (
                 <button type="button" onClick={handlePause} disabled={busy || retired}>
-                  Pause
+                  {t("agents.schedule.pause")}
                 </button>
               ))}
             {entry.in_static && (
-              <button type="button" onClick={onForkTemplate} title="Fork this yaml template into a schedule the runtime holds">
-                Fork template
+              <button type="button" onClick={onForkTemplate} title={t("agents.schedule.forkTitle")}>
+                {t("agents.schedule.fork")}
               </button>
             )}
             {held &&
               (retired ? (
                 <button type="button" onClick={handleUnretire} disabled={busy}>
-                  Un-retire
+                  {t("agents.schedule.unretire")}
                 </button>
               ) : (
-                <button type="button" className="danger" onClick={handleRetire} disabled={busy} title="Stop this schedule; un-retire brings it back">
-                  Retire
+                <button type="button" className="danger" onClick={handleRetire} disabled={busy} title={t("agents.schedule.retireTitle")}>
+                  {t("agents.schedule.retire")}
                 </button>
               ))}
           </>
@@ -214,53 +217,69 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
           <SourceChip source={entry.source} />
           {entry.latest_version ? <span className="console-mark">v{entry.latest_version}</span> : null}
           {held && <span className={`sched-dot sched-dot-${mark.kind}`} aria-hidden="true" />}
-          {held && <span className="sched-soft">{retired ? "retired" : mark.label}</span>}
-          {!held && <span className="sched-soft">a yaml template — fork it to run it</span>}
+          {held && <span className="sched-soft">{retired ? t("agents.schedule.retired") : mark.label}</span>}
+          {!held && <span className="sched-soft">{t("agents.schedule.template")}</span>}
         </div>
 
-        {err && <div className="settings-error">Error: {err}</div>}
+        {err && <div className="settings-error">{t("agents.schedule.error", { error: err })}</div>}
         <CaptureDisabledBadge def={def} />
         {entry.acl_owner?.token_retired && (
           <p className="settings-help console-notice">
-            Fires as <code>{entry.acl_owner.subject}</code>; the token that wrote it is retired. Retire the
-            schedule to stop it, or re-create it under another principal.
+            {t.rich("agents.schedule.ownerRetired", { subject: <code>{entry.acl_owner.subject}</code> })}
           </p>
         )}
 
-        <div className="console-section-label">schedule</div>
+        <div className="console-section-label">{t("agents.schedule.section.schedule")}</div>
         <MetaGrid
           rows={[
-            ["cron", def?.schedule ? <code>{String(def.schedule)}</code> : def?.user_tier_schedules != null ? null : "(none)"],
-            ["user_tier", def?.user_tier_schedules != null ? (def.user_tier as string) || "(not set)" : null],
+            ["cron", def?.schedule ? <code>{String(def.schedule)}</code> : def?.user_tier_schedules != null ? null : t("agents.schedule.none")],
+            ["user_tier", def?.user_tier_schedules != null ? (def.user_tier as string) || t("agents.schedule.notSet") : null],
             ["user_tier_schedules", def?.user_tier_schedules != null ? <code>{JSON.stringify(def.user_tier_schedules)}</code> : null],
             ["timezone", (def?.timezone as string) || "UTC"],
-            ["enabled", def?.enabled === false ? "false (disabled)" : "true"],
-            ["max_fires", def?.max_fires != null ? (Number(def.max_fires) === 0 ? "unbounded" : String(def.max_fires)) : null],
+            ["enabled", def?.enabled === false ? t("agents.schedule.disabled") : "true"],
+            ["max_fires", def?.max_fires != null ? (Number(def.max_fires) === 0 ? t("agents.schedule.unbounded") : String(def.max_fires)) : null],
             ["concurrency_policy", def?.delivery !== "channel" ? (def?.concurrency_policy as string) || "forbid" : null],
-            ["catch_up_max", Number(def?.catch_up_max ?? 0) === 0 ? "0 (collapse)" : String(def?.catch_up_max)],
+            ["catch_up_max", Number(def?.catch_up_max ?? 0) === 0 ? t("agents.schedule.collapse") : String(def?.catch_up_max)],
           ]}
         />
 
         {held && (
           <>
-            <div className="console-section-label">runs</div>
+            <div className="console-section-label">{t("agents.schedule.section.runs")}</div>
             <MetaGrid
               rows={[
-                ["paused", isPaused ? (pausedText(state ?? undefined, Date.now()) === "until resumed" ? "until resumed" : timeValue(state?.paused_until)) : null],
-                ["next run", timeValue(state?.next_run_at)],
-                ["last run", timeValue(state?.last_run_at)],
                 [
-                  "last status",
+                  t("agents.schedule.row.paused"),
+                  isPaused
+                    ? isPausedUntilResumed(state ?? undefined, Date.now())
+                      ? t("agents.rows.untilResumed")
+                      : timeValue(state?.paused_until)
+                    : null,
+                ],
+                [t("agents.schedule.row.nextRun"), timeValue(state?.next_run_at)],
+                [t("agents.schedule.row.lastRun"), timeValue(state?.last_run_at)],
+                [
+                  t("agents.schedule.row.lastStatus"),
                   state?.last_status ? (
                     <span className={`status-chip status-${state.last_status}`}>{state.last_status}</span>
                   ) : null,
                 ],
-                ["last error", state?.last_error ? <code>{state.last_error}</code> : null],
-                ["last run id", state?.last_run_id ? <Link to={`/agents?run=${encodeURIComponent(state.last_run_id)}`}><code>{state.last_run_id}</code></Link> : null],
-                ["fire count", state?.fire_count != null ? String(state.fire_count) : null],
-                ["last claim", state?.slot_at ? `slot ${state.slot_at}${state.claimed_by ? ` by ${state.claimed_by}` : ""}` : null],
-                ["catching up until", state?.catch_up_until ? timeValue(state.catch_up_until) : null],
-                ["missed slots", state?.missed_slots ? `${state.missed_slots} dropped by the last outage` : null],
+                [t("agents.schedule.row.lastError"), state?.last_error ? <code>{state.last_error}</code> : null],
+                [t("agents.schedule.row.lastRunId"), state?.last_run_id ? <Link to={`/agents?run=${encodeURIComponent(state.last_run_id)}`}><code>{state.last_run_id}</code></Link> : null],
+                [t("agents.schedule.row.fireCount"), state?.fire_count != null ? String(state.fire_count) : null],
+                [
+                  t("agents.schedule.row.lastClaim"),
+                  state?.slot_at
+                    ? state.claimed_by
+                      ? t("agents.schedule.slotBy", { slot: state.slot_at, by: state.claimed_by })
+                      : t("agents.schedule.slot", { slot: state.slot_at })
+                    : null,
+                ],
+                [t("agents.schedule.row.catchingUp"), state?.catch_up_until ? timeValue(state.catch_up_until) : null],
+                [
+                  t("agents.schedule.row.missed"),
+                  state?.missed_slots ? t("agents.schedule.missedValue", { count: state.missed_slots }) : null,
+                ],
               ]}
             />
           </>
@@ -270,15 +289,15 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
             it, so a long job shows here until it ends. */}
         {state?.active_runs && state.active_runs.length > 0 && (
           <>
-            <div className="console-section-label">running now</div>
+            <div className="console-section-label">{t("agents.schedule.section.running")}</div>
             <ul className="schedule-lineage">
               {state.active_runs.map((r) => (
                 <li key={r.run_id} className="schedule-lineage-row">
                   <Link to={`/agents?run=${encodeURIComponent(r.run_id)}`}>
                     <code className="schedule-lineage-defid">{r.run_id}</code>
                   </Link>
-                  <span>slot {r.slot_at}</span>
-                  {r.catch_up && <span className="console-mark">catch-up</span>}
+                  <span>{t("agents.schedule.slot", { slot: r.slot_at })}</span>
+                  {r.catch_up && <span className="console-mark">{t("agents.schedule.catchUp")}</span>}
                   {r.claimed_by && <span className="console-mark">{r.claimed_by}</span>}
                 </li>
               ))}
@@ -286,12 +305,12 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
           </>
         )}
 
-        <div className="console-section-label">identity</div>
+        <div className="console-section-label">{t("agents.schedule.section.identity")}</div>
         <MetaGrid
           rows={[
             ["user_id", (def?.user_id as string) || "—"],
             ["user_credentials", credKeys.length > 0 ? credKeys.map((k) => `${k}: ••••`).join(", ") : null],
-            ["owner", entry.acl_owner ? entry.acl_owner.subject : null],
+            [t("agents.schedule.row.owner"), entry.acl_owner ? entry.acl_owner.subject : null],
             ["def_id", entry.active_def_id ? <code>{entry.active_def_id}</code> : null],
           ]}
         />
@@ -307,7 +326,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
         {/* Every version of this name; an older one can be made active again. */}
         {substrateVersions.length > 1 && (
           <>
-            <div className="console-section-label">versions</div>
+            <div className="console-section-label">{t("agents.schedule.section.versions")}</div>
             <ul className="schedule-lineage">
               {substrateVersions.map((v) => (
                 <li
@@ -316,18 +335,18 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
                 >
                   <span className="schedule-lineage-version">v{v.version}</span>
                   <code className="schedule-lineage-defid">{v.def_id}</code>
-                  {v.def_id === entry.active_def_id && <span className="console-mark">active</span>}
-                  {v.bootstrapped_from_static && <span className="console-mark">bootstrapped</span>}
-                  {v.retired && <span className="console-mark console-mark-warn">retired</span>}
+                  {v.def_id === entry.active_def_id && <span className="console-mark">{t("agents.schedule.active")}</span>}
+                  {v.bootstrapped_from_static && <span className="console-mark">{t("agents.schedule.bootstrapped")}</span>}
+                  {v.retired && <span className="console-mark console-mark-warn">{t("agents.schedule.retired")}</span>}
                   {v.def_id !== entry.active_def_id && !v.retired && (
                     <button
                       type="button"
                       className="console-btn"
                       onClick={() => handleActivate(v.def_id)}
                       disabled={busy}
-                      title="Fork from this version with auto-promote so it becomes the active def"
+                      title={t("agents.schedule.activateTitle")}
                     >
-                      Activate
+                      {t("agents.schedule.activate")}
                     </button>
                   )}
                 </li>

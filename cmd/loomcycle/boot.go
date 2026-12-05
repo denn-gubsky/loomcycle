@@ -107,7 +107,10 @@ type boot struct {
 	workerSrv *googlegrpc.Server
 	// workspaceTool is the Workspace tool; workspaces is its bookkeeping
 	// (RFC GW), nil while workspace.mode is off or there is no store.
-	workspaceTool    *builtin.Workspace
+	workspaceTool *builtin.Workspace
+	// surfaceTool is the Surface tool (RFC HM): FluidUI surfaces over the
+	// Workspace tool's workspaces and their channels.
+	surfaceTool      *builtin.Surface
 	workspaces       *lifecycle.Manager
 	historyTool      *builtin.History
 	evaluationTool   *builtin.Evaluation

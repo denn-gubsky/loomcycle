@@ -12,6 +12,7 @@ import {
   rowEffect,
   type RetentionFamilyRow,
 } from "../lib/retention";
+import { useSystemT } from "../i18n/system";
 
 // RetentionView (/retention) reports what the background sweeper removes, and when,
 // as the two-pane console of the other pages: the data families on the left, each
@@ -19,6 +20,7 @@ import {
 // It only reports: the settings live in the operator's yaml, and a form that deleted
 // data without a preview would be the wrong control. This is the preview.
 export default function RetentionView() {
+  const t = useSystemT();
   const [rep, setRep] = useState<RetentionReport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -37,7 +39,7 @@ export default function RetentionView() {
   };
   useEffect(load, []);
 
-  const families = useMemo(() => (rep ? retentionFamilies(rep) : []), [rep]);
+  const families = useMemo(() => (rep ? retentionFamilies(rep, t) : []), [rep, t]);
   const selected = families.find((f) => f.key === selectedKey);
 
   // Open on the first family that removes something: that is the one to read first.
@@ -48,10 +50,10 @@ export default function RetentionView() {
 
   const sweeper = rep
     ? rep.enabled
-      ? `sweeper on, every ${Math.round(rep.interval_ms / 60_000)} min`
-      : "sweeper OFF"
+      ? t("system.retention.sweeperOn", { minutes: Math.round(rep.interval_ms / 60_000) })
+      : t("system.retention.sweeperOff")
     : loading
-      ? "loading…"
+      ? t("system.common.loading")
       : "";
 
   const tree = (
@@ -64,19 +66,19 @@ export default function RetentionView() {
             className="console-btn console-icon-btn"
             onClick={load}
             disabled={loading}
-            title="Reload the report"
-            aria-label="Reload the report"
+            title={t("system.retention.reload")}
+            aria-label={t("system.retention.reload")}
           >
             ↻
           </button>
-          <CollapseButton label="family list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("system.retention.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
         {families.length === 0 ? (
-          <p className="console-tree-note">{loading ? "loading…" : "no report"}</p>
+          <p className="console-tree-note">{loading ? t("system.common.loading") : t("system.retention.noReport")}</p>
         ) : (
-          <ul className="etree" role="tree" aria-label="Retention families" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("system.retention.families")} onKeyDown={treeKeyDown}>
             {families.map((f) => {
               const isSel = f.key === selectedKey;
               const effect = rowEffect(f);
@@ -92,11 +94,15 @@ export default function RetentionView() {
                   onSelect={() => setSelectedKey(f.key)}
                   tabbable={isSel}
                   name={f.label}
-                  title={`${f.label}: ${f.mode}${effect !== "inert" ? `, older than ${ageText(f.maxAgeMs)}` : ""}`}
+                  title={
+                    effect !== "inert"
+                      ? t("system.retention.rowTitleAge", { label: f.label, mode: f.mode, age: ageText(f.maxAgeMs, t) })
+                      : t("system.retention.rowTitle", { label: f.label, mode: f.mode })
+                  }
                   marks={
                     <span className="etree-marks">
                       {exportMisconfigured(f.mode, rep?.export_dir) && (
-                        <span className="console-warn-mark" title="exports nowhere: no export directory is configured">
+                        <span className="console-warn-mark" title={t("system.retention.exportsNowhereTitle")}>
                           !
                         </span>
                       )}
@@ -104,8 +110,8 @@ export default function RetentionView() {
                         className={effect === "inert" ? "console-mark" : "console-mark console-mark-warn"}
                         title={f.mode}
                       >
-                        {effectLabel(f.mode, effect)}
-                        {effect !== "inert" && ` · ${ageText(f.maxAgeMs)}`}
+                        {effectLabel(f.mode, effect, t)}
+                        {effect !== "inert" && ` · ${ageText(f.maxAgeMs, t)}`}
                       </span>
                     </span>
                   }
@@ -113,7 +119,7 @@ export default function RetentionView() {
                     f.purgeable !== undefined ? (
                       <span
                         className={removing ? "etree-count retention-removing" : "etree-count"}
-                        title={countMeaning(f.mode, f.purgeable)}
+                        title={countMeaning(f.mode, f.purgeable, t)}
                       >
                         {f.purgeable}
                       </span>
@@ -131,16 +137,15 @@ export default function RetentionView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Retention</h2>
-        <span className="settings-muted">what the background sweeper removes, and when · set in the yaml</span>
+        <h2>{t("system.retention.title")}</h2>
+        <span className="settings-muted">{t("system.retention.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       {/* Without this an operator who edited the yaml and reloaded reads the old
           values here and concludes the edit was lost, or that the new ones run. */}
       {rep?.pending_restart && (
         <div className="settings-warning">
-          The yaml now asks for different retention settings. They take effect at the next restart; until then the
-          sweeper runs with what this page shows.
+          {t("system.retention.pendingRestart")}
         </div>
       )}
       <Splitter
@@ -151,7 +156,7 @@ export default function RetentionView() {
         storageKey="loomcycle.split.retention"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="family list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("system.retention.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
@@ -159,7 +164,7 @@ export default function RetentionView() {
             <FamilyDetail family={selected} rep={rep} />
           ) : (
             <div className="console-detail">
-              <DetailHeader crumbs={[{ label: "Retention" }]} />
+              <DetailHeader crumbs={[{ label: t("system.retention.title") }]} />
               <div className="console-detail-body">
                 <RetentionAbout />
               </div>
@@ -172,22 +177,18 @@ export default function RetentionView() {
 }
 
 function RetentionAbout() {
-  return (
-    <p className="settings-help">
-      What the background sweeper is configured to remove, and when. This page reports; the settings themselves live in
-      the operator&rsquo;s yaml — a form that deleted data without a preview would be the wrong control, and this is
-      the preview.
-    </p>
-  );
+  const t = useSystemT();
+  return <p className="settings-help">{t("system.retention.about")}</p>;
 }
 
-const EFFECT_TEXT: Record<string, string> = {
-  inert: "nothing is removed",
-  deletes: "deletes",
-  "exports-then-deletes": "exports, then deletes",
-};
+const EFFECT_TEXT = {
+  inert: "system.retention.effectText.inert",
+  deletes: "system.retention.effectText.deletes",
+  "exports-then-deletes": "system.retention.effectText.exportsThenDeletes",
+} as const;
 
 function FamilyDetail({ family: f, rep }: { family: RetentionFamilyRow; rep: RetentionReport }) {
+  const t = useSystemT();
   const effect = rowEffect(f);
   // The report names every definition type, most at 0; only those with matches say anything.
   const byType = Object.entries(f.byType ?? {})
@@ -195,46 +196,62 @@ function FamilyDetail({ family: f, rep }: { family: RetentionFamilyRow; rep: Ret
     .sort(([a], [b]) => a.localeCompare(b));
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Retention" }, { label: f.label }]} />
+      <DetailHeader crumbs={[{ label: t("system.retention.title") }, { label: f.label }]} />
       <div className="console-detail-body">
         <MetaGrid
           rows={[
             [
-              "mode",
+              t("system.retention.meta.mode"),
               <span key="m">
-                <code>{f.mode}</code> · {EFFECT_TEXT[effect]}
-                {f.deleteOnly && effect === "deletes" && familyEffect(f.mode) === "exports-then-deletes" && " (internal chats are never exported)"}
+                <code>{f.mode}</code> · {t(EFFECT_TEXT[effect])}
+                {f.deleteOnly &&
+                  effect === "deletes" &&
+                  familyEffect(f.mode) === "exports-then-deletes" &&
+                  ` ${t("system.retention.internalNeverExported")}`}
               </span>,
             ],
-            ["age", effect !== "inert" ? `older than ${ageText(f.maxAgeMs)}` : null],
-            ["keeps", f.keepLastN ? `the newest ${f.keepLastN} version${f.keepLastN === 1 ? "" : "s"} of each` : null],
+            [t("system.retention.meta.age"), effect !== "inert" ? t("system.retention.olderThan", { age: ageText(f.maxAgeMs, t) }) : null],
+            [t("system.retention.meta.keeps"), f.keepLastN ? t("system.retention.keepsNewest", { count: f.keepLastN }) : null],
             // The count NEVER stands alone — see lib/retention for why a bare number
             // beside an `off` family reads as a countdown.
-            ["matching", f.purgeable !== undefined ? countMeaning(f.mode, f.purgeable) : rep.admin ? null : "not shown to you"],
-            ["by type", byType.length > 0 ? byType.map(([t, n]) => `${t} ${n}`).join(" · ") : null],
-            ["exports to", effect === "exports-then-deletes" && rep.export_dir ? <code key="d">{rep.export_dir}</code> : null],
-            ["sweeper", rep.enabled ? `on, every ${Math.round(rep.interval_ms / 60_000)} min` : "OFF"],
+            [
+              t("system.retention.meta.matching"),
+              f.purgeable !== undefined
+                ? countMeaning(f.mode, f.purgeable, t)
+                : rep.admin
+                  ? null
+                  : t("system.retention.notShown"),
+            ],
+            [t("system.retention.meta.byType"), byType.length > 0 ? byType.map(([type, n]) => `${type} ${n}`).join(" · ") : null],
+            [
+              t("system.retention.meta.exportsTo"),
+              effect === "exports-then-deletes" && rep.export_dir ? <code key="d">{rep.export_dir}</code> : null,
+            ],
+            [
+              t("system.retention.meta.sweeper"),
+              rep.enabled
+                ? t("system.retention.on", { minutes: Math.round(rep.interval_ms / 60_000) })
+                : t("system.retention.off"),
+            ],
           ]}
         />
         {exportMisconfigured(f.mode, rep.export_dir) && (
           <div className="settings-error">
-            exports nowhere — no export directory is configured, so the sweeper refuses this family and nothing is
-            removed
+            {t("system.retention.exportsNowhere")}
           </div>
         )}
         {!rep.enabled && (
           <div className="settings-warning">
-            The sweeper is off: nothing is removed on any schedule, whatever this family&rsquo;s mode says.
+            {t("system.retention.sweeperOffWarning")}
           </div>
         )}
         <p className="settings-help">{f.about}</p>
         {!rep.admin && (
           <p className="settings-muted">
-            Counts are admin-only, so this shows the configuration without them — an absent number here means &ldquo;not
-            shown to you&rdquo;, never zero.
+            {t("system.retention.adminOnly")}
           </p>
         )}
-        <div className="console-section-label">about this page</div>
+        <div className="console-section-label">{t("system.retention.aboutLabel")}</div>
         <RetentionAbout />
       </div>
     </div>

@@ -18,6 +18,7 @@ import Splitter from "../Splitter";
 import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag, type Crumb } from "../console/parts";
 import { RuleEditor } from "./RuleEditor";
 import { ConfigPill } from "./BindingsTab";
+import { useAccessT, type AccessT } from "../../i18n/access";
 
 // PoliciesTab — ACL rule lists (/access/policies), as the two-pane console of the
 // other pages: the tenant's stored lists, the lists the config declares and the
@@ -51,8 +52,20 @@ export const POLICY_SECTIONS: { id: PolicySection; label: string; about: string 
   },
 ];
 
-function sectionLabel(e: Editing): string {
-  return POLICY_SECTIONS.find((s) => s.id === (e.builtin ? "builtin" : e.config ? "config" : "stored"))!.label;
+// The sections' words in the page's language; POLICY_SECTIONS keeps the English.
+export function policySectionText(t: AccessT, id: PolicySection): { label: string; about: string } {
+  switch (id) {
+    case "stored":
+      return { label: t("access.acl.policies.section.stored"), about: t("access.acl.policies.section.stored.about") };
+    case "config":
+      return { label: t("access.acl.policies.section.config"), about: t("access.acl.policies.section.config.about") };
+    case "builtin":
+      return { label: t("access.acl.policies.section.builtin"), about: t("access.acl.policies.section.builtin.about") };
+  }
+}
+
+function sectionLabel(t: AccessT, e: Editing): string {
+  return policySectionText(t, e.builtin ? "builtin" : e.config ? "config" : "stored").label;
 }
 
 // policyRows sorts the lists into their sections, the filter applied, each
@@ -98,6 +111,7 @@ export default function PoliciesTab({
   // The page's title line (the tenant and the mode), drawn above the panes.
   title?: React.ReactNode;
 }) {
+  const t = useAccessT();
   const [rows, setRows] = useState<AclDefRow[] | null>(null);
   const [builtin, setBuiltin] = useState<AclList[]>([]);
   const [includeRetired, setIncludeRetired] = useState(false);
@@ -145,7 +159,7 @@ export default function PoliciesTab({
         config: row.source === "config",
         retired: !!row.retired_at,
         version: row.version,
-        slots: slotsFromRules(catalog, row.rules ?? []),
+        slots: slotsFromRules(catalog, row.rules ?? [], t),
       });
     } catch (e) {
       setErr(e);
@@ -154,7 +168,14 @@ export default function PoliciesTab({
   const openBuiltin = (name: string) => {
     const b = builtin.find((x) => x.name === name);
     if (b && catalog)
-      startEditing({ name: b.name, description: b.description ?? "", isNew: false, builtin: true, retired: false, slots: slotsFromRules(catalog, b.rules ?? []) });
+      startEditing({
+        name: b.name,
+        description: b.description ?? "",
+        isNew: false,
+        builtin: true,
+        retired: false,
+        slots: slotsFromRules(catalog, b.rules ?? [], t),
+      });
   };
   const startNew = () =>
     catalog &&
@@ -174,24 +195,34 @@ export default function PoliciesTab({
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <label className="acl-check" title="Show the retired lists too">
-          <input type="checkbox" checked={includeRetired} onChange={(e) => setIncludeRetired(e.target.checked)} /> retired
+        <label className="acl-check" title={t("access.acl.policies.retiredTitle")}>
+          <input type="checkbox" checked={includeRetired} onChange={(e) => setIncludeRetired(e.target.checked)} />{" "}
+          {t("access.acl.policies.retired")}
         </label>
         <div className="console-toolbar-actions">
-          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title="Reload the lists" aria-label="Reload the lists">
+          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()}
+            title={t("access.acl.policies.reload")}
+            aria-label={t("access.acl.policies.reload")}
+          >
             ↻
           </button>
-          <button type="button" className="console-btn console-primary" onClick={startNew} disabled={!catalog} title="Start a new rule list">
-            + New
+          <button
+            type="button"
+            className="console-btn console-primary"
+            onClick={startNew}
+            disabled={!catalog}
+            title={t("access.acl.policies.newTitle")}
+          >
+            {t("access.acl.common.new")}
           </button>
-          <CollapseButton label="rule lists" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("access.acl.policies.pane")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name or description…"
-          aria-label="Filter rule lists by name or description"
+          placeholder={t("access.acl.common.filterNameDesc")}
+          aria-label={t("access.acl.policies.filterAria")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
@@ -228,7 +259,14 @@ export default function PoliciesTab({
           setEditing(null);
         }}
         onSaved={(row) => {
-          setEditing({ ...editing, name: row.name, isNew: false, retired: false, version: row.version, slots: slotsFromRules(catalog, row.rules ?? []) });
+          setEditing({
+            ...editing,
+            name: row.name,
+            isNew: false,
+            retired: false,
+            version: row.version,
+            slots: slotsFromRules(catalog, row.rules ?? [], t),
+          });
           void refresh();
         }}
         onRetired={() => {
@@ -240,29 +278,22 @@ export default function PoliciesTab({
       />
     );
   } else {
-    const sec = POLICY_SECTIONS.find((s) => s.id === sectionShown);
+    const sec = sectionShown ? policySectionText(t, sectionShown) : undefined;
+    const pageTitle = t("access.acl.policies.title");
     detail = (
       <div className="console-detail">
         <DetailHeader
-          crumbs={sec ? [{ label: "Policies", onClick: () => setSectionShown(null) }, { label: sec.label }] : [{ label: "Policies" }]}
+          crumbs={sec ? [{ label: pageTitle, onClick: () => setSectionShown(null) }, { label: sec.label }] : [{ label: pageTitle }]}
           actions={
             <button type="button" className="console-primary" onClick={startNew} disabled={!catalog}>
-              + New rule list
+              {t("access.acl.policies.newList")}
             </button>
           }
         />
         <div className="console-detail-body">
           {sec && <p className="settings-help">{sec.about}</p>}
-          <p className="settings-help">
-            A rule list allows or denies actions on resources; a binding attaches it to a user, a group, a token
-            or the whole tenant. A run gets the agent&rsquo;s own permissions narrowed by its caller&rsquo;s rules.
-          </p>
-          {rows !== null && rows.length === 0 && (
-            <p className="settings-help">
-              No rule lists in this tenant yet — create one with &ldquo;+ New&rdquo;. The built-in lists apply until
-              you do.
-            </p>
-          )}
+          <p className="settings-help">{t("access.acl.policies.help")}</p>
+          {rows !== null && rows.length === 0 && <p className="settings-help">{t("access.acl.policies.emptyHelp")}</p>}
         </div>
       </div>
     );
@@ -271,7 +302,7 @@ export default function PoliciesTab({
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Policies</h2>
+        <h2>{t("access.acl.policies.title")}</h2>
         {title}
       </div>
       <ErrorNotice error={err} />
@@ -283,7 +314,7 @@ export default function PoliciesTab({
         storageKey="loomcycle.split.policies"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="rule lists" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("access.acl.policies.pane")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -315,12 +346,14 @@ export function PolicyTree({
   onSelectSection: (id: PolicySection) => void;
   onOpen: (section: PolicySection, name: string) => void;
 }) {
-  if (loading) return <p className="console-tree-note">loading…</p>;
+  const t = useAccessT();
+  if (loading) return <p className="console-tree-note">{t("access.acl.common.loading")}</p>;
   return (
     <>
-      <ul className="etree" role="tree" aria-label="Rule lists" onKeyDown={treeKeyDown}>
+      <ul className="etree" role="tree" aria-label={t("access.acl.policies.treeAria")} onKeyDown={treeKeyDown}>
         {POLICY_SECTIONS.map((sec) => {
           const rows = sections[sec.id];
+          const text = policySectionText(t, sec.id);
           // The tenant's own section is always shown: an empty one says what to do.
           if (rows.length === 0 && (sec.id !== "stored" || filtering)) return null;
           return (
@@ -334,10 +367,10 @@ export function PolicyTree({
               selected={selectedSection === sec.id}
               onSelect={() => onSelectSection(sec.id)}
               tabbable={selectedSection === sec.id || (!selectedKey && !selectedSection && sec.id === "stored")}
-              name={sec.label}
-              title={sec.about}
+              name={text.label}
+              title={text.about}
               count={
-                <span className="etree-count" aria-label={`${rows.length} lists`}>
+                <span className="etree-count" aria-label={t("access.acl.policies.countLists", { count: rows.length })}>
                   {rows.length}
                 </span>
               }
@@ -355,16 +388,16 @@ export function PolicyTree({
                     onSelect={() => onOpen(sec.id, r.name)}
                     tabbable={selectedKey === key}
                     name={r.name}
-                    title={[r.name, r.description, `${r.rules} rule${r.rules === 1 ? "" : "s"}`].filter(Boolean).join(" — ")}
+                    title={[r.name, r.description, t("access.acl.policies.ruleCount", { count: r.rules })].filter(Boolean).join(" — ")}
                     marks={
                       r.retired ? (
                         <span className="etree-marks">
-                          <span className="console-mark console-mark-warn">retired</span>
+                          <span className="console-mark console-mark-warn">{t("access.acl.state.retired")}</span>
                         </span>
                       ) : undefined
                     }
                     count={
-                      <span className="etree-count" aria-label={`${r.rules} rules`}>
+                      <span className="etree-count" aria-label={t("access.acl.policies.countRules", { count: r.rules })}>
                         {r.rules}
                       </span>
                     }
@@ -376,7 +409,7 @@ export function PolicyTree({
         })}
       </ul>
       {sections.stored.length === 0 && !filtering && (
-        <p className="console-tree-note">no rule lists in this tenant yet — the built-in lists apply until you create one</p>
+        <p className="console-tree-note">{t("access.acl.policies.emptyNote")}</p>
       )}
     </>
   );
@@ -399,6 +432,7 @@ export function PolicyEditor({
   onRetired: () => void;
   onSimulate: (draftYaml: string) => void;
 }) {
+  const t = useAccessT();
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
   const [slots, setSlots] = useState<Slot[]>(initial.slots);
@@ -414,8 +448,8 @@ export function PolicyEditor({
 
   const rules = rulesFromSlots(catalog, slots);
   const shownText = text ?? rulesToText(rules, format);
-  const draftErrors = slots.some((s) => s.kind === "draft" && validateDraft(catalog, s.draft).length > 0);
-  const nameErr = initial.isNew ? listNameError(name) : null;
+  const draftErrors = slots.some((s) => s.kind === "draft" && validateDraft(catalog, s.draft, t).length > 0);
+  const nameErr = initial.isNew ? listNameError(name, t) : null;
 
   const setSlot = (i: number, s: Slot) => setSlots(slots.map((x, j) => (j === i ? s : x)));
   const move = (i: number, delta: -1 | 1) => {
@@ -426,12 +460,12 @@ export function PolicyEditor({
   };
 
   const applyText = () => {
-    const res = rulesFromText(shownText);
+    const res = rulesFromText(shownText, t);
     if (!res.ok) {
       setTextErr(res.error);
       return;
     }
-    setSlots(slotsFromRules(catalog, res.rules));
+    setSlots(slotsFromRules(catalog, res.rules, t));
     setText(null);
     setTextErr("");
   };
@@ -441,7 +475,7 @@ export function PolicyEditor({
     setStatus(null);
     try {
       const r = await validateAclRules(rules, tenant);
-      setStatus({ ok: true, msg: `valid — ${r.rules} rule${r.rules === 1 ? "" : "s"} (catalog v${r.catalog_version})` });
+      setStatus({ ok: true, msg: t("access.acl.policies.valid", { count: r.rules, version: String(r.catalog_version) }) });
       return true;
     } catch (e) {
       setErr(e);
@@ -455,7 +489,7 @@ export function PolicyEditor({
     try {
       if (!(await validate())) return;
       const row = await putAclDef({ name: name.trim(), description: description.trim() || undefined, rules }, tenant);
-      setStatus({ ok: true, msg: `saved ${row.name} v${row.version}` });
+      setStatus({ ok: true, msg: t("access.acl.policies.saved", { name: row.name, version: String(row.version) }) });
       onSaved(row);
     } catch (e) {
       setErr(e);
@@ -465,7 +499,7 @@ export function PolicyEditor({
   };
 
   const retire = async () => {
-    if (!confirm(`Retire list "${initial.name}"? Bindings to it stay and match nothing until it is saved again.`)) return;
+    if (!confirm(t("access.acl.policies.confirmRetire", { name: initial.name }))) return;
     setBusy(true);
     try {
       await retireAclDef(initial.name, tenant);
@@ -478,8 +512,8 @@ export function PolicyEditor({
   };
 
   const crumbs: Crumb[] = [
-    { label: initial.isNew ? "Policies" : sectionLabel(initial), onClick: onClose },
-    { label: initial.isNew ? "new rule list" : initial.name },
+    { label: initial.isNew ? t("access.acl.policies.title") : sectionLabel(t, initial), onClick: onClose },
+    { label: initial.isNew ? t("access.acl.policies.newCrumb") : initial.name },
   ];
   const simulate = () =>
     onSimulate(draftDocFor({ name: name.trim() || "draft", ...(description.trim() ? { description: description.trim() } : {}), rules }));
@@ -491,15 +525,10 @@ export function PolicyEditor({
         actions={
           <>
             <button type="button" onClick={() => void validate()} disabled={busy || text !== null}>
-              Validate
+              {t("access.acl.policies.validate")}
             </button>
-            <button
-              type="button"
-              title="Evaluate a question against this list as drafted — nothing is saved"
-              onClick={simulate}
-              disabled={text !== null}
-            >
-              <FlaskConical size={14} /> Simulate unsaved
+            <button type="button" title={t("access.acl.policies.simulateTitle")} onClick={simulate} disabled={text !== null}>
+              <FlaskConical size={14} /> {t("access.acl.policies.simulate")}
             </button>
             {!readOnly && (
               <button
@@ -507,14 +536,14 @@ export function PolicyEditor({
                 className="console-primary"
                 onClick={() => void save()}
                 disabled={busy || !!nameErr || draftErrors || text !== null}
-                title={text !== null ? "Apply or discard the text edits first" : draftErrors ? "Fix the rule errors first" : undefined}
+                title={text !== null ? t("access.acl.policies.applyFirst") : draftErrors ? t("access.acl.policies.fixFirst") : undefined}
               >
-                {busy ? "Saving…" : "Save"}
+                {busy ? t("access.acl.policies.saving") : t("access.acl.policies.save")}
               </button>
             )}
             {!readOnly && !initial.isNew && !initial.retired && (
               <button type="button" className="danger" onClick={() => void retire()} disabled={busy}>
-                Retire
+                {t("access.acl.policies.retire")}
               </button>
             )}
           </>
@@ -522,25 +551,25 @@ export function PolicyEditor({
       />
       <div className="console-detail-body">
       <div className="acl-editor-marks">
-        {initial.version ? <span className="console-mark">v{initial.version}</span> : null}
-        {initial.builtin && <span className="status-pill acl-pill-builtin">built-in · read-only</span>}
+        {initial.version ? <span className="console-mark">{`v${initial.version}`}</span> : null}
+        {initial.builtin && <span className="status-pill acl-pill-builtin">{t("access.acl.policies.builtinPill")}</span>}
         {initial.config && <ConfigPill what="list" />}
-        {initial.retired && <span className="status-pill status-retired">retired — saving brings it back</span>}
+        {initial.retired && <span className="status-pill status-retired">{t("access.acl.policies.retiredPill")}</span>}
         {status && <span className={status.ok ? "settings-flash" : "settings-error"}>{status.msg}</span>}
       </div>
       <div className="acl-form-row">
         <input
           type="text"
-          aria-label="list name"
-          placeholder="list name, e.g. support/tier-1"
+          aria-label={t("access.acl.policies.listName")}
+          placeholder={t("access.acl.policies.listNamePlaceholder")}
           value={name}
           disabled={!initial.isNew}
           onChange={(e) => setName(e.target.value)}
         />
         <input
           type="text"
-          aria-label="list description"
-          placeholder="description (optional)"
+          aria-label={t("access.acl.policies.listDescription")}
+          placeholder={t("access.acl.common.descOptional")}
           value={description}
           disabled={readOnly}
           onChange={(e) => setDescription(e.target.value)}
@@ -548,9 +577,12 @@ export function PolicyEditor({
       </div>
       {nameErr && name !== "" && <div className="settings-error">{nameErr}</div>}
       <p className="settings-help">
-        Rules are unordered: any matching <code>deny</code> wins over every <code>allow</code>, and a question no rule answers falls to
-        the mode (the scopes in compat/shadow, a refusal in enforce). The <em>rule N</em> number is the rule’s index, the one a
-        refusal names.
+        {/* The effects as they are written in a rule: identifiers, not words. */}
+        {t.rich("access.acl.policies.rulesHelp", {
+          deny: <code>{"deny"}</code>,
+          allow: <code>{"allow"}</code>,
+          ruleN: <em>{t("access.acl.policies.ruleN")}</em>,
+        })}
       </p>
 
       {slots.map((s, i) =>
@@ -569,7 +601,7 @@ export function PolicyEditor({
         ) : (
           <div className="acl-rule acl-rule-raw" key={i}>
             <div className="acl-rule-head">
-              <span className="acl-rule-index">rule {i}</span>
+              <span className="acl-rule-index">{t("access.acl.rule.index", { index: String(i) })}</span>
               <span className="settings-muted">{s.why}</span>
             </div>
             <pre className="acl-raw">{JSON.stringify(s.rule, null, 2)}</pre>
@@ -578,21 +610,22 @@ export function PolicyEditor({
       )}
       {!readOnly && (
         <button type="button" className="console-btn" onClick={() => setSlots([...slots, { kind: "draft", draft: emptyRuleDraft(catalog) }])}>
-          <Plus size={14} /> Add rule
+          <Plus size={14} /> {t("access.acl.policies.addRule")}
         </button>
       )}
 
       <details className="acl-text-view" open={text !== null}>
-        <summary>JSON / YAML view</summary>
+        <summary>{t("access.acl.policies.textView")}</summary>
         <div className="acl-text-tools">
-          <select aria-label="format" value={format} onChange={(e) => setFormat(e.target.value as "yaml" | "json")} disabled={text !== null}>
-            <option value="yaml">YAML</option>
-            <option value="json">JSON</option>
+          <select aria-label={t("access.acl.policies.format")} value={format} onChange={(e) => setFormat(e.target.value as "yaml" | "json")} disabled={text !== null}>
+            {/* Format names, kept in English (the glossary's "Keep in English"). */}
+            <option value="yaml">{"YAML"}</option>
+            <option value="json">{"JSON"}</option>
           </select>
           {text !== null && (
             <>
               <button type="button" className="console-btn console-primary" onClick={applyText}>
-                apply to the rules
+                {t("access.acl.policies.applyText")}
               </button>
               <button
                 type="button"
@@ -602,14 +635,16 @@ export function PolicyEditor({
                   setTextErr("");
                 }}
               >
-                discard text edits
+                {t("access.acl.policies.discardText")}
               </button>
             </>
           )}
         </div>
+        {/* The rules as YAML or JSON: identifiers, not prose. */}
         <textarea
+          data-i18n-ignore
           className="acl-text"
-          aria-label="rules as text"
+          aria-label={t("access.acl.policies.rulesAsText")}
           spellCheck={false}
           rows={Math.min(30, Math.max(8, shownText.split("\n").length + 1))}
           value={shownText}

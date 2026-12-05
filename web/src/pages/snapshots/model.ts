@@ -1,4 +1,6 @@
+import type { Formatters } from "@loomcycle/i18n";
 import type { SnapshotEnvelope, SnapshotListEntry } from "../../api";
+import { englishFormat, englishSystemT, type SystemT } from "../../i18n/system";
 
 // The Snapshots page's arithmetic, kept out of the view so it is tested on its own.
 
@@ -43,9 +45,11 @@ export function captureFindings(env: SnapshotEnvelope | undefined): CaptureFindi
 }
 
 // findingText names where a literal-looking credential was found: never the value.
-export function findingText(f: CaptureFinding): string {
-  const where = [f.tenant_id && `tenant ${f.tenant_id}`, f.name].filter(Boolean).join(" / ");
-  return `${f.section}: ${where}, field ${f.field} (${f.detector})`;
+export function findingText(f: CaptureFinding, t: SystemT = englishSystemT): string {
+  const where = [f.tenant_id && t("system.snapshots.finding.tenant", { tenant: f.tenant_id }), f.name]
+    .filter(Boolean)
+    .join(" / ");
+  return t("system.snapshots.finding.text", { section: f.section, where, field: f.field, detector: f.detector });
 }
 
 export function displayName(s: SnapshotListEntry): string {
@@ -65,10 +69,13 @@ export function shortTime(iso: string, now: Date = new Date()): string {
 // formatBytes renders a byte count. Bounded at TiB so an unexpectedly large
 // snapshot never scales into a unit that hides it; anything over ~1 PiB was
 // captured wrongly somewhere and the operator wants to see the raw value.
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KiB`;
-  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MiB`;
-  if (n < 1024 ** 4) return `${(n / 1024 ** 3).toFixed(2)} GiB`;
-  return `${(n / 1024 ** 4).toFixed(2)} TiB`;
+// The number is written the page's locale's way, the unit as the catalog says.
+export function formatBytes(n: number, t: SystemT = englishSystemT, fmt: Formatters = englishFormat): string {
+  const fixed = (v: number, digits: number) =>
+    fmt.number(v, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+  if (n < 1024) return t("system.snapshots.bytes.b", { n: fixed(n, 0) });
+  if (n < 1024 ** 2) return t("system.snapshots.bytes.kib", { n: fixed(n / 1024, 1) });
+  if (n < 1024 ** 3) return t("system.snapshots.bytes.mib", { n: fixed(n / 1024 ** 2, 1) });
+  if (n < 1024 ** 4) return t("system.snapshots.bytes.gib", { n: fixed(n / 1024 ** 3, 2) });
+  return t("system.snapshots.bytes.tib", { n: fixed(n / 1024 ** 4, 2) });
 }

@@ -444,6 +444,13 @@ func (b *boot) buildToolsFiles(httpTool *builtin.HTTP) {
 	}
 	b.allTools = append(b.allTools, b.workspaceTool)
 
+	// RFC HM — the Surface tool: FluidUI surfaces on the Workspace tool's
+	// workspaces. Its store and channel writer are bound with the
+	// workspaces' and the link's; while workspace.surface is off every op
+	// is refused.
+	b.surfaceTool = &builtin.Surface{Workspace: b.workspaceTool, Config: ws.Surface}
+	b.allTools = append(b.allTools, b.surfaceTool)
+
 	// RFC AR — the CredentialDef tool (secure per-tenant credential store).
 	// Engine (store + Sealer) is late-bound below, once the store + the master
 	// key (LOOMCYCLE_SECRET_KEY) are available. In-loop with tenant/user/agent

@@ -7196,14 +7196,17 @@ func (x *FileCapturedInfo) GetRunId() string {
 // SurfaceInfo is the payload on type=surface and type=surface_closed frames.
 // Mirrors providers.SurfaceInfo: never a bearer, a ticket or a host path.
 type SurfaceInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ExposureId    string                 `protobuf:"bytes,1,opt,name=exposure_id,json=exposureId,proto3" json:"exposure_id,omitempty"`
-	Workspace     string                 `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"` // surface: the workspace's name in its run
-	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	Kind          string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`                            // page | panel
-	BasePath      string                 `protobuf:"bytes,5,opt,name=base_path,json=basePath,proto3" json:"base_path,omitempty"`    // the exposure route's prefix
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // the idle deadline when told; moves with use
-	Reason        string                 `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`                        // surface_closed: unexposed | released | idle | lost
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ExposureId string                 `protobuf:"bytes,1,opt,name=exposure_id,json=exposureId,proto3" json:"exposure_id,omitempty"`
+	Workspace  string                 `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"` // surface: the workspace's name in its run
+	Title      string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Kind       string                 `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`                            // page | panel
+	BasePath   string                 `protobuf:"bytes,5,opt,name=base_path,json=basePath,proto3" json:"base_path,omitempty"`    // the exposure route's prefix
+	ExpiresAt  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // the idle deadline when told; moves with use
+	Reason     string                 `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`                        // surface_closed: unexposed | released | idle | lost
+	// fluid is the FluidUI protocol version when the page is a surface the
+	// runtime's shell draws (RFC HM §8); 0 for any other page.
+	Fluid         int32 `protobuf:"varint,8,opt,name=fluid,proto3" json:"fluid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7285,6 +7288,13 @@ func (x *SurfaceInfo) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *SurfaceInfo) GetFluid() int32 {
+	if x != nil {
+		return x.Fluid
+	}
+	return 0
 }
 
 // TranscriptionInfo is the payload on type=transcription frames. Mirrors
@@ -20963,7 +20973,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x04size\x18\x03 \x01(\x03R\x04size\x12\x16\n" +
 	"\x06sha256\x18\x04 \x01(\tR\x06sha256\x12\x16\n" +
 	"\x06origin\x18\x05 \x01(\tR\x06origin\x12\x15\n" +
-	"\x06run_id\x18\x06 \x01(\tR\x05runId\"\xe6\x01\n" +
+	"\x06run_id\x18\x06 \x01(\tR\x05runId\"\xfc\x01\n" +
 	"\vSurfaceInfo\x12\x1f\n" +
 	"\vexposure_id\x18\x01 \x01(\tR\n" +
 	"exposureId\x12\x1c\n" +
@@ -20973,7 +20983,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\tbase_path\x18\x05 \x01(\tR\bbasePath\x129\n" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x16\n" +
-	"\x06reason\x18\a \x01(\tR\x06reason\"\xaf\x03\n" +
+	"\x06reason\x18\a \x01(\tR\x06reason\x12\x14\n" +
+	"\x05fluid\x18\b \x01(\x05R\x05fluid\"\xaf\x03\n" +
 	"\x11TranscriptionInfo\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x10\n" +
 	"\x03out\x18\x02 \x01(\tR\x03out\x12\x18\n" +

@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { type ProcessSample, type SummaryBucket, getHealth, getMetricsSamples, getMetricsSummary } from "../api";
+import {
+  DEFAULT_METRICS_DISABLED_HINT,
+  type ProcessSample,
+  type SummaryBucket,
+  getHealth,
+  getMetricsSamples,
+  getMetricsSummary,
+} from "../api";
+import { useFormat } from "@loomcycle/i18n";
+import { useCostT } from "../i18n/cost";
 import LineChart from "../components/activity/LineChart";
 import MetricsDisabledEmpty from "../components/activity/MetricsDisabledEmpty";
 import Splitter from "../components/Splitter";
@@ -9,6 +18,7 @@ import {
   type MetricData,
   type MetricDef,
   type MetricKey,
+  type SeriesId,
   METRICS,
   MODES,
   formatValue,
@@ -17,7 +27,6 @@ import {
   metricChart,
   readMode,
   stats,
-  windowText,
   xFormatForMode,
 } from "./activity/model";
 
@@ -63,6 +72,9 @@ export default function ActivityMonitor() {
   // Whether the server sends host figures. Learned from live samples and kept,
   // so the host row does not vanish when the window moves to 1h.
   const [hostSeen, setHostSeen] = useState(false);
+  const t = useCostT();
+  const f = useFormat();
+  const seriesLabel = (id: SeriesId) => t(`cost.activity.series.${id}`);
 
   // Probe /healthz first, so a server with the sampler off shows how to turn it
   // on rather than the 503 of a metrics request.
@@ -70,7 +82,7 @@ export default function ActivityMonitor() {
     let cancelled = false;
     getHealth()
       .then((h) => {
-        if (!cancelled && h.metrics_enabled === false) setDisabled("set metrics.enabled: true in the yaml and restart loomcycle");
+        if (!cancelled && h.metrics_enabled === false) setDisabled(DEFAULT_METRICS_DISABLED_HINT);
       })
       .catch(() => {
         // A failing health probe is a different problem; the metrics fetch reports its own error.
@@ -137,17 +149,17 @@ export default function ActivityMonitor() {
   const queued = mode === "live" ? latestQueued(samples) : 0;
 
   const status = !autoRefresh
-    ? "paused"
+    ? t("cost.activity.status.paused")
     : loading && lastUpdated === null
-      ? "loading…"
+      ? t("cost.activity.status.loading")
       : lastUpdated !== null
-        ? `updated ${Math.round((Date.now() - lastUpdated) / 1000)}s ago`
+        ? t("cost.activity.status.updated", { ago: f.relative(lastUpdated) })
         : "";
 
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <div className="mode-tabs" role="group" aria-label="Window">
+        <div className="mode-tabs" role="group" aria-label={t("cost.activity.windowAria")}>
           {MODES.map((m) => (
             <button
               key={m}
@@ -155,9 +167,9 @@ export default function ActivityMonitor() {
               className={m === mode ? "mode-tab on" : "mode-tab"}
               aria-pressed={m === mode}
               onClick={() => setMode(m)}
-              title={m === "live" ? "The last 15 minutes, every sample" : `The last ${m}, in buckets`}
+              title={t(`cost.activity.modeTitle.${m}`)}
             >
-              {m}
+              {t(`cost.activity.mode.${m}`)}
             </button>
           ))}
         </div>
@@ -166,19 +178,20 @@ export default function ActivityMonitor() {
             type="button"
             className="console-btn"
             onClick={() => setAutoRefresh(!autoRefresh)}
-            title={autoRefresh ? "Stop fetching new samples" : "Fetch new samples again"}
+            title={autoRefresh ? t("cost.activity.pauseTitle") : t("cost.activity.resumeTitle")}
           >
-            {autoRefresh ? "Pause" : "Resume"}
+            {autoRefresh ? t("cost.activity.pause") : t("cost.activity.resume")}
           </button>
-          <CollapseButton label="metric list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("cost.activity.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Metrics" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("cost.activity.treeAria")} onKeyDown={treeKeyDown}>
           {metrics.map((m) => {
             const isSel = m.key === selected.key;
             const unavailable = m.liveOnly && mode !== "live";
-            const st = unavailable ? undefined : stats(metricChart(m.key, data).series[0]!.points);
+            const st = unavailable ? undefined : stats(metricChart(m.key, data, f, seriesLabel).series[0]!.points);
+            const label = t(`cost.activity.metric.${m.key}.label`);
             return (
               <TreeItem
                 key={m.key}
@@ -189,20 +202,20 @@ export default function ActivityMonitor() {
                 selected={isSel}
                 onSelect={() => setSelectedKey(m.key)}
                 tabbable={isSel}
-                name={m.label}
-                title={unavailable ? `${m.label}: live window only` : m.label}
+                name={label}
+                title={unavailable ? t("cost.activity.liveOnlyTitle", { metric: label }) : label}
                 marks={
                   m.key === "runs" && queued > 0 ? (
                     <span className="etree-marks">
-                      <span className="console-mark console-mark-warn" title="runs waiting for a slot">
-                        {queued} queued
+                      <span className="console-mark console-mark-warn" title={t("cost.activity.queuedTitle")}>
+                        {t("cost.activity.queued", { count: queued })}
                       </span>
                     </span>
                   ) : undefined
                 }
                 count={
                   <span className={unavailable ? "etree-count activity-count-off" : "etree-count"}>
-                    {unavailable ? "live only" : st ? formatValue(m.key, st.now) : "—"}
+                    {unavailable ? t("cost.activity.liveOnly") : st ? formatValue(m.key, st.now, f) : "—"}
                   </span>
                 }
               />
@@ -219,8 +232,8 @@ export default function ActivityMonitor() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Activity</h2>
-        <span className="settings-muted">the loomcycle process's load over time</span>
+        <h2>{t("cost.activity.title")}</h2>
+        <span className="settings-muted">{t("cost.activity.subtitle")}</span>
       </div>
       {err && !disabled && <div className="settings-error">{err}</div>}
       {disabled ? (
@@ -234,7 +247,7 @@ export default function ActivityMonitor() {
           storageKey="loomcycle.split.activity"
           hideLeft={treeHidden}
           onHandleDoubleClick={() => setTreeHidden(true)}
-          leftRail={<PaneRail label="metric list" onExpand={() => setTreeHidden(false)} />}
+          leftRail={<PaneRail label={t("cost.activity.list")} onExpand={() => setTreeHidden(false)} />}
         >
           {tree}
           <div className="console-pane">
@@ -265,32 +278,32 @@ function MetricDetail({
   onShowHost: (v: boolean) => void;
   onLive: () => void;
 }) {
+  const t = useCostT();
+  const f = useFormat();
   const live = data.mode === "live";
   const unavailable = metric.liveOnly && !live;
-  const chart = metricChart(metric.key, data);
+  const chart = metricChart(metric.key, data, f, (id) => t(`cost.activity.series.${id}`));
   const st = stats(chart.series[0]!.points);
-  const fmt = (v: number) => formatValue(metric.key, v);
+  const fmt = (v: number) => formatValue(metric.key, v, f);
+  const label = t(`cost.activity.metric.${metric.key}.label`);
 
   const hostToggle =
     metric.key === "cpu" && live && hostAvailable ? (
-      <label className="activity-host-toggle" title="Draw the host's CPU over the process's">
+      <label className="activity-host-toggle" title={t("cost.activity.hostToggleTitle")}>
         <input type="checkbox" checked={data.showHost} onChange={(e) => onShowHost(e.target.checked)} />
-        <span>host CPU</span>
+        <span>{t("cost.activity.hostCpu")}</span>
       </label>
     ) : undefined;
 
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Activity" }, { label: metric.label }]} actions={hostToggle} />
+      <DetailHeader crumbs={[{ label: t("cost.activity.title") }, { label }]} actions={hostToggle} />
       <div className="console-detail-body">
         {unavailable ? (
           <div className="settings-help">
-            <p>
-              The {data.mode} window keeps only memory, CPU and active runs; {metric.label} is sampled in the live window
-              only.
-            </p>
+            <p>{t("cost.activity.unavailable", { window: t(`cost.activity.mode.${data.mode}`), metric: label })}</p>
             <button type="button" className="console-btn" onClick={onLive}>
-              Show live
+              {t("cost.activity.showLive")}
             </button>
           </div>
         ) : (
@@ -301,7 +314,7 @@ function MetricDetail({
                 yLeftDomain={chart.yLeftDomain}
                 yLeftFormat={chart.yLeftFormat}
                 yRightFormat={chart.yRightFormat}
-                xFormat={xFormatForMode(data.mode)}
+                xFormat={xFormatForMode(data.mode, f)}
                 height={280}
               />
             </div>
@@ -310,25 +323,28 @@ function MetricDetail({
                 <span key={s.label} className="activity-legend-entry">
                   <span className="activity-legend-swatch" style={{ background: s.color }} />
                   {s.label}
-                  {s.yAxis === "right" && " (right axis)"}
+                  {s.yAxis === "right" && t("cost.activity.rightAxis")}
                 </span>
               ))}
             </div>
             <MetaGrid
               rows={[
                 // The runs chart stacks queued runs over active ones; its numbers are the active runs'.
-                [metric.key === "runs" ? "active now" : "now", st ? fmt(st.now) : "no samples yet"],
-                ["queued now", metric.key === "runs" && live ? String(latestQueued(data.samples)) : null],
-                ["min", st ? fmt(st.min) : null],
-                ["max", st ? fmt(st.max) : null],
-                ["mean", st ? fmt(st.mean) : null],
-                ["window", windowText(data.mode)],
-                ["points", st ? String(st.count) : null],
+                [
+                  metric.key === "runs" ? t("cost.activity.field.activeNow") : t("cost.activity.field.now"),
+                  st ? fmt(st.now) : t("cost.activity.noSamples"),
+                ],
+                [t("cost.activity.field.queuedNow"), metric.key === "runs" && live ? f.number(latestQueued(data.samples)) : null],
+                [t("cost.activity.field.min"), st ? fmt(st.min) : null],
+                [t("cost.activity.field.max"), st ? fmt(st.max) : null],
+                [t("cost.activity.field.mean"), st ? fmt(st.mean) : null],
+                [t("cost.activity.field.window"), t(`cost.activity.window.${data.mode}`)],
+                [t("cost.activity.field.points"), st ? f.number(st.count) : null],
               ]}
             />
           </>
         )}
-        <p className="settings-help">{metric.about}</p>
+        <p className="settings-help">{t(`cost.activity.metric.${metric.key}.about`)}</p>
       </div>
     </div>
   );
