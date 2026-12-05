@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { scheduleDefFork } from "../api";
 import ScheduleRunPolicyFields, { applyRunPolicy } from "./ScheduleRunPolicyFields";
+import { useAgentsT } from "../i18n/agents";
 
 interface Props {
   templateName: string;
@@ -18,6 +19,7 @@ interface Props {
 // They go over the wire in the POST body — unavoidable — but never
 // round-trip back through the read endpoints.
 export default function ScheduleForkForm({ templateName, onClose, onForked }: Props) {
+  const t = useAgentsT();
   const [userID, setUserID] = useState("");
   const [userTier, setUserTier] = useState("");
   const [cronOverride, setCronOverride] = useState("");
@@ -38,14 +40,14 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
       try {
         const parsed = JSON.parse(credentialsJSON);
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error("credentials must be a JSON object");
+          throw new Error(t("agents.scheduleForm.credentialsObject"));
         }
         // Strip empty keys (the default placeholder).
         for (const [k, v] of Object.entries(parsed)) {
           if (k && typeof v === "string") credentials[k] = v;
         }
       } catch (e) {
-        setErr(`credentials JSON: ${e instanceof Error ? e.message : String(e)}`);
+        setErr(t("agents.scheduleForm.credentialsError", { error: e instanceof Error ? e.message : String(e) }));
         setBusy(false);
         return;
       }
@@ -60,13 +62,15 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
     if (maxFires.trim()) {
       const n = parseInt(maxFires.trim(), 10);
       if (!Number.isInteger(n) || n < 0) {
-        setErr("max_fires must be a non-negative integer (0 = unbounded).");
+        setErr(t("agents.scheduleForm.maxFiresInvalid"));
         setBusy(false);
         return;
       }
       overlay.max_fires = n;
     }
-    const policyErr = applyRunPolicy(overlay, policy, catchUpMax);
+    const policyErr = applyRunPolicy(overlay, policy, catchUpMax, (max) =>
+      t("agents.policy.catchUpInvalid", { max: String(max) }),
+    );
     if (policyErr) {
       setErr(policyErr);
       setBusy(false);
@@ -88,7 +92,7 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>Fork template: {templateName}</h3>
+          <h3>{t("agents.scheduleForm.forkTitle", { name: templateName })}</h3>
           <button onClick={onClose} className="modal-close">
             ×
           </button>
@@ -109,26 +113,26 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
               type="text"
               value={userTier}
               onChange={(e) => setUserTier(e.target.value)}
-              placeholder="high | middle | low (matches template's user_tier_schedules keys)"
+              placeholder={t("agents.scheduleForm.tierPlaceholder")}
             />
           </label>
           <label className="modal-field">
-            <span>schedule override (optional)</span>
+            <span>{t("agents.scheduleForm.cronOverride")}</span>
             <input
               type="text"
               value={cronOverride}
               onChange={(e) => setCronOverride(e.target.value)}
-              placeholder='leave empty to use the template tier cron, or enter e.g. "0 6 * * *"'
+              placeholder={t("agents.scheduleForm.cronOverridePlaceholder")}
             />
           </label>
           <label className="modal-field">
-            <span>max_fires override (optional)</span>
+            <span>{t("agents.scheduleForm.maxFiresOverride")}</span>
             <input
               type="number"
               min="0"
               value={maxFires}
               onChange={(e) => setMaxFires(e.target.value)}
-              placeholder="blank = inherit template; 0 = unbounded; N = retire after N fires"
+              placeholder={t("agents.scheduleForm.maxFiresOverridePlaceholder")}
             />
           </label>
           <ScheduleRunPolicyFields
@@ -139,7 +143,7 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
             inherit
           />
           <label className="modal-field">
-            <span>user_credentials (JSON)</span>
+            <span>{t("agents.scheduleForm.credentialsJson")}</span>
             <textarea
               value={credentialsJSON}
               onChange={(e) => setCredentialsJSON(e.target.value)}
@@ -149,19 +153,14 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
               spellCheck={false}
             />
           </label>
-          <div className="modal-help">
-            Credentials are stored in the substrate row (plaintext). Operator
-            owns rotation — the substrate's POST /v1/_scheduledef fork op merges
-            new credential values with the parent fork's existing map, so
-            rotating one key doesn't require re-supplying all of them.
-          </div>
+          <div className="modal-help">{t("agents.scheduleForm.forkHelp")}</div>
           {err && <div className="modal-err">{err}</div>}
           <div className="modal-actions">
             <button type="button" onClick={onClose} disabled={busy}>
-              Cancel
+              {t("agents.scheduleForm.cancel")}
             </button>
             <button type="submit" disabled={busy}>
-              {busy ? "Forking…" : "Fork"}
+              {busy ? t("agents.scheduleForm.forking") : t("agents.scheduleForm.fork")}
             </button>
           </div>
         </form>

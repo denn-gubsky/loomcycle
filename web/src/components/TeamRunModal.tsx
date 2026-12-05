@@ -28,6 +28,7 @@ import {
   setFieldValue,
   varValueProblem,
 } from "../lib/teamStart";
+import { startMessages, useAgentsT } from "../i18n/agents";
 
 // TeamRunModal starts a walk of a team from its input form. It reads the team's
 // ACTIVE version (what op=run starts — not the editor's unsaved text), renders
@@ -40,6 +41,7 @@ import {
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function TeamRunModal({ team, onClose }: { team: TeamNameSummary; onClose: () => void }) {
+  const t = useAgentsT();
   const navigate = useNavigate();
   const [form, setForm] = useState<EntryForm | null>(null);
   const [loadErr, setLoadErr] = useState("");
@@ -80,14 +82,14 @@ export default function TeamRunModal({ team, onClose }: { team: TeamNameSummary;
     setErr("");
     let input = text;
     if (form.kind === "schema") {
-      const built = buildInput(form.fields, values);
+      const built = buildInput(form.fields, values, startMessages(t));
       if (!built.ok) {
         setErr(built.error);
         return;
       }
       input = built.input;
     }
-    const vars = buildVars(varFields, varValues);
+    const vars = buildVars(varFields, varValues, startMessages(t));
     if (!vars.ok) {
       setErr(vars.error);
       return;
@@ -105,10 +107,10 @@ export default function TeamRunModal({ team, onClose }: { team: TeamNameSummary;
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Run team: {team.name}</h3>
-        {!team.active_def_id && <div className="error-banner">This team has no active version to run.</div>}
-        {loadErr && <div className="error-banner">Failed to load the team: {loadErr}</div>}
-        {team.active_def_id && !form && !loadErr && <p style={{ opacity: 0.7 }}>loading…</p>}
+        <h3>{t("agents.teamRun.title", { team: team.name })}</h3>
+        {!team.active_def_id && <div className="error-banner">{t("agents.teamRun.noActive")}</div>}
+        {loadErr && <div className="error-banner">{t("agents.teamRun.loadFailed", { error: loadErr })}</div>}
+        {team.active_def_id && !form && !loadErr && <p style={{ opacity: 0.7 }}>{t("agents.teamRun.loading")}</p>}
 
         {form?.kind === "schema" && (
           <TeamRunFields
@@ -121,13 +123,13 @@ export default function TeamRunModal({ team, onClose }: { team: TeamNameSummary;
         {form?.kind === "text" && (
           <div className="library-modal-fields">
             <label className="library-modal-field">
-              <span>Input</span>
+              <span>{t("agents.teamRun.input")}</span>
               <textarea
                 rows={8}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 disabled={submitting}
-                placeholder="What the team should work on"
+                placeholder={t("agents.teamRun.inputPlaceholder")}
               />
             </label>
           </div>
@@ -145,10 +147,10 @@ export default function TeamRunModal({ team, onClose }: { team: TeamNameSummary;
 
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("agents.teamRun.cancel")}
           </button>
           <button type="button" className="primary" onClick={() => void submit()} disabled={submitting || !form}>
-            {submitting ? "Starting…" : "Run"}
+            {submitting ? t("agents.teamRun.starting") : t("agents.teamRun.run")}
           </button>
         </div>
       </div>
@@ -186,20 +188,23 @@ export interface TeamRunVarsProps {
 // server takes only declared ones); the box starts at the default, which the
 // hint repeats so a person who edits it can see — and restore — what it was.
 export function TeamRunVars({ fields, values, disabled, onChange }: TeamRunVarsProps) {
+  const t = useAgentsT();
+  const m = startMessages(t);
   return (
     <fieldset className="library-modal-fields team-run-vars">
-      <legend>Variables</legend>
+      <legend>{t("agents.teamRun.variables")}</legend>
       {fields.map((f) => {
         const v = values[f.name] ?? f.defaultValue;
         const changed = v !== f.defaultValue;
-        const problem = varValueProblem(v);
+        const problem = varValueProblem(v, m);
         return (
           <label key={f.name} className="library-modal-field">
             <span>
               <code>{f.name}</code>
               <span className="library-modal-field-hint">
-                {" "}— default: {f.defaultValue === "" ? "(empty)" : f.defaultValue}
-                {changed && (v === "" ? "; blanked for this walk" : "; changed for this walk")}
+                {" "}
+                {t("agents.teamRun.default", { value: f.defaultValue === "" ? t("agents.teamRun.empty") : f.defaultValue })}
+                {changed && (v === "" ? t("agents.teamRun.blanked") : t("agents.teamRun.changed"))}
               </span>
             </span>
             <textarea
@@ -207,12 +212,12 @@ export function TeamRunVars({ fields, values, disabled, onChange }: TeamRunVarsP
               value={v}
               onChange={(e) => onChange(f.name, e.target.value)}
               disabled={disabled}
-              placeholder={f.defaultValue === "" ? "(empty)" : f.defaultValue}
+              placeholder={f.defaultValue === "" ? t("agents.teamRun.empty") : f.defaultValue}
               spellCheck={false}
             />
             {changed && (
               <button type="button" className="team-run-var-reset" onClick={() => onChange(f.name, f.defaultValue)} disabled={disabled}>
-                use the default
+                {t("agents.teamRun.useDefault")}
               </button>
             )}
             {problem && <span className="team-run-var-problem">{problem}</span>}
@@ -224,11 +229,12 @@ export function TeamRunVars({ fields, values, disabled, onChange }: TeamRunVarsP
 }
 
 function FieldLabel({ field }: { field: FormField }) {
+  const t = useAgentsT();
   return (
     <span>
       {field.label}
       {field.required && (
-        <span className="team-run-required" title="required" aria-label="required">
+        <span className="team-run-required" title={t("agents.teamRun.required")} aria-label={t("agents.teamRun.required")}>
           {" "}*
         </span>
       )}
@@ -246,6 +252,7 @@ function FieldControl({
   disabled: boolean;
   onChange: (name: string, v: FieldValue) => void;
 }) {
+  const t = useAgentsT();
   const v = values[field.name];
   const s = typeof v === "string" ? v : "";
   const set = (x: FieldValue) => onChange(field.name, x);
@@ -281,7 +288,7 @@ function FieldControl({
       break;
     case "json":
       control = (
-        <textarea rows={4} value={s} onChange={(e) => set(e.target.value)} disabled={disabled} spellCheck={false} placeholder="JSON value" />
+        <textarea rows={4} value={s} onChange={(e) => set(e.target.value)} disabled={disabled} spellCheck={false} placeholder={t("agents.teamRun.jsonPlaceholder")} />
       );
       break;
     case "document":
@@ -324,6 +331,7 @@ function DocumentPicker({
   disabled: boolean;
   onChange: (v: string) => void;
 }) {
+  const t = useAgentsT();
   const picker = field.picker?.kind === "document" ? field.picker : undefined;
   const scope = picker?.scope ?? "user";
   const underPath = picker?.underPath;
@@ -350,23 +358,31 @@ function DocumentPicker({
   if (loadErr) {
     return (
       <>
-        <input type="text" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} placeholder="document id" />
-        <span className="library-modal-field-hint">Could not list documents ({loadErr}); enter an id.</span>
+        <input type="text" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} placeholder={t("agents.teamRun.documentId")} />
+        <span className="library-modal-field-hint">{t("agents.teamRun.noDocuments", { error: loadErr })}</span>
       </>
     );
   }
-  const where = `${scope} documents${underPath ? ` under ${underPath}` : ""}`;
+  const where = underPath
+    ? t("agents.teamRun.whereUnder", { scope, path: underPath })
+    : t("agents.teamRun.where", { scope });
   return (
     <>
       <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled || docs === null}>
-        <option value="">{docs === null ? "loading…" : docs.length === 0 ? `no ${where}` : "— choose a document —"}</option>
+        <option value="">
+          {docs === null
+            ? t("agents.teamRun.loading")
+            : docs.length === 0
+              ? t("agents.teamRun.noneWhere", { where })
+              : t("agents.teamRun.chooseDocument")}
+        </option>
         {(docs ?? []).map((d) => (
           <option key={d.document_id} value={d.document_id}>
             {d.title || d.document_id}
           </option>
         ))}
       </select>
-      <span className="library-modal-field-hint">From {where}.</span>
+      <span className="library-modal-field-hint">{t("agents.teamRun.from", { where })}</span>
     </>
   );
 }
@@ -383,6 +399,7 @@ function ChunkPicker({
   disabled: boolean;
   onChange: (v: string) => void;
 }) {
+  const t = useAgentsT();
   const picker = field.picker?.kind === "chunk" ? field.picker : undefined;
   const scope = picker?.scope ?? "user";
   const depth = picker?.depth;
@@ -410,18 +427,18 @@ function ChunkPicker({
   if (loadErr) {
     return (
       <>
-        <input type="text" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} placeholder="chunk id" />
-        <span className="library-modal-field-hint">Could not list chunks ({loadErr}); enter an id.</span>
+        <input type="text" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} placeholder={t("agents.teamRun.chunkId")} />
+        <span className="library-modal-field-hint">{t("agents.teamRun.noChunks", { error: loadErr })}</span>
       </>
     );
   }
   const placeholder = !documentId
-    ? `choose ${documentLabel} first`
+    ? t("agents.teamRun.chooseFirst", { document: documentLabel })
     : opts === null
-      ? "loading…"
+      ? t("agents.teamRun.loading")
       : opts.length === 0
-        ? "no chunks"
-        : "— choose a chunk —";
+        ? t("agents.teamRun.noChunkOptions")
+        : t("agents.teamRun.chooseChunk");
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled || opts === null}>
       <option value="">{placeholder}</option>

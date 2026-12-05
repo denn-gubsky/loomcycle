@@ -48,36 +48,45 @@ export interface TeamReachOpts {
   ownHasName?: boolean;
 }
 
+/** The notices, in the page's language. ENGLISH_REACH is the default. */
+export interface ReachMessages {
+  /** A team the server's configuration holds, at `key` in it. */
+  config(key: string): string;
+  /** A shared-tenant team (from the configuration or not); ownHasName says
+   *  the caller's tenant has a team of that name too. */
+  shared(fromConfig: boolean, ownHasName: boolean): string;
+  /** Another tenant's team. */
+  other(tenant: string): string;
+}
+
+export const ENGLISH_REACH: ReachMessages = {
+  config: (key) =>
+    `This team comes from the server's configuration (${key}); change it there. Save new version and Delete are refused while the configuration holds it.`,
+  shared: (fromConfig, ownHasName) => {
+    const origin = fromConfig ? "the server's configuration, in the shared tenant" : "the shared tenant";
+    const run = ownHasName
+      ? "Your own tenant has a team of this name, so Run starts that one, not this one"
+      : "Run starts it in your tenant";
+    return `This team is from ${origin}. ${run}; Save new version saves a copy in your own tenant, which then runs in its place; Delete acts on a team in your own tenant, so it cannot reach this one.`;
+  },
+  other: (tenant) =>
+    `This team belongs to tenant "${tenant}". Run, Save new version and Delete act on a team by name in your own tenant, so they cannot reach it: sign in with a token for "${tenant}" to use them.`,
+};
+
 /** teamReach says what the caller can do to a team owned by rowTenant. */
-export function teamReach(rowTenant: string, ownTenant: string, opts: TeamReachOpts = {}): TeamReach {
+export function teamReach(
+  rowTenant: string,
+  ownTenant: string,
+  opts: TeamReachOpts = {},
+  m: ReachMessages = ENGLISH_REACH,
+): TeamReach {
   const key = opts.name ? `teams.${opts.name}` : "teams:";
   if (rowTenant === ownTenant) {
-    if (opts.fromConfig) {
-      return {
-        run: true,
-        del: false,
-        save: false,
-        notice: `This team comes from the server's configuration (${key}); change it there. Save new version and Delete are refused while the configuration holds it.`,
-      };
-    }
+    if (opts.fromConfig) return { run: true, del: false, save: false, notice: m.config(key) };
     return { run: true, del: true, save: true, notice: "" };
   }
   if (rowTenant === "") {
-    const origin = opts.fromConfig ? "the server's configuration, in the shared tenant" : "the shared tenant";
-    const run = opts.ownHasName
-      ? "Your own tenant has a team of this name, so Run starts that one, not this one"
-      : "Run starts it in your tenant";
-    return {
-      run: !opts.ownHasName,
-      del: false,
-      save: true,
-      notice: `This team is from ${origin}. ${run}; Save new version saves a copy in your own tenant, which then runs in its place; Delete acts on a team in your own tenant, so it cannot reach this one.`,
-    };
+    return { run: !opts.ownHasName, del: false, save: true, notice: m.shared(!!opts.fromConfig, !!opts.ownHasName) };
   }
-  return {
-    run: false,
-    del: false,
-    save: false,
-    notice: `This team belongs to tenant "${rowTenant}". Run, Save new version and Delete act on a team by name in your own tenant, so they cannot reach it: sign in with a token for "${rowTenant}" to use them.`,
-  };
+  return { run: false, del: false, save: false, notice: m.other(rowTenant) };
 }

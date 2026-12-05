@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Agent, InterruptRow, RunStateEvent, WalkRunsPage } from "../api";
 import {
   boardDocuments,
-  countdownLabel,
   currentState,
   emptyWalk,
   fetchAllWalkPages,
@@ -397,9 +396,6 @@ describe("small helpers", () => {
     expect(holdSecondsLeft("2026-10-01T10:01:05Z", now)).toBe(65);
     expect(holdSecondsLeft("2026-10-01T09:00:00Z", now)).toBe(0);
     expect(holdSecondsLeft(undefined, now)).toBeUndefined();
-    expect(countdownLabel(65)).toBe("1m 05s");
-    expect(countdownLabel(9)).toBe("9s");
-    expect(countdownLabel(0)).toBe("expiring");
   });
 
   it("lists each board document once", () => {

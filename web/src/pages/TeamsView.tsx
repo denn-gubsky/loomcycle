@@ -28,6 +28,8 @@ import { TeamCheckPanel } from "../components/TeamCheckPanel";
 import { forkOverlayFor } from "../lib/teamCheck";
 import type { ParseError } from "@loomcycle/code-editor";
 import "@loomcycle/code-editor/styles.css";
+import { useFormat } from "@loomcycle/i18n";
+import { reachMessages, useAgentsT } from "../i18n/agents";
 
 // The team editor (RFC FW): JSON or YAML, highlighted and wrapped. Loaded with
 // the page's first editor, so the YAML parser and CodeMirror stay out of the
@@ -53,10 +55,9 @@ const StructuredEditor = lazy(() => import("@loomcycle/code-editor").then((m) =>
 // (sdlc/*, marketing/*) ship in that bundle, so a created team only RUNS if
 // team-examples is selected; create validates the graph shape only, not agent
 // existence.
-const TEAM_TEMPLATES: { key: string; label: string; name: string; overlay: unknown }[] = [
+const TEAM_TEMPLATES: { key: "sdlc" | "marketing"; name: string; overlay: unknown }[] = [
   {
     key: "sdlc",
-    label: "SDLC (software: architect → code → review → PR)",
     name: "my-sdlc",
     overlay: {
       entry: "architecture",
@@ -77,7 +78,6 @@ const TEAM_TEMPLATES: { key: string; label: string; name: string; overlay: unkno
   },
   {
     key: "marketing",
-    label: "Marketing (docs: draft → edit → publish)",
     name: "my-marketing",
     overlay: {
       entry: "draft",
@@ -119,6 +119,8 @@ type DiagramSource =
   | null;
 
 export default function TeamsView() {
+  const t = useAgentsT();
+  const f = useFormat();
   const [teams, setTeams] = useState<TeamNameSummary[]>([]);
   const [selected, setSelected] = useState<string>("");
   // The selected team's tenant: a name alone does not identify a row in an
@@ -207,32 +209,32 @@ export default function TeamsView() {
     } catch (e) {
       setLoadedDef(undefined);
       setEditorText("");
-      setEditorErr("Failed to load definition: " + msg(e));
+      setEditorErr(t("agents.teams.loadDefFailed", { error: msg(e) }));
     } finally {
       setLoadingDef(false);
     }
-  }, []);
+  }, [t]);
 
   // Select a stored team → load its definition + render its stored diagram.
   const selectTeam = useCallback(
-    (t: TeamNameSummary) => {
+    (row: TeamNameSummary) => {
       setCreating(false);
-      setSelected(t.name);
-      setSelectedTenant(teamTenantOf(t));
+      setSelected(row.name);
+      setSelectedTenant(teamTenantOf(row));
       setEditorErr("");
       setDiagErr("");
       setHighlight("");
-      if (t.active_def_id) {
-        setDiagramSource({ kind: "stored", name: t.name, defId: t.active_def_id });
-        void loadDefIntoEditor(t.active_def_id);
+      if (row.active_def_id) {
+        setDiagramSource({ kind: "stored", name: row.name, defId: row.active_def_id });
+        void loadDefIntoEditor(row.active_def_id);
       } else {
         setDiagramSource(null);
         setDiagram(null);
         setEditorText("");
-        setEditorErr("This team has no active version to edit.");
+        setEditorErr(t("agents.teams.noActiveToEdit"));
       }
     },
-    [loadDefIntoEditor],
+    [loadDefIntoEditor, t],
   );
 
   // Render whichever source is current (stored or preview), applying highlight.
@@ -291,22 +293,24 @@ export default function TeamsView() {
   }
 
   function applyTemplate(key: string) {
-    const t = TEAM_TEMPLATES.find((x) => x.key === key);
-    setEditorText(pretty(t ? t.overlay : BLANK_OVERLAY));
-    if (t && !createName) setCreateName(t.name);
+    const tpl = TEAM_TEMPLATES.find((x) => x.key === key);
+    setEditorText(pretty(tpl ? tpl.overlay : BLANK_OVERLAY));
+    if (tpl && !createName) setCreateName(tpl.name);
   }
 
   // Parse the editor text as JSON; on failure set the editor error and return
   // undefined. The server does the graph syntax check (dry-run / create / fork).
   function parseEditor(): unknown | undefined {
     if (textError) {
-      setEditorErr(`Fix the editor text first — line ${textError.line}, column ${textError.column}: ${textError.message}`);
+      setEditorErr(
+        t("agents.teams.fixText", { line: textError.line, column: textError.column, message: textError.message }),
+      );
       return undefined;
     }
     try {
       return JSON.parse(editorText);
     } catch (e) {
-      setEditorErr("Not valid JSON: " + msg(e));
+      setEditorErr(t("agents.teams.notJson", { error: msg(e) }));
       return undefined;
     }
   }
@@ -347,7 +351,7 @@ export default function TeamsView() {
     const parsed = parseEditor();
     if (parsed === undefined) return;
     if (creating && !createName.trim()) {
-      setEditorErr("Name is required.");
+      setEditorErr(t("agents.teams.nameRequired"));
       return;
     }
     setChecking(true);
@@ -358,7 +362,7 @@ export default function TeamsView() {
           : await verifyTeamDraft(selected, forkOverlayFor(loadedDef, parsed), "fork"),
       );
     } catch (e) {
-      setEditorErr("Check failed: " + msg(e));
+      setEditorErr(t("agents.teams.checkFailed", { error: msg(e) }));
     } finally {
       setChecking(false);
     }
@@ -366,7 +370,7 @@ export default function TeamsView() {
 
   async function onDelete() {
     if (!selected) return;
-    if (!window.confirm(`Delete team "${selected}"? This removes all its versions and cannot be undone.`)) {
+    if (!window.confirm(t("agents.teams.deleteConfirm", { name: selected }))) {
       return;
     }
     setEditorErr("");
@@ -380,7 +384,7 @@ export default function TeamsView() {
       setDiagramSource(null);
       setDiagram(null);
     } catch (e) {
-      setEditorErr("Delete failed: " + msg(e));
+      setEditorErr(t("agents.teams.deleteFailed", { error: msg(e) }));
     } finally {
       setDeleting(false);
     }
@@ -389,7 +393,7 @@ export default function TeamsView() {
   async function onCreate() {
     setEditorErr("");
     if (!createName.trim()) {
-      setEditorErr("Name is required.");
+      setEditorErr(t("agents.teams.nameRequired"));
       return;
     }
     const parsed = parseEditor();
@@ -411,17 +415,22 @@ export default function TeamsView() {
   }
 
   const active = selected || creating;
-  const selectedTeam = creating ? undefined : teams.find((t) => sameTeam(t, selected, selectedTenant));
+  const selectedTeam = creating ? undefined : teams.find((x) => sameTeam(x, selected, selectedTenant));
   // What the by-name ops can do to the selected team. A team being created is
   // the caller's own.
   // A team the server's configuration holds, seen from its own tenant: the
   // server refuses every edit of it, so it opens read-only (RFC GS).
   const configOwned = !creating && selectedTenant === ownTenant && selectedTeam?.active_source === "config";
-  const reach = teamReach(creating ? ownTenant : selectedTenant, ownTenant, {
-    name: selected,
-    fromConfig: !creating && selectedTeam?.active_source === "config",
-    ownHasName: !creating && selectedTenant !== ownTenant && teams.some((t) => sameTeam(t, selected, ownTenant)),
-  });
+  const reach = teamReach(
+    creating ? ownTenant : selectedTenant,
+    ownTenant,
+    {
+      name: selected,
+      fromConfig: !creating && selectedTeam?.active_source === "config",
+      ownHasName: !creating && selectedTenant !== ownTenant && teams.some((x) => sameTeam(x, selected, ownTenant)),
+    },
+    reachMessages(t),
+  );
 
   // ---- Editor column (the inner Splitter's left) ----
   const editorPane = (
@@ -431,14 +440,14 @@ export default function TeamsView() {
           <input
             value={createName}
             onChange={(e) => setCreateName(e.target.value)}
-            placeholder="team name (e.g. sdlc)"
-            aria-label="Team name"
+            placeholder={t("agents.teams.namePlaceholder")}
+            aria-label={t("agents.teams.nameAria")}
           />
-          <select defaultValue="" onChange={(e) => applyTemplate(e.target.value)} aria-label="Start from a template">
-            <option value="">Template…</option>
-            {TEAM_TEMPLATES.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.label}
+          <select defaultValue="" onChange={(e) => applyTemplate(e.target.value)} aria-label={t("agents.teams.templateAria")}>
+            <option value="">{t("agents.teams.templateChoose")}</option>
+            {TEAM_TEMPLATES.map((tpl) => (
+              <option key={tpl.key} value={tpl.key}>
+                {t(`agents.teams.template.${tpl.key}`)}
               </option>
             ))}
           </select>
@@ -452,7 +461,7 @@ export default function TeamsView() {
             onChange={(e) => setEditorText(e.target.value)}
             spellCheck={false}
             readOnly={configOwned}
-            aria-label="Team definition"
+            aria-label={t("agents.teams.definitionAria")}
             className="teams-editor-plain"
           />
         }
@@ -465,8 +474,8 @@ export default function TeamsView() {
           storageKey="loomcycle.teams.editor"
           onParseError={setTextError}
           readOnly={loadingDef || configOwned}
-          ariaLabel="Team definition"
-          placeholder="Team graph — entry / states / transitions"
+          ariaLabel={t("agents.teams.definitionAria")}
+          placeholder={t("agents.teams.editorPlaceholder")}
         />
       </Suspense>
 
@@ -485,21 +494,31 @@ export default function TeamsView() {
   const diagramPane = (
     <div className="teams-diagram-col">
       <div className="teams-diagram-head">
-        <span className="console-section-label">diagram</span>
+        <span className="console-section-label">{t("agents.teams.diagram")}</span>
         <label className="teams-highlight">
-          highlight state
-          <input value={highlight} onChange={(e) => setHighlight(e.target.value)} placeholder="(state id)" />
+          {t("agents.teams.highlight")}
+          <input
+            value={highlight}
+            onChange={(e) => setHighlight(e.target.value)}
+            placeholder={t("agents.teams.highlightPlaceholder")}
+          />
         </label>
-        <button type="button" className="console-btn" onClick={onRefresh} disabled={saving || loadingDef} title="Render the editor's unsaved graph">
-          Refresh
+        <button
+          type="button"
+          className="console-btn"
+          onClick={onRefresh}
+          disabled={saving || loadingDef}
+          title={t("agents.teams.refreshTitle")}
+        >
+          {t("agents.teams.refresh")}
         </button>
       </div>
       {diagErr && <div className="settings-error teams-pre">{diagErr}</div>}
-      {renderErr && <div className="settings-error">Diagram render failed: {renderErr}</div>}
+      {renderErr && <div className="settings-error">{t("agents.teams.renderFailed", { error: renderErr })}</div>}
       <div className="teams-diagram-box">
         {!diagram && !diagErr && (
           <p className="settings-help">
-            {creating ? "Edit the graph, then Refresh to preview." : "Refresh to preview your edits."}
+            {creating ? t("agents.teams.previewCreate") : t("agents.teams.previewEdit")}
           </p>
         )}
         {diagram && svg && (
@@ -515,7 +534,7 @@ export default function TeamsView() {
         {diagram && (
           <div className="teams-diagram-source">
             <button type="button" className="console-btn" onClick={() => setShowSource((v) => !v)}>
-              {showSource ? "Hide source" : "View source"}
+              {showSource ? t("agents.teams.hideSource") : t("agents.teams.viewSource")}
             </button>
             {(showSource || (!svg && !renderErr)) && <pre>{diagram.diagram}</pre>}
           </div>
@@ -527,32 +546,38 @@ export default function TeamsView() {
   // The team list: one line per team, grouped by tenant when the list holds more
   // than one (an administrator's view).
   const q = filter.trim().toLowerCase();
-  const shown = teams.filter((t) => q === "" || t.name.toLowerCase().includes(q));
-  const tenants = [...new Set(teams.map((t) => teamTenantOf(t)))].sort();
+  const shown = teams.filter((x) => q === "" || x.name.toLowerCase().includes(q));
+  const tenants = [...new Set(teams.map((x) => teamTenantOf(x)))].sort();
   const grouped = tenants.length > 1;
-  const teamRow = (t: TeamNameSummary, depth: number) => {
-    const tenant = teamTenantOf(t);
-    const isSel = !creating && sameTeam(t, selected, selectedTenant);
+  const teamRow = (row: TeamNameSummary, depth: number) => {
+    const tenant = teamTenantOf(row);
+    const isSel = !creating && sameTeam(row, selected, selectedTenant);
     return (
       <TreeItem
-        key={`${tenant}/${t.name}`}
+        key={`${tenant}/${row.name}`}
         depth={depth}
         expandable={false}
         expanded={false}
         onToggle={() => {}}
         selected={isSel}
-        onSelect={() => selectTeam(t)}
+        onSelect={() => selectTeam(row)}
         tabbable={isSel}
-        name={t.name}
-        title={`${t.name} — v${t.latest_version}, ${t.version_count} version${t.version_count === 1 ? "" : "s"}${tenant ? ` · ${tenant}` : ""}`}
+        name={row.name}
+        title={
+          t("agents.teams.rowTitle", {
+            name: row.name,
+            version: String(row.latest_version),
+            versions: t("agents.teams.versions", { count: row.version_count }),
+          }) + (tenant ? ` · ${tenant}` : "")
+        }
         marks={
           <span className="etree-marks">
-            {t.active_source === "config" && <span className="console-mark">config</span>}
-            {t.active_retired && <span className="console-mark console-mark-warn">retired</span>}
-            {!t.active_def_id && <span className="console-mark console-mark-warn">no active</span>}
+            {row.active_source === "config" && <span className="console-mark">{t("agents.teams.mark.config")}</span>}
+            {row.active_retired && <span className="console-mark console-mark-warn">{t("agents.teams.mark.retired")}</span>}
+            {!row.active_def_id && <span className="console-mark console-mark-warn">{t("agents.teams.mark.noActive")}</span>}
           </span>
         }
-        count={<span className="etree-count">v{t.latest_version}</span>}
+        count={<span className="etree-count">v{row.latest_version}</span>}
       />
     );
   };
@@ -561,7 +586,7 @@ export default function TeamsView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {teams.length} team{teams.length === 1 ? "" : "s"}
+          {t("agents.teams.count", { count: teams.length })}
         </span>
         <div className="console-toolbar-actions">
           <button
@@ -569,30 +594,34 @@ export default function TeamsView() {
             className="console-btn console-icon-btn"
             onClick={() => void fetchTeams()}
             disabled={loading}
-            title="Reload the teams"
-            aria-label="Reload the teams"
+            title={t("agents.teams.reload")}
+            aria-label={t("agents.teams.reload")}
           >
             ↻
           </button>
-          <button type="button" className="console-btn console-primary" onClick={startCreate} disabled={creating} title="Create a team">
-            + New
+          <button type="button" className="console-btn console-primary" onClick={startCreate} disabled={creating} title={t("agents.teams.createTitle")}>
+            {t("agents.teams.new")}
           </button>
-          <CollapseButton label="team list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("agents.teams.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
-        <input type="search" placeholder="filter by name…" aria-label="Filter teams by name" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input
+          type="search"
+          placeholder={t("agents.teams.filterPlaceholder")}
+          aria-label={t("agents.teams.filterAria")}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
       </div>
       <div className="console-tree-box">
         {teams.length === 0 && !loading ? (
-          <p className="console-tree-note">
-            no teams yet — + New (try a starter template), or ask the team/assistant agent
-          </p>
+          <p className="console-tree-note">{t("agents.teams.empty")}</p>
         ) : (
-          <ul className="etree" role="tree" aria-label="Teams" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("agents.teams.treeAria")} onKeyDown={treeKeyDown}>
             {grouped
               ? tenants.map((tn) => {
-                  const rows = shown.filter((t) => teamTenantOf(t) === tn);
+                  const rows = shown.filter((x) => teamTenantOf(x) === tn);
                   if (rows.length === 0) return null;
                   return (
                     <TreeItem
@@ -605,19 +634,23 @@ export default function TeamsView() {
                       selected={false}
                       onSelect={() => toggleTenant(tn)}
                       tabbable={false}
-                      name={tn === ownTenant ? `${tn || "shared"} (yours)` : tn || "shared"}
+                      name={
+                        tn === ownTenant
+                          ? t("agents.teams.yours", { tenant: tn || t("agents.teams.shared") })
+                          : tn || t("agents.teams.shared")
+                      }
                       count={<span className="etree-count">{rows.length}</span>}
                     >
-                      {rows.map((t) => teamRow(t, 1))}
+                      {rows.map((x) => teamRow(x, 1))}
                     </TreeItem>
                   );
                 })
-              : shown.map((t) => teamRow(t, 0))}
+              : shown.map((x) => teamRow(x, 0))}
           </ul>
         )}
         {q !== "" && teams.length > 0 && shown.length === 0 && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("agents.teams.noMatch")}
           </p>
         )}
       </div>
@@ -629,8 +662,8 @@ export default function TeamsView() {
       <DetailHeader
         crumbs={
           creating
-            ? [{ label: "Teams", onClick: cancelCreate }, { label: createName.trim() || "new team" }]
-            : [...(grouped ? [{ label: selectedTenant || "shared" }] : []), { label: selected }]
+            ? [{ label: t("agents.teams.crumb"), onClick: cancelCreate }, { label: createName.trim() || t("agents.teams.newTeamCrumb") }]
+            : [...(grouped ? [{ label: selectedTenant || t("agents.teams.shared") }] : []), { label: selected }]
         }
         actions={
           <>
@@ -638,17 +671,17 @@ export default function TeamsView() {
               type="button"
               onClick={() => void onCheck()}
               disabled={saving || loadingDef || checking || (!creating && !reach.save)}
-              title={!creating && !reach.save ? reach.notice : "Run every check a save would, and list every problem — nothing is saved"}
+              title={!creating && !reach.save ? reach.notice : t("agents.teams.checkTitle")}
             >
-              {checking ? "Checking…" : "Check"}
+              {checking ? t("agents.teams.checking") : t("agents.teams.check")}
             </button>
             {creating ? (
               <>
                 <button type="button" className="console-primary" onClick={() => void onCreate()} disabled={saving}>
-                  {saving ? "Creating…" : "Create"}
+                  {saving ? t("agents.teams.creating") : t("agents.teams.create")}
                 </button>
                 <button type="button" onClick={cancelCreate} disabled={saving}>
-                  Cancel
+                  {t("agents.teams.cancel")}
                 </button>
               </>
             ) : (
@@ -658,26 +691,26 @@ export default function TeamsView() {
                   className="console-primary"
                   onClick={() => void onSave()}
                   disabled={saving || loadingDef || !reach.save}
-                  title={reach.save ? "Fork a new version from the editor's graph and make it active" : reach.notice}
+                  title={reach.save ? t("agents.teams.saveTitle") : reach.notice}
                 >
-                  {saving ? "Saving…" : "Save new version"}
+                  {saving ? t("agents.teams.saving") : t("agents.teams.save")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setRunOpen(true)}
                   disabled={saving || deleting || !selectedTeam?.active_def_id || !reach.run}
-                  title={reach.run ? "Start a walk of this team's active version from its input form" : reach.notice}
+                  title={reach.run ? t("agents.teams.runTitle") : reach.notice}
                 >
-                  Run…
+                  {t("agents.teams.run")}
                 </button>
                 <button
                   type="button"
                   className="danger"
                   onClick={() => void onDelete()}
                   disabled={saving || deleting || loadingDef || !reach.del}
-                  title={reach.del ? "Delete this team (all versions)" : reach.notice}
+                  title={reach.del ? t("agents.teams.deleteTitle") : reach.notice}
                 >
-                  {deleting ? "Deleting…" : "Delete"}
+                  {deleting ? t("agents.teams.deleting") : t("agents.teams.delete")}
                 </button>
               </>
             )}
@@ -690,12 +723,14 @@ export default function TeamsView() {
             <div className="teams-summary">
               <span className="console-mark">v{selectedTeam.latest_version}</span>
               <span className="console-mark">
-                {selectedTeam.version_count} version{selectedTeam.version_count === 1 ? "" : "s"}
+                {t("agents.teams.versions", { count: selectedTeam.version_count })}
               </span>
-              {selectedTeam.active_source === "config" && <span className="console-mark">from config</span>}
-              {selectedTeam.active_retired && <span className="console-mark console-mark-warn">active version retired</span>}
+              {selectedTeam.active_source === "config" && <span className="console-mark">{t("agents.teams.fromConfig")}</span>}
+              {selectedTeam.active_retired && (
+                <span className="console-mark console-mark-warn">{t("agents.teams.activeRetired")}</span>
+              )}
               {selectedTeam.last_updated && (
-                <span className="console-mark">updated {new Date(selectedTeam.last_updated).toLocaleString()}</span>
+                <span className="console-mark">{t("agents.teams.updated", { time: f.dateTime(selectedTeam.last_updated) })}</span>
               )}
             </div>
           )}
@@ -714,19 +749,15 @@ export default function TeamsView() {
   ) : (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: "Teams" }]}
+        crumbs={[{ label: t("agents.teams.crumb") }]}
         actions={
           <button type="button" className="console-primary" onClick={startCreate}>
-            + New team
+            {t("agents.teams.newTeam")}
           </button>
         }
       />
       <div className="console-detail-body">
-        <p className="settings-help">
-          Agent-team workflows. Select a team to edit its graph and preview the state-machine diagram: Refresh
-          renders your unsaved edits, Check lists what a save would run into, Save forks a new version, Run starts a
-          walk from the team&rsquo;s input form.
-        </p>
+        <p className="settings-help">{t("agents.teams.help")}</p>
       </div>
     </div>
   );
@@ -734,10 +765,10 @@ export default function TeamsView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Teams</h2>
-        <span className="settings-muted">agent-team workflows — a graph of states, each run by an agent</span>
+        <h2>{t("agents.teams.title")}</h2>
+        <span className="settings-muted">{t("agents.teams.subtitle")}</span>
       </div>
-      {err && <div className="settings-error">Failed to load teams: {err}</div>}
+      {err && <div className="settings-error">{t("agents.teams.loadFailed", { error: err })}</div>}
       <Splitter
         className="console-split"
         defaultLeftWidth={260}
@@ -746,7 +777,7 @@ export default function TeamsView() {
         storageKey="loomcycle.split.teams"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="team list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("agents.teams.listLabel")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -768,6 +799,7 @@ function TeamHooksPanel({
   setEditorText: (s: string) => void;
   disabled: boolean;
 }) {
+  const t = useAgentsT();
   const [target, setTarget] = useState<string>(WALK);
   const [hookNames, setHookNames] = useState<string[]>([]);
   useEffect(() => {
@@ -789,7 +821,7 @@ function TeamHooksPanel({
 
   if (editorText.trim() === "") return null;
   const targets = parsed.ok ? hookTargets(parsed.def) : [];
-  const at = targets.some((t) => t.id === target) ? target : WALK;
+  const at = targets.some((x) => x.id === target) ? target : WALK;
   const current = parsed.ok ? readTeamHooks(parsed.def, at) : {};
   const write = (key: "hooks" | "tool_hooks", v: unknown) => {
     if (!parsed.ok) return;
@@ -798,23 +830,25 @@ function TeamHooksPanel({
 
   return (
     <details style={{ flex: "0 0 auto", maxHeight: "45%", overflow: "auto" }}>
-      <summary style={{ cursor: "pointer", fontSize: "0.9em" }}>Hooks</summary>
+      <summary style={{ cursor: "pointer", fontSize: "0.9em" }}>{t("agents.teams.hooks")}</summary>
       {!parsed.ok ? (
-        <p style={{ fontSize: "0.85em", opacity: 0.8 }}>Fix the JSON above to edit hooks here.</p>
+        <p style={{ fontSize: "0.85em", opacity: 0.8 }}>{t("agents.teams.hooksFixJson")}</p>
       ) : (
         <div className="loomcycle-def-fields" style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.4rem" }}>
           <label style={{ fontSize: "0.85em" }}>
-            attach to{" "}
+            {t("agents.teams.attachTo")}{" "}
             <select value={at} onChange={(e) => setTarget(e.target.value)} disabled={disabled}>
-              {targets.map((t) => (
-                <option key={t.id} value={t.id}>{t.label}</option>
+              {targets.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.id === WALK ? t("agents.teams.walkTarget") : x.label}
+                </option>
               ))}
             </select>
           </label>
           <p style={{ fontSize: "0.8em", opacity: 0.8, margin: 0 }}>
             {at === WALK
-              ? "Fired when the walk ends, whatever its outcome."
-              : "Added to every run this state starts, outside that agent's own hooks: its gates still decide last on a tool call. They can add checks, never remove one."}
+              ? t("agents.teams.walkHint")
+              : t("agents.teams.stateHint")}
           </p>
           <HookEventsControl
             value={current.hooks}
@@ -825,7 +859,7 @@ function TeamHooksPanel({
           />
           {at !== WALK && (
             <>
-              <strong style={{ fontSize: "0.85em" }}>Tool hooks</strong>
+              <strong style={{ fontSize: "0.85em" }}>{t("agents.teams.toolHooks")}</strong>
               <ToolHooksControl value={current.tool_hooks} hookNames={hookNames} disabled={disabled}
                 onChange={(v) => write("tool_hooks", v)} />
             </>
