@@ -69,6 +69,11 @@ export type EventType =
   // rides `AgentEvent.surface`.
   | "surface"
   | "surface_closed"
+  // A workspace the run owns was lost (its worker went away) or is ready
+  // again, whether or not it showed a page. The payload rides
+  // `AgentEvent.workspace_state`.
+  | "workspace_lost"
+  | "workspace_ready"
   // RFC DC per-run overrides. `override` = a server-generated notice that the
   // RUN's own configuration changed while it was running, because an operator
   // retuned it. Distinct from a provider fallback on purpose: a fallback means
@@ -790,6 +795,27 @@ export interface SurfaceInfo {
   fluid?: number;
 }
 
+/** Payload on `event: workspace_lost` / `event: workspace_ready`: a workspace
+ *  the run owns was lost (its worker went away; its commands and pages fail
+ *  until it is ready again) or is ready again. Never a credential, a host
+ *  path or a worker's address. */
+export interface WorkspaceStateInfo {
+  /** The workspace's name in its run. */
+  workspace: string;
+  /** The pages it showed; absent when it showed none. */
+  surfaces?: WorkspaceSurfaceState[];
+}
+
+/** One page of a workspace on `workspace_lost` / `workspace_ready`. */
+export interface WorkspaceSurfaceState {
+  exposure_id: string;
+  /** The page is still live. On `workspace_lost`, a page whose surface
+   *  channels could not be dropped stays live instead of closing; `false` is
+   *  a page that closed, which also gets `surface_closed` (reason `lost`). On
+   *  `workspace_ready`, every page listed is live. */
+  page_kept: boolean;
+}
+
 /** A workspace page's state, as `GET /v1/workspaces/exposures/{id}` answers
  *  it (RFC HI §4). Only the page's own user reads it. A closed page is kept
  *  for 24 hours, so a client can learn why it went. Never a bearer, a
@@ -1136,6 +1162,10 @@ export interface AgentEvent {
   /** Payload on `event: surface` / `event: surface_closed` — a page the run
    *  exposed from its workspace. Nil on all other event types. */
   surface?: SurfaceInfo;
+  /** Payload on `event: workspace_lost` / `event: workspace_ready` — a
+   *  workspace the run owns was lost or is ready again. Nil on all other
+   *  event types. */
+  workspace_state?: WorkspaceStateInfo;
   /** Payload on `event: queued` (why the run waits, and its place) and
    *  `event: admitted` (how long it waited), and on `event: call_queued` /
    *  `event: call_admitted` (the same for one model call, with its provider

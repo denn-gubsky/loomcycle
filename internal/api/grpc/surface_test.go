@@ -39,3 +39,27 @@ func TestEventToProto_SurfaceCarriesThePage(t *testing.T) {
 		t.Error("a text frame carries a surface")
 	}
 }
+
+// A workspace_lost / workspace_ready frame carries the workspace's name and
+// its pages, each with whether it stayed live, as the SSE stream does.
+func TestEventToProto_WorkspaceStateCarriesTheWorkspace(t *testing.T) {
+	lost := eventToProto(providers.Event{Type: providers.EventWorkspaceLost, WorkspaceState: &providers.WorkspaceStateInfo{
+		Workspace: "game", Surfaces: []providers.WorkspaceSurfaceState{{ExposureID: "x1", PageKept: true}, {ExposureID: "x2"}}}})
+	w := lost.GetWorkspaceState()
+	if lost.GetType() != "workspace_lost" || w == nil || w.GetWorkspace() != "game" || len(w.GetSurfaces()) != 2 {
+		t.Fatalf("workspace_lost = %+v", lost)
+	}
+	if p := w.GetSurfaces()[0]; p.GetExposureId() != "x1" || !p.GetPageKept() {
+		t.Errorf("kept page = %+v", p)
+	}
+	if p := w.GetSurfaces()[1]; p.GetExposureId() != "x2" || p.GetPageKept() {
+		t.Errorf("closed page = %+v", p)
+	}
+	ready := eventToProto(providers.Event{Type: providers.EventWorkspaceReady, WorkspaceState: &providers.WorkspaceStateInfo{Workspace: "game"}})
+	if ready.GetType() != "workspace_ready" || ready.GetWorkspaceState().GetWorkspace() != "game" || len(ready.GetWorkspaceState().GetSurfaces()) != 0 {
+		t.Errorf("workspace_ready = %+v", ready)
+	}
+	if eventToProto(providers.Event{Type: providers.EventText, Text: "hi"}).GetWorkspaceState() != nil {
+		t.Error("a text frame carries a workspace state")
+	}
+}

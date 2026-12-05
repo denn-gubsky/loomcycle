@@ -2206,6 +2206,13 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			out.Surface.ExpiresAt = timestamppb.New(*sf.ExpiresAt)
 		}
 	}
+	if ws := ev.WorkspaceState; ws != nil {
+		out.WorkspaceState = &loomcyclepb.WorkspaceStateInfo{Workspace: ws.Workspace}
+		for _, s := range ws.Surfaces {
+			out.WorkspaceState.Surfaces = append(out.WorkspaceState.Surfaces,
+				&loomcyclepb.WorkspaceSurfaceState{ExposureId: s.ExposureID, PageKept: s.PageKept})
+		}
+	}
 	if tr := ev.Transcription; tr != nil {
 		out.Transcription = &loomcyclepb.TranscriptionInfo{
 			Ref: tr.Ref, Out: tr.Out, Purpose: tr.Purpose, Engine: tr.Engine, Provider: tr.Provider, Model: tr.Model,
