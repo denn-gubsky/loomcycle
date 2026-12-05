@@ -8,6 +8,56 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.179.0
+
+*An agent can show the person a UI of its own (RFC HM, FluidUI). The new `Surface` tool opens a page in a workspace that the runtime draws from the agent's UI tree; the agent changes it with patches while the person uses it, and what the person does comes back on the workspace's channels as the person's own events, which the core checks against the tree and publishes itself. An agent can prepare the next screen for each answer (`then`), write a custom component when the catalog has none, and the page fits itself to the client that frames it (the host channel). The Web UI can be used in Ukrainian and Russian (RFC HQ, beta), and more pages are two-pane consoles.*
+
+The v1.179 line: #3294 to #3343.
+- `@loomcycle/client` moves to 1.179.0 with `publisher`, `publisher_kind` (`app`, `runtime`, `person`, `component`, `subject`) and `payload` on a listener's channel delivery (#3317, #3343) and `SurfaceInfo.fluid` (#3333). The Python adapter moves to 1.179.0 (`python-v1.179.0`) with the same fields on `AgentEvent.channel` and `SurfaceInfo`.
+- One migration (Postgres `0153_workspace_exposure_fluid`, the surface's tree on its exposure, #3299; SQLite adds the column on open). Proto: `ChannelEventInfo` fields 11–13 `publisher`, `publisher_kind`, `payload` (#3317) and `SurfaceInfo.fluid = 8` (#3333). Code-js ABI unchanged (1.5.0).
+- Packages, published with RFC HQ P6: `@loomcycle/code-editor` 0.2.0, `def-fields` 0.6.0, `library` 0.9.0, `memory-view` 0.8.0, `universe` 0.4.0, `loomboard` 0.3.0 and `i18n` 0.1.1 (#3296), and `@loomcycle/explorer` 0.21.0 (#3321).
+
+### Upgrade notes
+
+- **New public route `GET /v1/fluid/component-host` (#3343).** It answers without a credential and serves one static document, the same for every surface, so a FluidUI custom component's frame never holds the surface's frame capability. It sends no `X-Frame-Options`. A proxy or allowlist that passes only authenticated `/v1/` paths must let it through for custom components to load.
+- **`_person:` and `_component:` are reserved subjects (#3317, #3343)**, like the workspace's `app` publisher id: a config principal, a minted token or a user whose subject starts with either is refused. Only the core's surface intake writes them.
+- **FluidUI is off until the operator turns it on**: `workspace.surface.enabled` (with `max_tree_bytes`, default 256 KiB, and `max_nodes`, default 2000), plus `workspace.link`, `workspace.expose` and `channel_listen`, and the agent grant `workspace.surface` with `open`, `link` and `expose` (#3301, #3324). See [`docs/FLUIDUI.md`](docs/FLUIDUI.md).
+- **A FluidUI node's `on` entry is strict (#3338)**: `{event, wake?, then?}`. Any other key is refused when the tree is sent; before, unknown keys were dropped.
+- **On a workspace that shows a surface, no program may publish on `events`, `input` or `state` (#3319)**: the link answers `403 surface_owned`, and `503` when it cannot check. The refusal holds while the page is live and goes with it however the page ends (#3332).
+
+### FluidUI surfaces (RFC HM)
+
+- **The tree and its check (P1).** `internal/fluid` holds the UI tree (catalog version 1, depth 32, `max_nodes` and `max_tree_bytes`, 64 KiB a command), its commands (`render`, `patch` with `replace`, `update`, `insert`, `remove` against a `base_rev`, `close`) and the event check: an event must name a node in the tree and an event it declares, arrive on `events` if it wakes or `input` if not, and carry a value its node type allows (#3298). The tree is kept on the workspace exposure that shows it, written by compare-and-set (#3299).
+- **The core serves the surface whole (#3323).** The page (`index.html`, `shell.js`, `shell.css`) comes from the binary under its own content security policy (#3302); the tree is served as a snapshot and as server-sent events from the store; the stream ends with the credential and rechecks it like the page socket; pictures are read through the worker, image types only, at most 8 MiB. The person's events and bound input are decoded, rebuilt, checked against the tree and published as `_person:<subject>`; anything else of a surface's address is 404, and nothing of it reaches the workspace.
+- **The `Surface` tool (#3324)**: `open`, `render`, `patch`, `state` and `close`, at most one surface a workspace. Open exposes the page and stores the tree before it declares `events` (wake), `input` and `state`, so the link's refusal is in force before any surface channel exists. The surface event carries `fluid: 1` on every transport (#3333).
+- **What the person saw.** A person's event carries the node's `label` and, for choices, the `value_label` of the options picked, taken from the tree, never from the page (#3334). A listener's delivery names its publisher and kind and carries the whole JSON up to 16 KiB (#3317).
+- **Follow-ups.** A surface's channels go with its page however the page ends (unexpose, idle close, sweep, release, park, lost worker); a failed drop leaves the page live so the refusal stands (#3332, #3341). The page clears its local values when it shows no tree, and an unreadable stored state is logged (#3340). A tree's `transition` hint (`morph`, `fade`, `slide`, `none` or `{kind, ms}`, at most 256 bytes) reaches the page (#3339).
+- **Prepared reactions (P2, #3338).** An `on` entry may carry `then`, a patch the core applies when the person triggers the event, so the next screen arrives without a model call. It is checked when the tree is sent (at most 500 ops, nested reactions within the tree's depth) and applied by compare-and-set only after every link check and gate has passed, just before the event is written; one that no longer applies, or loses to the agent's own change, is skipped and the page goes back to the stored tree. There is no undo, so a revision number is never reused.
+- **Custom components (P2, #3343).** A node of type `x-<name>` runs the agent's own `components/<name>.js` in a sandboxed frame (`sandbox="allow-scripts"`, no referrer). The frame loads the static host at `/v1/fluid/component-host`; the page fetches the component's source through its own authenticated path and passes it in by postMessage, and the host imports it from a `blob:` URL. The host's policy is `sandbox allow-scripts; default-src 'none'; script-src 'sha256-…' blob:` and no fetch, frame or form; the page's policy gains `frame-src 'self'`. A component's emits are rate-limited, posted with the frame's own node id, and published as `_component:<subject>` with `publisher_kind: "component"`, never as the person; the loop tells the agent they are its own code. An `x-` node cannot bind, hold children or carry `then`, and its events are refused on the person's path (422).
+- **The host channel (P3, #3335): the page's half.** Framed by a client, the page takes `context` and `visibility` messages from its parent only, and posts `ready`, `size`, `title` and `attention`. A context sets the colour scheme, locale, sizes and reduced motion, and checked style tokens (`--lc-<name>`: no `url(`, `@import` or `;`; a bad one is dropped); text props may name `$host.<key>`, set as text. The state the core keeps holds the context's scalar keys only.
+- **Docs (P4).** [`docs/FLUIDUI.md`](docs/FLUIDUI.md), the config and tools docs, the Surface help articles, and a `chat/fluidui` skill in the chat bundle, whose agents are not granted surfaces until an operator grants them (#3337); prepared reactions and components documented as built (#3342, #3343).
+- **Known limitation.** A custom component can still send out its own props and what the person types into it through WebRTC, DNS prefetch or by navigating its own frame; content security policy does not govern those. It never holds the frame capability or any credential. A security review of these paths is planned.
+
+### Localized UI (RFC HQ)
+
+- The seven localized packages are published with their `locales/uk` and `locales/ru` bundles and a README section each (P6, #3296), and `@loomcycle/explorer` 0.21.0 (#3321).
+- The Web UI has a language menu (English, Українська, Русский, the last two marked beta), stored in the browser only, and a translated shell; each language loads as its own chunks and English loads none (P7, #3322).
+- Ukrainian and Russian for the runs area (#3325), cost and models (#3326), access and accounts (#3327), the system pages (#3328), agents (#3329), the knowledge area (#3330) and the consoles' shared parts (#3331) (P8). The translations await a native speaker's review.
+
+### Web UI
+
+- Two-pane console layouts for Activity (#3303), Snapshots (#3305), Runtime (#3306), Lanes (#3307), Presets (#3309), Maintenance (#3311), Health (#3313), Usage (#3314) and Account (#3315).
+
+### Fixes
+
+- The workspace images' build context carries `loomlink`, so a minor release builds them again; a new check holds every `COPY` in a released Dockerfile to its build context (#3308).
+- The shipped compose files name 1.178.0 (#3300).
+
+### CI and tests
+
+- Heap measurements of the 100 MiB copy run in processes of their own and allow 32 MiB of growth (#3310, #3336); deadlines and clocks fixed in the git-source, explorer and workspace-link tests (#3316, #3318, #3320).
+- `dompurify` 3.5.1 in the explorer (#3294).
+
 ## What's in v1.178.0
 
 *A run can listen to a channel and take its messages as turns, and a workspace can declare channels for the programs it runs, so a parked agent wakes when its job publishes `done` (RFC HL, the application link). A tenant member can make its own version of an agent, team, skill, hook or MCP server active only over a name it holds or nobody holds (RFC HP). The fixes from the 2026-11-29 code review land: stdio MCP servers start from a scrubbed environment, `enforce` follows a caller's rules live by default, a token mint needs the audit stream, the A2A extended card and the usage report are bound to the caller, chunk-body writes are serialised, and the workspace and conversion worker endpoints bound what a worker may hold. Competency questions can be listed and run on every transport, and a class merge is accepted (RFC GQ P7). The embeddable packages gain Ukrainian and Russian (RFC HQ), and most Web UI pages are now two-pane consoles.*

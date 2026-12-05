@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.178) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.179) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,18 +214,22 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.178.0) adds the application link: a run can
-listen to a channel and take its messages as turns, and a workspace can
-declare channels for the programs it runs (`loomlink`,
-`LOOMCYCLE_LINK_URL`), so a parked agent wakes when its job publishes
-`done`. A tenant member can make its own definition version active only
-over a name it holds or nobody holds. It also lands the fixes from the
-2026-11-29 code review. Several change behaviour: stdio MCP servers start
-from a scrubbed environment (`pass_env`), `enforce` follows a caller's
-rules live by default, and `conversion.mode` defaults to `local`. Read the
-upgrade notes in [`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.179.0) adds FluidUI: with the `Surface` tool an
+agent shows the person a page the runtime draws from the agent's UI tree,
+changes it with patches while the person uses it, and hears what the person
+does as the person's own events, checked against the tree and published by
+the core. An agent can prepare the next screen for each answer, write a
+custom component that runs in a sandboxed frame of its own, and let the page
+fit the client that frames it. FluidUI is off until the operator turns on
+`workspace.surface`; see [`docs/FLUIDUI.md`](docs/FLUIDUI.md). The Web UI
+can now be used in Ukrainian and Russian (beta). Read the upgrade notes in
+[`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.177.0 decodes fetched pages by their declared charset and
+Before it, v1.178.0 adds the application link: a run can
+listen to a channel and take its messages as turns, and a workspace can
+declare channels for the programs it runs, so a parked agent wakes when its
+job publishes `done`;
+v1.177.0 decodes fetched pages by their declared charset and
 lets an operator raise the response ceiling;
 v1.176.0 lets an application read and write SQL Memory
 without starting a run (four routes and `client.sql`);
