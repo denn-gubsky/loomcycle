@@ -111,6 +111,13 @@ var errSurfaceChannelsKept = errors.New("a surface's channels could not be dropp
 // read again too, its declaration being newer than the caller's copy. No
 // state or link check, unlike SetChannels: taking a channel out of a
 // declaration is always allowed.
+//
+// One race is left: between the exposure's re-read and the declaration's
+// compare-and-set, another call may close e and the run open a new surface
+// whose channels are then declared; this drop then takes the new surface's
+// channels. It fails closed: the new surface is live with its tree, so the
+// link still refuses programs on those names, and its person's events have
+// no channel until the surface is opened again.
 func (m *Manager) dropSurfaceChannels(ctx context.Context, tenantID string, e store.WorkspaceExposure) error {
 	var nf *store.ErrNotFound
 	cur, err := m.store.WorkspaceExposureGet(ctx, tenantID, e.ID)
