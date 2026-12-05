@@ -136,7 +136,51 @@ func ParseCommand(raw []byte) (Command, error) {
 	default:
 		return Command{}, invalidf("kind must be render, patch or close")
 	}
+	t, err := checkTransition(c.Transition)
+	if err != nil {
+		return Command{}, err
+	}
+	c.Transition = t
 	return c, nil
+}
+
+// MaxTransitionBytes bounds a transition hint. The tree keeps the hint
+// beside its root (Apply), outside Validate's byte budget, so its size is
+// bounded here instead.
+const MaxTransitionBytes = 256
+
+// checkTransition allows a hint the shell reads, and nothing else: a short
+// string (morph, fade, slide, none), or an object of a short string kind
+// and a number ms. A JSON null is no hint.
+func checkTransition(raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	if len(trimmed) > MaxTransitionBytes {
+		return nil, invalidf("transition is %d bytes, over %d", len(trimmed), MaxTransitionBytes)
+	}
+	const maxKind = 32
+	var kind string
+	if err := json.Unmarshal(trimmed, &kind); err == nil {
+		if len(kind) > maxKind {
+			return nil, invalidf("transition is over %d characters", maxKind)
+		}
+		return trimmed, nil
+	}
+	var obj struct {
+		Kind *string  `json:"kind"`
+		MS   *float64 `json:"ms"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&obj); err != nil {
+		return nil, invalidf("transition must be a name or {kind, ms}: %v", err)
+	}
+	if obj.Kind != nil && len(*obj.Kind) > maxKind {
+		return nil, invalidf("transition kind is over %d characters", maxKind)
+	}
+	return trimmed, nil
 }
 
 // Apply returns the tree after the command, with its revision one higher.

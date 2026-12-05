@@ -68,7 +68,10 @@
   function transition(hint, render) {
     const kind = hint && typeof hint === "object" ? hint.kind : hint;
     const ms = hint && typeof hint === "object" && Number.isFinite(hint.ms) ? Math.min(Math.max(hint.ms, 0), 2000) : null;
+    // A revision without ms falls back to the stylesheet's duration, not
+    // to the last hint's.
     if (ms !== null) document.documentElement.style.setProperty("--fl-duration", ms + "ms");
+    else document.documentElement.style.removeProperty("--fl-duration");
     if (kind === "none" || reducedMotion()) return render();
     if (document.startViewTransition) {
       document.startViewTransition(render);
