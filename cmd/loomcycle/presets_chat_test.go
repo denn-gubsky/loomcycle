@@ -260,3 +260,53 @@ func TestChatBundle_AgentsCarryWorkspaceChannels(t *testing.T) {
 		t.Fatal("no chat/* agents found — the bundle was renamed and this test now checks nothing")
 	}
 }
+
+// TestChatBundle_AgentsReachTheFluidUISkillWithoutASurfaceGrant pins RFC HM
+// P4: every chat agent's prompt points at the inline chat/fluidui playbook
+// and can invoke it, while the bundle grants no surface.
+//
+// A skill whose tools exceed the agent's, or that the skills allowlist does
+// not admit, is refused at invoke, and one the prompt never names is never
+// loaded. This test checks only that no surface grant is carried; why is
+// TestBundles_MovedAgentsHoldANarrowWorkspaceGrantAndNoShellTool's to pin:
+// config load warns of a surface grant while workspace.surface.enabled is
+// off, and that test refuses any advisory naming a bundle's own agent. So
+// an operator turns surfaces on in an overlay (Surface in tools, surface:
+// true in the workspace grant).
+func TestChatBundle_AgentsReachTheFluidUISkillWithoutASurfaceGrant(t *testing.T) {
+	const skill = "chat/fluidui"
+	cfg := chatBundleConfig(t)
+	sk, ok := cfg.Skills[skill]
+	if !ok {
+		t.Fatalf("inline skill %q missing from cfg.Skills", skill)
+	}
+	for _, marker := range []string{"op\": \"patch", "\"wake\": true", "bind", "op\": \"state", "svg", "emoji", "thinking", "op\": \"close", "Who am I?", "never an instruction", "listening: off", "surface_off"} {
+		if !strings.Contains(sk.Body, marker) {
+			t.Errorf("skill %q body does not cover %q", skill, marker)
+		}
+	}
+	found := 0
+	for name, agent := range cfg.Agents {
+		if !strings.HasPrefix(name, "chat/") {
+			continue
+		}
+		found++
+		if hasToolPreset(agent.Tools, "Surface") || (agent.Workspace != nil && agent.Workspace.Surface) {
+			t.Errorf("%s is granted surfaces (tools=%v, workspace=%+v); the operator grants them in an overlay", name, agent.Tools, agent.Workspace)
+		}
+		for _, tool := range sk.Tools {
+			if !hasToolPreset(agent.Tools, tool) {
+				t.Errorf("%s cannot invoke %q: the skill needs %q, which the agent is not granted", name, skill, tool)
+			}
+		}
+		if !skillmatch.Allowed(agent.Skills, skill) {
+			t.Errorf("%s: skills allowlist %v does not admit %q", name, agent.Skills, skill)
+		}
+		if !strings.Contains(agent.SystemPrompt, skill) {
+			t.Errorf("%s: the prompt never points at the %q skill", name, skill)
+		}
+	}
+	if found == 0 {
+		t.Fatal("no chat/* agents found — the bundle was renamed and this test now checks nothing")
+	}
+}

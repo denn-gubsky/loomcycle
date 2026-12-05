@@ -4806,6 +4806,25 @@ workspace:
 
 The workspace guide's "Showing a page to the user" has the full behaviour.
 
+#### FluidUI surfaces (`workspace.surface`, RFC HM)
+
+A surface is a page an agent shows its user, drawn by the runtime from a UI tree the agent sends with the `Surface` tool and changes while the person uses it. The core serves the whole page from the binary and keeps the tree on the page's exposure row; the person's events reach the run on the workspace's `events` and `input` channels.
+
+```yaml
+workspace:
+  surface:
+    enabled: true          # default false: Surface is refused surface_off
+    max_tree_bytes: 262144 # a surface's stored tree; default 262144 (256 KiB); 0 for the default, or 1024 to 1048576
+    max_nodes: 2000        # nodes of a surface's tree; default 2000; 0 for the default, or 1 to 10000
+```
+
+- **What else it needs.** A surface is an exposed page with declared channels, so `workspace.expose.enabled` and `workspace.link.enabled` must be on too (else `Surface op=open` is refused `expose_off` or `link_off`), and a workspace worker that reports the label `link`. For the person's events to arrive as turns and to wake a parked interactive run, `channel_listen.enabled` (§9q); without it the agent reads them with `Channel op=await` or `subscribe`.
+- **The agent grant.** `workspace: {surface: true}` beside `link: true` and `expose: true` (and `open: true` for the workspace), with `Surface` in `tools`. `surface` defaults to false; a sub-agent holds it only when both it and its parent do; it is authority, not content (not part of `content_sha256`), and not per-run overridable.
+- **The bounds.** `max_tree_bytes` and `max_nodes` bound the tree as stored, after every `render` and `patch`; a command that would pass either is refused `invalid_tree`. One command is at most 64 KiB and a patch at most 500 operations, whatever these say. An out-of-range value fails config load.
+- **Channels and limits.** A surface declares three channels on its workspace (`events`, `input`, `state`), counted toward `workspace.link.max_channels`, and its page is one of `workspace.expose.max_per_workspace`. Its page closes idle as any page does (`workspace.expose.idle_timeout_s` and `max_idle_timeout_s`, and leases by `max_lease_s`). The person's events are bounded by each channel's `max_per_minute` and `channel_listen.max_wakes_per_minute`.
+
+Policy and tuning, so yaml only; unknown keys are refused. With `enabled` off every `Surface` call is refused `surface_off`. The FluidUI guide ([FLUIDUI.md](FLUIDUI.md)) is the full reference.
+
 ## 9o. Teams in the configuration (`teams:`)
 
 A team (a `TeamDef`: a graph of states, each handled by an agent, a parallel
