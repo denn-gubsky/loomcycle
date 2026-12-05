@@ -862,6 +862,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		CloseSteerIfEmpty:   closeSteer,
 		OnChannel:           r.listener.onChannelOrNil(),
 		ChannelBacklog:      r.listener.backlogOrNil(),
+		WorkspaceNote:       s.workspaceNoteFor(run.ID),
 		IdleTimeout:         s.resumedIdleTimeout(run),            // a restored chat waits for its operator as a live one does
 		IdleExtend:          s.resumedIdleExtend(run, r.stateful), // and a leased page or a linked application keeps it as it keeps a live one
 		Effort:              effort,

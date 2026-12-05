@@ -36,10 +36,11 @@ const runStreamPollInterval = 250 * time.Millisecond
 func runEventToFrame(ev store.Event) (providers.Event, bool) {
 	switch ev.Type {
 	case "system_prompt", string(providers.EventPromptSnapshot),
-		rowChannelListen, rowChannelUnlisten, rowChannelInput:
+		rowChannelListen, rowChannelUnlisten, rowChannelInput, rowWorkspaceNote:
 		// Store-only records: the live emitter persists them and never
 		// forwards them, so a replay must not either. A channel delivery
-		// shows as its channel_delivery events (RFC HL §1).
+		// shows as its channel_delivery events (RFC HL §1), a workspace note
+		// as the workspace_lost and workspace_ready events it was made from.
 		return providers.Event{}, false
 	case "user_input":
 		return userInputToSteerFrame(ev.Payload)
