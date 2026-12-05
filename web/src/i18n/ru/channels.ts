@@ -231,7 +231,7 @@ export const channels: Translations<typeof en> = {
   "channels.modal.create": "Создать канал",
   "channels.modal.edit": "Редактировать канал · {name}",
   "channels.modal.name": "Название",
-  "channels.modal.namePlaceholder": "брифинг-готов",
+  "channels.modal.namePlaceholder": "briefing-ready",
   "channels.modal.description": "Описание",
   "channels.modal.descriptionPlaceholder": "Исследователь сообщает редактору, что новый брифинг готов",
   "channels.modal.scope": "Область",

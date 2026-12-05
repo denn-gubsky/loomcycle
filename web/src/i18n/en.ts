@@ -37,4 +37,6 @@ export const SAME_AS_ENGLISH: readonly string[] = [
   "channels.section.yaml",
   "channels.workspace.id",
   "channels.await.wait",
+  // A channel name is an ASCII identifier (the server allows [A-Za-z0-9_-] only).
+  "channels.modal.namePlaceholder",
 ];
