@@ -1,41 +1,48 @@
 /* The FluidUI shell's look (RFC HM §2.1). Colours are tokens on :root, so
-   a client's host context can restyle a surface (P3). */
+   a client's host context restyles a surface (P3): the page sets each of
+   the client's tokens as --lc-<name>, and this sheet reads a fixed set of
+   them, each falling back to the shell's own value. The set: accent,
+   accent-fg, bg, fg, muted, card, border, radius, font-body, font-heading.
+   The client's color_scheme sets data-theme; its reduced_motion sets
+   data-motion (reduce or full) over the media query. */
 :root {
-  --fl-bg: #ffffff;
-  --fl-fg: #1d2330;
-  --fl-muted: #5d6677;
-  --fl-card: #f5f6f9;
-  --fl-border: #d9dde6;
-  --fl-accent: #3a5bd9;
-  --fl-accent-fg: #ffffff;
+  --fl-bg: var(--lc-bg, #ffffff);
+  --fl-fg: var(--lc-fg, #1d2330);
+  --fl-muted: var(--lc-muted, #5d6677);
+  --fl-card: var(--lc-card, #f5f6f9);
+  --fl-border: var(--lc-border, #d9dde6);
+  --fl-accent: var(--lc-accent, #3a5bd9);
+  --fl-accent-fg: var(--lc-accent-fg, #ffffff);
   --fl-good: #1f8a4c;
   --fl-warn: #b26a00;
   --fl-bad: #c23b3b;
-  --fl-radius: 12px;
+  --fl-radius: var(--lc-radius, 12px);
   --fl-gap: 12px;
-  --fl-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --fl-font: var(--lc-font-body, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  --fl-font-heading: var(--lc-font-heading, var(--fl-font));
   --fl-duration: 280ms;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --fl-bg: #12151c;
-    --fl-fg: #e7eaf1;
-    --fl-muted: #9aa3b5;
-    --fl-card: #1c212b;
-    --fl-border: #2c3341;
-    --fl-accent: #7c97ff;
-    --fl-accent-fg: #0c1020;
+    --fl-bg: var(--lc-bg, #12151c);
+    --fl-fg: var(--lc-fg, #e7eaf1);
+    --fl-muted: var(--lc-muted, #9aa3b5);
+    --fl-card: var(--lc-card, #1c212b);
+    --fl-border: var(--lc-border, #2c3341);
+    --fl-accent: var(--lc-accent, #7c97ff);
+    --fl-accent-fg: var(--lc-accent-fg, #0c1020);
   }
 }
 :root[data-theme="dark"] {
-  --fl-bg: #12151c;
-  --fl-fg: #e7eaf1;
-  --fl-muted: #9aa3b5;
-  --fl-card: #1c212b;
-  --fl-border: #2c3341;
-  --fl-accent: #7c97ff;
-  --fl-accent-fg: #0c1020;
+  --fl-bg: var(--lc-bg, #12151c);
+  --fl-fg: var(--lc-fg, #e7eaf1);
+  --fl-muted: var(--lc-muted, #9aa3b5);
+  --fl-card: var(--lc-card, #1c212b);
+  --fl-border: var(--lc-border, #2c3341);
+  --fl-accent: var(--lc-accent, #7c97ff);
+  --fl-accent-fg: var(--lc-accent-fg, #0c1020);
 }
+.fl-heading, .fl-card-title { font-family: var(--fl-font-heading); }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--fl-bg); color: var(--fl-fg); font: 16px/1.45 var(--fl-font); }
@@ -107,6 +114,12 @@ body.fl-waiting .fl-thinking { display: flex; }
 
 ::view-transition-group(*) { animation-duration: var(--fl-duration); animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
-  .fl-spinner { animation: none; }
+  :root:not([data-motion="full"])::view-transition-group(*),
+  :root:not([data-motion="full"])::view-transition-old(*),
+  :root:not([data-motion="full"])::view-transition-new(*) { animation: none !important; }
+  :root:not([data-motion="full"]) .fl-spinner { animation: none; }
 }
+:root[data-motion="reduce"]::view-transition-group(*),
+:root[data-motion="reduce"]::view-transition-old(*),
+:root[data-motion="reduce"]::view-transition-new(*) { animation: none !important; }
+:root[data-motion="reduce"] .fl-spinner { animation: none; }

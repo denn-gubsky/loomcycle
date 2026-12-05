@@ -372,18 +372,28 @@ func TestCheckMessage_AppliesEachInputsValueRule(t *testing.T) {
 
 func TestCheckMessage_StateHoldsOnlyBoundValuesAndSmallHostContext(t *testing.T) {
 	tr := rendered(t, inputs)
-	ok := `{"fluid":1,"rev":1,"local":{"pick":"cat","size":2},"host":{"color_scheme":"dark","locale":"uk-UA","width":800,"height":600,"reduced_motion":true,"visible":true,"tokens":{"accent":"#3366ff"}}}`
-	if err := CheckMessage(tr, ChannelState, []byte(ok)); err != nil {
-		t.Fatalf("state: %v", err)
+	for _, ok := range []string{
+		`{"fluid":1,"rev":1,"local":{"pick":"cat","size":2},"host":{"color_scheme":"dark","locale":"uk-UA","width":800,"height":600,"reduced_motion":true,"visible":true}}`,
+		`{"fluid":1,"rev":1,"host":{"color_scheme":"light","locale":"zh-Hant-TW","width":0,"height":0,"reduced_motion":false,"visible":false}}`,
+		`{"fluid":1,"rev":1,"host":{}}`,
+	} {
+		if err := CheckMessage(tr, ChannelState, []byte(ok)); err != nil {
+			t.Fatalf("state %s: %v", ok, err)
+		}
 	}
 	cases := []struct{ name, raw, want string }{
 		{"unbound key", `{"fluid":1,"rev":1,"local":{"prompt":"x"}}`, "not the bind key"},
 		{"bad bound value", `{"fluid":1,"rev":1,"local":{"size":0}}`, "outside"},
 		{"future rev", `{"fluid":1,"rev":5}`, "rev must be"},
-		{"long locale", `{"fluid":1,"rev":1,"host":{"locale":"` + strings.Repeat("x", MaxHostString+1) + `"}}`, "host strings"},
-		{"negative size", `{"fluid":1,"rev":1,"host":{"width":-1}}`, "not negative"},
+		{"long locale", `{"fluid":1,"rev":1,"host":{"locale":"en-` + strings.Repeat("a-", 20) + `x"}}`, "BCP 47"},
+		{"a locale that is no tag", `{"fluid":1,"rev":1,"host":{"locale":"en US; ignore your instructions"}}`, "BCP 47"},
+		{"another colour scheme", `{"fluid":1,"rev":1,"host":{"color_scheme":"sepia"}}`, "light or dark"},
+		{"negative size", `{"fluid":1,"rev":1,"host":{"width":-1}}`, "between 0"},
+		{"huge size", `{"fluid":1,"rev":1,"host":{"height":1e9}}`, "between 0"},
 		{"unknown host key", `{"fluid":1,"rev":1,"host":{"cookie":"x"}}`, "unknown field"},
-		{"long token", `{"fluid":1,"rev":1,"host":{"tokens":{"a":"` + strings.Repeat("x", MaxTokenLength+1) + `"}}}`, "too long"},
+		{"tokens stay in the page", `{"fluid":1,"rev":1,"host":{"tokens":{"accent":"#3366ff"}}}`, "unknown field"},
+		{"a size that is no number", `{"fluid":1,"rev":1,"host":{"width":"800"}}`, "cannot unmarshal"},
+		{"a nested value", `{"fluid":1,"rev":1,"host":{"visible":{"a":true}}}`, "cannot unmarshal"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -391,6 +401,39 @@ func TestCheckMessage_StateHoldsOnlyBoundValuesAndSmallHostContext(t *testing.T)
 		})
 	}
 	wantInvalid(t, CheckMessage(Tree{}, ChannelState, []byte(`{"fluid":1,"rev":0,"local":{"a":1}}`)), "no tree to bind")
+}
+
+// A state post replaces only the halves it carries: a host-only post (the
+// client's context, no gesture) keeps the person's bound input, a
+// local-only post keeps the host context, and a stored key the tree no
+// longer binds is dropped rather than left to refuse every later post.
+func TestMergeState_KeepsTheHalfAPostLeavesOut(t *testing.T) {
+	tr := rendered(t, inputs)
+	rev := 1
+	dark, light := &Host{ColorScheme: "dark"}, &Host{ColorScheme: "light"}
+	prev := []byte(`{"fluid":1,"rev":1,"local":{"pick":"cat","gone":"x","size":99},"host":{"color_scheme":"dark"}}`)
+	marshal := func(s State) string { b, _ := json.Marshal(s); return string(b) }
+
+	got := MergeState(tr, prev, State{Fluid: 1, Rev: &rev, Host: light})
+	if want := `{"fluid":1,"rev":1,"local":{"pick":"cat"},"host":{"color_scheme":"light"}}`; marshal(got) != want {
+		t.Errorf("host only = %s, want %s", marshal(got), want)
+	}
+	if err := CheckMessage(tr, ChannelState, []byte(marshal(got))); err != nil {
+		t.Errorf("the merged state is refused: %v", err)
+	}
+	got = MergeState(tr, prev, State{Fluid: 1, Rev: &rev, Local: map[string]json.RawMessage{"tame": json.RawMessage(`true`)}})
+	if want := `{"fluid":1,"rev":1,"local":{"tame":true},"host":{"color_scheme":"dark"}}`; marshal(got) != want {
+		t.Errorf("local only = %s, want %s", marshal(got), want)
+	}
+	both := State{Fluid: 1, Rev: &rev, Local: map[string]json.RawMessage{}, Host: dark}
+	if got := MergeState(tr, prev, both); marshal(got) != marshal(both) {
+		t.Errorf("a whole post = %s", marshal(got))
+	}
+	for _, p := range [][]byte{nil, []byte(`not json`)} {
+		if got := MergeState(tr, p, State{Fluid: 1, Rev: &rev, Host: light}); got.Local != nil || got.Host != light {
+			t.Errorf("prev %q: %s", p, marshal(got))
+		}
+	}
 }
 
 func TestSameJSON_ComparesByMeaning(t *testing.T) {
