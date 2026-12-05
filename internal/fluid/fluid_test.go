@@ -484,6 +484,60 @@ func TestCheckMessage_ComparesAChoicesNumberExactly(t *testing.T) {
 	wantInvalid(t, ev(`9007199254740993`+strings.Repeat("0", maxNumberLength)+`e-100`), "not the choice's value")
 }
 
+// A transition hint is only what the shell reads, a short name or {kind,
+// ms}, and is bounded: the tree keeps it outside Validate's byte budget,
+// so an opaque hint could otherwise grow a stored tree by a whole command.
+// A JSON null is no hint.
+func TestParseCommand_ATransitionIsANameOrKindAndMs(t *testing.T) {
+	cmd := func(hint string) (Command, error) {
+		return ParseCommand([]byte(`{"fluid":1,"kind":"render","tree":{"id":"a","type":"text"},"transition":` + hint + `}`))
+	}
+	for _, ok := range []string{`"fade"`, `{"kind":"slide","ms":200}`, `{"ms":0}`} {
+		if c, err := cmd(ok); err != nil || string(c.Transition) != ok {
+			t.Errorf("%s: %s, %v", ok, c.Transition, err)
+		}
+	}
+	if c, err := cmd(`null`); err != nil || c.Transition != nil {
+		t.Errorf("null: %s, %v; want no hint", c.Transition, err)
+	}
+	for _, bad := range []string{
+		`{"kind":"fade","ms":200,"extra":"` + strings.Repeat("x", 60<<10) + `"}`,
+		`{"kind":"fade","note":1}`,
+		`"` + strings.Repeat("x", 40) + `"`,
+		`{"kind":"` + strings.Repeat("x", 40) + `"}`,
+		`{"kind":1}`,
+		`{"ms":"200"}`,
+		`[1,2]`,
+		`7`,
+	} {
+		_, err := cmd(bad)
+		wantInvalid(t, err, "transition")
+	}
+}
+
+// The tree a command makes keeps that command's transition hint, so the
+// page that draws the revision animates it as the agent asked; the next
+// command's own hint (or none) replaces it.
+func TestApply_TheTreeKeepsItsCommandsTransition(t *testing.T) {
+	c, err := ParseCommand([]byte(`{"fluid":1,"kind":"render","tree":{"id":"a","type":"text","text":"hi"},"transition":{"kind":"fade","ms":150}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := Apply(Tree{}, c, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(tr)
+	back, err := ParseTree(b)
+	if err != nil || string(back.Transition) != `{"kind":"fade","ms":150}` {
+		t.Fatalf("stored tree %s; transition %s, %v", b, back.Transition, err)
+	}
+	next, err := patch(t, back, `[{"op":"update","id":"a","props":{"text":"there"}}]`)
+	if err != nil || next.Transition != nil {
+		t.Errorf("a patch without a hint kept %s, %v", next.Transition, err)
+	}
+}
+
 // A client reads the event, not the tree: the event names what the person
 // saw where they acted, one plain bounded line, and only the tree's text.
 func TestEventLabels_NameWhatThePersonSaw(t *testing.T) {
