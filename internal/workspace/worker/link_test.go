@@ -45,9 +45,23 @@ type linkRig struct {
 	rows *rowStore
 }
 
+// newLinkRig returns once the session's own attach-time lost pass is over.
+// That pass runs on a goroutine of its own and claims whatever w.lost holds
+// when it gets to run, which can be after the attach is seen: a test that
+// then seeds w.lost and drives sendLostNotices itself found its ids taken by
+// the session's pass, in flight on the live connection. So the rig gives
+// that pass one id to send, ws_b's (a workspace the core refuses, so nothing
+// is published), and waits for its marker to go, the pass's last step.
 func newLinkRig(t *testing.T) *linkRig {
 	t.Helper()
-	return newLinkRigBefore(t, nil)
+	g := newLinkRigBefore(t, func(w *worker) {
+		if err := os.WriteFile(w.linkMarkerPath("ws_b"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w.loadLinkMarkers()
+	})
+	waitFor(t, "the session's lost pass", func() bool { return !g.marked("ws_b") })
+	return g
 }
 
 // newLinkRigBefore is newLinkRig with before run on the worker after its
