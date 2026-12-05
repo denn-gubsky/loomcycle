@@ -7,7 +7,9 @@ import {
   contextPercent,
   emptyRunMetrics,
   foldUsage,
+  fixed,
   formatCount,
+  formatRate,
   metricsFromEvents,
   tokensPerSecond,
 } from "./runMetrics";
@@ -123,6 +125,18 @@ describe("formatCount", () => {
     expect(formatCount(1234)).toBe("1.2k");
     expect(formatCount(48000)).toBe("48k");
     expect(formatCount(1_300_000)).toBe("1.3M");
+  });
+
+  it("TestFormatCount_UsesTheReadersDecimalMark", () => {
+    const uk = (n: number, opts?: Intl.NumberFormatOptions) => new Intl.NumberFormat("uk", opts).format(n);
+    expect(formatCount(942, uk)).toBe("942");
+    expect(formatCount(1234, uk)).toBe("1,2k");
+    expect(formatCount(48000, uk)).toBe("48k");
+    expect(formatCount(1_300_000, uk)).toBe("1,3M");
+    expect(formatRate(26.14, uk)).toBe("26,1");
+    expect(formatRate(26.14)).toBe("26.1");
+    expect(formatRate(140.6, uk)).toBe("141");
+    expect(fixed(2, 1)).toBe("2.0");
   });
 });
 
