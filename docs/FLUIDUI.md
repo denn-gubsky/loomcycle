@@ -81,9 +81,9 @@ A node is a JSON object:
 ```
 
 - **`id`**: 1 to 64 of `A-Z a-z 0-9 _ -`, unique in the tree. It is what the page animates by: a node that keeps its id (and its type) keeps its element and morphs to its new place, size and content; a new id enters; a missing one leaves. A node whose type changes under the same id is built anew.
-- **`type`**: a type of the catalog below. Any other type is refused (custom `x-<name>` types are P2).
+- **`type`**: a type of the catalog below. Any other type is refused (custom `x-<name>` types are not built yet).
 - **`children`**: only on the container types.
-- **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false}`. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without.
+- **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see "Prepared reactions" below).
 - **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
 - **Every other key is a prop**, kept as sent; the page reads the ones its type uses.
 
@@ -254,13 +254,33 @@ The agent receives `{"node": "answers", "name": "reveal", "value": {"animal": "a
 
 **6. Close.** A last screen ("Thanks for playing!"), then `{"op": "close", "workspace": "game"}`, or let the run's end close it.
 
-## Planned: prepared reactions, custom components, the `component` publisher (RFC HM P2)
+## Prepared reactions (`then`, RFC HM P2), and custom components (still being built)
 
-> **Not built yet.** This section describes the design ruled in RFC HM Amendment 3; it is being built and is updated to match the code when it merges.
+### Prepared reactions (`then`)
 
-- **Prepared reactions (`then`).** A node may carry `then`: a patch the core applies to the stored tree, by compare-and-set, when the person triggers that node's event, *before* it publishes the event. The page moves to the next screen at once, without waiting for a model call; the agent prepares the next screen for each answer in one command. A `then` is checked as a `patch` is when the agent sends the tree (catalog, size, ids). If it no longer applies (the agent changed the tree meanwhile), the event is still published and the reaction is skipped. The stored tree after the reaction is what later events are checked against and what the agent reads.
-- **Custom components (`x-<name>`).** When the catalog has no fitting type, the agent writes `components/<name>.js` in the workspace, exporting a class with `mount(el, props, api)`, `update(props)` and `unmount()`, and uses a node of type `x-<name>`. The core's page draws it as a nested frame of its own, `sandbox="allow-scripts"` without `allow-same-origin`, so the component has its own opaque origin and cannot reach the page's document or its posts. The core serves the component's file inside a small host document under a strict content security policy. `api.emit(name, value)` reaches the page by `postMessage`, and the page posts it to the core's intake, which checks it against the node's `on` by name and size. The page animates the frame's place and size; what happens inside is the component's.
-- **`publisher_kind: "component"`.** An event a custom component emits is published with `publisher_kind: "component"`, never `person`: the agent's own code can emit with no gesture of the person's, so a client shows it neutrally ("Puzzle reported: solved"), never as "You …".
+An `on` entry may carry `then`: a list of patch operations, in the same format as `patch`'s `ops`. When the person triggers that event, the core applies the patch to the stored tree itself, and the page shows the result at once. The agent prepares the next screen for each answer in one call, and the person does not wait for a model call.
+
+```json
+{"id": "yes", "type": "choice", "label": "Yes", "value": true,
+ "on": {"press": {"event": "choose", "wake": true, "then": [
+   {"op": "update", "id": "q", "props": {"text": "Does it have fins?"}},
+   {"op": "remove", "id": "hint"}]}}}
+```
+
+- **An `on` entry is strict.** It is `{event, wake?, then?}`; any other key is refused when the tree is sent (`invalid_tree`).
+- **Checked when the tree is sent.** `render`, `patch` and `open` check each `then` as far as a patch can be checked without the tree it will meet: the op kinds and the fields each takes, the ids, the nodes it carries against the catalog, ids unique inside one inserted node, an `update`'s props (no `id`, `type` or `children`; `on` and `bind` checked), and at most 500 ops. Whether the ids it names are there, and whether the ids it inserts are free, is known only when it is applied. A `then` counts toward the tree's bytes. Nodes inside a `then` count one level deeper, so nested reactions stay within the tree's depth bound. `Validate` re-parses the encoded tree, every reaction included, at its stored depth, so no tree is stored that cannot be read back.
+- **Applied by the core, after every gate.** On `./_fluid/event` the core checks the event against the tree as for any event. It then runs the link's checks and gates: the declaration, the size, the schema, the channel's `max_per_minute` and the run's wake bound. Only past all of them, just before the event is written, does it apply the reaction to the stored tree, by compare-and-set against the tree the event was checked against. A refused or throttled event never moves the tree, and nothing is ever undone.
+- **The event still reaches the agent.** It carries the `rev` the person acted on. The tree the agent then reads, and patches against, is the reacted one, one revision higher, and the stream sends it to the page. With `wake: false` the event waits on `input` for the agent's next turn, so the reaction happens without waking the agent.
+- **Skipped when it no longer applies.** A reaction is skipped, and the event still published, when the tree has changed so that its patch no longer applies, or when it loses the compare-and-set to the agent's own change. The intake's answer to the page carries `reaction: "applied"` or `reaction: "skipped"`. If the channel write fails after the reaction was stored (a store error), the tree stays moved and the failure is logged; it is never rolled back to a revision already used.
+- **On the page.** The page applies the `then` at once on the gesture, without the waiting line. It goes back to the stored tree when the answer says `skipped` or the post fails. The stream's tree is authoritative.
+- One event applies its `then` once. A node a `then` inserts may carry `then` entries of its own, for the screen after.
+
+### Custom components (`x-<name>`) and `publisher_kind: "component"`
+
+> **Not built yet.** This part describes the design ruled in RFC HM Amendment 3; it is being built and is updated to match the code when it merges. Until then a node of type `x-<name>` is refused.
+
+- **Custom components.** When the catalog has no fitting type, the agent writes `components/<name>.js` in the workspace, exporting a class with `mount(el, props, api)`, `update(props)` and `unmount()`, and uses a node of type `x-<name>`. The core's page draws it as a nested frame of its own, `sandbox="allow-scripts"` without `allow-same-origin`, so the component has its own opaque origin and cannot reach the page's document or its posts. The core serves the component's file inside a small host document under a strict content security policy. `api.emit(name, value)` reaches the page by `postMessage`, and the page posts it to the core's intake, which checks it against the node's `on` by name and size. The page animates the frame's place and size; what happens inside is the component's.
+- **`publisher_kind: "component"`.** An event a custom component emits is published with `publisher_kind: "component"`, never `person`. The agent's own code can emit with no gesture of the person's, so a client shows it neutrally ("Puzzle reported: solved"), never as "You …".
 
 ## The host channel, `$host`, tokens (RFC HM P3)
 
