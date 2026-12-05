@@ -2238,6 +2238,9 @@ message SurfaceInfo {
   string base_path = 5;                     // the exposure route's prefix
   google.protobuf.Timestamp expires_at = 6; // the idle deadline when told; moves with use
   string reason = 7;                        // surface_closed: unexposed | released | idle | lost
+  // fluid is the FluidUI protocol version when the page is a surface the
+  // runtime's shell draws (RFC HM §8); 0 for any other page.
+  int32 fluid = 8;
 }
 
 // TranscriptionInfo is the payload on type=transcription frames. Mirrors

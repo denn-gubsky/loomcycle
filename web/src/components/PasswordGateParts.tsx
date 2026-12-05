@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
 import { type TotpEnrolment } from "../lib/passwordGate";
+import { useAccessT } from "../i18n/access";
 
 // Pieces the password gate's pages share: the authenticator enrolment block
 // and the one-time display of recovery codes.
@@ -18,14 +20,16 @@ export function TotpEnrolBlock({
   onCode: (v: string) => void;
   disabled?: boolean;
 }) {
+  const t = useAccessT();
   return (
     <fieldset className="login-fieldset">
-      <legend>Authenticator app</legend>
+      <legend>{t("access.signin.totp.legend")}</legend>
       <p className="login-sub">
-        Add this account to your authenticator app (any TOTP app): open <a href={totp.otpauth_uri}>this link</a> on
-        your phone, or enter the key below by hand. Then type the 6-digit code it shows.
+        {t.rich("access.signin.totp.intro", {
+          link: <a href={totp.otpauth_uri}>{t("access.signin.totp.link")}</a>,
+        })}
       </p>
-      <code className="login-secret" aria-label="Authenticator key">
+      <code className="login-secret" aria-label={t("access.signin.totp.key")}>
         {totp.secret.replace(/(.{4})/g, "$1 ").trim()}
       </code>
       <input
@@ -34,7 +38,7 @@ export function TotpEnrolBlock({
         name="one-time-code"
         inputMode="numeric"
         autoComplete="one-time-code"
-        aria-label="Authenticator code"
+        aria-label={t("access.signin.totp.code")}
         placeholder="123456"
         value={code}
         maxLength={6}
@@ -48,13 +52,12 @@ export function TotpEnrolBlock({
 /** Recovery codes, shown once: each signs in once in place of an
  *  authenticator code. */
 export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const t = useAccessT();
   const [saved, setSaved] = useState(false);
   return (
     <div>
-      <h2 className="login-title">Save your recovery codes</h2>
-      <p className="login-sub">
-        Each code signs you in once if you lose your authenticator. They are shown only now: store them somewhere safe.
-      </p>
+      <h2 className="login-title">{t("access.signin.recovery.title")}</h2>
+      <p className="login-sub">{t("access.signin.recovery.intro")}</p>
       <ul className="login-codes">
         {codes.map((c) => (
           <li key={c}>
@@ -63,10 +66,11 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
         ))}
       </ul>
       <label className="login-check">
-        <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I have saved these codes
+        <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />{" "}
+        {t("access.signin.recovery.saved")}
       </label>
       <button className="login-btn" type="button" disabled={!saved} onClick={onDone}>
-        Continue
+        {t("access.signin.continue")}
       </button>
     </div>
   );
@@ -78,12 +82,15 @@ export function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () =
 type NamedPasskey = { name: string; created_at: string; used_for_reset?: boolean };
 
 function PasskeyList({ passkeys }: { passkeys: NamedPasskey[] }) {
+  const t = useAccessT();
+  const fmt = useFormat();
   return (
     <ul className="login-codes">
       {passkeys.map((k, i) => (
         <li key={`${k.name}-${i}`}>
-          <strong>{k.name || "Unnamed passkey"}</strong> — added {new Date(k.created_at).toLocaleString()}
-          {k.used_for_reset && " (used for this reset)"}
+          <strong>{k.name || t("access.signin.resetPasskeys.unnamed")}</strong> —{" "}
+          {t("access.signin.resetPasskeys.added", { date: fmt.dateTime(k.created_at) })}
+          {k.used_for_reset && t("access.signin.resetPasskeys.usedForReset")}
         </li>
       ))}
     </ul>
@@ -99,31 +106,25 @@ export function ResetPasskeys({
   removed: NamedPasskey[];
   onDone: () => void;
 }) {
+  const t = useAccessT();
   return (
     <div>
-      <h2 className="login-title">Check your passkeys</h2>
-      <p className="login-sub">Your password is reset and every other sign-in has ended.</p>
+      <h2 className="login-title">{t("access.signin.resetPasskeys.title")}</h2>
+      <p className="login-sub">{t("access.signin.resetPasskeys.done")}</p>
       {removed.length > 0 && (
         <>
-          <p className="login-sub">
-            These passkeys were added since your password was last set, so the reset removed them. Register yours
-            again from your account page.
-          </p>
+          <p className="login-sub">{t("access.signin.resetPasskeys.removed")}</p>
           <PasskeyList passkeys={removed} />
         </>
       )}
       {passkeys.length > 0 && (
         <>
-          <p className="login-sub">
-            These passkeys were kept: they are older than your previous password, or you used one to confirm
-            this reset. They can still sign in to your account. If one is not yours, remove it on your account page
-            now.
-          </p>
+          <p className="login-sub">{t("access.signin.resetPasskeys.kept")}</p>
           <PasskeyList passkeys={passkeys} />
         </>
       )}
       <button className="login-btn" type="button" onClick={onDone}>
-        Continue
+        {t("access.signin.continue")}
       </button>
     </div>
   );
@@ -146,6 +147,7 @@ export function NewPasswordFields({
   min: number;
   disabled?: boolean;
 }) {
+  const t = useAccessT();
   return (
     <>
       <input
@@ -153,8 +155,8 @@ export function NewPasswordFields({
         type="password"
         name="new-password"
         autoComplete="new-password"
-        aria-label="New password"
-        placeholder={`New password (at least ${min} characters)`}
+        aria-label={t("access.signin.newPassword.label")}
+        placeholder={t("access.signin.newPassword.placeholder", { min })}
         value={value}
         onChange={(e) => onValue(e.target.value)}
         disabled={disabled}
@@ -164,15 +166,13 @@ export function NewPasswordFields({
         type="password"
         name="new-password-confirm"
         autoComplete="new-password"
-        aria-label="Repeat the new password"
-        placeholder="Repeat the new password"
+        aria-label={t("access.signin.newPassword.repeat")}
+        placeholder={t("access.signin.newPassword.repeat")}
         value={confirm}
         onChange={(e) => onConfirm(e.target.value)}
         disabled={disabled}
       />
-      <p className="login-hint">
-        Long is strong: a few unrelated words make a good password. Pasting from a password manager is fine.
-      </p>
+      <p className="login-hint">{t("access.signin.newPassword.hint")}</p>
     </>
   );
 }

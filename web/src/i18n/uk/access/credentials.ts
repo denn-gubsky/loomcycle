@@ -1,0 +1,193 @@
+import type { Translations } from "@loomcycle/i18n/catalog";
+import type { accessCredentials as en } from "../../en/access/credentials";
+
+// Ukrainian for tenant and personal credentials (CredentialsPanel, MyCredentialsView,
+// OAuthConnect, lib/cryptoKeys.ts, lib/oauthConnect.ts). Terms follow the glossary,
+// /loomcycle/docs/i18n-glossary in the loomcycle store; "retire" a key version is
+// the glossary's «архівувати», connecting OAuth is «під’єднати» as in the shell.
+export const accessCredentials: Translations<typeof en> = {
+  "access.credentials.title": "Облікові дані",
+  "access.credentials.titleMine": "Мої облікові дані",
+  "access.credentials.subtitle": "зашифровані облікові дані цього тенанта — значення лише для запису",
+  "access.credentials.subtitleMine": "ваші власні зашифровані токени — доступні лише вам",
+  "access.credentials.disabled":
+    "Сховище облікових даних вимкнено. Щоб увімкнути зашифроване зберігання облікових даних, оператор має задати {env}.",
+  "access.credentials.section.secret": "секрети",
+  "access.credentials.section.crypto": "криптографічні ключі",
+
+  "access.credentials.count": {
+    one: "Облікових даних: {count}",
+    few: "Облікових даних: {count}",
+    many: "Облікових даних: {count}",
+    other: "Облікових даних: {count}",
+  },
+  "access.credentials.reload": "Оновити облікові дані",
+  "access.credentials.listPane": "список облікових даних",
+  "access.credentials.filter.placeholder": "фільтр за назвою…",
+  "access.credentials.filter.label": "Фільтрувати облікові дані за назвою",
+  "access.credentials.tree": "Облікові дані",
+  "access.credentials.mark.expired": "термін минув",
+  "access.credentials.none": "облікових даних не збережено",
+  "access.credentials.noMatch": "за фільтром нічого не знайдено",
+  "access.credentials.new": "+ Створити",
+  "access.credentials.new.secret": "Зберегти секрет",
+  "access.credentials.new.key": "Криптографічний ключ",
+  "access.credentials.add.secret": "+ Зберегти секрет",
+  "access.credentials.add.key": "+ Криптографічний ключ",
+
+  "access.credentials.confirmDelete.crypto":
+    "Видалити криптографічний ключ «{name}» (область {scope})? Його матеріал буде знищено — усе, що досі зашифровано чи підписано ним, більше ніколи не вдасться розшифрувати чи перевірити. (Сервер відмовить, поки якусь версію не архівовано.)",
+  "access.credentials.confirmDelete.oauth":
+    "Видалити облікові дані OAuth «{name}» (область {scope})? Спершу буде відкликано їхній дозвіл, і все, що посилається на $oauth:{name}, перестане розв’язуватися.",
+  "access.credentials.confirmDelete.secret":
+    "Видалити облікові дані «{name}» (область {scope})? Усе, що посилається на $cred:{name}, перестане розв’язуватися.",
+  "access.credentials.flash.deleted": "облікові дані «{name}» (область {scope}) видалено",
+  "access.credentials.flash.stored": "облікові дані «{name}» (область {scope}) збережено",
+
+  "access.credentials.about.oauth":
+    "Облікові дані OAuth містять дозвіл від іншого сервісу; їх під’єднують звідси, а посилаються на них як {ref}. Середовище виконання оновлює токен і підставляє його на сервері.",
+  "access.credentials.about.mine":
+    "Ваші власні зашифровані API-токени (RFC AR). На збережений секрет посилаються як {ref} — наприклад, на особистий токен бота Slack чи Telegram, яким агент публікує у {your} канал, — а середовище виконання підставляє його на сервері, тож після збереження значення більше ніколи не показується. Вони доступні лише вашому суб’єкту; ніхто інший, навіть оператор тенанта, не може їх прочитати.",
+  "access.credentials.about.your": "ваш",
+  "access.credentials.about.tenant":
+    "Зашифровані облікові дані API цього тенанта (RFC AR). На збережений секрет посилаються як {ref} у змінних середовища чи заголовках MCP-сервера, а середовище виконання підставляє його на сервері — після збереження значення більше ніколи не показується. Секрет, названий як змінна ключа провайдера (наприклад, {example1}, {example2}), замінює ключ оператора для запусків цього тенанта (RFC AR / AX). Область {tenant} спільна для всього тенанта; область {user} доступна лише вашому суб’єкту (особисті токени, наприклад токен власного бота Telegram).",
+  "access.credentials.about.crypto":
+    "Криптографічний ключ агенти використовують через інструмент Crypto, щоб шифрувати, підписувати чи створювати одноразові коди — він нікуди не надсилається, а його матеріал ніколи не показується, навіть один раз. {generate} створює на сервері ключ, якого ніхто ніколи не бачить; імпортуйте наявний матеріал, лише коли потрібно збігтися з ключем, що вже існує деінде.",
+  "access.credentials.about.generate": "Згенерувати",
+
+  "access.credentials.flash.rotated": "ключ «{name}» ротовано — додано нову поточну версію",
+  "access.credentials.flash.retired": "«{name}»: версії нижче v{version} архівовано",
+  "access.credentials.flash.versionDeleted": "«{name}»: версію {version} видалено",
+  "access.credentials.confirmDeleteVersion":
+    "Видалити версію {version} криптографічного ключа «{name}»? Її матеріал буде знищено — усе, що досі зашифровано чи підписано нею, більше ніколи не вдасться розшифрувати чи перевірити.",
+  "access.credentials.replace.title": "Зберегти нове значення під цією назвою (старе буде замінено)",
+  "access.credentials.replace": "Замінити значення…",
+  "access.credentials.rotate.title":
+    "додає нову поточну версію, згенеровану на сервері; старіші версії розшифровують, доки їх не архівовано",
+  "access.credentials.rotate": "Ротувати",
+  "access.credentials.delete": "Видалити",
+  "access.credentials.meta.reference": "посилання",
+  "access.credentials.meta.scope": "область",
+  "access.credentials.meta.kind": "вид",
+  "access.credentials.meta.keyHeldBy": "де зберігається ключ",
+  "access.credentials.meta.sentTo": "куди надсилається",
+  "access.credentials.meta.username": "ім’я користувача",
+  "access.credentials.meta.expired": "термін минув",
+  "access.credentials.meta.expires": "діє до",
+  "access.credentials.meta.status": "стан",
+  "access.credentials.meta.created": "створено",
+  "access.credentials.meta.updated": "оновлено",
+  "access.credentials.kind.crypto": "криптографічний ключ · {type}",
+  "access.credentials.kind.secret": "секрет",
+  "access.credentials.sentTo.nowhere": "нікуди",
+  "access.credentials.sentTo.anywhere": "усюди, де на нього посилаються",
+  "access.credentials.versions": "версії",
+  "access.credentials.retireBelow": "архівувати версії нижче…",
+  "access.credentials.retireBelow.label": "нове значення min_version ({lo}–{hi})",
+  "access.credentials.retireBelow.title": "нове значення min_version, {lo}–{hi}: усі версії нижче нього архівуються",
+  "access.credentials.retire": "Архівувати",
+  "access.credentials.nothingToRetire":
+    "Немає чого архівувати: використовується лише поточна версія. Спершу ротуйте ключ, щоб додати новішу версію.",
+  "access.credentials.warning": "Увага:",
+  "access.credentials.warning.default":
+    "Усе, що зашифровано чи підписано архівованою версією, перестає розшифровуватися чи перевірятися, якщо спершу не перешифрувати його новішою версією. min_version можна лише підвищити.",
+  "access.credentials.retiredVersions": "архівовані версії",
+  "access.credentials.noRetiredVersions": "архівованих версій немає.",
+  "access.credentials.deleteVersion.title": "знищити матеріал цієї архівованої версії",
+  "access.credentials.deleteVersion": "Видалити v{version}",
+
+  "access.credentials.retireWarning.one": "версію {first}",
+  "access.credentials.retireWarning.range": "версії {first}–{last}",
+  "access.credentials.retireWarning.all":
+    " Це всі версії: «{name}» повністю перестає шифрувати, підписувати й розшифровувати, доки його не ротовано, а після цього його можна видалити.",
+  "access.credentials.retireWarning":
+    "Буде архівовано {which} ключа «{name}». Усе, що зашифровано чи підписано архівованою версією, перестає розшифровуватися чи перевірятися, якщо спершу не перешифрувати його новішою версією.{all} min_version можна лише підвищити — це не можна скасувати.",
+  "access.credentials.versionSummary.external": "зберігається в {backend} · версіями керують там",
+  "access.credentials.versionSummary": "поточна v{current} · мін. v{min}",
+
+  "access.credentials.newValueFor": "нове значення для {name}",
+  "access.credentials.storeSecret": "зберегти секрет",
+  "access.credentials.field.name": "назва",
+  "access.credentials.field.example": "наприклад, {example}",
+  "access.credentials.field.value": "значення — лише для запису, більше ніколи не показується",
+  "access.credentials.field.allowedUrls.title":
+    "URL-адреси https, куди можна надсилати це значення, через кому. Введіть none для значення, яке ніколи нікуди не надсилається. Порожнє поле: без обмежень, або під час ротації зберігається попереднє. Обмежені облікові дані використовуються лише там, де адресу охоплено (заголовок MCP-сервера чи хука, віддалений вузол, джерело git), і ніколи як ключ провайдера.",
+  "access.credentials.field.allowedUrls": "дозволені URL (необов’язково) — URL-адреси https через кому, або none",
+  "access.credentials.field.username.title":
+    "Ім’я користувача, що надсилається разом зі значенням, де адресат його приймає (базова автентифікація HTTP для джерела git). Порожнє поле: без імені, або під час ротації зберігається попереднє.",
+  "access.credentials.field.username":
+    "ім’я користувача (необов’язково) — надсилається зі значенням, наприклад для джерела git",
+  "access.credentials.field.scope": "область",
+  "access.credentials.field.scope.title": "tenant — спільна; user — лише ваш суб’єкт",
+  "access.credentials.scope.tenant": "tenant — спільна для всього тенанта",
+  "access.credentials.scope.user": "user — лише ваш суб’єкт",
+  "access.credentials.replacingHelp":
+    "Якщо поля порожні, дозволені URL та ім’я користувача зберігають попередні значення.",
+  "access.credentials.storing": "Збереження…",
+  "access.credentials.replaceValue": "Замінити значення",
+  "access.credentials.store": "Зберегти",
+  "access.credentials.cancel": "Скасувати",
+
+  "access.credentials.key.badExpiry": "термін дії — недійсні дата й час",
+  "access.credentials.key.flash.imported": "імпортовано криптографічний ключ {type} «{name}» (область {scope})",
+  "access.credentials.key.flash.generated": "згенеровано криптографічний ключ {type} «{name}» (область {scope})",
+  "access.credentials.key.import": "імпорт ключа",
+  "access.credentials.key.generate": "генерація ключа",
+  "access.credentials.key.name": "назва ключа",
+  "access.credentials.key.type": "тип — незмінний протягом усього життя ключа",
+  "access.credentials.key.expiry": "термін дії (необов’язково) — якщо порожньо, ключ не застаріває",
+  "access.credentials.key.expiry.label": "термін дії (необов’язково)",
+  "access.credentials.key.material": "матеріал ключа — лише для запису, ніколи не показується",
+  "access.credentials.key.encoding": "кодування",
+  "access.credentials.key.encoding.title":
+    "як записано матеріал; за замовчуванням: base64 для симетричних ключів, base32 для totp, pem для ed25519 / ecdsa-p256",
+  "access.credentials.key.encoding.default": "за замовчуванням",
+  "access.credentials.key.importing": "Імпорт…",
+  "access.credentials.key.generating": "Генерація…",
+  "access.credentials.key.importKey": "Імпортувати ключ",
+  "access.credentials.key.generateKey": "Згенерувати ключ",
+  "access.credentials.key.generateInstead": "Натомість згенерувати",
+  "access.credentials.key.importExisting": "Імпортувати наявний ключ…",
+  "access.credentials.key.pill.title": "криптографічний ключ — його матеріал ніколи не показується",
+  "access.credentials.key.expiredAt": "термін минув {date}",
+  "access.credentials.key.expiresAt": "діє до {date}",
+  "access.credentials.key.chip.retired.title": "архівовано — більше не розшифровує й не перевіряє",
+  "access.credentials.key.chip.current.title": "поточна — використовується для нових даних",
+  "access.credentials.key.chip.live.title": "досі розшифровує й перевіряє",
+  "access.credentials.key.chip.retired": "архівовано",
+  "access.credentials.key.chip.current": "поточна",
+
+  "access.credentials.oauth.confirmDisconnect":
+    "Від’єднати облікові дані OAuth «{name}» (область {scope})? Їхній дозвіл буде відкликано на сервері авторизації, і все, що згадує $oauth:{name}, перестане працювати, доки їх не під’єднають знову.",
+  "access.credentials.oauth.for": "для {resource}",
+  "access.credentials.oauth.connectedAs": "під’єднано як {account}",
+  "access.credentials.oauth.newCode": "Отримати новий код",
+  "access.credentials.oauth.disconnect": "Від’єднати",
+  "access.credentials.oauth.reconnect": "Під’єднати знову",
+  "access.credentials.oauth.connect": "Під’єднати обліковий запис",
+  "access.credentials.oauth.state.connected": "під’єднано",
+  "access.credentials.oauth.state.connected.title":
+    "дозвіл отримано; його токен доступу надсилається туди, де згадано облікові дані",
+  "access.credentials.oauth.state.pending": "очікує під’єднання",
+  "access.credentials.oauth.state.pending.title": "ще не під’єднано, або під’єднання очікує схвалення",
+  "access.credentials.oauth.state.needsReauth": "потрібно під’єднати знову",
+  "access.credentials.oauth.state.needsReauth.title": "дозвіл втрачено; власник під’єднує його знову",
+  "access.credentials.oauth.state.revoked": "від’єднано",
+  "access.credentials.oauth.state.revoked.title": "від’єднано власником; під’єднайте знову, щоб використовувати",
+  "access.credentials.oauth.state.unknown": "невідомо",
+  "access.credentials.oauth.state.unknown.title": "сервер не повідомив стану",
+  "access.credentials.oauth.codeHint": "Коди діють 5 хвилин; використовуйте найновіший.",
+  "access.credentials.oauth.starting": "запит коду в сервера авторизації…",
+  "access.credentials.oauth.approve": "Схваліть цей код, щоб під’єднати",
+  "access.credentials.oauth.copied": "скопійовано ✓",
+  "access.credentials.oauth.copy": "копіювати код",
+  "access.credentials.oauth.openPage": "відкрити сторінку входу",
+  "access.credentials.oauth.opens": "Відкривається {uri}: введіть код і схваліть. Очікування схвалення…",
+  "access.credentials.oauth.open": "Відкрийте {uri}, введіть код і схваліть. Очікування схвалення…",
+  "access.credentials.oauth.connectedAsDone": "Під’єднано як {account}.",
+  "access.credentials.oauth.connected": "Під’єднано.",
+  "access.credentials.oauth.expired": "Термін дії коду минув до схвалення.",
+  "access.credentials.oauth.failed": "Не під’єднано: {reason}",
+  "access.credentials.oauth.refused": "сервер авторизації відхилив під’єднання",
+  "access.credentials.oauth.disconnectedWhileWaiting": "облікові дані від’єднали, поки код очікував схвалення",
+};

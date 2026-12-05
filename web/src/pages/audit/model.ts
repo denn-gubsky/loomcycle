@@ -15,13 +15,22 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 // rowTime is the list row's short time in local time: HH:MM:SS for an event from
 // today, "Mon D HH:MM" for an older one. The row's tooltip carries the full stamp.
-export function rowTime(iso: string, now: Date = new Date()): string {
+// In another locale the older one is that locale's short month and day, with
+// the same 24-hour time.
+export function rowTime(iso: string, now: Date = new Date(), locale = "en"): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return iso;
   const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const sameDay =
     d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
   if (sameDay) return `${hm}:${pad(d.getSeconds())}`;
+  if (locale !== "en") {
+    try {
+      return `${new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(d)} ${hm}`;
+    } catch {
+      // An unknown locale tag falls back to the English form.
+    }
+  }
   return `${MONTHS[d.getMonth()]} ${d.getDate()} ${hm}`;
 }
 

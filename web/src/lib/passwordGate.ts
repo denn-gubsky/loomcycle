@@ -4,6 +4,8 @@
 // and reset codes travel in the body, never in a URL.
 
 import { UI_REQUEST_HEADER } from "./uiSession";
+import { type AccessT, englishAccessT } from "../i18n/access";
+import { accessSignin } from "../i18n/en/access/signin";
 
 /** A refusal from the server: its code, message and any extra fields. */
 export interface Refusal {
@@ -183,51 +185,15 @@ export const totpConfirm = (
 export const totpRemove = (current_password: string, otp: string, f: typeof fetch = fetch, webauthn?: PasskeyAnswerJSON) =>
   call<object>(f, "DELETE", "/v1/_auth/totp", { current_password, otp, webauthn });
 
-const messages: Record<string, string> = {
-  invalid_credentials: "That login and password were not accepted.",
-  otp_required: "Enter the 6-digit code from your authenticator app, or a recovery code.",
-  invalid_otp: "That code was not accepted.",
-  too_many_attempts: "Too many attempts. Wait a few minutes and try again.",
-  mfa_enrolment_required: "This sign-in needs an authenticator app and your account has none. Ask your administrator for a reset link.",
-  link_invalid: "This link is not valid. It may have been used or have expired; ask for a new one.",
-  login_taken: "That login is taken. Choose another.",
-  login_fixed: "This invitation is for a specific login.",
-  invalid_login: "A login must be 2 to 254 characters, with no spaces.",
-  password_too_short: "That password is too short.",
-  password_too_long: "That password is too long.",
-  password_breached: "That password appears in a list of breached or common passwords. Choose another.",
-  password_is_login: "Your password must not be your login or e-mail.",
-  totp_required: "This sign-in needs an authenticator app. Add it below.",
-  invalid_totp: "The authenticator code was not accepted. Check the app's clock and try the next code.",
-  reauth_failed: "Your current password or code was not accepted.",
-  insecure_transport: "This server only signs you in over HTTPS. Open it through its https:// address.",
-  session_required: "Sign in with your login and password to manage this account.",
-  mfa_required: "This sign-in requires an authenticator app; it cannot be removed.",
-  network: "The server could not be reached.",
-  second_factor_required: "Confirm with your passkey.",
-  second_factor_exists: "This account already has a second factor. Confirm with it instead.",
-  second_factor_unavailable:
-    "Your account signs in with a passkey, which this server cannot use right now, and has no authenticator app. Ask your administrator.",
-  passkey_cancelled: "The passkey was not used. Try again.",
-  passkey_not_accepted: "The passkey was not accepted. Try again.",
-  passkey_exists: "That passkey is already registered.",
-  credentials_changed: "Your password changed while the passkey was being added. Sign in again and add it again.",
-  passkeys_unavailable: "Passkeys are not available on this server.",
-  passkey_needs_user_session: "Sign in with your password, a passkey or your identity provider to manage passkeys.",
-  password_required: "Enter your current password above to confirm it is you.",
-  too_many_passkeys: "This account has as many passkeys as it can keep. Remove one first.",
-  last_sign_in_method: "This passkey is the only way to sign in to this account. Add another first.",
-  last_second_factor: "This sign-in needs a second factor. Add an authenticator app or another passkey first.",
-  reauth_required: "Sign in again to make this change.",
-  password_too_weak_alone: "Without a second factor your password must stand alone: set a longer one.",
-};
-
-/** The text a refusal shows the person. */
-export function refusalText(r: Refusal): string {
+/** The text a refusal shows the person, in the page's language when the
+ *  caller passes its translator (English otherwise). The English lives in the
+ *  access catalog under access.signin.refusal.<code>. */
+export function refusalText(r: Refusal, t: AccessT = englishAccessT): string {
   if (r.code === "password_too_short" && r.min_length) {
-    return `That password is too short: use at least ${r.min_length} characters.`;
+    return t("access.signin.refusal.password_too_short_min", { min: r.min_length });
   }
-  return messages[r.code] ?? "That did not work. Try again.";
+  const key = `access.signin.refusal.${r.code}`;
+  return Object.hasOwn(accessSignin, key) ? t(key as keyof typeof accessSignin) : t("access.signin.refusal.other");
 }
 
 /** The minimum password length the policy applies (NIST SP 800-63B-4): 15 as

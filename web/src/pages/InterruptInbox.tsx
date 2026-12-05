@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { useFormat } from "@loomcycle/i18n";
 import { InterruptRow, listUserInterrupts, OTHER_ANSWER_MAX_CHARS, resolveInterrupt } from "../api";
 import { useRunsUserId } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { priorityText, shortAgo, shortSpan, useRunsT, type RunsT } from "../i18n/runs";
 
 // Auto-refresh interval. Polls /v1/users/{user_id}/interrupts because
 // there's no global SSE feed of pending-interrupt state today; once
@@ -41,6 +43,10 @@ export function groupInterrupts(rows: InterruptRow[]): { priority: string; rows:
 // context and run, and the answer form, which posts to the v0.8.16 resolve
 // endpoint.
 export default function InterruptInbox() {
+  const t = useRunsT();
+  const fmt = useFormat();
+  const ago = (iso: string) => relativeTime(iso, t, (d) => fmt.date(d));
+  const until = (iso: string) => relativeUntil(iso, t);
   const userId = useRunsUserId();
   const [rows, setRows] = useState<InterruptRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -103,20 +109,22 @@ export default function InterruptInbox() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {rows.length} pending{userId ? ` for ${userId}` : ""}
+          {userId
+            ? t("runs.interrupts.pendingFor", { count: rows.length, user: userId })
+            : t("runs.interrupts.pending", { count: rows.length })}
         </span>
         <div className="console-toolbar-actions">
-          {loading && <span className="console-tree-count">refreshing…</span>}
-          <CollapseButton label="interrupt list" onClick={() => setTreeHidden(true)} />
+          {loading && <span className="console-tree-count">{t("runs.common.refreshing")}</span>}
+          <CollapseButton label={t("runs.interrupts.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
         {!userId ? (
-          <p className="console-tree-note">pick a user in the top bar to see their pending interrupts</p>
+          <p className="console-tree-note">{t("runs.interrupts.pickUser")}</p>
         ) : loaded && rows.length === 0 ? (
-          <p className="console-tree-note">nothing pending for {userId}</p>
+          <p className="console-tree-note">{t("runs.interrupts.nothing", { user: userId })}</p>
         ) : (
-          <ul className="etree" role="tree" aria-label="Pending interrupts" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("runs.interrupts.tree")} onKeyDown={treeKeyDown}>
             {groups.map((g) => (
               <TreeItem
                 key={g.priority}
@@ -128,7 +136,7 @@ export default function InterruptInbox() {
                 selected={false}
                 onSelect={() => toggle(g.priority)}
                 tabbable={false}
-                name={g.priority}
+                name={priorityText(t, g.priority)}
                 count={<span className="etree-count">{g.rows.length}</span>}
               >
                 {g.rows.map((r) => {
@@ -146,18 +154,24 @@ export default function InterruptInbox() {
                         setSelectedId(r.interrupt_id);
                       }}
                       tabbable={isSel}
-                      name={r.question || "(no question)"}
-                      title={`${r.question ?? ""} — asked by ${r.agent_name || r.agent_id || r.run_id}`}
+                      name={r.question || t("runs.interrupts.noQuestion")}
+                      title={t("runs.interrupts.askedBy.title", {
+                        question: r.question ?? "",
+                        who: r.agent_name || r.agent_id || r.run_id,
+                      })}
                       marks={
                         <span className="etree-marks">
                           {r.expires_at && (
-                            <span className="console-mark console-mark-warn" title={`expires ${r.expires_at}`}>
-                              {relativeUntil(r.expires_at)} left
+                            <span
+                              className="console-mark console-mark-warn"
+                              title={t("runs.interrupts.expires.title", { when: r.expires_at })}
+                            >
+                              {t("runs.interrupts.left", { time: until(r.expires_at) })}
                             </span>
                           )}
                         </span>
                       }
-                      count={<span className="etree-count">{relativeTime(r.created_at)}</span>}
+                      count={<span className="etree-count">{ago(r.created_at)}</span>}
                     />
                   );
                 })}
@@ -172,10 +186,14 @@ export default function InterruptInbox() {
   const detail = selected ? (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: selected.priority || "normal" }, { label: selected.agent_name || selected.agent_id || selected.run_id.slice(0, 12) }]}
+        crumbs={[{ label: priorityText(t, selected.priority || "normal") }, { label: selected.agent_name || selected.agent_id || selected.run_id.slice(0, 12) }]}
         actions={
-          <Link className="console-btn" to={`/agents/${selected.agent_id ?? selected.run_id}`} title="Open the run that asked">
-            Open run
+          <Link
+            className="console-btn"
+            to={`/agents/${selected.agent_id ?? selected.run_id}`}
+            title={t("runs.interrupts.openRun.title")}
+          >
+            {t("runs.interrupts.openRun")}
           </Link>
         }
       />
@@ -184,34 +202,39 @@ export default function InterruptInbox() {
         {selected.context_data && <div className="interrupt-ctx">{selected.context_data}</div>}
         <MetaGrid
           rows={[
-            ["asked by", selected.agent_name || selected.agent_id || null],
-            ["run", <code key="r">{selected.run_id}</code>],
-            ["asked", `${relativeTime(selected.created_at)} (${new Date(selected.created_at).toLocaleString()})`],
-            ["expires", selected.expires_at ? `in ${relativeUntil(selected.expires_at)} (${new Date(selected.expires_at).toLocaleString()})` : null],
-            ["kind", selected.kind],
+            [t("runs.interrupts.meta.askedBy"), selected.agent_name || selected.agent_id || null],
+            [t("runs.interrupts.meta.run"), <code key="r">{selected.run_id}</code>],
+            [
+              t("runs.interrupts.meta.asked"),
+              t("runs.interrupts.asked", { ago: ago(selected.created_at), date: fmt.dateTime(selected.created_at) }),
+            ],
+            [
+              t("runs.interrupts.meta.expires"),
+              selected.expires_at
+                ? t("runs.interrupts.expires", { time: until(selected.expires_at), date: fmt.dateTime(selected.expires_at) })
+                : null,
+            ],
+            [t("runs.interrupts.meta.kind"), selected.kind],
           ]}
         />
-        <div className="console-section-label">your answer</div>
+        <div className="console-section-label">{t("runs.interrupts.yourAnswer")}</div>
         <AnswerForm
           key={selected.interrupt_id}
           row={selected}
           onResolved={(a) => {
             // The polling refresh drops it from the list within REFRESH_MS, and the
             // next pending one is selected then.
-            setAnswered(`answered “${selected.question}”: ${a}`);
+            setAnswered(t("runs.interrupts.answered", { question: selected.question ?? "", answer: a }));
           }}
         />
       </div>
     </div>
   ) : (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Interrupts" }]} />
+      <DetailHeader crumbs={[{ label: t("runs.interrupts.title") }]} />
       <div className="console-detail-body">
         {answered && <div className="settings-flash">{answered}</div>}
-        <p className="settings-help">
-          A run that needs a person asks here and waits: answer it and the run carries on with your answer. The list
-          refreshes every few seconds.
-        </p>
+        <p className="settings-help">{t("runs.interrupts.help")}</p>
       </div>
     </div>
   );
@@ -219,8 +242,8 @@ export default function InterruptInbox() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Interrupts</h2>
-        <span className="settings-muted">questions runs are waiting on you to answer</span>
+        <h2>{t("runs.interrupts.title")}</h2>
+        <span className="settings-muted">{t("runs.interrupts.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <Splitter
@@ -231,7 +254,7 @@ export default function InterruptInbox() {
         storageKey="loomcycle.split.interrupts"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="interrupt list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("runs.interrupts.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -243,6 +266,7 @@ export default function InterruptInbox() {
 // AnswerForm answers one interrupt: pick an option (or type another answer, when
 // the question allows one — RFC HG), or type a free-text answer.
 export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved: (answer: string) => void }) {
+  const t = useRunsT();
   const [answer, setAnswer] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
@@ -250,7 +274,7 @@ export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved:
 
   const submit = async () => {
     if (!answer && !hasOptions) {
-      setSubmitErr("Answer is required for free-text interrupts.");
+      setSubmitErr(t("runs.answer.required"));
       return;
     }
     try {
@@ -286,8 +310,8 @@ export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved:
             <input
               type="text"
               className="modal-other"
-              aria-label="Other answer"
-              placeholder="Other answer…"
+              aria-label={t("runs.answer.other")}
+              placeholder={t("runs.answer.otherPlaceholder")}
               value={row.options!.includes(answer) ? "" : answer}
               onChange={(e) => setAnswer(e.target.value)}
               maxLength={OTHER_ANSWER_MAX_CHARS}
@@ -300,7 +324,7 @@ export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved:
           className="modal-textarea"
           value={answer}
           onChange={(e) => setAnswer(e.target.value)}
-          placeholder="Type your answer…"
+          placeholder={t("runs.answer.placeholder")}
           disabled={submitting}
           autoFocus
           rows={4}
@@ -309,33 +333,23 @@ export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved:
       {submitErr && <div className="settings-error">{submitErr}</div>}
       <div className="users-form-buttons">
         <button type="button" className="console-btn console-primary" onClick={submit} disabled={submitting || !answer}>
-          {submitting ? "Submitting…" : "Submit answer"}
+          {submitting ? t("runs.answer.submitting") : t("runs.answer.submit")}
         </button>
       </div>
     </div>
   );
 }
 
-// relativeTime / relativeUntil — same shape as in RunList.tsx, kept
-// inline rather than extracted so this page stays self-contained for
-// review.
-function relativeTime(iso: string): string {
-  const t = new Date(iso).getTime();
-  if (!Number.isFinite(t)) return iso;
-  const ms = Date.now() - t;
-  if (ms < 60_000) return `${Math.floor(ms / 1000)}s ago`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
-  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
-  return new Date(iso).toLocaleDateString();
+// relativeTime / relativeUntil — a short age ("5m ago", past a day the date)
+// and a short span ahead ("3h"), in the page's language.
+function relativeTime(iso: string, t: RunsT, date: (d: string) => string): string {
+  const at = new Date(iso).getTime();
+  if (!Number.isFinite(at)) return iso;
+  return shortAgo(t, Date.now() - at) ?? date(iso);
 }
 
-function relativeUntil(iso: string): string {
-  const t = new Date(iso).getTime();
-  if (!Number.isFinite(t)) return "—";
-  const ms = t - Date.now();
-  if (ms <= 0) return "now";
-  if (ms < 60_000) return `${Math.floor(ms / 1000)}s`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m`;
-  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h`;
-  return `${Math.floor(ms / 86_400_000)}d`;
+function relativeUntil(iso: string, t: RunsT): string {
+  const at = new Date(iso).getTime();
+  if (!Number.isFinite(at)) return "—";
+  return shortSpan(t, at - Date.now());
 }

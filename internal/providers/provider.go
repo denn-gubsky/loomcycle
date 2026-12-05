@@ -2015,6 +2015,9 @@ type SurfaceInfo struct {
 	// Reason is why the page went (unexposed | released | idle | lost); set on
 	// EventSurfaceClosed.
 	Reason string `json:"reason,omitempty"`
+	// Fluid is the FluidUI protocol version when the page is a surface the
+	// runtime's shell draws (RFC HM §8); 0, and absent, for any other page.
+	Fluid int `json:"fluid,omitempty"`
 }
 
 // HostWideningEventInfo is the structured payload on EventHostWidened

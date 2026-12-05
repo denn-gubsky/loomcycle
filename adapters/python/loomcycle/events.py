@@ -211,6 +211,7 @@ class SurfaceInfo:
     base_path: str = ""  # the exposure route's prefix
     expires_at: str = ""  # RFC 3339 idle deadline when told; moves with use
     reason: str = ""  # surface_closed: unexposed | released | idle | lost
+    fluid: int = 0  # FluidUI protocol version of a shell-drawn surface (RFC HM); 0 otherwise
 
 
 @dataclass(frozen=True)
@@ -624,6 +625,7 @@ class AgentEvent:
                 base_path=s.base_path,
                 expires_at=s.expires_at.ToJsonString() if s.HasField("expires_at") else "",
                 reason=s.reason,
+                fluid=s.fluid,
             )
         intr: Optional[InterruptionInfo] = None
         if ev.HasField("interruption"):

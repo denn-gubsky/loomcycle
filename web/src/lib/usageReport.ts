@@ -1,3 +1,4 @@
+import { formattersFor, type Formatters } from "@loomcycle/i18n/catalog";
 import type { TokenLimit, UsageAggregate, UsageSpeed } from "../api";
 
 // The Usage dashboard's logic, kept free of React and of the chart library so
@@ -12,34 +13,22 @@ export type Measure = "cost" | "tokens" | "calls" | "audio" | "chars";
 export type Step = "hour" | "day" | "week" | "month";
 export type PeriodPreset = "today" | "7d" | "30d" | "this-month" | "last-month" | "90d" | "ytd" | "custom";
 
-export const TABS: { id: UsageTab; label: string; adminOnly?: boolean }[] = [
-  { id: "overview", label: "overview" },
-  { id: "models", label: "models" },
-  { id: "providers", label: "providers" },
-  { id: "tiers", label: "tiers" },
-  { id: "users", label: "users" },
-  { id: "tenants", label: "tenants", adminOnly: true },
-  { id: "background", label: "background" },
+// The reports, periods and measures; their words are in the catalog
+// (i18n/en/cost.ts: cost.usage.tab.<id>, cost.usage.period.<id>,
+// cost.usage.measure.<id>).
+export const TABS: { id: UsageTab; adminOnly?: boolean }[] = [
+  { id: "overview" },
+  { id: "models" },
+  { id: "providers" },
+  { id: "tiers" },
+  { id: "users" },
+  { id: "tenants", adminOnly: true },
+  { id: "background" },
 ];
 
-export const PRESETS: { id: PeriodPreset; label: string }[] = [
-  { id: "today", label: "today" },
-  { id: "7d", label: "last 7 days" },
-  { id: "30d", label: "last 30 days" },
-  { id: "this-month", label: "this month" },
-  { id: "last-month", label: "last month" },
-  { id: "90d", label: "last 90 days" },
-  { id: "ytd", label: "year to date" },
-  { id: "custom", label: "custom" },
-];
+export const PRESETS: PeriodPreset[] = ["today", "7d", "30d", "this-month", "last-month", "90d", "ytd", "custom"];
 
-export const MEASURES: { id: Measure; label: string }[] = [
-  { id: "cost", label: "cost" },
-  { id: "tokens", label: "tokens" },
-  { id: "calls", label: "calls" },
-  { id: "audio", label: "audio minutes" },
-  { id: "chars", label: "characters" },
-];
+export const MEASURES: Measure[] = ["cost", "tokens", "calls", "audio", "chars"];
 
 // The dimensions a filter chip may hold — every report dimension but tenant,
 // which is the page's focus instead (the server keeps it apart the same way).
@@ -151,24 +140,47 @@ export function measureOf(r: UsageAggregate, m: Measure): number {
   }
 }
 
-export function compact(n: number): string {
-  const a = Math.abs(n);
-  if (a >= 1e9) return (n / 1e9).toFixed(a >= 1e10 ? 0 : 1) + "B";
-  if (a >= 1e6) return (n / 1e6).toFixed(a >= 1e7 ? 0 : 1) + "M";
-  if (a >= 1e3) return (n / 1e3).toFixed(a >= 1e4 ? 0 : 1) + "K";
-  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+// NumberWords is how the page writes a number: the locale's formatters and the
+// unit words beside them. The default is English; the page passes its own
+// (i18n/cost.ts useCostNumbers) so a figure matches the language around it.
+export interface NumberWords {
+  f: Formatters;
+  seconds(value: string): string;
+  millis(value: string): string;
+  minutes(value: string): string;
 }
 
-export function formatMeasure(v: number, m: Measure, currency?: string): string {
+export const EN_NUMBERS: NumberWords = {
+  f: formattersFor("en"),
+  seconds: (v) => `${v} s`,
+  millis: (v) => `${v} ms`,
+  minutes: (v) => `${v} min`,
+};
+
+const fixed = (f: Formatters, v: number, digits: number) =>
+  f.number(v, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+// compact writes a count in the locale's short form: 1.2K, 12K, 3.4M ("1,2 тис."
+// in Ukrainian). One decimal below ten of a unit, none above.
+export function compact(n: number, nw: NumberWords = EN_NUMBERS): string {
+  const a = Math.abs(n);
+  if (a >= 1e3) {
+    const digits = a >= 1e10 || (a >= 1e7 && a < 1e9) || (a >= 1e4 && a < 1e6) ? 0 : 1;
+    return nw.f.number(n, { notation: "compact", minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+  return Number.isInteger(n) ? nw.f.number(n) : fixed(nw.f, n, 1);
+}
+
+export function formatMeasure(v: number, m: Measure, currency?: string, nw: NumberWords = EN_NUMBERS): string {
   switch (m) {
     case "cost": {
       const digits = v !== 0 && Math.abs(v) < 1 ? 4 : 2;
-      return `${v.toFixed(digits)} ${currency || "USD"}`;
+      return `${fixed(nw.f, v, digits)} ${currency || "USD"}`;
     }
     case "audio":
-      return `${v.toFixed(1)} min`;
+      return nw.minutes(fixed(nw.f, v, 1));
     default:
-      return compact(v);
+      return compact(v, nw);
   }
 }
 
@@ -180,30 +192,56 @@ export function formatMeasure(v: number, m: Measure, currency?: string): string 
 export interface DimSpec {
   groupBy: string[];
   key(r: UsageAggregate): string;
-  label(r: UsageAggregate, names?: Map<string, string>): string;
+  label(r: UsageAggregate, names?: Map<string, string>, words?: DimWords): string;
   // The filter a click adds; tenant is returned apart, as it sets the focus.
   click(r: UsageAggregate): { filters?: Filters; tenant?: string };
 }
 
-const plain = (dim: FilterDim, field: (r: UsageAggregate) => string | undefined, empty: string): DimSpec => ({
+// DimWords are the placeholders a row with no value shows. The default is
+// English; the page passes its own translation.
+export interface DimWords {
+  unknownParen: string; // "(unknown)"
+  unknown: string;
+  none: string;
+  defaultTenant: string; // "(default)"
+  noUser: string; // "(no user)"
+  other: string;
+}
+
+export const EN_DIM_WORDS: DimWords = {
+  unknownParen: "(unknown)",
+  unknown: "unknown",
+  none: "none",
+  defaultTenant: "(default)",
+  noUser: "(no user)",
+  other: "other",
+};
+
+// empty is a placeholder word, or a literal: "chat" and "operator" are the wire
+// values an empty purpose and credential source stand for, shown as they are.
+const plain = (
+  dim: FilterDim,
+  field: (r: UsageAggregate) => string | undefined,
+  empty: keyof DimWords | { literal: string },
+): DimSpec => ({
   groupBy: [dim],
   key: (r) => field(r) ?? "",
-  label: (r) => field(r) || empty,
+  label: (r, _names, words = EN_DIM_WORDS) => field(r) || (typeof empty === "string" ? words[empty] : empty.literal),
   click: (r) => ({ filters: { [dim]: [field(r) ?? ""] } }),
 });
 
 export const DIMS = {
-  model: plain("model", (r) => r.model, "(unknown)"),
-  provider: plain("provider", (r) => r.provider, "(unknown)"),
+  model: plain("model", (r) => r.model, "unknownParen"),
+  provider: plain("provider", (r) => r.provider, "unknownParen"),
   tier: plain("tier", (r) => r.tier, "unknown"),
   user_tier: plain("user_tier", (r) => r.user_tier, "none"),
-  purpose: plain("purpose", (r) => r.purpose, "chat"),
+  purpose: plain("purpose", (r) => r.purpose, { literal: "chat" }),
   class: plain("class", (r) => r.class, "unknown"),
-  source: plain("source", (r) => r.credential_source, "operator"),
+  source: plain("source", (r) => r.credential_source, { literal: "operator" }),
   tenant: {
     groupBy: ["tenant"],
     key: (r) => r.tenant_id ?? "",
-    label: (r) => r.tenant_id || "(default)",
+    label: (r, _names, words = EN_DIM_WORDS) => r.tenant_id || words.defaultTenant,
     click: (r) => ({ tenant: r.tenant_id ?? "" }),
   } as DimSpec,
   // A user is shown with its tenant: the same subject may exist in two. user
@@ -211,8 +249,8 @@ export const DIMS = {
   user: {
     groupBy: ["user", "tenant"],
     key: (r) => `${r.tenant_id ?? ""}/${r.user_id ?? ""}`,
-    label: (r, names) => {
-      const who = r.user_id ? (names?.get(r.user_id) ?? r.user_id) : "(no user)";
+    label: (r, names, words = EN_DIM_WORDS) => {
+      const who = r.user_id ? (names?.get(r.user_id) ?? r.user_id) : words.noUser;
       return r.tenant_id ? `${who} · ${r.tenant_id}` : who;
     },
     click: (r) => ({ tenant: r.tenant_id ?? "", filters: { user: [r.user_id ?? ""] } }),
@@ -255,7 +293,13 @@ export function sumBy(rows: UsageAggregate[], spec: DimSpec): Map<string, UsageA
 
 // slices is the donut: the TOP_N largest values of the measure and one
 // "other" holding the rest. Values with nothing to show are dropped.
-export function slices(rows: UsageAggregate[], spec: DimSpec, m: Measure, names?: Map<string, string>): Slice[] {
+export function slices(
+  rows: UsageAggregate[],
+  spec: DimSpec,
+  m: Measure,
+  names?: Map<string, string>,
+  words: DimWords = EN_DIM_WORDS,
+): Slice[] {
   const sums = [...sumBy(rows, spec).values()]
     .map((r) => ({ r, v: measureOf(r, m) }))
     .filter((x) => x.v > 0)
@@ -263,10 +307,10 @@ export function slices(rows: UsageAggregate[], spec: DimSpec, m: Measure, names?
   const total = sums.reduce((s, x) => s + x.v, 0);
   if (total === 0) return [];
   const head = sums.slice(0, TOP_N).map(
-    (x): Slice => ({ key: spec.key(x.r), label: spec.label(x.r, names), value: x.v, share: x.v / total, other: false, row: x.r }),
+    (x): Slice => ({ key: spec.key(x.r), label: spec.label(x.r, names, words), value: x.v, share: x.v / total, other: false, row: x.r }),
   );
   const rest = sums.slice(TOP_N).reduce((s, x) => s + x.v, 0);
-  if (rest > 0) head.push({ key: OTHER_KEY, label: "other", value: rest, share: rest / total, other: true });
+  if (rest > 0) head.push({ key: OTHER_KEY, label: words.other, value: rest, share: rest / total, other: true });
   return head;
 }
 
@@ -279,14 +323,20 @@ export interface SeriesData {
 // series reshapes a bucketed, top-folded report into one point per period with
 // a value per series, every series present at every point (0 when absent), so
 // lines do not jump and stacks do not gap.
-export function series(rows: UsageAggregate[], spec: DimSpec, m: Measure, names?: Map<string, string>): SeriesData {
+export function series(
+  rows: UsageAggregate[],
+  spec: DimSpec,
+  m: Measure,
+  names?: Map<string, string>,
+  words: DimWords = EN_DIM_WORDS,
+): SeriesData {
   const totals = new Map<string, number>();
   const labels = new Map<string, string>();
   const byPeriod = new Map<string, Record<string, number | string>>();
   for (const r of rows) {
     if (!r.period) continue;
     const k = r.other ? OTHER_KEY : spec.key(r);
-    labels.set(k, r.other ? "other" : spec.label(r, names));
+    labels.set(k, r.other ? words.other : spec.label(r, names, words));
     const v = measureOf(r, m);
     totals.set(k, (totals.get(k) ?? 0) + v);
     const p = byPeriod.get(r.period) ?? { period: r.period };
@@ -486,7 +536,8 @@ export function speedByModel(models: UsageSpeed[]): Map<string, UsageSpeed> {
   return out;
 }
 
-export function formatMs(ms: number): string {
+export function formatMs(ms: number, nw: NumberWords = EN_NUMBERS): string {
   if (!ms) return "—";
-  return ms >= 10000 ? `${(ms / 1000).toFixed(0)} s` : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
+  if (ms >= 1000) return nw.seconds(fixed(nw.f, ms / 1000, ms >= 10000 ? 0 : 1));
+  return nw.millis(nw.f.number(Math.round(ms)));
 }

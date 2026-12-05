@@ -1,14 +1,9 @@
 {
   ".": 1,
-  "components": 555,
-  "components/access": 208,
-  "components/activity": 5,
-  "components/console": 1,
-  "pages": 616,
+  "components": 274,
+  "pages": 124,
   "pages/channels": 62,
   "pages/integrations": 17,
   "pages/ontology": 236,
-  "pages/review": 106,
-  "pages/usage": 66,
-  "pages/users": 11
+  "pages/review": 106
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { type LoginGate, parseLoginConfig } from "../lib/uiSession";
 import { REDIRECT_GATE_KINDS, redirectLoginHref } from "../lib/oidcGate";
 import { type UserIdentity, linkErrorMessage, listIdentities, startLink, unlink } from "../lib/identityLinks";
+import { useAccessT } from "../i18n/access";
 
 interface Me {
   subject: string;
@@ -14,6 +15,7 @@ interface Me {
 // sign-in; when the server says so the panel offers "sign in again" through
 // the gate in use, then the person clicks Link once more.
 export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } = {}) {
+  const t = useAccessT();
   const [me, setMe] = useState<Me | null>(null);
   const [gates, setGates] = useState<LoginGate[]>([]);
   const [ids, setIds] = useState<UserIdentity[]>([]);
@@ -58,14 +60,14 @@ export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } 
       return;
     }
     if (r.code === "reauth_required") setNeedReauth(true);
-    setError(linkErrorMessage(r.code));
+    setError(linkErrorMessage(r.code, t));
   };
   const remove = async (gate: string) => {
-    if (!confirm(`Unlink ${label(gate)}? You will no longer be able to sign in with it.`)) return;
+    if (!confirm(t("access.account.links.confirmUnlink", { label: label(gate) }))) return;
     const r = await unlink(me.subject, gate);
     if (!r.ok) {
       if (r.code === "reauth_required") setNeedReauth(true);
-      setError(r.code === "reauth_required" ? linkErrorMessage(r.code) : r.message);
+      setError(r.code === "reauth_required" ? linkErrorMessage(r.code, t) : r.message);
       return;
     }
     if (gate === me.gate) {
@@ -81,12 +83,12 @@ export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } 
     <>
       {linked && (
         <div className="settings-flash" role="status">
-          Linked {label(linked)}.
+          {t("access.account.links.linked", { label: label(linked) })}
         </div>
       )}
       {linkError && (
         <div className="settings-error" role="alert">
-          {linkErrorMessage(linkError)}
+          {linkErrorMessage(linkError, t)}
         </div>
       )}
       {error && (
@@ -97,15 +99,15 @@ export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } 
       {needReauth && current && REDIRECT_GATE_KINDS.includes(current.kind) && (
         <p>
           <a className="console-btn" href={redirectLoginHref(current.name, "/ui/account", true)}>
-            Sign in again with {current.label}
+            {t("access.account.links.signInAgainWith", { label: current.label })}
           </a>
         </p>
       )}
       {needReauth && (!current || !REDIRECT_GATE_KINDS.includes(current.kind)) && (
-        <p className="settings-muted">Sign out and sign in again, then link the account within a few minutes.</p>
+        <p className="settings-muted">{t("access.account.links.signOutAndIn")}</p>
       )}
-      <div className="console-section-label">you can sign in with</div>
-      {ids.length === 0 && <p className="settings-muted">No linked sign-in yet.</p>}
+      <div className="console-section-label">{t("access.account.links.youCanSignInWith")}</div>
+      {ids.length === 0 && <p className="settings-muted">{t("access.account.links.none")}</p>}
       <table className="settings-table">
         <tbody>
           {ids.map((i) => (
@@ -115,7 +117,7 @@ export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } 
               <td className="settings-row-actions">
                 {gates.find((g) => g.name === i.gate)?.kind !== "password" && (
                   <button type="button" className="console-btn" onClick={() => void remove(i.gate)}>
-                    Unlink
+                    {t("access.account.links.unlink")}
                   </button>
                 )}
               </td>
@@ -125,11 +127,11 @@ export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } 
       </table>
       {linkable.length > 0 && (
         <>
-          <div className="console-section-label">link another</div>
+          <div className="console-section-label">{t("access.account.links.linkAnother")}</div>
           <div className="account-actions">
             {linkable.map((g) => (
               <button key={g.name} type="button" className="console-btn" onClick={() => void link(g.name)}>
-                Link {g.label}
+                {t("access.account.links.link", { label: g.label })}
               </button>
             ))}
           </div>

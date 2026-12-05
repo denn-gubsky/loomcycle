@@ -6,7 +6,9 @@ import { usePrincipal } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import TenantCombobox from "../components/TenantCombobox";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
-import { SCOPES, groupLimits, limitKey, limitLabel, limitState, scopeOf, usedShare, type LimitScope } from "./limits/model";
+import { SCOPES, groupLimits, limitKey, limitLabelWith, limitState, scopeOf, usedShare, type LimitScope } from "./limits/model";
+import { useFormat } from "@loomcycle/i18n";
+import { limitWords, useCostT, type CostT } from "../i18n/cost";
 
 // LimitsView — GET/PUT/DELETE /v1/_limits (RFC AW Phase 1).
 //
@@ -41,7 +43,9 @@ function TokenAmountInput({
   placeholder?: string;
   disabled?: boolean;
 }) {
-  const hint = amountHint(value);
+  const t = useCostT();
+  const f = useFormat();
+  const hint = amountHint(value, f);
   return (
     <div className="limits-amount">
       <input
@@ -51,19 +55,32 @@ function TokenAmountInput({
         autoComplete="off"
         spellCheck={false}
         placeholder={placeholder}
-        title="A number or shorthand: 500K, 5M, 2G. Empty = unlimited."
+        title={t("cost.limits.amountTitle")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
       />
       {hint && (
         <span className={"limits-amount-hint" + (hint.invalid ? " invalid" : "")}>
-          {hint.text}
+          {hint.invalid ? t("cost.limits.notANumber") : hint.text}
         </span>
       )}
     </div>
   );
 }
+
+// useLimitLabel is limitLabel in the page's words.
+function useLimitLabel(): (r: TokenLimit) => string {
+  const t = useCostT();
+  return useMemo(() => limitLabelWith(limitWords(t)), [t]);
+}
+
+const scopeLabel = (t: CostT, id: LimitScope) => t(`cost.limits.scope.${id}.label`);
+const scopeAbout = (t: CostT, id: LimitScope) => t(`cost.limits.scope.${id}.about`);
+// scopeValue names one budget's scope; a scope the page does not know (a newer
+// server's) shows as it came.
+const scopeValue = (t: CostT, scope: string) =>
+  (SCOPE_IDS as readonly string[]).includes(scope) ? t(`cost.limits.scopeValue.${scope as Scope}`) : scope;
 
 type Selection = { kind: "limit"; key: string } | { kind: "scope"; id: LimitScope } | { kind: "new"; scope?: LimitScope } | null;
 
@@ -81,6 +98,9 @@ export default function LimitsView() {
   // principal is open mode, which is admin-equivalent.
   const principal = usePrincipal();
   const isAdmin = !principal || principal.is_admin;
+  const t = useCostT();
+  const f = useFormat();
+  const limitLabel = useLimitLabel();
 
   const fetchLimits = useCallback(async (focus?: string) => {
     setLoading(true);
@@ -125,17 +145,15 @@ export default function LimitsView() {
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <span className="console-tree-count">
-          {total} budget{total === 1 ? "" : "s"}
-        </span>
+        <span className="console-tree-count">{t("cost.limits.count", { count: total })}</span>
         <div className="console-toolbar-actions">
           <button
             type="button"
             className="console-btn console-icon-btn"
             onClick={() => void reload()}
             disabled={loading}
-            title="Reload the budgets"
-            aria-label="Reload the budgets"
+            title={t("cost.limits.reload")}
+            aria-label={t("cost.limits.reload")}
           >
             ↻
           </button>
@@ -143,24 +161,24 @@ export default function LimitsView() {
             type="button"
             className="console-btn console-primary"
             onClick={() => setSelection({ kind: "new", scope: selection?.kind === "scope" ? selection.id : selected ? scopeOf(selected) : undefined })}
-            title="Set a budget"
+            title={t("cost.limits.newTitle")}
           >
-            + New
+            {t("cost.limits.new")}
           </button>
-          <CollapseButton label="budget list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("cost.limits.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by tenant or user…"
-          aria-label="Filter budgets by tenant or user"
+          placeholder={t("cost.limits.filterPlaceholder")}
+          aria-label={t("cost.limits.filterAria")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Budgets" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("cost.limits.treeAria")} onKeyDown={treeKeyDown}>
           {SCOPES.map((sec) => {
             const list = groups[sec.id];
             if (list.length === 0) return null;
@@ -176,10 +194,10 @@ export default function LimitsView() {
                 selected={scopeSelected}
                 onSelect={() => setSelection({ kind: "scope", id: sec.id })}
                 tabbable={scopeSelected}
-                name={sec.label}
-                title={sec.about}
+                name={scopeLabel(t, sec.id)}
+                title={scopeAbout(t, sec.id)}
                 count={
-                  <span className="etree-count" aria-label={`${list.length} budgets`}>
+                  <span className="etree-count" aria-label={t("cost.limits.count", { count: list.length })}>
                     {list.length}
                   </span>
                 }
@@ -200,18 +218,22 @@ export default function LimitsView() {
                       onSelect={() => setSelection({ kind: "limit", key })}
                       tabbable={isSel}
                       name={limitLabel(r)}
-                      title={`${limitLabel(r)} — ${fmtTokens(r.used)} used this month${cap != null ? ` of ${fmtTokens(cap)}` : ""}`}
+                      title={
+                        cap != null
+                          ? t("cost.limits.rowTitleOf", { label: limitLabel(r), used: fmtTokens(r.used, f), cap: fmtTokens(cap, f) })
+                          : t("cost.limits.rowTitle", { label: limitLabel(r), used: fmtTokens(r.used, f) })
+                      }
                       marks={
                         <span className="etree-marks">
                           {r.scope === "user" && r.tenant_id && <span className="console-mark">{r.tenant_id}</span>}
-                          {st === "hard" && <span className="console-mark limits-mark-hard">over hard</span>}
-                          {st === "soft" && <span className="console-mark console-mark-warn">over soft</span>}
+                          {st === "hard" && <span className="console-mark limits-mark-hard">{t("cost.limits.overHard")}</span>}
+                          {st === "soft" && <span className="console-mark console-mark-warn">{t("cost.limits.overSoft")}</span>}
                         </span>
                       }
                       count={
                         <span className="etree-count">
-                          {fmtTokens(r.used)}
-                          {cap != null ? ` / ${fmtTokens(cap)}` : ""}
+                          {fmtTokens(r.used, f)}
+                          {cap != null ? ` / ${fmtTokens(cap, f)}` : ""}
                         </span>
                       }
                     />
@@ -221,10 +243,10 @@ export default function LimitsView() {
             );
           })}
         </ul>
-        {rows && total === 0 && <p className="console-tree-note">no budgets set — every scope is unlimited</p>}
+        {rows && total === 0 && <p className="console-tree-note">{t("cost.limits.none")}</p>}
         {filtering && total > 0 && SCOPES.every((s) => groups[s.id].length === 0) && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("cost.limits.noMatch")}
           </p>
         )}
       </div>
@@ -263,15 +285,19 @@ export default function LimitsView() {
     detail = (
       <div className="console-detail">
         <DetailHeader
-          crumbs={sec ? [{ label: "Limits", onClick: () => setSelection(null) }, { label: sec.label }] : [{ label: "Limits" }]}
+          crumbs={
+            sec
+              ? [{ label: t("cost.limits.title"), onClick: () => setSelection(null) }, { label: scopeLabel(t, sec.id) }]
+              : [{ label: t("cost.limits.title") }]
+          }
           actions={
             <button type="button" className="console-primary" onClick={() => setSelection({ kind: "new", scope: sec?.id })}>
-              + New budget
+              {t("cost.limits.newBudget")}
             </button>
           }
         />
         <div className="console-detail-body">
-          {sec && <p className="settings-help">{sec.about}</p>}
+          {sec && <p className="settings-help">{scopeAbout(t, sec.id)}</p>}
           <LimitsAbout />
         </div>
       </div>
@@ -281,11 +307,11 @@ export default function LimitsView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Limits</h2>
-        <span className="settings-muted">monthly token budgets · calendar month, UTC</span>
+        <h2>{t("cost.limits.title")}</h2>
+        <span className="settings-muted">{t("cost.limits.subtitle")}</span>
         {isAdmin && (
           <label className="limits-tenant">
-            tenant
+            {t("cost.limits.tenant")}
             <TenantCombobox
               value={tenant}
               onChange={setTenant}
@@ -295,7 +321,7 @@ export default function LimitsView() {
                 void fetchLimits(t);
               }}
               enabled={isAdmin}
-              placeholder="(all — admin focus)"
+              placeholder={t("cost.limits.tenantAll")}
             />
           </label>
         )}
@@ -309,7 +335,7 @@ export default function LimitsView() {
         storageKey="loomcycle.split.limits"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="budget list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("cost.limits.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -319,12 +345,19 @@ export default function LimitsView() {
 }
 
 function LimitsAbout() {
+  const t = useCostT();
+  const f = useFormat();
   return (
     <p className="settings-help">
-      Per-scope monthly token budgets — a <code>soft</code> warning and a <code>hard</code> cap (the run that
-      crosses it finishes; the next is refused). Set a ceiling against each scope&rsquo;s live month-to-date usage.
-      Amounts accept <code>K</code>/<code>M</code>/<code>G</code> shorthand (e.g. <code>5M</code> = 5,000,000); an
-      empty ceiling is unlimited.
+      {t.rich("cost.limits.about", {
+        soft: <code>{"soft"}</code>,
+        hard: <code>{"hard"}</code>,
+        k: <code>{"K"}</code>,
+        m: <code>{"M"}</code>,
+        g: <code>{"G"}</code>,
+        example: <code>{"5M"}</code>,
+        value: f.number(5_000_000),
+      })}
     </p>
   );
 }
@@ -348,6 +381,9 @@ function LimitDetail({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState(false);
+  const t = useCostT();
+  const f = useFormat();
+  const limitLabel = useLimitLabel();
 
   // Re-sync the drafts when the persisted row changes under us (a refresh after
   // this or another operator's write). Keyed on the values, not the object.
@@ -366,7 +402,7 @@ function LimitDetail({
     const softV = parseTokenAmount(soft);
     const hardV = parseTokenAmount(hard);
     if (softV === undefined || hardV === undefined) {
-      setErr("enter a number or shorthand like 500K, 5M, 2G");
+      setErr(t("cost.limits.enterAmount"));
       return;
     }
     setBusy(true);
@@ -390,7 +426,7 @@ function LimitDetail({
   };
 
   const remove = async () => {
-    if (!confirm(`Remove the ${row.scope} budget for ${limitLabel(row)}? The scope becomes unlimited.`)) return;
+    if (!confirm(t("cost.limits.confirmRemove", { scope: scopeValue(t, row.scope), label: limitLabel(row) }))) return;
     setBusy(true);
     setErr("");
     try {
@@ -408,41 +444,41 @@ function LimitDetail({
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: sec.label, onClick: onSelectScope }, { label: limitLabel(row) }]}
+        crumbs={[{ label: scopeLabel(t, sec.id), onClick: onSelectScope }, { label: limitLabel(row) }]}
         actions={
           <>
             <button type="button" className="console-primary" onClick={() => void save()} disabled={busy || !dirty}>
-              {busy ? "…" : "Save"}
+              {busy ? "…" : t("cost.limits.save")}
             </button>
             <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-              Remove
+              {t("cost.limits.remove")}
             </button>
           </>
         }
       />
       <div className="console-detail-body">
         {err && <div className="settings-error">{err}</div>}
-        {saved && !dirty && <div className="settings-flash">saved</div>}
+        {saved && !dirty && <div className="settings-flash">{t("cost.limits.saved")}</div>}
         <MetaGrid
           rows={[
-            ["scope", row.scope],
-            ["tenant", row.scope === "operator" ? null : <code key="t">{row.tenant_id || "(shared)"}</code>],
-            ["user", row.scope === "user" ? <code key="u">{row.scope_id}</code> : null],
-            ["used this month", fmtTokens(row.used)],
+            [t("cost.limits.field.scope"), scopeValue(t, row.scope)],
+            [t("cost.limits.field.tenant"), row.scope === "operator" ? null : <code key="t">{row.tenant_id || t("cost.limits.shared")}</code>],
+            [t("cost.limits.field.user"), row.scope === "user" ? <code key="u">{row.scope_id}</code> : null],
+            [t("cost.limits.field.used"), fmtTokens(row.used, f)],
             [
-              "state",
+              t("cost.limits.field.state"),
               st === "hard" ? (
-                <span key="s" className="status-pill acl-pill-deny">over the hard ceiling — new runs are refused</span>
+                <span key="s" className="status-pill acl-pill-deny">{t("cost.limits.state.hard")}</span>
               ) : st === "soft" ? (
-                <span key="s" className="status-pill status-warn">over the soft ceiling — runs warn</span>
+                <span key="s" className="status-pill status-warn">{t("cost.limits.state.soft")}</span>
               ) : st === "none" ? (
-                "no ceiling set"
+                t("cost.limits.state.none")
               ) : (
-                <span key="s" className="status-pill status-ok">within budget</span>
+                <span key="s" className="status-pill status-ok">{t("cost.limits.state.ok")}</span>
               ),
             ],
-            ["updated", row.updated_at ? new Date(row.updated_at).toLocaleString() : null],
-            ["updated by", row.updated_by ?? null],
+            [t("cost.limits.field.updated"), row.updated_at ? f.dateTime(row.updated_at) : null],
+            [t("cost.limits.field.updatedBy"), row.updated_by ?? null],
           ]}
         />
         {share != null && (
@@ -452,20 +488,20 @@ function LimitDetail({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(share * 100)}
-            aria-label="month-to-date use against the ceiling"
+            aria-label={t("cost.limits.meterAria")}
           >
             <span style={{ width: `${share * 100}%` }} />
           </div>
         )}
-        <div className="console-section-label">ceilings</div>
+        <div className="console-section-label">{t("cost.limits.ceilings")}</div>
         <div className="limits-ceilings">
           <label>
-            <span>soft — warn</span>
-            <TokenAmountInput value={soft} onChange={setSoft} placeholder="∞ (unlimited)" disabled={busy} />
+            <span>{t("cost.limits.soft")}</span>
+            <TokenAmountInput value={soft} onChange={setSoft} placeholder={t("cost.limits.unlimited")} disabled={busy} />
           </label>
           <label>
-            <span>hard — refuse new runs</span>
-            <TokenAmountInput value={hard} onChange={setHard} placeholder="∞ (unlimited)" disabled={busy} />
+            <span>{t("cost.limits.hard")}</span>
+            <TokenAmountInput value={hard} onChange={setHard} placeholder={t("cost.limits.unlimited")} disabled={busy} />
           </label>
         </div>
         <LimitsAbout />
@@ -497,6 +533,7 @@ function AddLimitForm({
   const [hard, setHard] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const t = useCostT();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -504,7 +541,7 @@ function AddLimitForm({
     const softV = parseTokenAmount(soft);
     const hardV = parseTokenAmount(hard);
     if (softV === undefined || hardV === undefined) {
-      setErr("enter a number or shorthand like 500K, 5M, 2G");
+      setErr(t("cost.limits.enterAmount"));
       return;
     }
     setBusy(true);
@@ -518,7 +555,7 @@ function AddLimitForm({
       }
       if (scope === "user") {
         if (!scopeId.trim()) {
-          setErr("the user subject is required for a user budget");
+          setErr(t("cost.limits.userRequired"));
           setBusy(false);
           return;
         }
@@ -535,51 +572,51 @@ function AddLimitForm({
 
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Limits", onClick: onCancel }, { label: "new budget" }]} />
+      <DetailHeader crumbs={[{ label: t("cost.limits.title"), onClick: onCancel }, { label: t("cost.limits.newCrumb") }]} />
       <form className="console-detail-body users-form" onSubmit={submit}>
         <label>
-          <span>scope</span>
+          <span>{t("cost.limits.field.scope")}</span>
           <select value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
             {SCOPE_IDS.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {scopeValue(t, s)}
               </option>
             ))}
           </select>
         </label>
         {scope !== "operator" && (
           <label>
-            <span>tenant</span>
+            <span>{t("cost.limits.field.tenant")}</span>
             <input
               type="text"
-              placeholder={tenantFocus ? `tenant (${tenantFocus})` : "tenant id"}
+              placeholder={tenantFocus ? t("cost.limits.tenantFocus", { tenant: tenantFocus }) : t("cost.limits.tenantId")}
               value={tenantId}
               onChange={(e) => setTenantId(e.target.value)}
-              title="Tenant id (admin). Leave blank as a tenant operator — stamped from your identity."
+              title={t("cost.limits.tenantTitle")}
             />
           </label>
         )}
         {scope === "user" && (
           <label>
-            <span>user subject</span>
+            <span>{t("cost.limits.userSubject")}</span>
             <input type="text" value={scopeId} onChange={(e) => setScopeId(e.target.value)} />
           </label>
         )}
         <label>
-          <span>soft — warn</span>
-          <TokenAmountInput value={soft} onChange={setSoft} placeholder="∞ (unlimited)" disabled={busy} />
+          <span>{t("cost.limits.soft")}</span>
+          <TokenAmountInput value={soft} onChange={setSoft} placeholder={t("cost.limits.unlimited")} disabled={busy} />
         </label>
         <label>
-          <span>hard — refuse new runs</span>
-          <TokenAmountInput value={hard} onChange={setHard} placeholder="∞ (unlimited)" disabled={busy} />
+          <span>{t("cost.limits.hard")}</span>
+          <TokenAmountInput value={hard} onChange={setHard} placeholder={t("cost.limits.unlimited")} disabled={busy} />
         </label>
         {err && <div className="settings-error">{err}</div>}
         <div className="users-form-buttons">
           <button type="submit" className="console-btn console-primary" disabled={busy}>
-            {busy ? "…" : "Set budget"}
+            {busy ? "…" : t("cost.limits.setBudget")}
           </button>
           <button type="button" className="console-btn" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t("cost.limits.cancel")}
           </button>
         </div>
       </form>

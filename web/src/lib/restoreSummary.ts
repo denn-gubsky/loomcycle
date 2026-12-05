@@ -4,6 +4,7 @@
 // its literal credentials. Shown under "restored" those read as successes, so
 // they get their own line. The CLI (`loomcycle restore`) splits the map the
 // same way.
+import { englishSystemT, type SystemT } from "../i18n/system";
 
 export interface RestoreSummary {
   // The counts of rows written, as one line.
@@ -16,7 +17,7 @@ export function isHeldBack(key: string): boolean {
   return key.endsWith("_refused") || key === "defs_disabled_for_credentials";
 }
 
-export function summarizeRestore(counts: Record<string, number>): RestoreSummary {
+export function summarizeRestore(counts: Record<string, number>, t: SystemT = englishSystemT): RestoreSummary {
   const written: string[] = [];
   const held: string[] = [];
   for (const k of Object.keys(counts).sort()) {
@@ -26,11 +27,13 @@ export function summarizeRestore(counts: Record<string, number>): RestoreSummary
   }
   let restored: string;
   if (written.length > 0) {
-    restored = `restored: ${written.join(", ")}`;
+    restored = t("system.snapshots.restore.restored", { counts: written.join(", ") });
   } else if (held.length > 0) {
-    restored = "restored: no new rows";
+    restored = t("system.snapshots.restore.noNewRows");
   } else {
-    restored = "restored (0 new rows — every section was already in the store)";
+    restored = t("system.snapshots.restore.nothingNew");
   }
-  return held.length > 0 ? { restored, notRestored: `not restored: ${held.join(", ")}` } : { restored };
+  return held.length > 0
+    ? { restored, notRestored: t("system.snapshots.restore.notRestored", { counts: held.join(", ") }) }
+    : { restored };
 }

@@ -106,3 +106,37 @@ func names(g []InertToolGrant) []string {
 	}
 	return out
 }
+
+// RFC HM: Surface is inert without the workspace block's surface grant, or
+// without the Workspace tool that opens the workspace it shows on.
+func TestInertToolGrants_SurfaceNeedsItsGrantAndTheWorkspaceTool(t *testing.T) {
+	granted := &AgentWorkspace{Ops: []string{"exec"}, Open: true, Link: true, Expose: true, Surface: true}
+	for _, tc := range []struct {
+		name string
+		def  AgentDef
+		gate string
+	}{
+		{"no workspace block", AgentDef{Tools: []string{"Workspace", "Surface"}, Workspace: &AgentWorkspace{Ops: []string{"exec"}, Open: true}}, "workspace.surface"},
+		{"no block at all", AgentDef{Tools: []string{"Surface"}}, "workspace.surface"},
+		{"no Workspace tool", AgentDef{Tools: []string{"Surface"}, Workspace: granted}, "tools"},
+		{"granted", AgentDef{Tools: []string{"Workspace", "Surface"}, Workspace: granted}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []InertToolGrant
+			for _, g := range InertToolGrants(tc.def) {
+				if g.Tool == "Surface" {
+					got = append(got, g)
+				}
+			}
+			if tc.gate == "" {
+				if len(got) != 0 {
+					t.Fatalf("reported %+v, want nothing", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Gate != tc.gate {
+				t.Fatalf("reported %+v, want one with gate %q", got, tc.gate)
+			}
+		})
+	}
+}

@@ -12,6 +12,8 @@ import {
 } from "../api";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { useFormat } from "@loomcycle/i18n";
+import { useCostT, type CostT } from "../i18n/cost";
 
 // RoutingView — GET /v1/_routing.
 //
@@ -60,7 +62,7 @@ export function providerUses(resp: RoutingResponse, provider: string): { userTie
   return out;
 }
 
-const userTierLabel = (name: string) => name || "default routing";
+const userTierLabel = (t: CostT, name: string) => name || t("cost.routing.defaultRouting");
 
 type Selection =
   | { kind: "usertier"; name: string }
@@ -92,6 +94,8 @@ export default function RoutingView() {
   const [selection, setSelection] = useState<Selection>(null);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.routing.collapsed.tree");
+  const t = useCostT();
+  const f = useFormat();
 
   const fetchRouting = useCallback(async () => {
     setLoading(true);
@@ -157,24 +161,26 @@ export default function RoutingView() {
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <span className="console-tree-count">{resp ? `as of ${new Date(resp.generated_at).toLocaleTimeString()}` : "loading…"}</span>
+        <span className="console-tree-count">
+          {resp ? t("cost.routing.asOf", { time: f.time(resp.generated_at, true) }) : t("cost.routing.loading")}
+        </span>
         <div className="console-toolbar-actions">
           <button
             type="button"
             className="console-btn console-icon-btn"
             onClick={() => void fetchRouting()}
             disabled={loading}
-            title="Resolve the routing again"
-            aria-label="Resolve the routing again"
+            title={t("cost.routing.reload")}
+            aria-label={t("cost.routing.reload")}
           >
             ↻
           </button>
-          <CollapseButton label="routing tree" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("cost.routing.tree")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
         {resp && (
-          <ul className="etree" role="tree" aria-label="Routing" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("cost.routing.treeAria")} onKeyDown={treeKeyDown}>
             {sorted.map((ut) => {
               const k = `ut:${ut.name}`;
               return (
@@ -188,20 +194,26 @@ export default function RoutingView() {
                   selected={key === k}
                   onSelect={() => setSelection({ kind: "usertier", name: ut.name })}
                   tabbable={key === k}
-                  name={ut.name ? `user tier ${ut.name}` : "default routing"}
+                  name={ut.name ? t("cost.routing.userTier", { name: ut.name }) : t("cost.routing.defaultRouting")}
                 >
-                  {ut.tiers.map((t) => {
-                    const now = runsNow(t);
-                    const hasAvail = (t.cascade ?? []).some((c) => c.available !== undefined);
+                  {ut.tiers.map((tr) => {
+                    const now = runsNow(tr);
+                    const hasAvail = (tr.cascade ?? []).some((c) => c.available !== undefined);
                     return leaf(
-                      { kind: "tier", userTier: ut.name, tier: t.tier },
+                      { kind: "tier", userTier: ut.name, tier: tr.tier },
                       {
-                        name: t.tier,
-                        title: now ? `${t.tier} runs ${now.model} (${now.provider})` : `${t.tier}: nothing available`,
+                        name: tr.tier,
+                        title: now
+                          ? t("cost.routing.tierRuns", { tier: tr.tier, model: now.model, provider: now.provider })
+                          : t("cost.routing.tierNothing", { tier: tr.tier }),
                         icon: hasAvail ? <span className={`routing-dot ${now ? "up" : "down"}`} /> : undefined,
                         count: (
                           <span className="etree-count routing-tree-model" title={now ? `${now.model} · ${now.provider}` : undefined}>
-                            {now ? now.model : (t.cascade ?? []).length === 0 ? "no candidates" : "none available"}
+                            {now
+                              ? now.model
+                              : (tr.cascade ?? []).length === 0
+                                ? t("cost.routing.noCandidates")
+                                : t("cost.routing.noneAvailable")}
                           </span>
                         ),
                       },
@@ -220,7 +232,7 @@ export default function RoutingView() {
                 selected={key === "s:providers"}
                 onSelect={() => setSelection({ kind: "section", id: "providers" })}
                 tabbable={key === "s:providers"}
-                name="providers"
+                name={t("cost.routing.providers")}
                 count={<span className="etree-count">{resp.providers.length}</span>}
               >
                 {resp.providers.map((p) => {
@@ -232,7 +244,7 @@ export default function RoutingView() {
                       icon: <span className={`routing-dot ${up ? "up" : "down"}`} />,
                       marks: p.excluded ? (
                         <span className="etree-marks">
-                          <span className="console-mark console-mark-warn">excluded</span>
+                          <span className="console-mark console-mark-warn">{t("cost.routing.excluded")}</span>
                         </span>
                       ) : undefined,
                     },
@@ -250,27 +262,27 @@ export default function RoutingView() {
                 selected={key === "s:services"}
                 onSelect={() => setSelection({ kind: "section", id: "services" })}
                 tabbable={key === "s:services"}
-                name="services"
+                name={t("cost.routing.services")}
               >
                 {resp.search && resp.search.length > 0
-                  ? leaf({ kind: "search" }, { name: "web search", count: <span className="etree-count">{resp.search.find((s) => s.selected)?.provider ?? ""}</span> })
+                  ? leaf({ kind: "search" }, { name: t("cost.routing.webSearch"), count: <span className="etree-count">{resp.search.find((s) => s.selected)?.provider ?? ""}</span> })
                   : null}
                 {resp.embedder
                   ? leaf(
                       { kind: "embedder" },
                       {
-                        name: "embedder",
+                        name: t("cost.routing.embedder"),
                         icon: <span className={`routing-dot ${resp.embedder.state === "ok" ? "up" : resp.embedder.state === "failing" ? "down" : "warn"}`} />,
                         count: <span className="etree-count routing-tree-model">{resp.embedder.model ?? resp.embedder.alias ?? ""}</span>,
                       },
                     )
                   : null}
-                {resp.decision ? leaf({ kind: "decision" }, { name: "decision", count: <span className="etree-count">{(resp.decision.models ?? []).length}</span> }) : null}
+                {resp.decision ? leaf({ kind: "decision" }, { name: t("cost.routing.decision"), count: <span className="etree-count">{(resp.decision.models ?? []).length}</span> }) : null}
               </TreeItem>
             )}
           </ul>
         )}
-        {resp && resp.user_tiers.length === 0 && <p className="console-tree-note">no tiers configured</p>}
+        {resp && resp.user_tiers.length === 0 && <p className="console-tree-note">{t("cost.routing.noTiers")}</p>}
       </div>
     </div>
   );
@@ -279,18 +291,16 @@ export default function RoutingView() {
   if (resp) {
     const legend = hasAvailability && <Legend services={!!(resp.embedder || resp.decision)} />;
     const note = resp.operator_key_restricted && (
-      <p className="routing-tenant-note">
-        Operator API keys are not available to your tenant — only providers you have your own credentials for are shown.
-      </p>
+      <p className="routing-tenant-note">{t("cost.routing.restricted")}</p>
     );
     if (selection?.kind === "usertier") {
       const ut = sorted.find((u) => u.name === selection.name);
       detail = ut && (
-        <Detail crumbs={[{ label: "Routing", onClick: () => setSelection(null) }, { label: userTierLabel(ut.name) }]}>
+        <Detail crumbs={[{ label: t("cost.routing.title"), onClick: () => setSelection(null) }, { label: userTierLabel(t, ut.name) }]}>
           {note}
           <div className="routing-tier-grid">
-            {ut.tiers.map((t) => (
-              <TierCard key={t.tier} tier={t} onOpen={() => setSelection({ kind: "tier", userTier: ut.name, tier: t.tier })} />
+            {ut.tiers.map((tr) => (
+              <TierCard key={tr.tier} tier={tr} onOpen={() => setSelection({ kind: "tier", userTier: ut.name, tier: tr.tier })} />
             ))}
           </div>
           {legend}
@@ -298,25 +308,25 @@ export default function RoutingView() {
       );
     } else if (selection?.kind === "tier") {
       const ut = sorted.find((u) => u.name === selection.userTier);
-      const t = ut?.tiers.find((x) => x.tier === selection.tier);
-      const now = t && runsNow(t);
-      detail = t && (
+      const tr = ut?.tiers.find((x) => x.tier === selection.tier);
+      const now = tr && runsNow(tr);
+      detail = tr && (
         <Detail
           crumbs={[
-            { label: userTierLabel(selection.userTier), onClick: () => setSelection({ kind: "usertier", name: selection.userTier }) },
-            { label: t.tier },
+            { label: userTierLabel(t, selection.userTier), onClick: () => setSelection({ kind: "usertier", name: selection.userTier }) },
+            { label: tr.tier },
           ]}
         >
           <MetaGrid
             rows={[
-              ["runs now", now ? <code key="m">{now.model}</code> : "nothing available"],
-              ["provider", now ? now.provider : null],
-              ["candidates", String((t.cascade ?? []).length)],
+              [t("cost.routing.field.runsNow"), now ? <code key="m">{now.model}</code> : t("cost.routing.nothingAvailable")],
+              [t("cost.routing.field.provider"), now ? now.provider : null],
+              [t("cost.routing.field.candidates"), f.number((tr.cascade ?? []).length)],
             ]}
           />
-          <div className="console-section-label">cascade — tried top first</div>
+          <div className="console-section-label">{t("cost.routing.cascade")}</div>
           <ol className="routing-cascade routing-cascade-detail">
-            {(t.cascade ?? []).map((c, i) => (
+            {(tr.cascade ?? []).map((c, i) => (
               <CandidateRow key={`${c.provider}/${c.model}/${i}`} c={c} withState />
             ))}
           </ol>
@@ -328,9 +338,14 @@ export default function RoutingView() {
       detail = p && <ProviderDetail p={p} resp={resp} onSelectSection={() => setSelection({ kind: "section", id: "providers" })} onOpenTier={(userTier, tier) => setSelection({ kind: "tier", userTier, tier })} />;
     } else if (selection?.kind === "search" && resp.search) {
       detail = (
-        <Detail crumbs={[{ label: "services", onClick: () => setSelection({ kind: "section", id: "services" }) }, { label: "web search" }]}>
+        <Detail
+          crumbs={[
+            { label: t("cost.routing.services"), onClick: () => setSelection({ kind: "section", id: "services" }) },
+            { label: t("cost.routing.webSearch") },
+          ]}
+        >
           <div className="routing-tier-card">
-            <div className="routing-tier-title">web search</div>
+            <div className="routing-tier-title">{t("cost.routing.webSearch")}</div>
             <ol className="routing-cascade">
               {resp.search.map((sp, i) => (
                 <SearchRow key={`${sp.provider}/${i}`} sp={sp} />
@@ -342,14 +357,24 @@ export default function RoutingView() {
       );
     } else if (selection?.kind === "embedder" && resp.embedder) {
       detail = (
-        <Detail crumbs={[{ label: "services", onClick: () => setSelection({ kind: "section", id: "services" }) }, { label: "embedder" }]}>
+        <Detail
+          crumbs={[
+            { label: t("cost.routing.services"), onClick: () => setSelection({ kind: "section", id: "services" }) },
+            { label: t("cost.routing.embedder") },
+          ]}
+        >
           <EmbedderCard e={resp.embedder} />
           {legend}
         </Detail>
       );
     } else if (selection?.kind === "decision" && resp.decision) {
       detail = (
-        <Detail crumbs={[{ label: "services", onClick: () => setSelection({ kind: "section", id: "services" }) }, { label: "decision" }]}>
+        <Detail
+          crumbs={[
+            { label: t("cost.routing.services"), onClick: () => setSelection({ kind: "section", id: "services" }) },
+            { label: t("cost.routing.decision") },
+          ]}
+        >
           <DecisionCard d={resp.decision} />
           {legend}
         </Detail>
@@ -357,14 +382,20 @@ export default function RoutingView() {
     } else {
       const sec = selection?.kind === "section" ? selection.id : undefined;
       detail = (
-        <Detail crumbs={sec ? [{ label: "Routing", onClick: () => setSelection(null) }, { label: sec }] : [{ label: "Routing" }]}>
+        <Detail
+          crumbs={
+            sec
+              ? [{ label: t("cost.routing.title"), onClick: () => setSelection(null) }, { label: t(`cost.routing.${sec}`) }]
+              : [{ label: t("cost.routing.title") }]
+          }
+        >
           {note}
           <p className="settings-help">
             {sec === "providers"
-              ? "Every configured provider, and whether routing can reach it right now. Select one to see where it is used."
+              ? t("cost.routing.help.providers")
               : sec === "services"
-                ? "The web-search cascade and the service models: the memory embedder and the decision models."
-                : "The provider & model each tier resolves to right now — top choice first, then the fallback cascade. Select a user tier to see its tiers side by side, or a tier for its whole cascade."}
+                ? t("cost.routing.help.services")
+                : t("cost.routing.help.overview")}
           </p>
           {sec === "providers" && resp.providers && (
             <div className="routing-providers">
@@ -376,7 +407,11 @@ export default function RoutingView() {
                     key={p.provider}
                     className={`routing-provider-chip ${up ? "up" : "down"}`}
                     onClick={() => setSelection({ kind: "provider", name: p.provider })}
-                    title={p.excluded ? "excluded from routing" : p.last_error || (up ? "reachable" : "unreachable")}
+                    title={
+                      p.excluded
+                        ? t("cost.routing.excludedFromRouting")
+                        : p.last_error || (up ? t("cost.routing.reachable") : t("cost.routing.unreachable"))
+                    }
                   >
                     <span className={`routing-dot ${up ? "up" : "down"}`} aria-hidden="true" />
                     {p.provider}
@@ -395,8 +430,8 @@ export default function RoutingView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Routing</h2>
-        <span className="settings-muted">which provider &amp; model each tier runs now</span>
+        <h2>{t("cost.routing.title")}</h2>
+        <span className="settings-muted">{t("cost.routing.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <Splitter
@@ -407,7 +442,7 @@ export default function RoutingView() {
         storageKey="loomcycle.split.routing"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="routing tree" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("cost.routing.tree")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -426,20 +461,21 @@ function Detail({ crumbs, children }: { crumbs: { label: string; onClick?: () =>
 }
 
 function Legend({ services }: { services: boolean }) {
+  const t = useCostT();
   return (
     <div className="routing-legend">
       <span>
-        <span className="routing-dot up" /> available
+        <span className="routing-dot up" /> {t("cost.routing.legend.available")}
       </span>
       <span>
-        <span className="routing-dot down" /> unavailable
+        <span className="routing-dot down" /> {t("cost.routing.legend.unavailable")}
       </span>
       <span>
-        <span className="routing-selected-key">selected</span> = what runs now (first available)
+        <span className="routing-selected-key">{t("cost.routing.selected")}</span> {t("cost.routing.legend.selected")}
       </span>
       {services && (
         <span>
-          <span className="routing-dot warn" /> service model not yet confirmed (embedder untried, or decision model not pulled)
+          <span className="routing-dot warn" /> {t("cost.routing.legend.service")}
         </span>
       )}
     </div>
@@ -459,34 +495,35 @@ function ProviderDetail({
   onSelectSection: () => void;
   onOpenTier: (userTier: string, tier: string) => void;
 }) {
+  const t = useCostT();
   const up = p.reachable && !p.excluded;
   const uses = providerUses(resp, p.provider);
   return (
-    <Detail crumbs={[{ label: "providers", onClick: onSelectSection }, { label: p.provider }]}>
+    <Detail crumbs={[{ label: t("cost.routing.providers"), onClick: onSelectSection }, { label: p.provider }]}>
       <MetaGrid
         rows={[
           [
-            "state",
+            t("cost.routing.field.state"),
             <span key="s" className={"status-pill " + (up ? "status-ok" : "status-retired")}>
-              {p.excluded ? "excluded from routing" : up ? "reachable" : "unreachable"}
+              {p.excluded ? t("cost.routing.excludedFromRouting") : up ? t("cost.routing.reachable") : t("cost.routing.unreachable")}
             </span>,
           ],
-          ["auth", p.auth ?? null],
-          ["last error", p.last_error ? <code key="e">{p.last_error}</code> : null],
+          [t("cost.routing.field.auth"), p.auth ?? null],
+          [t("cost.routing.field.lastError"), p.last_error ? <code key="e">{p.last_error}</code> : null],
         ]}
       />
-      <div className="console-section-label">used in {uses.length} cascade{uses.length === 1 ? "" : "s"}</div>
+      <div className="console-section-label">{t("cost.routing.usedIn", { count: uses.length })}</div>
       {uses.length === 0 ? (
-        <p className="settings-help">No tier&rsquo;s cascade names this provider.</p>
+        <p className="settings-help">{t("cost.routing.notUsed")}</p>
       ) : (
         <ul className="routing-uses">
           {uses.map((u, i) => (
             <li key={i}>
               <button type="button" className="routing-use" onClick={() => onOpenTier(u.userTier, u.tier)}>
-                {userTierLabel(u.userTier)} › {u.tier}
+                {userTierLabel(t, u.userTier)} › {u.tier}
               </button>{" "}
               <code>{u.model}</code>
-              {u.selected && <span className="routing-selected-badge">selected</span>}
+              {u.selected && <span className="routing-selected-badge">{t("cost.routing.selected")}</span>}
             </li>
           ))}
         </ul>
@@ -499,52 +536,55 @@ function ProviderDetail({
 // health, not a probe: amber "untried" means nothing has been embedded since
 // boot, so whether it works is unknown.
 function EmbedderCard({ e }: { e: RoutingEmbedder }) {
+  const t = useCostT();
   const dot = e.state === "ok" ? "up" : e.state === "failing" ? "down" : "warn";
   return (
     <div className="routing-tier-card">
-      <div className="routing-tier-title">embedder</div>
+      <div className="routing-tier-title">{t("cost.routing.embedder")}</div>
       <ol className="routing-cascade">
         <RouteRow
           unavail={e.state === "failing"}
           dot={dot}
-          dotTitle={embedderStatusText(e)}
-          main={e.model ?? e.alias ?? "(no model)"}
-          rank="memory"
+          dotTitle={embedderStatusText(t, e)}
+          main={e.model ?? e.alias ?? t("cost.routing.noModel")}
+          rank={t("cost.routing.rank.memory")}
           detail={e.provider}
         />
       </ol>
       <div className="routing-service-note">
         {e.alias && (
           <>
-            alias <code>{e.alias}</code> ·{" "}
+            {t("cost.routing.alias")} <code>{e.alias}</code> ·{" "}
           </>
         )}
-        {embedderStatusText(e)}
-        {e.dimension ? ` · ${e.dimension} dimensions` : ""}
+        {embedderStatusText(t, e)}
+        {e.dimension ? t("cost.routing.dimensions", { count: e.dimension }) : ""}
       </div>
     </div>
   );
 }
 
-function embedderStatusText(e: RoutingEmbedder): string {
-  if (e.state === "untried") return "untried: nothing embedded since boot";
+function embedderStatusText(t: CostT, e: RoutingEmbedder): string {
+  if (e.state === "untried") return t("cost.routing.embedder.untried");
   if (e.state === "failing") {
-    const kind = e.last_failure_kind ? `, last: ${e.last_failure_kind}` : "";
-    return `failing: last call failed (${e.failures} of ${e.calls} failed${kind})`;
+    return e.last_failure_kind
+      ? t("cost.routing.embedder.failingKind", { failures: e.failures, calls: e.calls, kind: e.last_failure_kind })
+      : t("cost.routing.embedder.failing", { failures: e.failures, calls: e.calls });
   }
-  return `ok: ${e.calls} calls since boot, ${e.failures} failed`;
+  return t("cost.routing.embedder.ok", { calls: e.calls, failures: e.failures });
 }
 
 // DecisionCard lists the decision models, the default first.
 function DecisionCard({ d }: { d: RoutingDecision }) {
+  const t = useCostT();
   const models = [...(d.models ?? [])].sort(
     (a, b) => Number(!!b.default) - Number(!!a.default),
   );
   return (
     <div className="routing-tier-card">
-      <div className="routing-tier-title">decision</div>
+      <div className="routing-tier-title">{t("cost.routing.decision")}</div>
       {models.length === 0 ? (
-        <div className="routing-tier-empty">no decision models you can key</div>
+        <div className="routing-tier-empty">{t("cost.routing.noDecisionModels")}</div>
       ) : (
         <ol className="routing-cascade">
           {models.map((m) => (
@@ -557,6 +597,7 @@ function DecisionCard({ d }: { d: RoutingDecision }) {
 }
 
 function DecisionRow({ m }: { m: RoutingDecisionModel }) {
+  const t = useCostT();
   // No dot when the provider was never probed: there is nothing to report.
   const hasState = m.reachable !== undefined;
   const dot = m.available ? "up" : m.reachable && m.listed === false ? "warn" : "down";
@@ -564,46 +605,48 @@ function DecisionRow({ m }: { m: RoutingDecisionModel }) {
     <RouteRow
       unavail={hasState && !m.available}
       dot={hasState ? dot : undefined}
-      dotTitle={decisionStatusText(m)}
+      dotTitle={decisionStatusText(t, m)}
       main={m.name}
-      rank={m.default ? "default" : "allowed"}
+      rank={m.default ? t("cost.routing.rank.default") : t("cost.routing.rank.allowed")}
       detail={`${m.provider}/${m.model}`}
     />
   );
 }
 
-function decisionStatusText(m: RoutingDecisionModel): string {
-  if (m.available) return "available";
-  if (m.reachable === false) return "provider unreachable";
-  if (m.listed === false) return "provider reachable, model not in its model list (not pulled?)";
-  return "unavailable";
+function decisionStatusText(t: CostT, m: RoutingDecisionModel): string {
+  if (m.available) return t("cost.routing.status.available");
+  if (m.reachable === false) return t("cost.routing.status.providerUnreachable");
+  if (m.listed === false) return t("cost.routing.status.notListed");
+  return t("cost.routing.status.unavailable");
 }
 
 function SearchRow({ sp }: { sp: SearchRoutingProvider }) {
+  const t = useCostT();
   const hasAvail = sp.available !== undefined;
   return (
     <RouteRow
       selected={sp.selected === true}
       unavail={hasAvail && !sp.available}
       dot={hasAvail ? (sp.available ? "up" : "down") : undefined}
-      dotTitle={searchStatusText(sp)}
+      dotTitle={searchStatusText(t, sp)}
       main={sp.provider}
-      rank={sp.primary ? "top" : "fallback"}
-      detail={sp.keyable === false ? "no key for your scope" : undefined}
+      rank={sp.primary ? t("cost.routing.rank.top") : t("cost.routing.rank.fallback")}
+      detail={sp.keyable === false ? t("cost.routing.status.noKey") : undefined}
     />
   );
 }
 
 // searchStatusText: a human hover string for a search provider's dot.
-function searchStatusText(sp: SearchRoutingProvider): string {
-  if (sp.keyable === false) return "no usable key for your scope";
-  if (sp.available) return "available";
-  if (sp.last_error) return `in cooldown: ${sp.last_error}`;
-  if (sp.reachable === false) return "in failure cooldown";
-  return "unavailable";
+function searchStatusText(t: CostT, sp: SearchRoutingProvider): string {
+  if (sp.keyable === false) return t("cost.routing.status.noUsableKey");
+  if (sp.available) return t("cost.routing.status.available");
+  if (sp.last_error) return t("cost.routing.status.cooldown", { error: sp.last_error });
+  if (sp.reachable === false) return t("cost.routing.status.failureCooldown");
+  return t("cost.routing.status.unavailable");
 }
 
 function TierCard({ tier, onOpen }: { tier: RoutingTier; onOpen?: () => void }) {
+  const t = useCostT();
   // Defensive: the backend now serializes an empty cascade as [], but guard null
   // too so a single tier can never blank the whole routing view.
   const cascade = tier.cascade ?? [];
@@ -611,7 +654,7 @@ function TierCard({ tier, onOpen }: { tier: RoutingTier; onOpen?: () => void }) 
     <div className="routing-tier-card">
       <div className="routing-tier-title">
         {onOpen ? (
-          <button type="button" className="routing-tier-open" onClick={onOpen} title={`Open the ${tier.tier} cascade`}>
+          <button type="button" className="routing-tier-open" onClick={onOpen} title={t("cost.routing.openCascade", { tier: tier.tier })}>
             {tier.tier}
           </button>
         ) : (
@@ -619,7 +662,7 @@ function TierCard({ tier, onOpen }: { tier: RoutingTier; onOpen?: () => void }) 
         )}
       </div>
       {cascade.length === 0 ? (
-        <div className="routing-tier-empty">no candidates</div>
+        <div className="routing-tier-empty">{t("cost.routing.noCandidates")}</div>
       ) : (
         <ol className="routing-cascade">
           {cascade.map((c, i) => (
@@ -632,6 +675,7 @@ function TierCard({ tier, onOpen }: { tier: RoutingTier; onOpen?: () => void }) 
 }
 
 function CandidateRow({ c, withState }: { c: RoutingCandidate; withState?: boolean }) {
+  const t = useCostT();
   // Availability dots render purely by field presence — the backend populates
   // these for a tenant too now (admin only differs by seeing last_error).
   const hasAvail = c.available !== undefined;
@@ -640,22 +684,22 @@ function CandidateRow({ c, withState }: { c: RoutingCandidate; withState?: boole
       selected={c.selected === true}
       unavail={hasAvail && !c.available}
       dot={hasAvail ? (c.available ? "up" : "down") : undefined}
-      dotTitle={candidateStatusText(c)}
+      dotTitle={candidateStatusText(t, c)}
       main={c.model}
-      rank={c.primary ? "top" : "fallback"}
+      rank={c.primary ? t("cost.routing.rank.top") : t("cost.routing.rank.fallback")}
       detail={c.provider}
-      state={withState && hasAvail ? candidateStatusText(c) : undefined}
+      state={withState && hasAvail ? candidateStatusText(t, c) : undefined}
     />
   );
 }
 
 // candidateStatusText: a human hover string for the availability dot.
-export function candidateStatusText(c: RoutingCandidate): string {
-  if (c.available) return "available";
-  if (c.reachable === false) return "provider unreachable";
-  if (c.stalled) return "model stalled";
-  if (c.rate_limited) return "rate-limited";
-  return "unavailable";
+export function candidateStatusText(t: CostT, c: RoutingCandidate): string {
+  if (c.available) return t("cost.routing.status.available");
+  if (c.reachable === false) return t("cost.routing.status.providerUnreachable");
+  if (c.stalled) return t("cost.routing.status.stalled");
+  if (c.rate_limited) return t("cost.routing.status.rateLimited");
+  return t("cost.routing.status.unavailable");
 }
 
 // RouteRow is one entry of a cascade. The model is what an operator reads the
@@ -689,9 +733,14 @@ function RouteRow(props: {
           <span className="routing-rank">{props.rank}</span>
           {props.detail && <span className="routing-provider">{props.detail}</span>}
           {props.state && <span className="routing-state">{props.state}</span>}
-          {props.selected && <span className="routing-selected-badge">selected</span>}
+          {props.selected && <RouteSelectedBadge />}
         </span>
       </div>
     </li>
   );
+}
+
+function RouteSelectedBadge() {
+  const t = useCostT();
+  return <span className="routing-selected-badge">{t("cost.routing.selected")}</span>;
 }

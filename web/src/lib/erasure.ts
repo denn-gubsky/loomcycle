@@ -1,4 +1,5 @@
 import type { ErasureAccess } from "../api";
+import { englishSystemT, type SystemT } from "../i18n/system";
 
 // The rules the erasure console enforces before it will offer to delete anything.
 //
@@ -61,28 +62,26 @@ export function erasureGate(s: ErasureGateState): { canExecute: boolean; reason:
 // trace FROM, so "0 rows" means the question could not be asked — and reporting that as
 // "nothing left behind" would be the most reassuring possible lie on a screen whose
 // whole job is to say what erasure cannot reach.
-export function residueMeaning(r: ErasureResidue | undefined): string {
+export function residueMeaning(r: ErasureResidue | undefined, t: SystemT = englishSystemT): string {
   if (!r) return "";
-  if (r.sessions_examined === 0) {
-    return "unknown — no sessions were examined, so there was nothing to trace derived data from";
-  }
-  const scope = r.truncated ? "at least " : "";
-  if (r.rows === 0) {
-    return `none found across ${r.sessions_examined} session(s)`;
-  }
-  return `${scope}${r.rows} row(s) derived from this subject's sessions, which a subject-keyed delete does not reach`;
+  if (r.sessions_examined === 0) return t("system.erasure.residue.unknown");
+  if (r.rows === 0) return t("system.erasure.residue.none", { count: r.sessions_examined });
+  return t(r.truncated ? "system.erasure.residue.atLeast" : "system.erasure.residue.rows", { count: r.rows });
 }
 
 // accessSummary renders the access an erasure removes, or "" when it removes none (or the
 // server is too old to say). Tokens are named by name and def id: the bearer is never
 // part of a report.
-export function accessSummary(a: ErasureAccess | undefined): string {
+export function accessSummary(a: ErasureAccess | undefined, t: SystemT = englishSystemT): string {
   if (!a) return "";
   const parts: string[] = [];
-  if (a.groups.length > 0) parts.push(`groups ${a.groups.join(", ")}`);
-  if (a.lists.length > 0) parts.push(`lists ${a.lists.join(", ")}`);
-  if (a.tokens.length > 0) {
-    parts.push(`tokens ${a.tokens.map((t) => (t.name ? `${t.name} (${t.def_id})` : t.def_id)).join(", ")}`);
-  }
+  if (a.groups.length > 0) parts.push(t("system.erasure.access.groups", { names: a.groups.join(", ") }));
+  if (a.lists.length > 0) parts.push(t("system.erasure.access.lists", { names: a.lists.join(", ") }));
+  if (a.tokens.length > 0) parts.push(t("system.erasure.access.tokens", { names: tokenNames(a.tokens) }));
   return parts.join(" · ");
+}
+
+// tokenNames names each token by name and def id, or by def id alone.
+export function tokenNames(tokens: ErasureAccess["tokens"]): string {
+  return tokens.map((tok) => (tok.name ? `${tok.name} (${tok.def_id})` : tok.def_id)).join(", ");
 }

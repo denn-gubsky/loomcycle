@@ -7,6 +7,7 @@ import ErrorNotice from "../ErrorNotice";
 import BindingsTab from "./BindingsTab";
 import PoliciesTab from "./PoliciesTab";
 import SimulatorTab from "./SimulatorTab";
+import { useAccessT } from "../../i18n/access";
 
 // AccessConsole — the access-control pages of /access (RFC EZ §4): who is in
 // which group, the rule lists, which list binds to whom, and a simulator to ask
@@ -76,10 +77,14 @@ export default function AccessConsole({ tab, onTab }: { tab: AccessTab; onTab: (
 // AccessTitle is the access pages' title line beside the page name: the tenant
 // the page acts in and the access-control mode, with the mode's sentence on hover.
 export function AccessTitle({ mode, tenantLabel }: { mode?: string; tenantLabel: string }) {
-  const m = aclModeText(mode);
+  const t = useAccessT();
+  const m = aclModeText(mode, t);
   return (
     <span className="settings-muted" title={m.sentence}>
-      tenant <code>{tenantLabel || "(shared)"}</code> · mode <code>{m.label}</code>
+      {t.rich("access.acl.title.line", {
+        tenant: <code>{tenantLabel || t("access.acl.title.shared")}</code>,
+        mode: <code>{m.label}</code>,
+      })}
     </span>
   );
 }

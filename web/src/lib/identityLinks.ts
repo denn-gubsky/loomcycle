@@ -3,6 +3,9 @@
 // from an e-mail: the person, signed in recently, starts a fresh sign-in at
 // the other gate's identity provider, and the server attaches that account.
 
+import { type AccessT, englishAccessT } from "../i18n/access";
+import { accessAccount } from "../i18n/en/access/account";
+
 export interface UserIdentity {
   gate: string;
   issuer?: string;
@@ -59,16 +62,8 @@ export function approveUser(subject: string, fetchImpl: typeof fetch = fetch, te
   return call<unknown>(fetchImpl, userPath(subject) + "/approve" + q, { method: "POST" });
 }
 
-const linkErrorText: Record<string, string> = {
-  reauth_required: "Sign in again first — linking an account needs a recent sign-in.",
-  already_linked: "An account of that sign-in method is linked already; unlink it first.",
-  same_gate: "You are signed in through that method already.",
-  link_needs_own_session: "Link accounts from your own signed-in browser session.",
-  link_failed: "The account could not be linked. It may belong to someone else, or the sign-in was not fresh.",
-  too_many_attempts: "Too many sign-in attempts. Wait a few minutes and try again.",
-};
-
 /** The message for a link refusal code. */
-export function linkErrorMessage(code: string): string {
-  return linkErrorText[code] ?? "The account could not be linked — try again.";
+export function linkErrorMessage(code: string, t: AccessT = englishAccessT): string {
+  const key = `access.account.links.error.${code}`;
+  return Object.hasOwn(accessAccount, key) ? t(key as keyof typeof accessAccount) : t("access.account.links.error.other");
 }
