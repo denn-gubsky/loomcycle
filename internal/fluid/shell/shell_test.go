@@ -128,3 +128,34 @@ func TestPage_KeepsCustomComponentsInTheirOwnFrames(t *testing.T) {
 		}
 	}
 }
+
+// Each transition kind is drawn its own way, on both paths: view
+// transitions (shell.css by data-fl-motion) and the fallback (shell.js).
+// Reduced motion is always none; a ghost of a removed node never copies a
+// frame or a form name; slide mirrors for dir="rtl". How each looks was
+// checked in a browser by hand; this keeps the pieces from going missing.
+func TestPage_DrawsEachTransitionKindItsOwnWay(t *testing.T) {
+	js, _, _ := Asset("/shell.js")
+	src := string(js)
+	for _, want := range []string{
+		`const KINDS = ["morph", "fade", "slide", "none"]`, `if (kind === "none" || reducedMotion()) return draw();`,
+		"de.dataset.flMotion = kind", "staggerEntering(before, ms)", `"::view-transition-new(fl-"`,
+		"function flip(", "function whole(", "function ghost(", `querySelectorAll("iframe")`, `removeAttribute("name")`,
+		"g.inert = true", "restoreFocus(focus)", "focus.kept", "isRTL()",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("shell.js lacks %s", want)
+		}
+	}
+	css, _, _ := Asset("/shell.css")
+	style := string(css)
+	for _, want := range []string{
+		"::view-transition-new(*):only-child", "::view-transition-old(*):only-child",
+		`:root[data-fl-motion="fade"]::view-transition-old(fl-surface)`, `:root[data-fl-motion="slide"]::view-transition-new(fl-surface)`,
+		`:root[dir="rtl" i][data-fl-motion="slide"]`, "view-transition-name: none !important", ".fl-ghost",
+	} {
+		if !strings.Contains(style, want) {
+			t.Errorf("shell.css lacks %s", want)
+		}
+	}
+}

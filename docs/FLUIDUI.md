@@ -125,7 +125,16 @@ The tree after the patch is checked whole: unique ids, the catalog, the bounds. 
 
 `base_rev` guards against a stale view: a patch written against revision 4 is refused once the tree is at 5. Without it, the patch applies to whatever the tree is. The tool stores a tree by compare-and-set: a command that races another change is refused `conflict`; read the state and retry.
 
-`transition` names how the change should look: `morph` (the default), `fade`, `slide` or `none`, or `{"kind", "ms"}`. The core accepts it as given, without checking it; the page reads only those four kinds and clamps `ms` to 2000. In this release the hint is accepted but not yet carried to the page, which always morphs (and never animates when the person's system asks for reduced motion).
+`transition` names how the page draws the change:
+
+| Kind | What the person sees |
+|---|---|
+| `morph` (the default) | Each node that keeps its `id` (and type) moves and resizes into its new place. A new node fades and grows in, its new siblings a beat apart; a node that is gone fades out. |
+| `fade` | The whole surface cross-fades to the new one. |
+| `slide` | The old screen slides out toward the start of the reading direction and the new one slides in from its end, clipped to the surface: the next step of a flow. It is mirrored when the page's `<html dir>` is `rtl`. |
+| `none` | No motion. |
+
+Or `{"kind", "ms"}`, with `ms` the duration (default 320). The hint is never refused, since agents sent any hint before the page read one: the core keeps it normalised, an unknown kind as `morph`, `ms` rounded and clamped to 0..2000, any other key dropped. The core stores the hint with the revision it came with, and the page's snapshot (the stream and the tree GET) carries it for that revision; a revision without a hint morphs. The page animates only a revision it has not shown yet, so a reconnect draws without motion. A prepared reaction's revision (`then`) carries no hint and always morphs: the page has already drawn it ahead of the runtime. A person who asked for reduced motion (the client's `reduced_motion`, else the system setting) sees no motion at all, and a `fade` or `slide` while the person types in a field the new tree keeps morphs instead, so the field and its focus stay put. The page uses the View Transitions API where the browser has it and animates the elements themselves elsewhere; neither rebuilds an element, so a custom component's frame keeps its state.
 
 **A refusal** comes back as a tool error naming the reason: `invalid_tree` (the command or the resulting tree breaks a rule, with the rule), `invalid_argument`, `not_found` (the workspace shows no surface), `exists`, `conflict`, and the grant and switch refusals above.
 
