@@ -406,11 +406,22 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 	}
 	for _, e := range list {
 		ok, err := m.closeExposure(ctx, r.TenantID, e, reason, m.now())
+		if errors.Is(err, errSurfaceChannelsKept) && reason == SurfaceLost {
+			// A lost workspace keeps its row and its declaration, and is
+			// ready again when its worker comes back: closing the page here
+			// would leave events, input and state declared with no live
+			// tree behind them, and the link would then let a program
+			// publish on them as the person. The page stays live instead,
+			// so the refusal stands while the workspace is lost (the route
+			// serves no page then) and after; the idle sweep retries the
+			// drop and closes it once the drop goes through.
+			m.log.Warn("cannot drop a lost workspace's surface channels; its page stays live until a later close drops them", "exposure_id", e.ID, "err", err)
+			continue
+		}
 		if errors.Is(err, errSurfaceChannelsKept) {
-			// The workspace (released, parked) or its worker (lost) is going
-			// away: the page closes all the same. A release drops the
-			// channels left with the workspace's; a lost workspace whose
-			// worker comes back keeps them declared, which this log names.
+			// The workspace (released, parked) is going away: the page
+			// closes all the same. A release drops the channels left with
+			// the workspace's, and a park clears its declaration.
 			m.log.Warn("cannot drop a closing surface's channels", "exposure_id", e.ID, "err", err)
 			ok, err = m.store.WorkspaceExposureClose(ctx, r.TenantID, e.ID, reason, m.now())
 		}

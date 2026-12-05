@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -187,11 +188,11 @@ func TestCloseExposure_AStaleSurfaceLeavesTheNewerSurfacesChannels(t *testing.T)
 	}
 }
 
-// A lost worker's surface whose channels cannot be dropped still closes,
-// and its run is still told: the workspace's worker is gone, so the page
-// goes whatever the drop did. The channels stay declared (the lost→ready
-// gap, a known follow-up).
-func TestMarkedLost_AFailedChannelDropStillClosesThePage(t *testing.T) {
+// A lost worker's surface whose channels cannot be dropped is not closed: a
+// lost workspace keeps its declaration and may be ready again, so the page
+// stays live and the link's refusal on its channels with it. The plain page
+// closes, and the run is still told the workspace is lost.
+func TestMarkedLost_AFailedChannelDropLeavesTheSurfaceLive(t *testing.T) {
 	f, _, r, surface, _ := surfaceFixture(t, true)
 	m := New(f.h.D, failingChannelStore{f.st}, Limits{MaxPerRun: 4}, nil)
 	m.SetExpose(ExposeLimits{Enabled: true, MaxPerWorkspace: 2, IdleTimeout: 15 * time.Minute})
@@ -202,11 +203,11 @@ func TestMarkedLost_AFailedChannelDropStillClosesThePage(t *testing.T) {
 	cur, _ := f.st.WorkspaceGet(context.Background(), "acme", r.ID)
 	m.markedLost(context.Background(), cur)
 	got, err := f.st.WorkspaceExposureGet(context.Background(), "acme", surface.ID)
-	if err != nil || got.Live() || got.ClosedReason != SurfaceLost {
-		t.Errorf("the surface = %+v, %v; want closed lost", got, err)
+	if err != nil || !got.Live() {
+		t.Errorf("the surface = %+v, %v; want it live", got, err)
 	}
-	if told != 1 || len(closed) != 2 {
-		t.Errorf("told lost %d times and of %d closed pages; want 1 and both pages", told, len(closed))
+	if told != 1 || len(closed) != 1 || closed[0].ExposureID == surface.ID {
+		t.Errorf("told lost %d times and of closed pages %+v; want 1 and the plain page only", told, closed)
 	}
 	wantDeclared(t, f, r, append([]string{"progress"}, fluid.Channels...)...)
 }
@@ -239,6 +240,50 @@ func TestMarkedLost_ASurfaceDropsItsChannelsAndTheRunIsTold(t *testing.T) {
 	f.m.markedLost(context.Background(), cur)
 	if told != 1 {
 		t.Errorf("the run was told lost %d times, want 1", told)
+	}
+	wantDeclared(t, f, r, "progress")
+}
+
+// A lost worker's surface whose channels cannot be dropped keeps the link's
+// refusal standing through the worker's return: once the workspace reads
+// ready again, a program in it still may not publish on events, input or
+// state while they stay declared.
+func TestMarkedLost_AFailedChannelDropKeepsProgramsOffTheChannelsOnceReadyAgain(t *testing.T) {
+	f, _, r, _, _ := surfaceFixture(t, true)
+	m := New(f.h.D, failingChannelStore{f.st}, Limits{MaxPerRun: 4}, nil)
+	m.SetExpose(ExposeLimits{Enabled: true, MaxPerWorkspace: 2, IdleTimeout: 15 * time.Minute})
+	ctx := context.Background()
+	if ok, err := f.st.WorkspaceSetState(ctx, "acme", r.ID, store.WorkspaceReady, store.WorkspaceLost); !ok || err != nil {
+		t.Fatalf("mark lost = %v, %v", ok, err)
+	}
+	cur, _ := f.st.WorkspaceGet(ctx, "acme", r.ID)
+	m.markedLost(ctx, cur)
+	// The worker comes back with the directory while its run lives
+	// (dispatch's recoverLost).
+	if ok, err := f.st.WorkspaceSetState(ctx, "acme", r.ID, store.WorkspaceLost, store.WorkspaceReady); !ok || err != nil {
+		t.Fatalf("ready again = %v, %v", ok, err)
+	}
+	ready, err := f.st.WorkspaceGet(ctx, "acme", r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := workspacelink.SurfaceCheck(f.st)
+	for _, name := range fluid.Channels {
+		if ready.Channels == nil {
+			break
+		}
+		if _, declared := (*ready.Channels)[name]; !declared {
+			continue
+		}
+		if err := check(ctx, ready, name, []byte(`{}`)); !errors.Is(err, workspacelink.ErrSurfaceOwned) {
+			t.Errorf("a program's publish on declared %s = %v; want ErrSurfaceOwned", name, err)
+		}
+	}
+	// Once the store takes the drop, the idle sweep closes the surface and
+	// its channels go with it.
+	f.m.now = func() time.Time { return time.Now().Add(20 * time.Minute) }
+	if n, err := f.m.SweepExposures(ctx); n != 1 || err != nil {
+		t.Fatalf("sweep = %d, %v; want the surface closed", n, err)
 	}
 	wantDeclared(t, f, r, "progress")
 }
