@@ -90,6 +90,11 @@ type runListener struct {
 	runCtx           context.Context
 	stopOnce         sync.Once
 	startedListening bool
+	// pumpDone is closed once the pump's goroutine has returned. The pump
+	// lives as long as runCtx, not until stop: a caller that must know the
+	// store is no longer read for the run (a test closing its store) cancels
+	// runCtx and waits on it. Nil when there is no pump.
+	pumpDone chan struct{}
 }
 
 // newRunListener makes a top-level run's listener. With both
@@ -128,7 +133,11 @@ func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID 
 		WakeAllowed:       s.wakeBudgetCheck(tenantID, userID),
 		OnWake:            func(ch channellisten.Channel, n int) { s.recordChannelWake(runID, tenantID, ch.Name, n) },
 	})
-	safego.Go(runCtx, "channellisten.pump", func() { l.pump.Run(runCtx) })
+	l.pumpDone = make(chan struct{})
+	safego.Go(runCtx, "channellisten.pump", func() {
+		defer close(l.pumpDone)
+		l.pump.Run(runCtx)
+	})
 	return l
 }
 
