@@ -277,3 +277,29 @@ func TestSurface_AConflictRefusalKeepsTheWorkspacesOwnChannels(t *testing.T) {
 		t.Errorf("the refused surface left %d live exposures", len(live))
 	}
 }
+
+// An open whose channels cannot be declared (busy here; no link takes the
+// same path) withdraws its page: none is left live, and no channel of the
+// workspace's is dropped. The tree is cleared before the page closes, so
+// the close is a plain page's and needs no drop, which would be refused too.
+func TestSurface_ARefusedDeclarationWithdrawsThePage(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game","channels":{"progress":{"from":"app"}}}`)
+	m := lifecycle.New(f.h.D, casLosingStore{f.st}, lifecycle.Limits{MaxPerRun: 4}, nil)
+	m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxPerWorkspace: 4, IdleTimeout: 10 * time.Minute})
+	f.tool.Manager = m
+	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`); !res.IsError {
+		t.Fatalf("open with a declaration that cannot be written: %s", res.Text)
+	}
+	r := f.row(t, ctx, "game")
+	if live, _ := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", r.ID); len(live) != 0 {
+		t.Errorf("the refused surface left %d live pages", len(live))
+	}
+	if r.Channels == nil || len(*r.Channels) != 1 {
+		t.Fatalf("the workspace declares %v, want its own progress only", r.Channels)
+	}
+	if _, ok := (*r.Channels)["progress"]; !ok {
+		t.Errorf("the workspace lost its own progress: %v", *r.Channels)
+	}
+}

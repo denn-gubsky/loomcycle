@@ -187,6 +187,43 @@ func TestCloseExposure_AStaleSurfaceLeavesTheNewerSurfacesChannels(t *testing.T)
 	}
 }
 
+// A lost worker's surface whose channels cannot be dropped still closes,
+// and its run is still told: the workspace's worker is gone, so the page
+// goes whatever the drop did. The channels stay declared (the lost→ready
+// gap, a known follow-up).
+func TestMarkedLost_AFailedChannelDropStillClosesThePage(t *testing.T) {
+	f, _, r, surface, _ := surfaceFixture(t, true)
+	m := New(f.h.D, failingChannelStore{f.st}, Limits{MaxPerRun: 4}, nil)
+	m.SetExpose(ExposeLimits{Enabled: true, MaxPerWorkspace: 2, IdleTimeout: 15 * time.Minute})
+	var closed []SurfaceClosed
+	m.SetSurfaceNotifier(func(_ context.Context, _ string, c SurfaceClosed) { closed = append(closed, c) })
+	told := 0
+	m.SetLostNotifier(func(context.Context, store.WorkspaceRow) error { told++; return nil })
+	cur, _ := f.st.WorkspaceGet(context.Background(), "acme", r.ID)
+	m.markedLost(context.Background(), cur)
+	got, err := f.st.WorkspaceExposureGet(context.Background(), "acme", surface.ID)
+	if err != nil || got.Live() || got.ClosedReason != SurfaceLost {
+		t.Errorf("the surface = %+v, %v; want closed lost", got, err)
+	}
+	if told != 1 || len(closed) != 2 {
+		t.Errorf("told lost %d times and of %d closed pages; want 1 and both pages", told, len(closed))
+	}
+	wantDeclared(t, f, r, append([]string{"progress"}, fluid.Channels...)...)
+}
+
+// An idle surface whose channels cannot be dropped reads as it is, live,
+// not as a server error: it stays open until a later close manages it.
+func TestExposureState_AnIdleSurfaceWhoseChannelsCannotDropReadsLive(t *testing.T) {
+	f, _, _, surface, _ := surfaceFixture(t, true)
+	m := New(f.h.D, failingChannelStore{f.st}, Limits{MaxPerRun: 4}, nil)
+	m.SetExpose(ExposeLimits{Enabled: true, MaxPerWorkspace: 2, IdleTimeout: 15 * time.Minute})
+	m.now = func() time.Time { return time.Now().Add(20 * time.Minute) }
+	got, err := m.ExposureState(context.Background(), "acme", "alice", surface.ID)
+	if err != nil || !got.Live() || got.ID != surface.ID {
+		t.Errorf("state = %+v, %v; want the live row", got, err)
+	}
+}
+
 // A lost worker's surface drops its channels, and its run is still told the
 // workspace is lost.
 func TestMarkedLost_ASurfaceDropsItsChannelsAndTheRunIsTold(t *testing.T) {

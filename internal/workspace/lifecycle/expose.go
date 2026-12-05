@@ -308,8 +308,9 @@ func (m *Manager) ExposureDeadline(e store.WorkspaceExposure) time.Time {
 // row, live or closed. Every case the route refuses as unknown (another
 // user's or tenant's, an unknown id, workspace.expose off) is
 // ErrExposureNotFound. A live page past its idle deadline is closed now, as
-// the route would close it, so the answer never reads live past it. It
-// never counts as a use of the page.
+// the route would close it, so the answer never reads live past it, except
+// a surface whose channels cannot be dropped, which stays live (and reads
+// so) until a later close manages it. It never counts as a use of the page.
 func (m *Manager) ExposureState(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, error) {
 	if !m.expose.Enabled || userID == "" || !validExposureID(id) {
 		return store.WorkspaceExposure{}, ErrExposureNotFound
@@ -328,6 +329,12 @@ func (m *Manager) ExposureState(ctx context.Context, tenantID, userID, id string
 	now := m.now().UTC()
 	if e.Live() && now.After(m.ExposureDeadline(e)) {
 		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)
+		if errors.Is(err, errSurfaceChannelsKept) {
+			// A surface whose channels cannot drop stays live until a
+			// later close manages it; its state reads as it is.
+			m.log.Warn("cannot close an idle surface: its channels could not be dropped", "exposure_id", id, "err", err)
+			return m.withOwner(ctx, e), nil
+		}
 		if err != nil {
 			return store.WorkspaceExposure{}, err
 		}
