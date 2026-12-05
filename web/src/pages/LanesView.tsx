@@ -17,6 +17,8 @@ import {
   sortedLanes,
   sortedProviders,
 } from "../lib/lanes";
+import { useFormat } from "@loomcycle/i18n";
+import { useSystemT } from "../i18n/system";
 
 // LanesView — the Lanes page, a read-only live view of GET
 // /v1/_concurrency/stats, as the two-pane console of the other pages: the run
@@ -45,17 +47,20 @@ function readSelection(): LaneKey {
 }
 
 function QueuedMark({ n, title }: { n: number; title: string }) {
+  const t = useSystemT();
   if (n <= 0) return null;
   return (
     <span className="etree-marks">
       <span className="console-mark console-mark-warn" title={title}>
-        {n} queued
+        {t("system.lanes.queuedMark", { count: n })}
       </span>
     </span>
   );
 }
 
 export default function LanesView() {
+  const t = useSystemT();
+  const fmt = useFormat();
   const [view, setView] = useState<LanesViewState | null>(null);
   const [at, setAt] = useState<Date | null>(null);
   const [live, setLive] = useState(true);
@@ -88,10 +93,10 @@ export default function LanesView() {
       }
     };
     void refresh();
-    const t = setInterval(refresh, POLL_MS);
+    const timer = setInterval(refresh, POLL_MS);
     return () => {
       mounted = false;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, [live]);
 
@@ -100,21 +105,25 @@ export default function LanesView() {
   const selKey = laneKeyString(selected);
   const select = (k: LaneKey) => setSelection(k);
 
-  const status = !live ? "paused" : at ? `live · ${at.toLocaleTimeString()}` : "loading…";
+  const status = !live
+    ? t("system.lanes.paused")
+    : at
+      ? t("system.lanes.live", { time: fmt.time(at, true) })
+      : t("system.common.loading");
 
   const note =
     view === null
-      ? "loading…"
+      ? t("system.common.loading")
       : view.kind === "not_wired"
-        ? "Concurrency accounting is not wired on this instance."
+        ? t("system.lanes.notWired")
         : view.kind === "forbidden"
-          ? "Lane counts are visible to an operator admin only."
+          ? t("system.lanes.forbidden")
           : null;
 
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <span className="console-tree-count" title={`refreshed every ${POLL_MS / 1000} s`}>
+        <span className="console-tree-count" title={t("system.lanes.refreshedEvery", { seconds: POLL_MS / 1000 })}>
           {status}
         </span>
         <div className="console-toolbar-actions">
@@ -122,18 +131,18 @@ export default function LanesView() {
             type="button"
             className="console-btn"
             onClick={() => setLive(!live)}
-            title={live ? "Stop refreshing, to read the counts as they are" : "Refresh every few seconds again"}
+            title={live ? t("system.lanes.pauseTitle") : t("system.lanes.resumeTitle")}
           >
-            {live ? "Pause" : "Resume"}
+            {live ? t("system.lanes.pause") : t("system.lanes.resume")}
           </button>
-          <CollapseButton label="lane list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("system.lanes.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
         {note && <p className="console-tree-note">{note}</p>}
         {view?.kind === "error" && <p className="console-tree-note">{view.message}</p>}
         {stats && (
-          <ul className="etree" role="tree" aria-label="Lanes" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("system.lanes.title")} onKeyDown={treeKeyDown}>
             <TreeItem
               depth={0}
               expandable={false}
@@ -142,9 +151,9 @@ export default function LanesView() {
               selected={selKey === "queue"}
               onSelect={() => select({ kind: "queue" })}
               tabbable={selKey === "queue"}
-              name="run queue"
-              title={`${stats.active} runs hold a slot, ${stats.queued} wait for one`}
-              marks={<QueuedMark n={stats.queued} title="runs waiting for a run slot" />}
+              name={t("system.lanes.runQueue")}
+              title={t("system.lanes.queueTitle", { active: stats.active, queued: stats.queued })}
+              marks={<QueuedMark n={stats.queued} title={t("system.lanes.queueMarkTitle")} />}
               count={<span className="etree-count">{stats.active}</span>}
             />
             {sortedProviders(stats.providers).map(([id, p]) => {
@@ -169,8 +178,8 @@ export default function LanesView() {
                   onSelect={() => select({ kind: "provider", id })}
                   tabbable={selKey === pk}
                   name={id}
-                  marks={<QueuedMark n={providerQueued(p)} title="calls waiting in a lane or for a model slot" />}
-                  count={<span className="etree-count">{providerLoad(p)}</span>}
+                  marks={<QueuedMark n={providerQueued(p)} title={t("system.lanes.providerMarkTitle")} />}
+                  count={<span className="etree-count">{providerLoad(p, t)}</span>}
                 >
                   {lanes.map(([kind, l]) => {
                     const lk = laneKeyString({ kind: "lane", id, lane: kind });
@@ -185,8 +194,8 @@ export default function LanesView() {
                         onSelect={() => select({ kind: "lane", id, lane: kind })}
                         tabbable={selKey === lk}
                         name={kind}
-                        title={laneSummary(kind, l)}
-                        marks={<QueuedMark n={l.queued} title="calls waiting for a slot in this lane" />}
+                        title={laneSummary(kind, l, t)}
+                        marks={<QueuedMark n={l.queued} title={t("system.lanes.laneMarkTitle")} />}
                         count={<span className="etree-count">{laneActive(l)}</span>}
                       />
                     );
@@ -198,13 +207,17 @@ export default function LanesView() {
         )}
         {view?.kind === "uncapped" && (
           <p className="console-tree-note">
-            No provider caps model calls; set <code>max_concurrent</code> / <code>lanes</code> /{" "}
-            <code>max_models_in_flight</code> under <code>providers.&lt;id&gt;</code>.
+            {t.rich("system.lanes.uncapped", {
+              maxConcurrent: <code>max_concurrent</code>,
+              lanes: <code>lanes</code>,
+              maxModels: <code>max_models_in_flight</code>,
+              providers: <code>providers.&lt;id&gt;</code>,
+            })}
           </p>
         )}
       </div>
       <div className="console-pager">
-        <span className="console-tree-count">this replica&rsquo;s counts</span>
+        <span className="console-tree-count">{t("system.lanes.thisReplica")}</span>
       </div>
     </div>
   );
@@ -213,7 +226,7 @@ export default function LanesView() {
   if (!stats) {
     detail = (
       <div className="console-detail">
-        <DetailHeader crumbs={[{ label: "Lanes" }]} />
+        <DetailHeader crumbs={[{ label: t("system.lanes.title") }]} />
         <div className="console-detail-body">
           {view?.kind === "error" && <div className="settings-error">{view.message}</div>}
           <LanesAbout />
@@ -240,8 +253,8 @@ export default function LanesView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Lanes</h2>
-        <span className="settings-muted">runs waiting for a run slot, and model calls waiting in each provider&rsquo;s lanes</span>
+        <h2>{t("system.lanes.title")}</h2>
+        <span className="settings-muted">{t("system.lanes.subtitle")}</span>
       </div>
       <Splitter
         className="console-split"
@@ -251,7 +264,7 @@ export default function LanesView() {
         storageKey="loomcycle.split.lanes"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="lane list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("system.lanes.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -261,42 +274,42 @@ export default function LanesView() {
 }
 
 function LanesAbout() {
+  const t = useSystemT();
   return (
-    <p className="settings-help">
-      A run holds a run slot while it executes; past the cap it waits in the run queue. Each model call then takes a
-      slot in its provider&rsquo;s lane for its kind of model (chat, decision, embedder), and a provider may also cap
-      how many models compute at once. The counts are this replica&rsquo;s, from <code>GET /v1/_concurrency/stats</code>.
-    </p>
+    <p className="settings-help">{t.rich("system.lanes.about", { route: <code>GET /v1/_concurrency/stats</code> })}</p>
   );
 }
 
 function QueueDetail({ stats }: { stats: ConcurrencyStatsResponse }) {
+  const t = useSystemT();
   const perUser = Object.entries(stats.per_user ?? {}).sort(([a], [b]) => a.localeCompare(b));
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Lanes" }, { label: "run queue" }]} />
+      <DetailHeader crumbs={[{ label: t("system.lanes.title") }, { label: t("system.lanes.runQueue") }]} />
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["active", String(stats.active)],
-            ["queued", String(stats.queued)],
-            ["lent", String(stats.lent ?? 0)],
+            [t("system.lanes.meta.active"), String(stats.active)],
+            [t("system.lanes.meta.queued"), String(stats.queued)],
+            [t("system.lanes.meta.lent"), String(stats.lent ?? 0)],
           ]}
         />
         <p className="settings-help">
-          <strong>Active</strong> runs hold a run slot; <strong>queued</strong> ones wait for one.{" "}
-          <strong>Lent</strong> runs gave their slot back while a model call waits in a provider lane; they count
-          against the queue bound with the queued runs.
+          {t.rich("system.lanes.queueHelp", {
+            active: <strong>{t("system.lanes.term.active")}</strong>,
+            queued: <strong>{t("system.lanes.term.queuedRuns")}</strong>,
+            lent: <strong>{t("system.lanes.term.lent")}</strong>,
+          })}
         </p>
-        <div className="console-section-label">runs per user</div>
+        <div className="console-section-label">{t("system.lanes.perUser")}</div>
         {stats.per_user === undefined ? (
-          <p className="settings-muted">No per-user cap is set, so runs are not counted per user.</p>
+          <p className="settings-muted">{t("system.lanes.noPerUserCap")}</p>
         ) : perUser.length === 0 ? (
-          <p className="settings-muted">No user holds a run.</p>
+          <p className="settings-muted">{t("system.lanes.noUserRuns")}</p>
         ) : (
           <MetaGrid rows={perUser.map(([user, n]) => [user, String(n)])} />
         )}
-        <div className="console-section-label">about lanes</div>
+        <div className="console-section-label">{t("system.lanes.aboutLabel")}</div>
         <LanesAbout />
       </div>
     </div>
@@ -304,40 +317,41 @@ function QueueDetail({ stats }: { stats: ConcurrencyStatsResponse }) {
 }
 
 function ProviderDetail({ id, p, onLane }: { id: string; p: ProviderGateStat; onLane: (lane: string) => void }) {
+  const t = useSystemT();
   const lanes = sortedLanes(p);
   const models = modelsInFlight(p);
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Lanes" }, { label: id }]} />
+      <DetailHeader crumbs={[{ label: t("system.lanes.title") }, { label: id }]} />
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["lanes", lanes.length > 0 ? lanes.map(([k]) => k).join(", ") : "none: this provider caps only models in flight"],
-            ["models computing", String(models.length)],
-            ["waiting for a model", (p.model_waiters ?? 0) > 0 ? String(p.model_waiters) : null],
+            [t("system.lanes.meta.lanes"), lanes.length > 0 ? lanes.map(([k]) => k).join(", ") : t("system.lanes.noLanes")],
+            [t("system.lanes.meta.modelsComputing"), String(models.length)],
+            [t("system.lanes.meta.waitingForModel"), (p.model_waiters ?? 0) > 0 ? String(p.model_waiters) : null],
           ]}
         />
         {lanes.length > 0 && (
           <>
-            <div className="console-section-label">lanes</div>
+            <div className="console-section-label">{t("system.lanes.meta.lanes")}</div>
             <table className="settings-table lanes-table">
               <thead>
                 <tr>
-                  <th>lane</th>
-                  <th>active</th>
-                  <th>reserved</th>
-                  <th>queued</th>
-                  <th>grants</th>
-                  <th>preemptions</th>
+                  <th>{t("system.lanes.meta.lane")}</th>
+                  <th>{t("system.lanes.meta.active")}</th>
+                  <th>{t("system.lanes.meta.reserved")}</th>
+                  <th>{t("system.lanes.meta.queued")}</th>
+                  <th>{t("system.lanes.meta.grants")}</th>
+                  <th>{t("system.lanes.meta.preemptions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {lanes.map(([kind, l]) => (
-                  <tr key={kind} title={laneSummary(kind, l)} onClick={() => onLane(kind)}>
+                  <tr key={kind} title={laneSummary(kind, l, t)} onClick={() => onLane(kind)}>
                     <td>{kind}</td>
                     <td>{laneActive(l)}</td>
                     <td>{l.reserved}</td>
-                    <td>{laneQueued(l)}</td>
+                    <td>{laneQueued(l, t)}</td>
                     <td>{l.grants}</td>
                     <td>{l.preemptions}</td>
                   </tr>
@@ -346,15 +360,14 @@ function ProviderDetail({ id, p, onLane }: { id: string; p: ProviderGateStat; on
             </table>
           </>
         )}
-        <div className="console-section-label">models in flight</div>
+        <div className="console-section-label">{t("system.lanes.modelsInFlight")}</div>
         {models.length === 0 ? (
-          <p className="settings-muted">No model is computing.</p>
+          <p className="settings-muted">{t("system.lanes.noModels")}</p>
         ) : (
-          <MetaGrid rows={models.map(([model, n]) => [model, `${n} call${n === 1 ? "" : "s"}`])} />
+          <MetaGrid rows={models.map(([model, n]) => [model, t("system.lanes.callCount", { count: n })])} />
         )}
         <p className="settings-help">
-          The number of models is what <code>max_models_in_flight</code> caps; a model&rsquo;s count includes calls
-          still queued in its lane.
+          {t.rich("system.lanes.modelsHelp", { cap: <code>max_models_in_flight</code> })}
         </p>
       </div>
     </div>
@@ -362,27 +375,39 @@ function ProviderDetail({ id, p, onLane }: { id: string; p: ProviderGateStat; on
 }
 
 function LaneDetail({ id, kind, l, onProvider }: { id: string; kind: string; l: LaneStat; onProvider: () => void }) {
+  const t = useSystemT();
+  const fmt = useFormat();
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Lanes" }, { label: id, onClick: onProvider }, { label: kind }]} />
+      <DetailHeader crumbs={[{ label: t("system.lanes.title") }, { label: id, onClick: onProvider }, { label: kind }]} />
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["active", laneActive(l)],
-            ["reserved", String(l.reserved)],
-            ["queued", String(l.queued)],
-            ["background", l.queued_background > 0 ? `${l.queued_background} of the queued` : null],
-            ["on model cap", (l.blocked_on_model ?? 0) > 0 ? `${l.blocked_on_model} of the queued` : null],
-            ["grants", l.grants.toLocaleString()],
-            ["preemptions", l.preemptions.toLocaleString()],
+            [t("system.lanes.meta.active"), laneActive(l)],
+            [t("system.lanes.meta.reserved"), String(l.reserved)],
+            [t("system.lanes.meta.queued"), String(l.queued)],
+            [
+              t("system.lanes.meta.background"),
+              l.queued_background > 0 ? t("system.lanes.ofQueued", { count: l.queued_background }) : null,
+            ],
+            [
+              t("system.lanes.meta.onModelCap"),
+              (l.blocked_on_model ?? 0) > 0 ? t("system.lanes.ofQueued", { count: l.blocked_on_model ?? 0 }) : null,
+            ],
+            [t("system.lanes.meta.grants"), fmt.number(l.grants)],
+            [t("system.lanes.meta.preemptions"), fmt.number(l.preemptions)],
           ]}
         />
         <p className="settings-help">
-          <strong>Active</strong> is the calls in flight against the lane&rsquo;s cap. <strong>Reserved</strong> slots
-          are idle but held for the run that last used them, and are given up to a waiter (a{" "}
-          <strong>preemption</strong>). <strong>Queued</strong> calls wait for a slot: <strong>background</strong> ones
-          are maintenance work, and those <strong>on model cap</strong> wait for their model&rsquo;s own cap even while
-          a slot is free. <strong>Grants</strong> counts the calls admitted since the lane was built.
+          {t.rich("system.lanes.laneHelp", {
+            active: <strong>{t("system.lanes.term.active")}</strong>,
+            reserved: <strong>{t("system.lanes.term.reserved")}</strong>,
+            preemption: <strong>{t("system.lanes.term.preemption")}</strong>,
+            queued: <strong>{t("system.lanes.term.queued")}</strong>,
+            background: <strong>{t("system.lanes.term.background")}</strong>,
+            onModelCap: <strong>{t("system.lanes.term.onModelCap")}</strong>,
+            grants: <strong>{t("system.lanes.term.grants")}</strong>,
+          })}
         </p>
       </div>
     </div>

@@ -12,6 +12,8 @@ import {
   passkeyLoginComplete,
   passkeysSupported,
 } from "../lib/passkeys";
+import { type AccessT, useAccessT } from "../i18n/access";
+import { accessSignin } from "../i18n/en/access/signin";
 
 // LoginView is the sign-in page. It renders from /ui/login-config.json: the
 // deployment's mode and its gates (name, kind, label) — nothing else about the
@@ -58,19 +60,13 @@ async function signInWithToken(token: string): Promise<string> {
   }
 }
 
-const refusalText: Record<string, string> = {
-  invalid_credentials: "That token was not accepted — check it and try again.",
-  insecure_transport:
-    "This server only signs you in over HTTPS. Open it through its https:// address, or ask the operator to enable sign-in over plain HTTP for this network.",
-  gate_unavailable: "This server does not accept a pasted token.",
-  cross_site_login_refused: "Sign-in must start from this page.",
-};
-
-function refusalMessage(code: string): string {
-  return refusalText[code] ?? "Sign-in failed — try again.";
+function refusalMessage(code: string, t: AccessT): string {
+  const key = `access.signin.token.refusal.${code}`;
+  return Object.hasOwn(accessSignin, key) ? t(key as keyof typeof accessSignin) : t("access.signin.failed");
 }
 
 function TokenGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: boolean; next: string }) {
+  const tr = useAccessT();
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const submit = async (e: React.FormEvent) => {
@@ -82,14 +78,13 @@ function TokenGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: bo
     if (refused === "") {
       window.location.href = next;
     } else {
-      setError(refusalMessage(refused));
+      setError(refusalMessage(refused, tr));
     }
   };
   return (
     <form onSubmit={submit}>
       <p className="login-sub">
-        Paste your access token. A <code>substrate:admin</code> token signs you in as super-admin (all tenants); any
-        other token opens just its own tenant&rsquo;s workspace.
+        {tr.rich("access.signin.token.intro", { scope: <code>substrate:admin</code> })}
       </p>
       <input
         className="login-input"
@@ -97,7 +92,7 @@ function TokenGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: bo
         aria-label={gate.label}
         value={token}
         onChange={(e) => setToken(e.target.value)}
-        placeholder="lct_…  (or the legacy LOOMCYCLE_AUTH_TOKEN)"
+        placeholder={tr("access.signin.token.placeholder")}
         autoFocus
         spellCheck={false}
         autoComplete="off"
@@ -109,10 +104,10 @@ function TokenGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: bo
         </p>
       )}
       <button className="login-btn" type="submit" disabled={disabled || token.trim() === ""}>
-        Sign in
+        {tr("access.signin.signIn")}
       </button>
       <p className="login-hint">
-        Tokens are minted with <code>loomcycle operator-token create</code>. Lost tokens are rotated, not recovered.
+        {tr.rich("access.signin.token.hint", { command: <code>loomcycle operator-token create</code> })}
       </p>
     </form>
   );
@@ -123,6 +118,7 @@ function TokenGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: bo
 // request carries the proxy's signed assertion. It never signs in on its own
 // when the page opens.
 function HeaderGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: boolean; next: string }) {
+  const t = useAccessT();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (e: React.FormEvent) => {
@@ -134,19 +130,19 @@ function HeaderGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: b
     if (refused === "") {
       window.location.href = next;
     } else {
-      setError(proxyRefusalText(refused, gate.label));
+      setError(proxyRefusalText(refused, gate.label, t));
     }
   };
   return (
     <form onSubmit={submit} aria-label={gate.label}>
-      <p className="login-sub">Signed in by {gate.label}.</p>
+      <p className="login-sub">{t("access.signin.header.signedInBy", { label: gate.label })}</p>
       {error && (
         <p className="login-error" role="alert">
           {error}
         </p>
       )}
       <button className="login-btn" type="submit" disabled={disabled || busy}>
-        Continue as signed in by {gate.label}
+        {t("access.signin.header.continue", { label: gate.label })}
       </button>
     </form>
   );
@@ -159,6 +155,7 @@ function HeaderGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: b
 // passkey — a button that confirms with the passkey (each offer is single
 // use; signing in again fetches a new one).
 function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: boolean; next: string }) {
+  const t = useAccessT();
   const [login, setLogin] = useState("");
   const [pw, setPw] = useState("");
   const [otp, setOtp] = useState("");
@@ -185,7 +182,7 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
       setNeedOtp(true);
       if (otp === "") return;
     }
-    setError(passwordRefusalText(r.refusal));
+    setError(passwordRefusalText(r.refusal, t));
   };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,7 +199,7 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
     }
     setOffer(null);
     if (!answer) {
-      setError(passwordRefusalText({ code: "passkey_cancelled" }));
+      setError(passwordRefusalText({ code: "passkey_cancelled" }, t));
       return;
     }
     await send(answer);
@@ -236,7 +233,7 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
       )}
       {offer && passkeysSupported() && (
         <button className="login-btn" type="button" onClick={usePasskey} disabled={disabled || busy}>
-          Confirm with your passkey
+          {t("access.signin.password.confirmPasskey")}
         </button>
       )}
       <button
@@ -244,9 +241,9 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
         type="submit"
         disabled={disabled || busy || login.trim() === "" || pw === "" || (needOtp && otp.trim() === "")}
       >
-        Sign in
+        {t("access.signin.signIn")}
       </button>
-      <p className="login-hint">Forgot your password? Ask your administrator for a reset link.</p>
+      <p className="login-hint">{t("access.signin.password.forgot")}</p>
     </form>
   );
 }
@@ -273,14 +270,15 @@ export function PasswordStepFields({
   onPw: (v: string) => void;
   disabled: boolean;
 }) {
+  const t = useAccessT();
   return (
     <>
       <input
         className="login-input"
         id="username"
         name="username"
-        aria-label="Login"
-        placeholder="Login"
+        aria-label={t("access.signin.password.login")}
+        placeholder={t("access.signin.password.login")}
         autoComplete="username"
         autoCapitalize="off"
         spellCheck={false}
@@ -293,8 +291,8 @@ export function PasswordStepFields({
         id="current-password"
         name="password"
         type="password"
-        aria-label="Password"
-        placeholder="Password"
+        aria-label={t("access.signin.password.password")}
+        placeholder={t("access.signin.password.password")}
         autoComplete="current-password"
         value={pw}
         onChange={(e) => onPw(e.target.value)}
@@ -321,20 +319,21 @@ export function OtpStepFields({
   onRestart: () => void;
   disabled: boolean;
 }) {
+  const t = useAccessT();
   return (
     <>
       <input hidden readOnly name="username" autoComplete="username" value={login} />
       <p className="login-sub">
-        Signing in as <strong>{login}</strong>.{" "}
+        {t.rich("access.signin.password.signingInAs", { login: <strong>{login}</strong> })}{" "}
         <button type="button" className="login-link" onClick={onRestart} disabled={disabled}>
-          Use another account
+          {t("access.signin.password.anotherAccount")}
         </button>
       </p>
       <input
         className="login-input"
         id="one-time-code"
         name="one-time-code"
-        aria-label="One-time code (or a recovery code)"
+        aria-label={t("access.signin.password.otpLabel")}
         placeholder="123456"
         autoComplete="one-time-code"
         autoCapitalize="off"
@@ -344,12 +343,13 @@ export function OtpStepFields({
         autoFocus
         disabled={disabled}
       />
-      <p className="login-hint">The code from your authenticator app, or one of your recovery codes.</p>
+      <p className="login-hint">{t("access.signin.password.otpHint")}</p>
     </>
   );
 }
 
 function PasskeyGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: boolean; next: string }) {
+  const t = useAccessT();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const signIn = async () => {
@@ -358,7 +358,7 @@ function PasskeyGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: 
     const begin = await passkeyLoginBegin(gate.name);
     if (!begin.ok) {
       setBusy(false);
-      setError(passwordRefusalText(begin.refusal));
+      setError(passwordRefusalText(begin.refusal, t));
       return;
     }
     let answer = null;
@@ -369,7 +369,7 @@ function PasskeyGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: 
     }
     if (!answer) {
       setBusy(false);
-      setError(passwordRefusalText({ code: "passkey_cancelled" }));
+      setError(passwordRefusalText({ code: "passkey_cancelled" }, t));
       return;
     }
     const r = await passkeyLoginComplete(gate.name, answer);
@@ -378,15 +378,19 @@ function PasskeyGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: 
       window.location.href = next;
       return;
     }
-    setError(r.refusal.code === "invalid_credentials" ? "That passkey was not accepted." : passwordRefusalText(r.refusal));
+    setError(
+      r.refusal.code === "invalid_credentials"
+        ? t("access.signin.passkey.notAccepted")
+        : passwordRefusalText(r.refusal, t),
+    );
   };
   if (!passkeysSupported()) {
-    return <p className="login-sub">{gate.label}: this browser cannot use passkeys.</p>;
+    return <p className="login-sub">{t("access.signin.passkey.unsupported", { label: gate.label })}</p>;
   }
   return (
     <div aria-label={gate.label}>
       <button className="login-btn" type="button" onClick={signIn} disabled={disabled || busy}>
-        {gate.label === gate.name ? "Sign in with a passkey" : gate.label}
+        {gate.label === gate.name ? t("access.signin.passkey.signIn") : gate.label}
       </button>
       {error && (
         <p className="login-error" role="alert">
@@ -398,6 +402,7 @@ function PasskeyGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: 
 }
 
 export default function LoginView() {
+  const t = useAccessT();
   const [config, setConfig] = useState<LoginConfig | null>(null);
   const oauth = appSignInRequest(window.location.search);
   // An app sign-in continues to its authorize step; otherwise a safe ?next=
@@ -469,25 +474,29 @@ export default function LoginView() {
   const headerGates = config?.gates.filter((g) => g.kind === "header") ?? [];
   const passkeyGates = config?.gates.filter((g) => g.kind === "passkey") ?? [];
   const blocked = config?.sessionRefused ?? "";
-  const returned = redirectLoginError(new URLSearchParams(window.location.search).get("error") ?? "");
+  const returned = redirectLoginError(new URLSearchParams(window.location.search).get("error") ?? "", t);
 
   return (
     <div className="login-page">
       <div className="login-card">
         <div className="login-brand">loomcycle</div>
-        <h1 className="login-title">Sign in</h1>
+        <h1 className="login-title">{t("access.signin.login.title")}</h1>
         {config?.app && (
           <p className="login-sub">
-            to <strong>{config.app.label}</strong>
-            {config.app.destination && <> at {config.app.destination}</>}
+            {config.app.destination
+              ? t.rich("access.signin.login.toAppAt", {
+                  app: <strong>{config.app.label}</strong>,
+                  destination: config.app.destination,
+                })
+              : t.rich("access.signin.login.toApp", { app: <strong>{config.app.label}</strong> })}
           </p>
         )}
         {blocked && (
           <p className="login-error" role="alert">
-            {refusalMessage(blocked)}
+            {refusalMessage(blocked, t)}
           </p>
         )}
-        {config === null && <p className="login-sub">Loading…</p>}
+        {config === null && <p className="login-sub">{t("access.signin.loading")}</p>}
         {returned && !blocked && (
           <p className="login-error" role="alert">
             {returned}
@@ -522,10 +531,8 @@ export default function LoginView() {
           passkeyGates.length === 0 && (
           <p className="login-sub">
             {config.gates.length === 0
-              ? "This server offers no way to sign in to the Web UI."
-              : "This page cannot offer this server's sign-in methods: " +
-                config.gates.map((g) => g.label).join(", ") +
-                "."}
+              ? t("access.signin.login.noGates")
+              : t("access.signin.login.unknownGates", { gates: config.gates.map((g) => g.label).join(", ") })}
           </p>
         )}
       </div>

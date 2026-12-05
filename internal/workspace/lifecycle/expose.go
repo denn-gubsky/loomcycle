@@ -161,7 +161,7 @@ func (m *Manager) Unexpose(ctx context.Context, o Owner, name string, port int) 
 		if e.Port != port {
 			continue
 		}
-		ok, err := m.store.WorkspaceExposureClose(ctx, r.TenantID, e.ID, SurfaceUnexposed, m.now())
+		ok, err := m.closeExposure(ctx, r.TenantID, e, SurfaceUnexposed, m.now())
 		if err != nil {
 			return false, err
 		}
@@ -236,7 +236,7 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 	}
 	now := m.now().UTC()
 	if now.After(m.ExposureDeadline(e)) {
-		ok, err := m.store.WorkspaceExposureClose(ctx, tenantID, id, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)
 		if err != nil {
 			m.log.Warn("cannot close an idle exposure", "exposure_id", id, "err", err)
 		}
@@ -264,7 +264,7 @@ func (m *Manager) SweepExposures(ctx context.Context) (int, error) {
 		if !now.After(m.ExposureDeadline(e)) {
 			continue
 		}
-		ok, err := m.store.WorkspaceExposureClose(ctx, e.TenantID, e.ID, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, e.TenantID, e, SurfaceIdle, now)
 		if err != nil {
 			m.log.Warn("cannot close an idle exposure", "exposure_id", e.ID, "err", err)
 			continue
@@ -308,8 +308,9 @@ func (m *Manager) ExposureDeadline(e store.WorkspaceExposure) time.Time {
 // row, live or closed. Every case the route refuses as unknown (another
 // user's or tenant's, an unknown id, workspace.expose off) is
 // ErrExposureNotFound. A live page past its idle deadline is closed now, as
-// the route would close it, so the answer never reads live past it. It
-// never counts as a use of the page.
+// the route would close it, so the answer never reads live past it, except
+// a surface whose channels cannot be dropped, which stays live (and reads
+// so) until a later close manages it. It never counts as a use of the page.
 func (m *Manager) ExposureState(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, error) {
 	if !m.expose.Enabled || userID == "" || !validExposureID(id) {
 		return store.WorkspaceExposure{}, ErrExposureNotFound
@@ -327,7 +328,13 @@ func (m *Manager) ExposureState(ctx context.Context, tenantID, userID, id string
 	}
 	now := m.now().UTC()
 	if e.Live() && now.After(m.ExposureDeadline(e)) {
-		ok, err := m.store.WorkspaceExposureClose(ctx, tenantID, id, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)
+		if errors.Is(err, errSurfaceChannelsKept) {
+			// A surface whose channels cannot drop stays live until a
+			// later close manages it; its state reads as it is.
+			m.log.Warn("cannot close an idle surface: its channels could not be dropped", "exposure_id", id, "err", err)
+			return m.withOwner(ctx, e), nil
+		}
 		if err != nil {
 			return store.WorkspaceExposure{}, err
 		}
@@ -398,7 +405,15 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 		return
 	}
 	for _, e := range list {
-		ok, err := m.store.WorkspaceExposureClose(ctx, r.TenantID, e.ID, reason, m.now())
+		ok, err := m.closeExposure(ctx, r.TenantID, e, reason, m.now())
+		if errors.Is(err, errSurfaceChannelsKept) {
+			// The workspace (released, parked) or its worker (lost) is going
+			// away: the page closes all the same. A release drops the
+			// channels left with the workspace's; a lost workspace whose
+			// worker comes back keeps them declared, which this log names.
+			m.log.Warn("cannot drop a closing surface's channels", "exposure_id", e.ID, "err", err)
+			ok, err = m.store.WorkspaceExposureClose(ctx, r.TenantID, e.ID, reason, m.now())
+		}
 		if err != nil {
 			m.log.Warn("cannot close a released workspace's exposure", "exposure_id", e.ID, "err", err)
 			continue
@@ -407,6 +422,20 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 			m.tellClosed(ctx, r, e, reason)
 		}
 	}
+}
+
+// closeExposure closes live page e of tenantID for reason. A FluidUI
+// surface's channels go first (dropSurfaceChannels), whichever path closes
+// it; when they cannot, the page is left live and the error returned
+// (errSurfaceChannelsKept), so the link's refusal on them still stands.
+// Reports whether this call closed it, as WorkspaceExposureClose.
+func (m *Manager) closeExposure(ctx context.Context, tenantID string, e store.WorkspaceExposure, reason string, at time.Time) (bool, error) {
+	if e.FluidTree != nil {
+		if err := m.dropSurfaceChannels(ctx, tenantID, e); err != nil {
+			return false, err
+		}
+	}
+	return m.store.WorkspaceExposureClose(ctx, tenantID, e.ID, reason, at)
 }
 
 // newExposureID mints an exposure id: 24 hex digits (P9 plan §3.3).

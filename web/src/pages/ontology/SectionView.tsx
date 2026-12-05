@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { OntologyProposal, OntologyResponse } from "../../api";
+import { useKnowledgeT } from "../../i18n/knowledge";
 import { kbOntologistReportHref } from "../../lib/ontologyEntryProposal";
 import { ontologistRunHref } from "../../lib/ontologyEditHref";
 import { buildRelationTree, type OntologyTabId, type RelationNode } from "../../lib/ontologySections";
@@ -36,6 +37,7 @@ export default function SectionView({
   onRecount: () => void;
   onRolledBack: () => void;
 }) {
+  const t = useKnowledgeT();
   let body: ReactNode = null;
   switch (section) {
     case "suggestions":
@@ -46,11 +48,7 @@ export default function SectionView({
       break;
     case "document-classes":
       body = (
-        <p className="settings-help">
-          Govern a document&rsquo;s type: its title and identifier patterns, the grammars that read
-          its citations and anchors, and the work key editions share. Never listed to agents as
-          entity types.
-        </p>
+        <p className="settings-help">{t("knowledge.ontology.section.documentClasses")}</p>
       );
       break;
     case "relations":
@@ -59,11 +57,10 @@ export default function SectionView({
     case "schemes":
       body = (
         <>
-          <p className="settings-help">A document is classified under a concept by carrying its tag.</p>
+          <p className="settings-help">{t("knowledge.ontology.section.schemes")}</p>
           {(state.scheme_mirror_stale ?? []).length > 0 && (
             <p className="ontology-warn">
-              {(state.scheme_mirror_stale ?? []).length} concept(s) do not carry their tag yet — confirm
-              the ontology again to apply them.
+              {t("knowledge.ontology.section.mirrorStale", { count: (state.scheme_mirror_stale ?? []).length })}
             </p>
           )}
           {decides && <RetireHelp />}
@@ -76,9 +73,10 @@ export default function SectionView({
     case "grammars":
       body = (
         <p className="settings-help">
-          Patterns that read citations in a document&rsquo;s text and key its parts. A class uses one
-          by naming it in <code>@citation_grammar</code> or <code>@anchor_grammar</code>; a grammar
-          that cannot be used is disabled and reported, and the class stays in force.
+          {t.rich("knowledge.ontology.section.grammars", {
+            citation: <code>{"@citation_grammar"}</code>,
+            anchor: <code>{"@anchor_grammar"}</code>,
+          })}
         </p>
       );
       break;
@@ -103,11 +101,10 @@ export default function SectionView({
 }
 
 function RetireHelp() {
+  const t = useKnowledgeT();
   return (
     <p className="settings-help">
-      <strong>Retire, don&rsquo;t delete:</strong> retiring an entry keeps everything that already
-      uses it, readable, and offers it for no new write; clear its status in the document editor to
-      bring it back. Deleting is refused while anything uses the entry or an entry under it.
+      <strong>{t("knowledge.ontology.section.retireTitle")}</strong> {t("knowledge.ontology.section.retireHelp")}
     </p>
   );
 }
@@ -115,26 +112,26 @@ function RetireHelp() {
 // CurationLinks are where suggestions COME FROM. Links, not buttons — each stages a run
 // in the terminal so the agent and prompt are visible before tokens are spent.
 export function CurationLinks({ pickedUser, decides }: { pickedUser: string; decides: boolean }) {
+  const t = useKnowledgeT();
   return (
     <>
       <p className="settings-help">
         <Link className="settings-action-link" to={ontologistRunHref(pickedUser)}>
-          Review suggestions →
+          {t("knowledge.ontology.curation.review")}
         </Link>{" "}
         <span className="settings-muted">
-          stages a pass that reads {pickedUser ? <code>{pickedUser}</code> : "a user"}
-          &rsquo;s stored facts and files suggestions here. It cannot change anything on its own —
-          everything it files waits for {decides ? "you" : "a tenant operator"}.
+          {t.rich("knowledge.ontology.section.reviewHelp", {
+            user: pickedUser ? <code>{pickedUser}</code> : t("knowledge.ontology.section.aUser"),
+            who: decides ? t("knowledge.ontology.section.you") : t("knowledge.ontology.section.anOperator"),
+          })}
         </span>
       </p>
       <p className="settings-help">
         <Link className="settings-action-link" to={kbOntologistReportHref()}>
-          Report what the corpus needs →
+          {t("knowledge.ontology.curation.report")}
         </Link>{" "}
         <span className="settings-muted">
-          stages <code>kb/ontologist</code> in report mode: it reads the tenant&rsquo;s signals and says
-          which classes and relation kinds a propose pass would suggest. It calls no model and
-          writes nothing.
+          {t.rich("knowledge.ontology.section.reportHelp", { agent: <code>{"kb/ontologist"}</code> })}
         </span>
       </p>
     </>
@@ -150,16 +147,13 @@ function SuggestionsIntro({
   decides: boolean;
   pickedUser: string;
 }) {
+  const t = useKnowledgeT();
   const pending = (state.proposals ?? []).filter((p) => p.status === "proposed").length;
   return (
     <>
       <p className="settings-help">
-        <strong>
-          {pending} suggestion{pending === 1 ? "" : "s"}
-        </strong>{" "}
-        {decides
-          ? "not in force until you accept — accepting keeps each one exactly where it sits in the document. Pick one on the left to read its evidence and decide."
-          : "not in force until a tenant operator accepts them."}
+        <strong>{t("knowledge.ontology.section.suggestionCount", { count: pending })}</strong>{" "}
+        {decides ? t("knowledge.ontology.section.suggestionsDecides") : t("knowledge.ontology.section.suggestionsMember")}
       </p>
       <CurationLinks pickedUser={pickedUser} decides={decides} />
     </>
@@ -177,11 +171,12 @@ function AdoptRow({
   onAdopt: (name: string) => void;
   title: (name: string) => string;
 }) {
+  const t = useKnowledgeT();
   return (
     <span className="ontology-adopt-row">
       {names.map((name) => (
         <button key={name} type="button" className="ghost-btn" disabled={busy} onClick={() => onAdopt(name)} title={title(name)}>
-          adopt <code>{name}</code>
+          {t.rich("knowledge.ontology.section.adopt", { name: <code>{name}</code> })}
         </button>
       ))}
     </span>
@@ -199,20 +194,18 @@ function ClassesIntro({
   busy: boolean;
   onAdopt?: (name: string) => void;
 }) {
+  const t = useKnowledgeT();
   const effective = state.effective ?? [];
   return (
     <>
       <p className="settings-help">
-        The classes agents extract and documents are typed by. The tree on the left holds this
-        deployment&rsquo;s own classes (marked <em>yours</em>, or <em>not in force</em> until the ontology
-        is confirmed) and the standard ones it has not redefined.
+        {t.rich("knowledge.ontology.section.classes", {
+          yours: <em>{t("knowledge.ontology.mark.yours")}</em>,
+          notInForce: <em>{t("knowledge.ontology.mark.notInForce")}</em>,
+        })}
       </p>
       {state.confirmed && (state.terms ?? []).length === 0 && (
-        <p className="settings-help">
-          Confirmed, but no classes were found in the document. Each class needs its own heading,
-          with field names in backticks on the bullets beneath it — anything else is skipped, so a
-          differently-formatted document confirms to nothing.
-        </p>
+        <p className="settings-help">{t("knowledge.ontology.section.noClasses")}</p>
       )}
       {decides && <RetireHelp />}
       {/* ADOPT — the standard types this document does not declare. Offered here
@@ -220,25 +213,22 @@ function ClassesIntro({
           which otherwise means retyping its field names off the list below. */}
       {onAdopt && (state.adoptable ?? []).length > 0 && (
         <p className="settings-help">
-          <strong>Extend a standard type:</strong> adopting one copies it into your document with its
-          fields, so you can add to it or nest subtypes under it. Your copy then overrides the
-          standard one, wholesale — a field a later loomcycle release adds to it will not reach your
-          copy.
+          <strong>{t("knowledge.ontology.section.extendTitle")}</strong> {t("knowledge.ontology.section.extendHelp")}
           <AdoptRow
             names={state.adoptable ?? []}
             busy={busy}
             onAdopt={onAdopt}
-            title={(n) => `Copy the standard "${n}" into your document so you can extend or subclass it`}
+            title={(n) => t("knowledge.ontology.detail.adoptTitle", { name: n })}
           />
         </p>
       )}
-      <div className="console-section-label">in force now</div>
+      <div className="console-section-label">{t("knowledge.ontology.section.inForceNow")}</div>
       {effective.length === 0 ? (
-        <p className="settings-muted">none</p>
+        <p className="settings-muted">{t("knowledge.ontology.section.none")}</p>
       ) : (
         <NameTree
           nodes={nestByParent(effective)}
-          mark={(n) => (n.source === "tenant" ? "yours" : undefined)}
+          mark={(n) => (n.source === "tenant" ? t("knowledge.ontology.mark.yours") : undefined)}
         />
       )}
     </>
@@ -256,63 +246,64 @@ function RelationsIntro({
   busy: boolean;
   onAdopt?: (name: string, section?: "relations") => void;
 }) {
+  const t = useKnowledgeT();
   const inForce = state.effective_relations ?? [];
   return (
     <>
-      <p className="settings-help">
-        The relation kinds that link classes. The standard kinds come into force with the section,
-        but only the deployment&rsquo;s own (declared or adopted) are listed to agents.
-      </p>
+      <p className="settings-help">{t("knowledge.ontology.section.relations")}</p>
       {decides && <RetireHelp />}
       {onAdopt && (state.adoptable_relations ?? []).length > 0 && (
         <p className="settings-help">
-          <strong>List a standard kind to agents:</strong> standard kinds are valid without this, but
-          agents are only told about the kinds your document declares. Adopting copies one in, frozen
-          — edit it freely afterwards.
+          <strong>{t("knowledge.ontology.section.listKindTitle")}</strong> {t("knowledge.ontology.section.listKindHelp")}
           <AdoptRow
             names={state.adoptable_relations ?? []}
             busy={busy}
             onAdopt={(n) => onAdopt(n, "relations")}
-            title={(n) => `Copy the standard relation kind "${n}" into your Relations section`}
+            title={(n) => t("knowledge.ontology.detail.adoptRelationTitle", { name: n })}
           />
         </p>
       )}
-      <div className="console-section-label">in force now</div>
+      <div className="console-section-label">{t("knowledge.ontology.section.inForceNow")}</div>
       {inForce.length === 0 ? (
-        <p className="settings-muted">none — confirm the ontology to apply them</p>
+        <p className="settings-muted">{t("knowledge.ontology.section.noRelations")}</p>
       ) : (
         <NameTree
           nodes={buildRelationTree(inForce)}
-          mark={(n) => (n.source === "tenant" ? "yours" : n.source === "reserved" ? "reserved" : undefined)}
+          mark={(n) =>
+            n.source === "tenant"
+              ? t("knowledge.ontology.mark.yours")
+              : n.source === "reserved"
+                ? t("knowledge.ontology.mark.reserved")
+                : undefined
+          }
         />
       )}
       {(state.undated_statements ?? 0) > 0 && (
-        <p className="settings-help">{state.undated_statements} statement(s) of a dated relation kind carry no date.</p>
+        <p className="settings-help">{t("knowledge.ontology.section.undated", { count: state.undated_statements ?? 0 })}</p>
       )}
     </>
   );
 }
 
 function InstancesIntro({ state, decides }: { state: OntologyResponse; decides: boolean }) {
+  const t = useKnowledgeT();
   const did = state.instance_adoption;
   const orphaned = state.instances?.orphaned ?? [];
   return (
     <>
-      <p className="settings-help">
-        Real organisations, units and posts; a confirm adopts them into memory, under the registry key
-        the memory tier files facts about them by.
-      </p>
+      <p className="settings-help">{t("knowledge.ontology.section.instances")}</p>
       {did && (
         <p className="settings-flash">
-          This confirm adopted {did.adopted}, matched {did.linked} to existing subjects, renamed{" "}
-          {did.renamed}, and wrote {did.statements} statement(s).
+          {t("knowledge.ontology.section.adoption", {
+            adopted: did.adopted,
+            linked: did.linked,
+            renamed: did.renamed,
+            statements: did.statements,
+          })}
         </p>
       )}
       {orphaned.length > 0 && (
-        <p className="settings-help">
-          No longer declared, kept in memory (delete a subject through erasure, not here):{" "}
-          {orphaned.join(", ")}
-        </p>
+        <p className="settings-help">{t("knowledge.ontology.section.orphaned", { names: orphaned.join(", ") })}</p>
       )}
       {decides && <RetireHelp />}
     </>
@@ -322,27 +313,24 @@ function InstancesIntro({ state, decides }: { state: OntologyResponse; decides: 
 // Footer is what belongs to the page rather than to a section: the rejected
 // suggestions on record and how the document is written.
 function Footer({ state, decides }: { state: OntologyResponse; decides: boolean }) {
+  const t = useKnowledgeT();
   const rejected: OntologyProposal[] = (state.proposals ?? []).filter((p) => p.status === "rejected");
   return (
     <div className="onto-footer">
       {rejected.length > 0 && (
         <details className="settings-help">
-          <summary>
-            {rejected.length} rejected suggestion{rejected.length === 1 ? "" : "s"}
-          </summary>
+          <summary>{t("knowledge.ontology.section.rejected", { count: rejected.length })}</summary>
           <p>
-            {decides
-              ? "Kept on purpose: a rejection is a record, so an automated curator can see what you already turned down instead of proposing it again. They are not in force, and never will be unless you clear the status in the document editor."
-              : "Kept on purpose: a rejection is a record, so an automated curator can see what a tenant operator already turned down instead of proposing it again. They are not in force."}
+            {decides ? t("knowledge.ontology.section.rejectedDecides") : t("knowledge.ontology.section.rejectedMember")}
           </p>
           {rejected.map((p) => (
             <div key={p.chunk_id}>
               <code>{p.name}</code>
-              <span className="settings-muted"> {proposalKind(p)}</span>
+              <span className="settings-muted"> {proposalKind(p, t)}</span>
               {p.parent && (
                 <span className="settings-muted">
                   {" "}
-                  under <code>{p.parent}</code>
+                  {t.rich("knowledge.ontology.section.under", { parent: <code>{p.parent}</code> })}
                 </span>
               )}
             </div>
@@ -350,14 +338,8 @@ function Footer({ state, decides }: { state: OntologyResponse; decides: boolean 
         </details>
       )}
       <details className="settings-help">
-        <summary>About the ontology</summary>
-        <p>
-          The tenant&rsquo;s shared vocabulary: the classes agents extract and documents are typed by,
-          the relation kinds that link them, the concept schemes that classify documents, the real
-          organisations and posts the tenant knows, and the grammars that read citations. Every tenant
-          starts from a standard set; yours is layered on top once you confirm it. Until then your
-          edits are stored and inert.
-        </p>
+        <summary>{t("knowledge.ontology.section.about")}</summary>
+        <p>{t("knowledge.ontology.section.aboutText")}</p>
       </details>
       <OntologyFormatHelp />
     </div>

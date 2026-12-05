@@ -5,5 +5,9 @@ import { shell } from "./ru/shell";
 import { nav } from "./ru/nav";
 import { runs } from "./ru/runs";
 import { cost } from "./ru/cost";
+import { access } from "./ru/access";
+import { system } from "./ru/system";
+import { agents } from "./ru/agents";
+import { knowledge } from "./ru/knowledge";
 
-export const messages = { ...shell, ...nav, ...runs, ...cost };
+export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge };

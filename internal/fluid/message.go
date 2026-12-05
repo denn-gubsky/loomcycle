@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"unicode/utf8"
 )
 
@@ -43,6 +44,12 @@ type Message struct {
 	Name    string          `json:"name,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
 	Message string          `json:"message,omitempty"`
+	// Label and ValueLabel are the text the person saw where they acted
+	// (EventLabels), so a client can say "You chose: Yes". The core sets
+	// them from the stored tree after the event passed CheckMessage; the
+	// check refusing labels that are not the tree's is a second guard.
+	Label      string `json:"label,omitempty"`
+	ValueLabel string `json:"value_label,omitempty"`
 }
 
 // CheckMessage checks a message the shell published on a surface channel
@@ -84,12 +91,12 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	}
 	switch m.Kind {
 	case KindReady:
-		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Message != "" {
+		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Message != "" || m.Label != "" || m.ValueLabel != "" {
 			return invalidf("ready goes on input and carries only rev")
 		}
 		return nil
 	case KindError:
-		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 {
+		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Label != "" || m.ValueLabel != "" {
 			return invalidf("error goes on input and carries only rev and message")
 		}
 		if m.Message == "" || utf8.RuneCountInString(m.Message) > MaxErrorMessage {
@@ -129,7 +136,16 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		}
 		return invalidf("node %q declares no event %q", n.ID, m.Name)
 	}
-	return catalog[n.Type].value(n, m.Value)
+	if err := catalog[n.Type].value(n, m.Value); err != nil {
+		return err
+	}
+	// Labels are the core's to set; one that is there must be the tree's.
+	if m.Label != "" || m.ValueLabel != "" {
+		if label, valueLabel := EventLabels(t, m.Node, m.Value); m.Label != label || m.ValueLabel != valueLabel {
+			return invalidf("node %q: the event's labels are not the tree's", n.ID)
+		}
+	}
+	return nil
 }
 
 // State is what the shell keeps on the state channel.
@@ -140,23 +156,91 @@ type State struct {
 	Host  *Host                      `json:"host,omitempty"`
 }
 
-// Host is the display context the client gave the page (RFC HM §7).
+// Host is the display context the client gave the page (RFC HM §7, P3), as
+// the page publishes it for the agent. The client's design tokens stay in
+// the page (they style it and tell the agent nothing it needs), so a state
+// carrying them is refused as any unknown key is. Every field is a scalar,
+// and the zero values travel: reduced_motion false is an answer.
 type Host struct {
-	ColorScheme   string            `json:"color_scheme,omitempty"`
-	Locale        string            `json:"locale,omitempty"`
-	Width         float64           `json:"width,omitempty"`
-	Height        float64           `json:"height,omitempty"`
-	ReducedMotion bool              `json:"reduced_motion,omitempty"`
-	Visible       *bool             `json:"visible,omitempty"`
-	Tokens        map[string]string `json:"tokens,omitempty"`
+	ColorScheme   string   `json:"color_scheme,omitempty"`
+	Locale        string   `json:"locale,omitempty"`
+	Width         *float64 `json:"width,omitempty"`
+	Height        *float64 `json:"height,omitempty"`
+	ReducedMotion *bool    `json:"reduced_motion,omitempty"`
+	Visible       *bool    `json:"visible,omitempty"`
 }
 
-// Bounds of the host context.
+// Bounds of the host context. The page holds a client's context to the
+// same rules before it publishes it (shell.js, hostContext).
 const (
-	MaxHostString  = 64
-	MaxHostTokens  = 64
-	MaxTokenLength = 200
+	MaxHostLocale = 35
+	MaxHostSize   = 100000
 )
+
+// hostLocale is a conservative reading of BCP 47: a language and up to four
+// subtags. The locale reaches the agent's context, so nothing that is not a
+// tag gets through it.
+var hostLocale = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}$`)
+
+// checkHost holds the host context to values a client can mean.
+func checkHost(h *Host) error {
+	switch h.ColorScheme {
+	case "", "light", "dark":
+	default:
+		return invalidf("host color_scheme is light or dark")
+	}
+	if h.Locale != "" && (len(h.Locale) > MaxHostLocale || !hostLocale.MatchString(h.Locale)) {
+		return invalidf("host locale is a BCP 47 tag of at most %d characters", MaxHostLocale)
+	}
+	for _, v := range []*float64{h.Width, h.Height} {
+		if v != nil && (*v < 0 || *v > MaxHostSize) {
+			return invalidf("host sizes are between 0 and %d", MaxHostSize)
+		}
+	}
+	return nil
+}
+
+// MergeState is the state to keep when the page posts next over the stored
+// state prev (the state channel's last message, nil for none). A half the
+// post leaves out is kept from prev: a host-only post (the client's
+// context changed, no gesture) keeps the person's bound input, and a
+// local-only one keeps the host context. Several views of one surface each
+// post their own halves, so neither wipes what the other said. Of prev's
+// local, only the keys the tree t still binds, holding a value their input
+// could send, are kept, so a screen the agent replaced never blocks a later
+// post. An unreadable prev is ignored. The result is checked by
+// CheckMessage as any state is.
+func MergeState(t Tree, prev []byte, next State) State {
+	if prev == nil || (next.Local != nil && next.Host != nil) {
+		return next
+	}
+	var old State
+	if json.Unmarshal(prev, &old) != nil {
+		return next
+	}
+	if next.Host == nil {
+		next.Host = old.Host
+	}
+	if next.Local == nil && len(old.Local) > 0 && t.Root != nil {
+		inputs := map[string]*Node{}
+		walk(t.Root, nil, func(n, _ *Node) bool {
+			if n.Bind != "" {
+				inputs[n.Bind] = n
+			}
+			return true
+		})
+		kept := map[string]json.RawMessage{}
+		for k, v := range old.Local {
+			if in, ok := inputs[k]; ok && catalog[in.Type].value != nil && catalog[in.Type].value(in, v) == nil {
+				kept[k] = v
+			}
+		}
+		if len(kept) > 0 {
+			next.Local = kept
+		}
+	}
+	return next
+}
 
 // checkState checks the shell's state: each local key the bind key of an
 // input in the tree, holding a value that input could send; the host
@@ -193,21 +277,8 @@ func checkState(t Tree, raw []byte) error {
 			}
 		}
 	}
-	if h := s.Host; h != nil {
-		if len(h.ColorScheme) > MaxHostString || len(h.Locale) > MaxHostString {
-			return invalidf("host strings are at most %d bytes", MaxHostString)
-		}
-		if h.Width < 0 || h.Height < 0 {
-			return invalidf("host sizes are not negative")
-		}
-		if len(h.Tokens) > MaxHostTokens {
-			return invalidf("host tokens: at most %d", MaxHostTokens)
-		}
-		for k, v := range h.Tokens {
-			if len(k) > MaxHostString || len(v) > MaxTokenLength {
-				return invalidf("host token %q is too long", k)
-			}
-		}
+	if s.Host != nil {
+		return checkHost(s.Host)
 	}
 	return nil
 }
@@ -229,13 +300,12 @@ func EventChannel(t Tree, node, name string) (string, error) {
 	if n == nil {
 		return "", fmt.Errorf("%w: %q", ErrNoNode, node)
 	}
-	for _, g := range sortedKeys(n.On) {
-		if h := n.On[g]; h.Event == name {
-			if h.Wake {
-				return ChannelEvents, nil
-			}
-			return ChannelInput, nil
-		}
+	h, ok := handlerFor(n, name)
+	if !ok {
+		return "", invalidf("node %q declares no event %q", node, name)
 	}
-	return "", invalidf("node %q declares no event %q", node, name)
+	if h.Wake {
+		return ChannelEvents, nil
+	}
+	return ChannelInput, nil
 }

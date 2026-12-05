@@ -23,9 +23,8 @@ import {
   type WalkTeam,
   type WalkView,
   boardDocuments,
-  countdownLabel,
   currentState,
-  durationLabel,
+  durationMs,
   emptyWalk,
   foldWalk,
   graphCaption,
@@ -41,6 +40,8 @@ import {
   walkVarsOf,
   watchWalk,
 } from "../lib/walkView";
+import { useFormat } from "@loomcycle/i18n";
+import { useAgentsT, useCountdown, useDuration, walkMessages, type AgentsT } from "../i18n/agents";
 
 // TeamWalkPane is the runs page's detail pane for a team walk (a run filed
 // under agent_id "team:<name>"). It shows the walk's header, the team diagram
@@ -74,6 +75,7 @@ export interface WalkActions {
 }
 
 export default function TeamWalkPane({ runId }: { runId: string }) {
+  const t = useAgentsT();
   const { theme } = useTheme();
   const [walk, setWalk] = useState<Agent | null>(null);
   const [view, setView] = useState<WalkView>(() => emptyWalk(runId));
@@ -156,11 +158,13 @@ export default function TeamWalkPane({ runId }: { runId: string }) {
         if (!cancelled) setBreakpoints({ kind: "ready", data });
       })
       .catch((e) => {
-        if (!cancelled) setBreakpoints({ kind: "unavailable", reason: breakpointsUnavailableReason(e) });
+        if (!cancelled) setBreakpoints({ kind: "unavailable", reason: breakpointsUnavailableReason(e, t) });
       });
     return () => {
       cancelled = true;
     };
+    // t is left out: a language switch need not re-read the breakpoints.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, live, refresh]);
 
   // The walk's own record of what it ran. The version id draws the version
@@ -240,14 +244,14 @@ export default function TeamWalkPane({ runId }: { runId: string }) {
   );
 }
 
-function breakpointsUnavailableReason(e: unknown): string {
+function breakpointsUnavailableReason(e: unknown, t: AgentsT): string {
   switch (httpStatusOf(e)) {
     case 404:
-      return "Breakpoints can be changed only on the server running this walk; it is not live on this one.";
+      return t("agents.walk.bpNotHere");
     case 403:
-      return "Your token cannot read this walk's breakpoints.";
+      return t("agents.walk.bpForbidden");
     case 503:
-      return "Team breakpoints are not enabled on this server.";
+      return t("agents.walk.bpDisabled");
     default:
       return e instanceof Error ? e.message : String(e);
   }
@@ -267,6 +271,7 @@ export interface TeamWalkViewProps {
 }
 
 export function TeamWalkView(p: TeamWalkViewProps) {
+  const t = useAgentsT();
   const { walk, view } = p;
   const live = walk?.status === "running";
   const groups = useMemo(() => visitGroups(view), [view]);
@@ -277,7 +282,7 @@ export function TeamWalkView(p: TeamWalkViewProps) {
       {walk ? (
         <WalkHeader walk={walk} live={live} onCancel={p.actions.cancelWalk} docs={docs} />
       ) : (
-        <div className="empty">loading…</div>
+        <div className="empty">{t("agents.walk.loading")}</div>
       )}
       {live && <PausePanel interrupts={p.interrupts} onResolve={p.actions.resolvePause} />}
       <WalkGraph graph={p.graph} highlight={p.highlight} team={walk ? walkTeamOf(walk) : undefined} />
@@ -298,25 +303,37 @@ function WalkHeader({
   onCancel: () => Promise<void>;
   docs: { documentId: string; scope: string }[];
 }) {
+  const t = useAgentsT();
+  const f = useFormat();
+  const duration = useDuration();
+  const formatInstant = (s: string | null | undefined): string => (s ? f.dateTime(s) : "—");
   const finalText = walk.result?.final_text;
   const vars = walkVarsOf(walk);
+  const ms = durationMs(walk.started_at, walk.completed_at ?? undefined);
   return (
     <div className="agent-header">
       <div className="line1">
         <span className={`pill ${walk.status}`}>{walk.status}</span>
-        {walk.live && <span className="live-run-busy-dot" title="Live on this server" />}
-        <strong>team {teamNameOf(walk.agent_id)}</strong>
+        {walk.live && <span className="live-run-busy-dot" title={t("agents.walk.liveTitle")} />}
+        <strong>{t("agents.walk.team", { team: teamNameOf(walk.agent_id) })}</strong>
         <code className="agent-id">{walk.run_id}</code>
-        {live && <ConfirmButton label="cancel walk" confirmLabel="Confirm cancel" keepLabel="Keep running" onConfirm={onCancel} />}
+        {live && (
+          <ConfirmButton
+            label={t("agents.walk.cancelWalk")}
+            confirmLabel={t("agents.walk.confirmCancel")}
+            keepLabel={t("agents.walk.keepRunning")}
+            onConfirm={onCancel}
+          />
+        )}
       </div>
       <div className="line2">
-        <span>started: {formatInstant(walk.started_at)}</span>
-        {walk.completed_at && <span>finished: {formatInstant(walk.completed_at)}</span>}
-        <span>{durationLabel(walk.started_at, walk.completed_at ?? undefined) || (live ? "running" : "")}</span>
-        <span>user: {walk.user_id || "—"}</span>
+        <span>{t("agents.walk.started", { time: formatInstant(walk.started_at) })}</span>
+        {walk.completed_at && <span>{t("agents.walk.finished", { time: formatInstant(walk.completed_at) })}</span>}
+        <span>{ms !== undefined ? duration(ms) : live ? t("agents.walk.running") : ""}</span>
+        <span>{t("agents.walk.user", { user: walk.user_id || "—" })}</span>
         {walk.parent_run_id && (
           <span>
-            parent run:{" "}
+            {t("agents.walk.parentRun")}{" "}
             <Link to={runRowHref({ runId: walk.parent_run_id, agentId: walk.parent_agent_id ?? "" })}>
               <code>{walk.parent_run_id.slice(0, 12)}…</code>
             </Link>
@@ -324,25 +341,25 @@ function WalkHeader({
         )}
         {docs.map((d) => (
           <span key={d.documentId}>
-            board:{" "}
+            {t("agents.walk.board")}{" "}
             <Link to={`/documents/${encodeURIComponent(d.documentId)}?scope=${encodeURIComponent(d.scope)}`}>
               <code>{d.documentId.slice(0, 12)}…</code>
             </Link>
           </span>
         ))}
       </div>
-      {walk.error && <div className="agent-err">error: {walk.error}</div>}
+      {walk.error && <div className="agent-err">{t("agents.walk.error", { error: walk.error })}</div>}
       {vars.length > 0 && (
         <details className="team-walk-vars">
-          <summary>variables set at start ({vars.length})</summary>
-          <p className="team-walk-muted">The others ran on the team&apos;s defaults.</p>
+          <summary>{t("agents.walk.varsSet", { count: vars.length })}</summary>
+          <p className="team-walk-muted">{t("agents.walk.varsOthers")}</p>
           <dl>
             {vars.map(([name, value]) => (
               <div key={name}>
                 <dt>
                   <code>{name}</code>
                 </dt>
-                <dd>{value === "" ? <span className="team-walk-muted">(empty)</span> : <pre>{value}</pre>}</dd>
+                <dd>{value === "" ? <span className="team-walk-muted">{t("agents.walk.empty")}</span> : <pre>{value}</pre>}</dd>
               </div>
             ))}
           </dl>
@@ -350,7 +367,7 @@ function WalkHeader({
       )}
       {finalText && (
         <details className="team-walk-result" open>
-          <summary>result</summary>
+          <summary>{t("agents.walk.result")}</summary>
           <pre>{finalText}</pre>
         </details>
       )}
@@ -359,32 +376,34 @@ function WalkHeader({
 }
 
 function WalkGraph({ graph, highlight, team }: { graph: GraphState; highlight?: string; team?: WalkTeam }) {
+  const t = useAgentsT();
   const [showSource, setShowSource] = useState(false);
   if (graph.kind === "hidden") return null;
-  const caption = graphCaption(team);
+  const caption = graphCaption(team, walkMessages(t));
   return (
     <section className="team-walk-section team-walk-graph">
       <h3>
-        Graph{highlight ? (
+        {t("agents.walk.graph")}
+        {highlight ? (
           <>
             {" "}
-            <span className="team-walk-muted">— current state</span> <code>{highlight}</code>
+            <span className="team-walk-muted">{t("agents.walk.currentState")}</span> <code>{highlight}</code>
           </>
         ) : null}
       </h3>
       {caption && <p className="team-walk-muted">{caption}</p>}
-      {graph.kind === "loading" && <p className="team-walk-muted">loading diagram…</p>}
-      {graph.kind === "error" && <div className="err">Diagram unavailable: {graph.message}</div>}
+      {graph.kind === "loading" && <p className="team-walk-muted">{t("agents.walk.loadingDiagram")}</p>}
+      {graph.kind === "error" && <div className="err">{t("agents.walk.diagramUnavailable", { error: graph.message })}</div>}
       {graph.kind === "ready" && (
         <>
-          {graph.renderErr && <div className="err">Diagram render failed: {graph.renderErr}</div>}
+          {graph.renderErr && <div className="err">{t("agents.walk.renderFailed", { error: graph.renderErr })}</div>}
           {graph.svg && (
             // Safe as innerHTML: server-sanitized source rendered with mermaid's
             // strict security level (see useMermaidSvg).
             <div className="team-walk-svg" dangerouslySetInnerHTML={{ __html: graph.svg }} />
           )}
           <button type="button" onClick={() => setShowSource((s) => !s)}>
-            {showSource ? "hide source" : "view source"}
+            {showSource ? t("agents.walk.hideSource") : t("agents.walk.viewSource")}
           </button>
           {(showSource || (!graph.svg && !graph.renderErr)) && <pre className="team-walk-source">{graph.source}</pre>}
         </>
@@ -404,20 +423,21 @@ function VisitTimeline({
   now: number;
   onReview: WalkActions["review"];
 }) {
+  const t = useAgentsT();
   return (
     <section className="team-walk-section">
-      <h3>Visits</h3>
+      <h3>{t("agents.walk.visits")}</h3>
       {groups.length === 0 ? (
-        <p className="team-walk-muted">No member runs yet.</p>
+        <p className="team-walk-muted">{t("agents.walk.noMembers")}</p>
       ) : (
         groups.map((g) => (
           <div key={g.key} className="team-walk-visit">
             <div className="team-walk-visit-head">
-              <span className="team-walk-visit-n">#{g.visit || "?"}</span> <code>{g.state || "(no state)"}</code>{" "}
+              <span className="team-walk-visit-n">#{g.visit || "?"}</span> <code>{g.state || t("agents.walk.noState")}</code>{" "}
               <span className="team-walk-muted">
-                {g.memberCount} run{g.memberCount === 1 ? "" : "s"}
+                {t("agents.walk.runs", { count: g.memberCount })}
                 {g.members.length > g.memberCount &&
-                  `, ${g.members.length - g.memberCount} sub-agent${g.members.length - g.memberCount === 1 ? "" : "s"}`}
+                  t("agents.walk.subAgents", { count: g.members.length - g.memberCount })}
               </span>
             </div>
             <ul className="team-walk-members">
@@ -446,14 +466,18 @@ function MemberRow({
   now: number;
   onReview: WalkActions["review"];
 }) {
+  const t = useAgentsT();
+  const duration = useDuration();
+  const countdown = useCountdown();
   const held = !isTerminal(m.status) && m.awaited === "review";
   const left = held ? holdSecondsLeft(m.holdExpiresAt, now) : undefined;
   const ended = m.completedAt ?? (isTerminal(m.status) ? m.ts : undefined);
-  const dur = durationLabel(m.startedAt, ended ?? (live ? now : undefined));
+  const durMs = durationMs(m.startedAt, ended ?? (live ? now : undefined));
+  const dur = durMs !== undefined ? duration(durMs) : "";
   return (
     <li className="team-walk-member" style={depth > 0 ? { marginLeft: `${depth * 1.5}rem` } : undefined}>
       <div className="team-walk-member-line">
-        {depth > 0 && <span className="team-walk-muted">sub-agent</span>}
+        {depth > 0 && <span className="team-walk-muted">{t("agents.walk.subAgent")}</span>}
         {m.waveId && <span className="team-walk-muted">[{m.waveIndex ?? 0}]</span>}
         <span className={`pill ${m.status}`}>{m.status}</span>
         <Link to={runRowHref({ runId: m.runId, agentId: m.agentId })}>
@@ -461,27 +485,28 @@ function MemberRow({
         </Link>
         {m.awaited && !isTerminal(m.status) && (
           <span className={`await-chip ${m.awaited === "review" ? "await-chip-interrupted" : "await-chip-channel"}`}>
-            {m.awaited === "review" ? "awaiting review" : `awaiting ${m.awaited}`}
+            {m.awaited === "review" ? t("agents.walk.awaitingReview") : t("agents.walk.awaiting", { what: m.awaited })}
             {m.awaitedOn && m.awaited !== "review" ? <code>{m.awaitedOn}</code> : null}
           </span>
         )}
         {left !== undefined && (
-          <span className="team-walk-countdown" title={`An unruled hold ends rejected at ${m.holdExpiresAt}`}>
-            {countdownLabel(left)} left
+          <span className="team-walk-countdown" title={t("agents.walk.holdTitle", { time: m.holdExpiresAt ?? "" })}>
+            {t("agents.walk.left", { time: countdown(left) })}
           </span>
         )}
         <span className="team-walk-muted">
-          tokens {m.inputTokens ?? "—"} in / {m.outputTokens ?? "—"} out
+          {t("agents.walk.tokens", { in: m.inputTokens ?? "—", out: m.outputTokens ?? "—" })}
         </span>
         {dur && <span className="team-walk-muted">{dur}</span>}
       </div>
-      {m.error && <div className="agent-err">error: {m.error}</div>}
+      {m.error && <div className="agent-err">{t("agents.walk.error", { error: m.error })}</div>}
       {live && held && <ReviewControls runId={m.runId} onReview={onReview} />}
     </li>
   );
 }
 
 function ReviewControls({ runId, onReview }: { runId: string; onReview: WalkActions["review"] }) {
+  const t = useAgentsT();
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
@@ -506,26 +531,26 @@ function ReviewControls({ runId, onReview }: { runId: string; onReview: WalkActi
           <textarea
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
-            placeholder="Feedback: the run revises its answer with it. Leave empty to end the run rejected."
+            placeholder={t("agents.walk.feedbackPlaceholder")}
             rows={3}
             disabled={busy}
           />
           <div className="team-walk-buttons">
             <button type="button" className="cancel-btn" disabled={busy} onClick={() => void run("reject")}>
-              {busy ? "…" : feedback.trim() ? "Confirm reject with feedback" : "Confirm reject"}
+              {busy ? "…" : feedback.trim() ? t("agents.walk.confirmRejectFeedback") : t("agents.walk.confirmReject")}
             </button>
             <button type="button" disabled={busy} onClick={() => setRejecting(false)}>
-              Keep holding
+              {t("agents.walk.keepHolding")}
             </button>
           </div>
         </>
       ) : (
         <div className="team-walk-buttons">
           <button type="button" className="resume-btn" disabled={busy} onClick={() => void run("approve")}>
-            {busy ? "…" : "Approve"}
+            {busy ? "…" : t("agents.walk.approve")}
           </button>
           <button type="button" className="cancel-btn" disabled={busy} onClick={() => setRejecting(true)}>
-            Reject…
+            {t("agents.walk.reject")}
           </button>
         </div>
       )}
@@ -541,17 +566,22 @@ function PausePanel({
   interrupts: InterruptRow[];
   onResolve: WalkActions["resolvePause"];
 }) {
+  const t = useAgentsT();
   if (interrupts.length === 0) return null;
   return (
     <section className="team-walk-section team-walk-pauses">
-      <h3>Waiting on you</h3>
+      <h3>{t("agents.walk.waitingOnYou")}</h3>
       {interrupts.map((ir) => {
         const pause = parseBreakpointPause(ir.question);
         return (
           <div key={ir.interrupt_id} className="team-walk-pause">
             {pause ? (
               <p>
-                Paused before dispatching <code>{pause.state}</code>: {pause.pending} of {pause.waveSize} runs pending.
+                {t.rich("agents.walk.pausedBefore", {
+                  state: <code>{pause.state}</code>,
+                  pending: pause.pending,
+                  size: pause.waveSize,
+                })}
               </p>
             ) : null}
             <pre className="team-walk-question">{ir.question}</pre>
@@ -559,7 +589,7 @@ function PausePanel({
               <PauseControls interruptId={ir.interrupt_id} pending={pause.pending} onResolve={onResolve} />
             ) : (
               <p className="team-walk-muted">
-                Answer it in the <Link to="/interrupts">interrupts inbox</Link>.
+                {t.rich("agents.walk.answerIn", { link: <Link to="/interrupts">{t("agents.walk.inbox")}</Link> })}
               </p>
             )}
           </div>
@@ -578,6 +608,7 @@ function PauseControls({
   pending: number;
   onResolve: WalkActions["resolvePause"];
 }) {
+  const t = useAgentsT();
   const [n, setN] = useState("1");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -597,7 +628,7 @@ function PauseControls({
   return (
     <div className="team-walk-buttons">
       <button type="button" className="resume-btn" disabled={busy} onClick={() => void answer("continue")}>
-        Continue (dispatch {pending})
+        {t("agents.walk.continue", { pending })}
       </button>
       <input
         type="number"
@@ -606,13 +637,19 @@ function PauseControls({
         value={n}
         onChange={(e) => setN(e.target.value)}
         disabled={busy}
-        aria-label="runs to release"
+        aria-label={t("agents.walk.releaseAria")}
         className="team-walk-n"
       />
       <button type="button" disabled={busy || !countOk} onClick={() => void answer(`release:${count}`)}>
-        Release {countOk ? count : "n"}
+        {t("agents.walk.release", { n: countOk ? count : "n" })}
       </button>
-      <ConfirmButton label="Abort walk" confirmLabel="Confirm abort" keepLabel="Keep paused" onConfirm={() => answer("abort")} disabled={busy} />
+      <ConfirmButton
+        label={t("agents.walk.abort")}
+        confirmLabel={t("agents.walk.confirmAbort")}
+        keepLabel={t("agents.walk.keepPaused")}
+        onConfirm={() => answer("abort")}
+        disabled={busy}
+      />
       {err && <div className="err">{err}</div>}
     </div>
   );
@@ -625,6 +662,7 @@ function BreakpointsEditor({
   state: BreakpointsState;
   onSave: WalkActions["saveBreakpoints"];
 }) {
+  const t = useAgentsT();
   const armed = state.kind === "ready" ? (state.data.armed ?? []).join(", ") : "";
   const ttl = state.kind === "ready" ? String(state.data.review_ttl_seconds) : "0";
   const [text, setText] = useState(armed);
@@ -641,13 +679,13 @@ function BreakpointsEditor({
   if (state.kind === "unavailable") {
     return (
       <section className="team-walk-section">
-        <h3>Breakpoints</h3>
+        <h3>{t("agents.walk.breakpoints")}</h3>
         <p className="team-walk-muted">{state.reason}</p>
       </section>
     );
   }
   const save = async () => {
-    const parsed = parseReviewTTL(ttlText);
+    const parsed = parseReviewTTL(ttlText, walkMessages(t));
     if (!parsed.ok) {
       setErr(parsed.error);
       return;
@@ -665,23 +703,21 @@ function BreakpointsEditor({
   const dirty = text !== armed || ttlText !== ttl;
   return (
     <section className="team-walk-section">
-      <h3>Breakpoints</h3>
+      <h3>{t("agents.walk.breakpoints")}</h3>
       <p className="team-walk-muted">
-        The whole armed set, comma separated. <code>&lt;state&gt;</code> pauses before dispatching that state;{" "}
-        <code>&lt;state&gt;:review</code> holds each of its runs for your verdict. Removing a review releases the runs it
-        holds, as approved.
+        {t.rich("agents.walk.bpHelp", { state: <code>&lt;state&gt;</code>, review: <code>&lt;state&gt;:review</code> })}
       </p>
       <div className="team-walk-bp">
         <input
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="none armed"
+          placeholder={t("agents.walk.bpPlaceholder")}
           disabled={busy}
-          aria-label="armed breakpoints"
+          aria-label={t("agents.walk.bpAria")}
         />
         <label>
-          review deadline (s, 0 = none){" "}
+          {t("agents.walk.reviewDeadline")}{" "}
           <input
             type="text"
             inputMode="numeric"
@@ -692,7 +728,7 @@ function BreakpointsEditor({
           />
         </label>
         <button type="button" disabled={busy || !dirty} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save"}
+          {busy ? t("agents.walk.saving") : t("agents.walk.save")}
         </button>
       </div>
       {err && <div className="err">{err}</div>}
@@ -754,8 +790,4 @@ function ConfirmButton({
   );
 }
 
-function formatInstant(s: string | null | undefined): string {
-  if (!s) return "—";
-  const t = Date.parse(s);
-  return Number.isNaN(t) ? s : new Date(t).toLocaleString();
-}
+

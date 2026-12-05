@@ -6,24 +6,31 @@ import type {
   OntologyRelease,
 } from "../api";
 import { ApiError } from "./apiError";
+import type { KnowledgeT } from "../i18n/knowledge";
+import { englishKnowledgeT } from "./ontologyText";
 
 // The ontology page's Releases tab (RFC GQ P3.7): how a release and a diff
 // between two of them read. Pure, so the wording an operator decides from is
 // tested without mounting the page.
 
-/** What took the release, in the operator's words. */
+/** What took the release, in the operator's words (English). */
 export function releaseReasonLabel(reason: string): string {
+  return releaseReasonIn(reason, englishKnowledgeT);
+}
+
+/** releaseReasonLabel in the page's language. */
+export function releaseReasonIn(reason: string, tr: KnowledgeT): string {
   switch (reason) {
     case "confirm":
-      return "confirmed";
+      return tr("knowledge.ontology.releases.reason.confirm");
     case "apply":
-      return "change applied";
+      return tr("knowledge.ontology.releases.reason.apply");
     case "rollback":
-      return "rolled back";
+      return tr("knowledge.ontology.releases.reason.rollback");
     case "catch_up":
-      return "catch-up";
+      return tr("knowledge.ontology.releases.reason.catchUp");
     default:
-      return reason || "unknown";
+      return reason || tr("knowledge.ontology.releases.reason.unknown");
   }
 }
 
@@ -36,8 +43,10 @@ export function releaseTime(ns: number): string {
 }
 
 /** One side of a diff, named. */
-export function diffSideLabel(side: OntologyDiffSide): string {
-  return side.current ? "the ontology in force" : `release ${side.seq ?? "?"}`;
+export function diffSideLabel(side: OntologyDiffSide, tr: KnowledgeT = englishKnowledgeT): string {
+  return side.current
+    ? tr("knowledge.ontology.diff.inForce")
+    : tr("knowledge.ontology.diff.release", { seq: String(side.seq ?? "?") });
 }
 
 /** The release before seq in a newest-first list, or undefined for the oldest kept. */
@@ -65,16 +74,13 @@ export interface DiffRow {
   lines: DiffLine[];
 }
 
-const IN_FORCE = "in force";
-const TOP = "(top of its section)";
-
-function parentText(s: OntologyEntryState): string {
+function parentText(s: OntologyEntryState, tr: KnowledgeT): string {
   if (s.parent_name) return s.parent_name;
-  return s.parent ? s.parent : TOP;
+  return s.parent ? s.parent : tr("knowledge.ontology.diff.top");
 }
 
-function statusText(s: OntologyEntryState): string {
-  return s.status ? s.status : IN_FORCE;
+function statusText(s: OntologyEntryState, tr: KnowledgeT): string {
+  return s.status ? s.status : tr("knowledge.ontology.diff.statusInForce");
 }
 
 // canonical is a value's JSON with object keys sorted, so two directive values
@@ -90,10 +96,10 @@ function canonical(v: unknown): string {
     .join(",")}}`;
 }
 
-function directiveValue(v: unknown): string {
+function directiveValue(v: unknown, tr: KnowledgeT): string {
   if (v === undefined) return "";
   if (typeof v === "string") return v;
-  if (v === true) return "yes";
+  if (v === true) return tr("knowledge.ontology.diff.yes");
   if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.join(", ");
   return canonical(v);
 }
@@ -103,25 +109,27 @@ function directiveValue(v: unknown): string {
 export function directiveLines(
   before: Record<string, unknown> | null | undefined,
   after: Record<string, unknown> | null | undefined,
+  tr: KnowledgeT = englishKnowledgeT,
 ): DiffLine[] {
   const b = before ?? {};
   const a = after ?? {};
   const keys = Array.from(new Set([...Object.keys(b), ...Object.keys(a)])).sort();
   return keys
     .filter((k) => canonical(b[k]) !== canonical(a[k]))
-    .map((k) => ({ field: `@${k}`, before: directiveValue(b[k]), after: directiveValue(a[k]) }));
+    .map((k) => ({ field: `@${k}`, before: directiveValue(b[k], tr), after: directiveValue(a[k], tr) }));
 }
 
 // declared lists what one side of an added or removed entry declares, so the
 // operator sees the whole entry rather than only its name.
-function declared(s: OntologyEntryState, side: "before" | "after"): DiffLine[] {
+function declared(s: OntologyEntryState, side: "before" | "after", tr: KnowledgeT): DiffLine[] {
   const put = (field: string, value: string): DiffLine =>
     side === "after" ? { field, before: "", after: value } : { field, before: value, after: "" };
-  const lines: DiffLine[] = [put("name", s.name)];
-  if (s.parent || s.parent_name) lines.push(put("under", parentText(s)));
-  if (s.status) lines.push(put("status", s.status));
-  if (s.meaning) lines.push(put("meaning", s.meaning));
-  const dirs = side === "after" ? directiveLines(undefined, s.directives) : directiveLines(s.directives, undefined);
+  const lines: DiffLine[] = [put(tr("knowledge.ontology.diff.field.name"), s.name)];
+  if (s.parent || s.parent_name) lines.push(put(tr("knowledge.ontology.diff.field.under"), parentText(s, tr)));
+  if (s.status) lines.push(put(tr("knowledge.ontology.diff.field.status"), s.status));
+  if (s.meaning) lines.push(put(tr("knowledge.ontology.diff.field.meaning"), s.meaning));
+  const dirs =
+    side === "after" ? directiveLines(undefined, s.directives, tr) : directiveLines(s.directives, undefined, tr);
   return lines.concat(dirs);
 }
 
@@ -129,16 +137,16 @@ function declared(s: OntologyEntryState, side: "before" | "after"): DiffLine[] {
  *  fields that changed with their before and after. Only the fields the
  *  server lists in `changed` are shown for a changed entry, so an unchanged
  *  meaning is not repeated on a rename. */
-export function diffRows(d: DiffOntologyReleasesResult): DiffRow[] {
+export function diffRows(d: DiffOntologyReleasesResult, tr: KnowledgeT = englishKnowledgeT): DiffRow[] {
   return (d.changes ?? []).map((c) => {
     const name = c.after?.name ?? c.before?.name ?? c.chunk_id;
     const row: DiffRow = { chunkId: c.chunk_id, kind: c.kind, change: c.change, name, lines: [] };
     if (c.change === "added" && c.after) {
-      row.lines = declared(c.after, "after");
+      row.lines = declared(c.after, "after", tr);
       return row;
     }
     if (c.change === "removed" && c.before) {
-      row.lines = declared(c.before, "before");
+      row.lines = declared(c.before, "before", tr);
       return row;
     }
     const b = c.before;
@@ -147,23 +155,27 @@ export function diffRows(d: DiffOntologyReleasesResult): DiffRow[] {
     for (const what of c.changed ?? []) {
       switch (what) {
         case "renamed":
-          row.lines.push({ field: "name", before: b.name, after: a.name });
+          row.lines.push({ field: tr("knowledge.ontology.diff.field.name"), before: b.name, after: a.name });
           break;
         case "moved":
-          row.lines.push({ field: "under", before: parentText(b), after: parentText(a) });
+          row.lines.push({ field: tr("knowledge.ontology.diff.field.under"), before: parentText(b, tr), after: parentText(a, tr) });
           break;
         case "kind":
           // The diff carries the To side's kind only.
-          row.lines.push({ field: "kind", before: "another kind", after: c.kind });
+          row.lines.push({
+            field: tr("knowledge.ontology.diff.field.kind"),
+            before: tr("knowledge.ontology.diff.anotherKind"),
+            after: c.kind,
+          });
           break;
         case "status":
-          row.lines.push({ field: "status", before: statusText(b), after: statusText(a) });
+          row.lines.push({ field: tr("knowledge.ontology.diff.field.status"), before: statusText(b, tr), after: statusText(a, tr) });
           break;
         case "meaning":
-          row.lines.push({ field: "meaning", before: b.meaning ?? "", after: a.meaning ?? "" });
+          row.lines.push({ field: tr("knowledge.ontology.diff.field.meaning"), before: b.meaning ?? "", after: a.meaning ?? "" });
           break;
         case "directives":
-          row.lines.push(...directiveLines(b.directives, a.directives));
+          row.lines.push(...directiveLines(b.directives, a.directives, tr));
           break;
       }
     }
@@ -171,14 +183,30 @@ export function diffRows(d: DiffOntologyReleasesResult): DiffRow[] {
   });
 }
 
+/** What happened to one entry, in the operator's words. */
+export function diffChangeLabel(change: OntologyEntryDiff["change"], tr: KnowledgeT = englishKnowledgeT): string {
+  switch (change) {
+    case "added":
+      return tr("knowledge.ontology.diff.change.added");
+    case "removed":
+      return tr("knowledge.ontology.diff.change.removed");
+    case "changed":
+      return tr("knowledge.ontology.diff.change.changed");
+    case "erased":
+      return tr("knowledge.ontology.diff.change.erased");
+    default:
+      return change;
+  }
+}
+
 /** "2 changed, 1 added, 0 removed", or "no differences". */
-export function diffSummary(d: DiffOntologyReleasesResult): string {
+export function diffSummary(d: DiffOntologyReleasesResult, tr: KnowledgeT = englishKnowledgeT): string {
   const cs = d.changes ?? [];
-  if (cs.length === 0) return "no differences";
+  if (cs.length === 0) return tr("knowledge.ontology.diff.none");
   const n = (k: OntologyEntryDiff["change"]) => cs.filter((c) => c.change === k).length;
   const erased = n("erased");
-  const base = `${n("changed")} changed, ${n("added")} added, ${n("removed")} removed`;
-  return erased > 0 ? `${base}, ${erased} erased` : base;
+  const vars = { changed: n("changed"), added: n("added"), removed: n("removed"), erased };
+  return erased > 0 ? tr("knowledge.ontology.diff.summaryErased", vars) : tr("knowledge.ontology.diff.summary", vars);
 }
 
 /** Whether an error is the server refusing the caller the releases (403): an

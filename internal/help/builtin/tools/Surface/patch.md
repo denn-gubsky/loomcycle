@@ -11,6 +11,11 @@ description: "Surface op=patch — change part of the surface's tree: replace, u
   without `index`).
 - `{"op": "remove", "id"}` — remove a node (not the root).
 
+The same operations make a prepared reaction: an `on` entry's `then`, which
+the runtime applies when the person triggers the event (help topic Surface,
+"Prepared reactions"). A `patch` you send may change a node's `then` like
+any prop, through `update` of its `on`.
+
 ## Arguments
 
 - `workspace` (required) — the workspace that shows the surface.

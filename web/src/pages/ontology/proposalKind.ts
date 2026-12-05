@@ -1,23 +1,27 @@
 import type { OntologyProposal } from "../../api";
+import type { KnowledgeT } from "../../i18n/knowledge";
+import { englishKnowledgeT } from "../../lib/ontologyText";
 
 // proposalKind names what a suggestion would become, so a relation kind is not judged
 // as if it were an entity type.
-export function proposalKind(p: OntologyProposal): string {
+export function proposalKind(p: OntologyProposal, tr: KnowledgeT = englishKnowledgeT): string {
   if (p.change) {
-    return `${p.change.op === "retire" ? "retirement" : "change"} of the ${p.change.kind} ${p.change.target_name}`;
+    const vars = { kind: p.change.kind, name: p.change.target_name };
+    return p.change.op === "retire"
+      ? tr("knowledge.ontology.kind.retirementOf", vars)
+      : tr("knowledge.ontology.kind.changeOf", vars);
   }
   if (p.scheme) {
-    const n = p.scheme.concepts;
-    return `scheme of ${n} concept${n === 1 ? "" : "s"}`;
+    return tr("knowledge.ontology.kind.scheme", { count: p.scheme.concepts });
   }
   switch (p.section) {
     case "relations":
-      return "relation kind";
+      return tr("knowledge.ontology.kind.relationKind");
     case "schemes":
-      return "concept";
+      return tr("knowledge.ontology.kind.concept");
     case "instances":
-      return "instance";
+      return tr("knowledge.ontology.kind.instance");
     default:
-      return "class";
+      return tr("knowledge.ontology.kind.class");
   }
 }

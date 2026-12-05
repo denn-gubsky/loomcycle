@@ -7,6 +7,7 @@
 // longer decrypt or verify, and may be deleted). Its material is never returned.
 
 import type { CredentialMeta, CryptoKeyVersion } from "../api";
+import { englishAccessT, type AccessT } from "../i18n/access";
 
 // The key types and import encodings the server accepts. Order is the select's.
 export const CRYPTO_KEY_TYPES = [
@@ -89,21 +90,16 @@ export function parseMinVersion(m: CredentialMeta, text: string): number | null 
 
 // retireWarning names exactly which versions a new min_version retires and what
 // that costs. Shown before the operator applies it.
-export function retireWarning(m: CredentialMeta, newMin: number): string {
+export function retireWarning(m: CredentialMeta, newMin: number, t: AccessT = englishAccessT): string {
   const { min, current } = versionsOf(m);
   const first = min;
   const last = newMin - 1;
-  const which = first === last ? `version ${first}` : `versions ${first}–${last}`;
-  const all =
-    newMin > current
-      ? ` That is every version: "${m.name}" stops encrypting, signing and ` +
-        `decrypting entirely until it is rotated, and can then be deleted.`
-      : "";
-  return (
-    `This retires ${which} of "${m.name}". Anything encrypted or signed with a ` +
-    `retired version stops decrypting or verifying unless it is rewrapped to a ` +
-    `newer version first.${all} min_version can only be raised — this cannot be undone.`
-  );
+  const which =
+    first === last
+      ? t("access.credentials.retireWarning.one", { first })
+      : t("access.credentials.retireWarning.range", { first, last });
+  const all = newMin > current ? t("access.credentials.retireWarning.all", { name: m.name }) : "";
+  return t("access.credentials.retireWarning", { which, name: m.name, all });
 }
 
 // CryptoKeyActions is what a key's row offers.
@@ -183,12 +179,12 @@ export function versionChips(m: CredentialMeta): VersionChip[] {
 }
 
 // versionSummary is the one-line "current v3 · min v2" shown under the name.
-export function versionSummary(m: CredentialMeta): string {
+export function versionSummary(m: CredentialMeta, t: AccessT = englishAccessT): string {
   if (m.key_backend) {
-    return `held in ${keyBackendLabel(m.key_backend)} · versions managed there`;
+    return t("access.credentials.versionSummary.external", { backend: keyBackendLabel(m.key_backend) });
   }
   const { current, min } = versionsOf(m);
-  return `current v${current} · min v${min}`;
+  return t("access.credentials.versionSummary", { current, min });
 }
 
 // expiryToRFC3339 converts a <input type="datetime-local"> value (local wall

@@ -1,11 +1,8 @@
 {
   ".": 1,
-  "components": 683,
-  "components/access": 208,
-  "pages": 548,
+  "components": 236,
+  "pages": 54,
   "pages/channels": 62,
   "pages/integrations": 17,
-  "pages/ontology": 236,
-  "pages/review": 106,
-  "pages/users": 11
+  "pages/review": 6
 }

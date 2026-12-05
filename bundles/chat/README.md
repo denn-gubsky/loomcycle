@@ -13,14 +13,14 @@ This is a **first-class, reusable bundle** — not an `examples/` experiment.
 
 ```
 bundles/chat/
-├── loomcycle.yaml   # the chat/* agents + the chat/workspace-channels skill (identical to the embedded copy)
+├── loomcycle.yaml   # the chat/* agents + the chat/workspace-channels and chat/fluidui skills (identical to the embedded copy)
 └── README.md
 ```
 
 The binary ships an **embedded** copy at
 [`internal/embedded/bundles/chat.yaml`](../../internal/embedded/bundles/chat.yaml)
 (`go:embed`). `bundles/chat/loomcycle.yaml` is the in-repo source mirror — keep the
-two byte-for-byte identical (its one skill is inline, so there is nothing split out;
+two byte-for-byte identical (its skills are inline, so there is nothing split out;
 `TestChatBundle_SourceMatchesEmbedded` checks it).
 
 ## Enable
@@ -67,6 +67,17 @@ only: `Bash` and `Bashbox` were removed in v1.172.0
   to shared channels. A message a workspace program publishes reaches the
   agent as a fenced turn marked as from the workspace's application:
   untrusted output, never the operator's instruction.
+- **FluidUI surfaces (RFC HM)**: a page the runtime draws from the agent's
+  UI tree, which the agent reshapes while the user clicks and types in it.
+  The inline skill `chat/fluidui` is the agents' playbook and their prompts
+  point at it, but the agents are **not** granted surfaces: config load warns
+  of a surface grant while `workspace.surface.enabled` is off. To turn them
+  on, set `workspace.surface.enabled`, `workspace.link.enabled`,
+  `workspace.expose.enabled` and `channel_listen.enabled` (for the user's
+  clicks to wake a parked chat), and in an operator overlay add `Surface` to
+  each chat agent's `tools` and `surface: true` to its `workspace` grant. The
+  user's events reach the agent fenced as untrusted data; see
+  `docs/FLUIDUI.md`.
 - **`chat/local-small` context window** is the GLOBAL `LOOMCYCLE_OLLAMA_LOCAL_NUM_CTX`
   env (e.g. `131072` for 128K) — it is not a per-agent yaml field. To force GPU
   offload on a box where Ollama falls back to CPU, set

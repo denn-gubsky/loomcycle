@@ -9,14 +9,9 @@ import {
   teamOwnDefinitions,
   writeLocalAgent,
 } from "../lib/teamLocal";
+import { localMessages, useAgentsT } from "../i18n/agents";
 
-const LOCAL_KIND_LABELS: Record<LocalKind, string> = {
-  agents: "Agents",
-  skills: "Skills",
-  channels: "Channels",
-  schedules: "Schedules",
-  webhooks: "Webhooks",
-};
+const kindKey = (k: LocalKind) => `agents.own.kind.${k}` as const;
 
 // TeamOwnDefinitionsPanel lists what the graph JSON declares for the team
 // itself: its variables and its own agents, skills, channels, schedules and
@@ -33,6 +28,7 @@ export default function TeamOwnDefinitionsPanel({
   tenant: string;
   disabled: boolean;
 }) {
+  const t = useAgentsT();
   const [editing, setEditing] = useState<string>("");
   const parsed = useMemo<{ ok: true; def: unknown } | { ok: false }>(() => {
     try {
@@ -42,36 +38,33 @@ export default function TeamOwnDefinitionsPanel({
     }
   }, [editorText]);
   if (editorText.trim() === "") return null;
-  const own = parsed.ok ? teamOwnDefinitions(parsed.def, team, tenant) : undefined;
+  const own = parsed.ok ? teamOwnDefinitions(parsed.def, team, tenant, localMessages(t)) : undefined;
   const n = own ? countOwnDefinitions(own) : 0;
   const row = { margin: "0.15rem 0", fontSize: "0.85em", overflowWrap: "anywhere" } as const;
   return (
     <details className="team-own-defs" style={{ flex: "0 0 auto", maxHeight: "45%", overflow: "auto" }}>
       <summary style={{ cursor: "pointer", fontSize: "0.9em" }}>
-        This team&apos;s own definitions{own ? ` (${n})` : ""}
+        {own ? t("agents.own.titleCount", { count: n }) : t("agents.own.title")}
       </summary>
       {!own ? (
-        <p style={{ fontSize: "0.85em", opacity: 0.8 }}>Fix the JSON above to see them here.</p>
+        <p style={{ fontSize: "0.85em", opacity: 0.8 }}>{t("agents.own.fixJson")}</p>
       ) : n === 0 ? (
         <p style={{ fontSize: "0.85em", opacity: 0.8 }}>
-          None. A team declares its variables under <code>vars</code>, and its own agents, skills, channels,
-          schedules and webhooks under <code>local</code>, in the JSON above.
+          {t.rich("agents.own.none", { vars: <code>vars</code>, local: <code>local</code> })}
         </p>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.4rem" }}>
           <p style={{ fontSize: "0.8em", opacity: 0.8, margin: 0 }}>
-            Declared in this definition and nowhere else: no global list shows them. States name them as{" "}
-            <code>./name</code>; they run as <code>{team}/name</code>. Edit them in the JSON above, or an
-            agent with its field list here.
+            {t.rich("agents.own.declared", { own: <code>./name</code>, runAs: <code>{team}/name</code> })}
           </p>
           {own.vars.length > 0 && (
             <section>
-              <strong style={{ fontSize: "0.85em" }}>Variables ({own.vars.length})</strong>
+              <strong style={{ fontSize: "0.85em" }}>{t("agents.own.variables", { count: own.vars.length })}</strong>
               <ul style={{ listStyle: "none", padding: 0, margin: "0.2rem 0" }}>
                 {own.vars.map((v) => (
                   <li key={v.name} style={row}>
-                    <code>{v.name}</code> — default:{" "}
-                    {v.defaultValue === "" ? <span style={{ opacity: 0.7 }}>(empty)</span> : v.defaultValue}
+                    <code>{v.name}</code> {t("agents.own.default")}{" "}
+                    {v.defaultValue === "" ? <span style={{ opacity: 0.7 }}>{t("agents.own.empty")}</span> : v.defaultValue}
                   </li>
                 ))}
               </ul>
@@ -80,7 +73,7 @@ export default function TeamOwnDefinitionsPanel({
           {LOCAL_KINDS.filter((k) => own.local[k].length > 0).map((k) => (
             <section key={k}>
               <strong style={{ fontSize: "0.85em" }}>
-                {LOCAL_KIND_LABELS[k]} ({own.local[k].length})
+                {t("agents.own.kindCount", { kind: t(kindKey(k)), count: own.local[k].length })}
               </strong>
               <ul style={{ listStyle: "none", padding: 0, margin: "0.2rem 0" }}>
                 {own.local[k].map((e) => (
@@ -94,7 +87,7 @@ export default function TeamOwnDefinitionsPanel({
                         aria-expanded={editing === e.name}
                         style={{ marginLeft: "0.4rem", fontSize: "0.85em", padding: "0 0.4rem" }}
                       >
-                        {editing === e.name ? "close" : "edit"}
+                        {editing === e.name ? t("agents.own.close") : t("agents.own.edit")}
                       </button>
                     )}
                     {k === "agents" && editing === e.name && parsed.ok && (

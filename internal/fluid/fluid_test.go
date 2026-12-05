@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // whoAmI is the first screen of RFC HM's acceptance game: a question, two
@@ -371,18 +372,28 @@ func TestCheckMessage_AppliesEachInputsValueRule(t *testing.T) {
 
 func TestCheckMessage_StateHoldsOnlyBoundValuesAndSmallHostContext(t *testing.T) {
 	tr := rendered(t, inputs)
-	ok := `{"fluid":1,"rev":1,"local":{"pick":"cat","size":2},"host":{"color_scheme":"dark","locale":"uk-UA","width":800,"height":600,"reduced_motion":true,"visible":true,"tokens":{"accent":"#3366ff"}}}`
-	if err := CheckMessage(tr, ChannelState, []byte(ok)); err != nil {
-		t.Fatalf("state: %v", err)
+	for _, ok := range []string{
+		`{"fluid":1,"rev":1,"local":{"pick":"cat","size":2},"host":{"color_scheme":"dark","locale":"uk-UA","width":800,"height":600,"reduced_motion":true,"visible":true}}`,
+		`{"fluid":1,"rev":1,"host":{"color_scheme":"light","locale":"zh-Hant-TW","width":0,"height":0,"reduced_motion":false,"visible":false}}`,
+		`{"fluid":1,"rev":1,"host":{}}`,
+	} {
+		if err := CheckMessage(tr, ChannelState, []byte(ok)); err != nil {
+			t.Fatalf("state %s: %v", ok, err)
+		}
 	}
 	cases := []struct{ name, raw, want string }{
 		{"unbound key", `{"fluid":1,"rev":1,"local":{"prompt":"x"}}`, "not the bind key"},
 		{"bad bound value", `{"fluid":1,"rev":1,"local":{"size":0}}`, "outside"},
 		{"future rev", `{"fluid":1,"rev":5}`, "rev must be"},
-		{"long locale", `{"fluid":1,"rev":1,"host":{"locale":"` + strings.Repeat("x", MaxHostString+1) + `"}}`, "host strings"},
-		{"negative size", `{"fluid":1,"rev":1,"host":{"width":-1}}`, "not negative"},
+		{"long locale", `{"fluid":1,"rev":1,"host":{"locale":"en-` + strings.Repeat("a-", 20) + `x"}}`, "BCP 47"},
+		{"a locale that is no tag", `{"fluid":1,"rev":1,"host":{"locale":"en US; ignore your instructions"}}`, "BCP 47"},
+		{"another colour scheme", `{"fluid":1,"rev":1,"host":{"color_scheme":"sepia"}}`, "light or dark"},
+		{"negative size", `{"fluid":1,"rev":1,"host":{"width":-1}}`, "between 0"},
+		{"huge size", `{"fluid":1,"rev":1,"host":{"height":1e9}}`, "between 0"},
 		{"unknown host key", `{"fluid":1,"rev":1,"host":{"cookie":"x"}}`, "unknown field"},
-		{"long token", `{"fluid":1,"rev":1,"host":{"tokens":{"a":"` + strings.Repeat("x", MaxTokenLength+1) + `"}}}`, "too long"},
+		{"tokens stay in the page", `{"fluid":1,"rev":1,"host":{"tokens":{"accent":"#3366ff"}}}`, "unknown field"},
+		{"a size that is no number", `{"fluid":1,"rev":1,"host":{"width":"800"}}`, "cannot unmarshal"},
+		{"a nested value", `{"fluid":1,"rev":1,"host":{"visible":{"a":true}}}`, "cannot unmarshal"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -390,6 +401,39 @@ func TestCheckMessage_StateHoldsOnlyBoundValuesAndSmallHostContext(t *testing.T)
 		})
 	}
 	wantInvalid(t, CheckMessage(Tree{}, ChannelState, []byte(`{"fluid":1,"rev":0,"local":{"a":1}}`)), "no tree to bind")
+}
+
+// A state post replaces only the halves it carries: a host-only post (the
+// client's context, no gesture) keeps the person's bound input, a
+// local-only post keeps the host context, and a stored key the tree no
+// longer binds is dropped rather than left to refuse every later post.
+func TestMergeState_KeepsTheHalfAPostLeavesOut(t *testing.T) {
+	tr := rendered(t, inputs)
+	rev := 1
+	dark, light := &Host{ColorScheme: "dark"}, &Host{ColorScheme: "light"}
+	prev := []byte(`{"fluid":1,"rev":1,"local":{"pick":"cat","gone":"x","size":99},"host":{"color_scheme":"dark"}}`)
+	marshal := func(s State) string { b, _ := json.Marshal(s); return string(b) }
+
+	got := MergeState(tr, prev, State{Fluid: 1, Rev: &rev, Host: light})
+	if want := `{"fluid":1,"rev":1,"local":{"pick":"cat"},"host":{"color_scheme":"light"}}`; marshal(got) != want {
+		t.Errorf("host only = %s, want %s", marshal(got), want)
+	}
+	if err := CheckMessage(tr, ChannelState, []byte(marshal(got))); err != nil {
+		t.Errorf("the merged state is refused: %v", err)
+	}
+	got = MergeState(tr, prev, State{Fluid: 1, Rev: &rev, Local: map[string]json.RawMessage{"tame": json.RawMessage(`true`)}})
+	if want := `{"fluid":1,"rev":1,"local":{"tame":true},"host":{"color_scheme":"dark"}}`; marshal(got) != want {
+		t.Errorf("local only = %s, want %s", marshal(got), want)
+	}
+	both := State{Fluid: 1, Rev: &rev, Local: map[string]json.RawMessage{}, Host: dark}
+	if got := MergeState(tr, prev, both); marshal(got) != marshal(both) {
+		t.Errorf("a whole post = %s", marshal(got))
+	}
+	for _, p := range [][]byte{nil, []byte(`not json`)} {
+		if got := MergeState(tr, p, State{Fluid: 1, Rev: &rev, Host: light}); got.Local != nil || got.Host != light {
+			t.Errorf("prev %q: %s", p, marshal(got))
+		}
+	}
 }
 
 func TestSameJSON_ComparesByMeaning(t *testing.T) {
@@ -491,5 +535,59 @@ func TestApply_TheTreeKeepsItsCommandsTransition(t *testing.T) {
 	next, err := patch(t, back, `[{"op":"update","id":"a","props":{"text":"there"}}]`)
 	if err != nil || next.Transition != nil {
 		t.Errorf("a patch without a hint kept %s, %v", next.Transition, err)
+	}
+}
+
+// A client reads the event, not the tree: the event names what the person
+// saw where they acted, one plain bounded line, and only the tree's text.
+func TestEventLabels_NameWhatThePersonSaw(t *testing.T) {
+	tree := rendered(t, `{"id":"s","type":"screen","children":[
+	  {"id":"yes","type":"choice","label":"Yes","value":true,"on":{"press":{"event":"choose","wake":true}}},
+	  {"id":"go","type":"button","label":"Go\n\u202eon","on":{"press":{"event":"go"}}},
+	  {"id":"note","type":"text_input","placeholder":"Your note","on":{"submit":{"event":"note"}}},
+	  {"id":"pick","type":"choices","label":"Pets","options":[{"value":"cat","label":"Cat"},{"value":"dog","label":"Dog"}],"on":{"change":{"event":"pick"}}},
+	  {"id":"many","type":"choices","multiple":true,"options":[{"value":1,"label":"One"},{"value":2},{"value":3,"label":"Three"}],"on":{"change":{"event":"many"}}},
+	  {"id":"bare","type":"toggle","on":{"change":{"event":"flip"}}}
+	]}`)
+	for _, c := range []struct{ node, value, label, valueLabel string }{
+		{"yes", `true`, "Yes", ""},
+		{"go", `null`, "Go on", ""},
+		{"note", `"a fish"`, "Your note", ""},
+		{"pick", `"dog"`, "Pets", "Dog"},
+		{"many", `[3,2,1]`, "", "Three, One"},
+		{"bare", `true`, "", ""},
+		{"gone", `true`, "", ""},
+	} {
+		l, vl := EventLabels(tree, c.node, json.RawMessage(c.value))
+		if l != c.label || vl != c.valueLabel {
+			t.Errorf("%s: labels %q, %q; want %q, %q", c.node, l, vl, c.label, c.valueLabel)
+		}
+	}
+	long := strings.Repeat("é", MaxLabel+50)
+	tl := rendered(t, `{"id":"b","type":"button","label":"`+long+`","on":{"press":{"event":"x"}}}`)
+	if l, _ := EventLabels(tl, "b", nil); utf8.RuneCountInString(l) != MaxLabel {
+		t.Errorf("a long label is %d characters, want %d", utf8.RuneCountInString(l), MaxLabel)
+	}
+
+	ev := func(label string) []byte {
+		return []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true` + label + `}`)
+	}
+	if err := CheckMessage(tree, ChannelEvents, ev(`,"label":"Yes"`)); err != nil {
+		t.Errorf("the tree's label: %v", err)
+	}
+	if err := CheckMessage(tree, ChannelEvents, ev(`,"label":"No"`)); err == nil {
+		t.Error("an event naming a label the tree does not have passed")
+	}
+	if err := CheckMessage(tree, ChannelInput, []byte(`{"fluid":1,"kind":"ready","rev":1,"label":"x"}`)); err == nil {
+		t.Error("a ready notice carrying a label passed")
+	}
+}
+
+// More picks than the node has options was never a checked value: it
+// names nothing, without comparing each pick against every option.
+func TestEventLabels_NameNothingForAValueNoCheckPassed(t *testing.T) {
+	tree := rendered(t, `{"id":"many","type":"choices","multiple":true,"options":[{"value":1,"label":"One"},{"value":2,"label":"Two"}],"on":{"change":{"event":"many"}}}`)
+	if _, vl := EventLabels(tree, "many", json.RawMessage(`[1,2,1]`)); vl != "" {
+		t.Errorf("three picks of two options named %q", vl)
 	}
 }

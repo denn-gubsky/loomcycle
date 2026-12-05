@@ -4,6 +4,7 @@ import {
   scheduleDefRemoveHook,
   ScheduleHook,
 } from "../api";
+import { useAgentsT } from "../i18n/agents";
 
 interface Props {
   // The hooks array from the active def's on_complete list. Each entry
@@ -30,13 +31,14 @@ interface Props {
 // malformed hooks refuse with a SubstrateToolRefusedError that the
 // component surfaces inline.
 export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Props) {
+  const t = useAgentsT();
   const [addOpen, setAddOpen] = useState(false);
   const [removingIdx, setRemovingIdx] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const handleRemove = async (idx: number) => {
     if (!activeDefID) return;
-    if (!confirm(`Remove hook #${idx} (${hooks[idx]?.kind ?? "?"})? This creates a new fork version with the hook removed.`)) {
+    if (!confirm(t("agents.hooks.removeConfirm", { index: String(idx), kind: String(hooks[idx]?.kind ?? "?") }))) {
       return;
     }
     setRemovingIdx(idx);
@@ -45,7 +47,7 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
       await scheduleDefRemoveHook(activeDefID, idx);
       onMutated();
     } catch (e) {
-      setErr(`remove hook: ${e instanceof Error ? e.message : String(e)}`);
+      setErr(t("agents.hooks.removeFailed", { error: e instanceof Error ? e.message : String(e) }));
     } finally {
       setRemovingIdx(null);
     }
@@ -59,7 +61,7 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
       setAddOpen(false);
       onMutated();
     } catch (e) {
-      setErr(`add hook: ${e instanceof Error ? e.message : String(e)}`);
+      setErr(t("agents.hooks.addFailed", { error: e instanceof Error ? e.message : String(e) }));
       // Keep the modal open so the operator can fix the input.
     }
   };
@@ -68,9 +70,9 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
 
   return (
     <section className="sched-hooks-block">
-      <div className="console-section-label">on_complete hooks</div>
+      <div className="console-section-label">{t("agents.hooks.section")}</div>
       {hooks.length === 0 ? (
-        <div className="schedule-hooks-empty">No hooks configured.</div>
+        <div className="schedule-hooks-empty">{t("agents.hooks.empty")}</div>
       ) : (
         <ul className="schedule-hooks">
           {hooks.map((h, i) => (
@@ -95,9 +97,9 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
                   className="schedule-hook-remove"
                   onClick={() => handleRemove(i)}
                   disabled={removingIdx === i}
-                  title="Remove this hook (creates a new fork version)"
+                  title={t("agents.hooks.removeTitle")}
                 >
-                  {removingIdx === i ? "Removing…" : "Remove"}
+                  {removingIdx === i ? t("agents.hooks.removing") : t("agents.hooks.remove")}
                 </button>
               )}
             </li>
@@ -108,18 +110,14 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
       {editable ? (
         <>
           <button type="button" className="console-btn" onClick={() => setAddOpen(true)}>
-            + Add hook
+            {t("agents.hooks.addButton")}
           </button>
           {addOpen && (
             <AddHookForm onCancel={() => setAddOpen(false)} onAdd={handleAdd} />
           )}
         </>
       ) : (
-        <div className="schedule-hooks-note">
-          This is a yaml-only schedule — hooks are display-only. Edit the
-          loomcycle.yaml file to change them, or fork the definition into
-          the substrate to enable inline editing.
-        </div>
+        <div className="schedule-hooks-note">{t("agents.hooks.yamlOnly")}</div>
       )}
     </section>
   );
@@ -136,6 +134,7 @@ interface AddHookFormProps {
 // side check is just a UX nicety to avoid round-trips for obvious
 // missing fields.
 function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
+  const t = useAgentsT();
   const [kind, setKind] = useState<ScheduleHook["kind"]>("channel.publish");
   const [channel, setChannel] = useState("");
   const [server, setServer] = useState("");
@@ -152,11 +151,11 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
       try {
         const parsed = JSON.parse(payloadJSON);
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error("payload must be a JSON object");
+          throw new Error(t("agents.hooks.payloadObject"));
         }
         payload = parsed;
       } catch (e) {
-        alert(`payload JSON: ${e instanceof Error ? e.message : String(e)}`);
+        alert(t("agents.hooks.payloadError", { error: e instanceof Error ? e.message : String(e) }));
         return;
       }
     }
@@ -164,14 +163,14 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
     const hook: ScheduleHook = { kind };
     if (kind === "channel.publish") {
       if (!channel) {
-        alert("channel.publish: channel is required");
+        alert(t("agents.hooks.channelRequired"));
         return;
       }
       hook.channel = channel;
       if (payload) hook.payload = payload;
     } else if (kind === "mcp.call") {
       if (!server || !tool) {
-        alert("mcp.call: server + tool are required");
+        alert(t("agents.hooks.mcpRequired"));
         return;
       }
       hook.server = server;
@@ -179,7 +178,7 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
       if (payload) hook.args = payload;
     } else if (kind === "memory.set") {
       if (!scope || !key) {
-        alert("memory.set: scope + key are required");
+        alert(t("agents.hooks.memoryRequired"));
         return;
       }
       hook.scope = scope;
@@ -274,7 +273,7 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
       )}
       <div className="schedule-hook-form-row">
         <label>
-          {kind === "mcp.call" ? "args" : "payload"} (JSON, optional)
+          {t("agents.hooks.jsonOptional", { field: kind === "mcp.call" ? "args" : "payload" })}
           <textarea
             value={payloadJSON}
             onChange={(e) => setPayloadJSON(e.target.value)}
@@ -286,9 +285,9 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
       </div>
       <div className="schedule-hook-form-actions">
         <button type="button" onClick={onCancel}>
-          Cancel
+          {t("agents.hooks.cancel")}
         </button>
-        <button type="submit">Add hook</button>
+        <button type="submit">{t("agents.hooks.add")}</button>
       </div>
     </form>
   );

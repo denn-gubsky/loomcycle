@@ -9,6 +9,8 @@ import type {
   OntologyResponse,
   OntologyTerm,
 } from "../api";
+import type { KnowledgeT } from "../i18n/knowledge";
+import { englishKnowledgeT } from "./ontologyText";
 
 // typedFieldLabel renders one typed field the way an operator wrote it:
 // `rank: concept(normative-rank), required`. A plain text field with no flags
@@ -28,7 +30,7 @@ export function typedFieldLabel(f: OntologyFieldSpec): string {
 // classDirectiveNotes lists the class directives a term carries (declared or
 // inherited), for the one-line summary under the class name. Inherited ones are
 // marked so the panel never claims a declaration the class did not write.
-export function classDirectiveNotes(t: OntologyTerm): string[] {
+export function classDirectiveNotes(t: OntologyTerm, tr: KnowledgeT = englishKnowledgeT): string[] {
   const out: string[] = [];
   const declared: Record<string, string | undefined> = {
     identifier_pattern: t.identifier_pattern,
@@ -39,24 +41,24 @@ export function classDirectiveNotes(t: OntologyTerm): string[] {
     exclude: t.exclude?.join(", "),
   };
   const labels: Record<string, string> = {
-    identifier_pattern: "identifier pattern",
-    title_pattern: "title pattern",
-    anchor_grammar: "anchors",
-    citation_grammar: "citations",
-    definitions: "definitions",
-    exclude: "excludes",
+    identifier_pattern: tr("knowledge.ontology.directive.identifierPattern"),
+    title_pattern: tr("knowledge.ontology.directive.titlePattern"),
+    anchor_grammar: tr("knowledge.ontology.directive.anchors"),
+    citation_grammar: tr("knowledge.ontology.directive.citations"),
+    definitions: tr("knowledge.ontology.directive.definitions"),
+    exclude: tr("knowledge.ontology.directive.excludes"),
   };
   for (const key of Object.keys(labels)) {
     const own = declared[key];
     const inherited = t.inherited_directives?.[key];
-    if (own) out.push(`${labels[key]}: ${own}`);
-    else if (inherited) out.push(`${labels[key]}: ${inherited} (inherited)`);
+    if (own) out.push(tr("knowledge.ontology.directive.value", { label: labels[key], value: own }));
+    else if (inherited) out.push(tr("knowledge.ontology.directive.inheritedValue", { label: labels[key], value: inherited }));
   }
-  if (t.title_identity) out.push("title is its identity");
-  else if (t.inherited_title_identity) out.push("title is its identity (inherited)");
-  if (t.norm) out.push("norm");
-  else if (t.inherited_norm) out.push("norm (inherited)");
-  if (t.renamed_from) out.push(`renamed from ${t.renamed_from}`);
+  if (t.title_identity) out.push(tr("knowledge.ontology.directive.titleIdentity"));
+  else if (t.inherited_title_identity) out.push(tr("knowledge.ontology.directive.titleIdentityInherited"));
+  if (t.norm) out.push(tr("knowledge.ontology.directive.norm"));
+  else if (t.inherited_norm) out.push(tr("knowledge.ontology.directive.normInherited"));
+  if (t.renamed_from) out.push(tr("knowledge.ontology.directive.renamedFrom", { name: t.renamed_from }));
   return out;
 }
 
@@ -76,32 +78,33 @@ export function factsUnderOlderVocabulary(r: OntologyResponse): { older: number;
 
 // relationSummary is the one-line description of a relation kind under its name in the
 // panel: direction, the classes at either end, characteristics, qualifiers and flags.
-export function relationSummary(r: OntologyRelation): string {
+export function relationSummary(r: OntologyRelation, tr: KnowledgeT = englishKnowledgeT): string {
   const parts: string[] = [];
-  if (r.symmetric) parts.push("either direction");
-  else if (r.inverse) parts.push(`inverse ${r.inverse}`);
+  const anything = tr("knowledge.ontology.relation.anything");
+  if (r.symmetric) parts.push(tr("knowledge.ontology.relation.eitherDirection"));
+  else if (r.inverse) parts.push(tr("knowledge.ontology.relation.inverse", { name: r.inverse }));
   if ((r.domain ?? []).length || (r.range ?? []).length) {
-    parts.push(`${(r.domain ?? []).join("|") || "anything"} → ${(r.range ?? []).join("|") || "anything"}`);
+    parts.push(`${(r.domain ?? []).join("|") || anything} → ${(r.range ?? []).join("|") || anything}`);
   }
   const traits = [
-    r.asymmetric && "asymmetric",
-    r.irreflexive && "irreflexive",
-    r.functional && "one target per source",
-    r.transitive && "transitive",
-    r.transitive_within && `transitive within ${r.transitive_within}`,
-    r.dated && "dated",
+    r.asymmetric && tr("knowledge.ontology.relation.asymmetric"),
+    r.irreflexive && tr("knowledge.ontology.relation.irreflexive"),
+    r.functional && tr("knowledge.ontology.relation.functional"),
+    r.transitive && tr("knowledge.ontology.relation.transitive"),
+    r.transitive_within && tr("knowledge.ontology.relation.transitiveWithin", { name: r.transitive_within }),
+    r.dated && tr("knowledge.ontology.relation.dated"),
   ].filter(Boolean) as string[];
   parts.push(...traits);
   if ((r.qualifiers ?? []).length) {
     const qs = (r.qualifiers ?? []).map((q) =>
       q.values?.length ? `${q.name}(${q.values.join("|")})` : q.name,
     );
-    parts.push(`qualifiers ${qs.join(", ")}`);
+    parts.push(tr("knowledge.ontology.relation.qualifiers", { list: qs.join(", ") }));
   }
-  if (r.discriminator) parts.push(`distinct per ${r.discriminator}`);
-  if (r.walk) parts.push("walked");
-  if (r.auto_assert) parts.push("auto-asserted");
-  if (r.renamed_from) parts.push(`renamed from ${r.renamed_from}`);
+  if (r.discriminator) parts.push(tr("knowledge.ontology.relation.distinctPer", { name: r.discriminator }));
+  if (r.walk) parts.push(tr("knowledge.ontology.relation.walked"));
+  if (r.auto_assert) parts.push(tr("knowledge.ontology.relation.autoAsserted"));
+  if (r.renamed_from) parts.push(tr("knowledge.ontology.directive.renamedFrom", { name: r.renamed_from }));
   return parts.join(" · ");
 }
 
@@ -132,36 +135,44 @@ export function buildRelationTree(relations: OntologyRelation[]): RelationNode[]
 // conceptSummary is the one-line description of a concept in the panel: its tag (its
 // identity across scopes), notation, rank, aliases, and — on a file plan — the policy it
 // carries, labelled as not yet enforced so no operator relies on it.
-export function conceptSummary(c: OntologyConcept): string {
+export function conceptSummary(c: OntologyConcept, tr: KnowledgeT = englishKnowledgeT): string {
   const parts: string[] = [c.tag];
   if (c.notation) parts.push(c.notation);
-  if (c.rank) parts.push(`rank ${c.rank}`);
-  if ((c.alt ?? []).length) parts.push(`also ${(c.alt ?? []).join(", ")}`);
-  const policy = [c.retention && `retention ${c.retention}`, c.acl && `access ${c.acl}`].filter(
-    Boolean,
-  ) as string[];
-  if (policy.length) parts.push(`${policy.join(", ")} (not enforced yet)`);
+  if (c.rank) parts.push(tr("knowledge.ontology.concept.rank", { rank: String(c.rank) }));
+  if ((c.alt ?? []).length) parts.push(tr("knowledge.ontology.concept.also", { names: (c.alt ?? []).join(", ") }));
+  const policy = conceptPolicy(c, tr);
+  if (policy.length) parts.push(tr("knowledge.ontology.concept.notEnforced", { policy: policy.join(", ") }));
   return parts.join(" · ");
+}
+
+// conceptPolicy is the policy a concept carries, each as "retention 7y" / "access g".
+export function conceptPolicy(c: OntologyConcept, tr: KnowledgeT = englishKnowledgeT): string[] {
+  return [
+    c.retention && tr("knowledge.ontology.concept.retention", { value: c.retention }),
+    c.acl && tr("knowledge.ontology.concept.access", { value: c.acl }),
+  ].filter(Boolean) as string[];
 }
 
 // instanceStateLabel says what a confirm does (or did) for one instance, in operator
 // words rather than the wire state.
-export function instanceStateLabel(s: OntologyInstanceState): string {
+export function instanceStateLabel(s: OntologyInstanceState, tr: KnowledgeT = englishKnowledgeT): string {
   switch (s.state) {
     case "pending":
-      return "adopted on the next confirm";
+      return tr("knowledge.ontology.instance.pending");
     case "adopted":
-      return "adopted";
+      return tr("knowledge.ontology.instance.adopted");
     case "linked":
-      return "matched to a subject memory already knew";
+      return tr("knowledge.ontology.instance.linked");
     case "renamed":
-      return "renamed — keeps its key";
+      return tr("knowledge.ontology.instance.renamed");
     case "unchanged":
-      return "in the registry";
+      return tr("knowledge.ontology.instance.unchanged");
     case "retired":
-      return "retired — its subject is kept, not adopted again";
+      return tr("knowledge.ontology.instance.retired");
     default:
-      return s.note ? `not adopted: ${s.note}` : "not adopted";
+      return s.note
+        ? tr("knowledge.ontology.instance.notAdoptedNote", { note: s.note })
+        : tr("knowledge.ontology.entry.notAdopted");
   }
 }
 
@@ -192,20 +203,20 @@ export interface OntologyTab {
 // document is all classes), every other section only when the document declares it or
 // the server reported it, and Health only when it has a finding. A tab for a section
 // the document lacks would be an empty page that reads as data lost.
-export function ontologyTabs(r: OntologyResponse): OntologyTab[] {
+export function ontologyTabs(r: OntologyResponse, tr: KnowledgeT = englishKnowledgeT): OntologyTab[] {
   const tabs: OntologyTab[] = [];
   const termWarn = (ts: OntologyTerm[] | undefined) =>
     (ts ?? []).some((t) => (t.issues ?? []).length > 0 || !!t.name_issue);
   tabs.push({
     id: "classes",
-    label: "classes",
+    label: tr("knowledge.ontology.tab.classes"),
     count: (r.effective ?? []).length,
     warn: termWarn(r.terms),
   });
   if ((r.document_classes ?? []).length > 0) {
     tabs.push({
       id: "document-classes",
-      label: "document classes",
+      label: tr("knowledge.ontology.tab.documentClasses"),
       count: (r.document_classes ?? []).length,
       warn: termWarn(r.document_classes),
     });
@@ -213,7 +224,7 @@ export function ontologyTabs(r: OntologyResponse): OntologyTab[] {
   if (r.relations !== undefined) {
     tabs.push({
       id: "relations",
-      label: "relations",
+      label: tr("knowledge.ontology.tab.relations"),
       count: (r.relations ?? []).length,
       warn: (r.relations ?? []).some((x) => (x.issues ?? []).length > 0 || !!x.name_issue),
     });
@@ -221,7 +232,7 @@ export function ontologyTabs(r: OntologyResponse): OntologyTab[] {
   if (r.schemes !== undefined) {
     tabs.push({
       id: "schemes",
-      label: "schemes",
+      label: tr("knowledge.ontology.tab.schemes"),
       count: (r.schemes ?? []).length,
       warn:
         (r.scheme_mirror_stale ?? []).length > 0 ||
@@ -234,7 +245,7 @@ export function ontologyTabs(r: OntologyResponse): OntologyTab[] {
     const list = r.instances?.instances ?? [];
     tabs.push({
       id: "instances",
-      label: "instances",
+      label: tr("knowledge.ontology.tab.instances"),
       count: list.length,
       warn: list.some((i) => i.state === "error"),
     });
@@ -242,13 +253,13 @@ export function ontologyTabs(r: OntologyResponse): OntologyTab[] {
   if ((r.grammars ?? []).length > 0) {
     tabs.push({
       id: "grammars",
-      label: "grammars",
+      label: tr("knowledge.ontology.tab.grammars"),
       count: (r.grammars ?? []).length,
       warn: (r.grammars ?? []).some((g) => !!g.issue),
     });
   }
   const findings = ontologyHealthFindings(r);
-  if (findings > 0) tabs.push({ id: "health", label: "health", count: findings, warn: true });
+  if (findings > 0) tabs.push({ id: "health", label: tr("knowledge.ontology.tab.health"), count: findings, warn: true });
   return tabs;
 }
 
@@ -285,6 +296,6 @@ export function pickOntologyTab(requested: string | null, tabs: OntologyTab[]): 
 
 // suggestionsTab is the page's first section when suggestions wait for a decision,
 // and absent otherwise: an empty "suggestions 0" would read as a section to visit.
-export function suggestionsTab(pending: number): OntologyTab[] {
-  return pending > 0 ? [{ id: "suggestions", label: "suggestions", count: pending, warn: false }] : [];
+export function suggestionsTab(pending: number, tr: KnowledgeT = englishKnowledgeT): OntologyTab[] {
+  return pending > 0 ? [{ id: "suggestions", label: tr("knowledge.ontology.tab.suggestions"), count: pending, warn: false }] : [];
 }

@@ -6,11 +6,12 @@ import {
   distinctScopeIds,
   groupLabel,
   movable,
-  plural,
   type RepairTarget,
   selectionOf,
   targetKey,
 } from "./maintenance/model";
+import { useFormat } from "@loomcycle/i18n";
+import { useSystemT } from "../i18n/system";
 
 // MaintenanceView (/maintenance) re-stamps memory rows stranded at the legacy ""
 // tenant, as the two-pane console of the other pages: the stranded rows by
@@ -42,6 +43,8 @@ interface Applied {
 }
 
 export default function MaintenanceView() {
+  const t = useSystemT();
+  const fmt = useFormat();
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
   // Deliberately NOT prefilled from the principal, nor remembered. A legacy or
   // open-mode token reports tenant "default", which holds none of the stranded
@@ -68,10 +71,10 @@ export default function MaintenanceView() {
   }, []);
 
   // The scan against a tenant: the groups, and the collisions with that tenant's rows.
-  const scan = useCallback(async (t: string) => {
-    if (!t) return;
+  const scan = useCallback(async (tn: string) => {
+    if (!tn) return;
     try {
-      setReport(await repairTenantMemory(t, true));
+      setReport(await repairTenantMemory(tn, true));
       setErr(null);
     } catch (e) {
       setReport(null);
@@ -117,12 +120,9 @@ export default function MaintenanceView() {
   const apply = async () => {
     if (busy || !report || !selected) return;
     const n = movable(selected.rows, selected.collisions);
-    const label = target.kind === "all" ? "every stranded row" : groupLabel({ scope: target.scope, scope_id: target.scopeId });
-    if (
-      !confirm(
-        `Move ${plural(n, "memory row")} (${label}) onto tenant "${tenant}"?\n\nCollisions and global rows are left in place. This rewrites the rows in place.`,
-      )
-    )
+    const label =
+      target.kind === "all" ? t("system.maintenance.everyRow") : groupLabel({ scope: target.scope, scope_id: target.scopeId });
+    if (!confirm(t("system.maintenance.confirm", { count: n, label, tenant })))
       return;
     setBusy(true);
     try {
@@ -148,9 +148,9 @@ export default function MaintenanceView() {
           list="maintenance-tenants"
           value={tenantInput}
           onChange={(e) => choose(e.target.value)}
-          placeholder="target tenant"
-          aria-label="Target tenant"
-          title="The tenant the stranded rows belong to; pick one that holds rows, or type one and press Enter"
+          placeholder={t("system.maintenance.targetPlaceholder")}
+          aria-label={t("system.maintenance.targetLabel")}
+          title={t("system.maintenance.targetTitle")}
           disabled={nothing}
         />
         <datalist id="maintenance-tenants">
@@ -159,26 +159,25 @@ export default function MaintenanceView() {
           ))}
         </datalist>
         <div className="console-toolbar-actions">
-          <button type="button" className="console-btn console-icon-btn" onClick={reload} title="Scan again" aria-label="Scan again">
+          <button type="button" className="console-btn console-icon-btn" onClick={reload} title={t("system.maintenance.scanAgain")}
+            aria-label={t("system.maintenance.scanAgain")}
+          >
             ↻
           </button>
-          <CollapseButton label="group list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("system.maintenance.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </form>
       <div className="console-tree-box">
         {discovery === null ? (
-          <p className="console-tree-note">scanning…</p>
+          <p className="console-tree-note">{t("system.maintenance.scanning")}</p>
         ) : nothing ? (
-          <p className="console-tree-note">Nothing stranded: this deployment is not affected.</p>
+          <p className="console-tree-note">{t("system.maintenance.nothing")}</p>
         ) : !tenant ? (
-          <p className="console-tree-note">
-            {plural(discovery.orphaned, "row")} stranded. Choose the tenant they belong to: the rows are listed by scope,
-            with what collides with that tenant&rsquo;s own.
-          </p>
+          <p className="console-tree-note">{t("system.maintenance.chooseTenant", { count: discovery.orphaned })}</p>
         ) : report === null ? (
-          <p className="console-tree-note">scanning…</p>
+          <p className="console-tree-note">{t("system.maintenance.scanning")}</p>
         ) : (
-          <ul className="etree" role="tree" aria-label="Stranded memory" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("system.maintenance.treeLabel")} onKeyDown={treeKeyDown}>
             <TreeItem
               depth={0}
               expandable={false}
@@ -187,9 +186,9 @@ export default function MaintenanceView() {
               selected={selKey === "all"}
               onSelect={() => setTarget({ kind: "all" })}
               tabbable={selKey === "all"}
-              name="all stranded rows"
+              name={t("system.maintenance.allRows")}
               marks={<CollisionMark n={report.collisions} />}
-              count={<span className="etree-count">{report.orphaned.toLocaleString()}</span>}
+              count={<span className="etree-count">{fmt.number(report.orphaned)}</span>}
             />
             {groups.map((g) => {
               const k = targetKey({ kind: "group", scope: g.scope, scopeId: g.scope_id });
@@ -205,7 +204,7 @@ export default function MaintenanceView() {
                   tabbable={selKey === k}
                   name={groupLabel(g)}
                   marks={<CollisionMark n={g.collisions} />}
-                  count={<span className="etree-count">{g.rows.toLocaleString()}</span>}
+                  count={<span className="etree-count">{fmt.number(g.rows)}</span>}
                 />
               );
             })}
@@ -214,8 +213,8 @@ export default function MaintenanceView() {
       </div>
       {report && report.skipped_global > 0 && (
         <div className="console-pager">
-          <span className="console-tree-count" title="Global memory is shared by design, so the legacy tenant is its home">
-            {plural(report.skipped_global, "global row")} stay in place
+          <span className="console-tree-count" title={t("system.maintenance.globalTitle")}>
+            {t("system.maintenance.globalStay", { count: report.skipped_global })}
           </span>
         </div>
       )}
@@ -225,8 +224,8 @@ export default function MaintenanceView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Maintenance</h2>
-        <span className="settings-muted">re-stamp memory rows stranded at the legacy tenant</span>
+        <h2>{t("system.maintenance.title")}</h2>
+        <span className="settings-muted">{t("system.maintenance.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <Splitter
@@ -237,7 +236,7 @@ export default function MaintenanceView() {
         storageKey="loomcycle.split.maintenance"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="group list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("system.maintenance.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
@@ -246,8 +245,16 @@ export default function MaintenanceView() {
               <>
                 <DetailHeader
                   crumbs={[
-                    { label: "Maintenance", onClick: target.kind === "all" ? undefined : () => setTarget({ kind: "all" }) },
-                    { label: target.kind === "all" ? "all stranded rows" : groupLabel({ scope: target.scope, scope_id: target.scopeId }) },
+                    {
+                      label: t("system.maintenance.title"),
+                      onClick: target.kind === "all" ? undefined : () => setTarget({ kind: "all" }),
+                    },
+                    {
+                      label:
+                        target.kind === "all"
+                          ? t("system.maintenance.allRows")
+                          : groupLabel({ scope: target.scope, scope_id: target.scopeId }),
+                    },
                   ]}
                   actions={
                     <button
@@ -255,67 +262,75 @@ export default function MaintenanceView() {
                       className="console-btn console-primary"
                       onClick={() => void apply()}
                       disabled={busy || movable(selected.rows, selected.collisions) === 0}
-                      title={`Move these rows onto ${tenant}`}
+                      title={t("system.maintenance.applyTitle", { tenant })}
                     >
-                      {busy ? "moving…" : "Apply"}
+                      {busy ? t("system.maintenance.moving") : t("system.maintenance.apply")}
                     </button>
                   }
                 />
                 <div className="console-detail-body">
                   <MetaGrid
                     rows={[
-                      ["target", <code key="t">{tenant}</code>],
-                      ["rows", selected.rows.toLocaleString()],
-                      ["collisions", selected.collisions.toLocaleString()],
-                      ["would move", `${plural(movable(selected.rows, selected.collisions), "row")} onto ${tenant}`],
+                      [t("system.maintenance.meta.target"), <code key="t">{tenant}</code>],
+                      [t("system.maintenance.meta.rows"), fmt.number(selected.rows)],
+                      [t("system.maintenance.meta.collisions"), fmt.number(selected.collisions)],
                       [
-                        "also moves",
+                        t("system.maintenance.meta.wouldMove"),
+                        t("system.maintenance.wouldMove", { count: movable(selected.rows, selected.collisions), tenant }),
+                      ],
+                      [
+                        t("system.maintenance.meta.alsoMoves"),
                         selected.alsoMoves.length > 0 ? selected.alsoMoves.map((g) => `${groupLabel(g)} (${g.rows})`).join(", ") : null,
                       ],
                       [
-                        "last apply",
-                        applied ? `${plural(applied.moved, "row")} of ${applied.label} moved onto ${applied.tenant}` : null,
+                        t("system.maintenance.meta.lastApply"),
+                        applied
+                          ? t("system.maintenance.lastApply", { count: applied.moved, label: applied.label, tenant: applied.tenant })
+                          : null,
                       ],
                     ]}
                   />
                   {selected.alsoMoves.length > 0 && (
                     <div className="settings-warning">
-                      The move is narrowed by scope_id, whatever the scope, so it also takes the other groups with scope_id{" "}
-                      <code>{selected.scopeIds![0]}</code>.
+                      {t.rich("system.maintenance.alsoMovesWarning", { scopeId: <code>{selected.scopeIds![0]}</code> })}
                     </div>
                   )}
                   {target.kind === "all" && distinctScopeIds(groups) > 1 && (
                     <div className="settings-warning">
-                      {plural(distinctScopeIds(groups), "scope_id")} are stranded. If they belong to different tenants,
-                      applying here moves them all to <code>{tenant}</code>: the legacy partition records no owner. Select
-                      a group to move only its rows.
+                      {t.rich("system.maintenance.manyScopeIds", {
+                        count: distinctScopeIds(groups),
+                        tenant: <code>{tenant}</code>,
+                      })}
                     </div>
                   )}
                   {selected.collisions > 0 && (
                     <p className="settings-help">
-                      A collision means <code>{tenant}</code> already holds a row for the same scope, scope_id and key.
-                      Those are never merged: which side should win depends on content the server cannot judge, and
-                      overwriting would destroy live data. They stay where they are; inspect them directly.
+                      {t.rich("system.maintenance.collisionHelp", { tenant: <code>{tenant}</code> })}
                     </p>
                   )}
-                  <div className="console-section-label">why rows are stranded</div>
+                  <div className="console-section-label">{t("system.maintenance.whyLabel")}</div>
                   <MaintenanceAbout />
                 </div>
               </>
             ) : (
               <>
-                <DetailHeader crumbs={[{ label: "Maintenance" }]} />
+                <DetailHeader crumbs={[{ label: t("system.maintenance.title") }]} />
                 <div className="console-detail-body">
                   <MetaGrid
                     rows={[
-                      ["stranded", discovery ? plural(discovery.orphaned, "row") : null],
                       [
-                        "candidates",
+                        t("system.maintenance.meta.stranded"),
+                        discovery ? t("system.maintenance.rowCount", { count: discovery.orphaned }) : null,
+                      ],
+                      [
+                        t("system.maintenance.meta.candidates"),
                         discovery && discovery.candidates.length > 0 ? discovery.candidates.join(", ") : null,
                       ],
                       [
-                        "last apply",
-                        applied ? `${plural(applied.moved, "row")} of ${applied.label} moved onto ${applied.tenant}` : null,
+                        t("system.maintenance.meta.lastApply"),
+                        applied
+                          ? t("system.maintenance.lastApply", { count: applied.moved, label: applied.label, tenant: applied.tenant })
+                          : null,
                       ],
                     ]}
                   />
@@ -331,23 +346,18 @@ export default function MaintenanceView() {
 }
 
 function CollisionMark({ n }: { n: number }) {
+  const t = useSystemT();
   if (n <= 0) return null;
   return (
     <span className="etree-marks">
-      <span className="console-mark console-mark-warn" title="rows the target tenant already holds; never moved">
-        {plural(n, "collision")}
+      <span className="console-mark console-mark-warn" title={t("system.maintenance.collisionTitle")}>
+        {t("system.maintenance.collisionCount", { count: n })}
       </span>
     </span>
   );
 }
 
 function MaintenanceAbout() {
-  return (
-    <p className="settings-help">
-      Upgrading to v1.33.0 partitioned memory by tenant without moving the rows already in it, so anything written
-      earlier is invisible to a tenant-scoped session: documents open with empty sections, and older agent memory reads
-      as absent. Nothing was deleted. Choosing the tenant the rows belong to lists them by scope, and Apply re-stamps
-      them onto it; collisions and global rows stay where they are.
-    </p>
-  );
+  const t = useSystemT();
+  return <p className="settings-help">{t("system.maintenance.about")}</p>;
 }

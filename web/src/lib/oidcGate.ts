@@ -5,6 +5,9 @@
 // page never sees a provider token; all it does is link to the start route
 // and, after a failure, show the opaque reason the server put in ?error=.
 
+import { type AccessT, englishAccessT } from "../i18n/access";
+import { accessSignin } from "../i18n/en/access/signin";
+
 /** The kinds that sign in by redirecting to a provider: an OIDC or OAuth
  *  provider, or an external gate (RFC FA §3.5) that sends the browser back
  *  signed in. */
@@ -20,19 +23,9 @@ export function redirectLoginHref(gate: string, returnTo = "", reauth = false): 
   return "/v1/_auth/login/" + encodeURIComponent(gate) + (qs ? "?" + qs : "");
 }
 
-const errorText: Record<string, string> = {
-  login_failed: "Sign-in was refused. If you should have access, ask your administrator.",
-  login_expired: "The sign-in took too long or was already used. Try again.",
-  access_denied: "The identity provider did not let you sign in.",
-  insecure_transport:
-    "This server only signs you in over HTTPS. Open it through its https:// address, or ask the operator to enable sign-in over plain HTTP for this network.",
-  too_many_attempts: "Too many sign-in attempts from this network. Wait a few minutes and try again.",
-  gate_unavailable: "That sign-in method is unavailable right now. Try again later.",
-  return_to_refused: "That sign-in link is not valid.",
-};
-
 /** The message for a ?error= code a redirect login came back with. */
-export function redirectLoginError(code: string): string {
+export function redirectLoginError(code: string, t: AccessT = englishAccessT): string {
   if (!code) return "";
-  return errorText[code] ?? "Sign-in failed — try again.";
+  const key = `access.signin.redirect.error.${code}`;
+  return Object.hasOwn(accessSignin, key) ? t(key as keyof typeof accessSignin) : t("access.signin.failed");
 }

@@ -3,19 +3,20 @@ import { Link } from "react-router-dom";
 import { type ConfigTeamsResponse, type HealthReplica, type HealthResponse, getConfigTeams, getHealth } from "../api";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { useFormat } from "@loomcycle/i18n";
+import { useSystemT } from "../i18n/system";
 import {
   type HealthTarget,
-  TEAM_STATUS_TEXT,
   formatUptime,
   heartbeatAge,
   parseTargetKey,
-  plural,
   removedCount,
   resolveTarget,
   targetKey,
   teamCounts,
   teamNeedsAttention,
   teamStatusLabel,
+  teamStatusText,
 } from "./health/model";
 
 // HealthView (/health) shows the server's liveness and build (the `health` /
@@ -30,6 +31,8 @@ const LS_SELECTED = "loomcycle.health.selected";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function HealthView() {
+  const t = useSystemT();
+  const fmt = useFormat();
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthErr, setHealthErr] = useState<string | null>(null);
   // null: not loaded yet, or a server without the route (the tree then has no teams).
@@ -57,16 +60,16 @@ export default function HealthView() {
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(refresh, POLL_MS);
-    return () => clearInterval(t);
+    const timer = setInterval(refresh, POLL_MS);
+    return () => clearInterval(timer);
   }, []);
 
   const loaded = checkedAt !== null;
   const selected = loaded ? resolveTarget(picked, health, teams) : { kind: "server" as const };
   const selKey = targetKey(selected);
-  const select = (t: HealthTarget) => {
-    setPicked(t);
-    localStorage.setItem(LS_SELECTED, targetKey(t));
+  const select = (target: HealthTarget) => {
+    setPicked(target);
+    localStorage.setItem(LS_SELECTED, targetKey(target));
   };
   const toggle = (key: string) =>
     setFolded((f) => {
@@ -83,15 +86,15 @@ export default function HealthView() {
   const warnings = health?.warnings ?? [];
 
   const serverMark = healthErr ? (
-    <span className="console-mark console-mark-warn">unreachable</span>
+    <span className="console-mark console-mark-warn">{t("system.health.unreachable")}</span>
   ) : warnings.length > 0 ? (
-    <span className="console-mark console-mark-warn">{plural(warnings.length, "warning")}</span>
+    <span className="console-mark console-mark-warn">{t("system.health.warningCount", { count: warnings.length })}</span>
   ) : health ? (
-    <span className="console-mark">{health.ok ? "ok" : "degraded"}</span>
+    <span className="console-mark">{health.ok ? t("system.health.ok") : t("system.health.degraded")}</span>
   ) : null;
 
-  const leaf = (t: HealthTarget, name: string, marks?: ReactNode, count?: ReactNode, depth = 0) => {
-    const key = targetKey(t);
+  const leaf = (target: HealthTarget, name: string, marks?: ReactNode, count?: ReactNode, depth = 0) => {
+    const key = targetKey(target);
     return (
       <TreeItem
         key={key}
@@ -100,7 +103,7 @@ export default function HealthView() {
         expanded={false}
         onToggle={() => {}}
         selected={key === selKey}
-        onSelect={() => select(t)}
+        onSelect={() => select(target)}
         tabbable={key === selKey}
         name={name}
         marks={marks}
@@ -109,8 +112,8 @@ export default function HealthView() {
     );
   };
 
-  const group = (t: HealthTarget, name: string, count: number, marks: ReactNode, children: ReactNode) => {
-    const key = targetKey(t);
+  const group = (target: HealthTarget, name: string, count: number, marks: ReactNode, children: ReactNode) => {
+    const key = targetKey(target);
     return (
       <TreeItem
         key={key}
@@ -119,7 +122,7 @@ export default function HealthView() {
         expanded={!folded.has(key)}
         onToggle={() => toggle(key)}
         selected={key === selKey}
-        onSelect={() => select(t)}
+        onSelect={() => select(target)}
         tabbable={key === selKey}
         name={name}
         marks={marks}
@@ -133,28 +136,28 @@ export default function HealthView() {
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <span className="console-tree-count">{checkedAt ? `checked ${checkedAt.toLocaleTimeString()}` : "loading…"}</span>
+        <span className="console-tree-count">{checkedAt ? t("system.health.checked", { time: fmt.time(checkedAt, true) }) : t("system.common.loading")}</span>
         <div className="console-toolbar-actions">
-          <button type="button" className="console-btn" onClick={() => void refresh()} title="Check again now">
-            Refresh
+          <button type="button" className="console-btn" onClick={() => void refresh()} title={t("system.health.checkAgain")}>
+            {t("system.common.refresh")}
           </button>
-          <CollapseButton label="health list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("system.health.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Health" onKeyDown={treeKeyDown}>
-          {leaf({ kind: "server" }, "Server", serverMark)}
+        <ul className="etree" role="tree" aria-label={t("system.health.title")} onKeyDown={treeKeyDown}>
+          {leaf({ kind: "server" }, t("system.health.server"), serverMark)}
           {replicas.length > 0 &&
             group(
               { kind: "replicas" },
-              "Replicas",
+              t("system.health.replicas"),
               replicas.length,
               null,
               replicas.map((r) =>
                 leaf(
                   { kind: "replica", id: r.id },
                   r.id,
-                  r.id === health?.replica_id ? <span className="console-mark">this replica</span> : null,
+                  r.id === health?.replica_id ? <span className="console-mark">{t("system.health.thisReplica")}</span> : null,
                   undefined,
                   1,
                 ),
@@ -163,14 +166,18 @@ export default function HealthView() {
           {teams &&
             group(
               { kind: "teams" },
-              "Configured teams",
+              t("system.health.configuredTeams"),
               teamList.length,
-              attention > 0 ? <span className="console-mark console-mark-warn">{attention} not written</span> : null,
-              teamList.map((t) =>
+              attention > 0 ? (
+                <span className="console-mark console-mark-warn">{t("system.health.notWrittenCount", { count: attention })}</span>
+              ) : null,
+              teamList.map((team) =>
                 leaf(
-                  { kind: "team", name: t.name },
-                  t.name,
-                  teamNeedsAttention(t) ? <span className="console-mark console-mark-warn">{teamStatusLabel(t.status)}</span> : null,
+                  { kind: "team", name: team.name },
+                  team.name,
+                  teamNeedsAttention(team) ? (
+                    <span className="console-mark console-mark-warn">{teamStatusLabel(team.status, t)}</span>
+                  ) : null,
                   undefined,
                   1,
                 ),
@@ -179,8 +186,8 @@ export default function HealthView() {
           {removed > 0 &&
             leaf(
               { kind: "removed" },
-              "Removed items",
-              <span className="console-mark console-mark-warn">still named</span>,
+              t("system.health.removed"),
+              <span className="console-mark console-mark-warn">{t("system.health.stillNamed")}</span>,
               <span className="etree-count">{removed}</span>,
             )}
         </ul>
@@ -205,8 +212,8 @@ export default function HealthView() {
       detail = <TeamsDetail teams={teams} onOpen={(name) => select({ kind: "team", name })} />;
       break;
     case "team": {
-      const t = teamList.find((x) => x.name === selected.name);
-      detail = t ? <TeamDetail team={t} /> : null;
+      const team = teamList.find((x) => x.name === selected.name);
+      detail = team ? <TeamDetail team={team} /> : null;
       break;
     }
     case "removed":
@@ -217,8 +224,8 @@ export default function HealthView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Health</h2>
-        <span className="settings-muted">liveness, build and what the configuration wrote</span>
+        <h2>{t("system.health.title")}</h2>
+        <span className="settings-muted">{t("system.health.subtitle")}</span>
       </div>
       <Splitter
         className="console-split"
@@ -228,7 +235,7 @@ export default function HealthView() {
         storageKey="loomcycle.split.health"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="health list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("system.health.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -238,45 +245,53 @@ export default function HealthView() {
 }
 
 function ServerDetail({ health, err }: { health: HealthResponse | null; err: string | null }) {
+  const t = useSystemT();
   const warnings = health?.warnings ?? [];
   const bundle = health?.ui_bundle;
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Health" }, { label: "Server" }]} />
+      <DetailHeader crumbs={[{ label: t("system.health.title") }, { label: t("system.health.server") }]} />
       <div className="console-detail-body">
         {err && <div className="settings-error">{err}</div>}
         {health ? (
           <MetaGrid
             rows={[
               [
-                "status",
+                t("system.health.meta.status"),
                 <span key="s" className={"status-pill status-" + (health.ok ? "ok" : "warn")}>
-                  {health.ok ? "ok" : "degraded"}
+                  {health.ok ? t("system.health.ok") : t("system.health.degraded")}
                 </span>,
               ],
-              ["version", <code key="v">{health.version || "unknown"}</code>],
-              ["commit", health.commit ? <code key="c">{health.commit}</code> : null],
-              ["built", health.built || null],
-              ["uptime", health.uptime_seconds !== undefined ? formatUptime(health.uptime_seconds) : null],
-              ["replica", health.replica_id ? <code key="r">{health.replica_id}</code> : null],
-              ["metrics", health.metrics_enabled === undefined ? null : health.metrics_enabled ? "on" : "off"],
+              [t("system.health.meta.version"), health.version ? <code key="v">{health.version}</code> : t("system.health.unknown")],
+              [t("system.health.meta.commit"), health.commit ? <code key="c">{health.commit}</code> : null],
+              [t("system.health.meta.built"), health.built || null],
+              [t("system.health.meta.uptime"), health.uptime_seconds !== undefined ? formatUptime(health.uptime_seconds, t) : null],
+              [t("system.health.meta.replica"), health.replica_id ? <code key="r">{health.replica_id}</code> : null],
               [
-                "web ui",
+                t("system.health.meta.metrics"),
+                health.metrics_enabled === undefined ? null : health.metrics_enabled ? t("system.health.on") : t("system.health.off"),
+              ],
+              [
+                t("system.health.meta.webUi"),
                 bundle
-                  ? [bundle.source, bundle.ui_version, bundle.fallback_reason ? `fell back: ${bundle.fallback_reason}` : ""]
+                  ? [
+                      bundle.source,
+                      bundle.ui_version,
+                      bundle.fallback_reason ? t("system.health.fellBack", { reason: bundle.fallback_reason }) : "",
+                    ]
                       .filter(Boolean)
                       .join(" · ")
                   : null,
               ],
-              ["ui api level", health.ui_api_level !== undefined ? String(health.ui_api_level) : null],
+              [t("system.health.meta.uiApiLevel"), health.ui_api_level !== undefined ? String(health.ui_api_level) : null],
             ]}
           />
         ) : (
-          !err && <p className="settings-muted">loading…</p>
+          !err && <p className="settings-muted">{t("system.common.loading")}</p>
         )}
         {warnings.length > 0 && (
           <>
-            <div className="console-section-label">warnings</div>
+            <div className="console-section-label">{t("system.health.warnings")}</div>
             <div className="settings-warning">
               <ul className="health-warnings">
                 {warnings.map((w) => (
@@ -286,10 +301,13 @@ function ServerDetail({ health, err }: { health: HealthResponse | null; err: str
             </div>
           </>
         )}
-        <div className="console-section-label">deeper checks</div>
+        <div className="console-section-label">{t("system.health.deeperChecks")}</div>
         <p className="settings-help">
-          This is liveness and the running build (the <code>health</code> / <code>doctor</code> CLIs). For provider keys
-          and storage, run <code>loomcycle doctor</code> where the binary is available.
+          {t.rich("system.health.deeperChecksHelp", {
+            health: <code>health</code>,
+            doctor: <code>doctor</code>,
+            command: <code>loomcycle doctor</code>,
+          })}
         </p>
       </div>
     </div>
@@ -297,18 +315,19 @@ function ServerDetail({ health, err }: { health: HealthResponse | null; err: str
 }
 
 function ReplicasDetail({ replicas, self, onOpen }: { replicas: HealthReplica[]; self?: string; onOpen: (id: string) => void }) {
+  const t = useSystemT();
   const now = new Date();
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Health" }, { label: "Replicas" }]} />
+      <DetailHeader crumbs={[{ label: t("system.health.title") }, { label: t("system.health.replicas") }]} />
       <div className="console-detail-body">
         <table className="settings-table health-table">
           <thead>
             <tr>
-              <th>replica</th>
-              <th>host</th>
-              <th>version</th>
-              <th>last heartbeat</th>
+              <th>{t("system.health.meta.replica")}</th>
+              <th>{t("system.health.meta.host")}</th>
+              <th>{t("system.health.meta.version")}</th>
+              <th>{t("system.health.meta.lastHeartbeat")}</th>
             </tr>
           </thead>
           <tbody>
@@ -316,13 +335,13 @@ function ReplicasDetail({ replicas, self, onOpen }: { replicas: HealthReplica[];
               <tr key={r.id} onClick={() => onOpen(r.id)}>
                 <td>
                   <code>{r.id}</code>
-                  {r.id === self && <span className="console-mark"> this replica</span>}
+                  {r.id === self && <span className="console-mark"> {t("system.health.thisReplica")}</span>}
                 </td>
                 <td>{r.hostname}</td>
                 <td>
                   <code>{r.version}</code>
                 </td>
-                <td>{heartbeatAge(r.last_heartbeat_at, now)}</td>
+                <td>{heartbeatAge(r.last_heartbeat_at, now, t)}</td>
               </tr>
             ))}
           </tbody>
@@ -333,19 +352,21 @@ function ReplicasDetail({ replicas, self, onOpen }: { replicas: HealthReplica[];
 }
 
 function ReplicaDetail({ replica, self }: { replica: HealthReplica; self?: string }) {
+  const t = useSystemT();
+  const fmt = useFormat();
   const now = new Date();
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Health" }, { label: "Replicas" }, { label: replica.id }]} />
+      <DetailHeader crumbs={[{ label: t("system.health.title") }, { label: t("system.health.replicas") }, { label: replica.id }]} />
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["replica", <code key="i">{replica.id}</code>],
-            ["serving", replica.id === self ? "this page's requests" : null],
-            ["host", replica.hostname],
-            ["version", <code key="v">{replica.version}</code>],
-            ["started", new Date(replica.started_at).toLocaleString()],
-            ["heartbeat", heartbeatAge(replica.last_heartbeat_at, now)],
+            [t("system.health.meta.replica"), <code key="i">{replica.id}</code>],
+            [t("system.health.meta.serving"), replica.id === self ? t("system.health.servingThisPage") : null],
+            [t("system.health.meta.host"), replica.hostname],
+            [t("system.health.meta.version"), <code key="v">{replica.version}</code>],
+            [t("system.health.meta.started"), fmt.dateTime(replica.started_at)],
+            [t("system.health.meta.heartbeat"), heartbeatAge(replica.last_heartbeat_at, now, t)],
           ]}
         />
       </div>
@@ -354,42 +375,44 @@ function ReplicaDetail({ replica, self }: { replica: HealthReplica; self?: strin
 }
 
 function TeamsDetail({ teams, onOpen }: { teams: ConfigTeamsResponse | null; onOpen: (name: string) => void }) {
+  const t = useSystemT();
+  const fmt = useFormat();
   const list = teams?.teams ?? [];
   const n = teamCounts(list);
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Health" }, { label: "Configured teams" }]} />
+      <DetailHeader crumbs={[{ label: t("system.health.title") }, { label: t("system.health.configuredTeams") }]} />
       <div className="console-detail-body">
         {teams?.reconcile_error && <div className="settings-error">{teams.reconcile_error}</div>}
         <MetaGrid
           rows={[
-            ["teams", String(list.length)],
-            ["written", list.length ? String(n.written) : null],
-            ["conflict", n.conflict ? String(n.conflict) : null],
-            ["not written", n.not_written ? String(n.not_written) : null],
+            [t("system.health.meta.teams"), fmt.number(list.length)],
+            [t("system.health.teamStatus.written"), list.length ? fmt.number(n.written) : null],
+            [t("system.health.teamStatus.conflict"), n.conflict ? fmt.number(n.conflict) : null],
+            [t("system.health.teamStatus.not_written"), n.not_written ? fmt.number(n.not_written) : null],
             [
-              "written at",
+              t("system.health.meta.writtenAt"),
               list.length === 0
                 ? null
                 : teams?.reconciled_at
-                  ? new Date(teams.reconciled_at).toLocaleString()
-                  : "on another replica (the one that ran the boot)",
+                  ? fmt.dateTime(teams.reconciled_at)
+                  : t("system.health.onAnotherReplica"),
             ],
           ]}
         />
         {list.length === 0 ? (
-          <p className="settings-muted">The configuration declares no teams.</p>
+          <p className="settings-muted">{t("system.health.noTeams")}</p>
         ) : (
           <table className="settings-table health-table">
             <tbody>
-              {list.map((t) => (
-                <tr key={t.name} onClick={() => onOpen(t.name)}>
+              {list.map((team) => (
+                <tr key={team.name} onClick={() => onOpen(team.name)}>
                   <td>
-                    <code>{t.name}</code>
+                    <code>{team.name}</code>
                   </td>
                   <td>
-                    <span className={"status-pill status-" + (t.status === "written" ? "ok" : "warn")}>
-                      {teamStatusLabel(t.status)}
+                    <span className={"status-pill status-" + (team.status === "written" ? "ok" : "warn")}>
+                      {teamStatusLabel(team.status, t)}
                     </span>
                   </td>
                 </tr>
@@ -397,11 +420,12 @@ function TeamsDetail({ teams, onOpen }: { teams: ConfigTeamsResponse | null; onO
             </tbody>
           </table>
         )}
-        <div className="console-section-label">about</div>
+        <div className="console-section-label">{t("system.health.about")}</div>
         <p className="settings-help">
-          The boot writes each team of the configuration&rsquo;s <code>teams:</code> into the shared tier, and only logs
-          a name conflict or a refused team; this is where those show later. <Link to="/teams">Teams →</Link> the teams
-          themselves.
+          {t.rich("system.health.teamsAbout", {
+            teams: <code>teams:</code>,
+            link: <Link to="/teams">{t("system.health.teamsLink")}</Link>,
+          })}
         </p>
       </div>
     </div>
@@ -409,29 +433,30 @@ function TeamsDetail({ teams, onOpen }: { teams: ConfigTeamsResponse | null; onO
 }
 
 function TeamDetail({ team }: { team: ConfigTeamsResponse["teams"][number] }) {
+  const t = useSystemT();
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Health" }, { label: "Configured teams" }, { label: team.name }]} />
+      <DetailHeader
+        crumbs={[{ label: t("system.health.title") }, { label: t("system.health.configuredTeams") }, { label: team.name }]}
+      />
       <div className="console-detail-body">
         <MetaGrid
           rows={[
             [
-              "status",
+              t("system.health.meta.status"),
               <span key="s">
                 <span className={"status-pill status-" + (team.status === "written" ? "ok" : "warn")}>
-                  {teamStatusLabel(team.status)}
+                  {teamStatusLabel(team.status, t)}
                 </span>{" "}
-                <span className="settings-muted">{TEAM_STATUS_TEXT[team.status]}</span>
+                <span className="settings-muted">{teamStatusText(team.status, t)}</span>
               </span>,
             ],
-            ["active def", team.active_def_id ? <code key="d">{team.active_def_id}</code> : null],
-            ["detail", team.detail || null],
+            [t("system.health.meta.activeDef"), team.active_def_id ? <code key="d">{team.active_def_id}</code> : null],
+            [t("system.health.meta.detail"), team.detail || null],
           ]}
         />
         {team.status === "conflict" && (
-          <p className="settings-help">
-            Rename the configured team, or retire the one made over the API, then restart so the boot writes it.
-          </p>
+          <p className="settings-help">{t("system.health.conflictHelp")}</p>
         )}
       </div>
     </div>
@@ -443,19 +468,19 @@ function TeamDetail({ team }: { team: ConfigTeamsResponse["teams"][number] }) {
 // or field and ran without it. The config list is empty on a v1.172.0 server (a
 // config naming a removed item does not load) and is shown only if a server sends lines.
 function RemovedDetail({ teams }: { teams: ConfigTeamsResponse | null }) {
+  const t = useSystemT();
   const config = teams?.deprecations?.config ?? [];
   const runs = teams?.deprecations?.runs ?? [];
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Health" }, { label: "Removed items" }]} />
+      <DetailHeader crumbs={[{ label: t("system.health.title") }, { label: t("system.health.removed") }]} />
       <div className="console-detail-body">
         <p className="settings-help">
-          These were removed in v1.172.0. A run whose definition names one runs without it; fork the definition without
-          it. <code>docs/MIGRATING-FROM-BASH.md</code> maps each to its replacement.
+          {t.rich("system.health.removedHelp", { doc: <code>docs/MIGRATING-FROM-BASH.md</code> })}
         </p>
         {config.length > 0 && (
           <>
-            <div className="console-section-label">in the configuration</div>
+            <div className="console-section-label">{t("system.health.inConfig")}</div>
             <ul className="deprecations-config">
               {config.map((line) => (
                 <li key={line}>{line}</li>
@@ -465,7 +490,7 @@ function RemovedDetail({ teams }: { teams: ConfigTeamsResponse | null }) {
         )}
         {runs.length > 0 && (
           <>
-            <div className="console-section-label">named by runs on this replica</div>
+            <div className="console-section-label">{t("system.health.namedByRuns")}</div>
             <table className="settings-table deprecations-runs">
               <tbody>
                 {runs.map((r) => (
@@ -474,7 +499,7 @@ function RemovedDetail({ teams }: { teams: ConfigTeamsResponse | null }) {
                       <code>{r.name}</code>
                     </td>
                     <td>{r.kind}</td>
-                    <td>{plural(r.count, "run")}</td>
+                    <td>{t("system.health.runCount", { count: r.count })}</td>
                   </tr>
                 ))}
               </tbody>

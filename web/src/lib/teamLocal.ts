@@ -26,10 +26,56 @@ export interface TeamOwnDefinitions {
   local: Record<LocalKind, LocalEntry[]>;
 }
 
+/** The summaries' words, in the page's language. ENGLISH_LOCAL is the default. */
+export interface LocalMessages {
+  model(model: string): string;
+  providerTier(provider: string, tier: string): string;
+  tier(tier: string): string;
+  defaultRouting(): string;
+  tools(tools: string): string;
+  noTools(): string;
+  noDescription(): string;
+  scope(scope: string): string;
+  noScope(): string;
+  noCadence(): string;
+  noChannel(): string;
+  hmacSecret(env: string): string;
+  hmacNoEnv(): string;
+  bearerToken(env: string): string;
+  bearerNoEnv(): string;
+  noAuth(): string;
+  auth(kind: string): string;
+}
+
+export const ENGLISH_LOCAL: LocalMessages = {
+  model: (model) => `model ${model}`,
+  providerTier: (provider, tier) => `${provider}, tier ${tier}`,
+  tier: (tier) => `tier ${tier}`,
+  defaultRouting: () => "default routing",
+  tools: (tools) => `tools: ${tools}`,
+  noTools: () => "no tools",
+  noDescription: () => "(no description)",
+  scope: (scope) => `scope ${scope}`,
+  noScope: () => "no scope set",
+  noCadence: () => "(no cadence)",
+  noChannel: () => "(no channel)",
+  hmacSecret: (env) => `hmac, secret in ${env}`,
+  hmacNoEnv: () => "hmac, no secret env set",
+  bearerToken: (env) => `bearer, token in ${env}`,
+  bearerNoEnv: () => "bearer, no token env set",
+  noAuth: () => "no auth",
+  auth: (kind) => `auth ${kind}`,
+};
+
 /** teamOwnDefinitions reads a definition's `vars` and `local` block. `team` and
  *  `tenant` (the team's owning tenant, "" for the shared one) build each
  *  webhook's route. */
-export function teamOwnDefinitions(definition: unknown, team: string, tenant: string): TeamOwnDefinitions {
+export function teamOwnDefinitions(
+  definition: unknown,
+  team: string,
+  tenant: string,
+  m: LocalMessages = ENGLISH_LOCAL,
+): TeamOwnDefinitions {
   const local = isObj(definition) && isObj(definition.local) ? definition.local : {};
   const entries = (kind: LocalKind, summarize: (name: string, body: Obj) => string): LocalEntry[] => {
     const block = local[kind];
@@ -39,11 +85,11 @@ export function teamOwnDefinitions(definition: unknown, team: string, tenant: st
   return {
     vars: declaredVars(definition),
     local: {
-      agents: entries("agents", (_, b) => agentSummary(b)),
-      skills: entries("skills", (_, b) => skillSummary(b)),
-      channels: entries("channels", (_, b) => channelSummary(b)),
-      schedules: entries("schedules", (_, b) => scheduleSummary(b)),
-      webhooks: entries("webhooks", (name, b) => webhookSummary(b, webhookRoute(tenant, team, name))),
+      agents: entries("agents", (_, b) => agentSummary(b, m)),
+      skills: entries("skills", (_, b) => skillSummary(b, m)),
+      channels: entries("channels", (_, b) => channelSummary(b, m)),
+      schedules: entries("schedules", (_, b) => scheduleSummary(b, m)),
+      webhooks: entries("webhooks", (name, b) => webhookSummary(b, webhookRoute(tenant, team, name), m)),
     },
   };
 }
@@ -54,37 +100,37 @@ export function countOwnDefinitions(d: TeamOwnDefinitions): number {
 }
 
 /** agentSummary: where it routes, then its tools. */
-export function agentSummary(body: Obj): string {
+export function agentSummary(body: Obj, m: LocalMessages = ENGLISH_LOCAL): string {
   const provider = str(body.provider);
   const model = str(body.model);
   const tier = str(body.tier);
   let routing: string;
   if (provider && model) routing = `${provider}/${model}`;
-  else if (model) routing = `model ${model}`;
-  else if (provider) routing = tier ? `${provider}, tier ${tier}` : provider;
-  else if (tier) routing = `tier ${tier}`;
-  else routing = "default routing";
+  else if (model) routing = m.model(model);
+  else if (provider) routing = tier ? m.providerTier(provider, tier) : provider;
+  else if (tier) routing = m.tier(tier);
+  else routing = m.defaultRouting();
   const tools = Array.isArray(body.tools) ? body.tools.filter((t): t is string => typeof t === "string") : [];
-  return `${routing} · ${tools.length > 0 ? `tools: ${tools.join(", ")}` : "no tools"}`;
+  return `${routing} · ${tools.length > 0 ? m.tools(tools.join(", ")) : m.noTools()}`;
 }
 
 /** skillSummary: its description, or the tools it needs when it has none. */
-export function skillSummary(body: Obj): string {
+export function skillSummary(body: Obj, m: LocalMessages = ENGLISH_LOCAL): string {
   const description = str(body.description);
   if (description) return description;
   const tools = Array.isArray(body.tools) ? body.tools.filter((t): t is string => typeof t === "string") : [];
-  return tools.length > 0 ? `(no description) · tools: ${tools.join(", ")}` : "(no description)";
+  return tools.length > 0 ? `${m.noDescription()} · ${m.tools(tools.join(", "))}` : m.noDescription();
 }
 
 /** channelSummary: its scope. */
-export function channelSummary(body: Obj): string {
+export function channelSummary(body: Obj, m: LocalMessages = ENGLISH_LOCAL): string {
   const scope = str(body.scope);
-  return scope ? `scope ${scope}` : "no scope set";
+  return scope ? m.scope(scope) : m.noScope();
 }
 
 /** scheduleSummary: the cadence and the channel each tick goes to. */
-export function scheduleSummary(body: Obj): string {
-  return `${str(body.schedule) || "(no cadence)"} → ${str(body.channel) || "(no channel)"}`;
+export function scheduleSummary(body: Obj, m: LocalMessages = ENGLISH_LOCAL): string {
+  return `${str(body.schedule) || m.noCadence()} → ${str(body.channel) || m.noChannel()}`;
 }
 
 /** webhookRoute is the path a team's own webhook answers on while a walk of
@@ -99,22 +145,22 @@ export function webhookRoute(tenant: string, team: string, name: string): string
 
 /** webhookSummary: the route, how a delivery authenticates (naming the env
  *  var that holds the secret, never a value) and the channel it publishes to. */
-export function webhookSummary(body: Obj, route: string): string {
+export function webhookSummary(body: Obj, route: string, m: LocalMessages = ENGLISH_LOCAL): string {
   const auth = isObj(body.auth) ? body.auth : {};
   const kind = str(auth.kind) || "hmac";
   let how: string;
   if (kind === "hmac") {
     const env = str(auth.signing_secret_env);
-    how = env ? `hmac, secret in ${env}` : "hmac, no secret env set";
+    how = env ? m.hmacSecret(env) : m.hmacNoEnv();
   } else if (kind === "bearer") {
     const env = str(auth.bearer_token_env);
-    how = env ? `bearer, token in ${env}` : "bearer, no token env set";
+    how = env ? m.bearerToken(env) : m.bearerNoEnv();
   } else if (kind === "none") {
-    how = "no auth";
+    how = m.noAuth();
   } else {
-    how = `auth ${kind}`;
+    how = m.auth(kind);
   }
-  return `POST ${route} · ${how} → ${str(body.channel) || "(no channel)"}`;
+  return `POST ${route} · ${how} → ${str(body.channel) || m.noChannel()}`;
 }
 
 /** readLocalAgent is one of the team's own agents' body (the overlay an agent

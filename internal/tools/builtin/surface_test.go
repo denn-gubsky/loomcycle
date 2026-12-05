@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -140,7 +141,7 @@ func TestSurface_OpenPatchStateClose(t *testing.T) {
 	// The person's input reaches the core's route, which publishes it as
 	// theirs; state reads it. No program may publish there.
 	row := f.row(t, ctx, "game")
-	if a := f.link.PublishPerson(context.Background(), row, "state", []byte(`{"fluid":1,"rev":2,"local":{"note":"a fish"}}`), "alice"); a.Status != http.StatusAccepted {
+	if a := f.link.PublishPerson(context.Background(), row, "state", []byte(`{"fluid":1,"rev":2,"local":{"note":"a fish"},"host":{"color_scheme":"dark","locale":"uk-UA","width":390,"reduced_motion":false}}`), "alice"); a.Status != http.StatusAccepted {
 		t.Fatalf("the person's state: %d %s", a.Status, a.Body)
 	}
 	if a := f.link.Serve(context.Background(), row, workspacelink.Call{Name: wsspec.LinkCallPublish, Channel: "events",
@@ -150,6 +151,11 @@ func TestSurface_OpenPatchStateClose(t *testing.T) {
 	st := f.surfaceOK(t, ctx, `{"op":"state","workspace":"game"}`)
 	if l, _ := st["local"].(map[string]any); l["note"] != "a fish" || st["rev"] != float64(2) || st["shown_rev"] != float64(2) {
 		t.Fatalf("state = %v", st)
+	}
+	// The page's host context (RFC HM P3) reads back as the page published
+	// it, false included.
+	if h, _ := st["host"].(map[string]any); h["color_scheme"] != "dark" || h["locale"] != "uk-UA" || h["width"] != float64(390) || h["reduced_motion"] != false {
+		t.Fatalf("state's host = %v", st["host"])
 	}
 
 	// close: the page goes, and so do the channels.
@@ -226,5 +232,74 @@ func TestSurface_RefusesWithoutItsGrantSwitchOrSurface(t *testing.T) {
 	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`)
 	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game"}`); refusalClass(res) != "exists" {
 		t.Errorf("a second surface on one workspace: %s", res.Text)
+	}
+}
+
+// A surface's page ended by Workspace op=unexpose of its port, not by
+// Surface op=close, takes its channels with it: left declared with no live
+// tree, the link would no longer refuse a program on them.
+func TestSurface_UnexposingItsPortDropsItsChannels(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`)
+	f.mustOK(t, ctx, fmt.Sprintf(`{"op":"unexpose","name":"game","port":%d}`, surfacePort))
+	r := f.row(t, ctx, "game")
+	if r.Channels != nil {
+		t.Fatalf("after the unexpose the workspace declares %v, want none", *r.Channels)
+	}
+	if a := f.link.Serve(context.Background(), r, workspacelink.Call{Name: wsspec.LinkCallPublish, Channel: "events",
+		Body: []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)}); a.Status == http.StatusAccepted {
+		t.Errorf("a program published on the closed surface's channel: %d %s", a.Status, a.Body)
+	}
+}
+
+// A surface refused because the workspace declares a channel of its own
+// under a surface's name leaves that declaration as it was: the refusal's
+// rollback must not drop the workspace's own channels.
+func TestSurface_AConflictRefusalKeepsTheWorkspacesOwnChannels(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"own","channels":{"events":{"from":"app"},"progress":{"from":"app"}}}`)
+	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"own","tree":`+gameTree+`}`); refusalClass(res) != "conflict" {
+		t.Fatalf("open on a workspace declaring events: %s", res.Text)
+	}
+	r := f.row(t, ctx, "own")
+	if r.Channels == nil {
+		t.Fatal("the refusal dropped the workspace's whole declaration")
+	}
+	for _, ch := range []string{"events", "progress"} {
+		if _, ok := (*r.Channels)[ch]; !ok {
+			t.Errorf("the refusal dropped the workspace's own %q: %v", ch, *r.Channels)
+		}
+	}
+	if live, _ := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", r.ID); len(live) != 0 {
+		t.Errorf("the refused surface left %d live exposures", len(live))
+	}
+}
+
+// An open whose channels cannot be declared (busy here; no link takes the
+// same path) withdraws its page: none is left live, and no channel of the
+// workspace's is dropped. The tree is cleared before the page closes, so
+// the close is a plain page's and needs no drop, which would be refused too.
+func TestSurface_ARefusedDeclarationWithdrawsThePage(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game","channels":{"progress":{"from":"app"}}}`)
+	m := lifecycle.New(f.h.D, casLosingStore{f.st}, lifecycle.Limits{MaxPerRun: 4}, nil)
+	m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxPerWorkspace: 4, IdleTimeout: 10 * time.Minute})
+	f.tool.Manager = m
+	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`}`); !res.IsError {
+		t.Fatalf("open with a declaration that cannot be written: %s", res.Text)
+	}
+	r := f.row(t, ctx, "game")
+	if live, _ := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", r.ID); len(live) != 0 {
+		t.Errorf("the refused surface left %d live pages", len(live))
+	}
+	if r.Channels == nil || len(*r.Channels) != 1 {
+		t.Fatalf("the workspace declares %v, want its own progress only", r.Channels)
+	}
+	if _, ok := (*r.Channels)["progress"]; !ok {
+		t.Errorf("the workspace lost its own progress: %v", *r.Channels)
 	}
 }

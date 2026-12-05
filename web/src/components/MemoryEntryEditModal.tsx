@@ -4,6 +4,7 @@ import {
   type MemoryEntrySetRequest,
   setMemoryEntry,
 } from "../api";
+import { useKnowledgeT } from "../i18n/knowledge";
 
 // MemoryEntryEditModal — v0.11.5 simple set/edit form for one
 // (scope, scope_id, key) memory row. Idempotent PUT: existing rows
@@ -23,6 +24,12 @@ import {
 
 export type MemoryEntryEditMode = "create" | "edit";
 
+// The scope values and the example ids and key are identifiers (wire values),
+// the same in every language.
+const SCOPES = ["agent", "user"] as const;
+const EXAMPLE_KEY = "company-policy";
+const EXAMPLE_JSON = '{"format": "json"}';
+
 export interface MemoryEntryEditModalProps {
   mode: MemoryEntryEditMode;
   scope: string;
@@ -40,6 +47,7 @@ export default function MemoryEntryEditModal({
   onClose,
   onSaved,
 }: MemoryEntryEditModalProps) {
+  const t = useKnowledgeT();
   const [scope, setScope] = useState(initialScope || "user");
   const [scopeID, setScopeID] = useState(initialScopeID);
   const [key, setKey] = useState(existing?.key ?? "");
@@ -61,7 +69,7 @@ export default function MemoryEntryEditModal({
     try {
       parsed = JSON.parse(valueText);
     } catch (e) {
-      setErr(`Value must be valid JSON. ${e instanceof Error ? e.message : ""}`);
+      setErr(t("knowledge.memoryEdit.badJson", { error: e instanceof Error ? e.message : "" }));
       setSubmitting(false);
       return;
     }
@@ -71,7 +79,7 @@ export default function MemoryEntryEditModal({
     try {
       const resp = await setMemoryEntry(scope, scopeID, key, body);
       if (embed && resp.embed_warning) {
-        setWarning(`Saved, but embedding failed: ${resp.embed_warning}`);
+        setWarning(t("knowledge.memoryEdit.embedFailed", { warning: resp.embed_warning }));
         // Don't auto-close on a warning — operator should see it.
         setSubmitting(false);
         return;
@@ -88,25 +96,30 @@ export default function MemoryEntryEditModal({
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
         <h3>
-          {mode === "create" ? "Set memory entry" : `Edit ${scope}/${scopeID}/${existing?.key}`}
+          {mode === "create"
+            ? t("knowledge.memoryEdit.titleCreate")
+            : t("knowledge.memoryEdit.titleEdit", { entry: `${scope}/${scopeID}/${existing?.key}` })}
         </h3>
 
         <div className="library-modal-fields">
           <div className="library-modal-field-row">
             <label className="library-modal-field">
-              <span>Scope</span>
+              <span>{t("knowledge.memoryEdit.scope")}</span>
               <select
                 value={scope}
                 onChange={(e) => setScope(e.target.value)}
                 disabled={mode === "edit"}
               >
-                <option value="agent">agent</option>
-                <option value="user">user</option>
+                {SCOPES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
               </select>
             </label>
 
             <label className="library-modal-field">
-              <span>Scope ID</span>
+              <span>{t("knowledge.memoryEdit.scopeId")}</span>
               <input
                 type="text"
                 value={scopeID}
@@ -118,30 +131,30 @@ export default function MemoryEntryEditModal({
           </div>
 
           <label className="library-modal-field">
-            <span>Key</span>
+            <span>{t("knowledge.memoryEdit.key")}</span>
             <input
               type="text"
               value={key}
               onChange={(e) => setKey(e.target.value)}
               disabled={mode === "edit"}
-              placeholder="company-policy"
+              placeholder={EXAMPLE_KEY}
             />
           </label>
 
           <label className="library-modal-field">
-            <span>Value (JSON — strings must be quoted)</span>
+            <span>{t("knowledge.memoryEdit.value")}</span>
             <textarea
               rows={8}
               value={valueText}
               onChange={(e) => setValueText(e.target.value)}
-              placeholder={`"All agents must respect rate limits."  or  {"format": "json"}`}
+              placeholder={t("knowledge.memoryEdit.valuePlaceholder", { json: EXAMPLE_JSON })}
               spellCheck={false}
             />
           </label>
 
           <div className="library-modal-field-row">
             <label className="library-modal-field memory-modal-checkbox-field">
-              <span>Embed value (uses configured embedder; may incur cost)</span>
+              <span>{t("knowledge.memoryEdit.embed")}</span>
               <input
                 type="checkbox"
                 checked={embed}
@@ -150,7 +163,7 @@ export default function MemoryEntryEditModal({
             </label>
 
             <label className="library-modal-field">
-              <span>TTL (seconds; blank = no expiry)</span>
+              <span>{t("knowledge.memoryEdit.ttl")}</span>
               <input
                 type="number"
                 min="0"
@@ -167,7 +180,7 @@ export default function MemoryEntryEditModal({
 
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("knowledge.memoryEdit.cancel")}
           </button>
           <button
             type="button"
@@ -181,7 +194,7 @@ export default function MemoryEntryEditModal({
               !valueText.trim()
             }
           >
-            {submitting ? "Saving…" : "Save"}
+            {submitting ? t("knowledge.memoryEdit.saving") : t("knowledge.memoryEdit.save")}
           </button>
         </div>
       </div>

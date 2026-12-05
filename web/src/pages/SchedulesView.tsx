@@ -14,6 +14,7 @@ import {
   type ScheduleSection,
   type SourceSwitch,
 } from "./schedules/rows";
+import { rowMessages, useAgentsT, type AgentsT } from "../i18n/agents";
 
 // The Schedules page (/schedules, RFC E): the scheduled-run definitions as the
 // two-pane console of the Documents, Memory, Ontology and Review pages — the
@@ -27,12 +28,13 @@ import {
 
 const REFRESH_MS = 15_000;
 
-const SECTIONS: { id: ScheduleSection; label: string; empty: string }[] = [
-  { id: "schedules", label: "schedules", empty: "none — fork a template or create one" },
-  { id: "templates", label: "yaml templates", empty: "none" },
+const SECTIONS = (t: AgentsT): { id: ScheduleSection; label: string; empty: string }[] => [
+  { id: "schedules", label: t("agents.schedules.section.schedules"), empty: t("agents.schedules.emptySchedules") },
+  { id: "templates", label: t("agents.schedules.section.templates"), empty: t("agents.schedules.emptyTemplates") },
 ];
 
 export default function SchedulesView() {
+  const t = useAgentsT();
   const [entries, setEntries] = useState<ScheduleListEntry[]>([]);
   const [states, setStates] = useState<Record<string, ScheduleStateView>>({});
   const [loaded, setLoaded] = useState(false);
@@ -114,7 +116,7 @@ export default function SchedulesView() {
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
-        <div className="console-segmented" role="group" aria-label="Source">
+        <div className="console-segmented" role="group" aria-label={t("agents.schedules.sourceAria")}>
           {(["all", "dynamic", "static"] as const).map((s) => (
             <button
               key={s}
@@ -122,15 +124,9 @@ export default function SchedulesView() {
               className={source === s ? "active" : undefined}
               aria-pressed={source === s}
               onClick={() => setSource(s)}
-              title={
-                s === "dynamic"
-                  ? "Schedules the runtime holds"
-                  : s === "static"
-                    ? "Schedules a yaml entry names"
-                    : "Every schedule"
-              }
+              title={t(`agents.schedules.sourceTitle.${s}`)}
             >
-              {s} {counts[s]}
+              {t("agents.schedules.sourceCount", { source: t(`agents.schedules.source.${s}`), count: counts[s] })}
             </button>
           ))}
         </div>
@@ -139,8 +135,8 @@ export default function SchedulesView() {
             type="button"
             className="console-btn console-icon-btn"
             onClick={refreshNow}
-            title="Reload the schedules"
-            aria-label="Reload the schedules"
+            title={t("agents.schedules.reload")}
+            aria-label={t("agents.schedules.reload")}
           >
             ↻
           </button>
@@ -148,25 +144,25 @@ export default function SchedulesView() {
             type="button"
             className="console-btn console-primary"
             onClick={() => setCreateOpen(true)}
-            title="Author a new schedule from scratch"
+            title={t("agents.schedules.newTitle")}
           >
-            + New
+            {t("agents.schedules.new")}
           </button>
-          <CollapseButton label="schedule list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("agents.schedules.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name…"
-          aria-label="Filter schedules by name"
+          placeholder={t("agents.schedules.filterPlaceholder")}
+          aria-label={t("agents.schedules.filterAria")}
           value={filterText}
           onChange={(e) => setFilterText(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Schedules" onKeyDown={treeKeyDown}>
-          {SECTIONS.map((sec) => {
+        <ul className="etree" role="tree" aria-label={t("agents.schedules.treeAria")} onKeyDown={treeKeyDown}>
+          {SECTIONS(t).map((sec) => {
             const rows = shown.filter((e) => sectionOf(e) === sec.id);
             // The templates section only appears when there is a template to show.
             if (sec.id === "templates" && rows.length === 0) return null;
@@ -184,7 +180,7 @@ export default function SchedulesView() {
                 tabbable={!selectedEntry && sec.id === "schedules"}
                 name={sec.label}
                 count={
-                  <span className="etree-count" aria-label={`${rows.length} schedules`}>
+                  <span className="etree-count" aria-label={t("agents.schedules.countAria", { count: rows.length })}>
                     {rows.length}
                   </span>
                 }
@@ -193,7 +189,11 @@ export default function SchedulesView() {
                   ? rows.map((e) => <ScheduleRow key={e.name} e={e} st={states[e.name]} now={now} selected={e.name === selectedName} onSelect={() => setSelectedName(e.name)} />)
                   : [
                       <li key="none" role="none" className="console-tree-note">
-                        {filterText.trim() || source !== "all" ? "nothing matches" : loaded ? sec.empty : "loading…"}
+                        {filterText.trim() || source !== "all"
+                          ? t("agents.schedules.noMatch")
+                          : loaded
+                            ? sec.empty
+                            : t("agents.schedules.loading")}
                       </li>,
                     ]}
               </TreeItem>
@@ -213,12 +213,12 @@ export default function SchedulesView() {
     />
   ) : (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Schedules" }]} />
+      <DetailHeader crumbs={[{ label: t("agents.schedules.crumb") }]} />
       <div className="console-detail-body">
         <p className="settings-help">
           {loaded && entries.length === 0
-            ? "No schedules yet. Create one here, author one with the ScheduleDef tool (POST /v1/_scheduledef), or add a scheduled_runs: entry in loomcycle.yaml."
-            : "Select a schedule to see when it fires, what it last did, and its versions."}
+            ? t("agents.schedules.none")
+            : t("agents.schedules.select")}
         </p>
       </div>
     </div>
@@ -227,9 +227,9 @@ export default function SchedulesView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Schedules</h2>
+        <h2>{t("agents.schedules.title")}</h2>
       </div>
-      {err && <div className="settings-error">Error: {err}</div>}
+      {err && <div className="settings-error">{t("agents.schedules.error", { error: err })}</div>}
       <Splitter
         className="console-split"
         defaultLeftWidth={320}
@@ -238,7 +238,7 @@ export default function SchedulesView() {
         storageKey="loomcycle.split.schedules"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="schedule list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("agents.schedules.listLabel")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">{detail}</div>
@@ -282,11 +282,13 @@ function ScheduleRow({
   selected: boolean;
   onSelect: () => void;
 }) {
-  const mark = e.in_substrate ? stateMark(st, now) : undefined;
-  const fire = e.in_substrate ? nextFire(st, now) : "";
-  const marks: string[] = [];
-  if (e.source === "both") marks.push("yaml");
-  if (e.acl_owner?.token_retired) marks.push("owner token retired");
+  const t = useAgentsT();
+  const rm = rowMessages(t);
+  const mark = e.in_substrate ? stateMark(st, now, rm) : undefined;
+  const fire = e.in_substrate ? nextFire(st, now, rm) : "";
+  const marks: { key: string; text: string; warn?: boolean }[] = [];
+  if (e.source === "both") marks.push({ key: "yaml", text: t("agents.schedules.mark.yaml") });
+  if (e.acl_owner?.token_retired) marks.push({ key: "owner", text: t("agents.schedules.mark.ownerRetired"), warn: true });
   return (
     <TreeItem
       depth={1}
@@ -298,15 +300,20 @@ function ScheduleRow({
       tabbable={selected}
       icon={mark && <span className={`sched-dot sched-dot-${mark.kind}`} role="img" aria-label={mark.label} title={mark.label} />}
       name={e.name}
-      title={[e.name, e.latest_version ? `v${e.latest_version}` : "", mark?.label ?? "yaml template", st?.next_run_at ? `next ${st.next_run_at}` : ""]
+      title={[
+        e.name,
+        e.latest_version ? `v${e.latest_version}` : "",
+        mark?.label ?? t("agents.schedules.yamlTemplate"),
+        st?.next_run_at ? t("agents.schedules.next", { time: st.next_run_at }) : "",
+      ]
         .filter(Boolean)
         .join(" — ")}
       marks={
         marks.length > 0 ? (
           <span className="etree-marks">
             {marks.map((m) => (
-              <span key={m} className={`console-mark${m === "owner token retired" ? " console-mark-warn" : ""}`}>
-                {m}
+              <span key={m.key} className={`console-mark${m.warn ? " console-mark-warn" : ""}`}>
+                {m.text}
               </span>
             ))}
           </span>
@@ -326,6 +333,12 @@ function ScheduleRow({
 // SourceChip renders the static/dynamic/both badge (the detail header and the
 // Volumes page draw it too).
 export function SourceChip({ source }: { source: ScheduleListEntry["source"] }) {
-  const label = source === "static-only" ? "static" : source === "dynamic-only" ? "dynamic" : "both";
+  const t = useAgentsT();
+  const label =
+    source === "static-only"
+      ? t("agents.schedules.source.static")
+      : source === "dynamic-only"
+        ? t("agents.schedules.source.dynamic")
+        : t("agents.schedules.source.both");
   return <span className={`source-chip source-chip-${source}`}>{label}</span>;
 }
