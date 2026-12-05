@@ -6,8 +6,10 @@ import type {
   RulingRecord,
 } from "../../api";
 import { chunkCount, type ConfirmReason, type RulingProgress, type RulingSelection } from "@loomcycle/explorer";
+import { useFormat } from "@loomcycle/i18n";
 import { ApiError } from "../../lib/apiError";
 import { canUndo, percent, rulingSelection } from "../../lib/review";
+import { useKnowledgeT } from "../../i18n/knowledge";
 
 // The Review page's parts that do not depend on the layout: the refusal, the ruling
 // dialog and its dry-run confirm, the undo toast, the judge's agreement report and
@@ -37,24 +39,21 @@ export function docHref(documentId: string | undefined, scope: ReviewScope): str
 }
 
 export function ReviewNoRights({ message }: { message?: string }) {
+  const t = useKnowledgeT();
   return (
     <div className="review-no-rights" role="alert">
-      <div className="review-no-rights-head">No review rights here</div>
-      <p>
-        Reviewing proposed statements is for an admin, a tenant operator, or a member holding the
-        access-control action <code>review</code> on the documents&rsquo; paths. Ask an operator for a{" "}
-        <code>review</code> grant on the paths you should review.
-      </p>
+      <div className="review-no-rights-head">{t("knowledge.review.noRights.head")}</div>
+      <p>{t.rich("knowledge.review.noRights.body", { review: <code>review</code> })}</p>
       {message && <p className="settings-muted">{message.replace(/^\d{3} [^:]*: /, "")}</p>}
     </div>
   );
 }
 
-const CONFIRM_WHY: Record<ConfirmReason, string | undefined> = {
+const CONFIRM_WHY = {
   first: undefined,
-  queue_changed: "The queue changed since the last count, so it was counted again.",
-  grew: "More proposals matched while this ruling ran than you confirmed. Confirm the new count to go on.",
-};
+  queue_changed: "knowledge.review.confirm.queueChanged",
+  grew: "knowledge.review.confirm.grew",
+} as const satisfies Record<ConfirmReason, string | undefined>;
 
 export interface RuleConfirmProps {
   action: "accept" | "reject";
@@ -65,36 +64,38 @@ export interface RuleConfirmProps {
 // RuleConfirm is the dry run as the reviewer sees it before anything is ruled:
 // how many match, what they are, and what will be skipped.
 export function RuleConfirm({ action, dry, why }: RuleConfirmProps) {
-  const verb = action === "accept" ? "Accept" : "Reject";
+  const t = useKnowledgeT();
   const chunks = chunkCount(dry.matched);
   const sample = dry.sample ?? [];
+  const whyKey = CONFIRM_WHY[why];
   return (
     <div className="review-confirm">
-      {CONFIRM_WHY[why] && <p className="review-warn">{CONFIRM_WHY[why]}</p>}
+      {whyKey && <p className="review-warn">{t(whyKey)}</p>}
       <p>
         <strong>
-          {verb} {dry.matched.toLocaleString("en-US")} statement{dry.matched === 1 ? "" : "s"}
+          {t(action === "accept" ? "knowledge.review.confirm.accept" : "knowledge.review.confirm.reject", {
+            count: dry.matched,
+          })}
         </strong>
-        {chunks > 1 && <> in {chunks} rulings of up to 1,000 each</>}.
+        {chunks > 1 && <> {t("knowledge.review.confirm.inRulings", { count: chunks, max: 1000 })}</>}.
       </p>
       {dry.skipped > 0 && (
         <p className="settings-muted">
-          {dry.skipped.toLocaleString("en-US")} of the first {dry.selected.toLocaleString("en-US")} are not
-          yours to rule and will be skipped.
+          {t("knowledge.review.confirm.skipped", { skipped: dry.skipped, selected: dry.selected })}
         </p>
       )}
       {(dry.breakdown ?? []).length > 0 && (
         <ul className="review-breakdown">
           {(dry.breakdown ?? []).map((b) => (
             <li key={`${b.kind}\u0000${b.method}`}>
-              <code>{b.kind}</code> by {b.method}: {b.count.toLocaleString("en-US")}
+              {t.rich("knowledge.review.confirm.breakdown", { kind: <code>{b.kind}</code>, method: b.method, count: b.count })}
             </li>
           ))}
         </ul>
       )}
       {sample.length > 0 && (
         <>
-          <div className="settings-muted">Sample</div>
+          <div className="settings-muted">{t("knowledge.review.confirm.sample")}</div>
           <ul className="review-sample">
             {sample.slice(0, CONFIRM_SAMPLE).map((s) => (
               <li key={s.id}>
@@ -102,13 +103,16 @@ export function RuleConfirm({ action, dry, why }: RuleConfirmProps) {
                 {s.evidence?.[0] && (
                   <span className="settings-muted-inline">
                     {" "}
-                    &ldquo;{clip(s.evidence[0].quote, 80)}&rdquo;{s.evidence[0].part === "title" && " (title)"}
+                    “{clip(s.evidence[0].quote, 80)}”
+                    {s.evidence[0].part === "title" && ` ${t("knowledge.review.quote.title")}`}
                   </span>
                 )}
               </li>
             ))}
             {sample.length > CONFIRM_SAMPLE && (
-              <li className="settings-muted-inline">+{sample.length - CONFIRM_SAMPLE} more in the sample</li>
+              <li className="settings-muted-inline">
+                {t("knowledge.review.confirm.moreInSample", { count: sample.length - CONFIRM_SAMPLE })}
+              </li>
             )}
           </ul>
         </>
@@ -129,15 +133,16 @@ export interface ToastState {
 // UndoToast reports a ruling and offers to undo it; after an undo it reports
 // what came back and what had changed since.
 export function UndoToast({ toast, onUndo, onClose }: { toast: ToastState; onUndo?: () => void; onClose?: () => void }) {
+  const t = useKnowledgeT();
   return (
     <div className="review-toast" role="status">
       <span>{toast.text}</span>
       {toast.rulingIds.length > 0 && !toast.undone && (
         <button type="button" disabled={toast.undoing} onClick={onUndo}>
-          {toast.undoing ? "Undoing…" : "Undo"}
+          {t(toast.undoing ? "knowledge.review.toast.undoing" : "knowledge.review.toast.undo")}
         </button>
       )}
-      <button type="button" className="review-toast-close" aria-label="dismiss" onClick={onClose}>
+      <button type="button" className="review-toast-close" aria-label={t("knowledge.review.toast.dismiss")} onClick={onClose}>
         ×
       </button>
     </div>
@@ -178,13 +183,16 @@ export function RuleDialog({
   onConfirm: (ok: boolean) => void;
   onCancel: () => void;
 }) {
+  const t = useKnowledgeT();
   const reject = state.action === "reject";
   const canStart = !reject || state.reason.trim() !== "";
   return (
     <div className="modal-overlay" onClick={state.step === "ruling" ? undefined : onCancel}>
       <div className="modal review-modal" onClick={(e) => e.stopPropagation()}>
         <h3>
-          {reject ? "Reject" : "Accept"} {state.target.label}
+          {t(reject ? "knowledge.review.dialog.rejectTarget" : "knowledge.review.dialog.acceptTarget", {
+            target: state.target.label,
+          })}
         </h3>
         {state.step === "reason" && (
           <form
@@ -194,35 +202,43 @@ export function RuleDialog({
             }}
           >
             <label className="modal-field">
-              <span>{reject ? "Reason (required)" : "Reason (optional)"}</span>
+              <span>{t(reject ? "knowledge.review.dialog.reasonRequired" : "knowledge.review.dialog.reasonOptional")}</span>
               <input
                 autoFocus
                 value={state.reason}
-                placeholder={reject ? "why are these wrong?" : ""}
+                placeholder={reject ? t("knowledge.review.dialog.reasonPlaceholder") : ""}
                 onChange={(e) => onReason(e.target.value)}
               />
             </label>
             {state.error !== undefined && <RuleError error={state.error} />}
             <div className="modal-buttons">
               <button type="button" onClick={onCancel}>
-                Cancel
+                {t("knowledge.review.dialog.cancel")}
               </button>
               <button type="submit" className={reject ? "danger" : "primary"} disabled={!canStart}>
-                {state.target.confirm ? "Count" : reject ? "Reject" : "Accept"}
+                {t(
+                  state.target.confirm
+                    ? "knowledge.review.dialog.count"
+                    : reject
+                      ? "knowledge.review.dialog.reject"
+                      : "knowledge.review.dialog.accept",
+                )}
               </button>
             </div>
           </form>
         )}
-        {state.step === "counting" && <p className="settings-muted">Counting what matches…</p>}
+        {state.step === "counting" && <p className="settings-muted">{t("knowledge.review.dialog.counting")}</p>}
         {state.step === "confirm" && state.dry && state.why && (
           <>
             <RuleConfirm action={state.action} dry={state.dry} why={state.why} />
             <div className="modal-buttons">
               <button type="button" onClick={() => onConfirm(false)}>
-                Cancel
+                {t("knowledge.review.dialog.cancel")}
               </button>
               <button type="button" className={reject ? "danger" : "primary"} autoFocus onClick={() => onConfirm(true)}>
-                {reject ? "Reject" : "Accept"} {state.dry.matched.toLocaleString("en-US")}
+                {t(reject ? "knowledge.review.dialog.rejectCount" : "knowledge.review.dialog.acceptCount", {
+                  count: state.dry.matched,
+                })}
               </button>
             </div>
           </>
@@ -230,8 +246,8 @@ export function RuleDialog({
         {state.step === "ruling" && (
           <p className="settings-muted">
             {state.progress
-              ? `Ruled ${state.progress.ruled.toLocaleString("en-US")} of ${state.progress.total.toLocaleString("en-US")}…`
-              : "Ruling…"}
+              ? t("knowledge.review.dialog.progress", { ruled: state.progress.ruled, total: state.progress.total })
+              : t("knowledge.review.dialog.ruling")}
           </p>
         )}
       </div>
@@ -249,20 +265,22 @@ function RuleError({ error }: { error: unknown }) {
 // the sample counts toward the rate; an acceptance someone settled unprompted
 // was picked because they doubted it.
 export function JudgeAgreement({ report, onAudit }: { report: JudgeAgreementResponse; onAudit?: () => void }) {
+  const t = useKnowledgeT();
+  const fmt = useFormat();
   return (
     <section className="review-agreement">
-      <h3>Judge agreement</h3>
+      <h3>{t("knowledge.review.agreement.title")}</h3>
       {report.total.accepted === 0 ? (
-        <p className="settings-muted">The judge has accepted nothing in this scope yet.</p>
+        <p className="settings-muted">{t("knowledge.review.agreement.none")}</p>
       ) : (
         <>
           <p className="settings-help">
-            How often a person confirmed the judge&rsquo;s acceptances sampled for audit.
+            {t("knowledge.review.agreement.help")}
             {report.total.pending > 0 && onAudit && (
               <>
                 {" "}
                 <button type="button" onClick={onAudit}>
-                  Audit the {report.total.pending.toLocaleString("en-US")} pending
+                  {t("knowledge.review.agreement.auditPending", { count: report.total.pending })}
                 </button>
               </>
             )}
@@ -270,25 +288,25 @@ export function JudgeAgreement({ report, onAudit }: { report: JudgeAgreementResp
           <table className="settings-table">
             <thead>
               <tr>
-                <th>kind</th>
-                <th>accepted</th>
-                <th>sampled</th>
-                <th>pending</th>
-                <th>confirmed</th>
-                <th>overturned</th>
-                <th>agreement</th>
+                <th>{t("knowledge.review.agreement.col.kind")}</th>
+                <th>{t("knowledge.review.agreement.col.accepted")}</th>
+                <th>{t("knowledge.review.agreement.col.sampled")}</th>
+                <th>{t("knowledge.review.agreement.col.pending")}</th>
+                <th>{t("knowledge.review.agreement.col.confirmed")}</th>
+                <th>{t("knowledge.review.agreement.col.overturned")}</th>
+                <th>{t("knowledge.review.agreement.col.agreement")}</th>
               </tr>
             </thead>
             <tbody>
               {[...report.kinds, report.total].map((c) => (
                 <tr key={c.kind || "(total)"} className={c === report.total ? "review-agreement-total" : undefined}>
-                  <td>{c === report.total ? <strong>all kinds</strong> : <code>{c.kind}</code>}</td>
-                  <td>{c.accepted}</td>
-                  <td>{c.sampled}</td>
-                  <td>{c.pending}</td>
-                  <td>{c.confirmed}</td>
-                  <td>{c.overturned}</td>
-                  <td>{percent(c.agreement)}</td>
+                  <td>{c === report.total ? <strong>{t("knowledge.review.agreement.allKinds")}</strong> : <code>{c.kind}</code>}</td>
+                  <td>{fmt.number(c.accepted)}</td>
+                  <td>{fmt.number(c.sampled)}</td>
+                  <td>{fmt.number(c.pending)}</td>
+                  <td>{fmt.number(c.confirmed)}</td>
+                  <td>{fmt.number(c.overturned)}</td>
+                  <td>{percent(c.agreement, (f) => fmt.percent(f, 0), t("knowledge.review.agreement.noRate"))}</td>
                 </tr>
               ))}
             </tbody>
@@ -321,23 +339,25 @@ export function RecentRulings({
   onUndo?: (r: RulingRecord) => void;
   onMore?: () => void;
 }) {
+  const t = useKnowledgeT();
+  const fmt = useFormat();
   return (
     <section className="review-rulings">
-      <h3 className="settings-subhead">Recent rulings</h3>
+      <h3 className="settings-subhead">{t("knowledge.review.rulings.title")}</h3>
       {error && <div className="settings-error">{error}</div>}
       {rulings.length === 0 ? (
-        <p className="settings-muted">No rulings yet.</p>
+        <p className="settings-muted">{t("knowledge.review.rulings.none")}</p>
       ) : (
         <table className="settings-table">
           <thead>
             <tr>
-              <th>when</th>
-              <th>ruling</th>
-              <th>by</th>
-              <th>selected</th>
-              <th>ruled</th>
-              <th>reason</th>
-              <th aria-label="undo" />
+              <th>{t("knowledge.review.rulings.col.when")}</th>
+              <th>{t("knowledge.review.rulings.col.ruling")}</th>
+              <th>{t("knowledge.review.rulings.col.by")}</th>
+              <th>{t("knowledge.review.rulings.col.selected")}</th>
+              <th>{t("knowledge.review.rulings.col.ruled")}</th>
+              <th>{t("knowledge.review.rulings.col.reason")}</th>
+              <th aria-label={t("knowledge.review.rulings.col.undo")} />
             </tr>
           </thead>
           <tbody>
@@ -348,25 +368,28 @@ export function RecentRulings({
                   <code>{r.action}</code>
                 </td>
                 <td>{r.actor || r.ruled_by}</td>
-                <td className="review-method">{rulingSelection(r)}</td>
+                <td className="review-method">{rulingSelection(r, t)}</td>
                 <td>
-                  {r.ruled.toLocaleString("en-US")}
+                  {fmt.number(r.ruled)}
                   {r.failed > 0 && (
                     <span className="settings-muted-inline">
                       {" "}
-                      ({r.failed.toLocaleString("en-US")} {r.action === "revert" ? "changed" : "failed"})
+                      {t(r.action === "revert" ? "knowledge.review.rulings.changed" : "knowledge.review.rulings.failed", {
+                        count: r.failed,
+                      })}
                     </span>
                   )}
                 </td>
                 <td>{r.reason || ""}</td>
                 <td>
                   {r.reverted ? (
-                    <span className="settings-muted-inline" title={r.reverted_by ? `revert ${r.reverted_by}` : undefined}>
-                      undone {formatNs(r.reverted_at)}
+                    <span className="settings-muted-inline" title={r.reverted_by ? t("knowledge.review.rulings.revertTitle", { id: r.reverted_by }) : undefined}
+                    >
+                      {t("knowledge.review.rulings.undone", { when: formatNs(r.reverted_at) })}
                     </span>
                   ) : canUndo(r) ? (
                     <button type="button" disabled={undoingId !== undefined} onClick={() => onUndo?.(r)}>
-                      {undoingId === r.id ? "Undoing…" : "Undo"}
+                      {t(undoingId === r.id ? "knowledge.review.toast.undoing" : "knowledge.review.toast.undo")}
                     </button>
                   ) : null}
                 </td>
@@ -377,7 +400,7 @@ export function RecentRulings({
       )}
       {onMore && (
         <button type="button" onClick={onMore}>
-          more
+          {t("knowledge.review.rulings.more")}
         </button>
       )}
     </section>

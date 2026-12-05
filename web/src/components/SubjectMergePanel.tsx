@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { mergeSubjects, type MergeSubjectsResult, type Principal } from "../api";
 import ErrorNotice from "./ErrorNotice";
+import { useKnowledgeT, type KnowledgeT } from "../i18n/knowledge";
 
 // SubjectMergePanel is the operator's "merge into another subject" action on a
 // tenant document's page. The server decides whether the open document is a
@@ -15,8 +16,19 @@ export function canMergeSubjects(p: Principal | null | undefined, scope: string)
   return p.is_admin || p.scopes.includes("substrate:tenant");
 }
 
-/** The sentence a finished merge reports. */
-export function mergeSummary(r: MergeSubjectsResult): string {
+/** The sentence a finished merge reports, in the page's language when t is
+ *  given (English otherwise, as the tests read it). */
+export function mergeSummary(r: MergeSubjectsResult, t?: KnowledgeT): string {
+  if (t) {
+    const parts = [
+      t("knowledge.subjectMerge.result.merged", { duplicate: r.duplicate.natural_key, survivor: r.survivor.natural_key }),
+      t("knowledge.subjectMerge.result.facts", { count: r.facts_moved }),
+      t("knowledge.subjectMerge.result.repointed", { count: r.statements_repointed }),
+    ];
+    if (r.statements_retired > 0) parts.push(t("knowledge.subjectMerge.result.retired", { count: r.statements_retired }));
+    if (r.statements_left > 0) parts.push(t("knowledge.subjectMerge.result.left", { count: r.statements_left }));
+    return parts.join(", ") + ".";
+  }
   const parts = [
     `Merged ${r.duplicate.natural_key} into ${r.survivor.natural_key}`,
     `${r.facts_moved} fact${r.facts_moved === 1 ? "" : "s"} moved`,
@@ -36,6 +48,7 @@ export default function SubjectMergePanel({
   tenant?: string;
   onMerged?: (r: MergeSubjectsResult) => void;
 }) {
+  const t = useKnowledgeT();
   const [survivor, setSurvivor] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<MergeSubjectsResult | null>(null);
@@ -46,7 +59,7 @@ export default function SubjectMergePanel({
     if (!target) return;
     // A merge re-points every statement about this subject, tenant-wide, and
     // no other call undoes it: ask once more.
-    if (!window.confirm(`Merge this subject into ${target}? Its facts and statements move to that subject; this one stays as a retired pointer.`)) {
+    if (!window.confirm(t("knowledge.subjectMerge.confirm", { target }))) {
       return;
     }
     setBusy(true);
@@ -64,28 +77,24 @@ export default function SubjectMergePanel({
 
   return (
     <details className="subject-merge">
-      <summary>Merge this subject into another…</summary>
-      <p className="settings-muted">
-        When this subject and another name the same entity, merge this one into the one that stays. Its
-        facts move there, its statements are re-pointed there (the originals kept, expired), and this
-        document stays as a retired pointer to the survivor.
-      </p>
+      <summary>{t("knowledge.subjectMerge.summary")}</summary>
+      <p className="settings-muted">{t("knowledge.subjectMerge.help")}</p>
       <div className="subject-merge-row">
         <input
           type="text"
           value={survivor}
-          placeholder="Survivor: document id or natural key (person:ada-lovelace)"
+          placeholder={t("knowledge.subjectMerge.placeholder")}
           onChange={(e) => setSurvivor(e.target.value)}
           disabled={busy || result !== null}
         />
         <button type="button" onClick={merge} disabled={busy || result !== null || survivor.trim() === ""}>
-          {busy ? "Merging…" : "Merge"}
+          {busy ? t("knowledge.subjectMerge.merging") : t("knowledge.subjectMerge.merge")}
         </button>
       </div>
       {result && (
         <div className="subject-merge-result" role="status">
-          {mergeSummary(result)}
-          {result.not_announced && <div className="settings-muted">Not announced: {result.not_announced}</div>}
+          {mergeSummary(result, t)}
+          {result.not_announced && <div className="settings-muted">{t("knowledge.subjectMerge.notAnnounced", { reason: result.not_announced })}</div>}
         </div>
       )}
       <ErrorNotice error={error} />

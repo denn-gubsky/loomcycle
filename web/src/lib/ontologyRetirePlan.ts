@@ -5,6 +5,8 @@
 // re-plans once, so the operator confirms against the counts that hold now.
 
 import { ApiError } from "./apiError";
+import type { KnowledgeT } from "../i18n/knowledge";
+import { englishKnowledgeT } from "./ontologyText";
 
 export interface OntologyPlanCount {
   n: number;
@@ -36,21 +38,25 @@ export interface OntologyPlanResult {
 // retireConfirmText is the confirmation the operator reads before the retire: the
 // counts of what rests on the entry (kept, readable, no longer offered for new writes)
 // and the entries of its subtree that are retired with it.
-export function retireConfirmText(name: string, plan: OntologyPlanResult): string {
+export function retireConfirmText(name: string, plan: OntologyPlanResult, tr: KnowledgeT = englishKnowledgeT): string {
   const ch = plan.changes[0];
-  const lines = [`Retire "${name}"? Everything that uses it is kept and readable; nothing new may use it.`];
+  const lines = [tr("knowledge.ontology.retire.confirm", { name })];
   const counts = ch
     ? Object.entries(ch.counts)
         .filter(([, c]) => c.n > 0)
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([k, c]) => `${k.replace(/_/g, " ")}: ${c.n}`)
     : [];
-  lines.push(counts.length > 0 ? `What rests on it: ${counts.join(", ")}.` : "Nothing rests on it.");
+  lines.push(
+    counts.length > 0
+      ? tr("knowledge.ontology.change.restsOn", { list: counts.join(", ") })
+      : tr("knowledge.ontology.change.nothingRests"),
+  );
   if (ch?.subtree && ch.subtree.length > 0) {
-    lines.push(`Retired with it: ${ch.subtree.map((e) => `${e.kind} "${e.name}"`).join(", ")}.`);
+    lines.push(tr("knowledge.ontology.retire.with", { list: ch.subtree.map((e) => `${e.kind} "${e.name}"`).join(", ") }));
   }
   if (!plan.complete) {
-    lines.push(`Not every scope could be counted (${plan.scopes_skipped ?? 0} skipped); the counts may be low.`);
+    lines.push(tr("knowledge.ontology.change.notCounted", { skipped: plan.scopes_skipped ?? 0 }));
   }
   return lines.join("\n");
 }
@@ -64,8 +70,8 @@ export interface RetireSteps<T> {
 // retireWithPlan plans, asks, and retires with the plan's fingerprint. It returns null
 // when the operator declines. A plan_stale answer re-plans and asks again, once; any
 // other refusal, or a second stale one, is thrown with the server's message.
-export function retireWithPlan<T>(name: string, steps: RetireSteps<T>): Promise<T | null> {
-  return applyWithPlan((plan) => retireConfirmText(name, plan), {
+export function retireWithPlan<T>(name: string, steps: RetireSteps<T>, tr: KnowledgeT = englishKnowledgeT): Promise<T | null> {
+  return applyWithPlan((plan) => retireConfirmText(name, plan, tr), {
     plan: steps.plan,
     apply: steps.retire,
     confirm: steps.confirm,

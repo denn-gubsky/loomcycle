@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useFormat } from "@loomcycle/i18n";
+import { useKnowledgeT, type KnowledgeT } from "../i18n/knowledge";
 import { usePrincipal, useUserId } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import { canDecideOntology } from "../lib/ontologyAuthority";
@@ -20,7 +22,7 @@ import {
   resolveOntologyProposal,
   setOntologyStatus,
 } from "../api";
-import { countEntries, filterEntries, pathTo, sectionEntries, type OntologyEntry } from "./ontology/entries";
+import { countEntries, filterEntries, markLabel, pathTo, sectionEntries, type OntologyEntry } from "./ontology/entries";
 import EntryDetail, { type EntryActions } from "./ontology/EntryDetail";
 import OntologyJobPanel from "./ontology/JobPanel";
 import SectionView from "./ontology/SectionView";
@@ -43,15 +45,18 @@ import { CollapseButton, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } fro
 
 // Releases (RFC GQ P3.7) is offered to everyone the page is: the server decides who
 // may read them, and a refusal reads as one when the section is opened.
-const RELEASES_TAB: OntologyTab = { id: "releases", label: "releases", warn: false };
+const releasesTab = (t: KnowledgeT): OntologyTab => ({ id: "releases", label: t("knowledge.ontology.tab.releases"), warn: false });
 
 // What a section's count counts, for its accessible name.
-const COUNT_NOUN: Partial<Record<OntologyTabId, string>> = {
-  suggestions: "pending",
-  health: "findings",
-};
+function countLabel(t: KnowledgeT, id: OntologyTabId, count: number): string {
+  if (id === "suggestions") return t("knowledge.ontology.count.pending", { count });
+  if (id === "health") return t("knowledge.ontology.count.findings", { count });
+  return t("knowledge.ontology.count.entries", { count });
+}
 
 export default function OntologySection() {
+  const t = useKnowledgeT();
+  const fmt = useFormat();
   // The topbar user picker IS the survey scope: facts live per user, so which user the
   // curation run belongs to decides what it can see.
   const pickedUser = useUserId();
@@ -107,7 +112,7 @@ export default function OntologySection() {
   // counts, and the accept carries its fingerprint; a stale one re-plans once.
   const acceptChange = (chunkId: string, change: ProposedChange) =>
     act(async () => {
-      const done = await applyWithPlan((plan) => changeConfirmText(change, plan), {
+      const done = await applyWithPlan((plan) => changeConfirmText(change, plan, t), {
         plan: () => planOntologyChanges([{ op: "proposal", id: chunkId }]),
         apply: (fp) => resolveOntologyProposal(chunkId, "accept", undefined, fp),
         confirm: (text) => window.confirm(text),
@@ -125,15 +130,19 @@ export default function OntologySection() {
         // plan's counts and the retire carries its fingerprint. Declining re-reads.
         retire: (chunkId, name) =>
           void act(async () => {
-            const done = await retireWithPlan(name, {
-              plan: () => planOntologyRetire(chunkId),
-              retire: (fp) => retireOntologyEntry(chunkId, fp),
-              confirm: (text) => window.confirm(text),
-            });
+            const done = await retireWithPlan(
+              name,
+              {
+                plan: () => planOntologyRetire(chunkId),
+                retire: (fp) => retireOntologyEntry(chunkId, fp),
+                confirm: (text) => window.confirm(text),
+              },
+              t,
+            );
             return done ?? getOntology();
           }),
         remove: (chunkId, name) => {
-          if (!window.confirm(`Delete "${name}" and everything under it from the ontology?`)) return;
+          if (!window.confirm(t("knowledge.ontology.page.deleteConfirm", { name }))) return;
           void act(() => deleteOntologyEntry(chunkId));
         },
         adopt: (name, section) => void adopt(name, section),
@@ -142,12 +151,12 @@ export default function OntologySection() {
 
   const pending = (state?.proposals ?? []).filter((p) => p.status === "proposed").length;
   const tabs = useMemo(
-    () => (state?.provisioned ? [...suggestionsTab(pending), ...ontologyTabs(state), RELEASES_TAB] : []),
-    [state, pending],
+    () => (state?.provisioned ? [...suggestionsTab(pending, t), ...ontologyTabs(state, t), releasesTab(t)] : []),
+    [state, pending, t],
   );
   const section = pickOntologyTab(params.get("section"), tabs);
-  const sectionLabel = tabs.find((t) => t.id === section)?.label ?? section;
-  const entries = useMemo(() => (state ? sectionEntries(section, state) : []), [state, section]);
+  const sectionLabel = tabs.find((x) => x.id === section)?.label ?? section;
+  const entries = useMemo(() => (state ? sectionEntries(section, state, t) : []), [state, section, t]);
   const shown = useMemo(() => filterEntries(entries, filter), [entries, filter]);
   const selectedPath = selectedId ? pathTo(entries, selectedId) : [];
   const selected = selectedPath[selectedPath.length - 1];
@@ -220,42 +229,44 @@ export default function OntologySection() {
           className={`console-badge ${state.confirmed ? "console-badge-on" : "console-badge-off"}`}
           role="status"
           title={
-            (state.confirmed ? "Confirmed — in force" : "Draft — NOT in force") +
-            (state.ontology_version ? ` · version ${state.ontology_version}` : "") +
+            (state.confirmed ? t("knowledge.ontology.badge.confirmed") : t("knowledge.ontology.badge.draft")) +
+            (state.ontology_version ? t("knowledge.ontology.badge.version", { version: String(state.ontology_version) }) : "") +
             ((state.sections ?? []).length > 0
-              ? ` · sections: ${(state.sections ?? []).join(", ")}`
-              : " · classes only (no @section)")
+              ? t("knowledge.ontology.badge.sections", { sections: (state.sections ?? []).join(", ") })
+              : t("knowledge.ontology.badge.classesOnly"))
           }
         >
           {state.confirmed
-            ? `${state.ontology_version ? `v${state.ontology_version} ` : ""}in force`
-            : "draft — not in force"}
+            ? state.ontology_version
+              ? t("knowledge.ontology.badge.inForceVersion", { version: String(state.ontology_version) })
+              : t("knowledge.ontology.badge.inForce")
+            : t("knowledge.ontology.badge.notInForce")}
         </span>
         <div className="console-toolbar-actions">
           {/* THE EDIT AFFORDANCE: a labelled action that lands ON the document.
               ?scope=tenant is load-bearing (ontologyEditHref). Falls back to the
               Paths browser only when there is no id to address. */}
           {state.document_id ? (
-            <Link className="console-btn" to={ontologyEditHref(state.document_id)} title={`${path} (tenant scope)`}>
-              {decides ? "Edit ontology" : "View ontology"}
+            <Link className="console-btn" to={ontologyEditHref(state.document_id)} title={t("knowledge.ontology.page.scope", { path })}>
+              {decides ? t("knowledge.ontology.toolbar.edit") : t("knowledge.ontology.toolbar.view")}
             </Link>
           ) : (
-            <Link className="console-btn" to="/documents" title={`${path} (tenant scope)`}>
+            <Link className="console-btn" to="/documents" title={t("knowledge.ontology.page.scope", { path })}>
               {path}
             </Link>
           )}
           {decides &&
             (state.confirmed ? (
               <button type="button" className="console-btn" onClick={() => void flip("draft")} disabled={busy}>
-                Revert to draft
+                {t("knowledge.ontology.toolbar.revert")}
               </button>
             ) : (
               <button type="button" className="console-btn console-primary" onClick={() => void flip("confirmed")} disabled={busy}>
-                Confirm
+                {t("knowledge.ontology.toolbar.confirm")}
               </button>
             ))}
           <MoreMenu pickedUser={pickedUser} />
-          <CollapseButton label="ontology tree" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("knowledge.ontology.tree.label")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
@@ -264,47 +275,53 @@ export default function OntologySection() {
           // Health and releases list no entries; their report is in the detail pane.
           disabled={section === "health" || section === "releases"}
           placeholder={
-            section === "health" || section === "releases" ? "no entries to filter" : `filter ${sectionLabel} by name…`
+            section === "health" || section === "releases"
+              ? t("knowledge.ontology.tree.filterNone")
+              : t("knowledge.ontology.tree.filterPlaceholder", { section: sectionLabel })
           }
-          aria-label="Filter entries by name"
+          aria-label={t("knowledge.ontology.tree.filterAria")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Ontology" onKeyDown={treeKeyDown}>
-          {tabs.map((t) => {
-            const current = t.id === section;
-            const hasEntries = t.id !== "health" && t.id !== "releases";
-            const noun = COUNT_NOUN[t.id] ?? "entries";
+        <ul className="etree" role="tree" aria-label={t("knowledge.ontology.tree.aria")} onKeyDown={treeKeyDown}>
+          {tabs.map((tab) => {
+            const current = tab.id === section;
+            const hasEntries = tab.id !== "health" && tab.id !== "releases";
             return (
               <TreeItem
-                key={t.id}
+                key={tab.id}
                 depth={0}
                 className="onto-section"
                 expandable={hasEntries}
                 expanded={current && sectionOpen}
-                onToggle={() => (current ? setSectionOpen(!sectionOpen) : go(t.id))}
+                onToggle={() => (current ? setSectionOpen(!sectionOpen) : go(tab.id))}
                 selected={current && !selected}
                 onSelect={() => {
                   if (current) {
                     setSelectedId("");
                     setSectionOpen(true);
-                  } else go(t.id);
+                  } else go(tab.id);
                 }}
                 tabbable={current && !selected}
-                name={t.label}
+                name={tab.label}
                 marks={
-                  t.warn ? (
-                    <span className="console-warn-mark" role="img" aria-label="needs attention" title="needs attention">
+                  tab.warn ? (
+                    <span
+                      className="console-warn-mark"
+                      role="img"
+                      aria-label={t("knowledge.ontology.tree.needsAttention")}
+                      title={t("knowledge.ontology.tree.needsAttention")}
+                    >
                       !
                     </span>
                   ) : undefined
                 }
                 count={
-                  t.count !== undefined ? (
-                    <span className="etree-count" aria-label={`${t.count.toLocaleString("en-US")} ${noun}`}>
-                      {t.count.toLocaleString("en-US")}
+                  tab.count !== undefined ? (
+                    <span className="etree-count" aria-label={countLabel(t, tab.id, tab.count)}>
+                      {fmt.number(tab.count)}
                     </span>
                   ) : undefined
                 }
@@ -314,7 +331,7 @@ export default function OntologySection() {
                     ? renderEntries(shown, 1)
                     : [
                         <li key="none" role="none" className="console-tree-note">
-                          {filter.trim() ? "nothing matches the filter" : "none"}
+                          {filter.trim() ? t("knowledge.ontology.tree.noMatch") : t("knowledge.ontology.tree.none")}
                         </li>,
                       ]
                   : undefined}
@@ -324,7 +341,7 @@ export default function OntologySection() {
         </ul>
         {filter.trim() !== "" && (
           <p className="console-tree-note" role="status">
-            {countEntries(shown)} of {countEntries(entries)} shown
+            {t("knowledge.ontology.tree.shown", { shown: countEntries(shown), total: countEntries(entries) })}
           </p>
         )}
       </div>
@@ -383,16 +400,15 @@ export default function OntologySection() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Ontology</h2>
-        <span className="settings-muted">{path} (tenant scope)</span>
+        <h2>{t("knowledge.ontology.page.title")}</h2>
+        <span className="settings-muted">{t("knowledge.ontology.page.scope", { path })}</span>
       </div>
 
       {err && <div className="settings-error">{err}</div>}
 
       {state && !state.provisioned && (
         <div className="settings-muted">
-          No ontology document — this deployment has no SQL Memory configured, so agents run on the
-          standard types alone.
+          {t("knowledge.ontology.page.noDocument")}
         </div>
       )}
 
@@ -405,10 +421,11 @@ export default function OntologySection() {
           ))}
           {oddStatus && (
             <p className="settings-help console-notice">
-              The document&rsquo;s status reads <code>{state.status}</code>, which is neither{" "}
-              <code>draft</code> nor <code>confirmed</code> — the tenant layer is treated as draft. Use
-              the toolbar&rsquo;s button rather than editing the status by hand; only the exact word
-              activates it.
+              {t.rich("knowledge.ontology.page.oddStatus", {
+                status: <code>{state.status}</code>,
+                draft: <code>{"draft"}</code>,
+                confirmed: <code>{"confirmed"}</code>,
+              })}
             </p>
           )}
           {/* Keyed by jobRead: a rollback's class rename starts a job, so the panel
@@ -422,7 +439,7 @@ export default function OntologySection() {
             storageKey="loomcycle.split.ontology"
             hideLeft={treeHidden}
             onHandleDoubleClick={() => setTreeHidden(true)}
-            leftRail={<PaneRail label="ontology tree" onExpand={() => setTreeHidden(false)} />}
+            leftRail={<PaneRail label={t("knowledge.ontology.tree.label")} onExpand={() => setTreeHidden(false)} />}
           >
             {tree}
             <div className="console-pane">{detail}</div>
@@ -436,16 +453,17 @@ export default function OntologySection() {
 // EntryMarks are a row's words ("yours", "retired") and its warning mark. The words
 // are the row's state at a glance; the warning's text is the mark's accessible name.
 function EntryMarks({ entry }: { entry: OntologyEntry }) {
+  const t = useKnowledgeT();
   if (entry.marks.length === 0 && !entry.warn) return null;
   return (
     <span className="etree-marks">
       {entry.marks.map((m) => (
         <span key={m} className={`console-mark${m === "retired" || m === "not in force" ? " console-mark-warn" : ""}`}>
-          {m}
+          {markLabel(m, t)}
         </span>
       ))}
       {entry.warn && (
-        <span className="console-warn-mark" role="img" aria-label={`warning: ${entry.warn}`} title={entry.warn}>
+        <span className="console-warn-mark" role="img" aria-label={t("knowledge.ontology.tree.warning", { warning: entry.warn })} title={entry.warn}>
           !
         </span>
       )}
@@ -456,6 +474,7 @@ function EntryMarks({ entry }: { entry: OntologyEntry }) {
 // MoreMenu holds the page's links that stage curation runs, so they stay reachable
 // when there is no suggestion to review (the suggestions section is gone then).
 function MoreMenu({ pickedUser }: { pickedUser: string }) {
+  const t = useKnowledgeT();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -472,8 +491,8 @@ function MoreMenu({ pickedUser }: { pickedUser: string }) {
       <button
         type="button"
         className="console-btn console-icon-btn"
-        aria-label="More"
-        title="Curation runs"
+        aria-label={t("knowledge.ontology.toolbar.more")}
+        title={t("knowledge.ontology.toolbar.curationRuns")}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -485,10 +504,10 @@ function MoreMenu({ pickedUser }: { pickedUser: string }) {
       {open && (
         <div className="console-menu-list" role="menu" id={id} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
           <Link role="menuitem" to={ontologistRunHref(pickedUser)} onClick={() => setOpen(false)}>
-            Review suggestions →
+            {t("knowledge.ontology.curation.review")}
           </Link>
           <Link role="menuitem" to={kbOntologistReportHref()} onClick={() => setOpen(false)}>
-            Report what the corpus needs →
+            {t("knowledge.ontology.curation.report")}
           </Link>
         </div>
       )}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChunkRow } from "../api";
+import { useKnowledgeT } from "../i18n/knowledge";
 
 // DocumentChunkTree renders a document's chunk hierarchy (RFC AM Phase 2),
 // built from the flat query_chunks list by parent_id + position. Mirrors
@@ -48,6 +49,7 @@ export interface DocumentChunkTreeProps {
 }
 
 export default function DocumentChunkTree({ tree, selectedId, onSelect }: DocumentChunkTreeProps) {
+  const t = useKnowledgeT();
   const [expanded, setExpanded] = useState<Map<string, boolean>>(() => new Map());
   const toggle = useCallback((id: string) => {
     setExpanded((prev) => {
@@ -78,7 +80,7 @@ export default function DocumentChunkTree({ tree, selectedId, onSelect }: Docume
   if (tree.length === 0) {
     return (
       <div className="empty">
-        <p>No chunks.</p>
+        <p>{t("knowledge.chunkTree.empty")}</p>
       </div>
     );
   }
@@ -123,6 +125,7 @@ interface NodeProps {
 }
 
 function ChunkTreeNode({ node, expanded, toggle, selectedId, onSelect }: NodeProps) {
+  const t = useKnowledgeT();
   const hasChildren = node.children.length > 0;
   const isOpen = expanded.get(node.row.id) !== false; // default-expanded
   const isSelected = selectedId === node.row.id;
@@ -132,7 +135,7 @@ function ChunkTreeNode({ node, expanded, toggle, selectedId, onSelect }: NodePro
         <button
           type="button"
           className="tree-caret"
-          aria-label={isOpen ? "collapse" : "expand"}
+          aria-label={isOpen ? t("knowledge.chunkTree.collapse") : t("knowledge.chunkTree.expand")}
           disabled={!hasChildren}
           onClick={(e) => {
             e.stopPropagation();
@@ -147,7 +150,7 @@ function ChunkTreeNode({ node, expanded, toggle, selectedId, onSelect }: NodePro
           onClick={() => onSelect(node)}
           title={node.row.title}
         >
-          <span className="chunk-title">{node.row.title || "(untitled)"}</span>
+          <span className="chunk-title">{node.row.title || t("knowledge.chunkTree.untitled")}</span>
           {node.row.type && <span className="chunk-badge">{node.row.type}</span>}
           {node.row.status && <span className="chunk-badge chunk-status">{node.row.status}</span>}
         </button>

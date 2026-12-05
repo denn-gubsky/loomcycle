@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import ErrorNotice from "../../components/ErrorNotice";
+import { useKnowledgeT } from "../../i18n/knowledge";
 import {
   type OntologyProposal,
   type OntologySignals,
@@ -25,6 +26,7 @@ import { proposedOutlineText } from "../../lib/ontologyProposedScheme";
 // EvidenceLink opens a quote's chunk. The proposal records the chunk only, so its
 // document is read when the operator follows the link, not for every quote on load.
 export function EvidenceLink({ chunkId }: { chunkId: string }) {
+  const t = useKnowledgeT();
   const navigate = useNavigate();
   const [failed, setFailed] = useState(false);
   const open = async () => {
@@ -36,10 +38,10 @@ export function EvidenceLink({ chunkId }: { chunkId: string }) {
     }
   };
   return failed ? (
-    <span className="settings-muted">chunk {chunkId} cannot be opened</span>
+    <span className="settings-muted">{t("knowledge.ontology.suggestion.chunkUnavailable", { id: chunkId })}</span>
   ) : (
     <button type="button" className="ghost-btn" onClick={() => void open()}>
-      open chunk
+      {t("knowledge.ontology.suggestion.openChunk")}
     </button>
   );
 }
@@ -59,6 +61,7 @@ export function EntryProposalDetail({
   signals?: OntologySignals;
   decides: boolean;
 }) {
+  const t = useKnowledgeT();
   const counts = proposalCounts(p, signals);
   const directives = entryDirectiveLines(entry);
   const evidence = entryEvidence(entry);
@@ -69,7 +72,7 @@ export function EntryProposalDetail({
     setPlanning(true);
     setReplanErr(null);
     try {
-      setReplan(replanText(await planOntologyChanges([{ op: "proposal", id: p.chunk_id }])));
+      setReplan(replanText(await planOntologyChanges([{ op: "proposal", id: p.chunk_id }]), t));
     } catch (e) {
       setReplanErr(e);
     } finally {
@@ -77,9 +80,13 @@ export function EntryProposalDetail({
     }
   };
   return (
-    <div className="ontology-entry-proposal" aria-label={`proposal ${p.name}`}>
-      {entry.signal && <div className="settings-muted">signal: {entrySignalLabel(entry.signal)}</div>}
-      {counts && <div className="settings-muted">{proposalCountsText(counts)}</div>}
+    <div className="ontology-entry-proposal" aria-label={t("knowledge.ontology.suggestion.aria", { name: p.name })}>
+      {entry.signal && (
+        <div className="settings-muted">
+          {t("knowledge.ontology.suggestion.signal", { signal: entrySignalLabel(entry.signal, t) })}
+        </div>
+      )}
+      {counts && <div className="settings-muted">{proposalCountsText(counts, t)}</div>}
       {entry.meaning && <p className="ontology-entry-meaning">{entry.meaning}</p>}
       {directives.length > 0 && (
         <ul className="ontology-entry-directives">
@@ -100,26 +107,30 @@ export function EntryProposalDetail({
         </ul>
       )}
       <div className="settings-muted">
-        {entry.plan ? entryPlanText(entry.plan) : "No plan was recorded when it was filed."}
+        {entry.plan ? entryPlanText(entry.plan, t) : t("knowledge.ontology.suggestion.noPlan")}
         {decides && (
           <>
             {" "}
             <button type="button" className="ghost-btn" onClick={() => void planAgain()} disabled={planning}>
-              {planning ? "Planning…" : "plan again"}
+              {planning ? t("knowledge.ontology.suggestion.planning") : t("knowledge.ontology.suggestion.planAgain")}
             </button>
           </>
         )}
       </div>
-      {replan && <div className="settings-help">Now: {replan}</div>}
+      {replan && <div className="settings-help">{t("knowledge.ontology.suggestion.now", { plan: replan })}</div>}
       {replanErr != null && <ErrorNotice error={replanErr} />}
       <div className="settings-muted">
         {entry.filed_by ? (
-          <>
-            filed by {entry.filed_by.agent ? <code>{entry.filed_by.agent}</code> : "a run"} —{" "}
-            <Link to={filedByHref(entry.filed_by.run_id)}>run {entry.filed_by.run_id}</Link>
-          </>
+          t.rich("knowledge.ontology.suggestion.filedBy", {
+            agent: entry.filed_by.agent ? <code>{entry.filed_by.agent}</code> : t("knowledge.ontology.suggestion.aRun"),
+            run: (
+              <Link to={filedByHref(entry.filed_by.run_id)}>
+                {t("knowledge.ontology.suggestion.run", { id: entry.filed_by.run_id })}
+              </Link>
+            ),
+          })
         ) : (
-          "filed outside a run"
+          t("knowledge.ontology.suggestion.filedOutside")
         )}
       </div>
     </div>
@@ -130,6 +141,7 @@ export function EntryProposalDetail({
 // header as directives and the concept tree, folded so a long scheme does not push the
 // other suggestions off the page.
 export function ProposedSchemeDetail({ scheme }: { scheme: ProposedSchemeView }) {
+  const t = useKnowledgeT();
   const h = scheme.header;
   const header = [
     h.domain && `@domain ${h.domain}`,
@@ -141,8 +153,10 @@ export function ProposedSchemeDetail({ scheme }: { scheme: ProposedSchemeView })
   return (
     <details className="settings-help">
       <summary>
-        {header.length > 0 ? header.join(" · ") : "no header"} — {scheme.concepts} concept
-        {scheme.concepts === 1 ? "" : "s"}
+        {t("knowledge.ontology.suggestion.schemeSummary", {
+          header: header.length > 0 ? header.join(" · ") : t("knowledge.ontology.suggestion.noHeader"),
+          count: scheme.concepts,
+        })}
       </summary>
       <pre className="ontology-evidence">{proposedOutlineText(scheme.outline ?? [])}</pre>
     </details>

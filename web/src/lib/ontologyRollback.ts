@@ -1,5 +1,7 @@
 import type { OntologyRollbackFailure, OntologyRollbackReport } from "../api";
 import type { OntologyPlannedChange, OntologyPlanResult } from "./ontologyRetirePlan";
+import type { KnowledgeT } from "../i18n/knowledge";
+import { englishKnowledgeT } from "./ontologyText";
 
 // Rolling the tenant ontology back to a release from the Releases tab (RFC GQ D8,
 // P5.7): the page plans {op: release, seq} first and shows the plan, and only the
@@ -66,12 +68,12 @@ export function rollbackPlanRisk(plan: OntologyPlanResult): "destroys" | "stales
 }
 
 /** The warning shown above the confirm when the plan's risk is not none; null when it is. */
-export function rollbackRiskWarning(plan: OntologyPlanResult): string | null {
+export function rollbackRiskWarning(plan: OntologyPlanResult, tr: KnowledgeT = englishKnowledgeT): string | null {
   switch (rollbackPlanRisk(plan)) {
     case "destroys":
-      return "This rollback destroys stored rows that rest on the entries it changes. Read each change before applying it.";
+      return tr("knowledge.ontology.rollback.destroys");
     case "stales":
-      return "This rollback leaves stored rows that rest on the entries it changes in need of rework (stale). They are kept and readable.";
+      return tr("knowledge.ontology.rollback.stales");
     default:
       return null;
   }
@@ -79,13 +81,9 @@ export function rollbackRiskWarning(plan: OntologyPlanResult): string | null {
 
 /** Why the ontology after the rollback does not declare exactly what the release
  *  did, or null when it does. */
-export function rollbackMatchesText(rep: OntologyRollbackReport): string | null {
+export function rollbackMatchesText(rep: OntologyRollbackReport, tr: KnowledgeT = englishKnowledgeT): string | null {
   if (rep.matches) return null;
-  return (
-    "The ontology now declares what release " +
-    rep.release +
-    " declared, but its content version differs from the release's: an entry removed since was added back under a new id, or a class was renamed through the rename job (which keeps @renamed_from)."
-  );
+  return tr("knowledge.ontology.rollback.mismatch", { seq: String(rep.release) });
 }
 
 /** A refusal's code and the server's sentence, read from a 409 or 422 body. */

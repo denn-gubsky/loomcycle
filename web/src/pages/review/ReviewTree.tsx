@@ -1,6 +1,9 @@
 import type { ReviewStatement } from "../../api";
 import { judgeOf, auditOf, type ReviewGroup } from "../../lib/review";
 import { TreeItem, treeKeyDown } from "../../components/console/parts";
+import { useFormat } from "@loomcycle/i18n";
+import type { Formatters } from "@loomcycle/i18n/catalog";
+import { useKnowledgeT, type KnowledgeT } from "../../i18n/knowledge";
 
 // The Review page's left pane: the queue's groups as tree rows, each opening onto
 // its proposals as one-line rows, or the proposals flat (the list view). A row
@@ -50,24 +53,29 @@ export interface ReviewTreeProps {
 
 export default function ReviewTree(props: ReviewTreeProps) {
   const { view, groups, open, groupRows, listRows, quick } = props;
+  const t = useKnowledgeT();
+  const fmt = useFormat();
+  const noKind = t("knowledge.review.group.noKind");
+  const noMethod = t("knowledge.review.group.noMethod");
+  const notFiled = t("knowledge.review.group.notFiled");
 
   const rows = (list: ReviewStatement[], depth: number) =>
     list.filter((s) => matchesQuick(s, quick)).map((s) => <ProposalRow key={s.id} s={s} depth={depth} {...props} />);
 
   if (view === "list") {
-    if (listRows.loading && listRows.rows.length === 0) return <p className="console-tree-note">loading…</p>;
+    if (listRows.loading && listRows.rows.length === 0) return <p className="console-tree-note">{t("knowledge.review.tree.loading")}</p>;
     return (
       <>
         {listRows.error && <div className="settings-error">{listRows.error}</div>}
         {listRows.rows.length === 0 ? (
-          <p className="review-empty">No proposals here.</p>
+          <p className="review-empty">{t("knowledge.review.tree.empty")}</p>
         ) : (
-          <ul className="etree" role="tree" aria-label="Proposals" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("knowledge.review.tree.proposals")} onKeyDown={treeKeyDown}>
             {rows(listRows.rows, 0)}
             {listRows.next && (
               <li role="none" className="console-tree-note">
                 <button type="button" className="review-more" onClick={props.onMoreList}>
-                  more
+                  {t("knowledge.review.tree.more")}
                 </button>
               </li>
             )}
@@ -77,10 +85,10 @@ export default function ReviewTree(props: ReviewTreeProps) {
     );
   }
 
-  if (groups === null) return <p className="console-tree-note">counting…</p>;
-  if (groups.length === 0) return <p className="review-empty">Nothing waiting for review.</p>;
+  if (groups === null) return <p className="console-tree-note">{t("knowledge.review.tree.counting")}</p>;
+  if (groups.length === 0) return <p className="review-empty">{t("knowledge.review.tree.nothing")}</p>;
   return (
-    <ul className="etree" role="tree" aria-label="Proposal groups" onKeyDown={treeKeyDown}>
+    <ul className="etree" role="tree" aria-label={t("knowledge.review.tree.groups")} onKeyDown={treeKeyDown}>
       {groups.map((g) => {
         const isOpen = open.has(g.key);
         const st = groupRows[g.key];
@@ -97,32 +105,39 @@ export default function ReviewTree(props: ReviewTreeProps) {
             tabbable={props.shownGroup === g.key}
             name={
               <>
-                <code>{g.kind || "(no kind)"}</code> · {g.method || "(no method)"} · {g.fromPathPrefix || "(not filed)"}
+                <code>{g.kind || noKind}</code> · {g.method || noMethod} · {g.fromPathPrefix || notFiled}
               </>
             }
-            title={`${g.kind} by ${g.method || "(no method)"} under ${g.fromPathPrefix || "(not filed)"}`}
+            title={t("knowledge.review.group.title", {
+              kind: g.kind,
+              method: g.method || noMethod,
+              path: g.fromPathPrefix || notFiled,
+            })}
             marks={
               g.judgeVerdict ? (
                 <span className="etree-marks">
-                  <span className={`review-judge ${g.judgeVerdict}`} aria-label={`judge: ${g.judgeVerdict}`}>
-                    {g.judgeVerdict}
+                  <span
+                    className={`review-judge ${g.judgeVerdict}`}
+                    aria-label={t("knowledge.review.group.judge", { verdict: verdictWord(t, g.judgeVerdict) })}
+                  >
+                    {verdictWord(t, g.judgeVerdict)}
                   </span>
                 </span>
               ) : undefined
             }
             count={
-              <span className="etree-count" aria-label={`${g.count.toLocaleString("en-US")} proposals`}>
-                {g.count.toLocaleString("en-US")}
+              <span className="etree-count" aria-label={t("knowledge.review.tree.groupCount", { count: g.count })}>
+                {fmt.number(g.count)}
               </span>
             }
           >
             {!g.filter ? (
               <li role="none" className="console-tree-note">
-                The server sent no filter for this group: rule its rows from the list view.
+                {t("knowledge.review.tree.noFilter")}
               </li>
             ) : !st || (st.loading && st.rows.length === 0) ? (
               <li role="none" className="console-tree-note">
-                loading…
+                {t("knowledge.review.tree.loading")}
               </li>
             ) : (
               <>
@@ -133,14 +148,14 @@ export default function ReviewTree(props: ReviewTreeProps) {
                 )}
                 {st.rows.length === 0 && (
                   <li role="none" className="console-tree-note">
-                    No proposals here.
+                    {t("knowledge.review.tree.empty")}
                   </li>
                 )}
                 {rows(st.rows, 1)}
                 {st.next && (
                   <li role="none" className="console-tree-note">
                     <button type="button" className="review-more" onClick={() => props.onMoreGroup(g)}>
-                      more
+                      {t("knowledge.review.tree.more")}
                     </button>
                   </li>
                 )}
@@ -162,11 +177,13 @@ function ProposalRow({
   onFocus,
   onToggleCheck,
 }: { s: ReviewStatement; depth: number } & ReviewTreeProps) {
+  const t = useKnowledgeT();
+  const fmt = useFormat();
   const judge = judgeOf(s);
   const audit = auditOf(s);
   const from = s.from_title || s.from_id;
   const to = s.to_title || s.to_id;
-  const conf = typeof s.confidence === "number" ? s.confidence.toFixed(2) : undefined;
+  const conf = typeof s.confidence === "number" ? fixed2(fmt, s.confidence) : undefined;
   return (
     <TreeItem
       depth={depth}
@@ -181,7 +198,7 @@ function ProposalRow({
         <input
           type="checkbox"
           data-statement={s.id}
-          aria-label={`select ${from} ${s.kind} ${to}`}
+          aria-label={t("knowledge.review.tree.select", { proposal: `${from} ${s.kind} ${to}` })}
           checked={checked.has(s.id)}
           onChange={() => onToggleCheck(s.id)}
           // Checking is independent of the focused row: it never moves the focus.
@@ -200,14 +217,18 @@ function ProposalRow({
             {judge && (
               <span
                 className={`review-judge ${judge.verdict}`}
-                aria-label={`judge: ${judge.verdict}${typeof judge.confidence === "number" ? ` ${judge.confidence.toFixed(2)}` : ""}`}
+                aria-label={t("knowledge.review.group.judge", {
+                  verdict:
+                    verdictWord(t, judge.verdict) +
+                    (typeof judge.confidence === "number" ? ` ${fixed2(fmt, judge.confidence)}` : ""),
+                })}
               >
-                {judge.verdict}
+                {verdictWord(t, judge.verdict)}
               </span>
             )}
             {audit === "pending" && (
-              <span className="review-audit pending" aria-label="awaiting audit">
-                audit
+              <span className="review-audit pending" aria-label={t("knowledge.review.tree.awaitingAudit")}>
+                {t("knowledge.review.tree.auditMark")}
               </span>
             )}
           </span>
@@ -215,11 +236,22 @@ function ProposalRow({
       }
       count={
         conf ? (
-          <span className="etree-count" aria-label={`confidence ${conf}`}>
+          <span className="etree-count" aria-label={t("knowledge.review.tree.confidence", { value: conf })}>
             {conf}
           </span>
         ) : undefined
       }
     />
   );
+}
+
+// verdictWord is a judge's verdict in words; a verdict the catalog does not know
+// shows as the server wrote it.
+export function verdictWord(t: KnowledgeT, verdict: string): string {
+  return t.dynamic(`knowledge.review.verdict.${verdict}`, verdict);
+}
+
+// fixed2 writes a 0..1 confidence with two decimals, the locale's way.
+export function fixed2(fmt: Formatters, n: number): string {
+  return fmt.number(n, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }

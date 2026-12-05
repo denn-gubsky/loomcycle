@@ -4,6 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LoomcycleI18nProvider, pseudoBundle, PSEUDO_LOCALE } from "@loomcycle/i18n";
+import { CODE_EDITOR_NAMESPACE, codeEditorEnglish } from "@loomcycle/code-editor";
 import { findUntranslatedText } from "@loomcycle/i18n/testing";
 import { NAMESPACE, en } from "./en";
 import uk from "./locales/uk";
@@ -244,8 +245,13 @@ async function settle() {
   for (let i = 0; i < 8; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
 }
 
+// The code editor's own strings (its fold gutter's "Unfold line" title, which
+// CodeMirror adds only once it has computed a fold range, so not on every
+// render) come from its package's catalog, as the app loads it in bundles.ts.
+const PSEUDO_CATALOGS = [pseudoBundle(NAMESPACE, en), pseudoBundle(CODE_EDITOR_NAMESPACE, codeEditorEnglish)];
+
 // A null principal is open mode, which every page treats as an admin.
-async function render(node: ReactNode, principal: Principal | null = null, catalogs = [pseudoBundle(NAMESPACE, en)]) {
+async function render(node: ReactNode, principal: Principal | null = null, catalogs = PSEUDO_CATALOGS) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);

@@ -8,5 +8,6 @@ import { cost } from "./uk/cost";
 import { access } from "./uk/access";
 import { system } from "./uk/system";
 import { agents } from "./uk/agents";
+import { knowledge } from "./uk/knowledge";
 
-export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents };
+export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge };
