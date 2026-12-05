@@ -6,7 +6,7 @@ Security fixes land on `main` and ship in the next release of the **latest minor
 
 | Version | Supported |
 | ------- | --------- |
-| 1.178.x (latest minor) | Yes |
+| 1.179.x (latest minor) | Yes |
 | Anything older | No |
 
 The table moves with each minor release; the [releases page](https://github.com/denn-gubsky/loomcycle/releases) is authoritative. The same rule covers the adapters and packages published from this repo (`@loomcycle/client`, the `loomcycle` Python package, the `@loomcycle/*` npm packages, the Docker images): the latest published version is the supported one.
@@ -49,7 +49,7 @@ Please give us the time to ship a fix before you disclose publicly. We will agre
 
 In scope: the `loomcycle` binary and its Web UI (embedded or loaded at runtime), the wire surfaces (HTTP/SSE, gRPC, the MCP server), the adapters and packages in this repo (the chat bridges included), the deployment files under `deploy/` and `cloud-deployment/`, and the Docker images and release artifacts built from it.
 
-This model describes v1.178.0 (2026-12-04). The 2026-11-04 re-assessment (RFC FZ) was mostly shipped by v1.142.0 (2026-11-06): the store-backed audit trail, each SQLite scope's documents in a file of their own, bounded table extraction and the extraction limit, fact provenance for runs and `sync`, the required `issued_token` ceiling on an external gate, the response headers, `cidr_only`, the redactor bound, the helper wrapper, the SQL result byte cap, and signed releases with SBOMs and provenance. v1.141.0 brought SQLite defensive mode and the Memory SQL name guard, and v1.140.0 the member-plane confinement (RFC FY). The bridge changes ship in the bridge packages' own 0.4.0 releases.
+This model describes v1.179.0 (2026-12-05). The 2026-11-04 re-assessment (RFC FZ) was mostly shipped by v1.142.0 (2026-11-06): the store-backed audit trail, each SQLite scope's documents in a file of their own, bounded table extraction and the extraction limit, fact provenance for runs and `sync`, the required `issued_token` ceiling on an external gate, the response headers, `cidr_only`, the redactor bound, the helper wrapper, the SQL result byte cap, and signed releases with SBOMs and provenance. v1.141.0 brought SQLite defensive mode and the Memory SQL name guard, and v1.140.0 the member-plane confinement (RFC FY). The bridge changes ship in the bridge packages' own 0.4.0 releases.
 
 ### Who is trusted
 
@@ -169,6 +169,14 @@ Access-control rule lists, nested groups and bindings sit on top of the per-rout
 - **A shared worker needs an isolating engine.** On the host engine every command reaches the worker's whole disk, so a worker serving several tenants would open one tenant's workspaces to another's commands. A `worker_shared` token attaching a `host` worker is refused at attach (and placement never chooses one); a tenant-bound host worker serves its own tenant only. A shared worker attaches on the `container` engine.
 - **The pin.** A workspace belongs to the run that opened it: another run of the same tree, or of another user, gets "not found" for it. It is removed when that run ends; a paused or parked run keeps it.
 
+### FluidUI surfaces
+
+- **Off unless the operator turns it on** (RFC HM): `workspace.surface.enabled`, with `workspace.link` and `workspace.expose`, and an agent grant `workspace.surface` that a sub-agent holds only when its parent does and a new agent only when its author does.
+- **The core serves a surface whole.** Its page, tree, stream, pictures and event intake are answered by the core behind the exposure's own authentication; nothing of a surface's address reaches the workspace. The page runs no script but the shell's own, sets everything the agent sent as text (an SVG is rebuilt from an allowlist), and acts only on the person's own gestures.
+- **No program speaks as the person.** While a live exposure holds a tree, the link refuses a program's publish on the surface's `events`, `input` and `state` channels (`403 surface_owned`, failing closed), and the channels are dropped with the page however it ends. The person's events are decoded, rebuilt, checked against the tree (node, declared event, channel, value rule; labels come from the tree, never the page) and published as `_person:<subject>`. `_person:` and `_component:` are reserved: no principal, token or user may take a subject starting with either. A prepared reaction (`then`) is applied by compare-and-set only after every link check and gate has passed.
+- **Custom components run the agent's own code in a frame of their own.** An `x-` node is an `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` loading the static, credential-free host `GET /v1/fluid/component-host`, served without authentication and without `X-Frame-Options` under `sandbox allow-scripts; default-src 'none'; script-src 'sha256-…' blob:`. The page fetches the component's source through its own authenticated path and passes it in by postMessage, so the frame never holds the surface's frame capability or any credential; the page's policy gains `frame-src 'self'`. A component's emits are published as `_component:<subject>` (`publisher_kind: "component"`), never as the person's, and refused on the person's path.
+- **Not defended:** a custom component can leak its own props and what the person types into it through WebRTC, DNS prefetch or by navigating its own frame, which content security policy does not govern. A security review of these paths is planned.
+
 ### The chat bridges
 
 - **Trusted:** the platform's signature on inbound requests and the bridge's gate key. A bridge running as a gate signs people in through loomcycle and holds no operator token (it refuses a stray `LOOMCYCLE_TOKEN`).
@@ -190,7 +198,7 @@ Access-control rule lists, nested groups and bindings sit on top of the per-rout
 ### The Web UI bundle and response headers
 
 - The Web UI is embedded in the binary. An operator may load a newer bundle at runtime from `LOOMCYCLE_WEBUI_DIR`, or from `LOOMCYCLE_WEBUI_BUNDLE_URL` (https, no user information) checked against `LOOMCYCLE_WEBUI_BUNDLE_SHA256`; a failed check falls back to the embedded UI. A loaded bundle runs with the signed-in operator's session, so it is as trusted as the binary, and Web UI bundles are not signed: pin the SHA-256 from a release you verified.
-- Every response carries `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and HSTS when `LOOMCYCLE_PUBLIC_URL` is https. A response that is not a page gets `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`; the Web UI's own policy admits only its origin and its inline scripts by hash; inbox downloads are sandboxed.
+- Every response carries `X-Frame-Options: DENY` (except a workspace page's frame path and the FluidUI component host, which are made to be framed), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and HSTS when `LOOMCYCLE_PUBLIC_URL` is https. A response that is not a page gets `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`; the Web UI's own policy admits only its origin and its inline scripts by hash; inbox downloads are sandboxed.
 
 ### Supply chain and releases
 
