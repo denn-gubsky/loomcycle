@@ -84,7 +84,7 @@ function TokenGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: bo
   return (
     <form onSubmit={submit}>
       <p className="login-sub">
-        {tr.rich("access.signin.token.intro", { scope: <code>substrate:admin</code> })}
+        {tr.rich("access.signin.token.intro", { scope: <code>{/* i18n-allow: scope name */}substrate:admin</code> })}
       </p>
       <input
         className="login-input"
@@ -107,7 +107,7 @@ function TokenGateForm({ gate, disabled, next }: { gate: LoginGate; disabled: bo
         {tr("access.signin.signIn")}
       </button>
       <p className="login-hint">
-        {tr.rich("access.signin.token.hint", { command: <code>loomcycle operator-token create</code> })}
+        {tr.rich("access.signin.token.hint", { command: <code>{/* i18n-allow: CLI command */}loomcycle operator-token create</code> })}
       </p>
     </form>
   );
@@ -479,7 +479,7 @@ export default function LoginView() {
   return (
     <div className="login-page">
       <div className="login-card">
-        <div className="login-brand">loomcycle</div>
+        <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
         <h1 className="login-title">{t("access.signin.login.title")}</h1>
         {config?.app && (
           <p className="login-sub">

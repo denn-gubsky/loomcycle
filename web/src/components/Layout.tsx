@@ -222,7 +222,7 @@ export default function Layout() {
                   light → black-ink wordmark, dark → near-white wordmark. */}
               <img
                 src={theme === "light" ? "/ui/loomcycle-logo-light.svg" : "/ui/loomcycle-logo.svg"}
-                alt="loomcycle"
+                /* i18n-allow: product name */ alt="loomcycle"
                 className="brand-logo"
               />
             </Link>

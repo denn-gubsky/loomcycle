@@ -13,8 +13,8 @@ export default function OpenModeBanner({ principal }: { principal: Principal | n
     <div className="open-mode-banner" role="alert">
       {t.rich("banner.openMode.text", {
         lead: <strong>{t("banner.openMode.lead")}</strong>,
-        token: <code>LOOMCYCLE_AUTH_TOKEN</code>,
-        principals: <code>principals:</code>,
+        token: <code>{/* i18n-allow: env var */}LOOMCYCLE_AUTH_TOKEN</code>,
+        principals: <code>{/* i18n-allow: config key */}principals:</code>,
       })}
     </div>
   );

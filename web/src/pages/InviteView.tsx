@@ -97,7 +97,7 @@ export default function InviteView() {
   return (
     <div className="login-page">
       <form className="login-card" onSubmit={submit}>
-        <div className="login-brand">loomcycle</div>
+        <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
         <h1 className="login-title">{t("access.signin.invite.title")}</h1>
         {refusal && (
           <p className="login-error" role="alert">

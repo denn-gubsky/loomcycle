@@ -7,6 +7,7 @@ export const shell: Translations<typeof en> = {
   "shell.authenticating": "Аутентификация…",
   "shell.identityError": "Не удалось загрузить вашу учетную запись: {error}",
   "shell.signInAgain": "Войти снова",
+  "shell.loading": "загрузка…",
 
   "shell.expandMenu": "Развернуть меню",
   "shell.collapseMenu": "Свернуть меню",
