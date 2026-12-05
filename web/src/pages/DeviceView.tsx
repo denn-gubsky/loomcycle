@@ -138,7 +138,7 @@ export default function DeviceView() {
           className="login-input"
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          placeholder="BCDF-GHJK"
+          /* i18n-allow: example device code */ placeholder="BCDF-GHJK"
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
@@ -155,7 +155,7 @@ export default function DeviceView() {
   return (
     <div className="login-page">
       <div className="login-card">
-        <div className="login-brand">loomcycle</div>
+        <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
         <h1 className="login-title">{t("access.signin.device.title")}</h1>
         {refusal && (
           <p className="login-error" role="alert">

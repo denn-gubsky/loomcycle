@@ -161,9 +161,9 @@ function PresetsAbout() {
   return (
     <p className="settings-help">
       {t.rich("system.presets.about", {
-        presets: <code>presets:</code>,
-        yaml: <code>loomcycle.yaml</code>,
-        env: <code>LOOMCYCLE_PRESETS</code>,
+        presets: <code>{/* i18n-allow: config key */}presets:</code>,
+        yaml: <code>{/* i18n-allow: file name */}loomcycle.yaml</code>,
+        env: <code>{/* i18n-allow: env var */}LOOMCYCLE_PRESETS</code>,
       })}
     </p>
   );
@@ -216,7 +216,7 @@ function UnitDetail({ unit, text }: { unit: PresetUnit; text: UnitText | undefin
             [t("system.presets.meta.select"), hint ? <code key="s">{hint}</code> : null],
             [
               t("system.presets.meta.use"),
-              isEnv ? <span key="u">{t.rich("system.presets.envUse", { file: <code>.env.insecure</code> })}</span> : null,
+              isEnv ? <span key="u">{t.rich("system.presets.envUse", { file: <code>{/* i18n-allow: file name */}.env.insecure</code> })}</span> : null,
             ],
             [t("system.presets.meta.lines"), loaded !== null ? String(lineCount(loaded)) : null],
           ]}
