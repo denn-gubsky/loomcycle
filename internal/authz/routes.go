@@ -224,6 +224,10 @@ var httpRoutes = []Route{
 	// then holds an operator to its own tenant's card.
 	rowOpen("GET /.well-known/agent-card.json/extended", ScopeTenant, false),
 	rowOpen("/healthz", "", false),
+	// A FluidUI custom component's host document (RFC HM Amendment 3):
+	// static, the same for everyone, served with no credential so a
+	// component's frame holds none.
+	rowOpen("GET /v1/fluid/component-host", "", false),
 	// The Prometheus scrape: the operator's, and a metrics:read credential's
 	// (admitted by the HTTP gate before the scope).
 	row("GET /metrics", ScopeAdmin, false, q("read", "runtime", "metrics")),

@@ -109,7 +109,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		return false
 	}
 	switch {
-	case rest == fluidEventPath || rest == fluidStatePath:
+	case rest == fluidEventPath || rest == fluidStatePath || rest == fluidComponentEventPath:
 		s.fluidPost(w, r, e, row, p, rest)
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		w.Header().Set("Allow", "GET, HEAD")
@@ -120,6 +120,8 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		fluidStream(x, w, r, e, p, frame)
 	case strings.HasPrefix(rest, fluidFilesPath):
 		fluidPicture(x, w, r, row, strings.TrimPrefix(rest, fluidFilesPath))
+	case strings.HasPrefix(rest, fluidComponentPath):
+		fluidComponentScript(x, w, r, e, row, strings.TrimPrefix(rest, fluidComponentPath))
 	default:
 		b, ct, ok := shell.Asset(rest)
 		if !ok {
@@ -348,9 +350,12 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	}
 	var channel string
 	var body []byte
-	if rest == fluidEventPath {
+	switch rest {
+	case fluidEventPath:
 		channel, body, err = fluidEventMessage(tree, raw)
-	} else {
+	case fluidComponentEventPath:
+		channel, body, err = fluidComponentMessage(tree, raw)
+	default:
 		channel, body, err = fluidStateMessage(tree, raw, s.fluidStoredState(r.Context(), row, p.Subject))
 	}
 	switch {
@@ -364,6 +369,12 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		return
 	}
 	ctx := r.Context()
+	if rest == fluidComponentEventPath {
+		// A component's event: published as the component's, never the
+		// person's, and it prepares no reaction (RFC HM Amendment 3).
+		fluidPublishAnswer(w, h.PublishComponent(ctx, row, channel, body, p.Subject))
+		return
+	}
 	var re *fluidReaction
 	if rest == fluidEventPath {
 		re = s.fluidReactionOf(e, row, tree, body)
@@ -389,6 +400,11 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		}
 		a.Body = re.answer(a.Body)
 	}
+	fluidPublishAnswer(w, a)
+}
+
+// fluidPublishAnswer writes the link's answer to a publish back to the page.
+func fluidPublishAnswer(w http.ResponseWriter, a workspacelink.Answer) {
 	if a.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(a.RetryAfter))
 	}
@@ -494,12 +510,34 @@ func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 	if err := decodeFluidStrict(raw, &in); err != nil {
 		return "", nil, err
 	}
-	channel, err := fluid.EventChannel(tree, in.Node, in.Name)
+	_, custom, err := fluid.NodeComponent(tree, in.Node)
+	if err != nil {
+		return "", nil, err
+	}
+	if custom {
+		// The core's page posts a component's event only to
+		// ./_fluid/component-event: one here is not the page's, and would
+		// be published as the person's.
+		return "", nil, errFluidComponentEvent
+	}
+	return fluidEventBody(tree, in.Node, in.Name, in.Value)
+}
+
+// Refusals of an event posted on the other kind's path.
+var (
+	errFluidComponentEvent = errors.New("a custom component's events are taken only from its own frame, on ./_fluid/component-event")
+	errFluidNotComponent   = errors.New("the node is not a custom component")
+)
+
+// fluidEventBody builds the message of an event of node, placed on events
+// or input by the node's wake and checked against the tree.
+func fluidEventBody(tree fluid.Tree, node, name string, value json.RawMessage) (string, []byte, error) {
+	channel, err := fluid.EventChannel(tree, node, name)
 	if err != nil {
 		return "", nil, err
 	}
 	rev := tree.Rev
-	m := fluid.Message{Fluid: fluid.Version, Kind: fluid.KindEvent, Rev: &rev, Node: in.Node, Name: in.Name, Value: in.Value}
+	m := fluid.Message{Fluid: fluid.Version, Kind: fluid.KindEvent, Rev: &rev, Node: node, Name: name, Value: value}
 	body, err := json.Marshal(m)
 	if err != nil {
 		return "", nil, err
@@ -509,7 +547,7 @@ func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 	if err := fluid.CheckMessage(tree, channel, body); err != nil {
 		return "", nil, err
 	}
-	m.Label, m.ValueLabel = fluid.EventLabels(tree, in.Node, in.Value)
+	m.Label, m.ValueLabel = fluid.EventLabels(tree, node, value)
 	if m.Label == "" && m.ValueLabel == "" {
 		return channel, body, nil
 	}

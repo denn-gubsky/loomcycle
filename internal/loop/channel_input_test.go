@@ -165,10 +165,12 @@ func TestChannelTurnContent_APayloadCannotLeaveTheFence(t *testing.T) {
 // stored.
 func TestChannelTurnContent_NamesTheSentinelPublishers(t *testing.T) {
 	for publisher, want := range map[string]string{
-		wsspec.PublisherApp:     "published by the workspace's application:",
-		wsspec.PublisherRuntime: "published by the runtime:",
-		"alice":                 "published by alice:",
-		"":                      "published by an unnamed publisher:",
+		wsspec.PublisherApp:                "published by the workspace's application:",
+		wsspec.PublisherRuntime:            "published by the runtime:",
+		"alice":                            "published by alice:",
+		"":                                 "published by an unnamed publisher:",
+		wsspec.PersonPublisher("alice"):    "published by the person using its surface, alice:",
+		wsspec.ComponentPublisher("alice"): "published by a custom component of its surface (code you wrote, not the person's action), on the page of alice:",
 	} {
 		b := &steer.ChannelBatch{Channel: "@sim/done", Stored: "_ws/ws_1/done", Messages: []steer.ChannelItem{{ID: "m1", Publisher: publisher, Payload: "{}"}}}
 		if line := channelTurnContent(b)[1].Text; !strings.HasSuffix(line, want) {

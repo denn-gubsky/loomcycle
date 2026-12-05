@@ -19,7 +19,25 @@ const (
 	// PersonPublisher(subject). No principal or user may carry a subject
 	// with it (IsReservedSubject), so only the core's intake writes it.
 	PersonPublisherPrefix = "_person:"
+	// ComponentPublisherPrefix marks a message the core published for a
+	// custom component of a FluidUI surface (RFC HM Amendment 3):
+	// ComponentPublisher(subject), subject being the person whose page
+	// showed it. A component is the agent's own code and may emit with no
+	// gesture of the person's, so it is never the person's. Reserved as the
+	// person's marker is.
+	ComponentPublisherPrefix = "_component:"
 )
+
+// ComponentPublisher is the publisher id of a message the core published
+// for a custom component on the page of the person subject.
+func ComponentPublisher(subject string) string { return ComponentPublisherPrefix + subject }
+
+// ComponentOf is the person a ComponentPublisher id names (whose page showed
+// the component), and whether p is one.
+func ComponentOf(p string) (string, bool) {
+	s, ok := strings.CutPrefix(p, ComponentPublisherPrefix)
+	return s, ok && s != ""
+}
 
 // PersonPublisher is the publisher id of a message the core published for
 // the person subject.
@@ -41,6 +59,10 @@ const (
 	// surface: a message the core published for them (PersonPublisher),
 	// never inferred from any other publisher (RFC HM Amendment 2).
 	PublisherKindPerson = "person"
+	// PublisherKindComponent is a custom component of a workspace's FluidUI
+	// surface: a message the core published for it (ComponentPublisher).
+	// The agent's code, never shown as the person's action.
+	PublisherKindComponent = "component"
 	// PublisherKindSubject is anyone else: a person, a token, or an agent's
 	// run, which publishes as its user, so the two are not told apart.
 	PublisherKindSubject = "subject"
@@ -49,9 +71,10 @@ const (
 // PublisherKind classifies a message's publisher p on the channel stored as
 // stored. On a workspace's own channel the sentinels are exact: only the
 // link writes as the application, only the runtime as _system, and only the
-// core's FluidUI intake as a PersonPublisher. Elsewhere _system may be a
-// team walk or a channel-hook run, and an agent's publish carries its
-// user's id, so every other publisher is a subject. "" for no publisher.
+// core's FluidUI intake as a PersonPublisher or a ComponentPublisher.
+// Elsewhere _system may be a team walk or a channel-hook run, and an
+// agent's publish carries its user's id, so every other publisher is a
+// subject. "" for no publisher.
 func PublisherKind(stored, p string) string {
 	if p == "" {
 		return ""
@@ -66,16 +89,20 @@ func PublisherKind(stored, p string) string {
 		if _, ok := PersonOf(p); ok {
 			return PublisherKindPerson
 		}
+		if _, ok := ComponentOf(p); ok {
+			return PublisherKindComponent
+		}
 	}
 	return PublisherKindSubject
 }
 
 // IsReservedSubject reports whether s may not be a user's or a token's
 // subject: PublisherApp, so no principal can publish as the workspace's
-// application, and any PersonPublisher id, so none can publish as the
-// person using a surface. PublisherRuntime is not reserved: runs started on the
-// runtime's behalf (team walks, channel hooks) carry it as their user id,
-// and the loop names it "the runtime" only on a workspace's own channel.
+// application, and any PersonPublisher or ComponentPublisher id, so none
+// can publish as the person using a surface or as one of its components.
+// PublisherRuntime is not reserved: runs started on the runtime's behalf
+// (team walks, channel hooks) carry it as their user id, and the loop names
+// it "the runtime" only on a workspace's own channel.
 func IsReservedSubject(s string) bool {
-	return s == PublisherApp || strings.HasPrefix(s, PersonPublisherPrefix)
+	return s == PublisherApp || strings.HasPrefix(s, PersonPublisherPrefix) || strings.HasPrefix(s, ComponentPublisherPrefix)
 }

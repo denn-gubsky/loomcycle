@@ -53,7 +53,7 @@ func (s *Surface) Description() string {
 		"state reads what the person's inputs hold and their device (host: color_scheme, locale, width, height, reduced_motion, visible), close ends it. A node is {id, type, ...props, children?, on?, bind?}; " +
 		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
-		"leaves room for get through. Help topic Surface for the node types."
+		"leaves room for get through. Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
 }
 
 func (s *Surface) InputSchema() json.RawMessage {

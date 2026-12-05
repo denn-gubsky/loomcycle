@@ -54,6 +54,27 @@ type exposureFixture struct {
 	fluid func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string, frame *frameAdmission) bool
 	// reauth, when set, replaces the route's credential re-check.
 	reauth func(r *http.Request) (auth.Principal, error)
+	// files, when set, are the workspace's files a surface reads through
+	// its worker (pictures, components), by path; fileReads counts the
+	// reads.
+	files     map[string][]byte
+	fileReads []string
+}
+
+// GetFileRow reads the fixture's files in place of the worker.
+func (x testExposures) GetFileRow(_ context.Context, _ store.WorkspaceRow, args workspace.GetArgs, out io.Writer, maxBytes int64) (int64, error) {
+	x.f.mu.Lock()
+	x.f.fileReads = append(x.f.fileReads, args.Path)
+	b, ok := x.f.files[args.Path]
+	x.f.mu.Unlock()
+	if !ok {
+		return 0, errors.New("no such file")
+	}
+	if int64(len(b)) > maxBytes {
+		return 0, errors.New("over the bound")
+	}
+	n, err := out.Write(b)
+	return int64(n), err
 }
 
 // testExposures is the real bookkeeping with the dial sent to the fixture's

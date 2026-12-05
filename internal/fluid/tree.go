@@ -254,7 +254,7 @@ func applyOp(root *Node, op PatchOp) (*Node, error) {
 		if parent == nil {
 			return nil, invalidf("no parent %q", op.Parent)
 		}
-		if !catalog[parent.Type].container {
+		if spec, _ := specOf(parent.Type); !spec.container {
 			return nil, invalidf("a %s has no children", parent.Type)
 		}
 		at := len(parent.Children)

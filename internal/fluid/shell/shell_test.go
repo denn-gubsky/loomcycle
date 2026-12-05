@@ -85,11 +85,46 @@ func TestPage_StylesheetReadsTheHostTokens(t *testing.T) {
 }
 
 // The host channel needs no source beyond the page's own: postMessage is no
-// fetch, and tokens are set through the CSSOM.
+// fetch, and tokens are set through the CSSOM. The one frame source is the
+// core's own component host (RFC HM Amendment 3).
 func TestPolicy_StaysTheOwnSourcesOnly(t *testing.T) {
 	want := "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-		"img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+		"img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
 	if Policy != want {
 		t.Errorf("Policy = %q", Policy)
+	}
+}
+
+// A custom component's frame is an opaque origin at the core's component
+// host, which carries no credential; the page hears only that frame, and
+// posts what it emits to the component path, never the person's.
+func TestPage_KeepsCustomComponentsInTheirOwnFrames(t *testing.T) {
+	js, _, _ := Asset("/shell.js")
+	src := string(js)
+	for _, want := range []string{
+		`"./_fluid/component-event"`, `"./_fluid/component/"`, `"/v1/fluid/component-host"`,
+		`setAttribute("sandbox", "allow-scripts")`, `setAttribute("referrerpolicy", "no-referrer")`,
+		"v.frame.contentWindow === e.source", "node: id, name: m.name",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("shell.js lacks %s", want)
+		}
+	}
+	if strings.Contains(src, "allow-same-origin") {
+		t.Error("shell.js gives a frame allow-same-origin")
+	}
+	if !strings.Contains(Policy, "frame-src 'self'") {
+		t.Error("the page's policy does not let it frame the component host")
+	}
+	host := string(ComponentHost())
+	for _, never := range []string{"fetch(", "XMLHttpRequest", "_fluid/event", "location"} {
+		if strings.Contains(host, never) {
+			t.Errorf("the component host has %q", never)
+		}
+	}
+	for _, want := range []string{"e.source !== window.parent", "URL.createObjectURL", `id="fluid-component"`} {
+		if !strings.Contains(host, want) {
+			t.Errorf("the component host lacks %q", want)
+		}
 	}
 }

@@ -65,6 +65,11 @@ func publisherName(stored, p string) string {
 		if person, ok := wsspec.PersonOf(p); ok {
 			return "the person using its surface, " + person
 		}
+		// A custom component is the agent's own code: what it emits is not
+		// the person's action, though it ran on their page.
+		if person, ok := wsspec.ComponentOf(p); ok {
+			return "a custom component of its surface (code you wrote, not the person's action), on the page of " + person
+		}
 	}
 	return p
 }
