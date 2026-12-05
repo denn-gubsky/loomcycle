@@ -43,7 +43,10 @@
     for (const [k, v] of Object.entries(snap.local || {})) if (!(k in local)) local[k] = v;
     if (changed) setWaiting(false);
     if (snap.closed || !snap.tree) {
+      // No tree binds anything: a later host-only post must not carry a
+      // value the core would refuse against the next tree.
       tree = null;
+      local = {};
       els.clear();
       const p = document.createElement("p");
       p.className = "fl-closed";
