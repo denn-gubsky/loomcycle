@@ -14,6 +14,8 @@ import PresetsView from "./PresetsView";
 import MaintenanceView from "./MaintenanceView";
 import RuntimeView from "./RuntimeView";
 import HealthView from "./HealthView";
+import { useSystemT } from "../i18n/system";
+import { navItemKey } from "../i18n/en/nav";
 
 // The tenant's and the runtime's configuration pages — what the Settings hub
 // (the top bar's gear) used to hold as tabs. Each is now a page of its own in the
@@ -61,6 +63,7 @@ export function settingsRedirectTarget(section: string | undefined): string {
 // blank page reads as broken rather than as forbidden, so it says which it is.
 export default function SectionPage({ id }: { id: SectionId }) {
   const principal = usePrincipal();
+  const t = useSystemT();
   // A null principal = open mode / pre-resolution → admin-equivalent (matches
   // handleWhoami's open-mode synthetic admin). Layout only renders this view
   // once the principal has resolved, so this reflects the real role.
@@ -74,11 +77,8 @@ export default function SectionPage({ id }: { id: SectionId }) {
     return (
       <div className="settings-view">
         <div className="settings-panel">
-          <h2>{item?.label ?? id}</h2>
-          <p className="settings-help">
-            This page is not available to your access level: it administers a tenant or the operator
-            plane, and your token holds neither.
-          </p>
+          <h2>{item ? t.dynamic(navItemKey(item), item.label) : id}</h2>
+          <p className="settings-help">{t("system.section.forbidden")}</p>
         </div>
       </div>
     );

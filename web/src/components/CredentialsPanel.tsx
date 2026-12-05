@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useFormat } from "@loomcycle/i18n";
 import {
   CredentialMeta,
   CredentialScope,
@@ -26,6 +27,7 @@ import {
   versionSummary,
 } from "../lib/cryptoKeys";
 import { isOAuthCredential } from "../lib/oauthConnect";
+import { useAccessT, type AccessT } from "../i18n/access";
 import { OAuthConnect } from "./OAuthConnect";
 import { CREDENTIALS_CHANGED } from "./OAuthReauthBanner";
 import Splitter from "./Splitter";
@@ -85,11 +87,13 @@ export function kindOf(r: CredentialMeta): CredentialKind {
   return "secret";
 }
 
-const SECTIONS: { id: CredentialKind; label: string }[] = [
-  { id: "secret", label: "secrets" },
-  { id: "oauth", label: "OAuth" },
-  { id: "crypto", label: "crypto keys" },
-];
+const SECTIONS: { id: CredentialKind }[] = [{ id: "secret" }, { id: "oauth" }, { id: "crypto" }];
+
+// sectionLabel names a section; "OAuth" is a protocol name, never translated.
+function sectionLabel(t: AccessT, id: CredentialKind): string {
+  if (id === "oauth") return "OAuth";
+  return id === "secret" ? t("access.credentials.section.secret") : t("access.credentials.section.crypto");
+}
 
 // groupCredentials sorts the credentials the filter keeps into their kind, each
 // by name then scope.
@@ -114,6 +118,7 @@ type Selection =
   | null;
 
 export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
+  const t = useAccessT();
   const [rows, setRows] = useState<CredentialRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -190,18 +195,19 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
   };
 
   const onDelete = async (r: CredentialRow) => {
+    const vars = { scope: r._scope, name: r.name };
     const question = isCryptoKey(r)
-      ? `Delete the ${r._scope} crypto key "${r.name}"? Its material is destroyed — anything still encrypted or signed with it can never be decrypted or verified again. (The server refuses while any version is unretired.)`
+      ? t("access.credentials.confirmDelete.crypto", vars)
       : isOAuthCredential(r)
-        ? `Delete the ${r._scope} OAuth credential "${r.name}"? Its grant is revoked first, and anything referencing $oauth:${r.name} will stop resolving.`
-        : `Delete the ${r._scope} credential "${r.name}"? Anything referencing $cred:${r.name} will stop resolving.`;
+        ? t("access.credentials.confirmDelete.oauth", vars)
+        : t("access.credentials.confirmDelete.secret", vars);
     if (!confirm(question)) return;
     setErr(null);
     setFlash(null);
     try {
       await deleteCredential({ scope: r._scope, name: r.name });
       setSelection({ kind: "section", id: kindOf(r) });
-      setFlash(`deleted ${r._scope} credential "${r.name}"`);
+      setFlash(t("access.credentials.flash.deleted", { scope: r._scope, name: r.name }));
       await reloadChanged();
     } catch (e) {
       // A refused crypto-key delete explains itself (which version is still
@@ -215,27 +221,27 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {total} credential{total === 1 ? "" : "s"}
+          {t("access.credentials.count", { count: total })}
         </span>
         <div className="console-toolbar-actions">
-          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title="Reload the credentials" aria-label="Reload the credentials">
+          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title={t("access.credentials.reload")} aria-label={t("access.credentials.reload")}>
             ↻
           </button>
           <NewMenu onSecret={() => select({ kind: "new-secret" })} onKey={() => select({ kind: "new-key" })} />
-          <CollapseButton label="credential list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("access.credentials.listPane")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name…"
-          aria-label="Filter credentials by name"
+          placeholder={t("access.credentials.filter.placeholder")}
+          aria-label={t("access.credentials.filter.label")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
-        <ul className="etree" role="tree" aria-label="Credentials" onKeyDown={treeKeyDown}>
+        <ul className="etree" role="tree" aria-label={t("access.credentials.tree")} onKeyDown={treeKeyDown}>
           {SECTIONS.map((sec) => {
             const list = groups[sec.id];
             if (list.length === 0) return null;
@@ -251,7 +257,7 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
                 selected={secSelected}
                 onSelect={() => select({ kind: "section", id: sec.id })}
                 tabbable={secSelected}
-                name={sec.label}
+                name={sectionLabel(t, sec.id)}
                 count={<span className="etree-count">{list.length}</span>}
               >
                 {list.map((r) => {
@@ -271,7 +277,7 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
                       marks={
                         <span className="etree-marks">
                           {!userOnly && <span className="console-mark">{r._scope}</span>}
-                          {r.expired && <span className="console-mark console-mark-warn">expired</span>}
+                          {r.expired && <span className="console-mark console-mark-warn">{t("access.credentials.mark.expired")}</span>}
                           {r.oauth?.state && r.oauth.state !== "connected" && (
                             <span className="console-mark console-mark-warn">{r.oauth.state}</span>
                           )}
@@ -285,10 +291,10 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
             );
           })}
         </ul>
-        {loaded && total === 0 && !disabled && <p className="console-tree-note">no credentials stored</p>}
+        {loaded && total === 0 && !disabled && <p className="console-tree-note">{t("access.credentials.none")}</p>}
         {filtering && total > 0 && SECTIONS.every((s) => groups[s.id].length === 0) && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("access.credentials.noMatch")}
           </p>
         )}
       </div>
@@ -305,7 +311,7 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
         initialScope={selection.scope}
         onCancel={() => select(null)}
         onStored={async (scope, name) => {
-          setFlash(`stored ${scope} credential "${name}"`);
+          setFlash(t("access.credentials.flash.stored", { scope, name }));
           setDisabled(false);
           await reloadChanged();
           setSelection({ kind: "item", key: `${scope}/${name}` });
@@ -346,21 +352,22 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
     );
   } else {
     const sec = selection?.kind === "section" ? SECTIONS.find((s) => s.id === selection.id) : undefined;
+    const title = userOnly ? t("access.credentials.titleMine") : t("access.credentials.title");
     detail = (
       <div className="console-detail">
         <DetailHeader
           crumbs={
             sec
-              ? [{ label: userOnly ? "My Credentials" : "Credentials", onClick: () => select(null) }, { label: sec.label }]
-              : [{ label: userOnly ? "My Credentials" : "Credentials" }]
+              ? [{ label: title, onClick: () => select(null) }, { label: sectionLabel(t, sec.id) }]
+              : [{ label: title }]
           }
           actions={
             <>
               <button type="button" className="console-primary" onClick={() => select({ kind: "new-secret" })}>
-                + Store a secret
+                {t("access.credentials.add.secret")}
               </button>
               <button type="button" onClick={() => select({ kind: "new-key" })}>
-                + Crypto key
+                {t("access.credentials.add.key")}
               </button>
             </>
           }
@@ -375,15 +382,14 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>{userOnly ? "My Credentials" : "Credentials"}</h2>
+        <h2>{userOnly ? t("access.credentials.titleMine") : t("access.credentials.title")}</h2>
         <span className="settings-muted">
-          {userOnly ? "your own encrypted tokens — private to you" : "encrypted credentials for this tenant — values are write-only"}
+          {userOnly ? t("access.credentials.subtitleMine") : t("access.credentials.subtitle")}
         </span>
       </div>
       {disabled && (
         <div className="settings-error">
-          The credential store is disabled. The operator must set <code>LOOMCYCLE_SECRET_KEY</code> to enable
-          encrypted credential storage.
+          {t.rich("access.credentials.disabled", { env: <code>{"LOOMCYCLE_SECRET_KEY"}</code> })}
         </div>
       )}
       <Splitter
@@ -394,7 +400,7 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
         storageKey={userOnly ? "loomcycle.split.mycredentials" : "loomcycle.split.credentials"}
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="credential list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("access.credentials.listPane")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
@@ -413,6 +419,7 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
 
 // NewMenu is the toolbar's + New: a secret or a crypto key.
 function NewMenu({ onSecret, onKey }: { onSecret: () => void; onKey: () => void }) {
+  const t = useAccessT();
   const [open, setOpen] = useState(false);
   return (
     <div className="console-menu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOpen(false)}>
@@ -424,15 +431,15 @@ function NewMenu({ onSecret, onKey }: { onSecret: () => void; onKey: () => void 
         onClick={() => setOpen(!open)}
         onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
       >
-        + New
+        {t("access.credentials.new")}
       </button>
       {open && (
         <div className="console-menu-list" role="menu">
           <button type="button" role="menuitem" onClick={() => (setOpen(false), onSecret())}>
-            Store a secret
+            {t("access.credentials.new.secret")}
           </button>
           <button type="button" role="menuitem" onClick={() => (setOpen(false), onKey())}>
-            Crypto key
+            {t("access.credentials.new.key")}
           </button>
         </div>
       )}
@@ -441,37 +448,30 @@ function NewMenu({ onSecret, onKey }: { onSecret: () => void; onKey: () => void 
 }
 
 function About({ userOnly, section }: { userOnly: boolean; section?: CredentialKind }) {
+  const t = useAccessT();
   if (section === "crypto") return <CryptoAbout />;
   if (section === "oauth") {
     return (
       <p className="settings-help">
-        OAuth credentials hold a grant from another service, connected from here and referenced as{" "}
-        <code>$oauth:&lt;name&gt;</code>; the runtime refreshes the token and binds it server-side.
+        {t.rich("access.credentials.about.oauth", { ref: <code>{"$oauth:<name>"}</code> })}
       </p>
     );
   }
   return (
     <>
       <p className="settings-help">
-        {userOnly ? (
-          <>
-            Your own encrypted API tokens (RFC AR). A stored secret is referenced elsewhere as{" "}
-            <code>$cred:&lt;name&gt;</code> — e.g. a per-user Slack or Telegram bot token an agent uses to publish
-            to <em>your</em> channel — and the runtime binds it server-side, so the value is never shown again after
-            you save it. These are private to your own subject; no one else, not even a tenant operator, can read
-            them.
-          </>
-        ) : (
-          <>
-            Encrypted API credentials for this tenant (RFC AR). A stored secret is referenced elsewhere as{" "}
-            <code>$cred:&lt;name&gt;</code> in an MCP server&apos;s env or headers, and the runtime binds it
-            server-side — the value is never shown again after you save it. Naming one after a provider key env-var
-            (e.g. <code>ANTHROPIC_API_KEY</code>, <code>BRAVE_API_KEY</code>) overrides the operator&apos;s key for
-            this tenant&apos;s runs (RFC AR / AX). <strong>tenant</strong> scope is shared across the tenant;{" "}
-            <strong>user</strong> scope is private to your own subject (per-user tokens, e.g. a personal Telegram bot
-            token).
-          </>
-        )}
+        {userOnly
+          ? t.rich("access.credentials.about.mine", {
+              ref: <code>{"$cred:<name>"}</code>,
+              your: <em>{t("access.credentials.about.your")}</em>,
+            })
+          : t.rich("access.credentials.about.tenant", {
+              ref: <code>{"$cred:<name>"}</code>,
+              example1: <code>{"ANTHROPIC_API_KEY"}</code>,
+              example2: <code>{"BRAVE_API_KEY"}</code>,
+              tenant: <strong>{"tenant"}</strong>,
+              user: <strong>{"user"}</strong>,
+            })}
       </p>
       {!section && <CryptoAbout />}
     </>
@@ -479,12 +479,10 @@ function About({ userOnly, section }: { userOnly: boolean; section?: CredentialK
 }
 
 function CryptoAbout() {
+  const t = useAccessT();
   return (
     <p className="settings-help">
-      A crypto key is used by agents through the Crypto tool to encrypt, sign or make one-time codes — it is never
-      sent anywhere and its material is never shown, not even once. <strong>Generate</strong> makes a key on the
-      server that nobody ever sees; import existing material only when you must match a key that already exists
-      elsewhere.
+      {t.rich("access.credentials.about.crypto", { generate: <strong>{t("access.credentials.about.generate")}</strong> })}
     </p>
   );
 }
@@ -511,6 +509,8 @@ function CredentialDetail({
   onOAuthChanged: () => void;
   onError: (msg: string) => void;
 }) {
+  const t = useAccessT();
+  const fmt = useFormat();
   const kind = kindOf(r);
   const crypto = kind === "crypto";
   const acts = crypto ? cryptoKeyActions(r) : undefined;
@@ -532,38 +532,35 @@ function CredentialDetail({
   };
 
   const onRotate = () =>
-    runKeyOp(`rotated "${r.name}" — a new current version`, () => rotateCryptoKey({ scope: r._scope, name: r.name }));
+    runKeyOp(t("access.credentials.flash.rotated", { name: r.name }), () => rotateCryptoKey({ scope: r._scope, name: r.name }));
 
   const onRetire = () => {
     const n = parseMinVersion(r, minText);
     if (n === null) return;
-    if (!confirm(retireWarning(r, n))) return;
-    void runKeyOp(`"${r.name}": versions below v${n} retired`, async () => {
+    if (!confirm(retireWarning(r, n, t))) return;
+    void runKeyOp(t("access.credentials.flash.retired", { name: r.name, version: n }), async () => {
       await setCryptoKeyMinVersion({ scope: r._scope, name: r.name, min_version: n });
     });
   };
 
   const onDeleteVersion = (version: number) => {
     if (
-      !confirm(
-        `Delete version ${version} of the crypto key "${r.name}"? Its material is destroyed — anything still encrypted or signed with it can never be decrypted or verified again.`,
-      )
+      !confirm(t("access.credentials.confirmDeleteVersion", { version, name: r.name }))
     ) {
       return;
     }
-    void runKeyOp(`"${r.name}": version ${version} deleted`, () => deleteCryptoKeyVersion({ scope: r._scope, name: r.name, version }));
+    void runKeyOp(t("access.credentials.flash.versionDeleted", { name: r.name, version }), () => deleteCryptoKeyVersion({ scope: r._scope, name: r.name, version }));
   };
 
-  const sec = SECTIONS.find((s) => s.id === kind)!;
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: sec.label, onClick: onSelectSection }, { label: r.name }]}
+        crumbs={[{ label: sectionLabel(t, kind), onClick: onSelectSection }, { label: r.name }]}
         actions={
           <>
             {kind === "secret" && (
-              <button type="button" onClick={onReplace} title="Store a new value under this name (the old one is replaced)">
-                Replace value…
+              <button type="button" onClick={onReplace} title={t("access.credentials.replace.title")}>
+                {t("access.credentials.replace")}
               </button>
             )}
             {acts?.rotate && (
@@ -571,13 +568,13 @@ function CredentialDetail({
                 type="button"
                 onClick={() => void onRotate()}
                 disabled={busy}
-                title="add a new current version, generated on the server; older versions keep decrypting until retired"
+                title={t("access.credentials.rotate.title")}
               >
-                Rotate
+                {t("access.credentials.rotate")}
               </button>
             )}
             <button type="button" className="danger" onClick={onDelete} disabled={busy}>
-              Delete
+              {t("access.credentials.delete")}
             </button>
           </>
         }
@@ -585,27 +582,43 @@ function CredentialDetail({
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["reference", <code key="ref">{kind === "oauth" ? `$oauth:${r.name}` : kind === "crypto" ? r.name : `$cred:${r.name}`}</code>],
-            ["scope", userOnly ? null : r._scope],
-            ["kind", crypto ? `crypto key · ${r.key_type ?? "?"}` : kind === "oauth" ? "OAuth" : "secret"],
-            ["key held by", crypto && r.key_backend ? r.key_backend : null],
-            ["sent to", r.allowed_urls ? (r.allowed_urls.length === 0 ? "nowhere" : r.allowed_urls.join(", ")) : kind === "secret" ? "anywhere it is referenced" : null],
-            ["username", r.username ?? null],
+            [t("access.credentials.meta.reference"), <code key="ref">{kind === "oauth" ? `$oauth:${r.name}` : kind === "crypto" ? r.name : `$cred:${r.name}`}</code>],
+            [t("access.credentials.meta.scope"), userOnly ? null : r._scope],
             [
-              r.expired ? "expired" : "expires",
-              r.expires_at ? new Date(r.expires_at).toLocaleString() : null,
+              t("access.credentials.meta.kind"),
+              crypto
+                ? t("access.credentials.kind.crypto", { type: r.key_type ?? "?" })
+                : kind === "oauth"
+                  ? "OAuth"
+                  : t("access.credentials.kind.secret"),
             ],
-            ["status", r.status ?? null],
-            ["created", r.created_at ? new Date(r.created_at).toLocaleString() : null],
-            ["updated", r.updated_at ? new Date(r.updated_at).toLocaleString() : null],
+            [t("access.credentials.meta.keyHeldBy"), crypto && r.key_backend ? r.key_backend : null],
+            [
+              t("access.credentials.meta.sentTo"),
+              r.allowed_urls
+                ? r.allowed_urls.length === 0
+                  ? t("access.credentials.sentTo.nowhere")
+                  : r.allowed_urls.join(", ")
+                : kind === "secret"
+                  ? t("access.credentials.sentTo.anywhere")
+                  : null,
+            ],
+            [t("access.credentials.meta.username"), r.username ?? null],
+            [
+              r.expired ? t("access.credentials.meta.expired") : t("access.credentials.meta.expires"),
+              r.expires_at ? fmt.dateTime(r.expires_at) : null,
+            ],
+            [t("access.credentials.meta.status"), r.status ?? null],
+            [t("access.credentials.meta.created"), r.created_at ? fmt.dateTime(r.created_at) : null],
+            [t("access.credentials.meta.updated"), r.updated_at ? fmt.dateTime(r.updated_at) : null],
           ]}
         />
         {kind === "oauth" && <OAuthConnect meta={r} scope={r._scope} onChanged={onOAuthChanged} />}
         {crypto && (
           <>
-            <div className="console-section-label">versions</div>
+            <div className="console-section-label">{t("access.credentials.versions")}</div>
             <CryptoKeyDetails r={r} />
-            <div className="console-section-label">retire versions below…</div>
+            <div className="console-section-label">{t("access.credentials.retireBelow")}</div>
             {acts?.retire && bounds ? (
               <form
                 className="acl-form-row"
@@ -621,27 +634,25 @@ function CredentialDetail({
                   step={1}
                   value={minText}
                   onChange={(e) => setMinText(e.target.value)}
-                  aria-label={`new min_version (${bounds.lo}–${bounds.hi})`}
-                  title={`new min_version, ${bounds.lo}–${bounds.hi}: every version below it is retired`}
+                  aria-label={t("access.credentials.retireBelow.label", { lo: bounds.lo, hi: bounds.hi })}
+                  title={t("access.credentials.retireBelow.title", { lo: bounds.lo, hi: bounds.hi })}
                 />
                 <button type="submit" className="ghost-btn danger" disabled={busy || newMin === null}>
-                  Retire
+                  {t("access.credentials.retire")}
                 </button>
               </form>
             ) : (
               <p className="settings-muted">
-                Nothing to retire: only the current version is in use. Rotate first to add a newer version.
+                {t("access.credentials.nothingToRetire")}
               </p>
             )}
             <p className="settings-help">
-              <strong>Warning:</strong>{" "}
-              {newMin !== null
-                ? retireWarning(r, newMin)
-                : "Anything encrypted or signed with a retired version stops decrypting or verifying unless it is rewrapped to a newer version first. min_version can only be raised."}
+              <strong>{t("access.credentials.warning")}</strong>{" "}
+              {newMin !== null ? retireWarning(r, newMin, t) : t("access.credentials.warning.default")}
             </p>
-            <div className="console-section-label">retired versions</div>
+            <div className="console-section-label">{t("access.credentials.retiredVersions")}</div>
             {!acts || acts.deletableVersions.length === 0 ? (
-              <p className="settings-muted">no retired versions.</p>
+              <p className="settings-muted">{t("access.credentials.noRetiredVersions")}</p>
             ) : (
               <div className="cred-versions">
                 {acts.deletableVersions.map((v) => (
@@ -651,9 +662,9 @@ function CredentialDetail({
                     className="ghost-btn danger"
                     onClick={() => onDeleteVersion(v)}
                     disabled={busy}
-                    title="destroy this retired version's material"
+                    title={t("access.credentials.deleteVersion.title")}
                   >
-                    Delete v{v}
+                    {t("access.credentials.deleteVersion", { version: v })}
                   </button>
                 ))}
               </div>
@@ -683,6 +694,7 @@ function NewSecret({
   onStored: (scope: CredentialScope, name: string) => Promise<void>;
   onDisabled: () => void;
 }) {
+  const t = useAccessT();
   const [name, setName] = useState(initialName ?? "");
   const [value, setValue] = useState("");
   // Optional URL restriction, as typed: comma- or space-separated https URLs, or
@@ -724,14 +736,19 @@ function NewSecret({
 
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "secrets", onClick: onCancel }, { label: replacing ? `new value for ${initialName}` : "store a secret" }]} />
+      <DetailHeader
+        crumbs={[
+          { label: t("access.credentials.section.secret"), onClick: onCancel },
+          { label: replacing ? t("access.credentials.newValueFor", { name: initialName }) : t("access.credentials.storeSecret") },
+        ]}
+      />
       <form className="console-detail-body users-form cred-form" onSubmit={onCreate}>
         <label>
-          <span>name</span>
+          <span>{t("access.credentials.field.name")}</span>
           <input
             type="text"
             list="cred-key-names"
-            placeholder={userOnly ? "e.g. TELEGRAM_BOT_TOKEN" : "e.g. ANTHROPIC_API_KEY"}
+            placeholder={t("access.credentials.field.example", { example: userOnly ? "TELEGRAM_BOT_TOKEN" : "ANTHROPIC_API_KEY" })}
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoComplete="off"
@@ -746,7 +763,7 @@ function NewSecret({
           </datalist>
         </label>
         <label>
-          <span>value — write-only, never shown again</span>
+          <span>{t("access.credentials.field.value")}</span>
           <input
             type="password"
             value={value}
@@ -755,44 +772,35 @@ function NewSecret({
             autoFocus={replacing}
           />
         </label>
-        <label
-          title={
-            "https URLs this value may be sent to, separated by commas. " +
-            "Type none for a value that is never sent anywhere. " +
-            "Left empty: no restriction, or the stored one is kept on a rotation. " +
-            "A restricted credential is used only where the destination is covered " +
-            "(an MCP server's or a hook's header, a remote peer, a git source), never as a provider key."
-          }
-        >
-          <span>allowed URLs (optional) — comma-separated https URLs, or none</span>
+        <label title={t("access.credentials.field.allowedUrls.title")}>
+          <span>{t("access.credentials.field.allowedUrls")}</span>
           <input type="text" value={allowedURLs} onChange={(e) => setAllowedURLs(e.target.value)} autoComplete="off" spellCheck={false} />
         </label>
-        <label
-          title={
-            "The user name sent with the value where a destination takes one " +
-            "(HTTP basic auth for a git source). Left empty: none, or the stored one is kept on a rotation."
-          }
-        >
-          <span>username (optional) — sent with the value, e.g. for a git source</span>
+        <label title={t("access.credentials.field.username.title")}>
+          <span>{t("access.credentials.field.username")}</span>
           <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" spellCheck={false} />
         </label>
         {!userOnly && (
           <label>
-            <span>scope</span>
-            <select value={scope} onChange={(e) => setScope(e.target.value as CredentialScope)} disabled={replacing} title="tenant = shared; user = your own subject">
-              <option value="tenant">tenant — shared across the tenant</option>
-              <option value="user">user — your own subject</option>
+            <span>{t("access.credentials.field.scope")}</span>
+            <select value={scope} onChange={(e) => setScope(e.target.value as CredentialScope)} disabled={replacing} title={t("access.credentials.field.scope.title")}>
+              <option value="tenant">{t("access.credentials.scope.tenant")}</option>
+              <option value="user">{t("access.credentials.scope.user")}</option>
             </select>
           </label>
         )}
-        {replacing && <p className="settings-help">Left empty, the allowed URLs and username keep their stored values.</p>}
+        {replacing && <p className="settings-help">{t("access.credentials.replacingHelp")}</p>}
         {err && <div className="settings-error">{err}</div>}
         <div className="users-form-buttons">
           <button type="submit" className="console-btn console-primary" disabled={busy || !name.trim() || !value}>
-            {busy ? "Storing…" : replacing ? "Replace value" : "Store"}
+            {busy
+              ? t("access.credentials.storing")
+              : replacing
+                ? t("access.credentials.replaceValue")
+                : t("access.credentials.store")}
           </button>
           <button type="button" className="console-btn" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t("access.credentials.cancel")}
           </button>
         </div>
       </form>
@@ -813,6 +821,7 @@ function NewCryptoKey({
   onCreated: (scope: CredentialScope, name: string, what: string) => Promise<void>;
   onDisabled: () => void;
 }) {
+  const t = useAccessT();
   const [keyName, setKeyName] = useState("");
   const [keyType, setKeyType] = useState<CryptoKeyType>("aes-256-gcm");
   const [keyExpiry, setKeyExpiry] = useState("");
@@ -829,7 +838,7 @@ function NewCryptoKey({
     const expires = expiryToRFC3339(keyExpiry);
     if (expires === null) {
       setKeyValue(""); // never retained, even on a refusal
-      setErr("expiry is not a valid date and time");
+      setErr(t("access.credentials.key.badExpiry"));
       return;
     }
     setKeyBusy(true);
@@ -849,7 +858,12 @@ function NewCryptoKey({
         await generateCryptoKey(base);
       }
       setKeyValue(""); // clear the key material immediately
-      await onCreated(useScope, created, `${keyImport ? "imported" : "generated"} ${useScope} ${keyType} crypto key "${created}"`);
+      const what = { scope: useScope, type: keyType, name: created };
+      await onCreated(
+        useScope,
+        created,
+        keyImport ? t("access.credentials.key.flash.imported", what) : t("access.credentials.key.flash.generated", what),
+      );
     } catch (e2) {
       setKeyValue(""); // clear the key material even on failure — never retained
       const msg = e2 instanceof Error ? e2.message : String(e2);
@@ -862,14 +876,19 @@ function NewCryptoKey({
 
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "crypto keys", onClick: onCancel }, { label: keyImport ? "import a key" : "generate a key" }]} />
+      <DetailHeader
+        crumbs={[
+          { label: t("access.credentials.section.crypto"), onClick: onCancel },
+          { label: keyImport ? t("access.credentials.key.import") : t("access.credentials.key.generate") },
+        ]}
+      />
       <form className="console-detail-body users-form cred-form" onSubmit={onCreateKey}>
         <CryptoAbout />
         <label>
-          <span>key name</span>
+          <span>{t("access.credentials.key.name")}</span>
           <input
             type="text"
-            placeholder="e.g. invoice-signing"
+            placeholder={t("access.credentials.field.example", { example: "invoice-signing" })}
             value={keyName}
             onChange={(e) => setKeyName(e.target.value)}
             autoComplete="off"
@@ -878,42 +897,42 @@ function NewCryptoKey({
           />
         </label>
         <label>
-          <span>type — fixed for the key&rsquo;s lifetime</span>
+          <span>{t("access.credentials.key.type")}</span>
           <select value={keyType} onChange={(e) => setKeyType(e.target.value as CryptoKeyType)}>
-            {CRYPTO_KEY_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
+            {CRYPTO_KEY_TYPES.map((kt) => (
+              <option key={kt} value={kt}>
+                {kt}
               </option>
             ))}
           </select>
         </label>
         <label>
-          <span>expiry (optional) — left empty, the key does not expire</span>
-          <input type="datetime-local" value={keyExpiry} onChange={(e) => setKeyExpiry(e.target.value)} aria-label="expiry (optional)" />
+          <span>{t("access.credentials.key.expiry")}</span>
+          <input type="datetime-local" value={keyExpiry} onChange={(e) => setKeyExpiry(e.target.value)} aria-label={t("access.credentials.key.expiry.label")} />
         </label>
         {!userOnly && (
           <label>
-            <span>scope</span>
-            <select value={keyScope} onChange={(e) => setKeyScope(e.target.value as CredentialScope)} title="tenant = shared; user = your own subject">
-              <option value="tenant">tenant — shared across the tenant</option>
-              <option value="user">user — your own subject</option>
+            <span>{t("access.credentials.field.scope")}</span>
+            <select value={keyScope} onChange={(e) => setKeyScope(e.target.value as CredentialScope)} title={t("access.credentials.field.scope.title")}>
+              <option value="tenant">{t("access.credentials.scope.tenant")}</option>
+              <option value="user">{t("access.credentials.scope.user")}</option>
             </select>
           </label>
         )}
         {keyImport && (
           <>
             <label>
-              <span>key material — write-only, never shown</span>
+              <span>{t("access.credentials.key.material")}</span>
               <input type="password" value={keyValue} onChange={(e) => setKeyValue(e.target.value)} autoComplete="new-password" />
             </label>
             <label>
-              <span>encoding</span>
+              <span>{t("access.credentials.key.encoding")}</span>
               <select
                 value={keyEncoding}
                 onChange={(e) => setKeyEncoding(e.target.value)}
-                title="how the material is written; default: base64 for symmetric keys, base32 for totp, pem for ed25519 / ecdsa-p256"
+                title={t("access.credentials.key.encoding.title")}
               >
-                <option value="">default</option>
+                <option value="">{t("access.credentials.key.encoding.default")}</option>
                 {CRYPTO_KEY_ENCODINGS.map((enc) => (
                   <option key={enc} value={enc}>
                     {enc}
@@ -926,7 +945,13 @@ function NewCryptoKey({
         {err && <div className="settings-error">{err}</div>}
         <div className="users-form-buttons">
           <button type="submit" className="console-btn console-primary" disabled={keyBusy || !keyName.trim() || (keyImport && !keyValue)}>
-            {keyBusy ? (keyImport ? "Importing…" : "Generating…") : keyImport ? "Import key" : "Generate key"}
+            {keyBusy
+              ? keyImport
+                ? t("access.credentials.key.importing")
+                : t("access.credentials.key.generating")
+              : keyImport
+                ? t("access.credentials.key.importKey")
+                : t("access.credentials.key.generateKey")}
           </button>
           <button
             type="button"
@@ -937,10 +962,10 @@ function NewCryptoKey({
             }}
             disabled={keyBusy}
           >
-            {keyImport ? "Generate instead" : "Import existing key…"}
+            {keyImport ? t("access.credentials.key.generateInstead") : t("access.credentials.key.importExisting")}
           </button>
           <button type="button" className="console-btn" onClick={onCancel} disabled={keyBusy}>
-            Cancel
+            {t("access.credentials.cancel")}
           </button>
         </div>
       </form>
@@ -951,19 +976,22 @@ function NewCryptoKey({
 // CryptoKeyDetails is a crypto key's name-cell detail: the badge with its type,
 // current/min version, expiry, and the compact version list (retired marked).
 function CryptoKeyDetails({ r }: { r: CredentialMeta }) {
+  const t = useAccessT();
+  const fmt = useFormat();
   return (
     <>
       {" "}
-      <span
-        className="status-pill status-ok"
-        title="crypto key — its material is never shown"
-      >
-        crypto key · {r.key_type ?? "?"}
+      <span className="status-pill status-ok" title={t("access.credentials.key.pill.title")}>
+        {t("access.credentials.kind.crypto", { type: r.key_type ?? "?" })}
       </span>
       <div className="settings-muted">
-        {versionSummary(r)}
+        {versionSummary(r, t)}
         {r.expires_at &&
-          ` · ${r.expired ? "expired" : "expires"} ${new Date(r.expires_at).toLocaleString()}`}
+          ` · ${
+            r.expired
+              ? t("access.credentials.key.expiredAt", { date: fmt.dateTime(r.expires_at) })
+              : t("access.credentials.key.expiresAt", { date: fmt.dateTime(r.expires_at) })
+          }`}
       </div>
       <div className="settings-muted">
         {versionChips(r).map((c) => (
@@ -972,14 +1000,18 @@ function CryptoKeyDetails({ r }: { r: CredentialMeta }) {
               className={`status-pill${c.retired ? " status-retired" : c.current ? " status-ok" : ""}`}
               title={
                 c.retired
-                  ? "retired — no longer decrypts or verifies"
+                  ? t("access.credentials.key.chip.retired.title")
                   : c.current
-                    ? "current — used for new data"
-                    : "still decrypts and verifies"
+                    ? t("access.credentials.key.chip.current.title")
+                    : t("access.credentials.key.chip.live.title")
               }
             >
               {c.label}
-              {c.retired ? " retired" : c.current ? " current" : ""}
+              {c.retired
+                ? ` ${t("access.credentials.key.chip.retired")}`
+                : c.current
+                  ? ` ${t("access.credentials.key.chip.current")}`
+                  : ""}
             </span>{" "}
           </span>
         ))}

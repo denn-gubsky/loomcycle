@@ -4,6 +4,8 @@ import { catalogType, evaluationRequest, parseDraftDoc, selectorShape, typeLevel
 import ErrorNotice from "../ErrorNotice";
 import Splitter from "../Splitter";
 import { CollapseButton, DetailHeader, PaneRail, usePersistedFlag } from "../console/parts";
+import { useAccessT, type AccessT } from "../../i18n/access";
+import { effectLabel, kindLabel } from "./labels";
 
 // SimulatorTab — "as <subject>, may I <action> <resource> [in this context]?"
 // Saved state: the decision from /v1/_authz/evaluation and the rule trail from
@@ -14,16 +16,21 @@ import { CollapseButton, DetailHeader, PaneRail, usePersistedFlag } from "../con
 // Laid out as the two-pane console of the other Access pages: the question (and
 // its context and draft) on the left, the answer on the right.
 
-function idPlaceholder(cat: AclCatalog, type: string): string {
+// An example draft for the draft box's placeholder: YAML, identifiers only.
+const DRAFT_EXAMPLE =
+  "acls:\n  - name: interns\n    rules:\n      - effect: deny\n        actions: [invoke]\n        resources: ['tool:Workspace']\nbindings:\n  - acl: interns\n    subject_kind: user\n    subject_id: alice";
+
+function idPlaceholder(tr: AccessT, cat: AclCatalog, type: string): string {
   const t = catalogType(cat, type);
   if (!t) return "";
+  const name = tr("access.acl.sim.ph.name");
   switch (selectorShape(t)) {
     case "glob":
-      return `name, e.g. ${type === "tool" ? "Workspace" : type === "agent" ? "chat/support" : "name"} (blank = any)`;
+      return tr("access.acl.sim.ph.glob", { example: type === "tool" ? "Workspace" : type === "agent" ? "chat/support" : name });
     case "enum":
-      return `one of ${t.scopes!.join(", ")}`;
+      return tr("access.acl.sim.ph.enum", { list: t.scopes!.join(", ") });
     case "scoped":
-      return `${t.scopes![0]}${t.separator}${t.separator === ":" ? "/path" : "name"} (blank = any)`;
+      return tr("access.acl.sim.ph.scoped", { example: `${t.scopes![0]}${t.separator}${t.separator === ":" ? "/path" : name}` });
   }
 }
 
@@ -59,15 +66,16 @@ export default function SimulatorTab({
   const [saved, setSaved] = useState<{ decision: AuthzDecision; explain: AuthzExplain } | null>(null);
   const [sim, setSim] = useState<{ result: AuthzSimulateResult; missing: string[] } | null>(null);
   const [formHidden, setFormHidden] = usePersistedFlag("loomcycle.simulator.collapsed.form");
+  const tr = useAccessT();
 
   if (!catalog) {
     return (
       <div className="console-page">
         <div className="console-title">
-          <h2>Simulator</h2>
+          <h2>{tr("access.acl.sim.title")}</h2>
           {title}
         </div>
-        <p className="settings-muted">loading the catalog…</p>
+        <p className="settings-muted">{tr("access.acl.sim.loadingCatalog")}</p>
       </div>
     );
   }
@@ -87,9 +95,9 @@ export default function SimulatorTab({
     setBusy(true);
     try {
       if (useDraft) {
-        const doc = parseDraftDoc(draft);
+        const doc = parseDraftDoc(draft, tr);
         if (!doc.ok) {
-          setErr(new Error(`draft: ${doc.error}`));
+          setErr(new Error(tr("access.acl.sim.draftError", { error: doc.error })));
           return;
         }
         const r = await authzSimulate({ subject: req.subject, acls: doc.acls, bindings: doc.bindings, requests: [req] }, tenant);
@@ -106,11 +114,17 @@ export default function SimulatorTab({
     }
   };
 
-  const answerTitle = sim ? (sim.result.changed ? "the draft changes the answer" : "the draft does not change it") : saved ? "answer" : "";
+  const answerTitle = sim
+    ? sim.result.changed
+      ? tr("access.acl.sim.changes")
+      : tr("access.acl.sim.noChangeTitle")
+    : saved
+      ? tr("access.acl.sim.answer")
+      : "";
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Simulator</h2>
+        <h2>{tr("access.acl.sim.title")}</h2>
         {title}
       </div>
       <Splitter
@@ -121,22 +135,28 @@ export default function SimulatorTab({
         storageKey="loomcycle.split.simulator"
         hideLeft={formHidden}
         onHandleDoubleClick={() => setFormHidden(true)}
-        leftRail={<PaneRail label="question" onExpand={() => setFormHidden(false)} />}
+        leftRail={<PaneRail label={tr("access.acl.sim.question")} onExpand={() => setFormHidden(false)} />}
       >
         <div className="console-pane">
           <div className="console-toolbar">
-            <span className="console-tree-count">question</span>
+            <span className="console-tree-count">{tr("access.acl.sim.question")}</span>
             <div className="console-toolbar-actions">
-              <CollapseButton label="question" onClick={() => setFormHidden(true)} />
+              <CollapseButton label={tr("access.acl.sim.question")} onClick={() => setFormHidden(true)} />
             </div>
           </div>
           <div className="console-detail-body acl-sim-pane">
             <form className="acl-sim-form" onSubmit={ask}>
               <div className="acl-sim-question">
-                <span>as</span>
-                <input type="text" aria-label="subject" placeholder="subject (blank = you)" value={subject} onChange={(e) => setSubject(e.target.value)} />
-                <span>may I</span>
-                <select aria-label="action" value={action} onChange={(e) => setAction(e.target.value)}>
+                <span>{tr("access.acl.sim.as")}</span>
+                <input
+                  type="text"
+                  aria-label={tr("access.acl.sim.subject")}
+                  placeholder={tr("access.acl.sim.subjectPlaceholder")}
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                />
+                <span>{tr("access.acl.sim.mayI")}</span>
+                <select aria-label={tr("access.acl.sim.action")} value={action} onChange={(e) => setAction(e.target.value)}>
                   {verbs.map((v) => (
                     <option key={v} value={v}>
                       {v}
@@ -144,7 +164,7 @@ export default function SimulatorTab({
                   ))}
                 </select>
                 <select
-                  aria-label="resource type"
+                  aria-label={tr("access.acl.rule.resourceType")}
                   value={type}
                   onChange={(e) => {
                     const next = e.target.value;
@@ -163,8 +183,8 @@ export default function SimulatorTab({
                 <span>:</span>
                 <input
                   type="text"
-                  aria-label="resource id"
-                  placeholder={everyOnly ? `every ${type} (${action} is asked of every ${type})` : idPlaceholder(catalog, type)}
+                  aria-label={tr("access.acl.sim.resourceId")}
+                  placeholder={everyOnly ? tr("access.acl.sim.ph.every", { type, action }) : idPlaceholder(tr, catalog, type)}
                   value={everyOnly ? "" : id}
                   disabled={everyOnly}
                   onChange={(e) => setId(e.target.value)}
@@ -172,12 +192,12 @@ export default function SimulatorTab({
                 <span>?</span>
               </div>
               <details className="acl-sim-context">
-                <summary>context (optional)</summary>
+                <summary>{tr("access.acl.sim.context")}</summary>
                 <div className="acl-form-row">
                   <label className="acl-inline-label">
-                    transport
-                    <select aria-label="transport" value={transport} onChange={(e) => setTransport(e.target.value)}>
-                      <option value="">this request’s</option>
+                    {tr("access.acl.sim.transport")}
+                    <select aria-label={tr("access.acl.sim.transport")} value={transport} onChange={(e) => setTransport(e.target.value)}>
+                      <option value="">{tr("access.acl.sim.thisRequest")}</option>
                       {catalog.transports.map((t) => (
                         <option key={t} value={t}>
                           {t}
@@ -186,35 +206,54 @@ export default function SimulatorTab({
                     </select>
                   </label>
                   <label className="acl-check">
-                    <input type="checkbox" checked={interactive} onChange={(e) => setInteractive(e.target.checked)} /> interactive run
+                    <input type="checkbox" checked={interactive} onChange={(e) => setInteractive(e.target.checked)} /> {tr("access.acl.sim.interactiveRun")}
                   </label>
-                  <input type="text" aria-label="resource owner" placeholder="resource owner (for owner_is_self)" value={owner} onChange={(e) => setOwner(e.target.value)} />
-                  <input type="text" aria-label="run agent" placeholder="inside a run of agent…" value={agent} onChange={(e) => setAgent(e.target.value)} />
-                  <input type="text" aria-label="spawn depth" inputMode="numeric" placeholder="spawn depth" value={depth} onChange={(e) => setDepth(e.target.value)} />
+                  <input
+                    type="text"
+                    aria-label={tr("access.acl.sim.owner")}
+                    placeholder={tr("access.acl.sim.ownerPlaceholder")}
+                    value={owner}
+                    onChange={(e) => setOwner(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    aria-label={tr("access.acl.sim.runAgent")}
+                    placeholder={tr("access.acl.sim.runAgentPlaceholder")}
+                    value={agent}
+                    onChange={(e) => setAgent(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    aria-label={tr("access.acl.sim.spawnDepth")}
+                    inputMode="numeric"
+                    placeholder={tr("access.acl.sim.spawnDepth")}
+                    value={depth}
+                    onChange={(e) => setDepth(e.target.value)}
+                  />
                 </div>
               </details>
               <div className="acl-form-row">
                 <label className="acl-check">
-                  <input type="checkbox" checked={useDraft} onChange={(e) => onUseDraft(e.target.checked)} /> evaluate against a draft (unsaved lists and
-                  bindings — nothing is written)
+                  <input type="checkbox" checked={useDraft} onChange={(e) => onUseDraft(e.target.checked)} /> {tr("access.acl.sim.useDraft")}
                 </label>
                 <button type="submit" className="console-btn console-primary" disabled={busy || !action}>
-                  {busy ? "Asking…" : "Ask"}
+                  {busy ? tr("access.acl.sim.asking") : tr("access.acl.sim.ask")}
                 </button>
               </div>
               {useDraft && (
                 <div className="acl-sim-draft">
                   <p className="settings-help">
-                    YAML with <code>acls</code> (lists added or replacing a stored list of the same name) and <code>bindings</code> (added to the
-                    stored ones). “simulate unsaved” in the Policies editor fills this in.
+                    {tr.rich("access.acl.sim.draftHelp", { acls: <code>{"acls"}</code>, bindings: <code>{"bindings"}</code> })}
                   </p>
+                  {/* The draft is YAML, and its placeholder an example of it: identifiers, not prose. */}
                   <textarea
+                    data-i18n-ignore
                     className="acl-text"
-                    aria-label="draft"
+                    aria-label={tr("access.acl.sim.draft")}
                     spellCheck={false}
                     rows={12}
                     value={draft}
-                    placeholder={"acls:\n  - name: interns\n    rules:\n      - effect: deny\n        actions: [invoke]\n        resources: ['tool:Workspace']\nbindings:\n  - acl: interns\n    subject_kind: user\n    subject_id: alice"}
+                    placeholder={DRAFT_EXAMPLE}
                     onChange={(e) => onDraft(e.target.value)}
                   />
                 </div>
@@ -225,7 +264,7 @@ export default function SimulatorTab({
         <div className="console-pane">
           <div className="console-detail">
             <DetailHeader
-              crumbs={[{ label: "Simulator" }, { label: answerTitle || "no question asked yet" }]}
+              crumbs={[{ label: tr("access.acl.sim.title") }, { label: answerTitle || tr("access.acl.sim.notAsked") }]}
               actions={saved ? <OutcomePill d={saved.decision} /> : sim ? <OutcomePill d={sim.result.with_draft} /> : undefined}
             />
             <div className="console-detail-body">
@@ -233,12 +272,7 @@ export default function SimulatorTab({
               {saved && <SavedAnswer decision={saved.decision} explain={saved.explain} />}
               {sim && <DraftAnswer result={sim.result} missing={sim.missing} />}
               {!saved && !sim && !err && (
-                <p className="settings-help">
-                  Ask a question on the left: as a subject (blank is you), may it do an action on a resource? The
-                  answer shows the deciding rules and every rule of an applicable list that names the resource type.
-                  Tick &ldquo;evaluate against a draft&rdquo; to compare now with unsaved lists and bindings; nothing is
-                  written either way.
-                </p>
+                <p className="settings-help">{tr("access.acl.sim.help")}</p>
               )}
             </div>
           </div>
@@ -256,52 +290,65 @@ export function decidingReasons(d: AuthzDecision) {
 }
 
 export function OutcomePill({ d }: { d: AuthzDecision }) {
+  const tr = useAccessT();
   const cls = d.outcome === "allow" ? "status-ok" : d.outcome === "deny" ? "acl-pill-deny" : "status-warn";
-  return <span className={"status-pill " + cls}>{d.outcome === "no_match" ? "no rule matched" : d.outcome}</span>;
+  return <span className={"status-pill " + cls}>{d.outcome === "no_match"
+        ? tr("access.acl.outcome.noMatch")
+        : d.outcome === "allow"
+          ? tr("access.acl.outcome.allow")
+          : d.outcome === "deny"
+            ? tr("access.acl.outcome.deny")
+            : d.outcome}</span>;
 }
 
-function outcomeNote(d: AuthzDecision): string {
+function outcomeNote(tr: AccessT, d: AuthzDecision): string {
   if (d.outcome === "no_match") {
-    return d.mode === "enforce"
-      ? "No rule answers this; in enforce mode that is a refusal."
-      : `No rule answers this; in ${d.mode} mode the token’s scopes decide.`;
+    return d.mode === "enforce" ? tr("access.acl.sim.note.noMatchEnforce") : tr("access.acl.sim.note.noMatch", { mode: d.mode });
   }
-  if (d.tenant_floor) return "Refused by the tenant floor: the resource is in another tenant.";
-  return d.outcome === "allow" ? "A rule allows it and no rule denies it." : "A rule denies it; a deny beats every allow.";
+  if (d.tenant_floor) return tr("access.acl.sim.note.floor");
+  return d.outcome === "allow" ? tr("access.acl.sim.note.allow") : tr("access.acl.sim.note.deny");
+}
+
+function Reason({ r }: { r: { acl: string; rule: number; effect: string } }) {
+  const tr = useAccessT();
+  return (
+    <span className="acl-reason">
+      {tr.rich("access.acl.sim.reason", { acl: <code>{r.acl}</code>, rule: String(r.rule), effect: effectLabel(tr, r.effect) })}
+    </span>
+  );
 }
 
 export function SavedAnswer({ decision, explain }: { decision: AuthzDecision; explain: AuthzExplain }) {
+  const tr = useAccessT();
   const traces = explain.traces ?? [];
   const applied = explain.applied_bindings ?? [];
   const missing = explain.missing_acls ?? [];
   return (
     <div className="acl-answer">
       <div className="acl-answer-head">
-        <OutcomePill d={decision} /> <span className="settings-muted">mode {decision.mode}</span>
+        <OutcomePill d={decision} /> <span className="settings-muted">{tr("access.acl.sim.mode", { mode: decision.mode })}</span>
       </div>
-      <p className="settings-help">{outcomeNote(decision)}</p>
+      <p className="settings-help">{outcomeNote(tr, decision)}</p>
       {decidingReasons(decision).length > 0 && (
         <div>
-          decided by{" "}
+          {tr("access.acl.sim.decidedBy")}{" "}
           {decidingReasons(decision).map((r, i) => (
-            <span key={i} className="acl-reason">
-              <code>{r.acl}</code> rule {r.rule} ({r.effect})
-            </span>
+            <Reason key={i} r={r} />
           ))}
         </div>
       )}
-      <h4>rule trail</h4>
+      <h4>{tr("access.acl.sim.trail")}</h4>
       {traces.length === 0 ? (
-        <div className="settings-muted">no rule of an applicable list names this resource type.</div>
+        <div className="settings-muted">{tr("access.acl.sim.noTrail")}</div>
       ) : (
         <table className="settings-table acl-table">
           <thead>
             <tr>
-              <th>list</th>
-              <th>rule</th>
-              <th>effect</th>
-              <th>matched</th>
-              <th>why</th>
+              <th>{tr("access.acl.sim.col.list")}</th>
+              <th>{tr("access.acl.sim.col.rule")}</th>
+              <th>{tr("access.acl.sim.col.effect")}</th>
+              <th>{tr("access.acl.sim.col.matched")}</th>
+              <th>{tr("access.acl.sim.col.why")}</th>
             </tr>
           </thead>
           <tbody>
@@ -311,8 +358,8 @@ export function SavedAnswer({ decision, explain }: { decision: AuthzDecision; ex
                   <code>{t.acl}</code>
                 </td>
                 <td>{t.rule}</td>
-                <td>{t.effect}</td>
-                <td>{t.matched ? "yes" : "no"}</td>
+                <td>{effectLabel(tr, t.effect)}</td>
+                <td>{t.matched ? tr("access.acl.common.yes") : tr("access.acl.common.no")}</td>
                 <td className="settings-muted">{t.why}</td>
               </tr>
             ))}
@@ -321,46 +368,52 @@ export function SavedAnswer({ decision, explain }: { decision: AuthzDecision; ex
       )}
       <div className="acl-answer-meta">
         <div>
-          groups: {(explain.groups ?? []).length ? (explain.groups ?? []).map((g) => <code key={g}>{g} </code>) : <span className="settings-muted">none</span>}
+          {tr("access.acl.sim.groups")}{" "}
+          {(explain.groups ?? []).length ? (
+            (explain.groups ?? []).map((g) => <code key={g}>{g} </code>)
+          ) : (
+            <span className="settings-muted">{tr("access.acl.common.none")}</span>
+          )}
         </div>
         <div>
-          bindings applied:{" "}
+          {tr("access.acl.sim.applied")}{" "}
           {applied.length ? (
             applied.map((b, i) => (
               <span key={i} className="acl-reason">
-                <code>{b.acl}</code> → {b.subject_kind}
+                <code>{b.acl}</code> → {kindLabel(tr, b.subject_kind)}
                 {b.subject_id ? ` ${b.subject_id}` : ""}
               </span>
             ))
           ) : (
-            <span className="settings-muted">none</span>
+            <span className="settings-muted">{tr("access.acl.common.none")}</span>
           )}
         </div>
-        {missing.length > 0 && <div className="settings-error">bound but not found (bind to a list that exists): {missing.join(", ")}</div>}
+        {missing.length > 0 && <div className="settings-error">{tr("access.acl.sim.missingFull", { lists: missing.join(", ") })}</div>}
       </div>
     </div>
   );
 }
 
 export function DraftAnswer({ result, missing }: { result: AuthzSimulateResult; missing: string[] }) {
+  const tr = useAccessT();
   return (
     <div className="acl-answer">
       <div className="acl-answer-head">
-        now <OutcomePill d={result.now} /> → with the draft <OutcomePill d={result.with_draft} />{" "}
-        <span className={result.changed ? "acl-changed" : "settings-muted"}>{result.changed ? "the draft changes the answer" : "no change"}</span>
+        {tr.rich("access.acl.sim.compare", { now: <OutcomePill d={result.now} />, draft: <OutcomePill d={result.with_draft} /> })}{" "}
+        <span className={result.changed ? "acl-changed" : "settings-muted"}>
+          {result.changed ? tr("access.acl.sim.changes") : tr("access.acl.sim.noChange")}
+        </span>
       </div>
-      <p className="settings-help">{outcomeNote(result.with_draft)}</p>
+      <p className="settings-help">{outcomeNote(tr, result.with_draft)}</p>
       {decidingReasons(result.with_draft).length > 0 && (
         <div>
-          with the draft, decided by{" "}
+          {tr("access.acl.sim.draftDecidedBy")}{" "}
           {decidingReasons(result.with_draft).map((r, i) => (
-            <span key={i} className="acl-reason">
-              <code>{r.acl}</code> rule {r.rule} ({r.effect})
-            </span>
+            <Reason key={i} r={r} />
           ))}
         </div>
       )}
-      {missing.length > 0 && <div className="settings-error">bound but not found: {missing.join(", ")}</div>}
+      {missing.length > 0 && <div className="settings-error">{tr("access.acl.sim.missing", { lists: missing.join(", ") })}</div>}
     </div>
   );
 }

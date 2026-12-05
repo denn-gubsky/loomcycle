@@ -1,4 +1,5 @@
 import { dump as yamlDump, load as yamlLoad } from "js-yaml";
+import { englishAccessT, type AccessT } from "../i18n/access";
 
 // The Access console's rule model: the server's resource/action catalog
 // (POST /v1/_acldef op=catalog), an ACL rule in its wire shape, and the
@@ -229,16 +230,16 @@ const splitList = (s: string) =>
 // draftFromRule opens a stored rule in the structured editor. A rule naming a
 // type this catalog lacks, or a condition key it does not know, cannot be shown
 // faithfully there; the JSON/YAML view still edits it.
-export function draftFromRule(cat: AclCatalog, r: Rule): { ok: true; draft: RuleDraft } | { ok: false; error: string } {
+export function draftFromRule(cat: AclCatalog, r: Rule, t: AccessT = englishAccessT): { ok: true; draft: RuleDraft } | { ok: false; error: string } {
   const resources: SelectorDraft[] = [];
   for (const sel of r.resources ?? []) {
     const d = parseSelector(cat, sel);
-    if (!d) return { ok: false, error: `resource ${sel} is not a catalog type; edit it in the JSON/YAML view` };
+    if (!d) return { ok: false, error: t("access.acl.lib.notCatalogType", { selector: sel }) };
     resources.push(d);
   }
   const w = r.when ?? {};
   for (const k of Object.keys(w)) {
-    if (!KNOWN_WHEN.has(k)) return { ok: false, error: `condition ${k} is not one this console knows; edit it in the JSON/YAML view` };
+    if (!KNOWN_WHEN.has(k)) return { ok: false, error: t("access.acl.lib.unknownCondition", { key: k }) };
   }
   return {
     ok: true,
@@ -331,37 +332,37 @@ const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // validateDraft lists what keeps a draft from saving; empty = savable as far
 // as the catalog can tell (the server still has the last word).
-export function validateDraft(cat: AclCatalog, d: RuleDraft): string[] {
+export function validateDraft(cat: AclCatalog, d: RuleDraft, tr: AccessT = englishAccessT): string[] {
   const errs: string[] = [];
-  if (d.actions.length === 0) errs.push("pick at least one action");
-  if (d.resources.length === 0) errs.push("add at least one resource");
+  if (d.actions.length === 0) errs.push(tr("access.acl.lib.pickAction"));
+  if (d.resources.length === 0) errs.push(tr("access.acl.lib.addResource"));
   d.resources.forEach((r, i) => {
     const t = catalogType(cat, r.type);
     const n = i + 1;
     if (!t) {
-      errs.push(`resource ${n}: ${r.type} is not a catalog type`);
+      errs.push(tr("access.acl.lib.resNotType", { n, type: r.type }));
       return;
     }
     const shape = selectorShape(t);
-    if (shape !== "glob" && r.scope !== "*" && !t.scopes!.includes(r.scope)) errs.push(`resource ${n}: pick a scope`);
-    if (shape === "glob" && !r.name.trim()) errs.push(`resource ${n}: ${t.type} needs a name or glob (* for every ${t.type})`);
-    if (shape !== "enum" && r.name.split("/").includes("..")) errs.push(`resource ${n}: a selector may not contain ..`);
+    if (shape !== "glob" && r.scope !== "*" && !t.scopes!.includes(r.scope)) errs.push(tr("access.acl.lib.resPickScope", { n }));
+    if (shape === "glob" && !r.name.trim()) errs.push(tr("access.acl.lib.resNeedsName", { n, type: t.type }));
+    if (shape !== "enum" && r.name.split("/").includes("..")) errs.push(tr("access.acl.lib.resDotDot", { n }));
     if (everyInstanceOnly(t, d.actions) && !coversEveryInstance(t, r)) {
       const which = typeLevelActions(t, d.actions);
-      const what = which.length ? which.join(", ") + " " + t.type : t.type;
-      errs.push(`resource ${n}: ${what} is decided for every ${t.type}, never one; use ${t.type}:*`);
+      const what = which.length ? tr("access.acl.rule.actionsOf", { actions: which.join(", "), type: t.type }) : t.type;
+      errs.push(tr("access.acl.lib.resEveryOnly", { n, what, type: t.type }));
     }
   });
   const types = [...new Set(d.resources.map((r) => r.type))];
   for (const a of d.actions) {
     for (const ty of types) {
       const t = catalogType(cat, ty);
-      if (t && !t.verbs.includes(a)) errs.push(`action ${a} is not a verb of ${ty}`);
+      if (t && !t.verbs.includes(a)) errs.push(tr("access.acl.lib.actionNotVerb", { action: a, type: ty }));
     }
   }
   const c = d.when;
-  if ((c.from || c.to) && !(HM.test(c.from) && HM.test(c.to))) errs.push("time window: use HH:MM for both ends");
-  if (c.depthMax.trim() !== "" && !/^\d+$/.test(c.depthMax.trim())) errs.push("depth: a whole number, 0 or more");
+  if ((c.from || c.to) && !(HM.test(c.from) && HM.test(c.to))) errs.push(tr("access.acl.lib.timeWindow"));
+  if (c.depthMax.trim() !== "" && !/^\d+$/.test(c.depthMax.trim())) errs.push(tr("access.acl.lib.depth"));
   return errs;
 }
 
@@ -374,8 +375,8 @@ export function rulesToText(rules: Rule[], format: "yaml" | "json"): string {
 // rulesFromText reads the JSON/YAML view (YAML is a superset of JSON, so one
 // loader takes both). It checks the SHAPE only; whether each rule is
 // enforceable is the server's op=validate.
-export function rulesFromText(text: string): { ok: true; rules: Rule[] } | { ok: false; error: string } {
-  if (!text.trim()) return { ok: false, error: "the text is empty" };
+export function rulesFromText(text: string, t: AccessT = englishAccessT): { ok: true; rules: Rule[] } | { ok: false; error: string } {
+  if (!text.trim()) return { ok: false, error: t("access.acl.lib.textEmpty") };
   let parsed: unknown;
   try {
     parsed = yamlLoad(text);
@@ -385,11 +386,11 @@ export function rulesFromText(text: string): { ok: true; rules: Rule[] } | { ok:
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray((parsed as { rules?: unknown }).rules)) {
     parsed = (parsed as { rules: unknown[] }).rules;
   }
-  if (!Array.isArray(parsed)) return { ok: false, error: "expected a list of rules (or an object with a rules list)" };
+  if (!Array.isArray(parsed)) return { ok: false, error: t("access.acl.lib.expectedList") };
   for (let i = 0; i < parsed.length; i++) {
     const r = parsed[i] as Partial<Rule> | null;
     if (!r || typeof r !== "object" || typeof r.effect !== "string" || !Array.isArray(r.actions) || !Array.isArray(r.resources)) {
-      return { ok: false, error: `rule ${i}: needs effect, actions and resources` };
+      return { ok: false, error: t("access.acl.lib.ruleShape", { i: String(i) }) };
     }
   }
   return { ok: true, rules: parsed as Rule[] };
@@ -468,6 +469,7 @@ export function draftDocFor(list: DraftList | null, bindings: DraftBinding[] = [
 // is checked for shape only; the server validates them against the catalog.
 export function parseDraftDoc(
   text: string,
+  t: AccessT = englishAccessT,
 ): { ok: true; acls: DraftList[]; bindings: DraftBinding[] } | { ok: false; error: string } {
   if (!text.trim()) return { ok: true, acls: [], bindings: [] };
   let parsed: unknown;
@@ -477,21 +479,21 @@ export function parseDraftDoc(
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, error: "the draft is an object with `acls` and/or `bindings` lists" };
+    return { ok: false, error: t("access.acl.lib.draftShape") };
   }
   const doc = parsed as { acls?: unknown; bindings?: unknown };
   const acls = doc.acls ?? [];
   const bindings = doc.bindings ?? [];
-  if (!Array.isArray(acls)) return { ok: false, error: "acls must be a list" };
-  if (!Array.isArray(bindings)) return { ok: false, error: "bindings must be a list" };
+  if (!Array.isArray(acls)) return { ok: false, error: t("access.acl.lib.aclsList") };
+  if (!Array.isArray(bindings)) return { ok: false, error: t("access.acl.lib.bindingsList") };
   for (let i = 0; i < acls.length; i++) {
     const a = acls[i] as Partial<DraftList> | null;
-    if (!a || typeof a.name !== "string" || !Array.isArray(a.rules)) return { ok: false, error: `acls[${i}]: needs a name and a rules list` };
+    if (!a || typeof a.name !== "string" || !Array.isArray(a.rules)) return { ok: false, error: t("access.acl.lib.aclShape", { i: String(i) }) };
   }
   for (let i = 0; i < bindings.length; i++) {
     const b = bindings[i] as Partial<DraftBinding> | null;
     if (!b || typeof b.acl !== "string" || typeof b.subject_kind !== "string") {
-      return { ok: false, error: `bindings[${i}]: needs acl and subject_kind` };
+      return { ok: false, error: t("access.acl.lib.bindingShape", { i: String(i) }) };
     }
   }
   return { ok: true, acls: acls as DraftList[], bindings: bindings as DraftBinding[] };
@@ -504,9 +506,9 @@ export function parseDraftDoc(
 // only in the JSON/YAML view. A raw rule saves back byte-for-byte.
 export type Slot = { kind: "draft"; draft: RuleDraft } | { kind: "raw"; rule: Rule; why: string };
 
-export function slotsFromRules(cat: AclCatalog, rules: Rule[]): Slot[] {
+export function slotsFromRules(cat: AclCatalog, rules: Rule[], t: AccessT = englishAccessT): Slot[] {
   return rules.map((rule) => {
-    const res = draftFromRule(cat, rule);
+    const res = draftFromRule(cat, rule, t);
     return res.ok ? { kind: "draft", draft: res.draft } : { kind: "raw", rule, why: res.error };
   });
 }
@@ -518,9 +520,9 @@ export function rulesFromSlots(cat: AclCatalog, slots: Slot[]): Rule[] {
 // The server's name shape (authz.ValidName) and its reserved prefix.
 const LIST_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,63}$/;
 
-export function listNameError(name: string): string | null {
-  if (!name.trim()) return "a list needs a name";
-  if (name.startsWith("builtin:")) return "builtin: names are reserved for the built-in lists";
-  if (!LIST_NAME.test(name)) return "names start with a letter or digit and use letters, digits and _ . : / - (64 at most)";
+export function listNameError(name: string, t: AccessT = englishAccessT): string | null {
+  if (!name.trim()) return t("access.acl.lib.nameEmpty");
+  if (name.startsWith("builtin:")) return t("access.acl.lib.nameBuiltin");
+  if (!LIST_NAME.test(name)) return t("access.acl.lib.nameShape");
   return null;
 }

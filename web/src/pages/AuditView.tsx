@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { AuditEvent, ListEventsResponse, listEvents } from "../api";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
+import { useFormat } from "@loomcycle/i18n";
+import { useSystemT } from "../i18n/system";
 import { isWarnType, PAGE_SIZE, pageInfo, payloadPretty, payloadPreview, rowTime, toRFC3339 } from "./audit/model";
 
 // AuditView is the cross-session event log (/audit), laid out as the two-pane
@@ -47,6 +49,8 @@ const COMMON_TYPES = [
 ];
 
 export default function AuditView() {
+  const t = useSystemT();
+  const fmt = useFormat();
   const [filterType, setFilterType] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -111,13 +115,13 @@ export default function AuditView() {
           list="audit-event-types"
           value={filterType}
           onChange={(e) => setFilterType(e.target.value)}
-          placeholder="any type"
-          aria-label="Event type"
-          title="Show only events of this type"
+          placeholder={t("system.audit.anyType")}
+          aria-label={t("system.audit.eventType")}
+          title={t("system.audit.eventTypeTitle")}
         />
         <datalist id="audit-event-types">
-          {COMMON_TYPES.map((t) => (
-            <option key={t} value={t} />
+          {COMMON_TYPES.map((type) => (
+            <option key={type} value={type} />
           ))}
         </datalist>
         <div className="console-toolbar-actions">
@@ -125,22 +129,27 @@ export default function AuditView() {
             type="button"
             className="console-btn console-icon-btn"
             onClick={() => void fetchPage()}
-            title="Reload this page of events"
-            aria-label="Reload this page of events"
+            title={t("system.audit.reload")}
+            aria-label={t("system.audit.reload")}
           >
             ↻
           </button>
-          <CollapseButton label="event list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("system.audit.list")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find audit-range" role="search">
         <label>
-          from
-          <input type="datetime-local" aria-label="From time" value={from} onChange={(e) => setFrom(e.target.value)} />
+          {t("system.audit.from")}
+          <input
+            type="datetime-local"
+            aria-label={t("system.audit.fromTime")}
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
         </label>
         <label>
-          to
-          <input type="datetime-local" aria-label="To time" value={to} onChange={(e) => setTo(e.target.value)} />
+          {t("system.audit.to")}
+          <input type="datetime-local" aria-label={t("system.audit.toTime")} value={to} onChange={(e) => setTo(e.target.value)} />
         </label>
         <button
           type="button"
@@ -151,18 +160,18 @@ export default function AuditView() {
             setFrom("");
             setTo("");
           }}
-          title="Clear the type and time filters"
+          title={t("system.audit.clearTitle")}
         >
-          Clear
+          {t("system.audit.clear")}
         </button>
       </div>
       <div className="console-tree-box">
         {events.length === 0 ? (
           <p className="console-tree-note">
-            {loading ? "loading…" : filtered ? "no events match the filters" : "no events recorded yet"}
+            {loading ? t("system.common.loading") : filtered ? t("system.audit.noMatch") : t("system.audit.noEvents")}
           </p>
         ) : (
-          <ul className="etree audit-list" role="tree" aria-label="Events" onKeyDown={treeKeyDown}>
+          <ul className="etree audit-list" role="tree" aria-label={t("system.audit.events")} onKeyDown={treeKeyDown}>
             {events.map((ev) => {
               const isSel = ev.seq === selectedSeq;
               return (
@@ -175,7 +184,7 @@ export default function AuditView() {
                   selected={isSel}
                   onSelect={() => setSelectedSeq(ev.seq)}
                   tabbable={isSel}
-                  title={`${ev.type} · ${new Date(ev.timestamp).toLocaleString()} · run ${ev.run_id}`}
+                  title={t("system.audit.rowTitle", { type: ev.type, time: fmt.dateTime(ev.timestamp), run: ev.run_id })}
                   name={
                     <span className="audit-line">
                       <span className="audit-line-type">{ev.type}</span>
@@ -191,7 +200,7 @@ export default function AuditView() {
                       </span>
                     ) : undefined
                   }
-                  count={<span className="etree-count">{rowTime(ev.timestamp, now)}</span>}
+                  count={<span className="etree-count">{rowTime(ev.timestamp, now, fmt.locale)}</span>}
                 />
               );
             })}
@@ -204,21 +213,23 @@ export default function AuditView() {
           className="console-btn"
           disabled={!pg.hasPrev}
           onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-          aria-label="Newer events"
+          aria-label={t("system.audit.newerLabel")}
         >
-          ‹ newer
+          {t("system.audit.newer")}
         </button>
         <span className="console-tree-count">
-          {loading ? "loading…" : `${total.toLocaleString()} event${total === 1 ? "" : "s"} · page ${pg.page} of ${pg.pages}`}
+          {loading
+            ? t("system.common.loading")
+            : `${t("system.audit.eventCount", { count: total })} · ${t("system.audit.page", { page: pg.page, pages: pg.pages })}`}
         </span>
         <button
           type="button"
           className="console-btn"
           disabled={!pg.hasNext}
           onClick={() => setOffset(offset + PAGE_SIZE)}
-          aria-label="Older events"
+          aria-label={t("system.audit.olderLabel")}
         >
-          older ›
+          {t("system.audit.older")}
         </button>
       </div>
     </div>
@@ -227,8 +238,8 @@ export default function AuditView() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Audit</h2>
-        <span className="settings-muted">every event every run recorded, newest first</span>
+        <h2>{t("system.audit.title")}</h2>
+        <span className="settings-muted">{t("system.audit.subtitle")}</span>
       </div>
       {err && <div className="settings-error">{err}</div>}
       <Splitter
@@ -239,7 +250,7 @@ export default function AuditView() {
         storageKey="loomcycle.split.audit"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="event list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("system.audit.list")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
@@ -247,13 +258,9 @@ export default function AuditView() {
             <EventDetail ev={selected} onFilterType={setFilterType} />
           ) : (
             <div className="console-detail">
-              <DetailHeader crumbs={[{ label: "Audit" }]} />
+              <DetailHeader crumbs={[{ label: t("system.audit.title") }]} />
               <div className="console-detail-body">
-                <p className="settings-help">
-                  Every event a run records lands here: model text, tool calls and results, usage, errors, fallbacks,
-                  host widenings and channel traffic. Filter by type or time on the left and pick an event to see its
-                  payload.
-                </p>
+                <p className="settings-help">{t("system.audit.about")}</p>
               </div>
             </div>
           )}
@@ -263,7 +270,9 @@ export default function AuditView() {
   );
 }
 
-function EventDetail({ ev, onFilterType }: { ev: AuditEvent; onFilterType: (t: string) => void }) {
+function EventDetail({ ev, onFilterType }: { ev: AuditEvent; onFilterType: (type: string) => void }) {
+  const t = useSystemT();
+  const fmt = useFormat();
   const pretty = useMemo(() => payloadPretty(ev.payload), [ev.payload]);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
   useEffect(() => setCopyState("idle"), [ev.seq]);
@@ -282,14 +291,25 @@ function EventDetail({ ev, onFilterType }: { ev: AuditEvent; onFilterType: (t: s
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: ev.type, title: `Show only ${ev.type} events`, onClick: () => onFilterType(ev.type) }, { label: `#${ev.seq}` }]}
+        crumbs={[
+          { label: ev.type, title: t("system.audit.showOnly", { type: ev.type }), onClick: () => onFilterType(ev.type) },
+          { label: `#${ev.seq}` },
+        ]}
         actions={
           <>
-            <button type="button" onClick={() => void copy()} title="Copy the payload as JSON">
-              {copyState === "copied" ? "Copied" : copyState === "error" ? "Copy failed" : "Copy payload"}
+            <button type="button" onClick={() => void copy()} title={t("system.audit.copyTitle")}>
+              {copyState === "copied"
+                ? t("system.common.copied")
+                : copyState === "error"
+                  ? t("system.common.copyFailed")
+                  : t("system.common.copyPayload")}
             </button>
-            <Link className="console-btn" to={`/agents?run=${encodeURIComponent(ev.run_id)}`} title="Open the run that recorded this event">
-              Open run
+            <Link
+              className="console-btn"
+              to={`/agents?run=${encodeURIComponent(ev.run_id)}`}
+              title={t("system.audit.openRunTitle")}
+            >
+              {t("system.audit.openRun")}
             </Link>
           </>
         }
@@ -297,14 +317,14 @@ function EventDetail({ ev, onFilterType }: { ev: AuditEvent; onFilterType: (t: s
       <div className="console-detail-body">
         <MetaGrid
           rows={[
-            ["type", <span key="t">{ev.type}</span>],
-            ["time", isNaN(when.getTime()) ? ev.timestamp : `${when.toLocaleString()} (${ev.timestamp})`],
-            ["seq", String(ev.seq)],
-            ["run", <code key="r">{ev.run_id}</code>],
-            ["session", <code key="s">{ev.session_id}</code>],
+            [t("system.audit.meta.type"), <span key="t">{ev.type}</span>],
+            [t("system.audit.meta.time"), isNaN(when.getTime()) ? ev.timestamp : `${fmt.dateTime(when)} (${ev.timestamp})`],
+            [t("system.audit.meta.seq"), String(ev.seq)],
+            [t("system.audit.meta.run"), <code key="r">{ev.run_id}</code>],
+            [t("system.audit.meta.session"), <code key="s">{ev.session_id}</code>],
           ]}
         />
-        <div className="console-section-label">payload</div>
+        <div className="console-section-label">{t("system.audit.payload")}</div>
         <pre className="audit-payload">{pretty}</pre>
       </div>
     </div>

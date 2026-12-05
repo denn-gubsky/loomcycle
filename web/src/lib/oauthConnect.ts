@@ -6,6 +6,7 @@ import type {
   OAuthState,
 } from "../api";
 import { ApiError } from "./apiError";
+import { englishAccessT, type AccessT } from "../i18n/access";
 import { refusalText } from "./cryptoKeys";
 
 // An OAuth credential (usage "oauth") is connected by its owner approving a
@@ -17,7 +18,7 @@ import { refusalText } from "./cryptoKeys";
 // The authorization servers seen so far issue codes for about five minutes,
 // and every new start replaces the code before it, so an owner who pasted an
 // old one is refused ("activation denied") with no hint why.
-export const OAUTH_CODE_HINT = "Codes last 5 minutes; use the newest.";
+export const OAUTH_CODE_HINT = englishAccessT("access.credentials.oauth.codeHint");
 
 // SLOW_DOWN_STEP is what a slow_down adds to the poll spacing (RFC 8628 §3.5),
 // mirrored here for a status read the server answered with "too many".
@@ -40,24 +41,46 @@ export interface StateBadge {
 }
 
 // stateBadge is the pill shown for an OAuth credential's state.
-export function stateBadge(state: OAuthState | undefined): StateBadge {
+export function stateBadge(state: OAuthState | undefined, t: AccessT = englishAccessT): StateBadge {
   switch (state) {
     case "connected":
-      return { label: "connected", className: "status-ok", title: "a grant is held; its access token is sent where the credential is named" };
+      return {
+        label: t("access.credentials.oauth.state.connected"),
+        className: "status-ok",
+        title: t("access.credentials.oauth.state.connected.title"),
+      };
     case "pending_connect":
-      return { label: "pending connect", className: "status-warn", title: "not connected yet, or a connect is waiting for approval" };
+      return {
+        label: t("access.credentials.oauth.state.pending"),
+        className: "status-warn",
+        title: t("access.credentials.oauth.state.pending.title"),
+      };
     case "needs_reauth":
-      return { label: "needs reauth", className: "status-bad", title: "the grant was lost; its owner connects it again" };
+      return {
+        label: t("access.credentials.oauth.state.needsReauth"),
+        className: "status-bad",
+        title: t("access.credentials.oauth.state.needsReauth.title"),
+      };
     case "revoked":
-      return { label: "disconnected", className: "status-retired", title: "disconnected by its owner; connect it again to use it" };
+      return {
+        label: t("access.credentials.oauth.state.revoked"),
+        className: "status-retired",
+        title: t("access.credentials.oauth.state.revoked.title"),
+      };
     default:
-      return { label: "unknown", className: "status-retired", title: "the server reported no state" };
+      return {
+        label: t("access.credentials.oauth.state.unknown"),
+        className: "status-retired",
+        title: t("access.credentials.oauth.state.unknown.title"),
+      };
   }
 }
 
 // connectLabel is the connect button's word for a credential in state.
-export function connectLabel(state: OAuthState | undefined): string {
-  return state === "connected" || state === "needs_reauth" ? "Reconnect" : "Connect account";
+export function connectLabel(state: OAuthState | undefined, t: AccessT = englishAccessT): string {
+  return state === "connected" || state === "needs_reauth"
+    ? t("access.credentials.oauth.reconnect")
+    : t("access.credentials.oauth.connect");
 }
 
 // httpsLink returns u when it is an https URL, else null. The link comes from
@@ -158,6 +181,7 @@ export async function runOAuthConnect(
   deps: ConnectDeps,
   onPhase: (p: ConnectPhase) => void,
   signal: AbortSignal,
+  t: AccessT = englishAccessT,
 ): Promise<void> {
   const report = (p: ConnectPhase) => {
     if (!signal.aborted) onPhase(p);
@@ -201,10 +225,10 @@ export async function runOAuthConnect(
       case "needs_reauth":
         // The server words an expired code "device code expired; start again".
         if (o.last_error && /expired/i.test(o.last_error)) report({ kind: "expired" });
-        else report({ kind: "failed", reason: o.last_error || "the authorization server refused the connect" });
+        else report({ kind: "failed", reason: o.last_error || t("access.credentials.oauth.refused") });
         return;
       case "revoked":
-        report({ kind: "failed", reason: "the credential was disconnected while the code was waiting" });
+        report({ kind: "failed", reason: t("access.credentials.oauth.disconnectedWhileWaiting") });
         return;
     }
     // The server's poller marks an unapproved code expired on its next step;

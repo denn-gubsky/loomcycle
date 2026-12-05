@@ -9,6 +9,8 @@ import {
   retireOperatorToken,
   rotateOperatorToken,
 } from "../api";
+import { useFormat } from "@loomcycle/i18n";
+import { useAccessT } from "../i18n/access";
 import Splitter from "./Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "./console/parts";
 
@@ -27,6 +29,9 @@ import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown
 // Retire in its header; + New opens the mint form there, and a minted or rotated
 // secret is shown once at the top of the pane.
 const DEFAULT_SCOPES = ["substrate:tenant"];
+// Example values in the mint form's fields: identifiers, not prose.
+const NAME_EXAMPLE = "jobember-prod";
+const TENANT_EXAMPLE = "jobember";
 
 // tokenKey identifies a token row: a name is unique only within its tenant.
 export function tokenKey(t: Pick<OperatorTokenNameSummary, "tenant_id" | "name">): string {
@@ -52,6 +57,8 @@ export function groupTokens(names: OperatorTokenNameSummary[], q: string): { ten
 type Selection = { kind: "token"; key: string } | { kind: "tenant"; tenant: string } | { kind: "new"; tenant?: string } | null;
 
 export default function TokenManager() {
+  const t = useAccessT();
+  const fmt = useFormat();
   const [names, setNames] = useState<OperatorTokenNameSummary[]>([]);
   const [listErr, setListErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,7 +91,7 @@ export default function TokenManager() {
 
   const grouped = useMemo(() => groupTokens(names, filter), [names, filter]);
   const filtering = filter.trim() !== "";
-  const selected = selection?.kind === "token" ? names.find((t) => tokenKey(t) === selection.key) : undefined;
+  const selected = selection?.kind === "token" ? names.find((n) => tokenKey(n) === selection.key) : undefined;
 
   // Open on the first token.
   useEffect(() => {
@@ -100,15 +107,15 @@ export default function TokenManager() {
       return n;
     });
 
-  const doRotate = async (t: OperatorTokenNameSummary) => {
-    if (busy || !t.current_def_id) return;
-    if (!confirm(`Rotate token "${t.name}" of tenant "${t.tenant_id}"? The current secret keeps working during the grace window, then stops. A fresh secret is shown once.`)) {
+  const doRotate = async (tok: OperatorTokenNameSummary) => {
+    if (busy || !tok.current_def_id) return;
+    if (!confirm(t("access.tokens.confirmRotate", { name: tok.name, tenant: tok.tenant_id }))) {
       return;
     }
     setBusy(true);
     setActionErr(null);
     try {
-      const res = await rotateOperatorToken(t.current_def_id);
+      const res = await rotateOperatorToken(tok.current_def_id);
       setMinted(res);
       await refresh();
     } catch (e) {
@@ -118,15 +125,15 @@ export default function TokenManager() {
     }
   };
 
-  const doRetire = async (t: OperatorTokenNameSummary) => {
-    if (busy || !t.current_def_id) return;
-    if (!confirm(`Retire token "${t.name}" of tenant "${t.tenant_id}"? Its secret stops authenticating immediately. This cannot be undone (mint a new token to replace it).`)) {
+  const doRetire = async (tok: OperatorTokenNameSummary) => {
+    if (busy || !tok.current_def_id) return;
+    if (!confirm(t("access.tokens.confirmRetire", { name: tok.name, tenant: tok.tenant_id }))) {
       return;
     }
     setBusy(true);
     setActionErr(null);
     try {
-      await retireOperatorToken(t.current_def_id);
+      await retireOperatorToken(tok.current_def_id);
       await refresh();
     } catch (e) {
       setActionErr(e instanceof Error ? e.message : String(e));
@@ -139,37 +146,37 @@ export default function TokenManager() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {names.length} token{names.length === 1 ? "" : "s"}
+          {t("access.tokens.count", { count: names.length })}
         </span>
         <div className="console-toolbar-actions">
-          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title="Reload the tokens" aria-label="Reload the tokens">
+          <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title={t("access.tokens.reload")} aria-label={t("access.tokens.reload")}>
             ↻
           </button>
           <button
             type="button"
             className="console-btn console-primary"
             onClick={() => setSelection({ kind: "new", tenant: selection?.kind === "tenant" ? selection.tenant : selected?.tenant_id })}
-            title="Generate a token"
+            title={t("access.tokens.newTitle")}
           >
-            + New
+            {t("access.tokens.new")}
           </button>
-          <CollapseButton label="token list" onClick={() => setTreeHidden(true)} />
+          <CollapseButton label={t("access.tokens.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
       <div className="console-find" role="search">
         <input
           type="search"
-          placeholder="filter by name, tenant or subject…"
-          aria-label="Filter tokens by name, tenant or subject"
+          placeholder={t("access.tokens.filterPlaceholder")}
+          aria-label={t("access.tokens.filterLabel")}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
       </div>
       <div className="console-tree-box">
         {loading && names.length === 0 ? (
-          <p className="console-tree-note">loading…</p>
+          <p className="console-tree-note">{t("access.tokens.loading")}</p>
         ) : (
-          <ul className="etree" role="tree" aria-label="Tokens" onKeyDown={treeKeyDown}>
+          <ul className="etree" role="tree" aria-label={t("access.tokens.treeLabel")} onKeyDown={treeKeyDown}>
             {grouped.map(({ tenant, rows }) => {
               const tenantSelected = selection?.kind === "tenant" && selection.tenant === tenant;
               return (
@@ -183,16 +190,16 @@ export default function TokenManager() {
                   selected={tenantSelected}
                   onSelect={() => setSelection({ kind: "tenant", tenant })}
                   tabbable={tenantSelected}
-                  name={tenant || "(shared)"}
-                  title={`tenant ${tenant || "(shared)"}`}
+                  name={tenant || t("access.tokens.shared")}
+                  title={t("access.tokens.tenantTitle", { tenant: tenant || t("access.tokens.shared") })}
                   count={
-                    <span className="etree-count" aria-label={`${rows.length} tokens`}>
+                    <span className="etree-count" aria-label={t("access.tokens.count", { count: rows.length })}>
                       {rows.length}
                     </span>
                   }
                 >
-                  {rows.map((t) => {
-                    const key = tokenKey(t);
+                  {rows.map((tok) => {
+                    const key = tokenKey(tok);
                     const isSel = selection?.kind === "token" && selection.key === key;
                     return (
                       <TreeItem
@@ -204,12 +211,19 @@ export default function TokenManager() {
                         selected={isSel}
                         onSelect={() => setSelection({ kind: "token", key })}
                         tabbable={isSel}
-                        name={t.name}
-                        title={`${t.name} — subject ${t.subject}${t.has_current ? "" : " — retired"}`}
+                        name={tok.name}
+                        title={t(tok.has_current ? "access.tokens.rowTitle" : "access.tokens.rowTitleRetired", {
+                          name: tok.name,
+                          subject: tok.subject,
+                        })}
                         marks={
                           <span className="etree-marks">
-                            {!t.has_current && <span className="console-mark console-mark-warn">retired</span>}
-                            {t.token_count > 1 && <span className="console-mark">{t.token_count} versions</span>}
+                            {!tok.has_current && (
+                              <span className="console-mark console-mark-warn">{t("access.tokens.retired")}</span>
+                            )}
+                            {tok.token_count > 1 && (
+                              <span className="console-mark">{t("access.tokens.versions", { count: tok.token_count })}</span>
+                            )}
                           </span>
                         }
                       />
@@ -220,10 +234,10 @@ export default function TokenManager() {
             })}
           </ul>
         )}
-        {!loading && names.length === 0 && <p className="console-tree-note">no tokens minted yet</p>}
+        {!loading && names.length === 0 && <p className="console-tree-note">{t("access.tokens.empty")}</p>}
         {filtering && names.length > 0 && grouped.length === 0 && (
           <p className="console-tree-note" role="status">
-            nothing matches the filter
+            {t("access.tokens.noMatch")}
           </p>
         )}
       </div>
@@ -249,7 +263,7 @@ export default function TokenManager() {
       <div className="console-detail">
         <DetailHeader
           crumbs={[
-            { label: selected.tenant_id || "(shared)", onClick: () => setSelection({ kind: "tenant", tenant: selected.tenant_id }) },
+            { label: selected.tenant_id || t("access.tokens.shared"), onClick: () => setSelection({ kind: "tenant", tenant: selected.tenant_id }) },
             { label: selected.name },
           ]}
           actions={
@@ -258,18 +272,18 @@ export default function TokenManager() {
                 type="button"
                 onClick={() => void doRotate(selected)}
                 disabled={busy || !selected.current_def_id}
-                title="Mint a fresh secret; the current one keeps working during the grace window"
+                title={t("access.tokens.rotateTitle")}
               >
-                Rotate
+                {t("access.tokens.rotate")}
               </button>
               <button
                 type="button"
                 className="danger"
                 onClick={() => void doRetire(selected)}
                 disabled={busy || !selected.current_def_id}
-                title="Stop the secret authenticating now"
+                title={t("access.tokens.retireTitle")}
               >
-                Retire
+                {t("access.tokens.retire")}
               </button>
             </>
           }
@@ -278,24 +292,27 @@ export default function TokenManager() {
           {actionErr && <div className="settings-error">{actionErr}</div>}
           <MetaGrid
             rows={[
-              ["name", <code key="n">{selected.name}</code>],
-              ["tenant", <code key="t">{selected.tenant_id || "(shared)"}</code>],
-              ["subject", <code key="s">{selected.subject}</code>],
+              [t("access.tokens.meta.name"), <code key="n">{selected.name}</code>],
+              [t("access.tokens.meta.tenant"), <code key="t">{selected.tenant_id || t("access.tokens.shared")}</code>],
+              [t("access.tokens.meta.subject"), <code key="s">{selected.subject}</code>],
               [
-                "status",
+                t("access.tokens.meta.status"),
                 selected.has_current ? (
-                  <span key="st" className="status-pill status-ok">active</span>
+                  <span key="st" className="status-pill status-ok">{t("access.tokens.active")}</span>
                 ) : (
-                  <span key="st" className="status-pill status-retired">retired</span>
+                  <span key="st" className="status-pill status-retired">{t("access.tokens.retired")}</span>
                 ),
               ],
-              ["versions", String(selected.token_count)],
-              ["current def id", selected.current_def_id ? <code key="d">{selected.current_def_id}</code> : null],
-              ["updated", <time key="u" dateTime={selected.last_updated}>{new Date(selected.last_updated).toLocaleString()}</time>],
+              [t("access.tokens.meta.versions"), fmt.number(selected.token_count)],
+              [t("access.tokens.meta.currentDefId"), selected.current_def_id ? <code key="d">{selected.current_def_id}</code> : null],
+              [
+                t("access.tokens.meta.updated"),
+                <time key="u" dateTime={selected.last_updated}>{fmt.dateTime(selected.last_updated)}</time>,
+              ],
             ]}
           />
           {!selected.has_current && (
-            <p className="settings-help">This token is retired: its secret no longer authenticates. Mint a new one to replace it.</p>
+            <p className="settings-help">{t("access.tokens.retiredHelp")}</p>
           )}
         </div>
       </div>
@@ -308,19 +325,19 @@ export default function TokenManager() {
         <DetailHeader
           crumbs={
             tenant !== undefined
-              ? [{ label: "Tokens", onClick: () => setSelection(null) }, { label: tenant || "(shared)" }]
-              : [{ label: "Tokens" }]
+              ? [{ label: t("access.tokens.title"), onClick: () => setSelection(null) }, { label: tenant || t("access.tokens.shared") }]
+              : [{ label: t("access.tokens.title") }]
           }
           actions={
             <button type="button" className="console-primary" onClick={() => setSelection({ kind: "new", tenant })}>
-              + New token
+              {t("access.tokens.newToken")}
             </button>
           }
         />
         <div className="console-detail-body">
           {tenant !== undefined && (
             <p className="settings-help">
-              {rows.length} token{rows.length === 1 ? "" : "s"} in this tenant, {rows.filter((r) => r.has_current).length} active.
+              {t("access.tokens.tenantSummary", { count: rows.length, active: rows.filter((r) => r.has_current).length })}
             </p>
           )}
           <TokensAbout />
@@ -332,8 +349,8 @@ export default function TokenManager() {
   return (
     <div className="console-page">
       <div className="console-title">
-        <h2>Tokens</h2>
-        <span className="settings-muted">operator tokens — admin only</span>
+        <h2>{t("access.tokens.title")}</h2>
+        <span className="settings-muted">{t("access.tokens.adminOnly")}</span>
       </div>
       {listErr && <div className="settings-error">{listErr}</div>}
       <Splitter
@@ -344,7 +361,7 @@ export default function TokenManager() {
         storageKey="loomcycle.split.tokens"
         hideLeft={treeHidden}
         onHandleDoubleClick={() => setTreeHidden(true)}
-        leftRail={<PaneRail label="token list" onExpand={() => setTreeHidden(false)} />}
+        leftRail={<PaneRail label={t("access.tokens.listLabel")} onExpand={() => setTreeHidden(false)} />}
       >
         {tree}
         <div className="console-pane">
@@ -357,19 +374,24 @@ export default function TokenManager() {
 }
 
 function TokensAbout() {
+  const t = useAccessT();
   return (
     <>
       <p className="settings-help">
-        Mint per-principal bearer tokens (RFC L). Each binds an authoritative <code>tenant</code> +{" "}
-        <code>subject</code> + scopes. A <code>substrate:tenant</code> token gives a downstream service full power
-        within its own tenant. The secret is shown <strong>once</strong> and never retrievable again.
+        {t.rich("access.tokens.about.mint", {
+          tenant: <code>{"tenant"}</code>,
+          subject: <code>{"subject"}</code>,
+          substrateTenant: <code>{"substrate:tenant"}</code>,
+          once: <strong>{t("access.tokens.about.once")}</strong>,
+        })}
       </p>
       <p className="settings-help">
-        <strong>Admin tokens are CLI-only.</strong> The UI cannot mint a <code>substrate:admin</code> token on
-        purpose: doing so disables the <code>LOOMCYCLE_AUTH_TOKEN</code> login (the no-lockout migration gate) and
-        the show-once secret is lost in the logout — a guaranteed lockout. Create admin tokens from the CLI, which
-        prints the new token so you keep access:{" "}
-        <code>loomcycle operator-token create --tenant default --scopes substrate:admin --name &lt;name&gt;</code>.
+        {t.rich("access.tokens.about.admin", {
+          adminCliOnly: <strong>{t("access.tokens.about.adminCliOnly")}</strong>,
+          substrateAdmin: <code>{"substrate:admin"}</code>,
+          authToken: <code>{"LOOMCYCLE_AUTH_TOKEN"}</code>,
+          command: <code>{"loomcycle operator-token create --tenant default --scopes substrate:admin --name <name>"}</code>,
+        })}
       </p>
     </>
   );
@@ -378,6 +400,7 @@ function TokensAbout() {
 // TokenReveal shows a just-minted or just-rotated secret once, at the top of the
 // detail pane, until the operator dismisses it.
 function TokenReveal({ minted, onDismiss }: { minted: OperatorTokenCreateResult; onDismiss: () => void }) {
+  const t = useAccessT();
   const [copied, setCopied] = useState(false);
   const copyToken = async () => {
     try {
@@ -391,21 +414,24 @@ function TokenReveal({ minted, onDismiss }: { minted: OperatorTokenCreateResult;
   return (
     <div className="token-reveal tokens-reveal">
       <div className="token-reveal-head">
-        <strong>New token for &ldquo;{minted.name}&rdquo;</strong>
+        <strong>{t("access.tokens.reveal.newFor", { name: minted.name })}</strong>
         <span className="token-reveal-warn">{minted.warning}</span>
       </div>
       <div className="token-reveal-row">
         <code className="token-secret">{minted.token}</code>
         <button type="button" onClick={() => void copyToken()} className="console-btn console-primary">
-          {copied ? "copied ✓" : "copy"}
+          {copied ? t("access.tokens.reveal.copied") : t("access.tokens.reveal.copy")}
         </button>
         <button type="button" onClick={onDismiss} className="console-btn">
-          dismiss
+          {t("access.tokens.reveal.dismiss")}
         </button>
       </div>
       <div className="token-reveal-meta">
-        tenant <code>{minted.tenant_id}</code> · subject <code>{minted.subject}</code> · scopes{" "}
-        <code>{minted.allowed_scopes.join(", ")}</code>
+        {t.rich("access.tokens.reveal.meta", {
+          tenant: <code>{minted.tenant_id}</code>,
+          subject: <code>{minted.subject}</code>,
+          scopes: <code>{minted.allowed_scopes.join(", ")}</code>,
+        })}
       </div>
     </div>
   );
@@ -421,6 +447,7 @@ function MintForm({
   onCancel: () => void;
   onMinted: (res: OperatorTokenCreateResult) => Promise<void>;
 }) {
+  const t = useAccessT();
   const [name, setName] = useState("");
   const [tenantId, setTenantId] = useState(initialTenant ?? "");
   const [subject, setSubject] = useState("");
@@ -438,11 +465,11 @@ function MintForm({
     if (busy) return;
     setFormErr(null);
     if (!name.trim() || !tenantId.trim()) {
-      setFormErr("name and tenant are required");
+      setFormErr(t("access.tokens.form.required"));
       return;
     }
     if (scopes.length === 0) {
-      setFormErr("select at least one scope");
+      setFormErr(t("access.tokens.form.scopeRequired"));
       return;
     }
     setBusy(true);
@@ -465,34 +492,34 @@ function MintForm({
 
   return (
     <div className="console-detail">
-      <DetailHeader crumbs={[{ label: "Tokens", onClick: onCancel }, { label: "new token" }]} />
+      <DetailHeader crumbs={[{ label: t("access.tokens.title"), onClick: onCancel }, { label: t("access.tokens.form.newCrumb") }]} />
           <form className="console-detail-body token-form" onSubmit={doMint}>
             <div className="token-form-grid">
               <label>
-                name
+                {t("access.tokens.form.name")}
                 <input
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="jobember-prod"
+                  placeholder={NAME_EXAMPLE}
                   pattern="[a-zA-Z0-9_-]{1,64}"
-                  title="letters, digits, _ and - (1–64 chars)"
+                  title={t("access.tokens.form.pattern")}
                 />
               </label>
               <label>
-                tenant
+                {t("access.tokens.form.tenant")}
                 <input
                   type="text"
                   value={tenantId}
                   onChange={(e) => setTenantId(e.target.value)}
-                  placeholder="jobember"
+                  placeholder={TENANT_EXAMPLE}
                   pattern="[a-zA-Z0-9_-]{1,64}"
-                  title="letters, digits, _ and - (1–64 chars)"
+                  title={t("access.tokens.form.pattern")}
                 />
               </label>
               <label>
                 <span>
-                  subject <span className="optional">(optional)</span>
+                  {t("access.tokens.form.subject")} <span className="optional">{t("access.tokens.form.optional")}</span>
                 </span>
                 <input
                   type="text"
@@ -500,17 +527,17 @@ function MintForm({
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder={name ? `tok-${name}` : "tok-<name>"}
                   pattern="[a-zA-Z0-9_-]{1,64}"
-                  title="letters, digits, _ and - (1–64 chars)"
+                  title={t("access.tokens.form.pattern")}
                 />
               </label>
             </div>
             <fieldset className="token-scopes">
-              <legend>scopes</legend>
+              <legend>{t("access.tokens.form.scopes")}</legend>
               <p className="settings-muted">
-                <code>providers:operator-key</code> lets the token spend the operator's
-                provider API keys. It only bites when the deployment runs{" "}
-                <code>LOOMCYCLE_OPERATOR_KEY_RESTRICTION=1</code>: omit it on a granular
-                token to force that tenant to bring its own key (an RFC AR credential).
+                {t.rich("access.tokens.form.operatorKey", {
+                  operatorKey: <code>{"providers:operator-key"}</code>,
+                  restriction: <code>{"LOOMCYCLE_OPERATOR_KEY_RESTRICTION=1"}</code>,
+                })}
               </p>
               {TOKEN_SCOPES.map((s) => (
                 <label key={s} className="scope-check">
@@ -529,17 +556,18 @@ function MintForm({
                     checked={workerShared}
                     onChange={(e) => setWorkerShared(e.target.checked)}
                   />
-                  shared worker <span className="settings-muted">— serves every tenant, not only this token's</span>
+                  {t("access.tokens.form.sharedWorker")}{" "}
+                  <span className="settings-muted">{t("access.tokens.form.sharedWorkerHint")}</span>
                 </label>
               )}
             </fieldset>
             {formErr && <div className="settings-error">{formErr}</div>}
             <div className="users-form-buttons">
               <button type="submit" className="console-btn console-primary" disabled={busy}>
-                {busy ? "Working…" : "Generate token"}
+                {busy ? t("access.tokens.form.working") : t("access.tokens.form.generate")}
               </button>
               <button type="button" className="console-btn" onClick={onCancel} disabled={busy}>
-                Cancel
+                {t("access.tokens.form.cancel")}
               </button>
             </div>
           </form>
