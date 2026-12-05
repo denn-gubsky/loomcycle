@@ -140,6 +140,26 @@
   }
 
   // --- motion -------------------------------------------------------------
+  //
+  // A revision's hint names how it is drawn:
+  //   morph  every node that keeps its id moves and resizes into place; a
+  //          new node fades and grows in, its siblings a beat apart; a
+  //          node that is gone fades out.
+  //   fade   the whole surface cross-fades to the new one.
+  //   slide  the old screen slides out toward the inline start and the new
+  //          one slides in from the inline end (mirrored when <html dir> is
+  //          rtl), clipped to the surface: the next step of a flow.
+  //   none   no motion.
+  // The core keeps only these four, an unknown kind as morph; the page reads
+  // the same way. Reduced motion, the client's word or the system's, is
+  // always none. The View Transitions API draws it where the browser has
+  // it; elsewhere the page animates the elements themselves. Neither ever
+  // rebuilds an element: a custom component's frame keeps its state.
+
+  const KINDS = ["morph", "fade", "slide", "none"];
+  const DEFAULT_MS = 320; // shell.css's --fl-duration
+  let motionToken = 0;
+  let held = null; // a render the fallback holds while the old screen leaves
 
   function reducedMotion() {
     // The client's word, when it gave one, over the media query: the
@@ -148,41 +168,191 @@
     return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
+  function isRTL() {
+    return (document.documentElement.getAttribute("dir") || "").toLowerCase() === "rtl";
+  }
+
   function transition(hint, render) {
-    const kind = hint && typeof hint === "object" ? hint.kind : hint;
-    const ms = hint && typeof hint === "object" && Number.isFinite(hint.ms) ? Math.min(Math.max(hint.ms, 0), 2000) : null;
+    const asked = hint && typeof hint === "object" ? hint.kind : hint;
+    let kind = KINDS.includes(asked) ? asked : "morph";
+    const ms = hint && typeof hint === "object" && Number.isFinite(hint.ms) ? Math.round(Math.min(Math.max(hint.ms, 0), 2000)) : null;
     // A revision without ms falls back to the stylesheet's duration, not
     // to the last hint's.
     if (ms !== null) document.documentElement.style.setProperty("--fl-duration", ms + "ms");
     else document.documentElement.style.removeProperty("--fl-duration");
-    if (kind === "none" || reducedMotion()) return render();
-    if (document.startViewTransition) {
-      document.startViewTransition(render);
-      return;
-    }
-    flip(render, ms === null ? 280 : ms);
+    // A render the fallback still holds goes in first, without motion: this
+    // one starts from the screen it makes.
+    if (held) held(false);
+    const focus = focusState();
+    // The person is typing in a field the new tree keeps: the field stays
+    // where it is rather than leave with the whole surface.
+    if ((kind === "fade" || kind === "slide") && focus && focus.kept) kind = "morph";
+    const draw = () => { render(); restoreFocus(focus); };
+    if (kind === "none" || reducedMotion()) return draw();
+    const dur = ms === null ? DEFAULT_MS : ms;
+    if (document.startViewTransition) return viewTransition(kind, draw, dur);
+    if (kind === "morph") return flip(draw, dur);
+    whole(kind, draw, dur);
   }
 
-  // First, last, invert, play: where the browser has no view transitions.
-  function flip(render, ms) {
+  // focusState is the focused element of the surface, its selection, and
+  // whether the tree about to be drawn keeps its node.
+  function focusState() {
+    const a = document.activeElement;
+    if (!a || a === document.body || !root.contains(a)) return null;
+    const owner = a.closest("[data-fl-id]");
+    const f = owner && tree ? findNode(tree, owner.dataset.flId, null) : null;
+    let sel = null;
+    try { if (typeof a.selectionStart === "number") sel = [a.selectionStart, a.selectionEnd, a.selectionDirection]; } catch (_) { /* no selection */ }
+    return { el: a, sel, kept: !!(f && f.node.type === owner.dataset.flType && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) };
+  }
+
+  // restoreFocus puts focus back where it was when a redraw moved the
+  // focused element (a move blurs it), without scrolling to it.
+  function restoreFocus(f) {
+    if (!f || !f.el.isConnected || document.activeElement === f.el) return;
+    try { f.el.focus({ preventScroll: true }); } catch (_) { return; }
+    if (f.sel) try { f.el.setSelectionRange(f.sel[0], f.sel[1], f.sel[2]); } catch (_) { /* not a text field */ }
+  }
+
+  // viewTransition: every node is named after its id (build), so a morph
+  // pairs them across the change; shell.css draws the entering and leaving
+  // ones. For fade and slide data-fl-motion takes the names off the nodes
+  // and names the surface instead, so it changes as one picture.
+  function viewTransition(kind, draw, ms) {
+    const de = document.documentElement;
+    const token = ++motionToken;
+    const before = new Set();
+    for (const [id, el] of els) if (el.isConnected) before.add(id);
+    de.dataset.flMotion = kind;
+    let vt;
+    try {
+      vt = document.startViewTransition(draw);
+    } catch (_) {
+      delete de.dataset.flMotion;
+      draw();
+      return;
+    }
+    if (kind === "morph") vt.ready.then(() => staggerEntering(before, ms), () => {});
+    const clear = () => { if (token === motionToken) delete de.dataset.flMotion; };
+    vt.finished.then(clear, clear);
+  }
+
+  // staggerEntering starts each new node's entrance a beat after the one
+  // before it, in the order the page reads, so a list builds up rather than
+  // appearing at once. It overrides shell.css's entrance only in its delay.
+  function staggerEntering(before, ms) {
+    let i = 0;
+    for (const el of root.querySelectorAll("[data-fl-id]")) {
+      if (before.has(el.dataset.flId)) continue;
+      const delay = Math.min(i++, 8) * 40;
+      if (!delay) continue;
+      try {
+        document.documentElement.animate(ENTER, {
+          duration: ms, delay, easing: EASE, fill: "backwards",
+          pseudoElement: "::view-transition-new(fl-" + el.dataset.flId + ")",
+        });
+      } catch (_) { return; /* the browser animates no transition pseudo-element */ }
+    }
+  }
+
+  const EASE = "cubic-bezier(.2,.8,.2,1)";
+  const ENTER = [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }];
+  const LEAVE = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }];
+
+  // flip is morph where the browser has no view transitions: first, last,
+  // invert, play for the nodes that stay; an entrance for the new ones; and
+  // a fading copy where each removed one was.
+  function flip(draw, ms) {
     const before = new Map();
-    for (const [id, el] of els) if (el.isConnected) before.set(id, el.getBoundingClientRect());
-    render();
-    for (const [id, el] of els) {
-      const a = before.get(id);
-      if (!el.animate) continue;
-      if (!a) {
-        el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: "ease-out" });
+    for (const [id, el] of els) if (el.isConnected) before.set(id, { el, rect: el.getBoundingClientRect() });
+    draw();
+    if (!root.animate) return;
+    for (const b of before.values()) {
+      // Only the top of a removed subtree: its descendants still have it as
+      // their parent.
+      if (!b.el.isConnected && !b.el.parentNode) ghost(b.el, b.rect, ms);
+    }
+    // Every place is read before any animation starts: a parent's
+    // transform would move its children's rects.
+    const nodes = [...root.querySelectorAll("[data-fl-id]")];
+    const last = new Map(nodes.map((el) => [el, el.getBoundingClientRect()]));
+    const moved = new Map(); // element -> [dx, dy] of each node that stays
+    let i = 0;
+    for (const el of nodes) {
+      const b = before.get(el.dataset.flId);
+      const up = el.parentElement && el.parentElement.closest("[data-fl-id]");
+      if (!b || b.el !== el) {
+        // An entering node inside another entering one comes in with it.
+        if (up && !moved.has(up)) continue;
+        el.animate(ENTER, { duration: ms, delay: Math.min(i++, 8) * 40, easing: EASE, fill: "backwards" });
         continue;
       }
-      const b = el.getBoundingClientRect();
-      const dx = a.left - b.left, dy = a.top - b.top;
-      const sx = b.width ? a.width / b.width : 1, sy = b.height ? a.height / b.height : 1;
-      if (dx || dy || sx !== 1 || sy !== 1) {
-        el.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
-                    { transformOrigin: "0 0", transform: "none" }], { duration: ms, easing: "cubic-bezier(.2,.8,.2,1)" });
-      }
+      const now = last.get(el);
+      let dx = b.rect.left - now.left, dy = b.rect.top - now.top;
+      moved.set(el, [dx, dy]);
+      // A node moves with its parent: only its own part of the move is its.
+      const p = up && moved.get(up);
+      if (p) { dx -= p[0]; dy -= p[1]; }
+      // A leaf resizes too; a container only moves, or its children would
+      // stretch with it.
+      const leaf = !el.querySelector("[data-fl-id]");
+      const sx = leaf && now.width ? b.rect.width / now.width : 1;
+      const sy = leaf && now.height ? b.rect.height / now.height : 1;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+      el.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+                  { transformOrigin: "0 0", transform: "none" }], { duration: ms, easing: EASE });
     }
+  }
+
+  // ghost shows a removed node fading out where it was: a copy, inert and
+  // out of the page's flow, with no frame in it (a copied frame would load
+  // its component again) and no form names (a copied radio button would
+  // join the person's group).
+  function ghost(el, rect, ms) {
+    if (!rect.width || !rect.height) return;
+    const g = el.tagName === "IFRAME" ? document.createElement("div") : el.cloneNode(true);
+    for (const f of g.querySelectorAll("iframe")) f.replaceWith(document.createElement("div"));
+    for (const n of [g, ...g.querySelectorAll("[data-fl-id], [name], [id]")]) {
+      n.removeAttribute("data-fl-id");
+      n.removeAttribute("name");
+      n.removeAttribute("id");
+      n.style.viewTransitionName = "none";
+    }
+    g.inert = true;
+    g.setAttribute("aria-hidden", "true");
+    g.classList.add("fl-ghost");
+    Object.assign(g.style, { left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
+    document.body.appendChild(g);
+    const a = g.animate(LEAVE, { duration: ms * 0.7, easing: "ease-in", fill: "forwards" });
+    a.onfinish = a.oncancel = () => g.remove();
+  }
+
+  // whole is fade and slide where the browser has no view transitions: the
+  // old screen leaves, the page draws the new one, and it comes in. The
+  // render is held for the first half; a newer revision draws it at once.
+  function whole(kind, draw, ms) {
+    if (!root.animate) return draw();
+    const sign = isRTL() ? -1 : 1;
+    const out = kind === "slide"
+      ? [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-sign * 40}%)` }]
+      : [{ opacity: 1 }, { opacity: 0 }];
+    const into = kind === "slide"
+      ? [{ opacity: 0, transform: `translateX(${sign * 40}%)` }, { opacity: 1, transform: "none" }]
+      : [{ opacity: 0 }, { opacity: 1 }];
+    const leave = root.animate(out, { duration: ms / 2, easing: "ease-in", fill: "forwards" });
+    let fired = false;
+    const go = (animate) => {
+      if (fired) return;
+      fired = true;
+      if (held === go) held = null;
+      leave.cancel();
+      draw();
+      if (animate) root.animate(into, { duration: ms / 2, easing: EASE });
+    };
+    held = go;
+    leave.onfinish = () => go(true);
+    leave.oncancel = () => go(false);
   }
 
   // --- building -----------------------------------------------------------
