@@ -6,5 +6,6 @@ import { nav } from "./uk/nav";
 import { runs } from "./uk/runs";
 import { cost } from "./uk/cost";
 import { access } from "./uk/access";
+import { system } from "./uk/system";
 
-export const messages = { ...shell, ...nav, ...runs, ...cost, ...access };
+export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system };
