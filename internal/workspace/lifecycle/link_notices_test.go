@@ -153,6 +153,22 @@ func TestLinkNotices_AWorkerRestartedUnderALinkedServerSendsLostOnce(t *testing.
 	if row, err := f.st.WorkspaceGet(context.Background(), "acme", r.ID); err != nil || row.State != store.WorkspaceReady {
 		t.Fatalf("the row after the restart: %+v, %v", row, err)
 	}
+	// The core publishes lost before it answers, and the worker removes the
+	// workspace's marker only once that answer is back. A stop in between
+	// keeps the marker (at least once, by design), and the next start would
+	// send lost again. Before the second restart, wait until the first pass
+	// is over: its marker is gone.
+	marker := filepath.Join(f.h.Root, r.ID+".link")
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Lstat(marker); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker kept the workspace's marker after reporting it lost")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	f.h.StopWorker()
 	f.h.StartWorker()
 	time.Sleep(time.Second)
