@@ -171,6 +171,9 @@ type Dispatcher struct {
 	log *slog.Logger
 	// onLost is told of each row reconciliation marks lost (SetOnLost).
 	onLost func(context.Context, store.WorkspaceRow)
+	// onReady is told of each lost row reconciliation put back in service
+	// (SetOnReady).
+	onReady func(context.Context, store.WorkspaceRow)
 	// deps are the store and the token resolver, set by Activate.
 	deps atomic.Pointer[deps]
 	// egress answers the Egress streams (SetEgress); nil refuses them.
@@ -910,6 +913,7 @@ func (d *Dispatcher) recoverLost(ctx context.Context, w *worker, r store.Workspa
 			log.Warn("cannot mark a returned workspace ready", "workspace_id", r.ID, "err", err)
 		} else if ok {
 			log.Info("a lost workspace came back with its worker", "workspace_id", r.ID)
+			d.readyAgain(ctx, r)
 		}
 		return false
 	}
@@ -926,11 +930,22 @@ func (d *Dispatcher) recoverLost(ctx context.Context, w *worker, r store.Workspa
 			log.Warn("cannot mark a returned workspace ready", "workspace_id", r.ID, "err", err)
 		} else if ok {
 			log.Info("a lost workspace came back with its worker", "workspace_id", r.ID)
+			d.readyAgain(ctx, r)
 		}
 		return false
 	}
 	d.markPending(w, r)
 	return true
+}
+
+// readyAgain tells onReady of r, which this call's compare-and-set just put
+// back in service from lost: of several replicas, only the one whose set won
+// tells it, and a row already ready (a second attach) is never told again.
+func (d *Dispatcher) readyAgain(ctx context.Context, r store.WorkspaceRow) {
+	if d.onReady != nil {
+		r.State = store.WorkspaceReady
+		d.onReady(ctx, r)
+	}
 }
 
 // confirmRemoved deletes the rows a Remove named (released, or lost with
@@ -1505,6 +1520,11 @@ func (d *Dispatcher) releasingToRemove(ctx context.Context, w *worker, log *slog
 // SetOnLost sets who is told of a workspace reconciliation marked lost (its
 // pages close, RFC GW P12). Wiring only, before the first attach.
 func (d *Dispatcher) SetOnLost(fn func(context.Context, store.WorkspaceRow)) { d.onLost = fn }
+
+// SetOnReady sets who is told of a lost workspace reconciliation put back in
+// service (its run is told workspace_ready). Wiring only, before the first
+// attach.
+func (d *Dispatcher) SetOnReady(fn func(context.Context, store.WorkspaceRow)) { d.onReady = fn }
 
 // absentGrace is how old a ready row must be before a worker that attaches
 // without its directory marks it lost: one made in the last minutes may be

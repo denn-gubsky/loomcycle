@@ -117,6 +117,10 @@ type Manager struct {
 	// surfaceClosed tells a run one of its pages went (SetSurfaceNotifier);
 	// nil tells no one.
 	surfaceClosed SurfaceNotifier
+	// stateChanged tells a run one of its workspaces was lost or is ready
+	// again (SetWorkspaceStateNotifier); unset tells no one. Atomic, as
+	// lostNotice: a worker's attach may change a row while boot wires it.
+	stateChanged atomic.Pointer[WorkspaceStateNotifier]
 	// proxy and routes are the way out and the operator's routes by name
 	// (SetEgress); a nil proxy refuses every request out.
 	proxy  *egress.Proxy
@@ -184,6 +188,7 @@ func New(d *dispatch.Dispatcher, st Store, l Limits, log *slog.Logger) *Manager 
 	// plan §3.4, G-D; RFC HL §4).
 	if d != nil {
 		d.SetOnLost(m.markedLost)
+		d.SetOnReady(m.markedReady)
 	}
 	return m
 }

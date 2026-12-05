@@ -325,6 +325,8 @@ func (b *boot) bindStoreToTools() {
 		b.workspaces.SetGitMirrorMax(ws.Git.MirrorMaxMB << 20)
 		// A run is told when one of its pages goes (RFC GW D24).
 		b.workspaces.SetSurfaceNotifier(builtin.SurfaceNotifier(storeIface))
+		// And when one of its workspaces is lost or ready again, page or not.
+		b.workspaces.SetWorkspaceStateNotifier(builtin.WorkspaceStateNotifier(storeIface))
 		b.workspaceTool.Manager = b.workspaces
 		b.surfaceTool.Store = storeIface
 		b.wireWorkspaceEgress()
