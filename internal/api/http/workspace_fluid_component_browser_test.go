@@ -63,7 +63,6 @@ func TestFluidComponent_ACustomComponentRunsInAFrameOfItsOwn(t *testing.T) {
 	// The routes behind the server's own security headers, as Mux serves
 	// them: the component host must answer framable through them.
 	mux := tf.s.exposureRoutes(http.NewServeMux())
-	mux.Handle("GET /v1/fluid/component-host", recoveryMiddleware(http.HandlerFunc(handleFluidComponentHost)))
 	ts := httptest.NewServer(tf.s.securityHeaders(mux))
 	t.Cleanup(ts.Close)
 
