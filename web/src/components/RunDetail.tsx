@@ -5,6 +5,7 @@ import TeamWalkPane from "./TeamWalkPane";
 import type { BreadcrumbAncestor } from "./Breadcrumbs";
 import { runPaneFor } from "../lib/walkView";
 import { isTeamWalkAgentId, type RunSelection } from "../lib/runLineage";
+import { useRunsT } from "../i18n/runs";
 
 // RunDetail picks the runs page's right-hand pane: TeamWalkPane for a team
 // walk (agent_id "team:<name>"), AgentDetailPane for every other run.
@@ -25,6 +26,7 @@ export interface RunDetailProps {
 }
 
 export default function RunDetail({ agents, selectedKey, runId, agentId, ancestors, onSelect }: RunDetailProps) {
+  const t = useRunsT();
   const choice = runPaneFor(agents, selectedKey, runId);
   const unknownRunId = choice.kind === "unknown" ? choice.runId : undefined;
   // What the one read said: the run id it was for, and whether it is a walk.
@@ -51,7 +53,7 @@ export default function RunDetail({ agents, selectedKey, runId, agentId, ancesto
     if (resolved?.runId !== choice.runId) {
       return (
         <div className="agent-detail">
-          <div className="empty">loading…</div>
+          <div className="empty">{t("runs.common.loading")}</div>
         </div>
       );
     }

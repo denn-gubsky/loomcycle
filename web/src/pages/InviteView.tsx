@@ -11,6 +11,7 @@ import {
   refusalText,
 } from "../lib/passwordGate";
 import { withPasskeyStepUp } from "../lib/passkeys";
+import { useAccessT } from "../i18n/access";
 
 // InviteView is loomcycle's own page for an invitation link
 // (https://<server>/ui/invite#lci_…): the person chooses a login (or takes the
@@ -18,6 +19,7 @@ import { withPasskeyStepUp } from "../lib/passkeys";
 // it, adds an authenticator. The code is read from the fragment and sent in a
 // POST body; the address bar forgets it straight away.
 export default function InviteView() {
+  const t = useAccessT();
   const [code] = useState(() => codeFromHash(window.location.hash));
   const [info, setInfo] = useState<InviteInfo | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
@@ -55,9 +57,9 @@ export default function InviteView() {
           {done.codes.length > 0 ? <RecoveryCodes codes={done.codes} onDone={go} /> : null}
           {done.codes.length === 0 && (
             <>
-              <h1 className="login-title">You are signed in</h1>
+              <h1 className="login-title">{t("access.signin.invite.signedIn")}</h1>
               <button className="login-btn" type="button" onClick={go}>
-                Continue
+                {t("access.signin.continue")}
               </button>
             </>
           )}
@@ -96,19 +98,19 @@ export default function InviteView() {
     <div className="login-page">
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">loomcycle</div>
-        <h1 className="login-title">Create your account</h1>
+        <h1 className="login-title">{t("access.signin.invite.title")}</h1>
         {refusal && (
           <p className="login-error" role="alert">
-            {refusalText(refusal)}
+            {refusalText(refusal, t)}
           </p>
         )}
-        {info === null && !refusal && <p className="login-sub">Loading…</p>}
+        {info === null && !refusal && <p className="login-sub">{t("access.signin.loading")}</p>}
         {info && (
           <>
             <input
               className="login-input"
-              aria-label="Login"
-              placeholder="Login (your e-mail, or a name)"
+              aria-label={t("access.signin.password.login")}
+              placeholder={t("access.signin.invite.loginPlaceholder")}
               autoComplete="username"
               value={login}
               readOnly={!!info.login}
@@ -116,13 +118,13 @@ export default function InviteView() {
               disabled={busy}
             />
             <NewPasswordFields value={pw} confirm={pw2} onValue={setPw} onConfirm={setPw2} min={min} disabled={busy} />
-            {info.has_passkey && <p className="login-sub">You will confirm with your passkey.</p>}
+            {info.has_passkey && <p className="login-sub">{t("access.signin.confirmWithPasskey")}</p>}
             {info.has_totp && (
               <input
                 className="login-input"
                 autoComplete="one-time-code"
-                aria-label="Authenticator or recovery code"
-                placeholder="Code from your authenticator app, or a recovery code"
+                aria-label={t("access.signin.codeLabel")}
+                placeholder={t("access.signin.codePlaceholder")}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value)}
                 disabled={busy}
@@ -130,13 +132,13 @@ export default function InviteView() {
             )}
             {!info.require_mfa && info.totp && (
               <label className="login-check">
-                <input type="checkbox" checked={addTotp} onChange={(e) => setAddTotp(e.target.checked)} /> Also add an
-                authenticator app (a shorter password is then allowed)
+                <input type="checkbox" checked={addTotp} onChange={(e) => setAddTotp(e.target.checked)} />{" "}
+                {t("access.signin.invite.addTotp")}
               </label>
             )}
             {withMFA && info.totp && <TotpEnrolBlock totp={info.totp} code={totpCode} onCode={setTotpCode} disabled={busy} />}
             <button className="login-btn" type="submit" disabled={busy || !ready}>
-              Create account and sign in
+              {t("access.signin.invite.submit")}
             </button>
           </>
         )}

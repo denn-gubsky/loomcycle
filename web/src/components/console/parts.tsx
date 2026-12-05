@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useWebT } from "../../i18n";
 
 // The two-pane consoles' shared parts (Ontology, Review): tree row, keyboard, pane
 // rail, detail header and meta grid — the same parts the Documents page
@@ -43,6 +44,7 @@ export function TreeItem({
   className,
   children,
 }: TreeItemProps) {
+  const t = useWebT();
   const isOpen = expandable && expanded;
   return (
     <li
@@ -63,7 +65,7 @@ export function TreeItem({
           type="button"
           className="etree-caret"
           tabIndex={-1}
-          aria-label={isOpen ? "collapse" : "expand"}
+          aria-label={isOpen ? t("console.collapseRow") : t("console.expandRow")}
           aria-expanded={expandable ? isOpen : undefined}
           disabled={!expandable}
           onClick={(e) => {
@@ -171,13 +173,15 @@ function Svg({ children }: { children: ReactNode }) {
 }
 
 export function CollapseButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const t = useWebT();
+  const text = t("console.collapsePane", { label });
   return (
     <button
       type="button"
       className="pane-collapse"
       onClick={onClick}
-      aria-label={`Collapse the ${label}`}
-      title={`Collapse the ${label}`}
+      aria-label={text}
+      title={text}
     >
       <Svg>{CHEVRON_LEFT}</Svg>
     </button>
@@ -186,14 +190,16 @@ export function CollapseButton({ label, onClick }: { label: string; onClick: () 
 
 // PaneRail is the collapsed left pane: one button that opens it again.
 export function PaneRail({ label, onExpand }: { label: string; onExpand: () => void }) {
+  const t = useWebT();
+  const text = t("console.showPane", { label });
   return (
     <div className="pane-rail console-rail">
       <button
         type="button"
         className="pane-rail-button"
         onClick={onExpand}
-        aria-label={`Show the ${label}`}
-        title={`Show the ${label}`}
+        aria-label={text}
+        title={text}
         aria-expanded={false}
       >
         <Svg>{TREE_ICON}</Svg>
@@ -232,9 +238,10 @@ export interface Crumb {
 // DetailHeader is the right pane's one header line, like the document viewer's: the
 // breadcrumb, then the entry's actions on the right.
 export function DetailHeader({ crumbs, actions }: { crumbs: Crumb[]; actions?: ReactNode }) {
+  const t = useWebT();
   return (
     <div className="console-detail-header">
-      <nav className="console-crumbs" aria-label="Breadcrumb">
+      <nav className="console-crumbs" aria-label={t("console.breadcrumb")}>
         <ol>
           {crumbs.map((c, i) => {
             const last = i === crumbs.length - 1;

@@ -26,7 +26,7 @@ import (
 // workspace.
 
 const intakeTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
-  {"id":"yes","type":"choice","value":true,"on":{"press":{"event":"choose","wake":true}}},
+  {"id":"yes","type":"choice","label":"Yes","value":true,"on":{"press":{"event":"choose","wake":true}}},
   {"id":"note","type":"text_input","bind":"note","max_length":20,"on":{"change":{"event":"note"}}}
 ]}}`
 
@@ -233,7 +233,7 @@ func TestFluidSurface_PublishesThePersonsEventAsTheirs(t *testing.T) {
 	person := wsspec.PersonPublisher("alice")
 	ev := f.surfaceMessages(t, "events")
 	if len(ev) != 1 || ev[0].PublishedByUserID != person ||
-		string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true}` {
+		string(ev[0].Payload) != `{"fluid":1,"kind":"event","rev":3,"node":"yes","name":"choose","value":true,"label":"Yes"}` {
 		t.Fatalf("events = %+v", ev)
 	}
 	if in := f.surfaceMessages(t, "input"); len(in) != 1 || in[0].PublishedByUserID != person || !strings.Contains(string(in[0].Payload), `"a cat"`) {
@@ -261,6 +261,7 @@ func TestFluidSurface_RefusesWhatThePageCouldNotHaveSent(t *testing.T) {
 		{"a node the tree lacks", intakeEvent, "application/json", `{"node":"gone","name":"choose","value":true}`, http.StatusConflict},
 		{"text over its bound", intakeEvent, "application/json", `{"node":"note","name":"note","value":"` + strings.Repeat("x", 21) + `"}`, http.StatusUnprocessableEntity},
 		{"a field the page never sends", intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true,"wake":false}`, http.StatusUnprocessableEntity},
+		{"a label of the page's own", intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true,"label":"Delete everything"}`, http.StatusUnprocessableEntity},
 		{"a key written twice", intakeEvent, "application/json", `{"node":"note","name":"note","value":{"a":1,"a":2}}`, http.StatusUnprocessableEntity},
 		{"an unbound state key", intakeState, "application/json", `{"local":{"prompt":"x"}}`, http.StatusUnprocessableEntity},
 		{"a form of another site", intakeEvent, "text/plain", `{"node":"yes","name":"choose","value":true}`, http.StatusUnsupportedMediaType},

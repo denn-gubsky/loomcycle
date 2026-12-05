@@ -2200,7 +2200,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 	if sf := ev.Surface; sf != nil {
 		out.Surface = &loomcyclepb.SurfaceInfo{
 			ExposureId: sf.ExposureID, Workspace: sf.Workspace, Title: sf.Title, Kind: sf.Kind,
-			BasePath: sf.BasePath, Reason: sf.Reason,
+			BasePath: sf.BasePath, Reason: sf.Reason, Fluid: int32(sf.Fluid),
 		}
 		if sf.ExpiresAt != nil {
 			out.Surface.ExpiresAt = timestamppb.New(*sf.ExpiresAt)

@@ -1,13 +1,14 @@
 import type { FileCapturedEventInfo } from "../api";
+import { englishRunsT, type RunsT } from "../i18n/runs";
 
 // fileCapturedLine is the one line a `file_captured` event renders as, in the
 // run page's cards and the terminal alike: what the runtime kept in place of
 // the bytes a tool returned — the file's reference, type, size and where it
 // came from. The sha256 stays in the expanded view.
-export function fileCapturedLine(f: FileCapturedEventInfo | undefined): string {
-  if (!f) return "file kept";
+export function fileCapturedLine(f: FileCapturedEventInfo | undefined, t: RunsT = englishRunsT): string {
+  if (!f) return t("runs.terminal.fileKept");
   const parts = [f.ref || "?", f.media_type || "?", humanBytes(f.size ?? 0)];
-  if (f.origin) parts.push(`from ${f.origin}`);
+  if (f.origin) parts.push(t("runs.terminal.fileFrom", { origin: f.origin }));
   return `⇩ ${parts.join(" · ")}`;
 }
 

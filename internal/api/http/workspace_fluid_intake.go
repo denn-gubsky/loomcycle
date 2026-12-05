@@ -375,11 +375,24 @@ func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 		return "", nil, err
 	}
 	rev := tree.Rev
-	body, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindEvent, Rev: &rev, Node: in.Node, Name: in.Name, Value: in.Value})
+	m := fluid.Message{Fluid: fluid.Version, Kind: fluid.KindEvent, Rev: &rev, Node: in.Node, Name: in.Name, Value: in.Value}
+	body, err := json.Marshal(m)
 	if err != nil {
 		return "", nil, err
 	}
-	return channel, body, fluid.CheckMessage(tree, channel, body)
+	// The labels are looked up only for a value the check has passed, so
+	// an oversized value is refused before any work is done on it.
+	if err := fluid.CheckMessage(tree, channel, body); err != nil {
+		return "", nil, err
+	}
+	m.Label, m.ValueLabel = fluid.EventLabels(tree, in.Node, in.Value)
+	if m.Label == "" && m.ValueLabel == "" {
+		return channel, body, nil
+	}
+	if body, err = json.Marshal(m); err != nil {
+		return "", nil, err
+	}
+	return channel, body, nil
 }
 
 // fluidStateMessage builds the state message of the page's bound input and

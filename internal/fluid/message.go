@@ -43,6 +43,12 @@ type Message struct {
 	Name    string          `json:"name,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
 	Message string          `json:"message,omitempty"`
+	// Label and ValueLabel are the text the person saw where they acted
+	// (EventLabels), so a client can say "You chose: Yes". The core sets
+	// them from the stored tree after the event passed CheckMessage; the
+	// check refusing labels that are not the tree's is a second guard.
+	Label      string `json:"label,omitempty"`
+	ValueLabel string `json:"value_label,omitempty"`
 }
 
 // CheckMessage checks a message the shell published on a surface channel
@@ -84,12 +90,12 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	}
 	switch m.Kind {
 	case KindReady:
-		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Message != "" {
+		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Message != "" || m.Label != "" || m.ValueLabel != "" {
 			return invalidf("ready goes on input and carries only rev")
 		}
 		return nil
 	case KindError:
-		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 {
+		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Label != "" || m.ValueLabel != "" {
 			return invalidf("error goes on input and carries only rev and message")
 		}
 		if m.Message == "" || utf8.RuneCountInString(m.Message) > MaxErrorMessage {
@@ -129,7 +135,16 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		}
 		return invalidf("node %q declares no event %q", n.ID, m.Name)
 	}
-	return catalog[n.Type].value(n, m.Value)
+	if err := catalog[n.Type].value(n, m.Value); err != nil {
+		return err
+	}
+	// Labels are the core's to set; one that is there must be the tree's.
+	if m.Label != "" || m.ValueLabel != "" {
+		if label, valueLabel := EventLabels(t, m.Node, m.Value); m.Label != label || m.ValueLabel != valueLabel {
+			return invalidf("node %q: the event's labels are not the tree's", n.ID)
+		}
+	}
+	return nil
 }
 
 // State is what the shell keeps on the state channel.

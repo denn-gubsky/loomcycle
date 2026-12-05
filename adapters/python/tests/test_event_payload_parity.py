@@ -112,3 +112,13 @@ def test_every_channel_event_field_is_decoded():
     for name, want in values.items():
         assert getattr(got, name, None) == want, f"ChannelEventInfo.{name} is not decoded"
     assert AgentEvent._from_proto(pb.Event(type="text", text="x")).channel is None
+
+
+def test_the_surface_payload_carries_its_fluid_version():
+    ev = pb.Event(type="surface", surface=pb.SurfaceInfo(
+        exposure_id="x1", workspace="web", kind="page", base_path="/v1/workspaces/exposures/x1/", fluid=1))
+    got = AgentEvent._from_proto(ev).surface
+    assert got is not None
+    assert (got.exposure_id, got.base_path, got.fluid) == ("x1", "/v1/workspaces/exposures/x1/", 1)
+    plain = AgentEvent._from_proto(pb.Event(type="surface", surface=pb.SurfaceInfo(exposure_id="x2"))).surface
+    assert plain is not None and plain.fluid == 0

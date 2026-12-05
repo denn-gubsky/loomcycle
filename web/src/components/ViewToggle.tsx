@@ -1,4 +1,5 @@
 import { useSearchParams } from "react-router-dom";
+import { useRunsT } from "../i18n/runs";
 
 // ViewToggle switches the agent detail pane between the rich
 // EventCard panels view (the default, v0.8.19 behaviour) and the
@@ -32,8 +33,9 @@ export interface ViewToggleProps {
 }
 
 export default function ViewToggle({ mode, onChange }: ViewToggleProps) {
+  const t = useRunsT();
   return (
-    <div className="view-toggle scope-tabs" role="tablist" aria-label="agent detail view mode">
+    <div className="view-toggle scope-tabs" role="tablist" aria-label={t("runs.viewToggle.label")}>
       <button
         type="button"
         role="tab"
@@ -41,7 +43,7 @@ export default function ViewToggle({ mode, onChange }: ViewToggleProps) {
         className={mode === "panels" ? "on" : ""}
         onClick={() => onChange("panels")}
       >
-        panels
+        {t("runs.viewToggle.panels")}
       </button>
       <button
         type="button"
@@ -50,7 +52,7 @@ export default function ViewToggle({ mode, onChange }: ViewToggleProps) {
         className={mode === "terminal" ? "on" : ""}
         onClick={() => onChange("terminal")}
       >
-        terminal
+        {t("runs.viewToggle.terminal")}
       </button>
     </div>
   );

@@ -1,6 +1,9 @@
 import type { Catalog } from "@loomcycle/i18n/catalog";
 import { shell } from "./en/shell";
 import { nav } from "./en/nav";
+import { runs } from "./en/runs";
+import { cost } from "./en/cost";
+import { access } from "./en/access";
 import { system } from "./en/system";
 
 // The Web UI's own English (RFC HQ step 2), one file per area as the pages are
@@ -11,10 +14,15 @@ import { system } from "./en/system";
 // are derived from the menu tables and looked up with t.dynamic.
 export const NAMESPACE = "web";
 
-export const sections = { shell, nav, system } as const;
+export const sections = { shell, nav, runs, cost, access, system } as const;
 
-export const en: Catalog = { ...shell, ...nav, ...system };
+export const en: Catalog = { ...shell, ...nav, ...runs, ...cost, ...access, ...system };
 
 /** Keys a translation may leave identical to the English (see the glossary's
  *  "Keep in English"). */
-export const SAME_AS_ENGLISH: readonly string[] = [];
+export const SAME_AS_ENGLISH: readonly string[] = [
+  // Context modes, named as the config spells them (context.mode).
+  "runs.ctxMethod.auto",
+  "runs.ctxMethod.auto.prefix",
+  "runs.ctxMethod.stateful",
+];
