@@ -10,5 +10,6 @@ import { system } from "./uk/system";
 import { agents } from "./uk/agents";
 import { knowledge } from "./uk/knowledge";
 import { integrations } from "./uk/integrations";
+import { integrationEdit } from "./uk/integrationEdit";
 
-export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...integrations };
+export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...integrations, ...integrationEdit };

@@ -8,6 +8,7 @@ import { system } from "./en/system";
 import { agents } from "./en/agents";
 import { knowledge } from "./en/knowledge";
 import { integrations } from "./en/integrations";
+import { integrationEdit } from "./en/integrationEdit";
 
 // The Web UI's own English (RFC HQ step 2), one file per area as the pages are
 // translated (P7 the shell and the nav; P8 one area per PR). Every key is under
@@ -17,9 +18,9 @@ import { integrations } from "./en/integrations";
 // are derived from the menu tables and looked up with t.dynamic.
 export const NAMESPACE = "web";
 
-export const sections = { shell, nav, runs, cost, access, system, agents, knowledge, integrations } as const;
+export const sections = { shell, nav, runs, cost, access, system, agents, knowledge, integrations, integrationEdit } as const;
 
-export const en: Catalog = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...integrations };
+export const en: Catalog = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...integrations, ...integrationEdit };
 
 /** Keys a translation may leave identical to the English (see the glossary's
  *  "Keep in English"). */
