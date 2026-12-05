@@ -354,7 +354,10 @@ describe("no untranslated text in the agents area", () => {
     // and its handler kind; run_end is a hook event's wire name.
     const editor = el.querySelector<HTMLTextAreaElement>(".teams-editor-plain");
     expect(allowed(el, ["acme", editor?.value ?? "", "draft (agent)", "run_end", "formal"])).toEqual([]);
-  });
+    // The teams page with its editor and diagram is the heaviest render here:
+    // it takes ~2 s locally and over 5 s on a busy CI runner, past vitest's
+    // default timeout. A timed-out render also leaks into the tests after it.
+  }, 20_000);
 
   it("TestTeamWalkView_PseudoLocaleLeavesNoEnglish", async () => {
     const el = await render(pseudo(<TeamWalkView {...walkProps()} />));
