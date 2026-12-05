@@ -466,7 +466,7 @@
       frame.setAttribute("sandbox", "allow-scripts");
       frame.setAttribute("referrerpolicy", "no-referrer");
       frame.setAttribute("title", str(node.title || node.alt || node.type));
-      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false });
+      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false, hellos: 0, helloAt: 0 });
       frame.src = COMPONENT_HOST;
       return frame;
     },
@@ -502,6 +502,18 @@
     if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "unmount" }, "*");
   }
 
+  // takeHello lets a frame ask for its component's file again only when it
+  // has plausibly reloaded (moved in the page): each hello costs a fetch of
+  // up to 512 KiB through the worker, and the component's own code can post
+  // one. At most one each two seconds, and twenty in a frame's life.
+  function takeHello(c) {
+    const now = Date.now();
+    if (c.hellos >= 20 || (c.hellos > 0 && now - c.helloAt < 2000)) return false;
+    c.hellos += 1;
+    c.helloAt = now;
+    return true;
+  }
+
   // takeEmit allows the components ten events at once and one more each
   // 200 ms: the link bounds what is published, this keeps a loop in a
   // component from flooding it.
@@ -520,7 +532,7 @@
     if (!c) return; // only a component's own frame is heard
     const m = e.data;
     if (!m || m.fluidComponent !== 1) return;
-    if (m.type === "hello") { c.ready = false; loadComponent(id, c); } // again after the frame reloads
+    if (m.type === "hello") { if (takeHello(c)) { c.ready = false; loadComponent(id, c); } } // again after the frame reloads
     else if (m.type === "size" && Number.isFinite(m.height)) c.frame.style.height = Math.min(Math.max(m.height, 16), 2000) + "px";
     else if (m.type === "emit" && typeof m.name === "string" && takeEmit()) {
       // The node is the frame's own, whatever the message says.
