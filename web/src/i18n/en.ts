@@ -7,6 +7,7 @@ import { access } from "./en/access";
 import { system } from "./en/system";
 import { agents } from "./en/agents";
 import { knowledge } from "./en/knowledge";
+import { channels } from "./en/channels";
 
 // The Web UI's own English (RFC HQ step 2), one file per area as the pages are
 // translated (P7 the shell and the nav; P8 one area per PR). Every key is under
@@ -16,9 +17,9 @@ import { knowledge } from "./en/knowledge";
 // are derived from the menu tables and looked up with t.dynamic.
 export const NAMESPACE = "web";
 
-export const sections = { shell, nav, runs, cost, access, system, agents, knowledge } as const;
+export const sections = { shell, nav, runs, cost, access, system, agents, knowledge, channels } as const;
 
-export const en: Catalog = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge };
+export const en: Catalog = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...channels };
 
 /** Keys a translation may leave identical to the English (see the glossary's
  *  "Keep in English"). */
@@ -32,4 +33,8 @@ export const SAME_AS_ENGLISH: readonly string[] = [
   "agents.teams.rowTitle",
   "agents.schedules.mark.yaml",
   "agents.scheduleForm.credentialsJson",
+  // channels: the yaml section (named as the file format), an id and a field key.
+  "channels.section.yaml",
+  "channels.workspace.id",
+  "channels.await.wait",
 ];

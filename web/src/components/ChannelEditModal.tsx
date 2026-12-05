@@ -8,6 +8,7 @@ import {
   listHookDefNames,
   updateChannel,
 } from "../api";
+import { useChannelsT, type ChannelsT } from "../i18n/channels";
 
 // ChannelEditModal — v0.11.5 runtime-substrate channel CRUD.
 //
@@ -36,6 +37,7 @@ export default function ChannelEditModal({
   onClose,
   onSaved,
 }: ChannelEditModalProps) {
+  const t = useChannelsT();
   const [name, setName] = useState(existing?.name ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
   const [scope, setScope] = useState(existing?.scope ?? "global");
@@ -80,7 +82,7 @@ export default function ChannelEditModal({
         if (hooks) req.hooks = hooks;
         saved = await createChannel(req);
       } else {
-        if (!existing) throw new Error("edit mode requires an existing channel");
+        if (!existing) throw new Error(t("channels.modal.noExisting"));
         const patch: ChannelUpdateRequest = {
           description,
           default_ttl: ttl,
@@ -94,7 +96,7 @@ export default function ChannelEditModal({
       }
       onSaved(saved);
     } catch (e) {
-      setErr(explainChannelRefusal(e instanceof Error ? e.message : String(e)));
+      setErr(explainChannelRefusal(e instanceof Error ? e.message : String(e), t));
     } finally {
       setSubmitting(false);
     }
@@ -103,61 +105,61 @@ export default function ChannelEditModal({
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal library-modal" onClick={(e) => e.stopPropagation()}>
-        <h3>{mode === "create" ? "Create channel" : `Edit channel · ${existing?.name}`}</h3>
+        <h3>{mode === "create" ? t("channels.modal.create") : t("channels.modal.edit", { name: existing?.name ?? "" })}</h3>
 
         <div className="library-modal-fields">
           <label className="library-modal-field">
-            <span>Name</span>
+            <span>{t("channels.modal.name")}</span>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               disabled={mode === "edit"}
-              placeholder="briefing-ready"
+              placeholder={t("channels.modal.namePlaceholder")}
               autoFocus={mode === "create"}
             />
           </label>
 
           <label className="library-modal-field">
-            <span>Description</span>
+            <span>{t("channels.modal.description")}</span>
             <input
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Researcher signals editor that a new briefing is ready"
+              placeholder={t("channels.modal.descriptionPlaceholder")}
             />
           </label>
 
           <div className="library-modal-field-row">
             <label className="library-modal-field">
-              <span>Scope</span>
+              <span>{t("channels.modal.scope")}</span>
               <select
                 value={scope}
                 onChange={(e) => setScope(e.target.value)}
                 disabled={mode === "edit"}
               >
-                <option value="global">global</option>
-                <option value="tenant">tenant</option>
-                <option value="agent">agent</option>
-                <option value="user">user</option>
+                <option value="global">{/* i18n-allow: scope value */}global</option>
+                <option value="tenant">{/* i18n-allow: scope value */}tenant</option>
+                <option value="agent">{/* i18n-allow: scope value */}agent</option>
+                <option value="user">{/* i18n-allow: scope value */}user</option>
               </select>
             </label>
 
             <label className="library-modal-field">
-              <span>Semantic</span>
+              <span>{t("channels.modal.semantic")}</span>
               <select
                 value={semantic}
                 onChange={(e) => setSemantic(e.target.value)}
               >
-                <option value="queue">queue</option>
-                <option value="topic">topic</option>
+                <option value="queue">{/* i18n-allow: semantic value */}queue</option>
+                <option value="topic">{/* i18n-allow: semantic value */}topic</option>
               </select>
             </label>
           </div>
 
           <div className="library-modal-field-row">
             <label className="library-modal-field">
-              <span>Default TTL (seconds; 0 = no TTL)</span>
+              <span>{t("channels.modal.ttl")}</span>
               <input
                 type="number"
                 min="0"
@@ -167,7 +169,7 @@ export default function ChannelEditModal({
             </label>
 
             <label className="library-modal-field">
-              <span>Max messages (0 = unbounded)</span>
+              <span>{t("channels.modal.maxMessages")}</span>
               <input
                 type="number"
                 min="0"
@@ -184,21 +186,14 @@ export default function ChannelEditModal({
                 checked={hold}
                 onChange={(e) => setHold(e.target.checked)}
               />{" "}
-              Hold (breakpoint)
+              {t("channels.modal.hold")}
             </span>
-            <small>
-              Publishes are stored but never delivered until you release
-              them — one at a time from the channel page.
-            </small>
+            <small>{t("channels.modal.holdHint")}</small>
           </label>
 
           <div className="library-modal-field">
-            <span>Hooks</span>
-            <small>
-              Decide each message published to this channel before anyone
-              sees it: deliver it, rewrite it or drop it. They run in order,
-              so delivery may be reordered. The server must run channel hooks.
-            </small>
+            <span>{t("channels.modal.hooks")}</span>
+            <small>{t("channels.modal.hooksHint")}</small>
             <HookEventsControl
               value={hooks}
               events={CHANNEL_HOOK_EVENTS}
@@ -213,7 +208,7 @@ export default function ChannelEditModal({
 
         <div className="modal-buttons">
           <button type="button" onClick={onClose} disabled={submitting}>
-            Cancel
+            {t("channels.modal.cancel")}
           </button>
           <button
             type="button"
@@ -221,7 +216,7 @@ export default function ChannelEditModal({
             onClick={submit}
             disabled={submitting || (mode === "create" && !name.trim())}
           >
-            {submitting ? "Saving…" : mode === "create" ? "Create" : "Save"}
+            {submitting ? t("channels.modal.saving") : mode === "create" ? t("channels.modal.createSubmit") : t("channels.modal.save")}
           </button>
         </div>
       </div>
@@ -237,19 +232,19 @@ function parseIntOr0(s: string): number {
 // explainChannelRefusal turns the raw fetch-error message into a
 // friendlier human sentence by pattern-matching the JSON error code
 // the server wraps refusals in.
-function explainChannelRefusal(msg: string): string {
+function explainChannelRefusal(msg: string, t: ChannelsT): string {
   if (msg.includes("channel_yaml_immutable")) {
-    return "This channel is declared in the loomcycle yaml — edit the yaml + restart instead of changing it from the UI.";
+    return t("channels.modal.yamlImmutable");
   }
   if (msg.includes("channel_name_in_use")) {
-    return "A channel with that name already exists.";
+    return t("channels.modal.nameInUse");
   }
   if (msg.includes("channel_not_found")) {
-    return "Channel not found in the runtime substrate.";
+    return t("channels.modal.notFound");
   }
   if (msg.includes("channel_hooks_invalid")) {
     const match = msg.match(/"error":"([^"]+)"/);
-    return "A hook cannot be attached: " + (match?.[1] ?? msg);
+    return t("channels.modal.hookInvalid", { detail: match?.[1] ?? msg });
   }
   if (msg.includes("invalid_request") || msg.includes("invalid_body")) {
     // Strip the {…} envelope prefix to surface the human text.
