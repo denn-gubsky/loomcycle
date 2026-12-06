@@ -100,6 +100,8 @@ answer in one call, and the person does not wait for you.
 - One event applies its `then` once. A node a `then` inserts may carry
   `then` entries of its own, for the screen after.
 - A `then` counts toward the tree's size.
+- A reaction always morphs: it has no `transition` of its own, and the
+  page has already drawn it when the runtime's tree catches up.
 
 ## The person's device (`host`)
 
