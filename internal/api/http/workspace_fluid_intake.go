@@ -159,7 +159,9 @@ func snapshotOf(stored string, closed bool) (fluidSnapshot, error) {
 	if err != nil {
 		return fluidSnapshot{}, err
 	}
-	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Transition: t.Transition}, nil
+	// Normalised again on the way out: a tree stored before the core
+	// normalised hints may hold one the page does not read.
+	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Transition: fluid.NormalizeTransition(t.Transition)}, nil
 }
 
 func fluidTreeAnswer(w http.ResponseWriter, stored string, closed bool) {

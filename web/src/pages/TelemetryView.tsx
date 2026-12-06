@@ -182,7 +182,7 @@ export function TelemetryDisabled() {
           <DetailHeader crumbs={[{ label: t("system.telemetry.title") }]} />
           <div className="console-detail-body">
             <p className="settings-help">
-              {t.rich("system.telemetry.disabled", { env: <code>LOOMCYCLE_TENANT_TELEMETRY=1</code> })}
+              {t.rich("system.telemetry.disabled", { env: <code>{/* i18n-allow: env var */}LOOMCYCLE_TENANT_TELEMETRY=1</code> })}
             </p>
           </div>
         </div>
@@ -334,7 +334,7 @@ export function TelemetryForm({
               type="text"
               inputMode="url"
               value={endpoint}
-              placeholder="https://otel.example.com:4318"
+              /* i18n-allow: example URL */ placeholder="https://otel.example.com:4318"
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setEndpoint(e.target.value)}
@@ -352,8 +352,8 @@ export function TelemetryForm({
           <Field
             name={t("system.telemetry.field.headersCredential")}
             help={t.rich("system.telemetry.help.headersCredential", {
-              format: <code>name=value,name=value</code>,
-              example: <code>authorization=Basic …,x-scope-orgid=…</code>,
+              format: <code>{/* i18n-allow: header syntax */}name=value,name=value</code>,
+              example: <code>{/* i18n-allow: example header names */}authorization=Basic …,x-scope-orgid=…</code>,
             })}
           >
             <input

@@ -29,7 +29,7 @@ export default function PendingView() {
   return (
     <div className="login-page">
       <div className="login-card">
-        <div className="login-brand">loomcycle</div>
+        <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
         {approved ? (
           <>
             <h1 className="login-title">{t("access.signin.pending.approved")}</h1>

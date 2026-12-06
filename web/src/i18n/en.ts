@@ -7,6 +7,7 @@ import { access } from "./en/access";
 import { system } from "./en/system";
 import { agents } from "./en/agents";
 import { knowledge } from "./en/knowledge";
+import { channels } from "./en/channels";
 import { integrations } from "./en/integrations";
 import { integrationEdit } from "./en/integrationEdit";
 
@@ -18,9 +19,9 @@ import { integrationEdit } from "./en/integrationEdit";
 // are derived from the menu tables and looked up with t.dynamic.
 export const NAMESPACE = "web";
 
-export const sections = { shell, nav, runs, cost, access, system, agents, knowledge, integrations, integrationEdit } as const;
+export const sections = { shell, nav, runs, cost, access, system, agents, knowledge, channels, integrations, integrationEdit } as const;
 
-export const en: Catalog = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...integrations, ...integrationEdit };
+export const en: Catalog = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...channels, ...integrations, ...integrationEdit };
 
 /** Keys a translation may leave identical to the English (see the glossary's
  *  "Keep in English"). */
@@ -34,4 +35,10 @@ export const SAME_AS_ENGLISH: readonly string[] = [
   "agents.teams.rowTitle",
   "agents.schedules.mark.yaml",
   "agents.scheduleForm.credentialsJson",
+  // channels: the yaml section (named as the file format), an id and a field key.
+  "channels.section.yaml",
+  "channels.workspace.id",
+  "channels.await.wait",
+  // A channel name is an ASCII identifier (the server allows [A-Za-z0-9_-] only).
+  "channels.modal.namePlaceholder",
 ];

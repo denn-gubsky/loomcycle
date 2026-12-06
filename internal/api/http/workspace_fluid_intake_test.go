@@ -582,16 +582,50 @@ func (s *syncRecorder) waitFor(t *testing.T, want string) {
 // transition hint of the command that made the revision: without it the
 // page always morphs, whatever the agent asked.
 func TestFluidSurface_TheSnapshotCarriesTheTransitionHint(t *testing.T) {
-	snap, err := snapshotOf(`{"rev":2,"root":{"id":"a","type":"text"},"transition":"fade"}`, false)
-	if err != nil {
-		t.Fatal(err)
+	slid := strings.Replace(reactionTree, `{"rev":3,`, `{"rev":3,"transition":{"kind":"slide","ms":300},`, 1)
+	f := surfaceExposureOf(t, true, slid, `{"from": "app", "wake": true}`)
+	if w := f.as(alice, http.MethodGet, surfaceTree, nil); !strings.Contains(w.Body.String(), `"transition":{"kind":"slide","ms":300}`) {
+		t.Errorf("the tree GET reads %s", w.Body)
 	}
-	b, _ := json.Marshal(snap)
-	if !strings.Contains(string(b), `"transition":"fade"`) {
-		t.Errorf("snapshot %s lacks the transition", b)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, surfaceBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *alice))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+	defer func() { cancel(); <-done }()
+	w.waitFor(t, `"transition":{"kind":"slide","ms":300}`)
+
+	// A prepared reaction's revision carries no hint: the page morphs it.
+	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`); !strings.Contains(w.Body.String(), `"reaction":"applied"`) {
+		t.Fatalf("a click: %d %s", w.Code, w.Body)
 	}
-	none, _ := snapshotOf(`{"rev":1,"root":{"id":"a","type":"text"}}`, false)
-	if b, _ := json.Marshal(none); strings.Contains(string(b), "transition") {
-		t.Errorf("a revision without a hint sends %s", b)
+	if tr := f.storedTree(t); tr.Rev != 4 || tr.Transition != nil {
+		t.Errorf("the reaction stored rev %d with %s", tr.Rev, tr.Transition)
+	}
+	if w := f.as(alice, http.MethodGet, surfaceTree, nil); !strings.Contains(w.Body.String(), `"rev":4`) || strings.Contains(w.Body.String(), "transition") {
+		t.Errorf("after the reaction the tree GET reads %s", w.Body)
+	}
+}
+
+// A tree stored before the core normalised hints is served normalised:
+// the page reads only the four kinds and an ms within 0..2000.
+func TestFluidSurface_AnOlderStoredHintIsServedNormalised(t *testing.T) {
+	for stored, want := range map[string]string{
+		`{"kind":"zoom","ms":5000}`: `"transition":{"kind":"morph","ms":2000}`,
+		`"fade"`:                    `"transition":"fade"`,
+		`"twirl"`:                   ``,
+	} {
+		snap, err := snapshotOf(`{"rev":2,"root":{"id":"a","type":"text"},"transition":`+stored+`}`, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(snap)
+		if want == "" && strings.Contains(string(b), "transition") || want != "" && !strings.Contains(string(b), want) {
+			t.Errorf("stored %s is served as %s", stored, b)
+		}
 	}
 }

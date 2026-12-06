@@ -43,7 +43,7 @@ export function ReviewNoRights({ message }: { message?: string }) {
   return (
     <div className="review-no-rights" role="alert">
       <div className="review-no-rights-head">{t("knowledge.review.noRights.head")}</div>
-      <p>{t.rich("knowledge.review.noRights.body", { review: <code>review</code> })}</p>
+      <p>{t.rich("knowledge.review.noRights.body", { review: <code>{/* i18n-allow: ACL action name */}review</code> })}</p>
       {message && <p className="settings-muted">{message.replace(/^\d{3} [^:]*: /, "")}</p>}
     </div>
   );

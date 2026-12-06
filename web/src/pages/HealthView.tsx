@@ -304,9 +304,9 @@ function ServerDetail({ health, err }: { health: HealthResponse | null; err: str
         <div className="console-section-label">{t("system.health.deeperChecks")}</div>
         <p className="settings-help">
           {t.rich("system.health.deeperChecksHelp", {
-            health: <code>health</code>,
-            doctor: <code>doctor</code>,
-            command: <code>loomcycle doctor</code>,
+            health: <code>{/* i18n-allow: doctor check name */}health</code>,
+            doctor: <code>{/* i18n-allow: command name */}doctor</code>,
+            command: <code>{/* i18n-allow: CLI command */}loomcycle doctor</code>,
           })}
         </p>
       </div>
@@ -423,7 +423,7 @@ function TeamsDetail({ teams, onOpen }: { teams: ConfigTeamsResponse | null; onO
         <div className="console-section-label">{t("system.health.about")}</div>
         <p className="settings-help">
           {t.rich("system.health.teamsAbout", {
-            teams: <code>teams:</code>,
+            teams: <code>{/* i18n-allow: config key */}teams:</code>,
             link: <Link to="/teams">{t("system.health.teamsLink")}</Link>,
           })}
         </p>
@@ -476,7 +476,7 @@ function RemovedDetail({ teams }: { teams: ConfigTeamsResponse | null }) {
       <DetailHeader crumbs={[{ label: t("system.health.title") }, { label: t("system.health.removed") }]} />
       <div className="console-detail-body">
         <p className="settings-help">
-          {t.rich("system.health.removedHelp", { doc: <code>docs/MIGRATING-FROM-BASH.md</code> })}
+          {t.rich("system.health.removedHelp", { doc: <code>{/* i18n-allow: file path */}docs/MIGRATING-FROM-BASH.md</code> })}
         </p>
         {config.length > 0 && (
           <>

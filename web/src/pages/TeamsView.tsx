@@ -577,7 +577,7 @@ export default function TeamsView() {
             {!row.active_def_id && <span className="console-mark console-mark-warn">{t("agents.teams.mark.noActive")}</span>}
           </span>
         }
-        count={<span className="etree-count">v{row.latest_version}</span>}
+        count={<span className="etree-count">{/* i18n-allow: version mark */}v{row.latest_version}</span>}
       />
     );
   };
@@ -721,7 +721,7 @@ export default function TeamsView() {
         <div className="teams-notes">
           {!creating && selectedTeam && (
             <div className="teams-summary">
-              <span className="console-mark">v{selectedTeam.latest_version}</span>
+              <span className="console-mark">{/* i18n-allow: version mark */}v{selectedTeam.latest_version}</span>
               <span className="console-mark">
                 {t("agents.teams.versions", { count: selectedTeam.version_count })}
               </span>

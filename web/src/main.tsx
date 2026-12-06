@@ -41,10 +41,17 @@ import DeviceView from "./pages/DeviceView";
 import AccountView from "./pages/AccountView";
 import { installUIRequestHeader } from "./lib/uiSession";
 import I18nRoot from "./i18n/I18nRoot";
+import { useWebT } from "./i18n";
 
 // Before anything fetches: every same-origin request carries the header the
 // server's CSRF check asks of a session-authenticated write.
 installUIRequestHeader(window);
+
+// What the Usage route shows while its chart bundle loads.
+function UsageLoading() {
+  const t = useWebT();
+  return <div className="usage-view">{t("shell.loading")}</div>;
+}
 
 // Mounted at /ui/ in production; the BrowserRouter basename matches
 // so links / navigation generate correct paths.
@@ -106,7 +113,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             <Route
               path="usage/:tab?"
               element={
-                <Suspense fallback={<div className="usage-view">loading…</div>}>
+                <Suspense fallback={<UsageLoading />}>
                   <UsageDashboard />
                 </Suspense>
               }

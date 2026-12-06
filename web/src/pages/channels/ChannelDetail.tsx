@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFormat } from "@loomcycle/i18n";
 import { peekChannel, peekWorkspaceChannel, type ChannelDescriptor, type ChannelMessageItem } from "../../api";
 import { DetailHeader, MetaGrid } from "../../components/console/parts";
 import { AwaitForm, BroadcastForm, PublishForm, ReleaseForm } from "./forms";
 import { MessageList } from "./MessageList";
-import { SECTIONS, displayName, editable, readOnly, sectionOf } from "./sections";
+import { displayName, editable, readOnly, sectionOf, sectionText } from "./sections";
+import { useChannelsT, type ChannelsT } from "../../i18n/channels";
 
 // ChannelDetail is the Channels console's right pane: one header line (the section,
 // the channel, then its actions), what the channel is, and tabs — the recent
@@ -31,6 +33,8 @@ export default function ChannelDetail({
   // After a publish, broadcast or release: the list's counts are read again.
   onChanged?: () => void;
 }) {
+  const t = useChannelsT();
+  const f = useFormat();
   const [tab, setTab] = useState<Tab>("messages");
   const [messages, setMessages] = useState<ChannelMessageItem[]>([]);
   const [peekErr, setPeekErr] = useState<string | null>(null);
@@ -65,42 +69,49 @@ export default function ChannelDetail({
     };
   }, [channel.name, reloadKey, shownOnly]);
 
-  const section = SECTIONS.find((s) => s.id === sectionOf(channel));
+  const section = sectionText(sectionOf(channel), t);
   const tabs: { id: Tab; label: string }[] = shownOnly
     ? []
     : [
-        { id: "messages", label: `messages ${channel.message_count.toLocaleString("en-US")}` },
-        { id: "publish", label: "publish" },
-        { id: "broadcast", label: "broadcast" },
-        { id: "await", label: "await" },
-        ...(channel.hold ? [{ id: "release" as const, label: `release ${channel.held_count ?? 0}` }] : []),
+        { id: "messages", label: t("channels.detail.tab.messages", { count: channel.message_count }) },
+        { id: "publish", label: t("channels.detail.tab.publish") },
+        { id: "broadcast", label: t("channels.detail.tab.broadcast") },
+        { id: "await", label: t("channels.detail.tab.await") },
+        ...(channel.hold
+          ? [{ id: "release" as const, label: t("channels.detail.tab.release", { count: channel.held_count ?? 0 }) }]
+          : []),
       ];
   const ws = channel.workspace;
-  const shownTab = tabs.some((t) => t.id === tab) ? tab : "messages";
+  const shownTab = tabs.some((tb) => tb.id === tab) ? tab : "messages";
   const hooks = channel.hooks ? Object.keys(channel.hooks) : [];
 
   return (
     <div className="console-detail">
       <DetailHeader
         crumbs={[
-          { label: section?.label ?? "channels", onClick: onSelectSection },
+          { label: section.label, onClick: onSelectSection },
           ...(ws ? [{ label: ws.name }] : []),
           { label: displayName(channel) },
         ]}
         actions={
           <>
             {channel.hold && !shownOnly && (
-              <button type="button" className="console-primary" onClick={() => setTab("release")} title="Hand held messages to the subscribers">
-                Release…
+              <button
+                type="button"
+                className="console-primary"
+                onClick={() => setTab("release")}
+                title={t("channels.detail.releaseTitle")}
+              >
+                {t("channels.detail.release")}
               </button>
             )}
             {editable(channel) && (
               <>
                 <button type="button" onClick={onEdit}>
-                  Edit
+                  {t("channels.detail.edit")}
                 </button>
-                <button type="button" className="danger" onClick={onDelete} title="Delete the channel, its messages and its cursors">
-                  Delete
+                <button type="button" className="danger" onClick={onDelete} title={t("channels.detail.deleteTitle")}>
+                  {t("channels.detail.delete")}
                 </button>
               </>
             )}
@@ -110,34 +121,39 @@ export default function ChannelDetail({
       <div className="console-detail-body">
         {channel.description && <p className="channel-description">{channel.description}</p>}
         {ws && (
-          <p className="settings-help">
-            Declared by workspace {ws.name} for the run that opened it and the workspace's application. Only they
-            write it; this page reads its messages and moves no cursor.
-          </p>
+          <p className="settings-help">{t("channels.detail.workspaceNote", { name: ws.name })}</p>
         )}
         <MetaGrid
           rows={[
-            ["source", channel.source ?? null],
-            ...(ws ? workspaceRows(channel) : []),
-            ["scope", channel.scope ?? null],
-            ["semantic", channel.semantic ?? null],
-            ["publisher", channel.publisher ?? null],
-            ["period", channel.period ?? null],
-            ["default ttl", channel.default_ttl ? `${channel.default_ttl}s` : null],
-            ["max messages", channel.max_messages ? String(channel.max_messages) : null],
-            ["hold", channel.hold ? `yes — ${channel.held_count ?? 0} held until released` : null],
+            [t("channels.detail.key.source"), channel.source ?? null],
+            ...(ws ? workspaceRows(channel, t) : []),
+            [t("channels.detail.key.scope"), channel.scope ?? null],
+            [t("channels.detail.key.semantic"), channel.semantic ?? null],
+            [t("channels.detail.key.publisher"), channel.publisher ?? null],
+            [t("channels.detail.key.period"), channel.period ?? null],
+            [t("channels.detail.key.defaultTtl"), channel.default_ttl ? t("channels.detail.seconds", { n: channel.default_ttl }) : null],
+            [t("channels.detail.key.maxMessages"), channel.max_messages ? String(channel.max_messages) : null],
+            [t("channels.detail.key.hold"), channel.hold ? t("channels.detail.holdValue", { count: channel.held_count ?? 0 }) : null],
             [
-              "hooks",
+              t("channels.detail.key.hooks"),
               hooks.length > 0 ? (
-                <span title="Each message is decided by the channel's hooks before anyone sees it.">
+                <span title={t("channels.detail.hooksTitle")}>
                   {hooks.join(", ")}
-                  {(channel.awaiting_hooks_count ?? 0) > 0 ? ` — ${channel.awaiting_hooks_count} awaiting` : ""}
+                  {(channel.awaiting_hooks_count ?? 0) > 0
+                    ? t("channels.detail.hooksAwaiting", { count: channel.awaiting_hooks_count ?? 0 })
+                    : ""}
                 </span>
               ) : null,
             ],
-            ["messages", channel.message_count.toLocaleString("en-US")],
-            ["oldest", channel.oldest_visible_at ? <time dateTime={channel.oldest_visible_at}>{channel.oldest_visible_at}</time> : null],
-            ["newest", channel.newest_visible_at ? <time dateTime={channel.newest_visible_at}>{channel.newest_visible_at}</time> : null],
+            [t("channels.detail.key.messages"), f.number(channel.message_count)],
+            [
+              t("channels.detail.key.oldest"),
+              channel.oldest_visible_at ? <time dateTime={channel.oldest_visible_at}>{channel.oldest_visible_at}</time> : null,
+            ],
+            [
+              t("channels.detail.key.newest"),
+              channel.newest_visible_at ? <time dateTime={channel.newest_visible_at}>{channel.newest_visible_at}</time> : null,
+            ],
           ]}
         />
 
@@ -145,43 +161,38 @@ export default function ChannelDetail({
 
         {tabs.length > 0 && (
           <>
-            <div className="console-tabs" role="tablist" aria-label="Channel">
-              {tabs.map((t) => (
+            <div className="console-tabs" role="tablist" aria-label={t("channels.detail.tabs")}>
+              {tabs.map((tb) => (
                 <button
-                  key={t.id}
+                  key={tb.id}
                   type="button"
                   role="tab"
-                  aria-selected={shownTab === t.id}
-                  className={shownTab === t.id ? "active" : undefined}
-                  onClick={() => setTab(t.id)}
+                  aria-selected={shownTab === tb.id}
+                  className={shownTab === tb.id ? "active" : undefined}
+                  onClick={() => setTab(tb.id)}
                 >
-                  {t.label}
+                  {tb.label}
                 </button>
               ))}
             </div>
 
-            <div role="tabpanel" aria-label={shownTab}>
+            <div role="tabpanel" aria-label={tabs.find((x) => x.id === shownTab)?.label}>
               {shownTab === "messages" && (
                 <>
                   <div className="channel-peek-head">
-                    <span className="channel-peek-note">
-                      the {PEEK} most recent, scope=global — a peek, which moves no cursor
-                    </span>
+                    <span className="channel-peek-note">{t("channels.detail.peekNote", { count: PEEK })}</span>
                     <button type="button" className="console-btn" onClick={reload} disabled={peekLoading}>
-                      {peekLoading ? "loading…" : "Reload"}
+                      {peekLoading ? t("channels.detail.loading") : t("channels.detail.reload")}
                     </button>
                   </div>
                   {peekErr && (
                     <div className="error-banner">
-                      Peek failed: {peekErr}
-                      <div className="error-banner-hint">
-                        Peek through this endpoint addresses scope=global. For scope=user / scope=agent
-                        channels, peek via the per-user / per-agent route.
-                      </div>
+                      {t("channels.detail.peekFailed", { error: peekErr })}
+                      <div className="error-banner-hint">{t("channels.detail.peekHint")}</div>
                     </div>
                   )}
                   {!peekErr && !peekLoading && messages.length === 0 && (
-                    <p className="settings-help">No messages in scope=global.</p>
+                    <p className="settings-help">{t("channels.detail.noGlobalMessages")}</p>
                   )}
                   {messages.length > 0 && <MessageList messages={messages} />}
                 </>
@@ -200,29 +211,35 @@ export default function ChannelDetail({
 
 // workspaceRows is what a workspace's own channel adds to the details: the
 // workspace, the name its agent uses, who publishes, and the declared bounds.
-function workspaceRows(c: ChannelDescriptor): [string, ReactNode][] {
+function workspaceRows(c: ChannelDescriptor, t: ChannelsT): [string, ReactNode][] {
   const w = c.workspace;
   if (!w) return [];
   const appSide = w.from !== "agent";
+  const yes = t("channels.detail.yes");
+  const no = t("channels.detail.no");
   return [
-    ["workspace", `${w.name} (${w.id})`],
-    ["tenant", w.tenant_id ?? null],
-    ["state", w.state],
-    ["owner run", w.owner_run_id ?? null],
-    ["agent's name", displayName(c)],
-    ["stored as", c.name],
-    ["from", w.from],
-    ["wakes the run", appSide ? (w.wake ? "yes" : "no") : null],
-    ["listened to", appSide && w.listen !== undefined ? (w.listen ? "yes" : "no — read on demand") : null],
-    ["max per minute", w.max_per_minute ? String(w.max_per_minute) : null],
-    ["max bytes", w.max_bytes ? String(w.max_bytes) : null],
-    ["schema", w.schema !== undefined ? <code>{JSON.stringify(w.schema)}</code> : null],
+    [t("channels.detail.key.workspace"), `${w.name} (${w.id})`],
+    [t("channels.detail.key.tenant"), w.tenant_id ?? null],
+    [t("channels.detail.key.state"), w.state],
+    [t("channels.detail.key.ownerRun"), w.owner_run_id ?? null],
+    [t("channels.detail.key.agentName"), displayName(c)],
+    [t("channels.detail.key.storedAs"), c.name],
+    [t("channels.detail.key.from"), w.from],
+    [t("channels.detail.key.wakes"), appSide ? (w.wake ? yes : no) : null],
+    [
+      t("channels.detail.key.listened"),
+      appSide && w.listen !== undefined ? (w.listen ? yes : t("channels.detail.noOnDemand")) : null,
+    ],
+    [t("channels.detail.key.maxPerMinute"), w.max_per_minute ? String(w.max_per_minute) : null],
+    [t("channels.detail.key.maxBytes"), w.max_bytes ? String(w.max_bytes) : null],
+    [t("channels.detail.key.schema"), w.schema !== undefined ? <code>{JSON.stringify(w.schema)}</code> : null],
   ];
 }
 
 // WorkspaceMessages reads a workspace channel's messages a page at a time,
 // oldest first, each page after the last. Read-only: nothing here acks.
 export function WorkspaceMessages({ workspaceID, channel }: { workspaceID: string; channel: string }) {
+  const t = useChannelsT();
   const [messages, setMessages] = useState<ChannelMessageItem[]>([]);
   const [next, setNext] = useState<string | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
@@ -277,19 +294,19 @@ export function WorkspaceMessages({ workspaceID, channel }: { workspaceID: strin
   };
 
   return (
-    <section aria-label="Messages">
+    <section aria-label={t("channels.wsMessages.label")}>
       <div className="channel-peek-head">
-        <span className="channel-peek-note">oldest first, {PEEK} at a time — a read, which moves no cursor</span>
+        <span className="channel-peek-note">{t("channels.wsMessages.note", { count: PEEK })}</span>
         <button type="button" className="console-btn" onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
-          {loading ? "loading…" : "Reload"}
+          {loading ? t("channels.detail.loading") : t("channels.detail.reload")}
         </button>
       </div>
-      {err && <div className="error-banner">Reading the messages failed: {err}</div>}
-      {!err && !loading && messages.length === 0 && <p className="settings-help">No messages.</p>}
+      {err && <div className="error-banner">{t("channels.wsMessages.failed", { error: err })}</div>}
+      {!err && !loading && messages.length === 0 && <p className="settings-help">{t("channels.wsMessages.none")}</p>}
       {messages.length > 0 && <MessageList messages={messages} />}
       {next && (
         <button type="button" className="console-btn" onClick={more} disabled={loading}>
-          Next {PEEK}
+          {t("channels.wsMessages.next", { count: PEEK })}
         </button>
       )}
     </section>

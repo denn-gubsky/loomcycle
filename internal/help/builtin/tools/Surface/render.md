@@ -10,8 +10,15 @@ leave. For a small change, `patch` is cheaper.
 
 - `workspace` (required) — the workspace that shows the surface.
 - `tree` (required) — the new root node.
-- `transition` — `morph` (the default), `fade`, `slide` or `none`, or
-  `{"kind", "ms"}`.
+- `transition` — how the page draws this change: `morph` (the default:
+  nodes that keep their `id` move and resize, new ones fade and grow in a
+  beat apart, missing ones fade out), `fade` (the whole surface
+  cross-fades), `slide` (the old screen slides out and the new one slides
+  in from the reading direction's end: the next step of a flow), `none`
+  (no motion), or `{"kind", "ms"}` with `ms` 0-2000. It is never refused:
+  an unknown kind morphs, `ms` is rounded and clamped, other keys are
+  dropped. A person who asked for reduced motion sees none, and a `fade`
+  or `slide` while they type in a field the new tree keeps morphs instead.
 
 ## Returns
 
