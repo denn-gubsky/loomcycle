@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.179) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.180) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,7 +214,13 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.179.0) adds FluidUI: with the `Surface` tool an
+The most recent line (v1.180.0) animates each change to a FluidUI surface
+the way the agent asks (morph, fade, slide or none), tells a run and its
+model when a workspace's worker goes away and comes back
+(`workspace_lost`, `workspace_ready`), and finishes the Ukrainian and
+Russian Web UI. Read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
+
+Before it, v1.179.0 adds FluidUI: with the `Surface` tool an
 agent shows the person a page the runtime draws from the agent's UI tree,
 changes it with patches while the person uses it, and hears what the person
 does as the person's own events, checked against the tree and published by
@@ -222,10 +228,8 @@ the core. An agent can prepare the next screen for each answer, write a
 custom component that runs in a sandboxed frame of its own, and let the page
 fit the client that frames it. FluidUI is off until the operator turns on
 `workspace.surface`; see [`docs/FLUIDUI.md`](docs/FLUIDUI.md). The Web UI
-can now be used in Ukrainian and Russian (beta). Read the upgrade notes in
-[`REVISIONS.md`](REVISIONS.md).
-
-Before it, v1.178.0 adds the application link: a run can
+can now be used in Ukrainian and Russian (beta);
+v1.178.0 adds the application link: a run can
 listen to a channel and take its messages as turns, and a workspace can
 declare channels for the programs it runs, so a parked agent wakes when its
 job publishes `done`;
