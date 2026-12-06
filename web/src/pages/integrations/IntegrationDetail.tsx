@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { listDefVersionsByName, type DefRow } from "../../api";
 import { DetailHeader, MetaGrid } from "../../components/console/parts";
+import { useIntegrationsT } from "../../i18n/integrations";
 import { FAMILIES, newestFirst, shownVersion, type Family, type IntegrationEntry } from "./model";
 import { RENDERERS } from "./renderers";
 
@@ -23,6 +24,7 @@ export function IntegrationDetail({
   onRetire: (row: DefRow) => void;
   showTenant: boolean;
 }) {
+  const t = useIntegrationsT();
   const family = FAMILIES.find((f) => f.key === entry.family)!;
   const [versions, setVersions] = useState<DefRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,25 +60,25 @@ export function IntegrationDetail({
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: family.label, onClick: onSelectFamily }, { label: entry.name }]}
+        crumbs={[{ label: t(`integrations.family.${family.key}`), onClick: onSelectFamily }, { label: entry.name }]}
         actions={
           shown && (
             <>
               <button
                 type="button"
                 onClick={() => onEdit(shown)}
-                title={`Fork v${shown.version} into a new version (it is promoted unless you say otherwise)`}
+                title={t("integrations.detail.editTitle", { version: String(shown.version) })}
               >
-                Edit v{shown.version}
+                {t("integrations.detail.edit", { version: String(shown.version) })}
               </button>
               {!shown.retired && (
                 <button
                   type="button"
                   className="danger"
                   onClick={() => onRetire(shown)}
-                  title={`Retire v${shown.version}: it stays in the versions but stops being active`}
+                  title={t("integrations.detail.retireTitle", { version: String(shown.version) })}
                 >
-                  Retire
+                  {t("integrations.detail.retire")}
                 </button>
               )}
             </>
@@ -84,40 +86,47 @@ export function IntegrationDetail({
         }
       />
       <div className="console-detail-body">
-        {err && <div className="settings-error">Failed to load the versions: {err}</div>}
-        {loading && versions.length === 0 && <p className="settings-help">loading…</p>}
+        {err && <div className="settings-error">{t("integrations.detail.loadFailed", { error: err })}</div>}
+        {loading && versions.length === 0 && <p className="settings-help">{t("integrations.detail.loading")}</p>}
         {!loading && !err && versions.length === 0 && (
-          <p className="settings-help">No versions are visible for this name.</p>
+          <p className="settings-help">{t("integrations.detail.noVersions")}</p>
         )}
         {shown && (
           <>
             <div className="integ-summary">
-              <span className="console-mark">v{shown.version}</span>
+              {/* A version mark, the same in every language. */}
+              <span className="console-mark">{`v${shown.version}`}</span>
               {isActive(shown) ? (
-                <span className="integ-active">active</span>
+                <span className="integ-active">{t("integrations.detail.active")}</span>
               ) : (
                 <span className="console-mark console-mark-warn">
-                  {shown.retired ? "retired" : entry.active_def_id ? "not the active version" : "no version is active"}
+                  {t(
+                    shown.retired
+                      ? "integrations.detail.retired"
+                      : entry.active_def_id
+                        ? "integrations.detail.notActive"
+                        : "integrations.detail.noneActive",
+                  )}
                 </span>
               )}
-              {showTenant && entry.tenant_id && <span className="console-mark">tenant {entry.tenant_id}</span>}
+              {showTenant && entry.tenant_id && <span className="console-mark">{t("integrations.detail.tenant", { tenant: entry.tenant_id })}</span>}
             </div>
             <MetaGrid
               rows={[
                 ["def_id", <code key="id">{shown.def_id}</code>],
-                ["created", shown.created_at ? <time dateTime={shown.created_at}>{shown.created_at}</time> : null],
-                ["created by", shown.created_by_agent_id ?? null],
-                ["forked from", parentLabel(shown, versions)],
+                [t("integrations.detail.created"), shown.created_at ? <time dateTime={shown.created_at}>{shown.created_at}</time> : null],
+                [t("integrations.detail.createdBy"), shown.created_by_agent_id ?? null],
+                [t("integrations.detail.forkedFrom"), parentLabel(shown, versions)],
               ]}
             />
-            <div className="console-section-label">definition</div>
+            <div className="console-section-label">{t("integrations.detail.definition")}</div>
             {RENDERERS[family.key](shown)}
           </>
         )}
         {sorted.length > 1 && (
           <>
-            <div className="console-section-label">versions {sorted.length}</div>
-            <ul className="integ-versions" role="listbox" aria-label="Versions">
+            <div className="console-section-label">{t("integrations.detail.versions", { count: sorted.length })}</div>
+            <ul className="integ-versions" role="listbox" aria-label={t("integrations.detail.versionsLabel")}>
               {sorted.map((v) => (
                 <li key={v.def_id} role="option" aria-selected={v.def_id === shown?.def_id}>
                   <button
@@ -125,19 +134,17 @@ export function IntegrationDetail({
                     className={`integ-version${v.def_id === shown?.def_id ? " selected" : ""}`}
                     onClick={() => setShownID(v.def_id)}
                   >
-                    <span className="integ-version-n">v{v.version}</span>
+                    <span className="integ-version-n">{`v${v.version}`}</span>
                     <code>{v.def_id}</code>
-                    {isActive(v) && <span className="integ-active">active</span>}
-                    {v.retired && <span className="console-mark console-mark-warn">retired</span>}
-                    {v.bootstrapped_from_static && <span className="console-mark">from yaml</span>}
+                    {isActive(v) && <span className="integ-active">{t("integrations.detail.active")}</span>}
+                    {v.retired && <span className="console-mark console-mark-warn">{t("integrations.detail.retired")}</span>}
+                    {v.bootstrapped_from_static && <span className="console-mark">{t("integrations.detail.fromYaml")}</span>}
                     <span className="integ-version-when">{v.created_at ? v.created_at.slice(0, 10) : ""}</span>
                   </button>
                 </li>
               ))}
             </ul>
-            <p className="settings-help">
-              To roll back, open an older version and Edit it with &ldquo;Promote immediately&rdquo;.
-            </p>
+            <p className="settings-help">{t("integrations.detail.rollBack")}</p>
           </>
         )}
       </div>
@@ -162,22 +169,23 @@ export function FamilyOverview({
   count: number;
   onCreate: () => void;
 }) {
+  const t = useIntegrationsT();
   return (
     <div className="console-detail">
       <DetailHeader
-        crumbs={[{ label: "Integrations" }, { label: family.label }]}
+        crumbs={[{ label: t("integrations.title") }, { label: t(`integrations.family.${family.key}`) }]}
         actions={
           <button type="button" className="console-primary" onClick={onCreate}>
-            + New {family.noun}
+            {t(`integrations.family.${family.key}.new`)}
           </button>
         }
       />
       <div className="console-detail-body">
-        <p className="settings-help">{family.about}</p>
+        <p className="settings-help">{t(`integrations.family.${family.key}.about`)}</p>
         <p className="settings-help">
           {count === 0
-            ? `None declared yet. Create one here, with the ${family.noun.replace(/ /g, "")}Def tool (POST /v1/_${family.substrate}), or in loomcycle.yaml.`
-            : `${count} declared. Select one on the left to see its definition and versions.`}
+            ? t("integrations.overview.none", { tool: family.tool, route: `POST /v1/_${family.substrate}` })
+            : t("integrations.overview.some", { count })}
         </p>
       </div>
     </div>

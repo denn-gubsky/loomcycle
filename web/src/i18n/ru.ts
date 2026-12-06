@@ -10,5 +10,7 @@ import { system } from "./ru/system";
 import { agents } from "./ru/agents";
 import { knowledge } from "./ru/knowledge";
 import { channels } from "./ru/channels";
+import { integrations } from "./ru/integrations";
+import { integrationEdit } from "./ru/integrationEdit";
 
-export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...channels };
+export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...channels, ...integrations, ...integrationEdit };
