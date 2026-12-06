@@ -8,6 +8,40 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.180.0
+
+*A FluidUI surface now animates each change the way the agent asks: a morph that moves and resizes what stayed, a cross-fade, or a slide to the next screen. A run hears when its workspace's worker goes away and when it comes back (`workspace_lost`, `workspace_ready`), on every transport, and the model is told on its next turn. The Ukrainian and Russian Web UI covers the integrations, channels and schedules pages too.*
+
+The v1.180 line: #3345 to #3356.
+- `@loomcycle/client` moves to 1.180.0 with the `workspace_lost` and `workspace_ready` event types and `AgentEvent.workspace_state` (`WorkspaceStateInfo`, `WorkspaceSurfaceState`) (#3356). The Python adapter moves to 1.180.0 (`python-v1.180.0`) with the same on `AgentEvent`.
+- No migration. Proto: `Event.workspace_state = 29` (`WorkspaceStateInfo`, `WorkspaceSurfaceState`) (#3356). Code-js ABI unchanged (1.5.0).
+
+### Upgrade notes
+
+- **A FluidUI `transition` hint is no longer refused (#3351).** v1.179.0 refused a malformed hint with `invalid_tree`; it is now normalised: an unknown kind becomes `morph`, `ms` is rounded and clamped to 0..2000 (or dropped when not a number), and any other key is dropped. Duplicate or case-colliding keys are still refused, as anywhere in a command.
+- **A lost workspace whose surface channels cannot be dropped keeps its page live (#3345).** Before, the page was closed and the run told `surface_closed: lost`, which left `events`, `input` and `state` declared with no tree behind them. Now the page stays live, so the link's `403 surface_owned` still stands, and the idle sweep retries the drop and closes the page once it goes through. The run hears `workspace_lost` with `page_kept: true` instead of `surface_closed`.
+- **Two new run event types, `workspace_lost` and `workspace_ready` (#3356).** A client that renders surfaces should keep a page with `page_kept: true` mounted (no `surface_closed` follows) and show it as paused until `workspace_ready`. Like `surface_closed`, they usually arrive through the run's transcript (a re-attached or store-tail stream), since a sweep or a worker's attach marks the workspace, not the run.
+
+### FluidUI (RFC HM)
+
+- **Transitions (#3351).** Each kind is drawn its own way, with View Transitions where the browser has them and element animations where it does not: `morph` (the default, 320 ms) moves and resizes nodes that keep their id, scales and fades new nodes in with a short stagger, and fades removed ones out; `fade` cross-fades the whole surface; `slide` pushes the old screen out toward the reading direction's start and brings the new one in from its end (mirrored right to left); `none` does not move. Reduced motion (the client's or the system's) always means none. While the person types in a field the new tree keeps, `fade` and `slide` fall back to `morph` and focus and selection are kept; a custom component's frame is never rebuilt. The hint is stored normalised with its revision; a prepared reaction's revision carries none (the page has already drawn it), and a reconnect draws without motion.
+- **Workspace lost and ready (#3356).** `workspace_lost` and `workspace_ready` fire for every workspace a run owns, with or without a page, once per change (only the caller whose compare-and-set wins tells the run). The payload is `workspace_state: {workspace, surfaces: [{exposure_id, page_kept}]}`, never a credential, host path or worker address; `surface_closed: lost` is unchanged. Before each model call the run is told, as a trusted note of its own, the latest state of each workspace that changed ("Workspace game was lost: its worker went away, and its commands and surface fail until it is ready again." / "…is ready again."); the note is kept in the transcript, so a resumed run replays it and is not told twice. The workspace name is the only text the run chose, checked against the name rule. The stateful (code-js) loop does not take the note yet.
+- **A lost surface stays live when its channels cannot drop (#3345)**, so no workspace program can publish on them as the person; see the upgrade notes.
+
+### Localized UI (RFC HQ)
+
+- Ukrainian and Russian for the integrations area (#3355), the channels area (#3354), and the schedules pages with the last literals of the translated pages (#3353). Run metrics format their numbers in the page's language, and a reviewed `i18n-allow` marker keeps identifiers (config keys, env var names, example URLs) in English (#3352).
+- "span" (telemetry) is translated відрізок / отрезок, not «спан» (#3348).
+
+### Docs
+
+- SECURITY.md gets back three passages lost in earlier merges (the sign-in check places, extraction in a conversion worker by default, and whose definition version runs) (#3346).
+
+### CI and tests
+
+- Three flaky tests fixed at their cause: the channel listener's pump is joined before the store's temporary directory goes (#3347), and two workspace-link tests wait for the worker's lost-notice pass to finish before they use it (#3349, #3350).
+- The Integrations edit-form sweep in the pseudo-locale gets a 30 s limit (#3355).
+
 ## What's in v1.179.0
 
 *An agent can show the person a UI of its own (RFC HM, FluidUI). The new `Surface` tool opens a page in a workspace that the runtime draws from the agent's UI tree; the agent changes it with patches while the person uses it, and what the person does comes back on the workspace's channels as the person's own events, which the core checks against the tree and publishes itself. An agent can prepare the next screen for each answer (`then`), write a custom component when the catalog has none, and the page fits itself to the client that frames it (the host channel). The Web UI can be used in Ukrainian and Russian (RFC HQ, beta), and more pages are two-pane consoles.*
