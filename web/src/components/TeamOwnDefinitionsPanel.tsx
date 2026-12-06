@@ -50,12 +50,12 @@ export default function TeamOwnDefinitionsPanel({
         <p style={{ fontSize: "0.85em", opacity: 0.8 }}>{t("agents.own.fixJson")}</p>
       ) : n === 0 ? (
         <p style={{ fontSize: "0.85em", opacity: 0.8 }}>
-          {t.rich("agents.own.none", { vars: <code>vars</code>, local: <code>local</code> })}
+          {t.rich("agents.own.none", { vars: <code>{/* i18n-allow: team definition key */}vars</code>, local: <code>{/* i18n-allow: team definition key */}local</code> })}
         </p>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.4rem" }}>
           <p style={{ fontSize: "0.8em", opacity: 0.8, margin: 0 }}>
-            {t.rich("agents.own.declared", { own: <code>./name</code>, runAs: <code>{team}/name</code> })}
+            {t.rich("agents.own.declared", { own: <code>{/* i18n-allow: reference syntax */}./name</code>, runAs: <code>{team}{/* i18n-allow: reference syntax */}/name</code> })}
           </p>
           {own.vars.length > 0 && (
             <section>

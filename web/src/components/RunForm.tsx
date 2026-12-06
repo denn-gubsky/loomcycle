@@ -165,7 +165,7 @@ export default function RunForm({
             value={allowedHosts}
             onChange={(e) => setAllowedHosts(e.target.value)}
             disabled={submitting || denyAllHosts}
-            placeholder="api.example.com, docs.example.com"
+            /* i18n-allow: example host names */ placeholder="api.example.com, docs.example.com"
           />
         </div>
         <div className="library-form-row library-form-row-checkbox">
@@ -204,7 +204,7 @@ export default function RunForm({
             disabled={submitting}
             rows={3}
             spellCheck={false}
-            placeholder='{"repo": "acme/widgets"}'
+            /* i18n-allow: example JSON value */ placeholder='{"repo": "acme/widgets"}'
           />
         </div>
       </details>

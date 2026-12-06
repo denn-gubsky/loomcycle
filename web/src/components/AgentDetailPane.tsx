@@ -890,7 +890,7 @@ function detailFor(ev: EventPayload, row: TranscriptEvent | undefined, t: Agents
     case "done":
       return (
         <div>
-          <div>stop_reason: {ev.stop_reason ?? "?"}</div>
+          <div>{/* i18n-allow: event field key */}stop_reason: {ev.stop_reason ?? "?"}</div>
           {ev.reasoning && (
             <div>
               <strong>{t("agents.event.reasoningTrace")}</strong>
@@ -928,12 +928,12 @@ function detailFor(ev: EventPayload, row: TranscriptEvent | undefined, t: Agents
             <div className="system-prompt-provenance">
               {p.agent_def_id && (
                 <div>
-                  <span>agent_def_id:</span> <code>{p.agent_def_id}</code>
+                  <span>{/* i18n-allow: field key */}agent_def_id:</span> <code>{p.agent_def_id}</code>
                 </div>
               )}
               {p.skill_def_ids && Object.keys(p.skill_def_ids).length > 0 && (
                 <div>
-                  <span>skill_def_ids:</span>
+                  <span>{/* i18n-allow: field key */}skill_def_ids:</span>
                   <pre className="full-text">{JSON.stringify(p.skill_def_ids, null, 2)}</pre>
                 </div>
               )}

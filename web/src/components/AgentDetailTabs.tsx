@@ -128,15 +128,15 @@ export function MemoryTab({ agentName }: { agentName: string }) {
   if (entries.length === 0) {
     return (
       <div className="empty-state">
-        {t.rich("agents.tabs.memory.empty", { scope: <code className="mono">scope=agent / scope_id={agentName}</code> })}
+        {t.rich("agents.tabs.memory.empty", { scope: <code className="mono">{/* i18n-allow: memory scope as the API spells it */}scope=agent / scope_id={agentName}</code> })}
       </div>
     );
   }
   return (
     <div className="agent-tab-body">
       <div className="agent-tab-meta">
-        <span>scope=agent</span>
-        <span>scope_id={agentName}</span>
+        <span>{/* i18n-allow: memory scope as the API spells it */}scope=agent</span>
+        <span>{/* i18n-allow: field key */}scope_id={agentName}</span>
         <span>{t("agents.tabs.memory.count", { count: entries.length })}</span>
       </div>
       <ul className="memory-entry-list">
@@ -215,7 +215,7 @@ export function InterruptsTab({ runID }: { runID: string }) {
   return (
     <div className="agent-tab-body">
       <div className="agent-tab-meta">
-        <span>run_id={runID}</span>
+        <span>{/* i18n-allow: field key */}run_id={runID}</span>
         <span>{t("agents.tabs.interrupts.count", { count: interrupts.length })}</span>
       </div>
       <ul className="interrupt-list">
@@ -299,8 +299,8 @@ export function ChannelsTab({ agentName }: { agentName: string }) {
   return (
     <div className="agent-tab-body">
       <div className="agent-tab-meta">
-        <span>scope=agent</span>
-        <span>scope_id={agentName}</span>
+        <span>{/* i18n-allow: memory scope as the API spells it */}scope=agent</span>
+        <span>{/* i18n-allow: field key */}scope_id={agentName}</span>
         <span>{t("agents.tabs.channels.count", { count: channels.length })}</span>
       </div>
       <ul className="channel-cursor-list">

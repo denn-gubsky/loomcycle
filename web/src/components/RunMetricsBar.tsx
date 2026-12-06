@@ -1,9 +1,11 @@
 import {
   contextLevel,
+  fixed,
   formatCount,
   formatRate,
   type RunMetrics,
 } from "../lib/runMetrics";
+import { useFormat } from "@loomcycle/i18n";
 import { useRunsT } from "../i18n/runs";
 
 // RunMetricsBar is the live run pane's metrics strip: the provider/model that
@@ -24,6 +26,7 @@ export default function RunMetricsBar({
   knownWindow?: number;
 }) {
   const t = useRunsT();
+  const num = useFormat().number;
   const ctxMax = metrics.maxContextTokens || knownWindow || 0;
   const serving = [metrics.provider, metrics.model].filter(Boolean).join("/");
   if (metrics.calls === 0 && ctxMax <= 0 && metrics.streamingTokPerSec <= 0) return null;
@@ -43,10 +46,10 @@ export default function RunMetricsBar({
               (metrics.cacheReadTokens ? t("runs.metrics.input.cache", { cache: metrics.cacheReadTokens }) : "")
             }
           >
-            ▲ {formatCount(metrics.inputTokens)}
+            ▲ {formatCount(metrics.inputTokens, num)}
           </span>
           <span className="run-metrics-item" title={t("runs.metrics.output.title")}>
-            ▼ {formatCount(metrics.outputTokens)}
+            ▼ {formatCount(metrics.outputTokens, num)}
           </span>
         </>
       )}
@@ -64,10 +67,11 @@ export default function RunMetricsBar({
 // is the run's, over every timed call, and says so.
 export function RunRate({ metrics, mode }: { metrics: RunMetrics; mode: "live" | "latest" | "average" }) {
   const t = useRunsT();
+  const num = useFormat().number;
   const avg = t("runs.metrics.average", {
-    rate: formatRate(metrics.avgTokPerSec),
+    rate: formatRate(metrics.avgTokPerSec, num),
     tokens: metrics.timedOutputTokens,
-    seconds: (metrics.generationMs / 1000).toFixed(1),
+    seconds: fixed(metrics.generationMs / 1000, 1, num),
   });
   if (mode === "live" && metrics.streamingTokPerSec > 0) {
     return (
@@ -94,8 +98,8 @@ export function RunRate({ metrics, mode }: { metrics: RunMetrics; mode: "live" |
       }
     >
       {mode === "average"
-        ? t("runs.metrics.rateAverage", { rate: formatRate(rate) })
-        : t("runs.metrics.rate", { rate: formatRate(rate) })}
+        ? t("runs.metrics.rateAverage", { rate: formatRate(rate, num) })
+        : t("runs.metrics.rate", { rate: formatRate(rate, num) })}
     </span>
   );
 }
@@ -107,11 +111,12 @@ export function RunRate({ metrics, mode }: { metrics: RunMetrics; mode: "live" |
 // a window of 0 means unknown, not empty.
 export function ContextMeter({ used, max }: { used: number; max: number }) {
   const t = useRunsT();
+  const num = useFormat().number;
   if (max <= 0) {
     if (used <= 0) return null;
     return (
       <span className="ctx-gauge" title={t("runs.metrics.ctx.unknown.title", { used })}>
-        {t("runs.metrics.ctx", { used: formatCount(used) })}
+        {t("runs.metrics.ctx", { used: formatCount(used, num) })}
       </span>
     );
   }
@@ -130,8 +135,8 @@ export function ContextMeter({ used, max }: { used: number; max: number }) {
         <span className="ctx-bar-fill" data-level={level} style={{ width: `${used > 0 ? pct : 0}%` }} />
       </span>
       {used > 0
-        ? t("runs.metrics.ctx.gauge", { used: formatCount(used), max: formatCount(max), pct })
-        : t("runs.metrics.ctx.empty", { max: formatCount(max) })}
+        ? t("runs.metrics.ctx.gauge", { used: formatCount(used, num), max: formatCount(max, num), pct })
+        : t("runs.metrics.ctx.empty", { max: formatCount(max, num) })}
     </span>
   );
 }

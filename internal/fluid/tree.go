@@ -3,6 +3,7 @@ package fluid
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 )
 
 // Tree is a surface's current UI and its revision. Rev counts the commands
@@ -12,7 +13,12 @@ type Tree struct {
 	Root *Node `json:"root,omitempty"`
 	// Transition is the hint of the command that made this revision. The
 	// page follows the stored tree, not the commands, so the hint is kept
-	// here for it to animate the revision as the agent asked.
+	// here for it to animate the revision as the agent asked. It is kept
+	// normalised (NormalizeTransition); nil is morph. A prepared reaction's
+	// revision (React) carries none: it is the next step of the screen the
+	// person just acted on, and the page has already morphed to it ahead of
+	// the runtime, so a fade or slide replayed when the stream catches up
+	// would show the same change twice.
 	Transition json.RawMessage `json:"transition,omitempty"`
 }
 
@@ -144,51 +150,73 @@ func ParseCommand(raw []byte) (Command, error) {
 	default:
 		return Command{}, invalidf("kind must be render, patch or close")
 	}
-	t, err := checkTransition(c.Transition)
-	if err != nil {
-		return Command{}, err
-	}
-	c.Transition = t
+	c.Transition = NormalizeTransition(c.Transition)
 	return c, nil
 }
 
-// MaxTransitionBytes bounds a transition hint. The tree keeps the hint
-// beside its root (Apply), outside Validate's byte budget, so its size is
-// bounded here instead.
-const MaxTransitionBytes = 256
+// Transition kinds the page draws. A revision with no hint morphs.
+const (
+	TransitionMorph = "morph"
+	TransitionFade  = "fade"
+	TransitionSlide = "slide"
+	TransitionNone  = "none"
+)
 
-// checkTransition allows a hint the shell reads, and nothing else: a short
-// string (morph, fade, slide, none), or an object of a short string kind
-// and a number ms. A JSON null is no hint.
-func checkTransition(raw json.RawMessage) (json.RawMessage, error) {
+// MaxTransitionMS is the longest a hint may ask a transition to take.
+const MaxTransitionMS = 2000
+
+// NormalizeTransition turns the agent's hint into the one the tree keeps
+// and the page reads: a kind name, or {kind, ms} with ms a whole number of
+// milliseconds in 0..MaxTransitionMS. It never refuses: the core took any
+// hint before the page read one, so an agent that sends an odd hint keeps
+// working. An unknown kind is morph, a key other than kind and ms is
+// dropped, and an ms that is no number is dropped. A plain morph is no hint
+// at all (nil), as is JSON null. The tree keeps the hint beside its root,
+// outside Validate's byte budget, which is why only this small form is
+// kept. Duplicate and case-colliding keys never reach here: ParseCommand's
+// strictKeys refuses them anywhere in the command.
+func NormalizeTransition(raw json.RawMessage) json.RawMessage {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil
+		return nil
 	}
-	if len(trimmed) > MaxTransitionBytes {
-		return nil, invalidf("transition is %d bytes, over %d", len(trimmed), MaxTransitionBytes)
-	}
-	const maxKind = 32
-	var kind string
-	if err := json.Unmarshal(trimmed, &kind); err == nil {
-		if len(kind) > maxKind {
-			return nil, invalidf("transition is over %d characters", maxKind)
+	kind, ms := TransitionMorph, -1
+	var name string
+	if err := json.Unmarshal(trimmed, &name); err == nil {
+		kind = transitionKind(name)
+	} else {
+		// Keys are read exactly: a struct would match "Kind" as well.
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &obj) == nil {
+			if v, ok := obj["kind"]; ok && json.Unmarshal(v, &name) == nil {
+				kind = transitionKind(name)
+			}
+			var f float64
+			if v, ok := obj["ms"]; ok && json.Unmarshal(v, &f) == nil {
+				ms = int(math.Round(math.Min(math.Max(f, 0), MaxTransitionMS)))
+			}
 		}
-		return trimmed, nil
 	}
-	var obj struct {
-		Kind *string  `json:"kind"`
-		MS   *float64 `json:"ms"`
+	if ms < 0 {
+		if kind == TransitionMorph {
+			return nil
+		}
+		b, _ := json.Marshal(kind)
+		return b
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&obj); err != nil {
-		return nil, invalidf("transition must be a name or {kind, ms}: %v", err)
+	b, _ := json.Marshal(struct {
+		Kind string `json:"kind"`
+		MS   int    `json:"ms"`
+	}{kind, ms})
+	return b
+}
+
+func transitionKind(name string) string {
+	switch name {
+	case TransitionFade, TransitionSlide, TransitionNone:
+		return name
 	}
-	if obj.Kind != nil && len(*obj.Kind) > maxKind {
-		return nil, invalidf("transition kind is over %d characters", maxKind)
-	}
-	return trimmed, nil
+	return TransitionMorph
 }
 
 // Apply returns the tree after the command, with its revision one higher.

@@ -215,7 +215,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
       <div className="console-detail-body">
         <div className="sched-summary">
           <SourceChip source={entry.source} />
-          {entry.latest_version ? <span className="console-mark">v{entry.latest_version}</span> : null}
+          {entry.latest_version ? <span className="console-mark">{/* i18n-allow: version mark */}v{entry.latest_version}</span> : null}
           {held && <span className={`sched-dot sched-dot-${mark.kind}`} aria-hidden="true" />}
           {held && <span className="sched-soft">{retired ? t("agents.schedule.retired") : mark.label}</span>}
           {!held && <span className="sched-soft">{t("agents.schedule.template")}</span>}
@@ -333,7 +333,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
                   key={v.def_id}
                   className={`schedule-lineage-row${v.def_id === entry.active_def_id ? " schedule-lineage-active" : ""}`}
                 >
-                  <span className="schedule-lineage-version">v{v.version}</span>
+                  <span className="schedule-lineage-version">{/* i18n-allow: version mark */}v{v.version}</span>
                   <code className="schedule-lineage-defid">{v.def_id}</code>
                   {v.def_id === entry.active_def_id && <span className="console-mark">{t("agents.schedule.active")}</span>}
                   {v.bootstrapped_from_static && <span className="console-mark">{t("agents.schedule.bootstrapped")}</span>}

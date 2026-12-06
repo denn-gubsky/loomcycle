@@ -14,6 +14,8 @@ export const shell = {
   "shell.authenticating": "Authenticating…",
   "shell.identityError": "Could not load your identity: {error}",
   "shell.signInAgain": "Sign in again",
+  // main.tsx: a page whose code is still loading.
+  "shell.loading": "loading…",
 
   // Layout: the sidebar and the top bar.
   "shell.expandMenu": "Expand menu",

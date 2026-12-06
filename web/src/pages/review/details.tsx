@@ -21,11 +21,11 @@ export function Overview({ auditing, children }: { auditing: boolean; children?:
         <p className="settings-help">{t("knowledge.review.overview.help")}</p>
         <p className="settings-help">
           {t.rich("knowledge.review.overview.keys", {
-            j: <kbd>j</kbd>,
-            k: <kbd>k</kbd>,
-            a: <kbd>a</kbd>,
-            r: <kbd>r</kbd>,
-            e: <kbd>e</kbd>,
+            j: <kbd>{/* i18n-allow: keyboard key */}j</kbd>,
+            k: <kbd>{/* i18n-allow: keyboard key */}k</kbd>,
+            a: <kbd>{/* i18n-allow: keyboard key */}a</kbd>,
+            r: <kbd>{/* i18n-allow: keyboard key */}r</kbd>,
+            e: <kbd>{/* i18n-allow: keyboard key */}e</kbd>,
           })}
         </p>
         {auditing && <p className="settings-help">{t("knowledge.review.overview.auditing")}</p>}

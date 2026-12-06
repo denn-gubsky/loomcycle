@@ -80,15 +80,17 @@ export default function ScheduleHookList({ hooks, activeDefID, onMutated }: Prop
               <span className="schedule-hook-index">#{i}</span>
               <span className="schedule-hook-kind">{h.kind as string}</span>
               <span className="schedule-hook-fields">
-                {h.channel ? <code>channel={String(h.channel)}</code> : null}
+                {h.channel ? <code>{/* i18n-allow: hook field key */}channel={String(h.channel)}</code> : null}
                 {h.server ? (
                   <code>
-                    server={String(h.server)}, tool={String(h.tool ?? "")}
+                    {/* i18n-allow: hook field key */}server={String(h.server)}
+                    {/* i18n-allow: hook field key */}, tool={String(h.tool ?? "")}
                   </code>
                 ) : null}
                 {h.scope ? (
                   <code>
-                    scope={String(h.scope)}, key={String(h.key ?? "")}
+                    {/* i18n-allow: hook field key */}scope={String(h.scope)}
+                    {/* i18n-allow: hook field key */}, key={String(h.key ?? "")}
                   </code>
                 ) : null}
               </span>
@@ -193,26 +195,28 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
     <form onSubmit={handleSubmit} className="schedule-hook-form">
       <div className="schedule-hook-form-row">
         <label>
+          {/* i18n-allow: hook field key */}
           kind
           <select
             value={kind}
             onChange={(e) => setKind(e.target.value as ScheduleHook["kind"])}
           >
-            <option value="channel.publish">channel.publish</option>
-            <option value="mcp.call">mcp.call</option>
-            <option value="memory.set">memory.set</option>
+            <option value="channel.publish">{/* i18n-allow: hook kind (wire value) */}channel.publish</option>
+            <option value="mcp.call">{/* i18n-allow: hook kind (wire value) */}mcp.call</option>
+            <option value="memory.set">{/* i18n-allow: hook kind (wire value) */}memory.set</option>
           </select>
         </label>
       </div>
       {kind === "channel.publish" && (
         <div className="schedule-hook-form-row">
           <label>
+            {/* i18n-allow: hook field key */}
             channel
             <input
               type="text"
               value={channel}
               onChange={(e) => setChannel(e.target.value)}
-              placeholder="results-alice"
+              /* i18n-allow: example channel name (an identifier) */ placeholder="results-alice"
             />
           </label>
         </div>
@@ -221,23 +225,25 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
         <>
           <div className="schedule-hook-form-row">
             <label>
+              {/* i18n-allow: hook field key */}
               server
               <input
                 type="text"
                 value={server}
                 onChange={(e) => setServer(e.target.value)}
-                placeholder="telegram"
+                /* i18n-allow: example MCP server name */ placeholder="telegram"
               />
             </label>
           </div>
           <div className="schedule-hook-form-row">
             <label>
+              {/* i18n-allow: hook field key */}
               tool
               <input
                 type="text"
                 value={tool}
                 onChange={(e) => setTool(e.target.value)}
-                placeholder="send_message"
+                /* i18n-allow: example MCP tool name */ placeholder="send_message"
               />
             </label>
           </div>
@@ -247,25 +253,27 @@ function AddHookForm({ onCancel, onAdd }: AddHookFormProps) {
         <>
           <div className="schedule-hook-form-row">
             <label>
+              {/* i18n-allow: hook field key */}
               scope
               <select
                 value={scope}
                 onChange={(e) => setScope(e.target.value as "agent" | "user" | "global")}
               >
-                <option value="agent">agent</option>
-                <option value="user">user</option>
-                <option value="global">global</option>
+                <option value="agent">{/* i18n-allow: memory scope (wire value) */}agent</option>
+                <option value="user">{/* i18n-allow: memory scope (wire value) */}user</option>
+                <option value="global">{/* i18n-allow: memory scope (wire value) */}global</option>
               </select>
             </label>
           </div>
           <div className="schedule-hook-form-row">
             <label>
+              {/* i18n-allow: hook field key */}
               key
               <input
                 type="text"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
-                placeholder="last_run_summary"
+                /* i18n-allow: example memory key (an identifier) */ placeholder="last_run_summary"
               />
             </label>
           </div>

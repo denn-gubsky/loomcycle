@@ -99,16 +99,16 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
         </div>
         <form onSubmit={handleSubmit} className="modal-body">
           <label className="modal-field">
-            <span>user_id</span>
+            <span>{/* i18n-allow: field key */}user_id</span>
             <input
               type="text"
               value={userID}
               onChange={(e) => setUserID(e.target.value)}
-              placeholder="alice@example.com"
+              /* i18n-allow: example user id */ placeholder="alice@example.com"
             />
           </label>
           <label className="modal-field">
-            <span>user_tier</span>
+            <span>{/* i18n-allow: field key */}user_tier</span>
             <input
               type="text"
               value={userTier}
@@ -148,7 +148,7 @@ export default function ScheduleForkForm({ templateName, onClose, onForked }: Pr
               value={credentialsJSON}
               onChange={(e) => setCredentialsJSON(e.target.value)}
               rows={4}
-              placeholder='{"jobs": "<bearer>", "slack": "<bearer>"}'
+              /* i18n-allow: example JSON value */ placeholder='{"jobs": "<bearer>", "slack": "<bearer>"}'
               className="modal-credentials-textarea"
               spellCheck={false}
             />
