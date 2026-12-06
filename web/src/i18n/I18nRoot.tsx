@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { LoomcycleI18nProvider } from "@loomcycle/i18n";
 import type { CatalogBundle } from "@loomcycle/i18n/catalog";
 import { loadBundles } from "./bundles";
-import { browserStorage, saveLanguage, storedLanguage, type Language } from "./language";
+import { browserLanguages, browserStorage, initialLanguage, saveLanguage, type Language } from "./language";
 
 interface LanguageState {
   language: Language;
@@ -21,7 +21,7 @@ export function useLanguage(): LanguageState {
 }
 
 export default function I18nRoot({ children }: { children: ReactNode }) {
-  const [language, setChosen] = useState<Language>(() => storedLanguage(browserStorage()));
+  const [language, setChosen] = useState<Language>(() => initialLanguage(browserStorage(), browserLanguages()));
   // What the page renders in: it moves to the chosen language once that
   // language's catalogs have loaded, so a switch never shows a half-loaded page.
   const [rendered, setRendered] = useState<{ locale: Language; catalogs: CatalogBundle[] }>({
