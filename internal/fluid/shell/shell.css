@@ -20,7 +20,7 @@
   --fl-gap: 12px;
   --fl-font: var(--lc-font-body, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   --fl-font-heading: var(--lc-font-heading, var(--fl-font));
-  --fl-duration: 280ms;
+  --fl-duration: 320ms;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -112,7 +112,36 @@ body.fl-waiting .fl-thinking { display: flex; }
 .fl-toast[hidden] { display: none; }
 .fl-closed { color: var(--fl-muted); text-align: center; padding: 48px 0; }
 
+/* Motion (shell.js transition). morph: a node that keeps its id is a
+   group that moves and resizes; a node only the new tree has enters, one
+   only the old tree had leaves. fade and slide: data-fl-motion takes the
+   names off the nodes and gives one to the surface, which changes as one
+   picture. slide runs from the inline end, mirrored for dir="rtl". */
 ::view-transition-group(*) { animation-duration: var(--fl-duration); animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+::view-transition-old(*), ::view-transition-new(*) { animation-duration: var(--fl-duration); }
+::view-transition-new(*):only-child { animation: fl-enter var(--fl-duration) cubic-bezier(.2, .8, .2, 1) both; }
+::view-transition-old(*):only-child { animation: fl-leave calc(var(--fl-duration) * .7) ease-in both; }
+@keyframes fl-enter { from { opacity: 0; transform: scale(.92); } }
+@keyframes fl-leave { to { opacity: 0; transform: scale(.96); } }
+
+:root[data-fl-motion="fade"] [data-fl-id], :root[data-fl-motion="slide"] [data-fl-id] { view-transition-name: none !important; }
+:root[data-fl-motion="fade"] #fluid-root, :root[data-fl-motion="slide"] #fluid-root { view-transition-name: fl-surface; }
+:root[data-fl-motion="fade"]::view-transition-old(fl-surface) { animation: fl-fade-out var(--fl-duration) ease-out both; }
+:root[data-fl-motion="fade"]::view-transition-new(fl-surface) { animation: fl-fade-in var(--fl-duration) ease-in both; }
+@keyframes fl-fade-out { to { opacity: 0; } }
+@keyframes fl-fade-in { from { opacity: 0; } }
+:root[data-fl-motion="slide"]::view-transition-group(fl-surface) { overflow: clip; }
+:root[data-fl-motion="slide"]::view-transition-old(fl-surface) { animation: fl-slide-out var(--fl-duration) cubic-bezier(.4, 0, .2, 1) both; mix-blend-mode: normal; }
+:root[data-fl-motion="slide"]::view-transition-new(fl-surface) { animation: fl-slide-in var(--fl-duration) cubic-bezier(.4, 0, .2, 1) both; mix-blend-mode: normal; }
+:root[dir="rtl" i][data-fl-motion="slide"]::view-transition-old(fl-surface) { animation-name: fl-slide-out-rtl; }
+:root[dir="rtl" i][data-fl-motion="slide"]::view-transition-new(fl-surface) { animation-name: fl-slide-in-rtl; }
+@keyframes fl-slide-out { to { transform: translateX(-100%); opacity: .4; } }
+@keyframes fl-slide-in { from { transform: translateX(100%); opacity: .4; } }
+@keyframes fl-slide-out-rtl { to { transform: translateX(100%); opacity: .4; } }
+@keyframes fl-slide-in-rtl { from { transform: translateX(-100%); opacity: .4; } }
+/* A removed node fading out where it was, where there are no view
+   transitions (shell.js ghost). */
+.fl-ghost { position: fixed; margin: 0; pointer-events: none; z-index: 1; }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="full"])::view-transition-group(*),
   :root:not([data-motion="full"])::view-transition-old(*),

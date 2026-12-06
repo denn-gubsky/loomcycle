@@ -705,7 +705,7 @@ function BreakpointsEditor({
     <section className="team-walk-section">
       <h3>{t("agents.walk.breakpoints")}</h3>
       <p className="team-walk-muted">
-        {t.rich("agents.walk.bpHelp", { state: <code>&lt;state&gt;</code>, review: <code>&lt;state&gt;:review</code> })}
+        {t.rich("agents.walk.bpHelp", { state: <code>{/* i18n-allow: breakpoint syntax */}&lt;state&gt;</code>, review: <code>{/* i18n-allow: breakpoint syntax */}&lt;state&gt;:review</code> })}
       </p>
       <div className="team-walk-bp">
         <input

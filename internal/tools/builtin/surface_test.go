@@ -303,3 +303,29 @@ func TestSurface_ARefusedDeclarationWithdrawsThePage(t *testing.T) {
 		t.Errorf("the workspace lost its own progress: %v", *r.Channels)
 	}
 }
+
+// The tool stores each revision's transition hint with its tree, as the
+// page reads it: normalised, never refused (an unknown kind morphs, ms is
+// clamped, other keys go), and a command without a hint clears the last.
+func TestSurface_StoresTheNormalisedTransitionWithEachRevision(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
+
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+gameTree+`,"transition":"fade"}`)
+	if tr, _ := f.storedTree(t, ctx, "game"); string(tr.Transition) != `"fade"` {
+		t.Errorf("open stored %s", tr.Transition)
+	}
+	f.surfaceOK(t, ctx, `{"op":"render","workspace":"game","tree":`+gameTree+`,"transition":{"kind":"warp","ms":99999,"easing":"bounce"}}`)
+	if tr, _ := f.storedTree(t, ctx, "game"); tr.Rev != 2 || string(tr.Transition) != `{"kind":"morph","ms":2000}` {
+		t.Errorf("render stored rev %d, %s", tr.Rev, tr.Transition)
+	}
+	f.surfaceOK(t, ctx, `{"op":"patch","workspace":"game","ops":[{"op":"remove","id":"no"}],"transition":{"kind":"slide","ms":420}}`)
+	if tr, _ := f.storedTree(t, ctx, "game"); string(tr.Transition) != `{"kind":"slide","ms":420}` {
+		t.Errorf("patch stored %s", tr.Transition)
+	}
+	f.surfaceOK(t, ctx, `{"op":"patch","workspace":"game","ops":[{"op":"remove","id":"yes"}]}`)
+	if tr, _ := f.storedTree(t, ctx, "game"); tr.Rev != 4 || tr.Transition != nil {
+		t.Errorf("a patch without a hint stored rev %d, %s", tr.Rev, tr.Transition)
+	}
+}

@@ -191,7 +191,7 @@ export default function RuntimeView() {
             )}
             <div className="console-section-label">{t("system.runtime.aboutLabel")}</div>
             <p className="settings-help">
-              {t.rich("system.runtime.about", { pause: <code>loomcycle pause</code>, resume: <code>resume</code> })}
+              {t.rich("system.runtime.about", { pause: <code>{/* i18n-allow: CLI command */}loomcycle pause</code>, resume: <code>{/* i18n-allow: CLI command */}resume</code> })}
             </p>
             <div className="console-section-label">{t("system.common.related")}</div>
             <p className="settings-help">

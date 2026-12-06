@@ -14,7 +14,7 @@ runs in the workspace.
 - `title` — the page's title, one line.
 - `kind` — `page` (the default) or `panel`.
 - `idle_timeout_s` — the page's own idle timeout.
-- `transition` — how the first tree appears.
+- `transition` — how the first tree appears, as for `render`.
 
 ## Returns
 
