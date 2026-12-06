@@ -484,34 +484,70 @@ func TestCheckMessage_ComparesAChoicesNumberExactly(t *testing.T) {
 	wantInvalid(t, ev(`9007199254740993`+strings.Repeat("0", maxNumberLength)+`e-100`), "not the choice's value")
 }
 
-// A transition hint is only what the shell reads, a short name or {kind,
-// ms}, and is bounded: the tree keeps it outside Validate's byte budget,
-// so an opaque hint could otherwise grow a stored tree by a whole command.
-// A JSON null is no hint.
-func TestParseCommand_ATransitionIsANameOrKindAndMs(t *testing.T) {
+// A transition hint is kept normalised, never refused: the core took any
+// hint before the page read one, so an odd hint must not start failing an
+// agent's commands. The kind is one of the four the page draws (an unknown
+// one morphs), ms a whole number clamped to 0..2000, any other key dropped.
+// A plain morph, like null, is no hint. The stored form is small whatever
+// was sent: the tree keeps it outside Validate's byte budget.
+func TestParseCommand_ATransitionIsNormalisedNotRefused(t *testing.T) {
 	cmd := func(hint string) (Command, error) {
 		return ParseCommand([]byte(`{"fluid":1,"kind":"render","tree":{"id":"a","type":"text"},"transition":` + hint + `}`))
 	}
-	for _, ok := range []string{`"fade"`, `{"kind":"slide","ms":200}`, `{"ms":0}`} {
-		if c, err := cmd(ok); err != nil || string(c.Transition) != ok {
-			t.Errorf("%s: %s, %v", ok, c.Transition, err)
+	for hint, want := range map[string]string{
+		`"fade"`:                     `"fade"`,
+		`"slide"`:                    `"slide"`,
+		`"none"`:                     `"none"`,
+		`"morph"`:                    ``,
+		`null`:                       ``,
+		`"zoom"`:                     ``,
+		`"FADE"`:                     ``,
+		`{"kind":"slide","ms":200}`:  `{"kind":"slide","ms":200}`,
+		`{"ms":0}`:                   `{"kind":"morph","ms":0}`,
+		`{"kind":"fade","ms":9000}`:  `{"kind":"fade","ms":2000}`,
+		`{"kind":"fade","ms":-50}`:   `{"kind":"fade","ms":0}`,
+		`{"kind":"fade","ms":150.6}`: `{"kind":"fade","ms":151}`,
+		`{"kind":"fade","ms":"200"}`: `"fade"`,
+		`{"kind":"warp","ms":300}`:   `{"kind":"morph","ms":300}`,
+		`{"kind":1}`:                 ``,
+		`{"kind":"fade","note":1}`:   `"fade"`,
+		`{"kind":"fade","ms":200,"extra":"` + strings.Repeat("x", 60<<10) + `"}`: `{"kind":"fade","ms":200}`,
+		`"` + strings.Repeat("x", 40) + `"`:                                      ``,
+		`[1,2]`:                                                                  ``,
+		`7`:                                                                      ``,
+	} {
+		c, err := cmd(hint)
+		if err != nil || string(c.Transition) != want {
+			t.Errorf("%.60s: %s, %v; want %s", hint, c.Transition, err, want)
 		}
 	}
-	if c, err := cmd(`null`); err != nil || c.Transition != nil {
-		t.Errorf("null: %s, %v; want no hint", c.Transition, err)
+	// The strict-key rule is the whole command's, the hint included.
+	for _, dup := range []string{`{"kind":"fade","kind":"slide"}`, `{"kind":"fade","Kind":"slide"}`} {
+		_, err := cmd(dup)
+		wantInvalid(t, err, "appears twice")
 	}
-	for _, bad := range []string{
-		`{"kind":"fade","ms":200,"extra":"` + strings.Repeat("x", 60<<10) + `"}`,
-		`{"kind":"fade","note":1}`,
-		`"` + strings.Repeat("x", 40) + `"`,
-		`{"kind":"` + strings.Repeat("x", 40) + `"}`,
-		`{"kind":1}`,
-		`{"ms":"200"}`,
-		`[1,2]`,
-		`7`,
-	} {
-		_, err := cmd(bad)
-		wantInvalid(t, err, "transition")
+}
+
+// A prepared reaction's revision carries no hint, so the page morphs it:
+// the page drew the reaction ahead of the runtime already, and the agent's
+// last fade or slide must not replay when the stream catches up.
+func TestReact_TheReactionsRevisionMorphs(t *testing.T) {
+	c, err := ParseCommand([]byte(`{"fluid":1,"kind":"render","transition":"slide","tree":{"id":"s","type":"screen","children":[` +
+		`{"id":"b","type":"button","label":"Go","on":{"press":{"event":"go","then":[{"op":"update","id":"t","props":{"text":"gone"}}]}}},` +
+		`{"id":"t","type":"text","text":"here"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := Apply(Tree{}, c, Limits{})
+	if err != nil || string(tr.Transition) != `"slide"` {
+		t.Fatalf("render: %s, %v", tr.Transition, err)
+	}
+	next, ok, err := React(tr, "b", "go", Limits{})
+	if err != nil || !ok {
+		t.Fatalf("react: %v, %v", ok, err)
+	}
+	if next.Rev != 2 || next.Transition != nil {
+		t.Errorf("the reaction's revision %d carries %s; want no hint", next.Rev, next.Transition)
 	}
 }
 

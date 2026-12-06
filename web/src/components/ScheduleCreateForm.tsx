@@ -129,7 +129,7 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="nightly-digest"
+              /* i18n-allow: example schedule name (an identifier) */ placeholder="nightly-digest"
               autoFocus
             />
           </label>
@@ -167,7 +167,7 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
               type="text"
               value={userID}
               onChange={(e) => setUserID(e.target.value)}
-              placeholder="alice@example.com"
+              /* i18n-allow: example user id */ placeholder="alice@example.com"
             />
           </label>
           <label className="modal-field">
@@ -176,7 +176,7 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
               type="text"
               value={userTier}
               onChange={(e) => setUserTier(e.target.value)}
-              placeholder="high | middle | low"
+              /* i18n-allow: user tier names (config values) */ placeholder="high | middle | low"
             />
           </label>
           <label className="modal-field">
@@ -210,7 +210,7 @@ export default function ScheduleCreateForm({ existingNames, onClose, onCreated }
               value={credentialsJSON}
               onChange={(e) => setCredentialsJSON(e.target.value)}
               rows={3}
-              placeholder='{"jobs": "<bearer>"}'
+              /* i18n-allow: example JSON value */ placeholder='{"jobs": "<bearer>"}'
               className="modal-credentials-textarea"
               spellCheck={false}
             />

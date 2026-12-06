@@ -327,6 +327,45 @@ describe("no untranslated text in the agents area", () => {
     expect(allowed(el, ["replica-a", "boom", "results", "run_1", "sdf_1", "sdf_0"])).toEqual([]);
   });
 
+  it("TestScheduleHookForm_PseudoLocaleLeavesNoEnglish", async () => {
+    stubSchedules();
+    const el = await render(pseudo(<SchedulesView />));
+    const add = el.querySelector<HTMLButtonElement>(".sched-hooks-block > .console-btn");
+    expect(add).not.toBeNull();
+    await act(async () => add!.click());
+    await settle();
+    const form = el.querySelector<HTMLFormElement>(".schedule-hook-form");
+    expect(form).not.toBeNull();
+    // The hook form's labels and options are the hook's own field keys and wire
+    // values (kind, channel, server, tool, scope, key; agent/user/global), and
+    // its placeholders are example identifiers: all as the API spells them.
+    // The kinds go first, before their words are stripped one by one.
+    const hookIds = [
+      "channel.publish",
+      "mcp.call",
+      "memory.set",
+      /\b(kind|channel|server|tool|scope|key|payload|args|agent|user|global)\b/g,
+      "results-alice",
+      "telegram",
+      "send_message",
+      "last_run_summary",
+    ];
+    expect(allowed(form!, hookIds)).toEqual([]);
+    // Each kind shows its own fields.
+    const kind = form!.querySelector<HTMLSelectElement>("select")!;
+    for (const value of ["mcp.call", "memory.set"]) {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+        setter.call(kind, value);
+        kind.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await settle();
+      expect(form!.querySelector("input")).not.toBeNull();
+      expect(allowed(form!, hookIds)).toEqual([]);
+    }
+    expect(form!.querySelectorAll("select")).toHaveLength(2);
+  });
+
   it("TestScheduleForms_PseudoLocaleLeavesNoEnglish", async () => {
     const create = await render(pseudo(<ScheduleCreateForm existingNames={[]} onClose={() => {}} onCreated={() => {}} />));
     // Placeholders that are example values: a schedule name, an email, tiers, a time zone, JSON.

@@ -1,8 +1,7 @@
 {
-  ".": 1,
-  "components": 223,
-  "pages": 44,
-  "pages/channels": 16,
+  "components": 236,
+  "pages": 54,
+  "pages/channels": 62,
   "pages/integrations": 17,
   "pages/review": 6
 }
