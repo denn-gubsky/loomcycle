@@ -311,7 +311,9 @@ describe("the Integrations page leaves no English in the pseudo-locale", () => {
     expect(el.querySelector<HTMLInputElement>("#int-name")!.value).toBe("github-push");
     await exerciseModal(el, found);
     expect([...found]).toEqual([]);
-  });
+    // Five create forms and a fork form, every control exercised: well over
+    // the 5s default on a loaded CI runner.
+  }, 30_000);
 });
 
 describe("the Integrations page in Ukrainian", () => {
