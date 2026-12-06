@@ -698,7 +698,7 @@ The image versions are variables in `docker-compose.yaml`:
 | Variable | Sets | Default in the compose file |
 |---|---|---|
 | `LOOMCYCLE_VERSION` | the `loomcycle-browser` tags (runtime and migration) and the `loomcycle-worker` tag | the release this directory was written for |
-| `LOOMCYCLE_WS_WORKER_VERSION` | the `loomcycle-ws-worker` tag and the `loomcycle-workspace-browser` session image | the release this directory was written for (`1.178.0`; the worker image exists from `1.171.0`, the filter role from `1.175.0`) |
+| `LOOMCYCLE_WS_WORKER_VERSION` | the `loomcycle-ws-worker` tag and the `loomcycle-workspace-browser` session image | the release this directory was written for (`1.180.0`; the worker image exists from `1.171.0`, the filter role from `1.175.0`) |
 | `LOOMBOARD_VERSION` | the `ghcr.io/denn-gubsky/loomboard` tag of the hosted board (`X.Y.Z`, no `v`) | the loomboard release this directory was written for |
 
 Put them in a `versions.env` file next to the compose file; the Makefile passes it
@@ -942,7 +942,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
    ```yaml
    services:
      workspace-worker-dev:
-       image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.178.0}
+       image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}
        profiles: [workspace]
        command: [--role, workspace, --id, cloud-ws-dev]   # keep the id: it owns the workspaces on disk
        restart: unless-stopped
@@ -954,7 +954,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
          LOOMCYCLE_WORKER_TOKEN: ${WORKSPACE_WORKER_TOKEN:-}
          LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces-dev
          LOOMCYCLE_WORKSPACE_ENGINE: container
-         LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.178.0}
+         LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}
          LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wsed
          LOOMCYCLE_WORKSPACE_TOOLCHAINS: python,node,go,c,cpp,cmake,make
        volumes:
@@ -972,7 +972,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
          docker-filter-dev:
            condition: service_started
      docker-filter-dev:   # the only holder of the socket for this worker; its own socket volume
-       image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.178.0}
+       image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}
        profiles: [workspace]
        command: [--role, docker-filter, --id, cloud-ws-dev]   # the worker's own id
        restart: unless-stopped
@@ -982,7 +982,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
          LOOMCYCLE_DOCKER_FILTER_LISTEN: unix:///run/docker-filter/docker.sock
          LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces-dev
          LOOMCYCLE_WORKSPACE_ENGINE: container
-         LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.178.0}
+         LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: loomcycle-workspace-dev:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}
          LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wsed
        volumes:
          - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control
