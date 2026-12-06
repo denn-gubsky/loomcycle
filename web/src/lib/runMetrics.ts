@@ -189,14 +189,27 @@ export function contextLevel(pct: number): "ok" | "warn" | "full" {
   return "ok";
 }
 
-/** Compact a token count: 942, 1.2k, 48k, 1.3M. */
-export function formatCount(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 1_000_000) return (n / 1000).toFixed(n < 10_000 ? 1 : 0) + "k";
-  return (n / 1_000_000).toFixed(1) + "M";
+/** Formats a number in the reader's language (useFormat().number); the
+ *  default is English with no digit grouping, which is what toFixed gave. */
+export type NumberFormat = (n: number, opts?: Intl.NumberFormatOptions) => string;
+
+const englishNumber: NumberFormat = (n, opts) =>
+  new Intl.NumberFormat("en", { useGrouping: false, ...opts }).format(n);
+
+/** `digits` fixed decimals, as toFixed, in the reader's decimal mark. */
+export function fixed(n: number, digits: number, num: NumberFormat = englishNumber): string {
+  return num(n, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
+}
+
+/** Compact a token count: 942, 1.2k, 48k, 1.3M (1,2k in Ukrainian). The k and
+ *  M suffixes stay as they are in every language, as on the loomboard HUD. */
+export function formatCount(n: number, num: NumberFormat = englishNumber): string {
+  if (n < 1000) return fixed(n, 0, num);
+  if (n < 1_000_000) return fixed(n / 1000, n < 10_000 ? 1 : 0, num) + "k";
+  return fixed(n / 1_000_000, 1, num) + "M";
 }
 
 /** A tokens-per-second figure for display: one decimal below 100, whole above. */
-export function formatRate(r: number): string {
-  return r < 100 ? r.toFixed(1) : String(Math.round(r));
+export function formatRate(r: number, num: NumberFormat = englishNumber): string {
+  return r < 100 ? fixed(r, 1, num) : fixed(Math.round(r), 0, num);
 }
