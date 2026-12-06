@@ -49,11 +49,11 @@ export const integrations: Translations<typeof en> = {
   "integrations.family.webhooks.new": "+ Новий вебхук",
   "integrations.family.a2a-server-cards": "картки сервера A2A",
   "integrations.family.a2a-server-cards.about":
-    "Що це середовище виконання відкриває партнерам A2A: агентів, яких воно обслуговує, і як автентифікуються абоненти.",
+    "Що це середовище виконання відкриває вузлам A2A: агентів, яких воно обслуговує, і як автентифікуються абоненти.",
   "integrations.family.a2a-server-cards.new": "+ Нова картка сервера A2A",
   "integrations.family.a2a-agents": "агенти A2A",
   "integrations.family.a2a-agents.about":
-    "Віддалені партнери A2A, яких можуть викликати тутешні агенти, з їхньою карткою, кінцевою точкою та обліковими даними.",
+    "Віддалені вузли A2A, до яких можуть звертатися тутешні агенти, з їхньою карткою, кінцевою точкою та обліковими даними.",
   "integrations.family.a2a-agents.new": "+ Новий агент A2A",
   "integrations.family.memory-backends": "сховища пам’яті",
   "integrations.family.memory-backends.about":

@@ -38,7 +38,7 @@ export const integrationEdit: Translations<typeof en> = {
   "integrations.edit.addRow": "+ добавить строку",
   "integrations.edit.commaSeparated": "{key} (через запятую)",
   "integrations.edit.apiKeyEnvHint":
-    "— НАЗВАНИЕ переменной окружения с токеном партнера (с префиксом LOOMCYCLE_ или известный ключ; никогда не значение секрета)",
+    "— НАЗВАНИЕ переменной окружения с токеном узла (с префиксом LOOMCYCLE_ или известный ключ; никогда не значение секрета)",
   "integrations.edit.envPatternHint": "— если задано, должно содержать {token}",
   "integrations.edit.baseUrlInvalid": "config.base_url должен быть корректным http(s) URL с хостом.",
   "integrations.edit.baseUrlNotHttp": "config.base_url должен быть http(s) URL с хостом.",
@@ -137,19 +137,19 @@ export const integrationEdit: Translations<typeof en> = {
   "integrations.edit.a2a.err.endpointInvalid": "endpoint должен быть корректным http(s) URL.",
 
   "integrations.edit.mb.kind": "тип",
-  "integrations.edit.mb.remote": "{value} (партнерский loomcycle)",
+  "integrations.edit.mb.remote": "{value} (удаленный узел loomcycle)",
   "integrations.edit.mb.prefixPatternHint": "— ОБЯЗАТЕЛЬНО содержит {token}",
-  "integrations.edit.mb.err.baseUrlRequired": "kind=remote требует config.base_url (партнерский loomcycle).",
+  "integrations.edit.mb.err.baseUrlRequired": "kind=remote требует config.base_url (удаленный узел loomcycle).",
   "integrations.edit.mb.err.sharedPrefixRemote":
-    "shared_key_with_prefix не поддерживается для kind=remote (у API поиска партнера нет параметра префикса ключа); используйте key_per_tenant.",
+    "shared_key_with_prefix не поддерживается для kind=remote (у API поиска удаленного узла нет параметра префикса ключа); используйте key_per_tenant.",
   "integrations.edit.mb.err.prefixToken":
     "tenancy_strategy.prefix_pattern должен содержать {token} (префикс — единственный механизм изоляции тенантов).",
 
   "integrations.edit.ds.trust": "доверие",
   "integrations.edit.ds.trustHint":
-    "— {proposed}: получение данных подает утверждения партнера здесь на проверку; {asserted}: они действуют так, как их утверждает партнер",
+    "— {proposed}: получение данных подает утверждения удаленного узла здесь на проверку; {asserted}: они действуют так, как их утверждает узел",
   "integrations.edit.ds.proposedDefault": "{value} (по умолчанию)",
-  "integrations.edit.ds.err.baseUrlRequired": "config.base_url обязателен (партнерский loomcycle).",
+  "integrations.edit.ds.err.baseUrlRequired": "config.base_url обязателен (удаленный узел loomcycle).",
 
   "integrations.edit.server.static": "Элемент с этим названием определен в yaml. Выберите другое название.",
   "integrations.edit.server.noVersion": "Для этого названия не найдено ни одной версии. Воспользуйтесь «Создать» вместо «Редактировать».",
