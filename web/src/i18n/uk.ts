@@ -9,5 +9,6 @@ import { access } from "./uk/access";
 import { system } from "./uk/system";
 import { agents } from "./uk/agents";
 import { knowledge } from "./uk/knowledge";
+import { channels } from "./uk/channels";
 
-export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge };
+export const messages = { ...shell, ...nav, ...runs, ...cost, ...access, ...system, ...agents, ...knowledge, ...channels };
