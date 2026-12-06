@@ -716,6 +716,8 @@ export type {
   FileCapturedInfo,
   TranscriptionInfo,
   SurfaceInfo,
+  WorkspaceStateInfo,
+  WorkspaceSurfaceState,
   // RFC HI: a workspace page's state, lease and frame
   ExposureState,
   ExposureList,

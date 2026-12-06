@@ -5700,6 +5700,16 @@ func replayTranscript(events []store.Event) []providers.Message {
 			flushAssistant()
 			flushPendingTools()
 			messages = append(messages, providers.Message{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: pe.ChildrenNote.Text}}})
+		case rowWorkspaceNote:
+			// The runtime's note about the run's workspaces lost or ready
+			// again, a user turn of its own as the live run appended it.
+			note := workspaceNoteOf(ev.Payload)
+			if note == "" {
+				continue
+			}
+			flushAssistant()
+			flushPendingTools()
+			messages = append(messages, loop.WorkspaceNoteTurn(note))
 		case string(providers.EventHookDecision):
 			// Two hook decisions put text into the conversation, and each one's
 			// event is the only record of it: an agent_stop block sent the model
@@ -5802,7 +5812,7 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 		// and adapter consumers can parse it directly. The Event field
 		// stays minimal (just the Type) for these.
 		switch ev.Type {
-		case "user_input", "system_prompt", rowChannelListen, rowChannelUnlisten, rowChannelInput:
+		case "user_input", "system_prompt", rowChannelListen, rowChannelUnlisten, rowChannelInput, rowWorkspaceNote:
 			te.Event = providers.Event{Type: providers.EventType(ev.Type)}
 			te.Payload = append(json.RawMessage(nil), ev.Payload...)
 		default:
@@ -7403,6 +7413,8 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		MoveForQueue:           s.queueMoveFn(def, subRunCfg.Routing, subRunID, tenantFromCtx(ctx), parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted),
 		Hooks:                  s.hookDispatcher,
 		MaxSameProviderRetries: s.retryAttemptsForAgent(def, parentTier),
+		// A sub-agent's workspaces are its own run's: it is told of them.
+		WorkspaceNote: s.workspaceNoteFor(subRunID),
 	}
 	// A refusal of the operator's own key: the provider leaves routing if its probe agrees.
 	opts.ReportOperatorKeyRefusal = s.operatorKeyRefusalFn()

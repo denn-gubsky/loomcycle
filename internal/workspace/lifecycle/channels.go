@@ -222,9 +222,11 @@ func (m *Manager) SetLostNotifier(fn LostNotifier) { m.lostNotice.Store(&fn) }
 // or at its worker's attach (dispatch's markAbsentLost): the one caller whose
 // set won, so of several replicas only one closes the pages and publishes
 // lost. A lost the store cannot take is logged: the agent then learns it
-// when the workspace refuses its next op.
+// when the workspace refuses its next op. Its run is told workspace_lost
+// whether or not the workspace showed a page.
 func (m *Manager) markedLost(ctx context.Context, r store.WorkspaceRow) {
-	m.closeLostPages(ctx, r)
+	pages := m.closeLostPages(ctx, r)
+	m.tellState(ctx, r, store.WorkspaceLost, pages)
 	if r.Channels == nil || len(*r.Channels) == 0 {
 		return
 	}

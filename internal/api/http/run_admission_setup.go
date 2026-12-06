@@ -587,6 +587,7 @@ func (a *runAdmission) buildOptions() {
 		CloseSteerIfEmpty:   a.closeSteer,
 		OnChannel:           a.listener.onChannel, // RFC HL §1
 		ChannelBacklog:      a.listener.backlog,
+		WorkspaceNote:       s.workspaceNoteFor(a.runID),        // its workspaces lost or ready again
 		IdleTimeout:         s.cfg().Env.InteractiveIdleTimeout, // top-level only: sub-agents start elsewhere, with their own lifecycle
 		IdleExtend:          idleExtend,                         // a leased page or a linked application keeps the parked run
 		Effort:              a.effort,

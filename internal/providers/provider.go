@@ -881,6 +881,20 @@ const (
 	// On the run's own stream when the run closed it; otherwise appended to
 	// the run's transcript, which a re-attached stream reads.
 	EventSurfaceClosed EventType = "surface_closed"
+	// EventWorkspaceLost reports that a workspace the run owns was lost: its
+	// worker went away, and its commands and pages fail until it is ready
+	// again. WorkspaceState carries its name and the pages it showed, each
+	// with whether it stayed live; a page that closed also gets its own
+	// surface_closed, reason lost. Sent whether or not the workspace showed
+	// a page, once per lost (a second lost before ready sends nothing). On
+	// the run's own stream when the run marked it; otherwise (a sweep, a
+	// worker's attach) appended to the run's transcript, which a re-attached
+	// stream reads. The run's next model call carries a line saying so.
+	EventWorkspaceLost EventType = "workspace_lost"
+	// EventWorkspaceReady reports that a lost workspace the run owns is ready
+	// again: its worker came back with it. WorkspaceState carries its name
+	// and the pages still live. Delivered as EventWorkspaceLost is.
+	EventWorkspaceReady EventType = "workspace_ready"
 
 	// EventTranscription reports one transcription a File tool call made: OCR of
 	// a scanned document or image, or speech-to-text of a recording (RFC FG).
@@ -1154,6 +1168,10 @@ type Event struct {
 	// Surface carries the payload on EventSurface and EventSurfaceClosed
 	// (RFC GW D24). Nil on all other event types.
 	Surface *SurfaceInfo `json:"surface,omitempty"`
+
+	// WorkspaceState carries the payload on EventWorkspaceLost and
+	// EventWorkspaceReady. Nil on all other event types.
+	WorkspaceState *WorkspaceStateInfo `json:"workspace_state,omitempty"`
 
 	// Transcription carries the structured payload on EventTranscription
 	// (RFC FG). Nil on all other event types.
@@ -2018,6 +2036,30 @@ type SurfaceInfo struct {
 	// Fluid is the FluidUI protocol version when the page is a surface the
 	// runtime's shell draws (RFC HM §8); 0, and absent, for any other page.
 	Fluid int `json:"fluid,omitempty"`
+}
+
+// WorkspaceStateInfo is the payload on EventWorkspaceLost and
+// EventWorkspaceReady: a workspace of the run that was lost or is ready
+// again. Only what the run already knows: never a credential, a host path or
+// a worker's address.
+type WorkspaceStateInfo struct {
+	// Workspace is the workspace's name, the run's label for it.
+	Workspace string `json:"workspace"`
+	// Surfaces are the pages it showed (absent when it showed none).
+	Surfaces []WorkspaceSurfaceState `json:"surfaces,omitempty"`
+}
+
+// WorkspaceSurfaceState is one page of a workspace on EventWorkspaceLost and
+// EventWorkspaceReady.
+type WorkspaceSurfaceState struct {
+	// ExposureID names the page, as EventSurface did.
+	ExposureID string `json:"exposure_id"`
+	// PageKept: the page is still live. On workspace_lost, a page whose
+	// surface channels could not be dropped stays live instead of closing
+	// (its link's refusal stands; the idle sweep closes it later); false is
+	// a page that closed, with its own surface_closed. On workspace_ready,
+	// every page listed is live.
+	PageKept bool `json:"page_kept"`
 }
 
 // HostWideningEventInfo is the structured payload on EventHostWidened

@@ -203,3 +203,10 @@ you must answer at once as `wake`; the rest reach you with your next turn.
 The `workspace` grant with `surface`, `open`, `link` and `expose`, and the
 operator's `workspace.surface`, `workspace.link` and `workspace.expose` on. A surface lives in its workspace: releasing the
 workspace, or your run's end, closes it.
+
+If the workspace's worker goes away, the workspace is lost and the page is
+not served; your next turn carries the runtime's line "Workspace <name> was
+lost: …", and "Workspace <name> is ready again." when the worker comes back
+with it. The surface normally closes when its workspace is lost; if its
+channels could not be dropped it stays open instead, and serves again once
+the workspace is ready.

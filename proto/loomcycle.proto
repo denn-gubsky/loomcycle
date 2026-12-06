@@ -2021,6 +2021,29 @@ message Event {
   // a gRPC client saw these events with no fields at all. Nil on every other
   // event type.
   ChannelEventInfo channel = 28;
+
+  // workspace_state carries the payload on type=workspace_lost frames (a
+  // workspace the run owns was lost: its worker went away) and
+  // type=workspace_ready frames (it is ready again). Sent whether or not the
+  // workspace showed a page. SERVER-generated. Nil on every other event type.
+  WorkspaceStateInfo workspace_state = 29;
+}
+
+// WorkspaceStateInfo is the payload on type=workspace_lost and
+// type=workspace_ready frames. Mirrors providers.WorkspaceStateInfo: never a
+// credential, a host path or a worker's address.
+message WorkspaceStateInfo {
+  string workspace = 1;                         // the workspace's name in its run
+  repeated WorkspaceSurfaceState surfaces = 2;  // the pages it showed; empty when none
+}
+
+// WorkspaceSurfaceState is one page of a workspace on workspace_lost and
+// workspace_ready. page_kept: the page is still live. On workspace_lost a
+// page whose surface channels could not be dropped stays live; false is a
+// page that closed (it also gets surface_closed, reason lost).
+message WorkspaceSurfaceState {
+  string exposure_id = 1;
+  bool page_kept = 2;
 }
 
 // ChannelEventInfo is the type=channel_publish / channel_delivery payload.

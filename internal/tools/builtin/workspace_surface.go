@@ -32,21 +32,46 @@ func surfaceOpened(name string, id, title, kind string, idle time.Duration) prov
 // run's: a sub-agent's stream is its own (RFC GW D24, the run's stream).
 func SurfaceNotifier(st store.Store) lifecycle.SurfaceNotifier {
 	return func(ctx context.Context, ownerRunID string, c lifecycle.SurfaceClosed) {
-		ev := providers.Event{Type: providers.EventSurfaceClosed,
-			Surface: &providers.SurfaceInfo{ExposureID: c.ExposureID, Reason: c.Reason}}
-		if tools.HasEventEmitter(ctx) && tools.RunID(ctx) == ownerRunID {
-			tools.EventEmitter(ctx)(ev)
-			return
+		tellRun(ctx, st, ownerRunID, providers.Event{Type: providers.EventSurfaceClosed,
+			Surface: &providers.SurfaceInfo{ExposureID: c.ExposureID, Reason: c.Reason}})
+	}
+}
+
+// WorkspaceStateNotifier tells a run that one of its workspaces was lost or
+// is ready again (workspace_lost, workspace_ready), whether or not it showed
+// a page, delivered as SurfaceNotifier delivers surface_closed. The appended
+// row is also what the run's next model call reads its line from
+// (WorkspaceNoteLines), so a run on another replica, or resumed, is told too.
+func WorkspaceStateNotifier(st store.Store) lifecycle.WorkspaceStateNotifier {
+	return func(ctx context.Context, ownerRunID string, c lifecycle.WorkspaceStateChange) {
+		typ := providers.EventWorkspaceLost
+		if c.State == store.WorkspaceReady {
+			typ = providers.EventWorkspaceReady
 		}
-		if st == nil || ownerRunID == "" {
-			return
+		info := &providers.WorkspaceStateInfo{Workspace: c.Name}
+		for _, s := range c.Surfaces {
+			info.Surfaces = append(info.Surfaces, providers.WorkspaceSurfaceState{ExposureID: s.ExposureID, PageKept: s.Kept})
 		}
-		payload, err := json.Marshal(ev)
-		if err != nil {
-			return
-		}
-		if err := st.AppendEvent(context.WithoutCancel(ctx), ownerRunID, string(ev.Type), payload); err != nil {
-			slog.WarnContext(ctx, "workspace: cannot record a page's close on its run", "run_id", ownerRunID, "err", err)
-		}
+		tellRun(ctx, st, ownerRunID, providers.Event{Type: typ, WorkspaceState: info})
+	}
+}
+
+// tellRun puts ev on run ownerRunID's own stream when the caller is that run
+// (its stream also records it), and otherwise appends it to the run's
+// transcript.
+func tellRun(ctx context.Context, st store.Store, ownerRunID string, ev providers.Event) {
+	if tools.HasEventEmitter(ctx) && tools.RunID(ctx) == ownerRunID {
+		tools.EventEmitter(ctx)(ev)
+		return
+	}
+	if st == nil || ownerRunID == "" {
+		return
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	if err := st.AppendEvent(context.WithoutCancel(ctx), ownerRunID, string(ev.Type), payload); err != nil {
+		slog.WarnContext(ctx, "workspace: cannot record a workspace's change on its run", "run_id", ownerRunID, "event", ev.Type, "err", err)
 	}
 }

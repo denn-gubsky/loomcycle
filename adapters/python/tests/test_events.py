@@ -17,6 +17,8 @@ from loomcycle.events import (
     FileCapturedInfo,
     SurfaceInfo,
     TranscriptionInfo,
+    WorkspaceStateInfo,
+    WorkspaceSurfaceState,
 )
 from loomcycle._generated import loomcycle_pb2 as pb
 
@@ -152,6 +154,36 @@ def test_surface_events_unwrap_the_page():
     )
     assert closed.surface == SurfaceInfo(exposure_id="x1", reason="idle")
     assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).surface is None
+
+
+def test_workspace_state_events_unwrap_the_workspace():
+    # A workspace the run owns was lost, then is ready again; a page whose
+    # surface channels could not be dropped stayed live (page_kept).
+    lost = AgentEvent._from_proto(
+        pb.Event(
+            type="workspace_lost",
+            workspace_state=pb.WorkspaceStateInfo(
+                workspace="game",
+                surfaces=[
+                    pb.WorkspaceSurfaceState(exposure_id="x1", page_kept=True),
+                    pb.WorkspaceSurfaceState(exposure_id="x2"),
+                ],
+            ),
+        )
+    )
+    assert lost.type == "workspace_lost"
+    assert lost.workspace_state == WorkspaceStateInfo(
+        workspace="game",
+        surfaces=(
+            WorkspaceSurfaceState(exposure_id="x1", page_kept=True),
+            WorkspaceSurfaceState(exposure_id="x2", page_kept=False),
+        ),
+    )
+    ready = AgentEvent._from_proto(
+        pb.Event(type="workspace_ready", workspace_state=pb.WorkspaceStateInfo(workspace="game"))
+    )
+    assert ready.workspace_state == WorkspaceStateInfo(workspace="game")
+    assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).workspace_state is None
 
 
 def test_file_captured_event_unwraps_the_record():

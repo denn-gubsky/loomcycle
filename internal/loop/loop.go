@@ -110,6 +110,13 @@ type RunOptions struct {
 	// another reason — an operator's turn or a waking delivery ending a park —
 	// and appends them before that turn's first model call.
 	ChannelBacklog func(context.Context) []steer.Message
+	// WorkspaceNote, when set, returns the runtime's note about the run's
+	// workspaces lost or ready again since the last note it returned, one
+	// line per workspace, already recorded so a resume replays it; "" when
+	// there is none. The loop asks before every model call and appends a
+	// note as its own user turn, as a children note: the runtime's words,
+	// not the operator's.
+	WorkspaceNote func(context.Context) string
 	// CloseSteerIfEmpty, when non-nil, closes SteerQueue to new messages if
 	// nothing is waiting in it, atomically with respect to a push, and reports
 	// whether it did. A run that is finishing (not interactive, not held)
@@ -3846,6 +3853,7 @@ func (s *runState) iteration(ctx context.Context, iter int) loopExit {
 	}
 
 	s.takeBoundaryInput()
+	s.messages = s.opts.appendWorkspaceNote(iterCtx, s.messages)
 
 	// Auto / self-requested context distillation — also a clean boundary
 	// (drainSteer ran; no tool cycle is mid-flight). Fires when the agent asked

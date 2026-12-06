@@ -215,6 +215,29 @@ class SurfaceInfo:
 
 
 @dataclass(frozen=True)
+class WorkspaceSurfaceState:
+    """One page of a workspace on ``workspace_lost`` / ``workspace_ready``.
+    ``page_kept``: the page is still live. On ``workspace_lost`` a page whose
+    surface channels could not be dropped stays live; ``False`` is a page that
+    closed (it also gets ``surface_closed``, reason ``lost``)."""
+
+    exposure_id: str
+    page_kept: bool = False
+
+
+@dataclass(frozen=True)
+class WorkspaceStateInfo:
+    """Structured payload on ``workspace_lost`` and ``workspace_ready`` events:
+    a workspace the run owns was lost (its worker went away) or is ready
+    again, whether or not it showed a page. Never a credential, a host path or
+    a worker's address. Mirrors ``providers.WorkspaceStateInfo`` on the Go
+    side."""
+
+    workspace: str
+    surfaces: tuple = ()  # WorkspaceSurfaceState, the pages it showed
+
+
+@dataclass(frozen=True)
 class InterruptionInfo:
     """Structured payload on ``interruption_pending`` events: the question a
     run asked (RFC HG D6). With ``options``, an answer must be one of them
@@ -474,6 +497,7 @@ class AgentEvent:
     file: Optional[FileCapturedInfo] = None
     transcription: Optional[TranscriptionInfo] = None
     surface: Optional[SurfaceInfo] = None
+    workspace_state: Optional[WorkspaceStateInfo] = None
     interruption: Optional[InterruptionInfo] = None
     channel: Optional[ChannelEventInfo] = None
     admission: Optional[AdmissionInfo] = None
@@ -628,6 +652,16 @@ class AgentEvent:
                 reason=s.reason,
                 fluid=s.fluid,
             )
+        wst: Optional[WorkspaceStateInfo] = None
+        if ev.HasField("workspace_state"):
+            w = ev.workspace_state
+            wst = WorkspaceStateInfo(
+                workspace=w.workspace,
+                surfaces=tuple(
+                    WorkspaceSurfaceState(exposure_id=p.exposure_id, page_kept=p.page_kept)
+                    for p in w.surfaces
+                ),
+            )
         intr: Optional[InterruptionInfo] = None
         if ev.HasField("interruption"):
             q = ev.interruption
@@ -726,6 +760,7 @@ class AgentEvent:
             file=fc,
             transcription=tr,
             surface=sf,
+            workspace_state=wst,
             interruption=intr,
             channel=ch,
             admission=adm,

@@ -392,18 +392,21 @@ func (m *Manager) dropExposures(ctx context.Context, r store.WorkspaceRow) {
 // closeLostPages closes the pages of a workspace whose worker went away,
 // telling its run surface_closed with the reason lost (ruling Q6). The
 // route already refuses a workspace that is not ready; this tells the run
-// and closes the rows.
-func (m *Manager) closeLostPages(ctx context.Context, r store.WorkspaceRow) {
-	m.dropExposuresAs(ctx, r, SurfaceLost)
+// and closes the rows. It returns each page the workspace showed and
+// whether it stayed live, for the run's workspace_lost.
+func (m *Manager) closeLostPages(ctx context.Context, r store.WorkspaceRow) []SurfaceState {
+	return m.dropExposuresAs(ctx, r, SurfaceLost)
 }
 
-// dropExposuresAs closes r's exposures, telling its run why.
-func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, reason string) {
+// dropExposuresAs closes r's exposures, telling its run why. It returns
+// each exposure it found and whether that page is still live after it.
+func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, reason string) []SurfaceState {
 	list, err := m.store.WorkspaceExposureListByWorkspace(ctx, r.TenantID, r.ID)
 	if err != nil {
 		m.log.Warn("cannot list a released workspace's exposures", "workspace_id", r.ID, "err", err)
-		return
+		return nil
 	}
+	pages := make([]SurfaceState, 0, len(list))
 	for _, e := range list {
 		ok, err := m.closeExposure(ctx, r.TenantID, e, reason, m.now())
 		if errors.Is(err, errSurfaceChannelsKept) && reason == SurfaceLost {
@@ -416,6 +419,7 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 			// serves no page then) and after; the idle sweep retries the
 			// drop and closes it once the drop goes through.
 			m.log.Warn("cannot drop a lost workspace's surface channels; its page stays live until a later close drops them", "exposure_id", e.ID, "err", err)
+			pages = append(pages, SurfaceState{ExposureID: e.ID, Kept: true})
 			continue
 		}
 		if errors.Is(err, errSurfaceChannelsKept) {
@@ -426,13 +430,17 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 			ok, err = m.store.WorkspaceExposureClose(ctx, r.TenantID, e.ID, reason, m.now())
 		}
 		if err != nil {
+			// The row could not be closed: it reads live still.
 			m.log.Warn("cannot close a released workspace's exposure", "exposure_id", e.ID, "err", err)
+			pages = append(pages, SurfaceState{ExposureID: e.ID, Kept: true})
 			continue
 		}
+		pages = append(pages, SurfaceState{ExposureID: e.ID})
 		if ok {
 			m.tellClosed(ctx, r, e, reason)
 		}
 	}
+	return pages
 }
 
 // closeExposure closes live page e of tenantID for reason. A FluidUI
