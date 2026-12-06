@@ -26,7 +26,7 @@ export default function ErrorNotice({ error }: { error: unknown }) {
               <li key={i}>
                 {t.rich("error.deniedBy", {
                   acl: <code>{r.acl}</code>,
-                  version: r.version ? <span className="settings-muted"> v{r.version}</span> : "",
+                  version: r.version ? <span className="settings-muted"> {/* i18n-allow: version mark */}v{r.version}</span> : "",
                   rule: String(r.rule),
                 })}
               </li>

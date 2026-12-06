@@ -208,10 +208,10 @@ export default function LanesView() {
         {view?.kind === "uncapped" && (
           <p className="console-tree-note">
             {t.rich("system.lanes.uncapped", {
-              maxConcurrent: <code>max_concurrent</code>,
-              lanes: <code>lanes</code>,
-              maxModels: <code>max_models_in_flight</code>,
-              providers: <code>providers.&lt;id&gt;</code>,
+              maxConcurrent: <code>{/* i18n-allow: config key */}max_concurrent</code>,
+              lanes: <code>{/* i18n-allow: config key */}lanes</code>,
+              maxModels: <code>{/* i18n-allow: config key */}max_models_in_flight</code>,
+              providers: <code>{/* i18n-allow: config key */}providers.&lt;id&gt;</code>,
             })}
           </p>
         )}
@@ -276,7 +276,7 @@ export default function LanesView() {
 function LanesAbout() {
   const t = useSystemT();
   return (
-    <p className="settings-help">{t.rich("system.lanes.about", { route: <code>GET /v1/_concurrency/stats</code> })}</p>
+    <p className="settings-help">{t.rich("system.lanes.about", { route: <code>{/* i18n-allow: API route */}GET /v1/_concurrency/stats</code> })}</p>
   );
 }
 
@@ -367,7 +367,7 @@ function ProviderDetail({ id, p, onLane }: { id: string; p: ProviderGateStat; on
           <MetaGrid rows={models.map(([model, n]) => [model, t("system.lanes.callCount", { count: n })])} />
         )}
         <p className="settings-help">
-          {t.rich("system.lanes.modelsHelp", { cap: <code>max_models_in_flight</code> })}
+          {t.rich("system.lanes.modelsHelp", { cap: <code>{/* i18n-allow: config key */}max_models_in_flight</code> })}
         </p>
       </div>
     </div>
