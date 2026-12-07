@@ -296,6 +296,9 @@ func (d *Document) expandRollback(ctx context.Context, key sqlmem.ScopeKey, msco
 	if exp.cur, followed, err = d.readCurrentChunks(ctx, key, cur); err != nil {
 		return nil, planReadErr(err)
 	}
+	if err := releaseConceptsInTheirDocument(seq, rel, exp.cur); err != nil {
+		return nil, err
+	}
 	if err := releaseSchemeDocsFollowed(seq, rel, followed); err != nil {
 		return nil, err
 	}
@@ -339,6 +342,35 @@ func (d *Document) expandRollback(ctx context.Context, key sqlmem.ScopeKey, msco
 		}
 	}
 	return exp, nil
+}
+
+// releaseConceptsInTheirDocument refuses a rollback to a release that kept a chunk the
+// ontology still holds in another document: its scheme was moved since (POST
+// /v1/_ontology/schemes/move, RFC GM P1.5 PR7). The rollback restores a chunk only in
+// the document it is in, and the scheme entry's @document alone cannot take a scheme's
+// concepts back, so it would leave them unread. Fails closed with the move that undoes
+// it: the operator moves the scheme back, then plans the rollback again.
+func releaseConceptsInTheirDocument(seq int64, rel *loadedRelease, cur map[string]curChunk) error {
+	ids := make([]string, 0, len(cur))
+	for id := range cur {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		then, ok := rel.docOf[id]
+		if !ok || then == cur[id].doc {
+			continue
+		}
+		back := "to: inline"
+		if _, ok := rel.schemeDocs[then]; ok {
+			back = "to: document with document_id " + then
+		}
+		return connector.WithMessage(connector.ErrOntologyPlanInvalid, "release "+strconv.FormatInt(seq, 10)+" kept chunk "+id+
+			" in document "+then+", and the ontology in force keeps it in document "+cur[id].doc+": its scheme was moved since "+
+			"(POST /v1/_ontology/schemes/move). The rollback restores concepts only in their own document: move the scheme back ("+
+			back+"), then plan the rollback again")
+	}
+	return nil
 }
 
 // releaseSchemeDocsFollowed refuses a rollback to a release whose scheme kept its
