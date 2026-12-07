@@ -79,20 +79,36 @@ func (f *File) copy(ctx context.Context, in fileInput) (tools.Result, error) {
 
 // recordCopies has a copy into a volume record the provenance of each file
 // it writes (RFC HS S1), carrying an upload's columns over from a source in
-// the inbox or a volume; a workspace source has no rows to carry.
+// the inbox or a volume (a workspace source has no rows to carry), and
+// report each on the run's stream as file_stored (S3): a folder copy, one
+// event per file it placed, as many as the copy's file cap allows.
 func (f *File) recordCopies(ctx context.Context, src, dst fileLoc) {
 	l, ok := dst.(*volumeLoc)
-	if !ok || l.inbox || f.Provenance == nil {
+	if !ok || l.inbox {
 		return
 	}
 	s, _ := src.(*volumeLoc)
-	l.written = func(rel, sub, digest, mediaType string) {
+	srcRef := src.Ref()
+	l.written = func(rel, sub, digest, mediaType string, size int64) {
 		var from *provSource
 		if s != nil {
 			from = &provSource{r: s.r, rel: filepath.Join(s.rel, filepath.FromSlash(sub))}
 		}
-		f.recordWritten(ctx, l.r, rel, digest, mediaType, from)
+		w := storedFile{op: "copy", digest: digest, mediaType: mediaType, size: size, fromRef: joinRef(srcRef, sub)}
+		f.recordWritten(ctx, l.r, rel, w, from)
 	}
+}
+
+// joinRef is the reference of sub, a file's path under the copied folder ref
+// ("" for a single file, which is ref itself).
+func joinRef(ref, sub string) string {
+	if sub == "" {
+		return ref
+	}
+	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ":") {
+		return ref + sub
+	}
+	return ref + "/" + sub
 }
 
 // copyBase is the name a copy keeps inside a folder target: the source's
