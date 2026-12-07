@@ -786,6 +786,14 @@ run finishes: `channel.publish` and `memory.set` are wired; `mcp.call` is
 reserved (logged + skipped until an MCP caller is wired, same as the
 scheduler). A hook failure is logged and never affects the run.
 
+A `channel.publish` hook publishes `{webhook_name, run_id, agent_id,
+payload}`. With `include_result: true` it also carries the run's final
+output as `result`: the parsed value when the whole output is one JSON
+value, otherwise the text as a string; past 64 KiB the text is cut (at a
+UTF-8 boundary) and the message adds `result_truncated: true`; no answer
+gives `result: null`. Off by default, so existing hooks publish exactly
+what they did; refused on `memory.set` and `mcp.call`.
+
 ## Triage (admin-gated)
 
 Three endpoints help debug a webhook that's silently failing (the receiver
