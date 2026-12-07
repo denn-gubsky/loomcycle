@@ -419,6 +419,13 @@ jobs:
           check-latest: true
           cache: ${{ runner.environment == 'github-hosted' }}
 
+      # The host-engine egress pass runs npm on the runner itself. A hosted
+      # runner has it; the self-hosted image carries Ubuntu's nodejs, which
+      # does not include npm.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+
       - name: Isolate a session
         env:
           LOOMCYCLE_REQUIRE_DOCKER: "1"
