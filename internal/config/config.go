@@ -3748,6 +3748,14 @@ type ScheduledRunHook struct {
 	Key     string                 `yaml:"key"`     // for kind=memory.set
 	Args    map[string]interface{} `yaml:"args"`    // for kind=mcp.call
 	Payload map[string]interface{} `yaml:"payload"` // for kind=channel.publish + memory.set value
+	// IncludeResult (kind=channel.publish only, RFC HR D17) adds the run's
+	// final output to the published message as `result` (see
+	// internal/hookresult). Off by default, so an existing hook publishes
+	// exactly what it did. The json tag is explicit because a WebhookDef
+	// stores this struct as JSON with its keys checked as written: the
+	// untagged fields above are read in any case, and Go would not find
+	// "include_result" for this one by case-folding.
+	IncludeResult bool `yaml:"include_result,omitempty" json:"include_result,omitempty"`
 }
 
 // A2AServerCard is one entry in the v1.x RFC G `a2a_server_cards:`

@@ -2644,6 +2644,58 @@ scheduled_runs:
 	}
 }
 
+// include_result (RFC HR D17) is valid on channel.publish only: on another
+// kind it would load and do nothing. A channel.publish hook with it loads.
+func TestScheduledRuns_OnCompleteIncludeResultOnlyOnChannelPublish(t *testing.T) {
+	load := func(hook string) error {
+		yamlPath := filepath.Join(t.TempDir(), "c.yaml")
+		body := `
+defaults: { provider: anthropic, model: x }
+agents: {demo: {provider: anthropic, model: x}}
+channels: {done: {scope: global}}
+scheduled_runs:
+  s:
+    agent: demo
+    schedule: "0 6 * * *"
+    user_id: alice
+    prompt: [{role: user, content: [{type: trusted-text, text: "go"}]}]
+    on_complete: [` + hook + `]
+`
+		if err := os.WriteFile(yamlPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(yamlPath)
+		return err
+	}
+	if err := load(`{kind: channel.publish, channel: done, include_result: true}`); err != nil {
+		t.Errorf("channel.publish with include_result: %v", err)
+	}
+	for _, hook := range []string{
+		`{kind: memory.set, scope: agent, key: k, include_result: true}`,
+		`{kind: mcp.call, server: s, tool: t, include_result: true}`,
+	} {
+		err := load(hook)
+		if err == nil || !strings.Contains(err.Error(), "include_result is only valid on kind channel.publish") {
+			t.Errorf("%s: err = %v, want the include_result refusal", hook, err)
+		}
+	}
+}
+
+// The webhook side of the same rule, through the check the yaml load and the
+// WebhookDef tool share.
+func TestCheckOnCompleteChannels_RefusesIncludeResultOffChannelPublish(t *testing.T) {
+	if err := CheckOnCompleteChannels([]ScheduledRunHook{{Kind: "channel.publish", Channel: "done", IncludeResult: true}}); err != nil {
+		t.Errorf("channel.publish with include_result: %v", err)
+	}
+	err := CheckOnCompleteChannels([]ScheduledRunHook{
+		{Kind: "channel.publish", Channel: "done"},
+		{Kind: "memory.set", Scope: "agent", Key: "k", IncludeResult: true},
+	})
+	if err == nil || !strings.Contains(err.Error(), "on_complete[1]: include_result is only valid on kind channel.publish") {
+		t.Errorf("memory.set with include_result: err = %v, want the refusal", err)
+	}
+}
+
 // TestExpandEnvAllowed_Predicate pins the exported predicate the webhook
 // receiver reuses for its verify-secret namespace auto-allow (F23). LOOMCYCLE_*
 // and the known third-party names are allowed; provider keys + arbitrary names
