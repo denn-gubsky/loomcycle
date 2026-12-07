@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -26,7 +26,7 @@ func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 	var lease, closed time.Time
 	if err := sc.Scan(&e.ID, &e.TenantID, &e.UserID, &e.WorkspaceID, &e.Port, &e.Title, &e.Kind,
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
-		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree); err != nil {
+		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData); err != nil {
 		return store.WorkspaceExposure{}, err
 	}
 	e.CreatedAt, e.LastUsedAt = e.CreatedAt.UTC(), e.LastUsedAt.UTC()
@@ -140,10 +140,11 @@ func WorkspaceExposureListByUser(ctx context.Context, q Querier, tenantID, userI
 	return collectExposures(q.Dialect(), rows)
 }
 
-// WorkspaceExposureClose marks a live row closed. Only a live row matches,
-// so a second close keeps the first reason and reports false.
+// WorkspaceExposureClose marks a live row closed and drops its data model
+// in the same write (RFC HR, Privacy). Only a live row matches, so a second
+// close keeps the first reason and reports false.
 func WorkspaceExposureClose(ctx context.Context, q Querier, tenantID, id, reason string, at time.Time) (bool, error) {
-	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET closed_at = ?, closed_reason = ? WHERE tenant_id = ? AND id = ? AND `+exposureLive,
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET closed_at = ?, closed_reason = ?, fluid_data = NULL WHERE tenant_id = ? AND id = ? AND `+exposureLive,
 		q.Dialect().TimeArg(at.UTC()), reason, tenantID, id)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure close: %w", err)
@@ -225,6 +226,26 @@ func WorkspaceExposureSetTree(ctx context.Context, q Querier, tenantID, id strin
 	n, err := q.Exec(ctx, query, args...)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure set tree: %w", err)
+	}
+	return n > 0, nil
+}
+
+// WorkspaceExposureSetData is a compare-and-set on the live row's
+// fluid_data, as WorkspaceExposureSetTree is on fluid_tree: the update
+// matches only while the stored text is still from, and writes no other
+// column.
+func WorkspaceExposureSetData(ctx context.Context, q Querier, tenantID, id string, from, to *string) (bool, error) {
+	query := `UPDATE workspace_exposures SET fluid_data = ? WHERE tenant_id = ? AND id = ? AND ` + exposureLive + ` AND `
+	args := []any{to, tenantID, id}
+	if from == nil {
+		query += `fluid_data IS NULL`
+	} else {
+		query += `fluid_data = ?`
+		args = append(args, *from)
+	}
+	n, err := q.Exec(ctx, query, args...)
+	if err != nil {
+		return false, fmt.Errorf("workspace exposure set data: %w", err)
 	}
 	return n > 0, nil
 }

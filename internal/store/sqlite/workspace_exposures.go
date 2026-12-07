@@ -56,3 +56,7 @@ func (s *Store) WorkspaceExposureClearLease(ctx context.Context, tenantID, id st
 func (s *Store) WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
 	return sqlshared.WorkspaceExposureSetTree(ctx, s.shared(), tenantID, id, from, to)
 }
+
+func (s *Store) WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
+	return sqlshared.WorkspaceExposureSetData(ctx, s.shared(), tenantID, id, from, to)
+}

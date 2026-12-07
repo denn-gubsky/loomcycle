@@ -47,6 +47,12 @@ type WorkspaceExposure struct {
 	// surface. The fluid package reads and writes it; the store keeps it
 	// as text.
 	FluidTree *string
+	// FluidData is the surface's data model (RFC HR §1, D5): a JSON object
+	// {rev, values} its nodes bind to by JSON Pointer, with a revision of
+	// its own, so a data write never moves the tree. nil is no data. The
+	// fluid package reads and writes it; the store keeps it as text and
+	// drops it when the page closes (RFC HR, Privacy).
+	FluidData *string
 }
 
 // Live reports whether the page has not closed.
@@ -86,7 +92,9 @@ type WorkspaceExposureStore interface {
 	WorkspaceExposureListByUser(ctx context.Context, tenantID, userID string) ([]WorkspaceExposure, error)
 	// WorkspaceExposureClose marks the tenant's live exposure closed at at,
 	// for reason, and reports whether it was live. A closed row is never
-	// reopened.
+	// reopened. Its data model is dropped in the same write (RFC HR,
+	// Privacy): it may hold a person's private values, and no reader serves
+	// a closed page; the tree is kept, as before.
 	WorkspaceExposureClose(ctx context.Context, tenantID, id, reason string, at time.Time) (bool, error)
 	// WorkspaceExposureExtendLease sets the live exposure's lease to end at
 	// until, unless it already ends later: the lease is the latest expiry
@@ -113,6 +121,15 @@ type WorkspaceExposureStore interface {
 	// whether it wrote; false when the tree is no longer from, or the
 	// tenant has no live exposure of this id. to nil clears the tree.
 	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	// WorkspaceExposureSetData replaces the live exposure's FluidUI data
+	// model with to, only if it still holds from (nil is none), as
+	// WorkspaceExposureSetTree does for the tree: the agent, the feeds and
+	// a workspace program write it, and a losing writer re-reads and
+	// applies its ops again rather than overwriting the winner (RFC HR,
+	// Storage). It never touches the tree, nor SetTree the data. It
+	// reports whether it wrote; false when the data is no longer from, or
+	// the tenant has no live exposure of this id. to nil clears the data.
+	WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 }
 
 // ErrExposureLimit is an exposure refused because its workspace holds the

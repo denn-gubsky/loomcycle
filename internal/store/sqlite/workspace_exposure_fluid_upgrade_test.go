@@ -77,3 +77,56 @@ func TestWorkspaceExposureFluid_AnUpgradedTableReadsNoTreeAndTakesOne(t *testing
 		t.Fatalf("after reopening = %v, %v; want the tree", got.FluidTree, err)
 	}
 }
+
+// TestWorkspaceExposureFluidData_AnUpgradedSurfaceKeepsItsTreeAndTakesData
+// — on a database written by RFC HM (fluid_tree, no fluid_data), the column
+// pass adds fluid_data: a surface reads back with its tree and no data,
+// takes data by compare-and-set from none without its tree moving, and a
+// second open (the ALTER run again) keeps both.
+func TestWorkspaceExposureFluidData_AnUpgradedSurfaceKeepsItsTreeAndTakesData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	seed, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixNano()
+	ddl := legacyExposuresDDL[:len(legacyExposuresDDL)-len("\n)")] + ",\n\tfluid_tree TEXT\n)"
+	if _, err := seed.Exec(ddl); err != nil {
+		t.Fatalf("RFC HM schema: %v", err)
+	}
+	tree := `{"rev":1,"root":{"id":"a","type":"text"}}`
+	if _, err := seed.Exec(`INSERT INTO workspace_exposures (id, tenant_id, user_id, workspace_id, port, created_at, last_used_at, fluid_tree)
+		VALUES ('ex_old', 'acme', 'alice', 'ws1', 8790, ?, ?, ?)`, now, now, tree); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open on an RFC HM DB must migrate it, got: %v", err)
+	}
+	old, err := st.WorkspaceExposureGet(ctx, "acme", "ex_old")
+	if err != nil || old.FluidData != nil || old.FluidTree == nil || *old.FluidTree != tree {
+		t.Fatalf("the RFC HM row after upgrade = tree %v, data %v, %v; want its tree and no data", old.FluidTree, old.FluidData, err)
+	}
+	data := `{"rev":1,"values":{"t":20}}`
+	if ok, err := st.WorkspaceExposureSetData(ctx, "acme", "ex_old", nil, &data); err != nil || !ok {
+		t.Fatalf("set data on the upgraded row = %v, %v", ok, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := Open(path)
+	if err != nil {
+		t.Fatalf("a second open of the upgraded DB: %v", err)
+	}
+	defer func() { _ = again.Close() }()
+	got, err := again.WorkspaceExposureGet(ctx, "acme", "ex_old")
+	if err != nil || got.FluidData == nil || *got.FluidData != data || got.FluidTree == nil || *got.FluidTree != tree {
+		t.Fatalf("after reopening = tree %v, data %v, %v; want both", got.FluidTree, got.FluidData, err)
+	}
+}
