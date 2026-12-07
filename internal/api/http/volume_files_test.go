@@ -372,6 +372,47 @@ func TestVolumeFile_ARestrictedTokenNeedsTheVolumeFilesSurface(t *testing.T) {
 	wantNotFound(t, "granted, another's file", f.do(t, "GET", volURL("docs", "b.pdf"), volTokVolumeFiles, "", nil))
 }
 
+// A writer's right is bound to the bytes its row was written for: a file
+// rewritten in place after the decision and before the serve must not reach
+// the writer. The writer is served the bytes that were hashed, never the
+// new ones.
+func TestVolumeFile_AWriterIsServedTheBytesItWasAllowed(t *testing.T) {
+	f := newVolumeFileFixture(t)
+	orig, swapped := []byte("%PDF-1.7 the writer's"), []byte("%PDF-1.7 someone else")
+	f.write(t, f.docs, "docs", "a.pdf", "acme", "alice", orig)
+	f.srv.volumeFileDecidedHook = func() {
+		// In place: the same inode, truncated and rewritten, as Write or a
+		// workspace would.
+		fh, err := os.OpenFile(filepath.Join(f.docs, "a.pdf"), os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = fh.Write(swapped)
+		_ = fh.Close()
+	}
+	resp := f.do(t, "GET", volURL("docs", "a.pdf"), fileTokOwner, "", nil)
+	if resp.Code != http.StatusOK || resp.Body.String() != string(orig) || resp.Header().Get("X-Loomcycle-SHA256") != sha(orig) {
+		t.Fatalf("writer after an in-place swap = %d %q (sha %s), want the hashed bytes", resp.Code, resp.Body.String(), resp.Header().Get("X-Loomcycle-SHA256"))
+	}
+}
+
+// A file over the copy cap is not copied: its writer is told so (413), and
+// anyone else still gets the opaque 404; an operator of the dynamic volume
+// is served it directly.
+func TestVolumeFile_AFileOverTheCopyCapIsTheOperatorsToServe(t *testing.T) {
+	f := newVolumeFileFixture(t)
+	f.srv.cfg().Env.FileMaxBytes = 8
+	f.write(t, f.docs, "docs", "big.pdf", "acme", "alice", []byte("%PDF-1.7 more than eight bytes"))
+	if resp := f.do(t, "GET", volURL("docs", "big.pdf"), fileTokOwner, "", nil); resp.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("the writer = %d %s, want 413", resp.Code, resp.Body.String())
+	}
+	wantNotFound(t, "another member", f.do(t, "GET", volURL("docs", "big.pdf"), fileTokReader, "", nil))
+	if resp := f.do(t, "GET", volURL("docs", "big.pdf"), fileTokOperator, "", nil); resp.Code != http.StatusOK {
+		t.Errorf("the tenant operator = %d %s", resp.Code, resp.Body.String())
+	}
+}
+
 // A download the audit cannot record is not served.
 func TestVolumeFile_ADownloadTheAuditCannotRecordIsRefused(t *testing.T) {
 	f := newVolumeFileFixture(t)

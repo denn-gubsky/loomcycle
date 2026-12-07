@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -112,6 +113,26 @@ func mayDownloadVolumeFile(p auth.Principal, hasP, static bool, row store.FilePr
 		(row.Source == store.FileProvenanceSourceClient && row.UploadedBy == p.Subject)
 }
 
+// hashDecides reports whether mayDownloadVolumeFile's answer for p rests on
+// the file's hash: everyone but an admin, and a tenant operator in its own
+// tenant's dynamic volume, who may read any file there.
+func hashDecides(p auth.Principal, hasP, static bool) bool {
+	if !hasP || p.Legacy || auth.HasScope(p.Scopes, auth.ScopeAdmin) {
+		return false
+	}
+	return auth.OwnRowsOnly(p, hasP) || static
+}
+
+// volumeFileCopyMax is the most copyHashed keeps to serve: the per-file cap
+// of a kept file (LOOMCYCLE_FILE_MAX_BYTES), which is the most a run's keep,
+// copy or render writes.
+func (s *Server) volumeFileCopyMax() int64 {
+	if n := s.cfg().Env.FileMaxBytes; n > 0 {
+		return n
+	}
+	return config.FileMaxBytesDefault
+}
+
 // handleVolumeFile serves the route.
 func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -143,11 +164,25 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 	// The file is hashed before anything is decided: the writer is known
 	// only by a row bound to the bytes. A caller who may not read the file
 	// is told not found whatever the read found.
-	hf, herr := openHashed(root, rel)
+	//
+	// Where the answer rests on the hash (a member, or a tenant operator in a
+	// shared static volume), the bytes are served from a private copy made
+	// while hashing: an in-place write between the decision and the serve
+	// must not hand over bytes the row does not vouch for. A caller who may
+	// read any file of the volume is served the file itself.
+	var hf *hashedFile
+	var herr error
+	if hashDecides(p, hasP, vol.static) {
+		hf, herr = copyHashed(root, rel, s.volumeFileCopyMax())
+	} else {
+		hf, herr = openHashed(root, rel)
+	}
+	if hf != nil && hf.f != nil {
+		defer hf.f.Close()
+	}
 	var row store.FileProvenanceRow
 	live := false
-	if herr == nil {
-		defer hf.f.Close()
+	if herr == nil || herr == errHashedTooLarge {
 		row, live, err = s.liveVolumeProvenance(ctx, tenant, vol.name, rel, hf.digest)
 		if err != nil {
 			slog.ErrorContext(ctx, "volume file: reading the file's provenance failed", "tenant", tenant, "err", err)
@@ -163,6 +198,9 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 	case nil:
 	case errHashedNoFile:
 		notFound()
+		return
+	case errHashedTooLarge:
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "file_too_large", "volume file: the file is larger than LOOMCYCLE_FILE_MAX_BYTES, the most this route copies to serve to its writer; an operator can download it")
 		return
 	case errHashedChanged:
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "volume file: the file changed while it was read; try again")
@@ -192,6 +230,9 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 			writeAuditUnavailable(w)
 			return
 		}
+	}
+	if s.volumeFileDecidedHook != nil {
+		s.volumeFileDecidedHook()
 	}
 	serveDownload(w, r, hf, base, mediaType, origin)
 }

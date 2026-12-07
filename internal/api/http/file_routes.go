@@ -259,6 +259,10 @@ var (
 	errHashedChanged = errors.New("changed while read")
 	// errHashedRead: reading failed part way.
 	errHashedRead = errors.New("read failed")
+	// errHashedTooLarge: copyHashed's file is over its cap. The hashedFile
+	// still carries the digest (and no f), so the caller can decide who is
+	// asking before it answers.
+	errHashedTooLarge = errors.New("over the copy cap")
 )
 
 // openHashed opens rel (slash-separated, already checked by inboxRelPath)
@@ -269,8 +273,70 @@ var (
 // The hash is computed over the open file before it is served, and the file
 // must not change while it is hashed. A writer rewriting the file in place
 // while it streams is not detected; the runtime replaces a file by renaming a
-// new one in, which the open handle does not see.
+// new one in, which the open handle does not see. Where what may be served
+// depends on the hash, use copyHashed.
 func openHashed(root *os.Root, rel string) (*hashedFile, error) {
+	return readHashed(root, rel, nil)
+}
+
+// copyHashed is openHashed that serves a private copy: the bytes are copied
+// into an unlinked temporary file as they are hashed, and that copy is what
+// f reads, so the bytes served are exactly the bytes hashed whatever happens
+// to the file afterwards. For a download whose permission rests on the hash
+// (RFC HS S2: a writer's right is bound to the file's sha256), serving the
+// file itself would let an in-place write between the decision and the
+// serve hand over bytes the caller was never allowed. A file over maxBytes
+// is hashed in full but not kept: errHashedTooLarge, with the digest.
+func copyHashed(root *os.Root, rel string, maxBytes int64) (*hashedFile, error) {
+	tmp, err := os.CreateTemp("", "loomcycle-download-*")
+	if err != nil {
+		return nil, errHashedRead
+	}
+	// Unlinked at once: the open handle is the copy's only name, so nothing
+	// else can open it and it goes when it is closed.
+	_ = os.Remove(tmp.Name())
+	cw := &cappedWriter{w: tmp, left: maxBytes}
+	hf, err := readHashed(root, rel, cw)
+	switch {
+	case err != nil:
+		_ = tmp.Close()
+		return nil, err
+	case cw.over:
+		_ = tmp.Close()
+		return &hashedFile{size: hf.size, head: hf.head, digest: hf.digest}, errHashedTooLarge
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		_ = tmp.Close()
+		return nil, errHashedRead
+	}
+	hf.f = tmp
+	return hf, nil
+}
+
+// cappedWriter writes up to left bytes to w, then drops the rest and marks
+// over (still reporting every byte written, so the hash runs on).
+type cappedWriter struct {
+	w    io.Writer
+	left int64
+	over bool
+}
+
+func (c *cappedWriter) Write(p []byte) (int, error) {
+	if c.over {
+		return len(p), nil
+	}
+	if int64(len(p)) > c.left {
+		c.over = true
+		return len(p), nil
+	}
+	c.left -= int64(len(p))
+	return c.w.Write(p)
+}
+
+// readHashed is openHashed and copyHashed: with copyTo nil it returns the
+// file itself, positioned at its start; else it writes every byte it hashes
+// to copyTo as well and returns with no f, the source closed.
+func readHashed(root *os.Root, rel string, copyTo io.Writer) (*hashedFile, error) {
 	segs := strings.Split(rel, "/")
 	for i := range segs {
 		fi, err := root.Lstat(filepath.Join(segs[:i+1]...))
@@ -291,11 +357,18 @@ func openHashed(root *os.Root, rel string) (*hashedFile, error) {
 		return nil, errHashedNoFile
 	}
 	sum := sha256.New()
+	var dst io.Writer = sum
+	if copyTo != nil {
+		dst = io.MultiWriter(sum, copyTo)
+	}
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
 	head = head[:n]
-	sum.Write(head)
-	if _, err := io.Copy(sum, f); err != nil {
+	if _, err := dst.Write(head); err != nil {
+		_ = f.Close()
+		return nil, errHashedRead
+	}
+	if _, err := io.Copy(dst, f); err != nil {
 		_ = f.Close()
 		return nil, errHashedRead
 	}
@@ -304,11 +377,17 @@ func openHashed(root *os.Root, rel string) (*hashedFile, error) {
 		_ = f.Close()
 		return nil, errHashedChanged
 	}
+	hf := &hashedFile{mod: before.ModTime(), size: before.Size(), head: head, digest: hex.EncodeToString(sum.Sum(nil))}
+	if copyTo != nil {
+		_ = f.Close()
+		return hf, nil
+	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		_ = f.Close()
 		return nil, errHashedRead
 	}
-	return &hashedFile{f: f, mod: before.ModTime(), size: before.Size(), head: head, digest: hex.EncodeToString(sum.Sum(nil))}, nil
+	hf.f = f
+	return hf, nil
 }
 
 // serveDownload serves hf as an attachment named base: typed only from

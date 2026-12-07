@@ -805,6 +805,11 @@ type Server struct {
 	// TestResume_PhasesRunInTheirSecurityOrder,
 	// TestPrepareSubRun_StepsRunInTheirSecurityOrder) record through it.
 	runPhaseHook func(phase string)
+	// volumeFileDecidedHook runs after a volume file download has decided to
+	// serve and before it serves. A test seam only, nil in production:
+	// TestVolumeFile_AWriterIsServedTheBytesItWasAllowed rewrites the file
+	// there.
+	volumeFileDecidedHook func()
 }
 
 // runPhase reports that a RunOnce or resume phase, or a sub-run start step,
