@@ -797,6 +797,9 @@ type mockConnector struct {
 	acceptReq   connector.AcceptOntologyChangeRequest
 	acceptRes   connector.AcceptOntologyChangeResult
 	acceptErr   error
+	moveReq     connector.MoveOntologySchemeRequest
+	moveRes     connector.MoveOntologySchemeResult
+	moveErr     error
 
 	dirTenant      atomic.Value
 	erasureTenant  atomic.Value
@@ -1414,9 +1417,10 @@ func (m *mockConnector) ApplyOntologyRollback(_ context.Context, req connector.A
 	return m.rollbackRes, m.rollbackErr
 }
 
-// MoveOntologyScheme has no gRPC twin; the mock answers nothing.
-func (m *mockConnector) MoveOntologyScheme(context.Context, connector.MoveOntologySchemeRequest) (connector.MoveOntologySchemeResult, error) {
-	return connector.MoveOntologySchemeResult{}, nil
+// MoveOntologyScheme records the request and answers with the configured result.
+func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.MoveOntologySchemeRequest) (connector.MoveOntologySchemeResult, error) {
+	m.moveReq = req
+	return m.moveRes, m.moveErr
 }
 
 // AcceptOntologyChange records the request and answers with the configured result.
