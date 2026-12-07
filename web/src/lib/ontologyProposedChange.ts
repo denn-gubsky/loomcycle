@@ -11,7 +11,10 @@ export type OntologyPlanChange =
   | { op: "retire" | "rename" | "move" | "edit"; entry: string; name?: string; parent?: string; body?: string }
   | { op: "proposal"; id: string }
   // RFC GQ P5.7: roll the ontology back to release seq; the request's only change.
-  | { op: "release"; seq: number };
+  | { op: "release"; seq: number }
+  // RFC GM P1.5 PR7: move a scheme's concepts into a scheme document (parent: an empty
+  // tenant document; omitted, the move creates one) or back inline. A plan's only change.
+  | { op: "move_scheme"; entry: string; parent?: string };
 
 // changeConfirmText is what the operator reads before accepting a change proposal: the
 // change, and what the plan found resting on it.
