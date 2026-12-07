@@ -1,6 +1,7 @@
 import type { OntologyResponse, OntologySignals } from "../../api";
 import { useKnowledgeT } from "../../i18n/knowledge";
 import { factsUnderOlderVocabulary } from "../../lib/ontologySections";
+import MaintainSignals from "./MaintainSignals";
 
 // OntologyHealthTab: what in the tenant's data disagrees with the ontology. Nothing
 // here is an error in the document; each is a gap between the vocabulary and the facts
@@ -19,6 +20,9 @@ export default function OntologyHealthTab({
   return (
     <>
       {state.signals && <OntologySignalsView signals={state.signals} onRecount={onRecount} busy={busy} />}
+      {/* Only a reader the default signals were given to may ask for the maintain ones:
+          the route refuses them to a member the same way. */}
+      {state.signals && <MaintainSignals state={state} />}
       {/* A member's read carries no signals (they count every user's scope): the
           tenant-scope list is what it may see. */}
       {!state.signals && (state.undeclared_types ?? []).length > 0 && (

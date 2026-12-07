@@ -2,6 +2,7 @@ import type { ProposedChange } from "../api";
 import type { OntologyPlanResult } from "./ontologyRetirePlan";
 import type { KnowledgeT } from "../i18n/knowledge";
 import { englishKnowledgeT } from "./ontologyText";
+import { questionsPlanLines } from "./ontologyQuestions";
 
 /** One change the plan route takes (POST /v1/_ontology/plan): a direct change of an
  *  entry, or an open proposal by its chunk id (RFC GQ P4.3), which the runtime plans as
@@ -50,6 +51,7 @@ export function changeConfirmText(
   if (plan && !plan.complete) {
     lines.push(tr("knowledge.ontology.change.notCounted", { skipped: plan.scopes_skipped ?? 0 }));
   }
+  lines.push(...questionsPlanLines(plan?.questions, tr));
   return lines.join("\n");
 }
 
@@ -58,7 +60,11 @@ export function changeConfirmText(
 // a name or value stays text).
 export function proposedChangeText(c: ProposedChange, tr: KnowledgeT = englishKnowledgeT): string {
   if (c.op === "retire") {
-    return tr("knowledge.ontology.change.retire", { kind: c.kind, name: c.target_name });
+    const retire = tr("knowledge.ontology.change.retire", { kind: c.kind, name: c.target_name });
+    // A class retired as a near duplicate (RFC GQ P7.9) names the class its rows go to.
+    return c.merge_into
+      ? `${retire}\n${tr("knowledge.ontology.change.mergeInto", { name: c.merge_into_name || c.merge_into })}`
+      : retire;
   }
   const lines: string[] = [];
   if (c.name) lines.push(tr("knowledge.ontology.change.rename", { from: c.target_name, to: c.name }));
@@ -72,6 +78,11 @@ export function proposedChangeText(c: ProposedChange, tr: KnowledgeT = englishKn
     );
     for (const d of ds)
       lines.push(`    @${d.name}${d.value ? " " + d.value : ""}`);
+  }
+  // A class edit filed from undeclared_field (RFC GQ P7.9) appends fields to the class.
+  if (c.add_fields && c.add_fields.length > 0) {
+    lines.push(tr("knowledge.ontology.change.addFields"));
+    for (const f of c.add_fields) lines.push(`    ${f.name}: ${f.type}`);
   }
   return lines.join("\n");
 }

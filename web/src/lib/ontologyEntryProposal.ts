@@ -20,6 +20,15 @@ export function entrySignalLabel(signal?: string, tr: KnowledgeT = englishKnowle
       return tr("knowledge.ontology.signal.undeclaredKind");
     case "invalid_ends":
       return tr("knowledge.ontology.signal.invalidEnds");
+    // The maintain signals (RFC GQ P7.9): an instance add, a class edit, a retire.
+    case "recurring_subject":
+      return tr("knowledge.ontology.signal.recurringSubject");
+    case "undeclared_field":
+      return tr("knowledge.ontology.signal.undeclaredField");
+    case "near_duplicate":
+      return tr("knowledge.ontology.signal.nearDuplicate");
+    case "unused":
+      return tr("knowledge.ontology.signal.unused");
     default:
       return signal;
   }

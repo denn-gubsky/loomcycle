@@ -7,6 +7,8 @@
 import { ApiError } from "./apiError";
 import type { KnowledgeT } from "../i18n/knowledge";
 import { englishKnowledgeT } from "./ontologyText";
+import type { OntologyQuestionsRun } from "../api";
+import { questionsPlanLines } from "./ontologyQuestions";
 
 export interface OntologyPlanCount {
   n: number;
@@ -33,6 +35,8 @@ export interface OntologyPlanResult {
   scopes_skipped?: number;
   /** Advisories of the ontology after every change that it does not report now. */
   new_issues?: string[];
+  /** The competency questions run, when the plan was asked with run_questions. */
+  questions?: OntologyQuestionsRun;
 }
 
 // retireConfirmText is the confirmation the operator reads before the retire: the
@@ -58,6 +62,7 @@ export function retireConfirmText(name: string, plan: OntologyPlanResult, tr: Kn
   if (!plan.complete) {
     lines.push(tr("knowledge.ontology.change.notCounted", { skipped: plan.scopes_skipped ?? 0 }));
   }
+  lines.push(...questionsPlanLines(plan.questions, tr));
   return lines.join("\n");
 }
 

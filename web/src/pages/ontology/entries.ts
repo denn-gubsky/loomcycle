@@ -287,7 +287,8 @@ function schemeEntries(r: OntologyResponse, tr: KnowledgeT): OntologyEntry[] {
       id: `scheme:${sc.name}`,
       kind: "scheme",
       name: sc.name,
-      meta: tr("knowledge.ontology.entry.concepts", { count: n }),
+      // A scheme cut at 500 concepts (RFC GM P1.5) counts all it has.
+      meta: tr("knowledge.ontology.entry.concepts", { count: sc.concepts_total ?? n }),
       warn: (sc.issues ?? [])[0],
       marks: [sc.render && "listed to agents", ...statusMarks(sc)].filter(Boolean) as string[],
       chunkId: sc.chunk_id,

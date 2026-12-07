@@ -16,11 +16,21 @@ package http
 // their counts. A type name in a kind's ends is shown when the tenant scope uses it, a
 // class declares it, or the runtime owns it; a pair naming any other type is left out
 // and counted. Counts already cover those scopes in the op's answer and stay as given.
+//
+// THE MAINTAIN SIGNALS ARE ASKED FOR (RFC GQ P7.13). `?signals=all` asks the op for its
+// four opt-in lists too (recurring_subjects, undeclared_fields, near_duplicates,
+// unused_entries), for the Health tab, which loads them on demand: unused_entries walks a
+// plan per entry, too dear for every page load. A plain GET asks exactly what it asked
+// before, so its answer and its cost are unchanged. The four lists need no filtering
+// here: they carry the chunk ids, names and counts of the ontology's own entries, and
+// the field names and subject document ids of the TENANT scope alone (the op reads no
+// other scope for them), never a title, body or field value.
 
 import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/url"
 	"strings"
 
 	meminject "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -47,14 +57,36 @@ type ontologySignalsPrivate struct {
 	Ends int `json:"ends"`
 }
 
-// ontologySignals reads the op for the tenant dctx names. nil when the op refuses the
-// caller or fails: the rest of the page does not depend on it.
-func (s *Server) ontologySignals(ctx context.Context, tenant string, resp ontologyResponse) *ontologySignalsView {
+// ontologyMaintainSignals is what `?signals=all` asks the op for, in the op's order.
+var ontologyMaintainSignals = []string{"recurring_subjects", "undeclared_fields", "near_duplicates", "unused_entries"}
+
+// ontologySignalsParam reads GET /v1/_ontology's `signals`: absent asks for the default
+// lists (nil), `all` for the four maintain signals as well. ok is false for any other
+// value, an empty or repeated one included, which the route refuses rather than
+// ignores: a typo would otherwise read as "no maintain signals" with no hint why.
+func ontologySignalsParam(q url.Values) (want []string, ok bool) {
+	if !q.Has("signals") {
+		return nil, true
+	}
+	if len(q["signals"]) != 1 || q.Get("signals") != "all" {
+		return nil, false
+	}
+	return ontologyMaintainSignals, true
+}
+
+// ontologySignals reads the op for the tenant dctx names, with the opt-in lists want
+// names (nil: the default answer, asked exactly as before P7.13). nil when the op
+// refuses the caller or fails: the rest of the page does not depend on it.
+func (s *Server) ontologySignals(ctx context.Context, tenant string, resp ontologyResponse, want []string) *ontologySignalsView {
 	if s.store == nil || s.sqlMem == nil || !resp.Provisioned {
 		return nil
 	}
 	dctx := s.ontologyDocCtx(ctx, memInject{Tenant: tenant})
-	b, _ := json.Marshal(map[string]any{"op": "ontology_signals", "scope": "tenant"})
+	args := map[string]any{"op": "ontology_signals", "scope": "tenant"}
+	if len(want) > 0 {
+		args["signals"] = want
+	}
+	b, _ := json.Marshal(args)
 	res, err := s.ontologyDocument().Execute(dctx, b)
 	if err != nil {
 		slog.WarnContext(ctx, "ontology: signals read failed", "tenant", tenant, "err", err)

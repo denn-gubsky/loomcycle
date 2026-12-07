@@ -1,8 +1,7 @@
 import type { OntologyProposal, OntologySignals } from "../../api";
 import { useKnowledgeT } from "../../i18n/knowledge";
-import { proposedChangeText } from "../../lib/ontologyProposedChange";
 import { proposalKind } from "./proposalKind";
-import { EntryProposalDetail, ProposedSchemeDetail } from "./SuggestionParts";
+import { ChangeProposalDetail, EntryProposalDetail, ProposedSchemeDetail } from "./SuggestionParts";
 import { DetailHeader, MetaGrid } from "../../components/console/parts";
 
 // SuggestionDetail is one pending suggestion in the detail pane: accept and reject in
@@ -64,7 +63,7 @@ export default function SuggestionDetail({
           </details>
         )}
         {p.scheme && <ProposedSchemeDetail scheme={p.scheme} />}
-        {p.change && <pre className="ontology-evidence">{proposedChangeText(p.change, t)}</pre>}
+        {p.change && <ChangeProposalDetail p={p} change={p.change} />}
       </div>
     </div>
   );

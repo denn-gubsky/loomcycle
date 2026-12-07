@@ -709,6 +709,56 @@ paths:
         "503": { description: "The server cannot write the format now (no typesetter, no conversion worker: code unavailable), or every converter is busy (code busy, with Retry-After); or the audit record could not be written." }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/_ontology:
+    get:
+      tags: [documents]
+      summary: Read the tenant ontology's state, with its signals for the operator.
+      description: |
+        The tenant ontology's state, as the Web UI's Ontology page reads it.
+        Reading provisions the document (as `draft`) on first reference. For
+        an operator the answer carries `signals`: Document op=ontology_signals
+        for the tenant, with a type or relation kind used only in user and
+        agent scopes counted under `signals.private` rather than named. A
+        member's answer carries no `signals`. `?signals=all` (RFC GQ P7.13)
+        adds the four maintain lists — `recurring_subjects`,
+        `undeclared_fields`, `near_duplicates`, `unused_entries` — as the op
+        answers them with `signals` naming all four: chunk ids, document ids,
+        entry and field names and counts, never a title, body or field
+        value. It walks a plan per old entry, so ask it on demand, not on
+        every load; without it the answer and its cost are unchanged.
+      operationId: getOntology
+      parameters:
+        - name: tenant
+          in: query
+          required: false
+          description: An admin's focus on another tenant; ignored for anyone else.
+          schema: { type: string }
+        - name: signals
+          in: query
+          required: false
+          description: "`all` adds the four maintain signals to `signals`. Any other value, an empty or repeated one included, is refused 400 `invalid_signals`."
+          schema: { type: string, enum: [all] }
+      responses:
+        "200":
+          description: The ontology's state.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  signals:
+                    type: object
+                    additionalProperties: true
+                    description: "Operator only. Document op=ontology_signals' answer (with recurring_subjects, undeclared_fields, near_duplicates and unused_entries on ?signals=all) plus `private`, the counts of names only other scopes use."
+        "400":
+          description: "`invalid_signals`: signals is not `all`."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/_ontology/plan:
     post:
       tags: [documents]
@@ -1154,6 +1204,66 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
           description: "`cursor_stale`: after names no concept of that scheme; start again without it."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/_ontology/schemes/document:
+    post:
+      tags: [documents]
+      summary: Give an empty scheme a scheme document.
+      description: |
+        Creates an empty document in the tenant scope and writes
+        `@document <its id>` into the scheme's entry, so the scheme keeps its
+        concepts there (RFC GM P1.5). The scheme must be in force (not a
+        proposal, not retired), carry no `@document` yet, and have no inline
+        concept and no chunk under its entry. The entry is written through the
+        ordinary update, so the plan gate, `@locked` and the peer-binding
+        refusal apply: a scheme something rests on needs the fingerprint of a
+        plan. When that write is refused the new document is deleted again.
+        For a tenant operator (`substrate:tenant`, its own tenant) or an admin
+        (`?tenant=` focuses another); refused inside a run.
+      operationId: createOntologySchemeDocument
+      parameters:
+        - { $ref: "#/components/parameters/OntologyReleaseTenant" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheme]
+              additionalProperties: false
+              properties:
+                scheme: { type: string, description: "The in-force scheme's name." }
+                title: { type: string, description: "The new document's title; default `<scheme> concepts`." }
+                path: { type: string, description: "The new document's Path name; default the ontology document's Path name plus `-schemes/<scheme>` (`/memory/ontology-schemes/<scheme>`)." }
+                fingerprint: { type: string, description: "A plan's fingerprint, for a scheme something rests on (see the 409)." }
+      responses:
+        "200":
+          description: The document was created and the scheme names it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scheme, document_id, path]
+                properties:
+                  scheme: { type: string }
+                  document_id: { type: string }
+                  path: { type: string }
+                  content_version: { type: string, description: "The ontology's content version after the write." }
+        "400":
+          description: "`invalid_body`: no scheme, or an unknown field."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403": { description: "`forbidden`: not an admin or a tenant operator, or a call from inside a run." }
+        "404":
+          description: "`scheme_not_found`: no scheme of that name is in force."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`scheme_has_document`, `scheme_not_empty` (names the count), `scheme_retired`, `entry_locked`, `entry_write_refused` (a concurrent edit of the entry, or a peer-bound document), or `plan_required` / `plan_stale` (the body carries the current `fingerprint`). Nothing is left behind."
+        "422":
+          description: "`document_refused`: the document could not be created (the path is taken or reserved, an invalid title)."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
           description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."

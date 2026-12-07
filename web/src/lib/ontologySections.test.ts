@@ -187,6 +187,23 @@ describe("ontologyTabs", () => {
     const tabs = ontologyTabs(flat({ undeclared_types: [{ type: "memo", count: 3 }] }));
     expect(tabs.find((t) => t.id === "health")).toMatchObject({ count: 1, warn: true });
   });
+
+  it("shows Health to an operator with no finding, for the maintain signals (RFC GQ P7.13)", () => {
+    const signals = {
+      ontology: { document_id: "d", confirmed: true, fingerprint: "f" },
+      complete: true,
+      scopes_counted: 0,
+      scopes_skipped: 0,
+      undeclared_types: [],
+      undeclared_kinds: [],
+      invalid_ends: [],
+      truncated: [],
+      private: { types: 0, type_rows: 0, kinds: 0, kind_statements: 0, ends: 0 },
+    };
+    const health = ontologyTabs(flat({ signals })).find((t) => t.id === "health");
+    expect(health).toMatchObject({ warn: false });
+    expect(health?.count).toBeUndefined();
+  });
 });
 
 describe("ontologyHealthFindings", () => {
