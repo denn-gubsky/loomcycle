@@ -1,10 +1,13 @@
 package hookresult
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // marshalled renders msg as the channel message would carry it.
@@ -105,5 +108,27 @@ func TestAdd_OutputAtTheCapIsKept(t *testing.T) {
 	}
 	if _, cut := got["result_truncated"]; cut {
 		t.Errorf("result_truncated set at the cap")
+	}
+}
+
+type oneRun store.Run
+
+func (r oneRun) GetRun(context.Context, string) (store.Run, error) { return store.Run(r), nil }
+
+// Only a completed run's answer is handed on. A rejected run's row keeps
+// the answer its reviewer refused, and a failed or cancelled run's row keeps
+// partial text: publishing either would pass on what the runtime withholds
+// everywhere else.
+func TestFinalText_OnlyACompletedRunsAnswerIsRead(t *testing.T) {
+	result := []byte(`{"final_text":"the answer"}`)
+	for _, st := range store.RunStatuses {
+		text, err := FinalText(context.Background(), oneRun{ID: "r", Status: st, Result: result}, "r")
+		want := ""
+		if st == store.RunCompleted {
+			want = "the answer"
+		}
+		if err != nil || text != want {
+			t.Errorf("%s: FinalText = %q, %v, want %q", st, text, err, want)
+		}
 	}
 }

@@ -33,12 +33,16 @@ type RunReader interface {
 // redacted, as every stored copy of a run's answer is, and a no-trace run's row
 // keeps no answer: both are what a channel reader should see. "" when the row
 // holds no text or cannot be read.
+//
+// Only a completed run has an answer to hand on. A webhook fires on_complete
+// for every run it launched, and a rejected run's row keeps the answer its
+// reviewer refused, a failed or cancelled one partial text.
 func FinalText(ctx context.Context, r RunReader, runID string) (string, error) {
 	run, err := r.GetRun(ctx, runID)
 	if err != nil {
 		return "", err
 	}
-	if len(run.Result) == 0 {
+	if run.Status != store.RunCompleted || len(run.Result) == 0 {
 		return "", nil
 	}
 	var rec struct {
