@@ -55,8 +55,11 @@ var (
 	runScopes        = []string{"own", "tenant"}
 	// inbox_put is not a model call: it is the run owner's file put (RFC HE
 	// F1), named here because an off-run surface a confined token may be
-	// granted is modelled as a gateway kind (RunPlaneGranting).
-	gatewayKinds   = []string{"chat", "embeddings", "decide", "speech", "transcription", "inbox_put"}
+	// granted is modelled as a gateway kind (RunPlaneGranting). So is
+	// volume_files (RFC HS D7), a volume file's download, though its route
+	// asks read volume:<name>: the kind is what lets a token's class key
+	// carry the grant (aclres.splitClassKey).
+	gatewayKinds   = []string{"chat", "embeddings", "decide", "speech", "transcription", "inbox_put", "volume_files"}
 	principalKinds = []string{"user", "group", "token", "scim"}
 	runtimeAreas   = []string{"pause", "snapshot", "limits", "retention", "erasure", "usage", "routing", "events", "audit", "config", "tenants", "metrics", "telemetry"}
 	// defFamilies are the definition families a rule may name under `def:`.
