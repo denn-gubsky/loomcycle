@@ -3748,6 +3748,7 @@ func (s *Server) ontologyPlanRoutes(mux *http.ServeMux) *http.ServeMux {
 	// at 500. A read of what GET /v1/_ontology reads, gated with it and, unlike the
 	// routes above, open to the member path as it is.
 	mux.Handle("GET /v1/_ontology/schemes/concepts", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologySchemeConcepts))))
+	mux.Handle("POST /v1/_ontology/schemes/document", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologySchemeDocument))))
 	return mux
 }
 
