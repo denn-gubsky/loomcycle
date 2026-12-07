@@ -709,6 +709,56 @@ paths:
         "503": { description: "The server cannot write the format now (no typesetter, no conversion worker: code unavailable), or every converter is busy (code busy, with Retry-After); or the audit record could not be written." }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/_ontology:
+    get:
+      tags: [documents]
+      summary: Read the tenant ontology's state, with its signals for the operator.
+      description: |
+        The tenant ontology's state, as the Web UI's Ontology page reads it.
+        Reading provisions the document (as `draft`) on first reference. For
+        an operator the answer carries `signals`: Document op=ontology_signals
+        for the tenant, with a type or relation kind used only in user and
+        agent scopes counted under `signals.private` rather than named. A
+        member's answer carries no `signals`. `?signals=all` (RFC GQ P7.13)
+        adds the four maintain lists — `recurring_subjects`,
+        `undeclared_fields`, `near_duplicates`, `unused_entries` — as the op
+        answers them with `signals` naming all four: chunk ids, document ids,
+        entry and field names and counts, never a title, body or field
+        value. It walks a plan per old entry, so ask it on demand, not on
+        every load; without it the answer and its cost are unchanged.
+      operationId: getOntology
+      parameters:
+        - name: tenant
+          in: query
+          required: false
+          description: An admin's focus on another tenant; ignored for anyone else.
+          schema: { type: string }
+        - name: signals
+          in: query
+          required: false
+          description: "`all` adds the four maintain signals to `signals`. Any other value, an empty or repeated one included, is refused 400 `invalid_signals`."
+          schema: { type: string, enum: [all] }
+      responses:
+        "200":
+          description: The ontology's state.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  signals:
+                    type: object
+                    additionalProperties: true
+                    description: "Operator only. Document op=ontology_signals' answer (with recurring_subjects, undeclared_fields, near_duplicates and unused_entries on ?signals=all) plus `private`, the counts of names only other scopes use."
+        "400":
+          description: "`invalid_signals`: signals is not `all`."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /v1/_ontology/plan:
     post:
       tags: [documents]

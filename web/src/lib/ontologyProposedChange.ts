@@ -60,7 +60,11 @@ export function changeConfirmText(
 // a name or value stays text).
 export function proposedChangeText(c: ProposedChange, tr: KnowledgeT = englishKnowledgeT): string {
   if (c.op === "retire") {
-    return tr("knowledge.ontology.change.retire", { kind: c.kind, name: c.target_name });
+    const retire = tr("knowledge.ontology.change.retire", { kind: c.kind, name: c.target_name });
+    // A class retired as a near duplicate (RFC GQ P7.9) names the class its rows go to.
+    return c.merge_into
+      ? `${retire}\n${tr("knowledge.ontology.change.mergeInto", { name: c.merge_into_name || c.merge_into })}`
+      : retire;
   }
   const lines: string[] = [];
   if (c.name) lines.push(tr("knowledge.ontology.change.rename", { from: c.target_name, to: c.name }));
@@ -74,6 +78,11 @@ export function proposedChangeText(c: ProposedChange, tr: KnowledgeT = englishKn
     );
     for (const d of ds)
       lines.push(`    @${d.name}${d.value ? " " + d.value : ""}`);
+  }
+  // A class edit filed from undeclared_field (RFC GQ P7.9) appends fields to the class.
+  if (c.add_fields && c.add_fields.length > 0) {
+    lines.push(tr("knowledge.ontology.change.addFields"));
+    for (const f of c.add_fields) lines.push(`    ${f.name}: ${f.type}`);
   }
   return lines.join("\n");
 }

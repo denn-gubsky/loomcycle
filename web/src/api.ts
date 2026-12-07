@@ -3907,6 +3907,77 @@ export interface OntologySignals {
   /** The lists not whole: cut at the limit or at the store's row cap. */
   truncated: string[];
   private: { types: number; type_rows: number; kinds: number; kind_statements: number; ends: number };
+  /** The four maintain signals (RFC GQ P7.7/P7.8): present only on GET ?signals=all
+   *  (getOntologyMaintainSignals). Ids, names and counts; never a title or a value. */
+  recurring_subjects?: RecurringSubjectsSignal;
+  undeclared_fields?: UndeclaredFieldsSignal;
+  near_duplicates?: NearDuplicatesSignal;
+  unused_entries?: UnusedEntriesSignal;
+}
+
+/** Tenant-scope subjects of an instanced class that many documents point at and no
+ *  instance stands for: candidates for an instance. */
+export interface RecurringSubjectsSignal {
+  subjects: {
+    document_id: string;
+    root_chunk_id: string;
+    /** The class in force the subject is typed with. */
+    class: string;
+    /** Distinct other documents pointing at it, and their statements. */
+    documents: number;
+    statements: number;
+  }[];
+  truncated: boolean;
+}
+
+/** Per class, the fields its tenant-scope chunks carry that it does not declare. */
+export interface UndeclaredFieldsSignal {
+  /** False when the budget ran out before every class was scanned. */
+  complete: boolean;
+  classes_scanned: number;
+  classes: {
+    chunk_id: string;
+    class: string;
+    rows: number;
+    sampled: number;
+    /** type is the inferred one: text, number or date. */
+    fields: { name: string; type: string; chunks: number; documents: number }[];
+  }[];
+  truncated: boolean;
+}
+
+/** One side of a near-duplicate class pair. */
+export interface NearDuplicateClass {
+  chunk_id: string;
+  class: string;
+  rows: number;
+  /** What a plan of its retirement counts in every scope (0 when incomplete). */
+  dependents: number;
+}
+
+/** Entries that look like one thing declared twice. */
+export interface NearDuplicatesSignal {
+  complete: boolean;
+  classes: {
+    retire: NearDuplicateClass;
+    merge_into: NearDuplicateClass;
+    /** name or alt. */
+    match: string;
+    field_overlap: number;
+    identity_collisions: number;
+  }[];
+  relations: { a: string; b: string; match: string }[];
+  instances: { a: string; b: string; match: string }[];
+  truncated: boolean;
+}
+
+/** Old entries a plan of their retirement finds nothing resting on. */
+export interface UnusedEntriesSignal {
+  /** False when a count was incomplete: entries is then empty by design. */
+  complete: boolean;
+  checked: number;
+  entries: { chunk_id: string; kind: string; age_days: number }[];
+  truncated: boolean;
 }
 
 /** What a change or retire proposal would do to the entry it names (RFC GQ P4.1). */
@@ -4394,6 +4465,17 @@ export function adoptOntologyType(
 export function getOntology(tenant?: string): Promise<OntologyResponse> {
   const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
   return jsonFetch<OntologyResponse>(`/v1/_ontology${q}`);
+}
+
+/**
+ * GET /v1/_ontology?signals=all (RFC GQ P7.13): the ontology's state with the four
+ * maintain signals in `signals`. It walks a plan per old entry, so the Health tab asks
+ * it on demand, never on the page's load. A member's answer carries no signals.
+ */
+export function getOntologyMaintainSignals(tenant?: string): Promise<OntologyResponse> {
+  const q = new URLSearchParams({ signals: "all" });
+  if (tenant) q.set("tenant", tenant);
+  return jsonFetch<OntologyResponse>(`/v1/_ontology?${q.toString()}`);
 }
 
 /** Flip the tenant layer on or off. The API accepts only these two values. */

@@ -5,6 +5,7 @@ import { useKnowledgeT } from "../../i18n/knowledge";
 import {
   type OntologyProposal,
   type OntologySignals,
+  type ProposedChange,
   type ProposedEntry,
   type ProposedSchemeView,
   documentGetChunk,
@@ -22,6 +23,7 @@ import {
   replanText,
 } from "../../lib/ontologyEntryProposal";
 import { proposedOutlineText } from "../../lib/ontologyProposedScheme";
+import { proposedChangeText } from "../../lib/ontologyProposedChange";
 
 // EvidenceLink opens a quote's chunk. The proposal records the chunk only, so its
 // document is read when the operator follows the link, not for every quote on load.
@@ -133,6 +135,46 @@ export function EntryProposalDetail({
           t("knowledge.ontology.suggestion.filedOutside")
         )}
       </div>
+    </div>
+  );
+}
+
+// ChangeProposalDetail is a change or retire proposal (RFC GQ P4.1): what it would do,
+// including the fields a class edit adds and the class a retire merges into, and, when
+// kb/ontologist filed it from a maintain signal (RFC GQ P7.9), that signal, the quotes
+// it rests on and the run that filed it.
+export function ChangeProposalDetail({ p, change }: { p: OntologyProposal; change: ProposedChange }) {
+  const t = useKnowledgeT();
+  const evidence = (change.evidence ?? []).slice(0, 5);
+  return (
+    <div className="ontology-entry-proposal" aria-label={t("knowledge.ontology.suggestion.changeAria", { name: p.name })}>
+      {change.signal && (
+        <div className="settings-muted">
+          {t("knowledge.ontology.suggestion.signal", { signal: entrySignalLabel(change.signal, t) })}
+        </div>
+      )}
+      <pre className="ontology-evidence">{proposedChangeText(change, t)}</pre>
+      {evidence.length > 0 && (
+        <ul className="ontology-entry-evidence">
+          {evidence.map((ev, i) => (
+            <li key={`${ev.chunk_id}-${i}`}>
+              <q>{ev.quote}</q> <EvidenceLink chunkId={ev.chunk_id} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {change.filed_by && (
+        <div className="settings-muted">
+          {t.rich("knowledge.ontology.suggestion.filedBy", {
+            agent: change.filed_by.agent ? <code>{change.filed_by.agent}</code> : t("knowledge.ontology.suggestion.aRun"),
+            run: (
+              <Link to={filedByHref(change.filed_by.run_id)}>
+                {t("knowledge.ontology.suggestion.run", { id: change.filed_by.run_id })}
+              </Link>
+            ),
+          })}
+        </div>
+      )}
     </div>
   );
 }
