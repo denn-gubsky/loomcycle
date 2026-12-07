@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -42,6 +43,7 @@ type Surface struct {
 type SurfaceStore interface {
 	WorkspaceExposureListByWorkspace(ctx context.Context, tenantID, workspaceID string) ([]store.WorkspaceExposure, error)
 	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
 }
 
@@ -50,7 +52,10 @@ func (s *Surface) Name() string { return "Surface" }
 func (s *Surface) Description() string {
 	return "Show the person a FluidUI surface: a page the runtime draws from your UI tree, which you change while they use it. " +
 		"op=open starts one on a workspace you opened (a tree to show at once is optional); render replaces the tree, patch changes it, " +
-		"state reads what the person's inputs hold and their device (host: color_scheme, locale, width, height, reduced_motion, visible), close ends it. A node is {id, type, ...props, children?, on?, bind?}; " +
+		"data changes the surface's data model without resending the tree, " +
+		"state reads what the person's inputs hold and their device (host: color_scheme, locale, width, height, reduced_motion, visible), and with with_data the data model, close ends it. " +
+		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
+		"(live-data types stat, gauge and clock; open and render take an initial data object); " +
 		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
 		"leaves room for get through. Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
@@ -60,14 +65,16 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","state","close"]},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","state","close"]},
 			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open)."},
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
 			"idle_timeout_s": {"type": "integer", "description": "open: the page's own idle timeout."},
 			"tree":           {"type": "object", "description": "open, render: the UI tree's root node."},
-			"ops":            {"type": "array", "items": {"type": "object"}, "description": "patch: [{op: replace|update|insert|remove, id, node?, props?, parent?, index?}]."},
-			"base_rev":       {"type": "integer", "description": "patch: the revision the patch was written against; refused when the tree has moved on."},
+			"ops":            {"type": "array", "items": {"type": "object"}, "description": "patch: [{op: replace|update|insert|remove, id, node?, props?, parent?, index?}]. data: [{op: set|append|remove, path, value?, max?}], path a JSON Pointer such as /weather/kyiv/temp; append adds to an array and keeps its newest max (at most 1000); all apply or none."},
+			"base_rev":       {"type": "integer", "description": "patch: the tree's revision the patch was written against; data: the data model's revision. Refused when it has moved on."},
+			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is."},
+			"with_data":      {"type": "boolean", "description": "state: also return the data model, fenced as untrusted."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."}
 		},
 		"required": ["op", "workspace"]
@@ -84,14 +91,17 @@ type surfaceInput struct {
 	Ops          json.RawMessage `json:"ops"`
 	BaseRev      *int            `json:"base_rev"`
 	Transition   json.RawMessage `json:"transition"`
+	Data         json.RawMessage `json:"data"`
+	WithData     bool            `json:"with_data"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
 var surfaceOpArgs = map[string][]string{
-	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition"},
-	"render": {"tree", "transition"},
+	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data"},
+	"render": {"tree", "transition", "data"},
 	"patch":  {"ops", "base_rev", "transition"},
-	"state":  nil,
+	"data":   {"ops", "base_rev"},
+	"state":  {"with_data"},
 	"close":  nil,
 }
 
@@ -104,7 +114,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, state or close")
+		return in, fmt.Errorf("op must be open, render, patch, data, state or close")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -163,8 +173,10 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	switch in.Op {
 	case "render", "patch":
 		return s.change(ctx, row, exp, cur, in), nil
+	case "data":
+		return s.data(ctx, row, exp, in), nil
 	case "state":
-		return s.state(ctx, row, cur), nil
+		return s.state(ctx, row, exp, cur, in.WithData), nil
 	default:
 		return s.close(ctx, owner, row, exp), nil
 	}
@@ -254,6 +266,14 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		}
 		first = next
 	}
+	var data *fluid.Data
+	if len(in.Data) > 0 {
+		d, refusal, ok := s.newData(in.Data, 0)
+		if !ok {
+			return refusal
+		}
+		data = &d
+	}
 	// A name the workspace declares itself is refused before anything
 	// starts, so no rollback has the workspace's own channel to keep.
 	if refusal, ok := surfaceConflict(row); !ok {
@@ -273,6 +293,16 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		s.withdraw(ctx, owner, row, e.ID, &text)
 		return workspaceRefusal("internal", "the surface's tree could not be kept")
 	}
+	dataRev := 0
+	if data != nil {
+		stored, _ := json.Marshal(*data)
+		dtext := string(stored)
+		if ok, err := s.Store.WorkspaceExposureSetData(ctx, row.TenantID, e.ID, nil, &dtext); err != nil || !ok {
+			s.withdraw(ctx, owner, row, e.ID, &text)
+			return workspaceRefusal("internal", "the surface's data could not be kept")
+		}
+		dataRev = data.Rev
+	}
 	row, refusal, ok := s.declare(ctx, row)
 	if !ok {
 		s.withdraw(ctx, owner, row, e.ID, &text)
@@ -281,7 +311,7 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	ev := surfaceOpened(row.Name, e.ID, e.Title, e.Kind, s.Workspace.Manager.ExposureIdleTimeout(e))
 	ev.Surface.Fluid = fluid.Version
 	tools.EventEmitter(ctx)(ev)
-	out := map[string]any{"workspace": row.Name, "exposure_id": e.ID, "base_path": lifecycle.ExposurePrefix(e.ID), "rev": first.Rev}
+	out := map[string]any{"workspace": row.Name, "exposure_id": e.ID, "base_path": lifecycle.ExposurePrefix(e.ID), "rev": first.Rev, "data_rev": dataRev}
 	s.Workspace.declared(ctx, row, out)
 	return workspaceOK(out)
 }
@@ -395,10 +425,21 @@ func (s *Surface) command(cur fluid.Tree, kind string, tree, ops json.RawMessage
 
 // change is render and patch: the tree checked and stored by
 // compare-and-set. The page follows the stored tree (RFC HM Amendment 2).
+//
+// A render with data replaces the data model as well (RFC HR §3.1); one
+// without leaves it as it is, so values written by op=data survive a new
+// layout. The data is checked before the tree is written, so a refused data
+// object writes nothing; the tree is written first, so a tree that lost its
+// compare-and-set leaves the data as it was too.
 func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, cur fluid.Tree, in surfaceInput) tools.Result {
 	_, next, refusal, ok := s.command(cur, in.Op, in.Tree, in.Ops, in.BaseRev, in.Transition)
 	if !ok {
 		return refusal
+	}
+	if len(in.Data) > 0 {
+		if _, refusal, ok := s.newData(in.Data, 0); !ok {
+			return refusal
+		}
 	}
 	stored, _ := json.Marshal(next)
 	text := string(stored)
@@ -407,12 +448,174 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	} else if !ok {
 		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")
 	}
-	return workspaceOK(map[string]any{"workspace": row.Name, "rev": next.Rev})
+	out := map[string]any{"workspace": row.Name, "rev": next.Rev}
+	if len(in.Data) > 0 {
+		values := in.Data
+		d, refusal, ok := s.writeData(ctx, row, exp, func(cur fluid.Data) (fluid.Data, tools.Result, bool) {
+			return s.newData(values, cur.Rev)
+		})
+		if !ok {
+			return refusal
+		}
+		out["data_rev"] = d.Rev
+	}
+	return workspaceOK(out)
+}
+
+// surfaceDataAttempts bounds how often a data write re-reads the surface and
+// applies again after losing its compare-and-set (RFC HR, Storage: a losing
+// writer re-reads and applies its ops again). Today the agent is the only
+// writer, so a loss is a parallel call of its own; the feeds of a later
+// phase make it routine.
+const surfaceDataAttempts = 4
+
+func (s *Surface) dataOptions(baseRev *int) fluid.DataOptions {
+	return fluid.DataOptions{MaxBytes: s.Config.MaxDataBytes, BaseRev: baseRev}
+}
+
+// maxDataBytes is the data model's bound as the fluid package holds it.
+func (s *Surface) maxDataBytes() int {
+	switch b := s.Config.MaxDataBytes; {
+	case b <= 0:
+		return fluid.DefaultMaxDataBytes
+	case b > fluid.MaxMaxDataBytes:
+		return fluid.MaxMaxDataBytes
+	default:
+		return b
+	}
+}
+
+// newData is the data model an open or a render sets: values at the
+// revision after curRev's, so the page sees a replacement as a change even
+// when the values are the same.
+func (s *Surface) newData(values json.RawMessage, curRev int) (fluid.Data, tools.Result, bool) {
+	d, err := fluid.NewData(values, s.dataOptions(nil))
+	if err != nil {
+		return fluid.Data{}, dataRefusal(err), false
+	}
+	if curRev > 0 {
+		// NewData checked the size at revision 1; a higher one is longer by
+		// its digits, so the bound is checked again.
+		d.Rev = curRev + 1
+		if b, _ := json.Marshal(d); len(b) > s.maxDataBytes() {
+			return fluid.Data{}, workspaceRefusal(fluid.DataCodeTooLarge, fmt.Sprintf("the data would be %d bytes, over %d", len(b), s.maxDataBytes())), false
+		}
+	}
+	return d, tools.Result{}, true
+}
+
+// dataRefusal answers a data write the fluid package refused under its own
+// code (stale_rev, too_large, reserved_path, invalid_pointer, ...), so the
+// agent can tell a stale base_rev, worth a re-read, from a write that can
+// never apply.
+func dataRefusal(err error) tools.Result {
+	code := fluid.DataErrorCode(err)
+	if code == "" {
+		code = "invalid_data"
+	}
+	return workspaceRefusal(code, strings.TrimPrefix(err.Error(), fluid.ErrInvalid.Error()+": "))
+}
+
+// readData is the exposure's data model; none stored is the empty model at
+// revision 0.
+func readData(exp store.WorkspaceExposure) (fluid.Data, tools.Result, bool) {
+	var raw []byte
+	if exp.FluidData != nil {
+		raw = []byte(*exp.FluidData)
+	}
+	d, err := fluid.ParseData(raw)
+	if err != nil {
+		return fluid.Data{}, workspaceRefusal("internal", "the surface's stored data is unreadable: "+err.Error()), false
+	}
+	return d, tools.Result{}, true
+}
+
+// writeData stores what next makes of the surface's current data model, by
+// compare-and-set on the text it read. A write that lost re-reads the
+// surface and applies again, up to surfaceDataAttempts times, so no writer
+// drops another's values; a base_rev then fails as stale_rev.
+func (s *Surface) writeData(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, next func(fluid.Data) (fluid.Data, tools.Result, bool)) (fluid.Data, tools.Result, bool) {
+	for attempt := 1; ; attempt++ {
+		cur, refusal, ok := readData(exp)
+		if !ok {
+			return fluid.Data{}, refusal, false
+		}
+		d, refusal, ok := next(cur)
+		if !ok {
+			return fluid.Data{}, refusal, false
+		}
+		stored, _ := json.Marshal(d)
+		text := string(stored)
+		won, err := s.Store.WorkspaceExposureSetData(ctx, row.TenantID, exp.ID, exp.FluidData, &text)
+		if err != nil {
+			return fluid.Data{}, workspaceError(err, row.Name), false
+		}
+		if won {
+			return d, tools.Result{}, true
+		}
+		if attempt >= surfaceDataAttempts {
+			return fluid.Data{}, workspaceRefusal("conflict", "the surface's data kept changing while this write was made: retry"), false
+		}
+		again, live, err := s.liveSurface(ctx, row)
+		if err != nil {
+			return fluid.Data{}, workspaceError(err, row.Name), false
+		}
+		if !live || again.ID != exp.ID {
+			return fluid.Data{}, workspaceRefusal("not_found", fmt.Sprintf("workspace %q no longer shows the surface this write was made for", row.Name)), false
+		}
+		exp = again
+	}
+}
+
+// data is op=data: the ops applied to the data model in order, all or none,
+// one revision up. The tree and its revision are untouched (RFC HR D5).
+func (s *Surface) data(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, in surfaceInput) tools.Result {
+	if len(in.Ops) == 0 {
+		return workspaceRefusal("invalid_argument", "data needs ops")
+	}
+	ops, err := fluid.ParseDataOps(in.Ops)
+	if err != nil {
+		return dataRefusal(err)
+	}
+	opt := s.dataOptions(in.BaseRev)
+	d, refusal, ok := s.writeData(ctx, row, exp, func(cur fluid.Data) (fluid.Data, tools.Result, bool) {
+		next, err := fluid.ApplyDataOps(cur, ops, opt)
+		if err != nil {
+			return fluid.Data{}, dataRefusal(err), false
+		}
+		return next, tools.Result{}, true
+	})
+	if !ok {
+		return refusal
+	}
+	return workspaceOK(map[string]any{"workspace": row.Name, "data_rev": d.Rev})
+}
+
+// surfaceDataKind is the kind state's data model is fenced under: the loop's
+// generic untrusted one, as RFC HR §7 names it.
+const surfaceDataKind = "untrusted"
+
+// fencedData is the data model as the model may read it (RFC HR §7, D10).
+// Its values are whoever wrote them (later a feed's upstream, a webhook's
+// body, a workspace program), so they come as one block escaped as the loop
+// escapes an untrusted-block (fence.EscapeUntrusted): nothing in them can
+// close it or open a tag of its own.
+func fencedData(d fluid.Data) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	// The fence does the escaping, every spelling of "<" included; json's
+	// own < would only make the values harder to read.
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(d.Values)
+	body := fence.EscapeUntrusted(strings.TrimSuffix(b.String(), "\n"))
+	return fmt.Sprintf("<%s>\n%s\n</%s>", surfaceDataKind, body, surfaceDataKind)
 }
 
 // state reads what the surface's page shows and holds: the revision it
-// last applied, the person's bound input, and the host context.
-func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, cur fluid.Tree) tools.Result {
+// last applied, the person's bound input, and the host context. The data
+// model comes only with withData (RFC HR D10): its values never enter the
+// context unasked, and then only fenced.
+func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, cur fluid.Tree, withData bool) tools.Result {
 	out := map[string]any{"workspace": row.Name, "rev": cur.Rev, "shown_rev": nil, "local": map[string]any{}}
 	msgs, err := s.Store.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, fluid.ChannelState), store.MemoryScopeTenant, "", "", 50)
 	if err != nil {
@@ -429,6 +632,14 @@ func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, cur fluid.T
 				out["host"] = st.Host
 			}
 		}
+	}
+	if withData {
+		d, refusal, ok := readData(exp)
+		if !ok {
+			return refusal
+		}
+		out["data_rev"] = d.Rev
+		out["data"] = fencedData(d)
 	}
 	return workspaceOK(out)
 }
