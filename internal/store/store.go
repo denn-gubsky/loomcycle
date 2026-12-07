@@ -1841,6 +1841,7 @@ type Store interface {
 	MCPServerDefStore
 	VolumeDefStore
 	EgressRouteDefStore
+	FileProvenanceStore
 	CredentialDefStore
 	AclStore
 	DirentStore
