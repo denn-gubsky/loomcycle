@@ -172,7 +172,21 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 	// read any file of the volume is served the file itself.
 	var hf *hashedFile
 	var herr error
-	if hashDecides(p, hasP, vol.static) {
+	row, found, err := s.volumeProvenance(ctx, tenant, vol.name, rel)
+	if err != nil {
+		slog.ErrorContext(ctx, "volume file: reading the file's provenance failed", "tenant", tenant, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal", "volume file: the file's record could not be read")
+		return
+	}
+	hashed := hashDecides(p, hasP, vol.static)
+	if hashed && !mayDownloadVolumeFile(p, hasP, vol.static, row, found) {
+		// Not allowed even if the file still hashes to its row: answered
+		// before the file is opened, so a refusal neither reads nor copies
+		// it, and takes no longer for a large file than for a missing one.
+		notFound()
+		return
+	}
+	if hashed {
 		hf, herr = copyHashed(root, rel, s.volumeFileCopyMax())
 	} else {
 		hf, herr = openHashed(root, rel)
@@ -180,16 +194,7 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 	if hf != nil && hf.f != nil {
 		defer hf.f.Close()
 	}
-	var row store.FileProvenanceRow
-	live := false
-	if herr == nil || herr == errHashedTooLarge {
-		row, live, err = s.liveVolumeProvenance(ctx, tenant, vol.name, rel, hf.digest)
-		if err != nil {
-			slog.ErrorContext(ctx, "volume file: reading the file's provenance failed", "tenant", tenant, "err", err)
-			writeJSONError(w, http.StatusInternalServerError, "internal", "volume file: the file's record could not be read")
-			return
-		}
-	}
+	live := found && (herr == nil || herr == errHashedTooLarge) && row.SHA256 == hf.digest
 	if !mayDownloadVolumeFile(p, hasP, vol.static, row, live) {
 		notFound()
 		return
@@ -237,10 +242,10 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 	serveDownload(w, r, hf, base, mediaType, origin)
 }
 
-// liveVolumeProvenance is the provenance row of the file at rel in the
-// caller's tenant, and whether it is live: its sha256 is digest, the file's
-// current hash. A missing row is (zero, false, nil).
-func (s *Server) liveVolumeProvenance(ctx context.Context, tenant, volume, rel, digest string) (store.FileProvenanceRow, bool, error) {
+// volumeProvenance is the provenance row of the file at rel in the caller's
+// tenant, found false when there is none. It is live only while the file
+// hashes to row.SHA256, which the caller checks.
+func (s *Server) volumeProvenance(ctx context.Context, tenant, volume, rel string) (store.FileProvenanceRow, bool, error) {
 	if s.store == nil {
 		return store.FileProvenanceRow{}, false, nil
 	}
@@ -252,5 +257,5 @@ func (s *Server) liveVolumeProvenance(ctx context.Context, tenant, volume, rel, 
 		}
 		return store.FileProvenanceRow{}, false, err
 	}
-	return row, row.SHA256 == digest, nil
+	return row, true, nil
 }
