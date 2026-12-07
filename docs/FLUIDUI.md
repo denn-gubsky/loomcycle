@@ -85,6 +85,7 @@ A node is a JSON object:
 - **`children`**: only on the container types.
 - **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see "Prepared reactions" below).
 - **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
+- **`from`**: binds props to the surface's data model, a prop name to a JSON Pointer (see "Live data" below). Reserved like `on` and `bind`.
 - **Every other key is a prop**, kept as sent; the page reads the ones its type uses.
 
 The catalog, version 1, with what each type's events may carry (the **value rule** the core checks):
@@ -98,6 +99,9 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `image` | `svg` (inline, rebuilt from an allowlist), `emoji`, or `file` (a picture of the workspace); `alt` | — | — |
 | `progress` | `value`, `max` (default 1) | — | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — | — |
+| `stat` | `label`, `value`, `delta`, `good` (`up` or `down`), `spark` (numbers), `format` (see "Live data") | — | — |
+| `gauge` | `value`, `min` (default 0), `max` (default 100), `kind` (`radial` or `linear`), `bands` (`[{to, tone}]`), `format` | — | — |
+| `clock` | `mode` (`time`, `countdown`, `elapsed`), `at` (RFC 3339), `tz` (e.g. `Europe/Kyiv`), `label` | — | — |
 | `thinking` | `text`: shown after a waking event until the next revision | — | — |
 | `toast` | `text`: shown briefly | — | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press` | exactly the node's own `value` (compared by meaning: `1` and `1.0` match, key order does not count) |
@@ -326,9 +330,39 @@ A token that breaks a rule is dropped; the rest are kept. The page's stylesheet 
 
 The page's content security policy is unchanged: `postMessage` and setting CSS properties need no source.
 
+## Live data: the data model, `from`, stat, gauge and clock (RFC HR P1)
+
+A surface's tree changes only when the agent renders or patches it, which is right for the page's shape and wrong for its numbers. Beside the tree each surface has a **data model**: a JSON object, `{rev, values}`, stored on the exposure row with a revision of its own. Nodes read values from it by JSON Pointer, so a number changes without a new tree, without a tree revision (a `patch` written against `base_rev` still applies) and without a view transition.
+
+**Writing it.** The agent writes the model with `Surface op=data` (`set`, `append`, `remove`, all or none, optional `base_rev` on the data's revision), and `open` and `render` take an initial `data` object; the `Surface` help topic (`Context op=help topic=Surface`) has the ops and their refusals. The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 MiB at most). The top-level key `_feeds` is the core's, kept for the feeds of a later phase. The model is dropped when the page closes.
+
+**Binding.** A node binds props with `from`, a prop name to an RFC 6901 pointer (`~1` is `/`, `~0` is `~`):
+
+```json
+{"id": "kyiv", "type": "stat", "label": "Kyiv", "value": "—",
+ "from": {"value": "/weather/kyiv/temp", "delta": "/weather/kyiv/change", "spark": "/series/kyiv"},
+ "format": {"unit": "°C", "decimals": 0}}
+```
+
+- **Only these props bind:** `text`'s, `heading`'s and `badge`'s `text`; `progress`'s `value`; `stat`'s `value`, `delta` and `spark`; `gauge`'s `value`; `clock`'s `at`. Every prop of an `x-` component binds. A `from` on any other prop is refused `invalid_tree`: markdown, a picture's `svg` or `file`, a link, a gesture or an id never come from data. `from` is reserved, so an `x-` component whose prop was named `from` must rename it.
+- **A missing value keeps the tree's prop.** Write the placeholder in the tree (`"value": "—"`); it shows until the value arrives, and again if the value is removed.
+- **Kinds.** A text prop shows a string, number or boolean as text; an object or array keeps the placeholder. A number prop takes a number, or a string that reads as one, else keeps the placeholder. `spark` takes an array of numbers or of `{v}` objects (other items are skipped). `clock`'s `at` takes a date string the browser reads.
+- **Values are drawn, never run.** The page sets a value only as text, an attribute or SVG geometry, never as markup, a picture or an address: `<img src=x onerror=…>` from a webhook shows as those characters. An `x-` component receives its bound props through the same `postMessage` that brings its other props (its `update(props)`), never the `from` map, and still has no network.
+
+**Delivery.** The page's stream (`./_fluid/stream`) reads the exposure row every 500 ms. Beside `event: snapshot` it now sends `event: data` with the whole model, `{"rev", "values"}` (the empty model at `rev` 0 when none is stored): right after the snapshot when the page connects or reconnects, in the same flush, so the page never draws a tree without its data; and again whenever the stored model changes. A data change sends no snapshot, and a tree change no data. The page applies a data frame to the nodes that bind and nothing else: it never rebuilds the tree, moves focus or touches a field the person is typing in.
+
+**Format.** `stat` and `gauge` take `format: {decimals, unit, style}`: `decimals` 0 to 10, `unit` text of at most 16 characters written after the number, `style` `percent` (Intl's: `0.42` is 42 %) or `compact` (`12K`). Numbers are written with `Intl.NumberFormat` in the page's locale (the client's `locale`, else the browser's).
+
+**The three types.** All are drawn by the shell itself, in SVG and DOM with no third-party library, in the theme's colours, and send no events. Each animates a change unless the person asked for reduced motion, which draws the new value at once.
+
+- **`stat`**, a KPI tile: `label`, `value` (counts to a new number over 400 ms), optional `delta` (an arrow by its sign; green when it moves the way `good` says, `up` by default, red otherwise, muted at zero) and optional `spark` (a small line scaled to its own range, from two points up).
+- **`gauge`**: `value` between `min` and `max`, `kind` `radial` (an arc and a needle) or `linear` (a bar), optional `bands`, each running from the band before it (or `min`) up to its `to`, coloured by `tone` (`good`, `warn`, `bad`, `muted`, `accent`). The needle or bar eases to a new value; a linear bar takes the tone of the band its value falls in.
+- **`clock`**: `mode` `time` (the time now, in `tz` when given), `countdown` (the time left until `at`, held at zero after it) or `elapsed` (the time since `at`), written `[d] [h:]mm:ss`. It ticks in the browser every second with no update from anyone; every clock on the page shares one timer, which stops when the page has no clock left. A `countdown` or `elapsed` clock needs `at` or `from.at`.
+
 ## See also
 
 - Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
 - The workspaces guide: "Showing a page to the user" and "Talking to the programs: workspace channels".
 - The configuration reference: `workspace.surface`, `workspace.link`, `workspace.expose` and `channel_listen`.
+- RFC HR (`/loomcycle/rfcs/rfc-hr-fluidui-live-data`) for live data, the feeds that come after P1, and the components after stat, gauge and clock.
 - RFC HM (`/loomcycle/rfcs/rfc-hm-fluidui`), and loomboard's note `/loomboard/plans/fluidui-surfaces` for the client's half.

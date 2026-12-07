@@ -33,6 +33,13 @@
       try { snap = JSON.parse(e.data); } catch (_) { return; }
       apply(snap);
     });
+    // The surface's data model (RFC HR §4): whole on every frame. A connect
+    // sends it right after the tree.
+    es.addEventListener("data", (e) => {
+      let d;
+      try { d = JSON.parse(e.data); } catch (_) { return; }
+      applyData(d);
+    });
     // EventSource reconnects by itself; the next snapshot is whole.
   }
 
@@ -52,6 +59,7 @@
       tree = null;
       stored = null;
       local = {};
+      data = {};
       els.clear();
       frames.clear();
       const p = document.createElement("p");
@@ -369,7 +377,7 @@
       el.style.viewTransitionName = "fl-" + node.id;
       els.set(node.id, el);
     }
-    typeOf(node).update(el, withHost(node), keep);
+    typeOf(node).update(el, bound(withHost(node)), keep);
     return el;
   }
 
@@ -593,6 +601,49 @@
         };
       },
     },
+    stat: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-stat";
+        const label = document.createElement("span"); label.className = "fl-stat-label";
+        const value = document.createElement("span"); value.className = "fl-stat-value";
+        const delta = document.createElement("span"); delta.className = "fl-stat-delta";
+        const spark = svg("svg", { class: "fl-stat-spark", viewBox: "0 0 100 24", preserveAspectRatio: "none", "aria-hidden": "true" });
+        spark.appendChild(svg("polyline", {}));
+        el.append(label, value, delta, spark);
+        return el;
+      },
+      update: (el, node) => {
+        const [label, value, delta, spark] = el.children;
+        label.textContent = str(node.label);
+        label.hidden = !node.label;
+        countTo(value, node.value, node.format);
+        drawDelta(delta, node);
+        drawSpark(spark, node.spark);
+      },
+    },
+    gauge: {
+      create: () => { const el = document.createElement("div"); el.className = "fl-gauge"; el.setAttribute("role", "meter"); return el; },
+      update: (el, node) => drawGauge(el, node),
+    },
+    clock: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-clock";
+        const label = document.createElement("span"); label.className = "fl-clock-label";
+        const time = document.createElement("span"); time.className = "fl-clock-time";
+        el.append(label, time);
+        return el;
+      },
+      update: (el, node) => {
+        el.firstChild.textContent = str(node.label);
+        el.firstChild.hidden = !node.label;
+        const mode = ["time", "countdown", "elapsed"].includes(node.mode) ? node.mode : "time";
+        el.dataset.mode = mode;
+        drawn(el).clock = { mode, at: typeof node.at === "string" ? Date.parse(node.at) : NaN, tz: typeof node.tz === "string" ? node.tz : "" };
+        tickClock(el);
+        clocks.add(el);
+        if (!clockTimer) clockTimer = setInterval(tickClocks, 1000);
+      },
+    },
   };
 
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -604,6 +655,373 @@
       for (const c of n.children || []) walk(c);
     })(node);
     return out;
+  }
+
+  // --- live data (RFC HR §2, §4, §5) --------------------------------------
+  // The page holds the surface's data model, the values of the stream's
+  // last data frame. A node's "from" maps a prop to a JSON Pointer into it:
+  // build draws the node with each bound prop read from there, and a data
+  // frame redraws only the nodes that bind (redraw), never the tree, so no
+  // element is rebuilt and no focus moves. A value may come from a third
+  // party (a webhook, a route): it is only ever set as text, a number, an
+  // attribute or SVG geometry, never as markup or an address. A value that
+  // is missing, or not of the prop's kind, leaves the tree's own prop: the
+  // tree carries its placeholder.
+
+  let data = {};
+
+  // BINDS are the props each catalog type reads from data, and the kind of
+  // value each takes; an x- component takes any value for any prop.
+  const BINDS = {
+    text: { text: "text" }, heading: { text: "text" }, badge: { text: "text" },
+    progress: { value: "number" },
+    stat: { value: "number", delta: "number", spark: "series" },
+    gauge: { value: "number" },
+    clock: { at: "time" },
+  };
+  // DISPLAY are the types drawn in the page's locale.
+  const DISPLAY = new Set(["stat", "gauge", "clock"]);
+
+  function applyData(d) {
+    if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
+    data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
+    if (tree) redraw(tree, (n) => !!n.from);
+  }
+
+  // redraw draws again each node of n's subtree that pick names, in its own
+  // element. Only leaves bind: a container is never redrawn here, so no
+  // child is built again.
+  function redraw(n, pick) {
+    if (pick(n) && (BINDS[n.type] || componentType(n.type))) {
+      const el = els.get(n.id);
+      if (el && el.isConnected && el.dataset.flType === n.type) typeOf(n).update(el, bound(withHost(n)), null);
+    }
+    for (const c of n.children || []) redraw(c, pick);
+  }
+
+  // bound is node with each prop it binds read from data, when the value is
+  // there and of the prop's kind; node itself when nothing binds.
+  function bound(node) {
+    if (!node.from || typeof node.from !== "object") return node;
+    const custom = !!componentType(node.type);
+    const kinds = BINDS[node.type];
+    if (!custom && !kinds) return node;
+    let out = null;
+    for (const [prop, ptr] of Object.entries(node.from)) {
+      if (RESERVED.includes(prop)) continue;
+      // By own keys: "constructor" is no prop a type binds.
+      const kind = custom ? "any" : own(kinds, prop) ? kinds[prop] : null;
+      if (!kind) continue;
+      const v = accept(kind, lookup(ptr));
+      if (v === undefined) continue;
+      if (!out) out = Object.assign({}, node);
+      out[prop] = v;
+    }
+    return out || node;
+  }
+
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+  // lookup reads an RFC 6901 pointer in data (~1 is /, ~0 is ~), by own
+  // keys only; undefined when it names nothing.
+  function lookup(ptr) {
+    if (typeof ptr !== "string" || ptr[0] !== "/") return undefined;
+    let cur = data;
+    for (const raw of ptr.slice(1).split("/")) {
+      const t = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+      if (Array.isArray(cur)) {
+        if (!/^(0|[1-9][0-9]{0,8})$/.test(t) || Number(t) >= cur.length) return undefined;
+        cur = cur[Number(t)];
+      } else if (cur && typeof cur === "object" && own(cur, t)) {
+        cur = cur[t];
+      } else {
+        return undefined;
+      }
+    }
+    return cur;
+  }
+
+  // accept is v as a prop of kind takes it, or undefined. text: any scalar,
+  // as text; number: a number or a string that reads as one; series: an
+  // array (drawSpark keeps its numbers); time: a date the browser reads;
+  // any: an x- component's, as it is (it reaches only the component's frame).
+  function accept(kind, v) {
+    if (v === undefined || v === null) return undefined;
+    switch (kind) {
+      case "text": return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : undefined;
+      case "number": return toNumber(v);
+      case "series": return Array.isArray(v) ? v : undefined;
+      case "time": return typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : undefined;
+      case "any": return v;
+    }
+    return undefined;
+  }
+
+  function toNumber(v) {
+    if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+    if (typeof v === "string" && v.trim() !== "") {
+      const n = Number(v);
+      if (Number.isFinite(n)) return n;
+    }
+    return undefined;
+  }
+
+  // drawn keeps what the page drew in an element: the number shown, its
+  // running animation, a gauge's shape, a clock's settings.
+  const drawnState = new WeakMap();
+  function drawn(el) {
+    let s = drawnState.get(el);
+    if (!s) drawnState.set(el, (s = { tween: 0 }));
+    return s;
+  }
+
+  // tween calls draw(k), k easing from 0 to 1 over ms, on animation frames;
+  // at once with k = 1 under reduced motion. A newer tween of the same
+  // element ends the older.
+  function tween(st, ms, draw) {
+    const token = ++st.tween;
+    if (reducedMotion() || typeof requestAnimationFrame !== "function") { draw(1); return; }
+    const start = performance.now();
+    const step = (now) => {
+      if (st.tween !== token) return;
+      const t = Math.min(1, Math.max(0, (now - start) / ms));
+      draw(1 - Math.pow(1 - t, 3));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  function pageLocale() {
+    return host.locale || (navigator.languages && navigator.languages[0]) || navigator.language || "en";
+  }
+
+  // formatNumber writes n by a node's format, {decimals, unit, style}, in
+  // the page's locale. percent is Intl's: 0.42 is 42 %. decimals, when the
+  // format sets none, is the count an animation holds its frames to.
+  function formatNumber(n, format, decimals) {
+    const f = format && typeof format === "object" ? format : {};
+    const o = {};
+    if (f.style === "percent") o.style = "percent";
+    if (f.style === "compact") o.notation = "compact";
+    const d = Number.isInteger(f.decimals) ? f.decimals : decimals;
+    if (Number.isInteger(d) && d >= 0 && d <= 10) { o.minimumFractionDigits = d; o.maximumFractionDigits = d; }
+    let s;
+    try { s = new Intl.NumberFormat(pageLocale(), o).format(n); } catch (_) { s = new Intl.NumberFormat(undefined, o).format(n); }
+    return typeof f.unit === "string" && f.unit ? s + " " + f.unit : s;
+  }
+
+  // decimalsOf is how many decimals n is written with, at most 3: an
+  // animation's frames show no more than its end does.
+  function decimalsOf(n) {
+    const s = String(n);
+    const i = s.indexOf(".");
+    return i < 0 || /e/i.test(s) ? 0 : Math.min(s.length - i - 1, 3);
+  }
+
+  // countTo shows v in el, counting from the number shown before over 400
+  // ms; text (the tree's placeholder) or nothing is shown as it is.
+  function countTo(el, v, format) {
+    const st = drawn(el);
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      st.tween++;
+      st.num = undefined;
+      el.textContent = v === undefined || v === null || v === "" ? "—" : str(v);
+      return;
+    }
+    const from = st.num;
+    if (from === undefined || from === v) {
+      st.tween++;
+      st.num = v;
+      el.textContent = formatNumber(v, format);
+      return;
+    }
+    const plain = !format || (format.style !== "percent" && format.style !== "compact");
+    const d = plain ? Math.max(decimalsOf(v), decimalsOf(from)) : undefined;
+    // st.num follows the frames, so a change that comes mid-count counts
+    // on from the number shown.
+    tween(st, 400, (k) => {
+      st.num = k >= 1 ? v : from + (v - from) * k;
+      el.textContent = k >= 1 ? formatNumber(v, format) : formatNumber(st.num, format, d);
+    });
+  }
+
+  // drawDelta shows a stat's change: an arrow by its sign and a tone, good
+  // when it goes the way the node calls good (up, unless good is down).
+  function drawDelta(el, node) {
+    const v = node.delta;
+    if (v === undefined || v === null || v === "") { el.hidden = true; return; }
+    el.hidden = false;
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      el.textContent = str(v);
+      el.dataset.tone = "muted";
+      el.removeAttribute("aria-label");
+      return;
+    }
+    const up = v > 0, down = v < 0;
+    const amount = formatNumber(Math.abs(v), node.format);
+    el.dataset.dir = up ? "up" : down ? "down" : "flat";
+    el.dataset.tone = !up && !down ? "muted" : up === (node.good !== "down") ? "good" : "bad";
+    el.textContent = (up ? "▲ " : down ? "▼ " : "• ") + amount;
+    el.setAttribute("aria-label", (up ? "+" : down ? "−" : "") + amount);
+  }
+
+  // drawSpark draws a stat's series, numbers or {v}, as a small line scaled
+  // to its own range; fewer than two points draw nothing.
+  function drawSpark(el, values) {
+    const pts = [];
+    for (const x of Array.isArray(values) ? values.slice(-1000) : []) {
+      const n = toNumber(x && typeof x === "object" && !Array.isArray(x) ? (own(x, "v") ? x.v : undefined) : x);
+      if (n !== undefined) pts.push(n);
+    }
+    if (pts.length < 2) { el.style.display = "none"; return; }
+    el.style.removeProperty("display");
+    let lo = Infinity, hi = -Infinity;
+    for (const n of pts) { lo = Math.min(lo, n); hi = Math.max(hi, n); }
+    const range = hi - lo || 1, step = 100 / (pts.length - 1);
+    el.firstChild.setAttribute("points", pts.map((n, i) => (i * step).toFixed(2) + "," + (22 - (20 * (n - lo)) / range).toFixed(2)).join(" "));
+  }
+
+  function svg(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  }
+
+  const TONES = ["good", "warn", "bad", "muted", "accent"];
+
+  // drawGauge draws a gauge: radial (an arc and a needle) or linear (a
+  // bar), its bands coloured by tone, the needle or bar easing to a new
+  // value. Its shape is built again only when the tree changes it.
+  function drawGauge(el, node) {
+    const st = drawn(el);
+    const kind = node.kind === "linear" ? "linear" : "radial";
+    let min = Number(node.min), max = Number(node.max);
+    if (!Number.isFinite(min)) min = 0;
+    if (!Number.isFinite(max)) max = 100;
+    if (!(min < max)) { min = 0; max = 100; }
+    const bands = [];
+    let prev = min;
+    for (const b of Array.isArray(node.bands) ? node.bands : []) {
+      const to = Number(b && b.to);
+      if (!Number.isFinite(to) || to <= prev || to > max) continue;
+      bands.push({ from: prev, to, tone: TONES.includes(b.tone) ? b.tone : "muted" });
+      prev = to;
+    }
+    const shape = JSON.stringify([kind, min, max, bands]);
+    if (st.shape !== shape) {
+      st.shape = shape;
+      buildGauge(el, st, kind, min, max, bands);
+    }
+    el.dataset.kind = kind;
+    st.label.textContent = str(node.label);
+    st.label.hidden = !node.label;
+    el.setAttribute("aria-valuemin", String(min));
+    el.setAttribute("aria-valuemax", String(max));
+    const v = typeof node.value === "number" && Number.isFinite(node.value) ? node.value : undefined;
+    if (v === undefined) {
+      st.tween++;
+      st.at = undefined;
+      st.place(min, null);
+      st.value.textContent = node.value === undefined || node.value === null || node.value === "" ? "—" : str(node.value);
+      el.removeAttribute("aria-valuenow");
+      return;
+    }
+    el.setAttribute("aria-valuenow", String(v));
+    st.value.textContent = formatNumber(v, node.format);
+    const tone = (bands.find((b) => v <= b.to) || {}).tone || null;
+    const from = st.at;
+    if (from === undefined || from === v) { st.tween++; st.at = v; st.place(v, tone); return; }
+    tween(st, 400, (k) => { st.at = k >= 1 ? v : from + (v - from) * k; st.place(st.at, tone); });
+  }
+
+  function buildGauge(el, st, kind, min, max, bands) {
+    const frac = (v) => Math.min(Math.max((v - min) / (max - min), 0), 1);
+    let pic;
+    if (kind === "radial") {
+      const cx = 60, cy = 62, r = 50;
+      const at = (f) => [cx - r * Math.cos(Math.PI * f), cy - r * Math.sin(Math.PI * f)];
+      const arc = (f0, f1, tone) => {
+        const [x0, y0] = at(f0), [x1, y1] = at(f1);
+        const a = svg("path", { class: "fl-gauge-arc", d: `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}` });
+        if (tone) a.dataset.tone = tone;
+        return a;
+      };
+      pic = svg("svg", { viewBox: "0 0 120 72", "aria-hidden": "true" });
+      pic.appendChild(arc(0, 1, null));
+      for (const b of bands) pic.appendChild(arc(frac(b.from), frac(b.to), b.tone));
+      const needle = svg("line", { class: "fl-gauge-needle", x1: cx, y1: cy, x2: cx, y2: cy - r + 4 });
+      pic.append(needle, svg("circle", { class: "fl-gauge-hub", cx, cy, r: 4 }));
+      st.place = (v) => needle.setAttribute("transform", `rotate(${(-90 + 180 * frac(v)).toFixed(2)} ${cx} ${cy})`);
+    } else {
+      pic = svg("svg", { viewBox: "0 0 100 10", preserveAspectRatio: "none", "aria-hidden": "true" });
+      pic.appendChild(svg("rect", { class: "fl-gauge-seg", x: 0, y: 0, width: 100, height: 10 }));
+      for (const b of bands) {
+        const s = svg("rect", { class: "fl-gauge-band", x: (100 * frac(b.from)).toFixed(2), y: 0, width: (100 * (frac(b.to) - frac(b.from))).toFixed(2), height: 10 });
+        s.dataset.tone = b.tone;
+        pic.appendChild(s);
+      }
+      const bar = svg("rect", { class: "fl-gauge-bar", x: 0, y: 2, width: 0, height: 6 });
+      pic.appendChild(bar);
+      st.place = (v, tone) => {
+        bar.setAttribute("width", (100 * frac(v)).toFixed(2));
+        if (tone) bar.dataset.tone = tone; else delete bar.dataset.tone;
+      };
+    }
+    st.value = document.createElement("span");
+    st.value.className = "fl-gauge-value";
+    st.label = document.createElement("span");
+    st.label.className = "fl-gauge-label";
+    st.at = undefined;
+    st.tween++;
+    el.replaceChildren(pic, st.value, st.label);
+  }
+
+  // Clocks tick on one timer for the whole page, each second, with no
+  // update from anyone; the timer stops when no clock is left in the page.
+  const clocks = new Set();
+  let clockTimer = null;
+
+  function tickClocks() {
+    for (const el of clocks) {
+      if (!el.isConnected || els.get(el.dataset.flId) !== el) { clocks.delete(el); continue; }
+      tickClock(el);
+    }
+    if (!clocks.size) { clearInterval(clockTimer); clockTimer = null; }
+  }
+
+  // tickClock shows a clock: the time now (in its tz), the time left until
+  // at, or the time since it.
+  function tickClock(el) {
+    const c = drawn(el).clock;
+    const out = el.lastChild;
+    if (!c) return;
+    const now = Date.now();
+    if (c.mode === "time") {
+      out.textContent = clockTime(now, c.tz);
+      return;
+    }
+    if (!Number.isFinite(c.at)) { out.textContent = "—"; return; }
+    const left = c.mode === "countdown" ? c.at - now : now - c.at;
+    if (c.mode === "countdown" && left <= 0) el.dataset.done = ""; else delete el.dataset.done;
+    out.textContent = durationText(Math.max(left, 0));
+  }
+
+  function clockTime(now, tz) {
+    const o = { hour: "2-digit", minute: "2-digit", second: "2-digit" };
+    if (tz) o.timeZone = tz;
+    for (const loc of [pageLocale(), undefined]) {
+      try { return new Intl.DateTimeFormat(loc, o).format(now); } catch (_) { /* an unknown locale or zone: try without */ }
+      delete o.timeZone;
+    }
+    return new Date(now).toLocaleTimeString();
+  }
+
+  // durationText writes a duration as [d] [h:]mm:ss.
+  function durationText(ms) {
+    const s = Math.floor(ms / 1000);
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    const two = (n) => String(n).padStart(2, "0");
+    return (d ? d + "d " + two(h) + ":" : h ? h + ":" : "") + two(m) + ":" + two(s % 60);
   }
 
   // --- custom components (RFC HM §6, Amendment 3) ------------------------
@@ -624,9 +1042,11 @@
   const frames = new Map(); // node id -> {frame, name, props, ready}
   const emitBudget = { tokens: 10, at: Date.now() };
 
+  const RESERVED = ["id", "type", "on", "children", "bind", "from"];
+
   function componentProps(node) {
     const out = {};
-    for (const [k, v] of Object.entries(node)) if (!["id", "type", "on", "children", "bind"].includes(k)) out[k] = v;
+    for (const [k, v] of Object.entries(node)) if (!RESERVED.includes(k)) out[k] = v;
     return out;
   }
 
@@ -1036,6 +1456,7 @@
     scheduleState();
     hostSendTitle();
     if (!tree) return;
+    if (changed.includes("locale")) redraw(tree, (n) => DISPLAY.has(n.type));
     const named = hostNames(tree, new Set());
     if (changed.some((k) => named.has(k))) {
       const keep = new Set();

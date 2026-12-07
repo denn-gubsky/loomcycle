@@ -1,0 +1,349 @@
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// RFC HR P1 in a real browser: the shell applies a surface's data model to
+// the nodes that bind it. The page here is the shell as the core serves it
+// (its own files, under its own policy less the sandbox, so the harness can
+// report on its own origin), with the page's stream replaced by a stand-in
+// the harness drives: a snapshot, then data frames. The harness checks what
+// the page draws and posts its findings; an x- component's frame reports
+// the props it was handed, through the page's own component-event path.
+//
+// It needs a Chrome or Chromium (findChrome); without one it is skipped.
+
+func TestShell_AppliesLiveDataToTheBoundNodesOnly(t *testing.T) {
+	runHarness(t, false)
+}
+
+// Under reduced motion every value lands at once: no counting, no easing.
+func TestShell_ReducedMotionDrawsLiveDataAtOnce(t *testing.T) {
+	runHarness(t, true)
+}
+
+type harnessResult struct {
+	Failures []string `json:"failures"`
+	Checks   int      `json:"checks"`
+}
+
+func runHarness(t *testing.T, reduce bool) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a browser")
+	}
+	chrome := findChrome()
+	if chrome == "" {
+		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
+	}
+	// The page's policy without its sandbox: a sandboxed page is an opaque
+	// origin, and the harness reports to its own server with a plain fetch.
+	const sandbox = "sandbox allow-scripts; "
+	if !strings.HasPrefix(Policy, sandbox) {
+		t.Fatalf("the page's policy no longer starts with its sandbox: %q", Policy)
+	}
+	policy := strings.TrimPrefix(Policy, sandbox)
+
+	var mu sync.Mutex
+	var result *harnessResult
+	var componentEvents []string
+	done := make(chan struct{})
+	const base = "/v1/workspaces/exposures/xp_test/"
+	mux := http.NewServeMux()
+	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
+		rest := "/" + strings.TrimPrefix(r.URL.Path, base)
+		var body []byte
+		ct := "text/javascript; charset=utf-8"
+		switch rest {
+		case "/":
+			page, _, _ := Asset("/index.html")
+			body = []byte(strings.Replace(string(page), `<script src="./shell.js" defer></script>`,
+				`<script src="./fake-stream.js"></script><script src="./shell.js" defer></script><script src="./check.js" defer></script>`, 1))
+			ct = "text/html; charset=utf-8"
+		case "/fake-stream.js":
+			body = []byte(fakeStreamJS)
+		case "/check.js":
+			body = []byte(checkJS)
+		case "/_fluid/component/probe.js":
+			body = []byte(probeComponentJS)
+		case "/result":
+			var res harnessResult
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&res); err == nil {
+				mu.Lock()
+				if result == nil {
+					result = &res
+					close(done)
+				}
+				mu.Unlock()
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/_fluid/component-event":
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			mu.Lock()
+			componentEvents = append(componentEvents, string(b))
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			return
+		default:
+			b, typ, ok := Asset(rest)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			body, ct = b, typ
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Security-Policy", policy)
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(body)
+	})
+	mux.HandleFunc("/v1/fluid/component-host", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", ComponentHostPolicy)
+		_, _ = w.Write(ComponentHost())
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	profile, err := os.MkdirTemp("", "loomcycle-shell-chrome-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 50 && os.RemoveAll(profile) != nil; i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	url := ts.URL + base
+	args := []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+		"--disable-extensions", "--lang=en-US", "--user-data-dir=" + profile}
+	if reduce {
+		args = append(args, "--force-prefers-reduced-motion")
+		url += "?motion=reduce"
+	}
+	cmd := exec.CommandContext(ctx, chrome, append(args, url)...)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start the browser: %v", err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the harness never reported")
+	}
+	mu.Lock()
+	res := *result
+	mu.Unlock()
+	if res.Checks == 0 {
+		t.Fatal("the harness ran no checks")
+	}
+	for _, f := range res.Failures {
+		t.Error(f)
+	}
+
+	// The x- component's frame got its bound prop by postMessage, as the
+	// last data frame held it, beside its own props and never the "from"
+	// map. (When it mounts is the browser's, so which earlier values it saw
+	// is not asserted.)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		mu.Lock()
+		got := strings.Join(componentEvents, "\n")
+		mu.Unlock()
+		if strings.Contains(got, `"temp":30`) {
+			if strings.Contains(got, `"from"`) {
+				t.Errorf("the component was handed its from map: %s", got)
+			}
+			if !strings.Contains(got, `"label":"probe"`) {
+				t.Errorf("the component lost its unbound prop: %s", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the component never saw its bound prop:\n%s", got)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func findChrome() string {
+	if p := os.Getenv("LOOMCYCLE_TEST_CHROME"); p != "" {
+		return p
+	}
+	for _, p := range []string{
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		"/Applications/Chromium.app/Contents/MacOS/Chromium",
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+// fakeStreamJS stands in for the page's EventSource: the harness hands the
+// page its frames through window.__emit.
+const fakeStreamJS = `"use strict";
+window.__streams = [];
+window.EventSource = class {
+  constructor(url) { this.url = url; this.l = {}; window.__streams.push(this); }
+  addEventListener(type, f) { (this.l[type] = this.l[type] || []).push(f); }
+  close() {}
+};
+window.__emit = (type, obj) => {
+  for (const s of window.__streams) for (const f of s.l[type] || []) f({ data: JSON.stringify(obj) });
+};
+`
+
+// probeComponentJS reports the props it is handed, on mount and on update.
+const probeComponentJS = `
+export default class Probe {
+  mount(el, props, api) { this.api = api; el.textContent = "probe"; api.emit("seen", props); }
+  update(props) { this.api.emit("seen", props); }
+}
+`
+
+// checkJS drives the page and checks what it draws.
+const checkJS = `"use strict";
+(async function () {
+  const failures = [];
+  let checks = 0;
+  const check = (ok, what) => { checks++; if (!ok) failures.push(what); };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reduce = location.search.indexOf("motion=reduce") >= 0;
+  const q = (id) => document.querySelector('[data-fl-id="' + id + '"]');
+  const evil = '<img src=x onerror="window.__pwned=1"><script>window.__pwned=2</script>';
+
+  check(matchMedia("(prefers-reduced-motion: reduce)").matches === reduce, "the browser's reduced motion is " + !reduce);
+  check(window.__streams.length === 1 && window.__streams[0].url === "./_fluid/stream", "the page opened its stream");
+
+  const kick = new Date(Date.now() + 65000).toISOString();
+  const tree = { id: "s", type: "screen", children: [
+    { id: "t", type: "text", text: "—", from: { text: "/w/temp" } },
+    { id: "miss", type: "text", text: "placeholder", from: { text: "/nope/x" } },
+    { id: "evil", type: "text", text: "-", from: { text: "/evil" } },
+    { id: "obj", type: "heading", text: "keep", from: { text: "/obj" } },
+    { id: "esc", type: "badge", text: "-", from: { text: "/a~1b/c~0d" } },
+    { id: "card", type: "card", title: "Note", children: [
+      { id: "f", type: "form", children: [{ id: "in", type: "text_input", bind: "note" }] }] },
+    { id: "st", type: "stat", label: "Kyiv", value: "—", format: { decimals: 1, unit: "°C" },
+      from: { value: "/w/temp", delta: "/w/change", spark: "/w/series" } },
+    { id: "g", type: "gauge", value: 0, min: 0, max: 100, bands: [{ to: 50, tone: "good" }, { to: 100, tone: "bad" }], from: { value: "/g" } },
+    { id: "gl", type: "gauge", kind: "linear", min: 0, max: 10, from: { value: "/g2" } },
+    { id: "c", type: "clock", mode: "countdown", at: "2099-01-01T00:00:00Z", from: { at: "/kick" } },
+    { id: "ct", type: "clock", mode: "time", tz: "UTC" },
+    { id: "p", type: "progress", value: 7, max: 100, from: { value: "/pnum" } },
+    { id: "x", type: "x-probe", label: "probe", from: { temp: "/w/temp" } },
+  ] };
+  window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
+  const values = { w: { temp: 21.5, change: -1.5, series: [1, 3, 2, { v: 5 }] }, evil, obj: { a: 1 },
+    "a/b": { "c~d": "escaped" }, g: 25, g2: "7", kick, pnum: "abc" };
+  window.__emit("data", { rev: 1, values });
+  await sleep(100);
+
+  const text = (id) => (q(id) || {}).textContent;
+  check(text("t") === "21.5", "a bound text shows the value, got " + text("t"));
+  check(text("miss") === "placeholder", "a missing value keeps the placeholder, got " + text("miss"));
+  check(text("evil") === evil, "a markup value is shown as text, got " + text("evil"));
+  check(!document.querySelector("#fluid-root img, #fluid-root script"), "a markup value made an element");
+  check(text("obj") === "keep", "an object on a text prop keeps the placeholder, got " + text("obj"));
+  check(text("esc") === "escaped", "a pointer's ~1 and ~0 are read, got " + text("esc"));
+  check((q("p") || { getAttribute: () => "" }).getAttribute("aria-valuenow") === "7", "a non-numeric number keeps the placeholder");
+  const stv = q("st") && q("st").querySelector(".fl-stat-value");
+  check(stv && stv.textContent === "21.5 °C", "the stat shows its formatted value, got " + (stv && stv.textContent));
+  const delta = q("st") && q("st").querySelector(".fl-stat-delta");
+  check(delta && delta.dataset.tone === "bad" && delta.textContent.startsWith("▼"), "a fall is bad when up is good, got " + (delta && delta.dataset.tone + " " + delta.textContent));
+  const spark = q("st") && q("st").querySelector("polyline");
+  check(spark && spark.getAttribute("points").split(" ").length === 4, "the spark draws its four points, numbers and {v}");
+  const needle = () => (q("g").querySelector(".fl-gauge-needle") || { getAttribute: () => "" }).getAttribute("transform");
+  check(needle() === "rotate(-45.00 60 62)", "the needle points at 25 of 100, got " + needle());
+  check(q("g").getAttribute("aria-valuenow") === "25", "the gauge reports its value");
+  const bar = () => q("gl").querySelector(".fl-gauge-bar").getAttribute("width");
+  check(bar() === "70.00", "a numeric string fills the linear gauge, got " + bar());
+  check(/^01:0[45]$/.test(q("c").querySelector(".fl-clock-time").textContent), "the countdown counts to at, got " + q("c").querySelector(".fl-clock-time").textContent);
+  check(/^\d{2}:\d{2}:\d{2}/.test(q("ct").querySelector(".fl-clock-time").textContent), "the clock shows the time");
+
+  // A data frame redraws only the bound nodes: no element is built again or
+  // moved, and the person's field keeps its focus and text.
+  const before = new Map([...document.querySelectorAll("[data-fl-id]")].map((el) => [el.dataset.flId, el]));
+  const input = q("in").querySelector("input");
+  input.focus();
+  input.value = "typing";
+  input.setSelectionRange(2, 4);
+  // Any change of the DOM's shape outside a bound node's own element is a
+  // rebuild: the card's title and the form's button are made afresh on
+  // every build. The clocks tick on their own.
+  const boundIds = new Set(["t", "miss", "evil", "obj", "esc", "st", "g", "gl", "c", "ct", "p", "x"]);
+  let structural = 0;
+  const mo = new MutationObserver((ms) => {
+    for (const m of ms) {
+      const at = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      const owner = at && at.closest("[data-fl-id]");
+      if (!owner || !boundIds.has(owner.dataset.flId)) structural++;
+    }
+  });
+  mo.observe(document.getElementById("fluid-root"), { childList: true, subtree: true });
+  const clockBefore = q("c").querySelector(".fl-clock-time").textContent;
+
+  const next = Object.assign({}, values, { w: { temp: 30, change: 2, series: [1, 2] }, g: 75 });
+  window.__emit("data", { rev: 2, values: next });
+  if (reduce) {
+    check(stv.textContent === "30.0 °C", "under reduced motion the stat lands at once, got " + stv.textContent);
+    check(needle() === "rotate(45.00 60 62)", "under reduced motion the needle lands at once, got " + needle());
+  } else {
+    check(stv.textContent !== "30.0 °C", "the stat counts to its new value rather than jumping");
+    check(needle() === "rotate(-45.00 60 62)", "the needle eases rather than jumping, got " + needle());
+  }
+  await sleep(250);
+  if (!reduce) {
+    const mid = parseFloat(stv.textContent);
+    check(mid > 21.5 && mid < 30, "mid-count the stat shows a number between, got " + stv.textContent);
+  }
+  await sleep(1000);
+  mo.disconnect();
+  check(stv.textContent === "30.0 °C", "the stat ends at its new value, got " + stv.textContent);
+  check(needle() === "rotate(45.00 60 62)", "the needle ends at 75, got " + needle());
+  check(delta.dataset.tone === "good" && delta.textContent.startsWith("▲"), "a rise is good, got " + delta.dataset.tone);
+  check(text("t") === "30", "the bound text follows the data, got " + text("t"));
+  check(structural === 0, structural + " changes outside the bound nodes: a data frame rebuilt the tree");
+  for (const [id, el] of before) check(q(id) === el, "node " + id + " was built again by a data frame");
+  check(document.activeElement === input && input.value === "typing" && input.selectionStart === 2 && input.selectionEnd === 4,
+    "the field the person types in kept its focus, text and selection");
+  check(q("c").querySelector(".fl-clock-time").textContent !== clockBefore, "the countdown ticks each second");
+
+  // A value the data no longer holds gives the tree's placeholder back.
+  window.__emit("data", { rev: 3, values: { w: {} } });
+  await sleep(50);
+  check(text("t") === "—", "a value removed from the data shows the placeholder again, got " + text("t"));
+  check(stv.textContent === "—", "a stat whose value is gone shows its placeholder, got " + stv.textContent);
+  check(window.__pwned === undefined, "a value's markup ran");
+
+  // The x- component's frame posts what it was handed; give it time.
+  window.__emit("data", { rev: 4, values: next });
+  await sleep(1500);
+  await fetch("./result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ failures, checks }) });
+})().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
+`

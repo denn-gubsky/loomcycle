@@ -153,3 +153,38 @@ body.fl-waiting .fl-thinking { display: flex; }
 :root[data-motion="reduce"]::view-transition-new(*) { animation: none !important; }
 :root[data-motion="reduce"] .fl-spinner { animation: none; }
 .fl-component { display: block; width: 100%; height: 120px; border: 0; background: transparent; }
+
+/* Live data (RFC HR §5): stat, gauge and clock. Tones are the shell's own
+   colours; shell.js animates a value's change (none under reduced motion)
+   and sets every value as text or SVG geometry. */
+.fl-stat, .fl-gauge, .fl-clock { min-width: 0; }
+.fl-stat [hidden], .fl-gauge [hidden], .fl-clock [hidden] { display: none; }
+.fl-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; background: var(--fl-card); border: 1px solid var(--fl-border); border-radius: var(--fl-radius); }
+.fl-stat-label, .fl-gauge-label, .fl-clock-label { color: var(--fl-muted); font-size: .9em; }
+.fl-stat-value { font-size: 2em; font-weight: 650; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.fl-stat-delta { font-size: .9em; font-variant-numeric: tabular-nums; color: var(--fl-muted); }
+.fl-stat-delta[data-tone="good"] { color: var(--fl-good); }
+.fl-stat-delta[data-tone="bad"] { color: var(--fl-bad); }
+.fl-stat-spark { display: block; width: 100%; height: 28px; overflow: visible; }
+.fl-stat-spark polyline { fill: none; stroke: var(--fl-accent); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+
+.fl-gauge { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.fl-gauge svg { display: block; width: 100%; max-width: 240px; }
+.fl-gauge[data-kind="linear"] { align-items: stretch; }
+.fl-gauge[data-kind="linear"] svg { max-width: none; height: 12px; border-radius: 6px; }
+.fl-gauge [data-tone="good"] { --fl-tone: var(--fl-good); }
+.fl-gauge [data-tone="warn"] { --fl-tone: var(--fl-warn); }
+.fl-gauge [data-tone="bad"] { --fl-tone: var(--fl-bad); }
+.fl-gauge [data-tone="muted"] { --fl-tone: var(--fl-muted); }
+.fl-gauge [data-tone="accent"] { --fl-tone: var(--fl-accent); }
+.fl-gauge-arc { fill: none; stroke: var(--fl-tone, var(--fl-border)); stroke-width: 10; }
+.fl-gauge-needle { stroke: var(--fl-fg); stroke-width: 3; stroke-linecap: round; }
+.fl-gauge-hub { fill: var(--fl-fg); }
+.fl-gauge-seg { fill: var(--fl-border); }
+.fl-gauge-band { fill: var(--fl-tone, var(--fl-border)); opacity: .35; }
+.fl-gauge-bar { fill: var(--fl-tone, var(--fl-accent)); }
+.fl-gauge-value { font-size: 1.4em; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
+
+.fl-clock { display: flex; flex-direction: column; gap: 2px; }
+.fl-clock-time { font-size: 2em; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fl-clock[data-done] .fl-clock-time { color: var(--fl-muted); }
