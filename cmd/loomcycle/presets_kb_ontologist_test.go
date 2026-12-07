@@ -485,7 +485,7 @@ func TestKnowledgeBaseBundle_OntologistAuthority(t *testing.T) {
 		t.Fatalf("the shipped kb/ontologist body does not parse: %v", err)
 	}
 	allowed := map[string]bool{"describe_ontology": true, "ontology_signals": true, "query_chunks": true, "get_chunk": true,
-		"get_document": true, "get_edge": true, "lease": true, "release": true, "propose_entity": true,
+		"get_document": true, "get_edge": true, "get_edges": true, "lease": true, "release": true, "propose_entity": true,
 		// Bootstrap mode's briefs.
 		"list_annotations": true, "documents_summary": true}
 	ops := regexp.MustCompile(`\bop: "([a-z_]+)"`).FindAllStringSubmatch(a.Code, -1)
@@ -512,7 +512,7 @@ func TestKnowledgeBaseBundle_OntologistAuthority(t *testing.T) {
 	if len(w.MemoryScopes) > 0 || len(w.SqlScopes) > 0 || len(w.StatementMethods) > 0 || len(w.ToolModes) > 0 {
 		t.Errorf("kb/ontology-writer holds grants: memory=%v sql=%v methods=%v modes=%v", w.MemoryScopes, w.SqlScopes, w.StatementMethods, w.ToolModes)
 	}
-	for _, kind := range []string{"REQUEST: class", "REQUEST: relation"} {
+	for _, kind := range []string{"REQUEST: class", "REQUEST: relation", "REQUEST: instance", "REQUEST: merge"} {
 		if !strings.Contains(w.SystemPrompt, kind) {
 			t.Errorf("the writer's prompt does not describe %s", kind)
 		}

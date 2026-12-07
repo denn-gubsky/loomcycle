@@ -47,8 +47,9 @@ func newOntMaintainFixture(t *testing.T) (*ontFixture, map[string]string) {
 
 	for i := 0; i < 5; i++ {
 		key := fmt.Sprintf("organization:org-%d", i)
+		// Each subject its own title: maintain propose names an instance by it.
 		subj := realDoc(t, d, op, fmt.Sprintf(`{"op":"create_document","scope":"tenant","title":%q,"type":"organization","subject":%q,"natural_key":%q,"path":"/facts/org-%d"}`,
-			ontTitleMark+" org", ontTitleMark+fmt.Sprintf(" org %d", i), key, i))
+			ontMaintainSubjectTitle(i), ontTitleMark+fmt.Sprintf(" org %d", i), key, i))
 		// Three other documents point at the subject; the first subject gets a
 		// fourth, so it ranks first.
 		n := 3
@@ -82,6 +83,9 @@ func newOntMaintainFixture(t *testing.T) (*ontFixture, map[string]string) {
 	}
 	return f, ids
 }
+
+// ontMaintainSubjectTitle is the title of the fixture's i-th recurring subject.
+func ontMaintainSubjectTitle(i int) string { return fmt.Sprintf("%s org %d", ontTitleMark, i) }
 
 // ontEntryIDs maps each chunk title of the ontology document to its id.
 func ontEntryIDs(t *testing.T, f *ontFixture) map[string]string {
@@ -277,22 +281,21 @@ func TestKBOntologist_MaintainReportSaysABacklogOfChangesStopsThePass(t *testing
 	}
 }
 
-// TestKBOntologist_RefusesBootstrapWithMaintain: maintain with bootstrap, and (until
-// it is built) maintain with propose, are refused before any call, each with its own
-// reason; maintain with report is not refused.
+// TestKBOntologist_RefusesBootstrapWithMaintain: maintain with bootstrap is refused
+// before any call; maintain with report or propose (P7.12) is not.
 func TestKBOntologist_RefusesBootstrapWithMaintain(t *testing.T) {
 	f := newOntFixture(t)
-	for in, reason := range map[string]string{
-		`{"signals":"maintain","mode":"bootstrap"}`: "signals maintain does not take bootstrap mode",
-		`{"signals":"maintain","mode":"propose"}`:   "maintain propose is not built yet",
-	} {
-		r := runOntologist(t, f, ontShippedPolicy(t), in)
-		if r.report["status"] != "refused" || r.docCalls != 0 || r.modelCall != 0 || !strings.Contains(fmt.Sprint(r.report["reason"]), reason) {
-			t.Errorf("%s = %v (%d tool calls), want refused before any call: %s", in, r.report, r.docCalls, reason)
-		}
+	in := `{"signals":"maintain","mode":"bootstrap"}`
+	r := runOntologist(t, f, ontShippedPolicy(t), in)
+	if r.report["status"] != "refused" || r.docCalls != 0 || r.modelCall != 0 ||
+		!strings.Contains(fmt.Sprint(r.report["reason"]), "signals maintain does not take bootstrap mode") {
+		t.Errorf("%s = %v (%d tool calls), want refused before any call", in, r.report, r.docCalls)
 	}
-	if r := runOntologist(t, f, ontShippedPolicy(t), `{"signals":"maintain","mode":"report"}`); r.report["status"] != "complete" {
-		t.Errorf("maintain report = %v, want complete", r.report)
+	for _, mode := range []string{"report", "propose"} {
+		r := runOntologist(t, f, ontShippedPolicy(t), `{"signals":"maintain","mode":"`+mode+`"}`)
+		if r.report["status"] != "complete" || r.report["pass"] != "maintain" || r.report["mode"] != mode {
+			t.Errorf("maintain %s = %v, want a complete maintain pass", mode, r.report)
+		}
 	}
 }
 
