@@ -14,7 +14,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/files/filenames"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -203,7 +202,7 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 		if aerr := s.tokenAudit.Record(ev); aerr != nil {
 			// A put is recorded or it is not kept.
 			slog.ErrorContext(ctx, "audit: an inbox put was refused because its record could not be written", "run_id", run.ID, "err", aerr)
-			s.inboxPutUndo(pctx, svc, root, rec.Path)
+			s.inboxPutUndo(pctx, root, rec.Path)
 			return connector.InboxPutResult{}, inboxPutRefused(connector.InboxPutUnavailable, "audit_unavailable", auditUnavailableMessage)
 		}
 	}
@@ -238,9 +237,13 @@ func (s *Server) inboxPutTreeEnded(ctx context.Context, run store.Run, root stri
 }
 
 // inboxPutUndo removes a kept file whose put could not be recorded, and gives
-// its allowance back.
-func (s *Server) inboxPutUndo(ctx context.Context, svc inbox.Service, root, rel string) {
-	dir := dynvol.DerivedEphemeralPath(svc.DynamicRoot, root, inbox.Name)
+// its allowance back. The inbox is where the put kept it: the tree's, or for
+// an interactive run its chat's (RFC HE F2).
+func (s *Server) inboxPutUndo(ctx context.Context, root, rel string) {
+	dir, kept := inbox.Dir(ctx)
+	if !kept {
+		return
+	}
 	if r, err := os.OpenRoot(dir); err == nil {
 		if rerr := r.Remove(filepath.FromSlash(rel)); rerr != nil {
 			slog.ErrorContext(ctx, "inbox put: could not remove a file whose put was refused", "root_run_id", root, "err", rerr)

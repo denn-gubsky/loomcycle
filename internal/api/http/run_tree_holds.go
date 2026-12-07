@@ -175,6 +175,58 @@ func (r *treeVolumeSets) inbox(root string) *inbox.Tree {
 	return e.inbox
 }
 
+// sessionInbox is inbox for a tree whose inbox is its chat's (RFC HE F2): the
+// state it makes is keyed by session, and elsewhere is asked once, when it is
+// made. A tree that already has a state keeps it.
+func (r *treeVolumeSets) sessionInbox(root, session string, elsewhere func() bool) *inbox.Tree {
+	r.mu.Lock()
+	e := r.sets[root]
+	if root == "" || e == nil {
+		r.mu.Unlock()
+		return inbox.NewSessionTree(session, elsewhere())
+	}
+	if e.inbox != nil {
+		defer r.mu.Unlock()
+		return e.inbox
+	}
+	r.mu.Unlock()
+	// Asked outside the lock: it reads the store.
+	t := inbox.NewSessionTree(session, elsewhere())
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e.inbox == nil {
+		e.inbox = t
+	}
+	return e.inbox
+}
+
+// sessionOf is the session whose inbox the tree rooted at root uses, "" for
+// a tree with its own inbox or none live in this process.
+func (r *treeVolumeSets) sessionOf(root string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.sets[root]; e != nil && e.inbox != nil {
+		return e.inbox.Session()
+	}
+	return ""
+}
+
+// removeUnusedSession runs remove unless a tree live in this process uses
+// session's inbox, and reports whether it ran. remove runs under the lock, so
+// no run of the chat can attach the inbox while it is being removed: one that
+// starts meanwhile waits, then finds it gone.
+func (r *treeVolumeSets) removeUnusedSession(session string, remove func()) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, e := range r.sets {
+		if e.inbox != nil && e.inbox.Session() == session {
+			return false
+		}
+	}
+	remove()
+	return true
+}
+
 // liveInbox returns the inbox state of a tree that has a run in this
 // process, and false when none does. Unlike inbox it never makes a private
 // state: a caller from outside the tree (the MCP file twin) shares the live
