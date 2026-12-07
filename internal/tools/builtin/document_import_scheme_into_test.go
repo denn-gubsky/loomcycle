@@ -32,7 +32,12 @@ type importEnv struct {
 
 func newImportEnv(t *testing.T) importEnv {
 	t.Helper()
-	e := importEnv{schemeDocEnv: newSchemeDocEnv(t, "")}
+	return newImportEnvOn(t, newSchemeDocEnv(t, ""))
+}
+
+func newImportEnvOn(t *testing.T, base schemeDocEnv) importEnv {
+	t.Helper()
+	e := importEnv{schemeDocEnv: base}
 	out := e.mustDo(t, e.opCtx, `{"op":"create_document","scope":"tenant","title":"Subject concepts","path":"/kb/schemes/subjects"}`)
 	e.subjectsDoc, e.subjectsRoot = out["document_id"].(string), out["root_chunk_id"].(string)
 	e.subjectsEntry = e.addEntry(t, "subjects", "Subject headings.\n@origin adopted\n@document "+e.subjectsDoc+"\n")
@@ -129,7 +134,19 @@ func mustScopeOf(t *testing.T, e importEnv) store.MemoryScope {
 // proposal puts every concept in force under its tag, adopted and locked, and the
 // proposal's plan counts them first.
 func TestAcceptSchemeImport_PutsEveryConceptInForceAtOnce(t *testing.T) {
-	e := newImportEnv(t)
+	assertImportAcceptedWhole(t, newImportEnv(t))
+}
+
+// TestAcceptSchemeImport_PutsEveryConceptInForceAtOnceOnPostgres: the same on the
+// postgres tier, whose SQL (the import record, the IN-list status flip, the re-parent)
+// differs in dialect.
+func TestAcceptSchemeImport_PutsEveryConceptInForceAtOnceOnPostgres(t *testing.T) {
+	d, base := pgDocumentOrSkip(t)
+	assertImportAcceptedWhole(t, newImportEnvOn(t, newSchemeDocEnvOn(t, d, base, "")))
+}
+
+func assertImportAcceptedWhole(t *testing.T, e importEnv) {
+	t.Helper()
 	container := e.mustImport(t, "subjects", importOutline, true)["import_chunk_id"].(string)
 	plan := e.planOf(t, connector.OntologyChange{Op: connector.OntologyPlanProposal, ID: container})
 	if len(plan.Changes) != 1 || plan.Changes[0].Counts["concepts"].N != 4 || plan.Changes[0].Risk != connector.OntologyRiskNone {
