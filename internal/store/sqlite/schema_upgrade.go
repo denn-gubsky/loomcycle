@@ -403,6 +403,12 @@ func columnsSection2() schemaPlan {
 		// A FluidUI surface's data model (RFC HR P1, D5); NULL, no data,
 		// for every row before. Mirrors postgres 0154.
 		`ALTER TABLE workspace_exposures ADD COLUMN fluid_data TEXT`,
+		// A FluidUI surface's feeds and the lease one replica runs them
+		// under (RFC HR P2); NULL, no feeds and no lease, for every row
+		// before. Mirrors postgres 0155.
+		`ALTER TABLE workspace_exposures ADD COLUMN fluid_feeds TEXT`,
+		`ALTER TABLE workspace_exposures ADD COLUMN feed_lease_holder TEXT`,
+		`ALTER TABLE workspace_exposures ADD COLUMN feed_lease_expires_at INTEGER`,
 	}}
 }
 
@@ -442,6 +448,10 @@ func indexesSection() schemaPlan {
 		// an upgraded DB has closed_at first. Mirrors postgres 0148.
 		`CREATE UNIQUE INDEX IF NOT EXISTS workspace_exposures_live_port ON workspace_exposures (workspace_id, port) WHERE closed_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_user ON workspace_exposures (tenant_id, user_id)`,
+		// RFC HR P2: the feed runner's discovery, every tenant's live pages
+		// with feeds. Here, after addColumns, so an upgraded DB has
+		// fluid_feeds first. Mirrors postgres 0155.
+		`CREATE INDEX IF NOT EXISTS workspace_exposures_fed ON workspace_exposures (id) WHERE closed_at IS NULL AND fluid_feeds IS NOT NULL`,
 		// v0.8.5: facets cost retros + experiment audits by which
 		// agent_def_id the run actually ran against. Partial index
 		// keeps it small — only DB-resolved runs have a non-NULL value.

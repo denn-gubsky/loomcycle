@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -23,10 +23,12 @@ const (
 func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 	var e store.WorkspaceExposure
 	var idle sql.NullInt64
-	var lease, closed time.Time
+	var lease, closed, feedLease time.Time
+	var feedHolder sql.NullString
 	if err := sc.Scan(&e.ID, &e.TenantID, &e.UserID, &e.WorkspaceID, &e.Port, &e.Title, &e.Kind,
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
-		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData); err != nil {
+		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData,
+		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}); err != nil {
 		return store.WorkspaceExposure{}, err
 	}
 	e.CreatedAt, e.LastUsedAt = e.CreatedAt.UTC(), e.LastUsedAt.UTC()
@@ -41,6 +43,11 @@ func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 	if !closed.IsZero() {
 		v := closed.UTC()
 		e.ClosedAt = &v
+	}
+	e.FeedLeaseHolder = feedHolder.String
+	if !feedLease.IsZero() {
+		v := feedLease.UTC()
+		e.FeedLeaseExpiresAt = &v
 	}
 	return e, nil
 }
@@ -141,10 +148,11 @@ func WorkspaceExposureListByUser(ctx context.Context, q Querier, tenantID, userI
 }
 
 // WorkspaceExposureClose marks a live row closed and drops its data model
-// in the same write (RFC HR, Privacy). Only a live row matches, so a second
-// close keeps the first reason and reports false.
+// (RFC HR, Privacy), its feeds and its feed lease in the same write. Only a
+// live row matches, so a second close keeps the first reason and reports
+// false.
 func WorkspaceExposureClose(ctx context.Context, q Querier, tenantID, id, reason string, at time.Time) (bool, error) {
-	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET closed_at = ?, closed_reason = ?, fluid_data = NULL WHERE tenant_id = ? AND id = ? AND `+exposureLive,
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET closed_at = ?, closed_reason = ?, fluid_data = NULL, fluid_feeds = NULL, feed_lease_holder = NULL, feed_lease_expires_at = NULL WHERE tenant_id = ? AND id = ? AND `+exposureLive,
 		q.Dialect().TimeArg(at.UTC()), reason, tenantID, id)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure close: %w", err)
@@ -248,4 +256,83 @@ func WorkspaceExposureSetData(ctx context.Context, q Querier, tenantID, id strin
 		return false, fmt.Errorf("workspace exposure set data: %w", err)
 	}
 	return n > 0, nil
+}
+
+// textIs is the compare half of a compare-and-set on a nullable text
+// column: col IS NULL for a nil from, col = from otherwise.
+func textIs(col string, from *string, args []any) (string, []any) {
+	if from == nil {
+		return col + ` IS NULL`, args
+	}
+	return col + ` = ?`, append(args, *from)
+}
+
+// WorkspaceExposureSetFeeds is a compare-and-set on the live row's
+// fluid_feeds, as WorkspaceExposureSetData is on fluid_data, and writes no
+// other column.
+func WorkspaceExposureSetFeeds(ctx context.Context, q Querier, tenantID, id string, from, to *string) (bool, error) {
+	cond, args := textIs("fluid_feeds", from, []any{to, tenantID, id})
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET fluid_feeds = ? WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND `+cond, args...)
+	if err != nil {
+		return false, fmt.Errorf("workspace exposure set feeds: %w", err)
+	}
+	return n > 0, nil
+}
+
+// WorkspaceExposureSetFeedWrite sets fluid_data and fluid_feeds in one
+// update that matches only while both still hold their from values.
+func WorkspaceExposureSetFeedWrite(ctx context.Context, q Querier, tenantID, id string, dataFrom, dataTo, feedsFrom, feedsTo *string) (bool, error) {
+	dataCond, args := textIs("fluid_data", dataFrom, []any{dataTo, feedsTo, tenantID, id})
+	feedsCond, args := textIs("fluid_feeds", feedsFrom, args)
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET fluid_data = ?, fluid_feeds = ? WHERE tenant_id = ? AND id = ? AND `+exposureLive+
+		` AND `+dataCond+` AND `+feedsCond, args...)
+	if err != nil {
+		return false, fmt.Errorf("workspace exposure set feed write: %w", err)
+	}
+	return n > 0, nil
+}
+
+// WorkspaceExposureClaimFeeds takes or renews the feed lease in one
+// conditional update: the row matches when it is live, has feeds, and its
+// lease is free or already holder's, so two replicas racing for a free
+// lease cannot both match (the second sees the first's unexpired holder).
+// A renewal that writes an unchanged value still counts as a matched row
+// on both backends.
+func WorkspaceExposureClaimFeeds(ctx context.Context, q Querier, tenantID, id, holder string, now, until time.Time) (bool, error) {
+	if holder == "" {
+		return false, nil
+	}
+	d := q.Dialect()
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET feed_lease_holder = ?, feed_lease_expires_at = ?
+		WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND fluid_feeds IS NOT NULL
+		AND (feed_lease_holder IS NULL OR feed_lease_holder = '' OR feed_lease_expires_at IS NULL
+			OR feed_lease_expires_at <= ? OR feed_lease_holder = ?)`,
+		holder, d.TimeArg(until.UTC()), tenantID, id, d.TimeArg(now.UTC()), holder)
+	if err != nil {
+		return false, fmt.Errorf("workspace exposure claim feeds: %w", err)
+	}
+	return n > 0, nil
+}
+
+// WorkspaceExposureReleaseFeeds clears the feed lease only while holder
+// holds it.
+func WorkspaceExposureReleaseFeeds(ctx context.Context, q Querier, tenantID, id, holder string) error {
+	if holder == "" {
+		return nil
+	}
+	if _, err := q.Exec(ctx, `UPDATE workspace_exposures SET feed_lease_holder = NULL, feed_lease_expires_at = NULL
+		WHERE tenant_id = ? AND id = ? AND feed_lease_holder = ?`, tenantID, id, holder); err != nil {
+		return fmt.Errorf("workspace exposure release feeds: %w", err)
+	}
+	return nil
+}
+
+// WorkspaceExposureListFed reads every tenant's live rows with feeds, by
+// id (the workspace_exposures_fed partial index).
+func WorkspaceExposureListFed(ctx context.Context, q Querier) ([]store.WorkspaceExposure, error) {
+	rows, err := q.Query(ctx, `SELECT `+exposureCols+` FROM workspace_exposures WHERE `+exposureLive+` AND fluid_feeds IS NOT NULL ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("workspace exposure list fed: %w", err)
+	}
+	return collectExposures(q.Dialect(), rows)
 }
