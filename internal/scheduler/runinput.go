@@ -112,6 +112,8 @@ type scheduleHook struct {
 	Key     string                 `json:"key,omitempty"`
 	Args    map[string]interface{} `json:"args,omitempty"`
 	Payload map[string]interface{} `json:"payload,omitempty"`
+	// IncludeResult: channel.publish adds the run's answer (RFC HR D17).
+	IncludeResult bool `json:"include_result,omitempty"`
 }
 
 // namesStoredCredential reports whether a credentials map holds a $cred:,

@@ -210,7 +210,7 @@ func (s *Scheduler) finishLocal(ctx context.Context, row store.ScheduleDueRow, d
 	})
 	defer done()
 	if status == string(store.RunCompleted) {
-		s.dispatchHooks(recordCtx, row.Name, def, st.runID, st.agentID)
+		s.dispatchHooks(recordCtx, row.Name, def, st.runID, st.agentID, true)
 	}
 }
 
@@ -262,7 +262,7 @@ func (s *Scheduler) finishTracked(ctx context.Context, defID, name string, def s
 		return
 	}
 	if status == string(store.RunCompleted) {
-		s.dispatchHooks(ctx, name, def, runID, agentID)
+		s.dispatchHooks(ctx, name, def, runID, agentID, true)
 	}
 	s.retireIfSpent(ctx, defID, name, def)
 }
