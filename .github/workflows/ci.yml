@@ -284,6 +284,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libreoffice-writer-nogui epubcheck fonts-inter fonts-crosextra-carlito fonts-liberation
+          # Debian links /usr/bin/epubcheck to a bare .jar, which runs only
+          # where the kernel has jarwrapper's binfmt_misc entry; a self-hosted
+          # runner's container does not. A wrapper ahead of it on PATH runs it
+          # with java either way.
+          printf '#!/bin/sh\nexec java -jar /usr/share/java/epubcheck.jar "$@"\n' | sudo tee /usr/local/bin/epubcheck >/dev/null
+          sudo chmod +x /usr/local/bin/epubcheck
 
       - name: Open the rendered files
         env:

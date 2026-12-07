@@ -203,7 +203,7 @@ if [[ "$ENGINE" == container ]]; then
   start_worker() { # tenant id root egressdir
     local wt; wt=$(mint "$1" "w-$2" '["workers:attach"]')
     mkdir -p "$3"
-    env -i PATH="$PATH" HOME="$HOME" \
+    env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+"DOCKER_HOST=$DOCKER_HOST"} \
     LOOMCYCLE_WORKER_TOKEN="$wt" \
     LOOMCYCLE_WORKER_INSECURE=1 \
     LOOMCYCLE_WORKSPACE_ROOT="$3" \
