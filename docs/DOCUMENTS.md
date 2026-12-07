@@ -1973,19 +1973,6 @@ The questions also guard changes. When questions are declared, planning a retire
 
 **Large schemes.** A concept scheme of more than 500 concepts is first shown with its first 500 ("500 of 1,240 shown"). **Load more concepts** reads the next page from `GET /v1/_ontology/schemes/concepts` with `after`. If the ontology changed between pages (`409 cursor_stale`, or a different `content_version`), the scheme is read again from its first concept, so its concepts never mix two editions. Loaded pages last until the page next reads the ontology. The TS client reads the same route with `getOntologySchemeConcepts`.
 
-### Maintain signals on the Health tab (RFC GQ P7.13)
-
-**Health tab: maintain signals.** Besides what the corpus uses and the ontology does not declare, the Health tab can show the four signals kb/ontologist uses to maintain an ontology in force. They are read on request: press **Check**. The read walks a plan per old entry, so the page never runs it on load. The tab is always shown to an operator, with no count or warning when nothing is found.
-
-- *Recurring subjects* are tenant-scope subjects of a class that already has instances, which at least three other documents point at and no instance stands for. They are candidates for an instance.
-- *Undeclared fields* lists, per class, the fields its newest tenant-scope chunks carry that the class does not declare, with the type their values suggest.
-- *Near duplicates* pairs classes whose names normalise to one word or match an `@alt`. Each pair is shown as a retire of one class merged into the other, with each side's rows and dependents. Relation and instance pairs are only listed.
-- *Unused entries* are entries at least 90 days old on which a plan of their retirement finds nothing resting. When the count could not cover every scope, none is listed, and the card says why.
-
-Every card shows ids, names and counts only. A proposal kb/ontologist files from one of these signals shows its signal, the quotes it rests on, the fields a class edit would add or the class a retire would merge into, and the run that filed it.
-
-**API.** `GET /v1/_ontology?signals=all` (operator only) adds `recurring_subjects`, `undeclared_fields`, `near_duplicates` and `unused_entries` to `signals`, exactly as Document `op=ontology_signals` answers them when `signals` names all four. Without the parameter the answer is unchanged. Any other value is refused with `400 invalid_signals` before the read. A member's answer carries no `signals`.
-
 ### Maintaining the ontology: signals, proposals and class merges (RFC GQ P7)
 
 Once an ontology is confirmed, the corpus keeps moving. Four opt-in signals on `ontology_signals` say where the ontology no longer fits it, four proposal shapes carry the fix to a reviewer, and a `class_merge` job folds one class into another.
@@ -2016,6 +2003,19 @@ The accept, under the plan's fingerprint:
 2. retires B. From then on no new row may be typed B, in any scope (`entry_retired`).
 3. runs the job, which moves every stored row from B (and B's former name) to A exactly as a class rename does: types, identity and subject keys (with aliases), ontology mentions, annotations, statistics and classification records. It runs in slices under the `ontology-rename` lease and is resumed like a rename (`GET /v1/_ontology/job`, `POST /v1/_ontology/job/resume`).
 4. finishes. If A has no `@renamed_from`, B's entry is deleted and `@renamed_from B` is written on A, so writes under B resolve to A (`alias: written` on the job). Otherwise B stays as a retired tombstone (`alias: not_written`). Either way the job takes an `apply` release.
+
+### Maintain signals on the Health tab (RFC GQ P7.13)
+
+**Health tab: maintain signals.** Besides what the corpus uses and the ontology does not declare, the Health tab can show the four signals kb/ontologist uses to maintain an ontology in force. They are read on request: press **Check**. The read walks a plan per old entry, so the page never runs it on load. The tab is always shown to an operator, with no count or warning when nothing is found.
+
+- *Recurring subjects* are tenant-scope subjects of a class that already has instances, which at least three other documents point at and no instance stands for. They are candidates for an instance.
+- *Undeclared fields* lists, per class, the fields its newest tenant-scope chunks carry that the class does not declare, with the type their values suggest.
+- *Near duplicates* pairs classes whose names normalise to one word or match an `@alt`. Each pair is shown as a retire of one class merged into the other, with each side's rows and dependents. Relation and instance pairs are only listed.
+- *Unused entries* are entries at least 90 days old on which a plan of their retirement finds nothing resting. When the count could not cover every scope, none is listed, and the card says why.
+
+Every card shows ids, names and counts only. A proposal kb/ontologist files from one of these signals shows its signal, the quotes it rests on, the fields a class edit would add or the class a retire would merge into, and the run that filed it.
+
+**API.** `GET /v1/_ontology?signals=all` (operator only) adds `recurring_subjects`, `undeclared_fields`, `near_duplicates` and `unused_entries` to `signals`, exactly as Document `op=ontology_signals` answers them when `signals` names all four. Without the parameter the answer is unchanged. Any other value is refused with `400 invalid_signals` before the read. A member's answer carries no `signals`.
 
 ### Node statistics — `node_stats` (RFC GM)
 
