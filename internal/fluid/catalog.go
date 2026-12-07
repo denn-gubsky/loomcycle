@@ -27,8 +27,12 @@ type typeSpec struct {
 	// no events.
 	value func(n *Node, v json.RawMessage) error
 	// custom is an x-<name> component's type: the agent's own code, which
-	// names its gestures itself and cannot bind or carry a reaction.
+	// names its gestures itself and cannot bind or carry a reaction. Every
+	// prop of it may be set from the data model ("from").
 	custom bool
+	// bindable are the props "from" may set from the data model (RFC HR
+	// §2). None: the type binds nothing.
+	bindable map[string]bool
 }
 
 // Custom components (RFC HM §6, Amendment 3): a node of type x-<name> is
@@ -127,12 +131,12 @@ var catalog = map[string]typeSpec{
 	"card":   {container: true},
 	"screen": {container: true},
 	// Content.
-	"text":     {},
-	"heading":  {},
+	"text":     {bindable: props("text")},
+	"heading":  {bindable: props("text")},
 	"image":    {},
 	"markdown": {},
-	"progress": {},
-	"badge":    {},
+	"progress": {bindable: props("value")},
+	"badge":    {bindable: props("text")},
 	// Feedback.
 	"thinking": {},
 	"toast":    {},

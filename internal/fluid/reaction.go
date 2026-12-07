@@ -139,6 +139,14 @@ func checkThenOp(op PatchOp, depth int) error {
 				return fmt.Errorf("bind key: a letter or _, then letters, digits and _, at most 64")
 			}
 		}
+		// Which props bind depends on the node's type, known only when the
+		// reaction applies (updateProps checks the node again); the shape is
+		// checked here.
+		if raw, ok := op.Props["from"]; ok && !isNull(raw) {
+			if _, err := parseFrom(raw, op.ID); err != nil {
+				return err
+			}
+		}
 	case PatchInsert:
 		if op.Node == nil {
 			return fmt.Errorf("insert needs a node")

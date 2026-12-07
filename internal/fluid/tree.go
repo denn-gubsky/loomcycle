@@ -312,7 +312,7 @@ func applyOp(root *Node, op PatchOp) (*Node, error) {
 }
 
 // updateProps merges props into a node: a key set to null is removed. The
-// id, the type and the children are not props; on and bind are, and the node
+// id, the type and the children are not props; on, bind and from are, and the node
 // is checked again as a whole afterwards.
 func updateProps(n *Node, props map[string]json.RawMessage) error {
 	if len(props) == 0 {
@@ -329,6 +329,10 @@ func updateProps(n *Node, props map[string]json.RawMessage) error {
 	if n.Bind != "" {
 		b, _ := json.Marshal(n.Bind)
 		fields["bind"] = b
+	}
+	if len(n.From) > 0 {
+		b, _ := json.Marshal(n.From)
+		fields["from"] = b
 	}
 	for k, v := range props {
 		switch k {
