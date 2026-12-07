@@ -2231,7 +2231,11 @@ class LoomcycleClient:
         "into"}``, merging the class *entry* into the class *into* (both chunk
         ids; its ``job`` has ``kind`` ``class_merge``); or ``{"op": "release",
         "seq"}``, the request's only change, which plans rolling the ontology
-        back to release *seq* (apply it with :meth:`rollback_ontology`).
+        back to release *seq* (apply it with :meth:`rollback_ontology`); or
+        ``{"op": "move_scheme", "entry", "parent"?}``, the request's only
+        change, which plans moving the scheme *entry*'s concepts into a scheme
+        document (*parent* an empty one, omitted a new one) or back inline
+        (apply it with :meth:`move_ontology_scheme`).
 
         Returns ``{tenant, fingerprint, content_version, changes, issues,
         new_issues, scopes_counted, scopes_skipped, complete}``
@@ -2473,6 +2477,77 @@ class LoomcycleClient:
         if resp.HasField("questions_run"):
             out["questions_run"] = _ontology_questions_compare(resp.questions_run)
         return out
+
+    async def move_ontology_scheme(
+        self,
+        scheme: str,
+        to: str,
+        *,
+        plan_fingerprint: str = "",
+        document_id: str = "",
+        tenant: str = "",
+    ) -> Mapping[str, Any]:
+        """Move a scheme's concepts into a scheme document (*to* ``"document"``)
+        or back into the ontology document (*to* ``"inline"``), in place: every
+        concept keeps its chunk id. *scheme* is the scheme entry's chunk id or
+        its name; *document_id*, for ``"document"`` only, an existing empty
+        tenant document (omitted, the move creates one). The server plans
+        ``{"op": "move_scheme", "entry", "parent"?}`` again
+        (:meth:`plan_ontology`) and refuses unless *plan_fingerprint* is still
+        that plan's. Never automatic. Mirrors ``POST
+        /v1/_ontology/schemes/move`` over the ``MoveOntologyScheme`` RPC.
+
+        Returns ``{tenant, move}``, ``move`` ``{scheme, to, from_document,
+        to_document, document_created, concepts, chunks,
+        content_version_before, content_version, release, notes, warnings}``:
+        ``scheme`` ``{chunk_id, name, section, kind}``, ``concepts`` the
+        scheme's concepts in force, ``chunks`` every chunk moved, ``release``
+        the release taken of the ontology the move left (0: none).
+
+        For an admin or a tenant operator only; *tenant* is honored only for
+        an admin token, and the fingerprint must come from a plan of that
+        tenant. A refusal raises with the code on ``.reason`` and wrote
+        nothing: ``plan_required`` / ``plan_stale`` (the error's
+        ``.fingerprint`` is the ontology's current one and ``.plan`` the
+        current plan, as the HTTP route's JSON — send the fingerprint back to
+        retry), ``scheme_move_refused`` (the message says why),
+        ``invalid_request``, ``entry_not_found``, ``forbidden``,
+        ``unavailable``."""
+        req = pb.MoveOntologySchemeRequest(
+            tenant=tenant, scheme=scheme, to=to, document_id=document_id, plan_fingerprint=plan_fingerprint
+        )
+        try:
+            resp = await self._stub.MoveOntologyScheme(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            info = _error_info(e)
+            try:
+                _raise_from_grpc(e)
+            except LoomcycleError as le:
+                # What HTTP's 409 body carries beside the code rides the
+                # ErrorInfo's metadata (internal/api/grpc/ontology_scheme_move.go).
+                meta = info[1] if info is not None else {}
+                le.fingerprint = meta.get("fingerprint", "")  # type: ignore[attr-defined]
+                le.plan = json.loads(meta["plan"]) if meta.get("plan") else None  # type: ignore[attr-defined]
+                raise
+        m = resp.move
+        s = m.scheme
+        return {
+            "tenant": resp.tenant,
+            "move": {
+                "scheme": {"chunk_id": s.chunk_id, "name": s.name, "section": s.section, "kind": s.kind},
+                "to": m.to,
+                "from_document": m.from_document,
+                "to_document": m.to_document,
+                "document_created": m.document_created,
+                "concepts": m.concepts,
+                "chunks": m.chunks,
+                "content_version_before": m.content_version_before,
+                "content_version": m.content_version,
+                "release": m.release,
+                "notes": list(m.notes),
+                "warnings": list(m.warnings),
+            },
+        }
 
     async def list_ontology_releases(self, *, tenant: str = "") -> Mapping[str, Any]:
         """List the tenant ontology's releases — the copies taken when it
