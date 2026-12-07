@@ -32,6 +32,21 @@ func (s *stateTold) all() ([]string, []WorkspaceStateChange) {
 	return append([]string(nil), s.runs...), append([]WorkspaceStateChange(nil), s.got...)
 }
 
+// waitFor returns what was told once at least n changes were. A notice follows
+// the store's compare-and-set (markedReady lists the pages first), so a row
+// read as ready does not mean its run was told yet.
+func (s *stateTold) waitFor(t *testing.T, n int) ([]string, []WorkspaceStateChange) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		runs, got := s.all()
+		if len(got) >= n || time.Now().After(deadline) {
+			return runs, got
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // A workspace that shows no page is lost all the same, and its run is told:
 // before workspace_lost a run heard of a lost workspace only through a
 // page's surface_closed.
@@ -133,7 +148,7 @@ func TestRestart_ReadyAgainTellsTheRunOnce(t *testing.T) {
 	f.m.now = time.Now
 	f.h.StartWorker()
 	waitState(t, f, r.ID, store.WorkspaceReady)
-	runs, got := told.all()
+	runs, got := told.waitFor(t, 2)
 	if len(got) != 2 || got[1].State != store.WorkspaceReady || got[1].Name != "game" || runs[1] != o.RunID {
 		t.Fatalf("told %v %+v; want lost then ready of game to %s", runs, got, o.RunID)
 	}
