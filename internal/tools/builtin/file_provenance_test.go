@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
+	"github.com/denn-gubsky/loomcycle/internal/tools/inbox/inboxtest"
 )
 
 // memProvenance is an in-memory FileProvenanceStore; the store contract is
@@ -270,6 +271,52 @@ func TestFileProvenance_RmAndClearDropTheInboxRows(t *testing.T) {
 	}
 	if _, ok := m.get("t1", vol, b.Path); ok {
 		t.Error("clear left the row")
+	}
+}
+
+// Two run trees of one tenant may each have an ephemeral volume of the same
+// name; keyed by name, one run would read the other's writer. Ephemeral
+// volumes have no rows: a keep into one writes none, and a row under the
+// name (as another run of the tenant would have left it) is never read.
+func TestFileProvenance_SameNamedEphemeralVolumesNeverShareARow(t *testing.T) {
+	m := newMemProvenance()
+	f := &File{Provenance: m}
+	scratchRun := func(root string) (context.Context, string) {
+		r := inboxtest.New(t, root, inbox.Service{})
+		dir := t.TempDir()
+		r.Set.Add("scratch", tools.EphemeralVolumeRef{Root: dir})
+		ctx := tools.UpdateRunPolicy(r.Ctx, func(p *tools.RunPolicy) {
+			p.Tools = []string{"File", "Read", "Write"}
+			p.EphemeralWritable = true
+		})
+		return tools.WithAgentName(ctx, "chat"), dir
+	}
+	ctxA, _ := scratchRun("root-a")
+	ctxB, dirB := scratchRun("root-b")
+
+	kept := inbox.Capture(ctxA, inbox.Item{Name: "x.pdf", Origin: "mcp:s/t"}, filePDF)
+	if _, res := fileOp(t, f, ctxA, map[string]any{"op": "keep", "from": kept.Record.Ref, "to": "volume:scratch:x.pdf"}); res.IsError {
+		t.Fatal(res.Text)
+	}
+	if len(m.rows) != 0 {
+		t.Fatalf("a keep into an ephemeral volume wrote rows %v", m.rows)
+	}
+
+	// Run B holds the same bytes at the same path; a row under the name,
+	// naming run A, must not be read as B's.
+	if err := os.WriteFile(filepath.Join(dirB, "x.pdf"), filePDF, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.FileProvenancePut(context.Background(), store.FileProvenanceRow{TenantID: "t1", Volume: "scratch", Path: "x.pdf",
+		SHA256: shaHex(filePDF), Source: store.FileProvenanceSourceRun, WrittenBy: "u1", WrittenByRun: "root-a"}); err != nil {
+		t.Fatal(err)
+	}
+	out, res := fileOp(t, f, ctxB, map[string]any{"op": "stat", "path": "volume:scratch:x.pdf"})
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	if _, has := out["provenance"]; has {
+		t.Errorf("run B's stat read run A's row: %v", out["provenance"])
 	}
 }
 

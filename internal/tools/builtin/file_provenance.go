@@ -54,6 +54,15 @@ func provenanceKey(ctx context.Context, r dataRef, rel string) (volume, p string
 	}
 	p = strings.TrimPrefix(p, "/")
 	if r.volume != inbox.Name {
+		// A run tree's ephemeral volume (VolumeDef ephemeral) is named per
+		// tree, and two trees of a tenant may use one name: keyed by name it
+		// would read one run's writer for another's file. It is scratch,
+		// never served (RFC HS S1 records only volumes S2 can serve), so it
+		// has no rows. Every caller has resolved the volume first, which
+		// takes a recorded ephemeral volume into the set.
+		if tools.EphemeralVolumes(ctx).Has(r.volume) {
+			return "", "", false
+		}
 		return r.volume, p, true
 	}
 	root := tools.RunIdentity(ctx).RootRunID
