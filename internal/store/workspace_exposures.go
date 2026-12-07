@@ -53,6 +53,16 @@ type WorkspaceExposure struct {
 	// fluid package reads and writes it; the store keeps it as text and
 	// drops it when the page closes (RFC HR, Privacy).
 	FluidData *string
+	// FluidFeeds is the surface's declared feeds (RFC HR P2): JSON text
+	// the core's feed runner reads, each channel feed with its cursor. nil
+	// is no feeds. The fluid package reads and writes it; the store keeps
+	// it as text and drops it when the page closes.
+	FluidFeeds *string
+	// FeedLeaseHolder and FeedLeaseExpiresAt are the lease under which one
+	// replica runs the surface's feeds (RFC HR P2): "" is no holder, nil no
+	// expiry. A lease past its expiry is free for another replica to take.
+	FeedLeaseHolder    string
+	FeedLeaseExpiresAt *time.Time
 }
 
 // Live reports whether the page has not closed.
@@ -94,7 +104,8 @@ type WorkspaceExposureStore interface {
 	// for reason, and reports whether it was live. A closed row is never
 	// reopened. Its data model is dropped in the same write (RFC HR,
 	// Privacy): it may hold a person's private values, and no reader serves
-	// a closed page; the tree is kept, as before.
+	// a closed page; the tree is kept, as before. Its feeds and feed lease
+	// go in the same write too: a closed page's feeds stop.
 	WorkspaceExposureClose(ctx context.Context, tenantID, id, reason string, at time.Time) (bool, error)
 	// WorkspaceExposureExtendLease sets the live exposure's lease to end at
 	// until, unless it already ends later: the lease is the latest expiry
@@ -130,6 +141,41 @@ type WorkspaceExposureStore interface {
 	// reports whether it wrote; false when the data is no longer from, or
 	// the tenant has no live exposure of this id. to nil clears the data.
 	WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	// WorkspaceExposureSetFeeds replaces the live exposure's FluidUI feeds
+	// with to, only if they still hold from (nil is none), as
+	// WorkspaceExposureSetData does for the data model (RFC HR P2): the
+	// agent declares feeds and the feed runner advances their cursors, and
+	// a losing writer re-reads rather than overwriting the winner. It
+	// writes no other column. It reports whether it wrote; false when the
+	// feeds are no longer from, or the tenant has no live exposure of this
+	// id. to nil clears the feeds.
+	WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	// WorkspaceExposureSetFeedWrite is a feed's own write (RFC HR Storage:
+	// a feed's own write and its status are one update): the values it
+	// picked and its status into the data model, and its advanced cursor
+	// into the feeds, as one update on the live exposure. It matches only
+	// while the data model still holds dataFrom and the feeds feedsFrom
+	// (nil is none, for either), so a write against either column that has
+	// moved on writes neither. It reports whether it wrote.
+	WorkspaceExposureSetFeedWrite(ctx context.Context, tenantID, id string, dataFrom, dataTo, feedsFrom, feedsTo *string) (bool, error)
+	// WorkspaceExposureClaimFeeds takes or renews the lease under which
+	// holder runs the exposure's feeds, until until (RFC HR P2): one
+	// replica at a time runs a surface's feeds, and another takes them
+	// over once the lease lapses, as the singleton sweepers do. It writes
+	// when the exposure is live, has feeds, and its lease is free (no
+	// holder, no expiry, or an expiry at or before now) or already this
+	// holder's; it reports whether holder holds the lease after the call.
+	// An empty holder never holds it.
+	WorkspaceExposureClaimFeeds(ctx context.Context, tenantID, id, holder string, now, until time.Time) (bool, error)
+	// WorkspaceExposureReleaseFeeds ends the exposure's feed lease if
+	// holder holds it, so another replica may take the feeds at once;
+	// another holder's lease is left alone. No error when there was none.
+	WorkspaceExposureReleaseFeeds(ctx context.Context, tenantID, id, holder string) error
+	// WorkspaceExposureListFed returns every tenant's live exposures that
+	// have feeds, by id: the feed runner's discovery (RFC HR P2). Like
+	// WorkspaceExposureListIdle it reads across tenants, for the core's
+	// own background pass only; each row carries its tenant.
+	WorkspaceExposureListFed(ctx context.Context) ([]WorkspaceExposure, error)
 }
 
 // ErrExposureLimit is an exposure refused because its workspace holds the

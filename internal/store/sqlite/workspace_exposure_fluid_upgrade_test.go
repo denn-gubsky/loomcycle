@@ -130,3 +130,67 @@ func TestWorkspaceExposureFluidData_AnUpgradedSurfaceKeepsItsTreeAndTakesData(t 
 		t.Fatalf("after reopening = tree %v, data %v, %v; want both", got.FluidTree, got.FluidData, err)
 	}
 }
+
+// TestWorkspaceExposureFluidFeeds_AnUpgradedSurfaceTakesFeedsAndALease — on
+// a database written by RFC HR P1 (fluid_tree and fluid_data, no feeds), the
+// column pass adds fluid_feeds and the feed lease: a surface reads back with
+// its tree and data and no feeds or lease, takes feeds by compare-and-set
+// from none and then the feed lease, and a second open (the ALTERs run
+// again) keeps all of it and finds it in the feed runner's discovery.
+func TestWorkspaceExposureFluidFeeds_AnUpgradedSurfaceTakesFeedsAndALease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	seed, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixNano()
+	ddl := legacyExposuresDDL[:len(legacyExposuresDDL)-len("\n)")] + ",\n\tfluid_tree TEXT,\n\tfluid_data TEXT\n)"
+	if _, err := seed.Exec(ddl); err != nil {
+		t.Fatalf("RFC HR P1 schema: %v", err)
+	}
+	tree, data := `{"rev":1,"root":{"id":"a","type":"stat"}}`, `{"rev":1,"values":{"t":20}}`
+	if _, err := seed.Exec(`INSERT INTO workspace_exposures (id, tenant_id, user_id, workspace_id, port, created_at, last_used_at, fluid_tree, fluid_data)
+		VALUES ('ex_old', 'acme', 'alice', 'ws1', 8790, ?, ?, ?, ?)`, now, now, tree, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open on an RFC HR P1 DB must migrate it, got: %v", err)
+	}
+	old, err := st.WorkspaceExposureGet(ctx, "acme", "ex_old")
+	if err != nil || old.FluidFeeds != nil || old.FeedLeaseHolder != "" || old.FeedLeaseExpiresAt != nil ||
+		old.FluidTree == nil || *old.FluidTree != tree || old.FluidData == nil || *old.FluidData != data {
+		t.Fatalf("the RFC HR P1 row after upgrade = %+v, %v; want its tree and data, no feeds or lease", old, err)
+	}
+	feeds := `[{"id":"temp","channel":"c","cursor":0}]`
+	if ok, err := st.WorkspaceExposureSetFeeds(ctx, "acme", "ex_old", nil, &feeds); err != nil || !ok {
+		t.Fatalf("set feeds on the upgraded row = %v, %v", ok, err)
+	}
+	at := time.Now().UTC()
+	if ok, err := st.WorkspaceExposureClaimFeeds(ctx, "acme", "ex_old", "r1", at, at.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("claim the feeds of the upgraded row = %v, %v", ok, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := Open(path)
+	if err != nil {
+		t.Fatalf("a second open of the upgraded DB: %v", err)
+	}
+	defer func() { _ = again.Close() }()
+	fed, err := again.WorkspaceExposureListFed(ctx)
+	if err != nil || len(fed) != 1 {
+		t.Fatalf("after reopening the fed list = %+v, %v; want the one row", fed, err)
+	}
+	got := fed[0]
+	if got.FluidFeeds == nil || *got.FluidFeeds != feeds || got.FeedLeaseHolder != "r1" || got.FeedLeaseExpiresAt == nil ||
+		got.FluidTree == nil || *got.FluidTree != tree || got.FluidData == nil || *got.FluidData != data {
+		t.Fatalf("after reopening = %+v; want tree, data, feeds and r1's lease", got)
+	}
+}

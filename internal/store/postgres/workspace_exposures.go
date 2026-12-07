@@ -57,3 +57,23 @@ func (s *Store) WorkspaceExposureSetTree(ctx context.Context, tenantID, id strin
 func (s *Store) WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
 	return sqlshared.WorkspaceExposureSetData(ctx, s.shared(), tenantID, id, from, to)
 }
+
+func (s *Store) WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
+	return sqlshared.WorkspaceExposureSetFeeds(ctx, s.shared(), tenantID, id, from, to)
+}
+
+func (s *Store) WorkspaceExposureSetFeedWrite(ctx context.Context, tenantID, id string, dataFrom, dataTo, feedsFrom, feedsTo *string) (bool, error) {
+	return sqlshared.WorkspaceExposureSetFeedWrite(ctx, s.shared(), tenantID, id, dataFrom, dataTo, feedsFrom, feedsTo)
+}
+
+func (s *Store) WorkspaceExposureClaimFeeds(ctx context.Context, tenantID, id, holder string, now, until time.Time) (bool, error) {
+	return sqlshared.WorkspaceExposureClaimFeeds(ctx, s.shared(), tenantID, id, holder, now, until)
+}
+
+func (s *Store) WorkspaceExposureReleaseFeeds(ctx context.Context, tenantID, id, holder string) error {
+	return sqlshared.WorkspaceExposureReleaseFeeds(ctx, s.shared(), tenantID, id, holder)
+}
+
+func (s *Store) WorkspaceExposureListFed(ctx context.Context) ([]store.WorkspaceExposure, error) {
+	return sqlshared.WorkspaceExposureListFed(ctx, s.shared())
+}
