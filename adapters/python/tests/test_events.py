@@ -212,6 +212,38 @@ def test_file_captured_event_unwraps_the_record():
     assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).file is None
 
 
+def test_file_stored_event_names_the_volume_copy_and_its_route():
+    # The File tool kept a file in a named volume; the frame names where it
+    # went and the route a client downloads it from.
+    info = pb.FileCapturedInfo(
+        ref="volume:docs:board/minutes.pdf",
+        media_type="application/pdf",
+        size=48211,
+        sha256="cd34",
+        run_id="run-3",
+        volume="docs",
+        path="board/minutes.pdf",
+        op="keep",
+        download_path="/v1/volumes/docs/files/board/minutes.pdf",
+    )
+    setattr(info, "from", "volume:inbox:rendered/minutes.pdf")
+    ev = AgentEvent._from_proto(pb.Event(type="file_stored", file=info))
+    assert ev.type == "file_stored"
+    assert ev.file == FileCapturedInfo(
+        ref="volume:docs:board/minutes.pdf",
+        media_type="application/pdf",
+        size=48211,
+        sha256="cd34",
+        origin="",
+        run_id="run-3",
+        volume="docs",
+        path="board/minutes.pdf",
+        from_ref="volume:inbox:rendered/minutes.pdf",
+        op="keep",
+        download_path="/v1/volumes/docs/files/board/minutes.pdf",
+    )
+
+
 def test_transcription_event_unwraps_the_record():
     # One OCR pass a File tool call made: what it read, what it spent.
     proto = pb.Event(

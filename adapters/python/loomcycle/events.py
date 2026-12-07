@@ -186,16 +186,24 @@ class LimitInfo:
 @dataclass(frozen=True)
 class FileCapturedInfo:
     """Structured payload on ``file_captured`` events: a file a tool returned,
-    kept in the run tree's inbox volume instead of reaching the model as bytes.
+    kept in the run tree's inbox volume instead of reaching the model as bytes;
+    and on ``file_stored`` events: a file the File tool wrote into a named
+    volume (keep, copy, render with ``to``), a copy that outlives the run.
     Never the bytes, never a URL's query string. Mirrors
     ``providers.FileCapturedInfo`` on the Go side."""
 
-    ref: str  # volume:inbox:<dir>/<name>
+    ref: str  # file_captured: volume:inbox:<dir>/<name>; file_stored: volume:<volume>:<path>
     media_type: str
     size: int
     sha256: str  # hex
-    origin: str  # mcp:<server>/<tool> | http | webfetch | download:<host>
-    run_id: str = ""  # the run whose tool call returned it
+    origin: str  # file_captured: mcp:<server>/<tool> | http | webfetch | download:<host>
+    run_id: str = ""  # the run whose tool call returned (or wrote) it
+    # Set on file_stored only.
+    volume: str = ""
+    path: str = ""  # inside the volume
+    from_ref: str = ""  # the reference the bytes were read from; empty for a render
+    op: str = ""  # keep | copy | render
+    download_path: str = ""  # GET /v1/volumes/<volume>/files/<path>, segments escaped
 
 
 @dataclass(frozen=True)
@@ -638,6 +646,12 @@ class AgentEvent:
                 sha256=ev.file.sha256,
                 origin=ev.file.origin,
                 run_id=ev.file.run_id,
+                volume=ev.file.volume,
+                path=ev.file.path,
+                # `from` is a Python keyword, so the proto field is read by name.
+                from_ref=getattr(ev.file, "from"),
+                op=ev.file.op,
+                download_path=ev.file.download_path,
             )
         sf: Optional[SurfaceInfo] = None
         if ev.HasField("surface"):
