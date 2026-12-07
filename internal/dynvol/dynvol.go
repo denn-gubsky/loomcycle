@@ -33,6 +33,49 @@ const SharedTenantSegment = "_shared"
 // "_", so neither a tenant nor a volume can author under it.
 const EphemeralSegment = "_ephemeral"
 
+// SessionSegment is the folder under the ephemeral segment that holds the
+// session inboxes (RFC HE F2): <dynamic_root>/_ephemeral/session/<session_id>.
+// It sits beside the per-run trees, so a root run id equal to it is refused
+// (ReservedRootRunID): a purge of that "run" would take every chat's files.
+const SessionSegment = "session"
+
+// sessionIDRe is the session id charset: one path segment, as a run id is.
+var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// ReservedRootRunID reports whether rootRunID would name the session inboxes'
+// folder rather than a run's own tree. Case is ignored for the reason
+// ReservedTenant gives.
+func ReservedRootRunID(rootRunID string) bool {
+	return strings.EqualFold(rootRunID, SessionSegment)
+}
+
+// ValidSessionID accepts a session id that is exactly one charset-clean path
+// segment.
+func ValidSessionID(sessionID string) error {
+	if !sessionIDRe.MatchString(sessionID) {
+		return fmt.Errorf("session id %q invalid (must match ^[A-Za-z0-9_-]{1,128}$)", sessionID)
+	}
+	return nil
+}
+
+// SessionsDir is <dynamic_root>/_ephemeral/session, the parent of every
+// session's inbox tree.
+func SessionsDir(dynRoot string) string {
+	return filepath.Join(dynRoot, EphemeralSegment, SessionSegment)
+}
+
+// SessionDir is <dynamic_root>/_ephemeral/session/<session_id>: the unit a
+// session inbox's removal deletes. The id MUST already be validated.
+func SessionDir(dynRoot, sessionID string) string {
+	return filepath.Join(SessionsDir(dynRoot), sessionID)
+}
+
+// DerivedSessionInboxPath is the inbox of a session:
+// <dynamic_root>/_ephemeral/session/<session_id>/<name>.
+func DerivedSessionInboxPath(dynRoot, sessionID, name string) string {
+	return filepath.Join(SessionDir(dynRoot, sessionID), name)
+}
+
 // nameRe constrains a dynamic volume name so it can never inject a path
 // component: no "/", no ".", no "..", no leading dot or underscore, lowercase
 // alnum + "_" + "-" only, 1–64 chars.
@@ -236,12 +279,31 @@ func ProvisionEphemeral(dynRoot, rootRunID, name string) (path string, created b
 	if err := ValidName(name); err != nil {
 		return "", false, nil, err
 	}
-	runDir := EphemeralRunDir(dynRoot, rootRunID)
+	if ReservedRootRunID(rootRunID) {
+		return "", false, nil, fmt.Errorf("root run id %q is reserved", rootRunID)
+	}
+	return provisionPair(dynRoot, EphemeralRunDir(dynRoot, rootRunID), DerivedEphemeralPath(dynRoot, rootRunID, name))
+}
+
+// ProvisionSessionInbox makes a session's inbox directory,
+// <dynamic_root>/_ephemeral/session/<session_id>/<name>, with the fence,
+// created and undo of ProvisionEphemeral.
+func ProvisionSessionInbox(dynRoot, sessionID, name string) (path string, created bool, undo func(), err error) {
+	if err := ValidName(name); err != nil {
+		return "", false, nil, err
+	}
+	if err := ValidSessionID(sessionID); err != nil {
+		return "", false, nil, err
+	}
+	return provisionPair(dynRoot, SessionDir(dynRoot, sessionID), DerivedSessionInboxPath(dynRoot, sessionID, name))
+}
+
+// provisionPair makes runDir, then path inside it; see ProvisionEphemeral.
+func provisionPair(dynRoot, runDir, path string) (string, bool, func(), error) {
 	runDirCreated, err := mkdirFenced(dynRoot, runDir)
 	if err != nil {
 		return "", false, nil, err
 	}
-	path = DerivedEphemeralPath(dynRoot, rootRunID, name)
 	leafCreated, err := mkdirFenced(dynRoot, path)
 	if err != nil {
 		if runDirCreated {
