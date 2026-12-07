@@ -4328,6 +4328,9 @@ func (s *Server) routes() *http.ServeMux {
 	// answers HEAD.
 	mux.Handle("POST /v1/runs/{run_id}/file", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRunFile))))
 	mux.Handle("GET /v1/runs/{run_id}/inbox/{path...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRunInboxFile))))
+	// One file of a named volume, after its run ended (RFC HS S2,
+	// volume_files.go). GET also answers HEAD.
+	mux.Handle("GET /v1/volumes/{volume}/files/{path...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleVolumeFile))))
 	// Read one run by its run id — GET /v1/agents/{agent_id}'s shape. The
 	// agent route cannot address a team walk (`team:<name>`) nor tell one walk
 	// of a team from another.

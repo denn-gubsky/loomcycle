@@ -138,6 +138,15 @@ type Event struct {
 	InboxMediaType string `json:"inbox_media_type,omitempty"`
 	InboxSHA256    string `json:"inbox_sha256,omitempty"`
 
+	// --- Volume file download (Action = "volume_file_downloaded") ---
+	//
+	// A file of a named volume was downloaded off-run (RFC HS S2). The
+	// volume travels in TargetName as `volume:<name>`, the tenant whose
+	// volume it is (the caller's) in TargetTenant, the caller in the Actor
+	// fields. Never the file's path or name, and never its content.
+	VolumeFileBytes  int64  `json:"volume_file_bytes,omitempty"`
+	VolumeFileSHA256 string `json:"volume_file_sha256,omitempty"`
+
 	// --- Crypto (Action = "crypto_op" | "crypto_key_generate" |
 	// "crypto_key_create" | "crypto_key_rotate" | "crypto_key_min_version" |
 	// "crypto_key_delete_version" | "crypto_key_delete" | "crypto_key_export" |

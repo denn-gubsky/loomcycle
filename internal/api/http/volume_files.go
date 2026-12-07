@@ -1,0 +1,215 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/dynvol"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
+)
+
+// GET (and HEAD) /v1/volumes/{volume}/files/{path...} — one file of a named
+// volume, after the run that wrote it has ended (RFC HS S2).
+//
+// Which volumes (D5): a dynamic volume (VolumeDef) of the caller's own tenant
+// at its derived path, or a static volume whose config entry says
+// downloads: true. Never the dynamic_root volume or one holding it, never an
+// ephemeral volume, never the inbox (that is the inbox route).
+//
+// Who (D1, D6): the file's writer, and operators. The writer is the subject
+// the file's live provenance row names (written_by, or uploaded_by for a
+// person's upload carried by a keep): live meaning the row's sha256 is the
+// file's current one, so a file changed by any other path has no writer. An
+// admin may read any file; a tenant operator any file of its tenant's dynamic
+// volumes, and in a static volume (shared by every tenant) only a file whose
+// live row is its own tenant's. A file with no live row is an operator's
+// only, and in a static volume an admin's only.
+//
+// Everyone else is told what a missing file tells them: the route's ACL deny
+// (authz DeniesAsNotFound), a missing volume, a volume not opened to
+// downloads, a missing file and a file the caller may not read all answer
+// the same 404, so the route is no oracle of what exists.
+
+// downloadVolume is a volume the route may serve from.
+type downloadVolume struct {
+	name, root string
+	static     bool
+}
+
+// downloadableVolume resolves name for a caller of tenant: the static entry
+// when one has the name (whether or not it is open to downloads: a static
+// name is never also looked up as a dynamic one, as lookup.VolumeDef orders
+// them), else the tenant's own dynamic volume. ok false is the not-found;
+// err a store fault.
+func (s *Server) downloadableVolume(ctx context.Context, tenant, name string) (downloadVolume, bool, error) {
+	cfg := s.cfg()
+	if v, ok := cfg.Volumes[name]; ok {
+		// Config validation refuses downloads on the dynamic root and on a
+		// volume holding it; asked again here against the live config.
+		if !v.Downloads || v.DynamicRoot || builtin.StaticVolumeFence(cfg, v.Path) != "" {
+			return downloadVolume{}, false, nil
+		}
+		return downloadVolume{name: name, root: v.Path, static: true}, true, nil
+	}
+	dynRoot, ok := builtin.DynamicVolumeRoot(cfg)
+	if !ok || s.store == nil || dynvol.ValidName(name) != nil || dynvol.ValidTenant(tenant) != nil {
+		return downloadVolume{}, false, nil
+	}
+	row, err := s.store.VolumeDefGetByName(ctx, tenant, name)
+	if err != nil {
+		var nf *store.ErrNotFound
+		if errors.As(err, &nf) {
+			return downloadVolume{}, false, nil
+		}
+		return downloadVolume{}, false, err
+	}
+	// The row's path is runtime-written, but it is still only served where
+	// the runtime derives it: inside the dynamic root, under the tenant's own
+	// segment, at the volume's name.
+	stored, _ := decodeVolumeDefBody(row.Definition)
+	got, gerr := dynvol.UnderResolvedRoot(dynRoot, stored)
+	want, werr := dynvol.UnderResolvedRoot(dynRoot, dynvol.DerivedPath(dynRoot, tenant, name))
+	if stored == "" || gerr != nil || werr != nil || got != want {
+		return downloadVolume{}, false, nil
+	}
+	return downloadVolume{name: name, root: want}, true, nil
+}
+
+// volumeRelPath is inboxRelPath, and no control character either.
+func volumeRelPath(p string) (string, bool) {
+	if strings.IndexFunc(p, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0 {
+		return "", false
+	}
+	return inboxRelPath(p)
+}
+
+// mayDownloadVolumeFile is who may read a volume file (RFC HS D1, D6). row
+// is the file's provenance row in the caller's tenant and live whether it
+// hashes to the file now.
+func mayDownloadVolumeFile(p auth.Principal, hasP, static bool, row store.FileProvenanceRow, live bool) bool {
+	if !hasP || p.Legacy || auth.HasScope(p.Scopes, auth.ScopeAdmin) {
+		return true
+	}
+	if !auth.OwnRowsOnly(p, hasP) {
+		// A tenant operator: the dynamic volume is its own tenant's (looked
+		// up under it); a static one is every tenant's, so only its own
+		// tenant's files there.
+		return !static || (live && row.TenantID == p.TenantID)
+	}
+	if !live || p.Subject == "" || row.TenantID != p.TenantID {
+		return false
+	}
+	return row.WrittenBy == p.Subject ||
+		(row.Source == store.FileProvenanceSourceClient && row.UploadedBy == p.Subject)
+}
+
+// handleVolumeFile serves the route.
+func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	notFound := func() { writeJSONError(w, http.StatusNotFound, "not_found", opaqueNotFoundText) }
+	rel, ok := volumeRelPath(r.PathValue("path"))
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "the path must name a file inside the volume: reports/a.pdf, with no \"..\", leading \"/\", hidden segment or control character")
+		return
+	}
+	p, hasP := auth.PrincipalFromContext(ctx)
+	tenant := p.TenantID
+	vol, ok, err := s.downloadableVolume(ctx, tenant, r.PathValue("volume"))
+	if err != nil {
+		slog.ErrorContext(ctx, "volume file: reading the volume failed", "tenant", tenant, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal", "volume file: the volume could not be read")
+		return
+	}
+	if !ok {
+		notFound()
+		return
+	}
+	root, err := os.OpenRoot(vol.root)
+	if err != nil {
+		notFound()
+		return
+	}
+	defer root.Close()
+
+	// The file is hashed before anything is decided: the writer is known
+	// only by a row bound to the bytes. A caller who may not read the file
+	// is told not found whatever the read found.
+	hf, herr := openHashed(root, rel)
+	var row store.FileProvenanceRow
+	live := false
+	if herr == nil {
+		defer hf.f.Close()
+		row, live, err = s.liveVolumeProvenance(ctx, tenant, vol.name, rel, hf.digest)
+		if err != nil {
+			slog.ErrorContext(ctx, "volume file: reading the file's provenance failed", "tenant", tenant, "err", err)
+			writeJSONError(w, http.StatusInternalServerError, "internal", "volume file: the file's record could not be read")
+			return
+		}
+	}
+	if !mayDownloadVolumeFile(p, hasP, vol.static, row, live) {
+		notFound()
+		return
+	}
+	switch herr {
+	case nil:
+	case errHashedNoFile:
+		notFound()
+		return
+	case errHashedChanged:
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "volume file: the file changed while it was read; try again")
+		return
+	default:
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "volume file: reading the file failed; try again")
+		return
+	}
+
+	base := path.Base(rel)
+	mediaType, origin := inbox.Sniff("", hf.head, base), "unknown"
+	if live {
+		origin = row.Source
+		if row.MediaType != "" {
+			mediaType = row.MediaType
+		}
+	}
+	if r.Method == http.MethodGet && s.tokenAudit != nil {
+		ev := audit.Event{Action: "volume_file_downloaded", TargetName: "volume:" + vol.name, TargetTenant: tenant,
+			VolumeFileBytes: hf.size, VolumeFileSHA256: hf.digest}
+		if hasP {
+			ev.ActorTenant, ev.ActorSubject, ev.ActorTokenSuffix = p.TenantID, p.Subject, p.TokenSuffix
+		}
+		if aerr := s.tokenAudit.Record(ev); aerr != nil {
+			// A download is recorded or it is not served.
+			slog.ErrorContext(ctx, "audit: a volume file download was refused because its record could not be written", "tenant", tenant, "err", aerr)
+			writeAuditUnavailable(w)
+			return
+		}
+	}
+	serveDownload(w, r, hf, base, mediaType, origin)
+}
+
+// liveVolumeProvenance is the provenance row of the file at rel in the
+// caller's tenant, and whether it is live: its sha256 is digest, the file's
+// current hash. A missing row is (zero, false, nil).
+func (s *Server) liveVolumeProvenance(ctx context.Context, tenant, volume, rel, digest string) (store.FileProvenanceRow, bool, error) {
+	if s.store == nil {
+		return store.FileProvenanceRow{}, false, nil
+	}
+	row, err := s.store.FileProvenanceGet(ctx, tenant, volume, rel)
+	if err != nil {
+		var nf *store.ErrNotFound
+		if errors.As(err, &nf) {
+			return store.FileProvenanceRow{}, false, nil
+		}
+		return store.FileProvenanceRow{}, false, err
+	}
+	return row, row.SHA256 == digest, nil
+}

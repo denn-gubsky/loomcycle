@@ -246,6 +246,7 @@ func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
 type hashedFile struct {
 	f      *os.File
 	mod    time.Time
+	size   int64
 	head   []byte // the first 512 bytes, for sniffing a type
 	digest string // hex sha256 of the whole file
 }
@@ -307,7 +308,7 @@ func openHashed(root *os.Root, rel string) (*hashedFile, error) {
 		_ = f.Close()
 		return nil, errHashedRead
 	}
-	return &hashedFile{f: f, mod: before.ModTime(), head: head, digest: hex.EncodeToString(sum.Sum(nil))}, nil
+	return &hashedFile{f: f, mod: before.ModTime(), size: before.Size(), head: head, digest: hex.EncodeToString(sum.Sum(nil))}, nil
 }
 
 // serveDownload serves hf as an attachment named base: typed only from
