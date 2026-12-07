@@ -174,9 +174,43 @@ func fluidTreeAnswer(w http.ResponseWriter, stored string, closed bool) {
 	fluidAnswer(w, http.StatusOK, snap)
 }
 
+// fluidDataFrame is the data model the page reads (RFC HR §4): the stored
+// {rev, values}, or the empty model at revision 0 when none is stored. It
+// is read through fluid.ParseData, so what goes out is always that shape,
+// its numbers kept exact. false when the stored text is unreadable.
+func fluidDataFrame(stored *string) ([]byte, bool) {
+	var raw []byte
+	if stored != nil {
+		raw = []byte(*stored)
+	}
+	d, err := fluid.ParseData(raw)
+	if err != nil {
+		return nil, false
+	}
+	b, err := json.Marshal(d)
+	return b, err == nil
+}
+
+// storedText is s's text, "" for nil: how the stream compares a stored
+// column from one read to the next.
+func storedText(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 // fluidStream streams the surface's tree as server-sent events: at once,
 // on every change, and when the surface closes, which ends the stream. A
 // page that reconnects reads the whole tree again, so it misses nothing.
+//
+// Beside the tree it streams the surface's data model (RFC HR §4): an
+// "event: data" frame with the whole model, sent at once right after the
+// first snapshot (in the same flush, so the page never draws a tree
+// without its data) and again whenever the stored model changes. A data
+// change sends no snapshot and a tree change no data frame: the two have
+// revisions of their own, and the page applies a data frame to the bound
+// nodes only.
 //
 // It is held to what an open socket of the page is (serveSocket): it ends
 // at the credential's own end, and every recheck it resolves the credential
@@ -194,16 +228,32 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	rc := http.NewResponseController(w)
-	send := func(stored string, closed bool) bool {
+	// writeEvent writes one event without flushing it, so a snapshot and its
+	// data can go out together.
+	writeEvent := func(event string, b []byte) bool {
+		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+		return err == nil
+	}
+	snapshot := func(stored string, closed bool) bool {
 		snap, err := snapshotOf(stored, closed)
 		if err != nil {
 			return false
 		}
 		b, _ := json.Marshal(snap)
-		if _, err := fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", b); err != nil {
-			return false
+		return writeEvent("snapshot", b)
+	}
+	// data writes the data model's frame. An unreadable stored model is
+	// skipped, not the stream's end: the page keeps the values it has.
+	data := func(stored *string) bool {
+		b, ok := fluidDataFrame(stored)
+		if !ok {
+			slog.WarnContext(r.Context(), "fluid surface: the stored data model is unreadable; not sent", "exposure_id", e.ID)
+			return true
 		}
-		return rc.Flush() == nil
+		return writeEvent("data", b)
+	}
+	send := func(stored string, closed bool) bool {
+		return snapshot(stored, closed) && rc.Flush() == nil
 	}
 	life := fluidStreamLife
 	if x.lim.SocketLifetime > 0 {
@@ -211,8 +261,8 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), life)
 	defer cancel()
-	last := *e.FluidTree
-	if !send(last, false) {
+	last, lastData := *e.FluidTree, storedText(e.FluidData)
+	if !snapshot(last, false) || !data(e.FluidData) || rc.Flush() != nil {
 		return
 	}
 	var credentialEnd <-chan time.Time
@@ -254,9 +304,21 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			send(last, true)
 			return
 		}
-		if *cur.FluidTree != last {
-			last = *cur.FluidTree
-			if !send(last, false) {
+		treeMoved, dataMoved := *cur.FluidTree != last, storedText(cur.FluidData) != lastData
+		if treeMoved || dataMoved {
+			if treeMoved {
+				last = *cur.FluidTree
+				if !snapshot(last, false) {
+					return
+				}
+			}
+			if dataMoved {
+				lastData = storedText(cur.FluidData)
+				if !data(cur.FluidData) {
+					return
+				}
+			}
+			if rc.Flush() != nil {
 				return
 			}
 			quiet = time.Now()
