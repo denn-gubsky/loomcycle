@@ -3474,6 +3474,14 @@ type Volume struct {
 	// + be a directory, exactly like any static volume; a dynamic volume's
 	// mode (ro/rw) is caller-chosen, independent of the root's mode.
 	DynamicRoot bool `yaml:"dynamic_root"`
+	// Downloads opens the volume's files to GET /v1/volumes/{volume}/files/
+	// (RFC HS S2, D5). Off by default: a static volume may map any host path
+	// and is shared by every tenant, and the tenant-operator baseline allows
+	// every verb on volume:*, so the access rules alone would open it to
+	// every tenant operator; this flag is the operator's own consent per
+	// volume. Refused beside dynamic_root, and on a volume whose path holds
+	// the dynamic root (it would serve every tenant's dynamic volumes).
+	Downloads bool `yaml:"downloads"`
 }
 
 // ReadOnly reports whether this volume is read-only. Empty Mode (the
@@ -5909,6 +5917,46 @@ func validateVolumes(c *Config) error {
 				return fmt.Errorf("volumes: at most one volume may be dynamic_root:true (found %q and %q)", dynamicRootSeen, name)
 			}
 			dynamicRootSeen = name
+		}
+	}
+	return validateVolumeDownloads(c, dynamicRootSeen)
+}
+
+// validateVolumeDownloads refuses downloads: true where it would serve the
+// dynamic root's tree: on the dynamic root itself, or on a volume whose path
+// is the dynamic root or above it. Paths are compared resolved, so a
+// symlinked layout is caught too. Run after every path is made absolute.
+func validateVolumeDownloads(c *Config, dynamicRoot string) error {
+	var dynReal string
+	if dynamicRoot != "" {
+		r, err := filepath.EvalSymlinks(c.Volumes[dynamicRoot].Path)
+		if err != nil {
+			return fmt.Errorf("volumes.%s: resolve path: %w", dynamicRoot, err)
+		}
+		dynReal = r
+	}
+	names := make([]string, 0, len(c.Volumes))
+	for name := range c.Volumes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		v := c.Volumes[name]
+		if !v.Downloads {
+			continue
+		}
+		if v.DynamicRoot {
+			return fmt.Errorf("volumes.%s: downloads: true cannot be set on the dynamic_root volume (it holds every tenant's dynamic volumes)", name)
+		}
+		if dynReal == "" {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(v.Path)
+		if err != nil {
+			return fmt.Errorf("volumes.%s: resolve path: %w", name, err)
+		}
+		if rel, err := filepath.Rel(real, dynReal); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("volumes.%s: downloads: true cannot be set on a volume whose path holds the dynamic_root volume %q", name, dynamicRoot)
 		}
 	}
 	return nil
