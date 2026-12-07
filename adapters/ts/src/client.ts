@@ -99,6 +99,7 @@ import type {
   GetOntologyReleaseResult,
   DiffOntologyReleasesResult,
   OntologyJobResult,
+  OntologySchemeConceptsPage,
   ApplyOntologyRollbackResult,
   AcceptOntologyChangeResult,
   Agent,
@@ -1486,6 +1487,36 @@ export class LoomcycleClient {
       ? `?tenant=${encodeURIComponent(opts.tenant)}`
       : "";
     return jsonFetch<OntologyJobResult>(this.ctx, `/v1/_ontology/job${q}`, opts);
+  }
+
+  /**
+   * Read one page of a concept scheme of the tenant ontology (RFC GM P1.5).
+   * The ontology's read cuts a scheme over 500 concepts and carries
+   * `concepts_total` and `concepts_next` on it; pass `concepts_next` (then
+   * each page's `next`) as `after` to read on. `limit` is 1 to 500 (the
+   * default). Writes nothing. Mirrors GET /v1/_ontology/schemes/concepts.
+   *
+   * A draft's schemes are paged too. `tenant` is honored only for an admin
+   * token. A refusal throws with the server's code: `invalid_limit` (400),
+   * `scheme_not_found` (404), `cursor_stale` (409: `after` no longer names a
+   * concept of the scheme — page again from the start), and
+   * `ontology_unavailable` (503). When two pages' `content_version` differ
+   * (both present), the scheme changed between them: page again from the
+   * start.
+   */
+  async getOntologySchemeConcepts(
+    scheme: string,
+    opts?: { after?: string; limit?: number; tenant?: string; signal?: AbortSignal },
+  ): Promise<OntologySchemeConceptsPage> {
+    const q = new URLSearchParams({ scheme });
+    if (opts?.after) q.set("after", opts.after);
+    if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
+    if (opts?.tenant !== undefined) q.set("tenant", opts.tenant);
+    return jsonFetch<OntologySchemeConceptsPage>(
+      this.ctx,
+      `/v1/_ontology/schemes/concepts?${q.toString()}`,
+      opts,
+    );
   }
 
   /**

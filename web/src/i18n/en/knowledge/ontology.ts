@@ -207,6 +207,7 @@ export const knowledgeOntology = {
   "knowledge.ontology.suggestion.aRun": "a run",
   "knowledge.ontology.suggestion.run": "run {id}",
   "knowledge.ontology.suggestion.filedOutside": "filed outside a run",
+  "knowledge.ontology.suggestion.changeAria": "change proposal {name}",
   "knowledge.ontology.suggestion.noHeader": "no header",
   "knowledge.ontology.suggestion.schemeSummary": {
     one: "{header} — {count} concept",
@@ -217,6 +218,10 @@ export const knowledgeOntology = {
   "knowledge.ontology.signal.undeclaredType": "type in use that no class declares",
   "knowledge.ontology.signal.undeclaredKind": "relation kind in use that no relation declares",
   "knowledge.ontology.signal.invalidEnds": "statements whose ends the kind does not admit",
+  "knowledge.ontology.signal.recurringSubject": "a subject many documents point at that no instance stands for",
+  "knowledge.ontology.signal.undeclaredField": "fields a class’s chunks carry that the class does not declare",
+  "knowledge.ontology.signal.nearDuplicate": "two entries that look like one thing declared twice",
+  "knowledge.ontology.signal.unused": "an old entry nothing uses",
   "knowledge.ontology.counts.statements": { one: "{count} statement", other: "{count} statements" },
   "knowledge.ontology.counts.rows": { one: "{count} row", other: "{count} rows" },
   "knowledge.ontology.counts.documents": { one: "{count} document", other: "{count} documents" },
@@ -242,6 +247,8 @@ export const knowledgeOntology = {
   "knowledge.ontology.change.meaning": "meaning: {meaning}",
   "knowledge.ontology.change.directivesNone": "directives: none (clears them)",
   "knowledge.ontology.change.directives": "directives:",
+  "knowledge.ontology.change.addFields": "add fields:",
+  "knowledge.ontology.change.mergeInto": "merge its rows into the class {name}",
   "knowledge.ontology.retire.confirm": 'Retire "{name}"? Everything that uses it is kept and readable; nothing new may use it.',
   "knowledge.ontology.retire.with": "Retired with it: {list}.",
 
@@ -375,6 +382,59 @@ export const knowledgeOntology = {
   "knowledge.ontology.signals.truncated": "Cut at their limit: {list}.",
   "knowledge.ontology.signals.nothing": "Nothing: every type and kind in use is declared.",
 
+  // MaintainSignals (RFC GQ P7.13): the four signals GET /v1/_ontology?signals=all adds.
+  "knowledge.ontology.maintain.aria": "maintenance signals",
+  "knowledge.ontology.maintain.title": "What keeps the ontology up to date",
+  "knowledge.ontology.maintain.help":
+    "Four checks kb/ontologist files instance, change and retire proposals from. They walk the ontology’s plans, so they are read when you ask, not with the page.",
+  "knowledge.ontology.maintain.load": "Check",
+  "knowledge.ontology.maintain.loadAgain": "Check again",
+  "knowledge.ontology.maintain.loading": "Checking…",
+  "knowledge.ontology.maintain.none": "The server gave no signals for this reader.",
+  "knowledge.ontology.maintain.empty": "None.",
+  "knowledge.ontology.maintain.truncated": "More qualified than are listed.",
+  "knowledge.ontology.maintain.col.subject": "subject document",
+  "knowledge.ontology.maintain.col.class": "class",
+  "knowledge.ontology.maintain.col.field": "field",
+  "knowledge.ontology.maintain.col.inferred": "inferred type",
+  "knowledge.ontology.maintain.col.chunks": "chunks",
+  "knowledge.ontology.maintain.col.retire": "retire",
+  "knowledge.ontology.maintain.col.mergeInto": "merge into",
+  "knowledge.ontology.maintain.col.match": "match",
+  "knowledge.ontology.maintain.col.overlap": "field overlap",
+  "knowledge.ontology.maintain.col.collisions": "identity collisions",
+  "knowledge.ontology.maintain.col.entry": "entry",
+  "knowledge.ontology.maintain.col.age": "age in days",
+  "knowledge.ontology.maintain.recurring.title": "Recurring subjects",
+  "knowledge.ontology.maintain.recurring.help":
+    "Tenant-scope subjects of a class that already has instances, which many other documents point at and no instance stands for: candidates for an instance.",
+  "knowledge.ontology.maintain.fields.title": "Undeclared fields",
+  "knowledge.ontology.maintain.fields.help":
+    "Per class, the fields its newest tenant-scope chunks carry that it does not declare, with the type their values suggest.",
+  "knowledge.ontology.maintain.fields.scanned": {
+    one: "{count} class scanned.",
+    other: "{count} classes scanned.",
+  },
+  "knowledge.ontology.maintain.fields.class": "{class}: {sampled} of {rows} chunks read",
+  "knowledge.ontology.maintain.fields.incomplete": "The budget ran out before every class was scanned.",
+  "knowledge.ontology.maintain.dup.title": "Near duplicates",
+  "knowledge.ontology.maintain.dup.help":
+    "Entries that look like one thing declared twice. A class pair reads as a retire of one merged into the other; relation and instance pairs are only listed.",
+  "knowledge.ontology.maintain.dup.side": "{class} · rows {rows}, dependents {dependents}",
+  "knowledge.ontology.maintain.dup.relations": "Relation pairs",
+  "knowledge.ontology.maintain.dup.instances": "Instance pairs",
+  "knowledge.ontology.maintain.dup.incomplete":
+    "Not every scope’s dependents could be counted; the class kept was chosen by its tenant-scope rows.",
+  "knowledge.ontology.maintain.unused.title": "Unused entries",
+  "knowledge.ontology.maintain.unused.help":
+    "Entries at least 90 days old on which a plan of their retirement finds nothing resting, in any scope.",
+  "knowledge.ontology.maintain.unused.checked": {
+    one: "{count} entry checked.",
+    other: "{count} entries checked.",
+  },
+  "knowledge.ontology.maintain.unused.incomplete":
+    "The count was incomplete, so no entry is listed: an incomplete count cannot say that nothing uses an entry.",
+
   // JobPanel and lib/ontologyJob.ts.
   "knowledge.ontology.job.aria": "ontology job",
   "knowledge.ontology.job.current": "Rename job",
@@ -504,4 +564,57 @@ export const knowledgeOntology = {
     "This rollback leaves stored rows that rest on the entries it changes in need of rework (stale). They are kept and readable.",
   "knowledge.ontology.rollback.mismatch":
     "The ontology now declares what release {seq} declared, but its content version differs from the release's: an entry removed since was added back under a new id, or a class was renamed through the rename job (which keeps @renamed_from).",
+  // The Questions tab and a run of the competency questions (RFC GQ P7.6:
+  // pages/ontology/Questions.tsx), and paging a cut scheme (RFC GM P1.5).
+  "knowledge.ontology.tab.questions": "questions",
+  "knowledge.ontology.count.questions": { one: "{count} question", other: "{count} questions" },
+  "knowledge.ontology.questions.help":
+    "Competency questions are what a search of this tenant’s documents should answer. Each names, with @expect, the documents a search for it should find. Run now searches the tenant scope for every question, leaving the ontology’s own documents out, and checks whether an expected document is among the first results. Nothing is stored.",
+  "knowledge.ontology.questions.sectionIssues": "Issues of the Questions section",
+  "knowledge.ontology.questions.none": "The Questions section declares no question yet.",
+  "knowledge.ontology.questions.ungrouped": "Not under a group",
+  "knowledge.ontology.questions.noSources": "No expected document is named.",
+  "knowledge.ontology.questions.run": "Run now",
+  "knowledge.ontology.questions.running": "Running…",
+  "knowledge.ontology.questions.runHelp": "Searches the tenant scope for every question; can take up to 20 seconds. Writes nothing.",
+  "knowledge.ontology.questions.summary":
+    "{ran} run: {pass} pass, {fail} fail, {unresolved} unresolved; {notRun} not run. A question passes when an expected document is among the first {top} results.",
+  "knowledge.ontology.questions.unavailable": "The questions could not be run: {reason}",
+  "knowledge.ontology.questions.incomplete": "Not every question was run, so these results are incomplete.",
+  "knowledge.ontology.questions.result.pass": "pass",
+  "knowledge.ontology.questions.result.fail": "fail",
+  "knowledge.ontology.questions.result.unresolved": "unresolved",
+  "knowledge.ontology.questions.result.notRun": "not run",
+  "knowledge.ontology.questions.result.absent": "no longer declared",
+  "knowledge.ontology.questions.source.rank": "result {rank}",
+  "knowledge.ontology.questions.source.notReturned": "not among the results",
+  "knowledge.ontology.questions.source.issue": "not resolved: {issue}",
+  "knowledge.ontology.questions.outOfForce": "out of force",
+  "knowledge.ontology.questions.plan.aria": "competency questions in the plan",
+  "knowledge.ontology.questions.plan.title": "Competency questions",
+  "knowledge.ontology.questions.plan.none": "No competency question rests on what this changes.",
+  "knowledge.ontology.questions.plan.wouldFail": {
+    one: "{count} question that passes now would stop passing.",
+    other: "{count} questions that pass now would stop passing.",
+  },
+  "knowledge.ontology.questions.plan.wouldFailMark": "would stop passing",
+  "knowledge.ontology.questions.plan.confirmOutOfForce": {
+    one: "{count} competency question rests on this change.",
+    other: "{count} competency questions rest on this change.",
+  },
+  "knowledge.ontology.questions.plan.confirmWouldFail": "Would stop passing: {question}",
+  "knowledge.ontology.questions.compare.aria": "competency questions before and after",
+  "knowledge.ontology.questions.compare.title": "Competency questions before and after",
+  "knowledge.ontology.questions.compare.counts": "Passing before: {before}; after: {after}.",
+  "knowledge.ontology.questions.compare.beforeOnly": "Passing before: {before}.",
+  "knowledge.ontology.questions.compare.afterUnavailable": "The run after the write failed ({reason}); the write stands.",
+  "knowledge.ontology.questions.compare.noneStopped": "No question stopped passing.",
+  "knowledge.ontology.questions.compare.stopped": {
+    one: "{count} question stopped passing:",
+    other: "{count} questions stopped passing:",
+  },
+  "knowledge.ontology.scheme.shownOf": "{shown} of {total} shown",
+  "knowledge.ontology.scheme.loadMore": "Load more concepts",
+  "knowledge.ontology.scheme.loading": "Loading…",
+  "knowledge.ontology.scheme.reloaded": "The ontology changed while this scheme was being read, so it was read again from its first concept.",
 } as const satisfies Catalog;

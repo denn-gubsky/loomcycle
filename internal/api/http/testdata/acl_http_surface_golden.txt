@@ -560,6 +560,7 @@ POST /v1/_ontology/job/resume	substrate:tenant	false	write document:*
 POST /v1/_ontology/plan	substrate:tenant	false	read document:*
 POST /v1/_ontology/proposals	substrate:tenant	false	write document:*
 POST /v1/_ontology/rollback	substrate:tenant	false	write document:*
+POST /v1/_ontology/schemes/document	substrate:tenant	false	write document:*
 POST /v1/_ontology/schemes/move	substrate:tenant	false	write document:*
 POST /v1/_ontology/subjects/merge	substrate:tenant	false	write document:*
 POST /v1/_ontology/subjects/principal	substrate:tenant	false	write document:*

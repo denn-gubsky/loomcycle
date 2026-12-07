@@ -2734,6 +2734,48 @@ export interface OntologyQuestionsCompare {
   note?: string;
 }
 
+/** One concept of a concept scheme of the tenant ontology (RFC FO P1c), as
+ *  a page of the scheme carries it. */
+export interface OntologySchemeConcept {
+  scheme: string;
+  name: string;
+  /** The concept's names from the scheme's top down to it. */
+  path: string[];
+  parent?: string;
+  rank?: number;
+  notation?: string;
+  alt?: string[];
+  exact_match?: string;
+  focus?: string;
+  retention?: string;
+  acl?: string;
+  origin?: string;
+  /** The concept's identity across scopes: `<scheme>/<path>`. */
+  tag: string;
+  meaning?: string;
+  chunk_id?: string;
+  issues?: string[];
+  /** "retired": kept for reads, offered for no new write. */
+  entry_status?: "retired";
+  locked?: boolean;
+}
+
+/** One page of a scheme's concepts (RFC GM P1.5). GET /v1/_ontology cuts a
+ *  scheme over 500 concepts, carrying `concepts_total` and `concepts_next`
+ *  on it; this reads on from there. `content_version` is what the ontology
+ *  declares now, absent on a partial read (compare it only when present). */
+export interface OntologySchemeConceptsPage {
+  scheme: string;
+  /** The document holding the concepts. */
+  document_id: string;
+  content_version?: string;
+  /** How many concepts the scheme has. */
+  total: number;
+  concepts: OntologySchemeConcept[];
+  /** The `after` of the next page; absent on the last. */
+  next?: string;
+}
+
 /** The class-rename job a rename would start (RFC GQ P5): the rows each step
  *  rewrites, whether it can run now, and the stored keys that would collide
  *  under the new name. `blocked` says why the rename is refused

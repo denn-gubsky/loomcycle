@@ -87,6 +87,10 @@ func CarvedOut(method, path string) bool {
 	// P5.7): the operator's decision, as ruling on a proposal is.
 	case path == "/v1/_ontology/rollback":
 		return true
+	// Giving a scheme a scheme document rewrites its entry in the ontology (RFC GM
+	// P1.5): the operator's, as adopting a type is.
+	case path == "/v1/_ontology/schemes/document":
+		return true
 	// Moving a scheme's concepts between documents (RFC GM P1.5 PR7) is the operator's
 	// structural write, as a rollback is.
 	case path == "/v1/_ontology/schemes/move":

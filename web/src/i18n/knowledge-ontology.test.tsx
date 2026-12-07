@@ -24,6 +24,16 @@ const operator = { tenant_id: "t", subject: "ops", scopes: ["substrate:tenant"],
 // Data the test renders, and identifiers the page shows as they are. Each is a
 // value from the stubbed server, never a word of the page's own.
 const ALLOW: (string | RegExp)[] = [
+  // the stubbed competency questions (RFC GQ P7.6): their text, document ids and the
+  // server's own sentences (first: later entries strip words out of them), then the
+  // @expect forms and values
+  "Which memos cite the board?",
+  "Who owns a ledger?",
+  "no document has that key",
+  "a question issue",
+  "a section issue",
+  "/ledgers/main",
+  /\b(key|path|work|memo:board|charter#remit|doc-board|doc-ledger)\b/g,
   // entry, subject and agent names in the stubbed ontology
   /\b(Memo|Ledger|Ticket|Gadget|Widget|Circular|Bulletin|Note|Acme|Board|Unit|Topics|Risk|Credit|cites|amends|changes|supervises|refs|ops|Document)\b/g,
   // wire values the page shows verbatim: plan ops, risks and effect counts,
@@ -127,6 +137,19 @@ const state: OntologyResponse = {
     },
   ],
   scheme_mirror_stale: ["topics/risk"],
+  questions: [
+    { chunk_id: "q1", question: "Which memos cite the board?", groups: ["Board"], sources: [{ form: "key", value: "memo:board" }] },
+    {
+      chunk_id: "q2",
+      question: "Who owns a ledger?",
+      sources: [
+        { form: "path", value: "/ledgers/main" },
+        { form: "work", value: "charter#remit" },
+      ],
+      issues: ["a question issue"],
+    },
+  ],
+  question_issues: ["a section issue"],
   instances: {
     instances: [
       { name: "Board", class: "Unit", key: "unit:board", state: "adopted" },
@@ -216,10 +239,47 @@ const diff = {
   ],
 };
 
+const questionsRun = {
+  ran: 2,
+  pass: 1,
+  fail: 1,
+  unresolved: 0,
+  not_run: 0,
+  complete: false,
+  top_documents: 10,
+  backend: "vector",
+  unavailable: "a note from the server",
+  issues: ["an issue the server reported"],
+  note: "a note from the server",
+  questions: [
+    {
+      chunk_id: "q1",
+      question: "Which memos cite the board?",
+      groups: ["Board"],
+      result: "pass",
+      sources: [{ form: "key", value: "memo:board", document_id: "doc-board", rank: 1, out_of_force: true }],
+      out_of_force: true,
+      would_fail: true,
+    },
+    {
+      chunk_id: "q2",
+      question: "Who owns a ledger?",
+      result: "fail",
+      sources: [
+        { form: "path", value: "/ledgers/main", document_id: "doc-ledger" },
+        { form: "work", value: "charter#remit", issue: "no document has that key" },
+      ],
+      out_of_force: true,
+      would_fail: false,
+    },
+  ],
+};
+
 const plan = {
   tenant: "t",
   fingerprint: "fp1",
   complete: false,
+  questions: questionsRun,
   scopes_skipped: 1,
   new_issues: ["an issue the server reported"],
   changes: [
@@ -317,7 +377,18 @@ async function click(el: Element | null | undefined) {
 const entryRows = (el: HTMLElement) =>
   Array.from(el.querySelectorAll<HTMLElement>('[role="treeitem"] [role="group"] .etree-row'));
 
-const SECTIONS = ["suggestions", "classes", "document-classes", "relations", "schemes", "instances", "grammars", "health", "releases"];
+const SECTIONS = [
+  "suggestions",
+  "classes",
+  "document-classes",
+  "relations",
+  "schemes",
+  "instances",
+  "grammars",
+  "questions",
+  "health",
+  "releases",
+];
 
 describe("the ontology pages in the pseudo-locale", () => {
   for (const section of SECTIONS) {
@@ -328,7 +399,7 @@ describe("the ontology pages in the pseudo-locale", () => {
       expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
       // Every entry of the section, opened in the detail pane.
       const n = entryRows(el).length;
-      if (section !== "health" && section !== "releases") expect(n).toBeGreaterThan(0);
+      if (section !== "health" && section !== "releases" && section !== "questions") expect(n).toBeGreaterThan(0);
       for (let i = 0; i < n; i++) {
         await click(entryRows(el)[i]);
         expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
@@ -349,6 +420,16 @@ describe("the ontology pages in the pseudo-locale", () => {
     expect(el.querySelector(".ontology-rollback")).not.toBeNull();
     // the release view
     await click(buttons[0]);
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
+  });
+
+  it("TestKnowledgeOntology_QuestionsRunHasNoUntranslatedText", async () => {
+    stubServer();
+    const el = await render(page("/?section=questions", pseudo));
+    const run = el.querySelector(".console-detail .settings-row-actions button");
+    expect(run).not.toBeNull();
+    await click(run);
+    expect(el.querySelector(".ontology-questions-summary")).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
   });
 
