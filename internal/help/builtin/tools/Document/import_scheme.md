@@ -75,9 +75,10 @@ the scheme as typed elements (`skos:Concept`, `skos:ConceptScheme`) or as
 
 ## Limits
 
-- At most **500 concepts** per call. A larger scheme is refused with the limit
-  named: it needs a document of its own, which is not supported yet. Import its
-  upper levels instead.
+- At most **500 concepts** per call for a new scheme. A larger scheme is
+  refused with the limit named: it needs a document of its own. Have an
+  operator declare the scheme with `@document` naming an empty tenant document,
+  then import into it (below).
 - Concepts may nest **8 levels** below the scheme. Deeper ones are lifted onto
   the eighth level, beside their parent, and the answer warns — as the reader
   does with a document nested too deep.
@@ -114,6 +115,66 @@ writes the header and each concept's notation, alternative labels and exact
 match as directives, adds `@locked` to each concept, and puts the scheme and every concept in force, each
 keeping its chunk id. Rejecting keeps the scheme as a tombstone and changes
 nothing in force.
+
+## Into a scheme document: `into`
+
+`into: <scheme>` imports into a scheme already in force whose concepts are
+kept in a scheme document (its entry carries `@document <id>`): a new edition
+of an adopted classification, or an empty scheme document being filled. The
+input is the same outline or SKOS file; `header`, `name` and `body` are
+refused, since the scheme keeps its own.
+
+Each concept of the source is matched to the scheme by its tag
+(`<scheme>/<path>`):
+
+- **unchanged** — in force with the same label and notation. Not filed.
+- **changed** — in force, but the source gives its label or notation
+  differently. Only listed (`changed`, at most 100, with `changed_count`);
+  propose the change with `propose_entity change=edit`.
+- **already_proposed** — proposed in the scheme document already (an earlier
+  call of the same import, or another proposal). Not filed again.
+- **rejected** / **retired** — a rejected proposal or a retired concept has the
+  tag. Not filed, nor anything under it (`skipped` counts those).
+- anything else is new, and **filed** as a concept proposal in the scheme
+  document: under its parent when the parent is in force or already proposed,
+  under the new parent filed just before it, and a new top concept under one
+  **import proposal** (`Import into <scheme>`) under the document's root.
+
+Nothing is ever deleted, and nothing is in force until an operator accepts.
+The operator accepts the whole import at once by accepting the import proposal
+(`import_chunk_id`) — every concept it filed is checked again and put in force
+in one step, with `@locked` for an adopted scheme — or accepts or rejects each
+concept on its own. A plan of the import proposal (`{"op": "proposal", "id":
+<import_chunk_id>}`) counts the concepts accepting it puts in force. Accepting
+an import is an operator's action, never a run's.
+
+**Limits.** A scheme document holds at most 50,000 concepts: an import that
+would leave it holding more is refused before anything is written. One call
+files at most **2,000** concepts, parents before children, and answers
+`complete: false` with `remaining`; call again with the **same input** to file
+the next part. What the earlier calls filed is reported `already_proposed`, so
+a repeat never files a concept twice.
+
+**Refused:** a scheme kept inline (create a scheme document and point
+`@document` at it first), a retired scheme, a scheme out of force, a proposed
+scheme, and a name no scheme has.
+
+**Who may call it.** As without `into`: no tenant grant. Inside a run, the
+caps on open proposals apply (at most 600 proposed entries per run, 2,000 open
+in the tenant), so a run imports a small edition; an operator's import is not
+capped by them.
+
+**Returns** `{into, document_id, import_chunk_id?, concepts, filed, unchanged,
+changed, changed_count, already_proposed, rejected, retired, skipped, complete,
+remaining, warnings?, note}`.
+
+```json
+{"op": "import_scheme", "scope": "tenant", "into": "subjects", "markdown": "- `A` Alpha\n  - `A1` Alpha one\n- `B` Beta\n"}
+```
+
+```json result
+{"into": "subjects", "document_id": "5e0c…", "import_chunk_id": "9b1d…", "concepts": 3, "filed": 3, "unchanged": 0, "changed": [], "changed_count": 0, "already_proposed": 0, "rejected": 0, "retired": 0, "skipped": 0, "complete": true, "remaining": 0, "note": "Filed as proposals in the scheme document, not in force. ..."}
+```
 
 ## Examples
 
