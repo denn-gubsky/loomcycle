@@ -97,8 +97,13 @@ after an ontology in force instead. It reads the opt-in signals of
 `ontology_signals`: recurring subjects, undeclared fields, near-duplicate
 classes and unused entries. It then reports the instance adds, field edits,
 merges and retirements a pass would propose: at most 4, 2, 2 and 2, ten in
-all. It calls no model and writes nothing. Maintain takes report mode only
-for now. Maintain with propose or bootstrap is refused.
+all. It calls no model and writes nothing. With
+`{"signals": "maintain", "mode": "propose"}` it files them: an instance or a
+merge only when two `kb/ontology-writer` runs agree (is the subject a fixed
+entry; are the two classes one kind of thing), a field edit or a retirement
+with no model call. It never files what is already proposed or was
+rejected, or a name only another scope uses. Maintain with bootstrap is
+refused.
 
 ## Facts and subjects
 

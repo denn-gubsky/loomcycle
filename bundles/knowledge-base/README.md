@@ -20,7 +20,7 @@ it (`kb/ask` and the agents it runs).
 | `kb/annotate` | your `middle` tier | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one part in, `{brief, abstract, language}` out |
 | `kb/taxonomist` | `code-js` | `Document`, `Agent`; tenant scope; no `statement_methods` | proposes taxonomies (concept schemes) from the document briefs, filed as one inert proposal (see [Taxonomies](#taxonomies)) |
 | `kb/taxonomy-writer` | your `middle` tier, `effort: low`, `max_tokens: 32768`, `max_context_tokens: 131072` | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one domains, generate, update, align or review request in, one JSON object out |
-| `kb/ontologist` | `code-js` | `Document`, `Agent` (only `kb/ontology-writer`); tenant scope; `statement_methods: [ontology]` | reports which entity types and relation kinds the corpus uses and the ontology does not declare (report mode: no model call, no write), and in propose mode files the ones two writer runs agree on as inert proposals; bootstrap mode does the same for an ontology of seed classes only, adding classes named from document briefs; with `signals: maintain` it reports the instances, field edits, merges and retirements an ontology in force could take (see [Building the ontology](#building-the-ontology)) |
+| `kb/ontologist` | `code-js` | `Document`, `Agent` (only `kb/ontology-writer`); tenant scope; `statement_methods: [ontology]` | reports which entity types and relation kinds the corpus uses and the ontology does not declare (report mode: no model call, no write), and in propose mode files the ones two writer runs agree on as inert proposals; bootstrap mode does the same for an ontology of seed classes only, adding classes named from document briefs; with `signals: maintain` it reports (or, in propose mode, files) the instances, field edits, merges and retirements an ontology in force could take (see [Building the ontology](#building-the-ontology)) |
 | `kb/ontology-writer` | your `middle` tier, `effort: low`, `max_tokens: 4096` | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one class or relation candidate in, `{verdict, parent, meaning}` out; called by `kb/ontologist`'s propose mode, at most twice per candidate |
 | `kb/ask` | `code-js` | `Decision`, `Agent`, `Document` (read; `describe_ontology` only, no scopes) | the entry point for a question about the tenant knowledge base. A question bounded by a date or a version ("since v1.0", "since 9 November", "opened after 2026-11-09", "in the last 10 days") goes straight to `kb/walker` with no classifier asked and a fixed note to list the documents by creation date (`query_documents` `created_after`), which the survey's searches cannot filter by; it reports `CLASSIFIER: dated`. "since" with no date or version after it ("since when", "since the tool is read-only") does not count, and a date bound counts only after a question word or a list verb at the start of a clause, in the same sentence, so a date in a situation told before the question ("I moved to the UK in 2019. Can I claim X?") does not count. So does a question naming a period by both ends ("in November 2026", "during March", "in 2026", "between 1 May and 1 June 2026"), with a note to bound both ends (`created_after` the start, `created_before` the first instant after the period), a month with no year read as the latest such month that has begun (the walker says which year it took), and a `TODAY: <date> (UTC).` line, the run's own date, after it; a month or a year alone needs "in" or "during" before it and the end of the clause after it, so "what may change", "the march of versions" and "in May release notes" do not count. A question asking to list the documents of a kind by stored status ("which of our RFCs are still drafts", "which RFCs are confirmed but not done", "the draft plans", or with the status as a verb after a subject: "which RFCs has the owner confirmed", "which plans have we finished", "which design notes are not yet marked done") or every document of a kind ("which implementation plans do we have", "list all design notes", or by what we wrote: "which plans have we written", "which RFCs did we draft", "which guides have been published", never with another subject: "which plans has the owner written" does not count) also goes to `kb/walker`, reported as `CLASSIFIER: listing`, with a fixed note to list with `query_documents` by status (one call per status asked, named on a `STATUS: <statuses>.` line: "not done" is every other status, and "confirmed but not done" is `confirmed` alone) or by type, `limit` 1000, to list every class of the kind the ontology declares (the type filter includes subtypes, never a sibling class), and to name every row. The kinds are the tenant ontology's document classes, read with one `describe_ontology` call and only for a question that starts a clause with a question word or a list verb: each class's name said as words (`DesignNote` is "design note", plural "design notes"; `Rfc` is "rfc") and each of its `@alt` names ("playbook" for a `Runbook`). A kind resolves to its class and to every class whose name ends with it ("research" is `Research` and `TechnicalResearch`), less a class whose ancestor is also named, and the note ends with a `CLASSES: <names>.` line naming them, to pass to `type` exactly as written. The root `Document` class and the operational types (`SourceStub`, `SyncReport`, `Annotation`) never make a listing. With no confirmed ontology, a failed read, or no document class but the root, kb/ask uses a fixed list instead (RFCs, design notes, designs, implementation plans, research, guides, how-tos, runbooks, specs, proposals, measurements, reports, papers, publications, notes) and the note names no class. A kind narrowed by a topic ("which design notes cover the scheduler", "which plans do we have for speech"), the status of one document, and "what do we hold on X" do not count. A question that is both dated and a listing is one walk with both notes, reported as `CLASSIFIER: dated+listing`. Depth `quick` on a listing shortens each line, never the list. Otherwise it asks whether the question wants an overview. A question asking for *the* overview, guide, walkthrough or full picture of one thing ("give me the full picture of how X is put together") is a known item and goes to `kb/search` with no classifier asked, unless it also asks for the list ("everything", "all", "documents", "what do we hold"); its partial search answer stays with search. Otherwise a Decision call first (0.5 or more: yes; 0.1 or less: no), then `kb/classify` for a score in between or a failed call (run metadata `classifier: agent` asks `kb/classify` only). An overview runs `kb/survey`, anything else `kb/search`; a `COVERAGE: partial` search goes on to `kb/walker` with the ids found, unless the Decision score was 0.1 or less or `kb/classify` said no with no Decision score beside it, and so does a search that did not complete. A question given as untrusted input is passed to each child by reference, still untrusted. A walker's answer (the dated or listing route, or the walk after a search) is returned without its `MOVES:`, `MISSING:` and `COMPOSE:` lines or any sentence about them, the same strip `kb/survey` applies. Optional run metadata `depth` (`quick`, `standard`, `deep`; see [Retrieval depth](#retrieval-depth)) says how much to retrieve. A question bound for `kb/search` goes to `kb/answer` first, unless run metadata `first_call` is `false` (the boolean or the string `"false"`) or the depth is `deep` (see [The first call](#the-first-call)). Ends with `ROUTE: … \| SCORE: … \| CLASSIFIER: … \| RUNS: …`, then `\| FIRST: … \| SECTIONS: … \| RERANKED: …` when the first call ran, then `\| DEPTH: <depth> (caller\|wording)` when the depth is not standard |
 | `kb/classify` | your `low` tier | none (`tools: []`, `skills: [-*]`, `disable_context: true`) | one question in, `YES` or `NO` out; an unreadable answer counts as an overview |
@@ -1084,7 +1084,7 @@ build an ontology: they look for types and kinds that nothing declares
 (`"signals": "build"`, the default). Once an ontology is in force, the
 same agent can look after it. With `"signals": "maintain"` it reads four
 other signals of `ontology_signals` and says which proposals a maintain
-pass would file:
+pass would file (report mode) or files them (propose mode):
 
 | kind | signal | what it finds | the proposal it would file |
 |---|---|---|---|
@@ -1093,11 +1093,51 @@ pass would file:
 | `merge` | `near_duplicate` | two leaf classes whose names are one word (or one is the other's `@alt`), with overlapping fields or a shared identity value | a retire of one class, merged into the other (the one more rests on survives) |
 | `retire` | `unused` | a class, relation or instance at least 90 days old that nothing in any scope of the tenant uses | a retire |
 
-For now maintain takes **report mode only**. It calls no model and
-writes nothing. Maintain propose mode is not built yet, and maintain with
-`"mode": "propose"` is refused. Maintain with `"mode": "bootstrap"` is
-refused too, since bootstrap starts an ontology and maintain looks after
-one that is in force.
+Maintain takes report mode (the default) or propose mode. Report mode
+calls no model and writes nothing. Maintain with `"mode": "bootstrap"` is
+refused, since bootstrap starts an ontology and maintain looks after one
+that is in force.
+
+**Maintain propose mode** (`{"signals": "maintain", "mode": "propose"}`)
+takes the `ontologist` lease, ranks as report mode does and files each
+candidate with `propose_entity`, as an inert proposal an operator accepts
+or rejects on the Ontology page:
+- **instance**: it reads the subject's title from the tenant scope and up
+  to 5 live statements that point at the subject, and asks
+  `kb/ontology-writer` whether the subject is a real organisation, unit or
+  post the tenant should know as a fixed entry of its class. When two runs
+  say yes, it files an instance add (`section: instances`, `parent` the
+  class, named by the title, `signal: recurring_subject`), with the
+  title and the statements' quotes as evidence and the writer's meaning.
+- **merge**: it quotes up to 2 rows of each class and asks the writer
+  whether the two are the same kind of thing. When two runs say yes, it
+  files a retire of the class the signal names, `merge_into` the
+  survivor, `signal: near_duplicate`, with the quotes as evidence.
+- **field edit**: no model call. A class edit with `add_fields` (the
+  names and types the signal found), `signal: undeclared_field`.
+- **retirement**: no model call; the counts are the evidence. A retire,
+  `signal: unused`.
+
+A first "no" ends the asking: the second run is not made. Three failed
+writer runs in a row stop the asking for the rest of the pass; field
+edits and retirements are still filed.
+
+Nothing already proposed or rejected is filed again. The pass reads the
+ontology document's open and rejected proposals: a merge or a retirement
+of the same entry, a field already proposed for the class, or an
+instance of the same name is left out (`dropped.proposed`,
+`dropped.rejected`, or an instance's `outcome`). A name only another scope
+uses is never filed: a subject the tenant scope does not hold is
+`private_only`, and a field no tenant-scope chunk carries is left out of
+its edit (`private_fields`).
+
+Each candidate in a propose report gains an `outcome`: `filed` (with its
+`chunk_id`), `not_an_instance`, `different`, `disagreed`, `no_reply`,
+`bad_reply`, `not_asked`, `private_only`, `bad_name`, `proposed`,
+`rejected`, `exists`, `cap` or `refused`. The report also carries the
+`lease`, the `writer` runs and usage, `filed`, and `next_pass` (`review`
+when anything was filed, `nothing`, or `backlog`). The lease is released
+on every path, an error included.
 
 Per pass, at most **4 instances, 2 field edits, 2 merges and 2
 retirements**, ten in all. These are starting values, not measured ones.
@@ -1125,7 +1165,9 @@ The maintain report carries:
 - `candidates`: each with its `kind`, `signal`, `section`, `change` (for
   an entry in force) and the ids, names and counts it rests on;
 - `not_filed`;
-- `dropped`: `cap`, `collisions`, `same_target` and `bad_entry`;
+- `dropped`: `cap`, `collisions`, `proposed`, `rejected`, `same_target`
+  and `bad_entry`;
+- `rejected`: how many rejected proposals were read, and whether all were;
 - `backlog`;
 - `next_pass`.
 
@@ -1140,7 +1182,8 @@ Maintain shares the build modes' rules:
 - the fixed reason words.
 
 Like build report mode, maintain report mode takes no lease. Only a pass
-that files takes the lease.
+that files takes the lease. The writer answers two more request kinds for
+maintain propose: `REQUEST: instance` and `REQUEST: merge`.
 
 **Grants.** The signals count every user's scope of the tenant, so the runtime
 answers them only to a code agent granted `statement_methods: [ontology]`
@@ -1148,7 +1191,7 @@ that holds both tenant scopes and whose access-control rules hide no tenant
 document; otherwise the report is `status: unreadable` with the refusal. The
 same grant holds the `ontologist` lease and no other. The bundle ships these
 grants. Its code calls `describe_ontology`, `ontology_signals`, `query_chunks`,
-`get_chunk`, `get_document` and `get_edge` (reads), `list_annotations` and
+`get_chunk`, `get_document`, `get_edge` and `get_edges` (reads), `list_annotations` and
 `documents_summary` (bootstrap mode's briefs), `lease` and `release`, and
 `propose_entity`; report mode calls only the first four.
 `kb/ontology-writer` holds no grant at all.
@@ -1158,6 +1201,7 @@ grants. Its code calls `describe_ontology`, `ontology_signals`, `query_chunks`,
 {"mode": "propose"}
 {"mode": "bootstrap"}
 {"signals": "maintain"}
+{"signals": "maintain", "mode": "propose"}
 ```
 
 Nothing is scheduled. Run report mode first, then propose mode (or bootstrap
