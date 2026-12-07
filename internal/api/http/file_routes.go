@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -173,11 +175,6 @@ func inboxRelPath(p string) (string, bool) {
 // inboxDownloadTypes. X-Loomcycle-SHA256 is the hash of the served bytes, and
 // X-Loomcycle-Origin the producer the runtime recorded — or "unknown" when the
 // bytes no longer hash to the record (the run may write to its inbox).
-//
-// The hash is computed over the open file before it is served, and the file
-// must not change while it is hashed. A writer rewriting the file in place
-// while it streams is not detected; captures replace a file by renaming a new
-// one in, which the open handle does not see.
 func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	runID := r.PathValue("run_id")
@@ -219,23 +216,78 @@ func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
-	name := filepath.FromSlash(rel)
-	// A symlink is not a file the runtime kept; the os.Root keeps one from
-	// leading out, and this keeps it from being served at all.
-	if fi, err := root.Lstat(name); err != nil || !fi.Mode().IsRegular() {
+	hf, herr := openHashed(root, rel)
+	switch herr {
+	case nil:
+	case errHashedNoFile:
 		noFile()
 		return
+	case errHashedChanged:
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "file: "+inbox.Ref(rel)+" changed while it was read; try again")
+		return
+	default:
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "file: reading "+inbox.Ref(rel)+" failed; try again")
+		return
 	}
-	f, err := root.Open(name)
+	defer hf.f.Close()
+
+	mediaType, origin := inbox.Sniff("", hf.head, path.Base(rel)), "unknown"
+	if tree, live := s.treeSets.liveInbox(box.root); live {
+		if rec, ok := inbox.Lookup(inbox.With(ctx, s.inboxService(), tree), rel); ok && rec.SHA256 == hf.digest {
+			mediaType, origin = rec.MediaType, rec.Origin
+		}
+	}
+	serveDownload(w, r, hf, path.Base(rel), mediaType, origin)
+}
+
+// hashedFile is one regular file opened through an os.Root and hashed in
+// full, positioned at its start: what both downloads (the inbox's and a
+// volume's, RFC HS S2) serve. The caller closes f.
+type hashedFile struct {
+	f      *os.File
+	mod    time.Time
+	head   []byte // the first 512 bytes, for sniffing a type
+	digest string // hex sha256 of the whole file
+}
+
+var (
+	// errHashedNoFile: nothing to serve at the name — missing, a symlink, a
+	// directory or anything else that is not a regular file.
+	errHashedNoFile = errors.New("no regular file")
+	// errHashedChanged: the file's size or time moved while it was hashed.
+	errHashedChanged = errors.New("changed while read")
+	// errHashedRead: reading failed part way.
+	errHashedRead = errors.New("read failed")
+)
+
+// openHashed opens rel (slash-separated, already checked by inboxRelPath)
+// under root. No segment of rel may be a symlink: a symlink is not a file the
+// runtime kept, the os.Root keeps one from leading out, and this keeps one
+// from being served at all, or from leading to another part of the root.
+//
+// The hash is computed over the open file before it is served, and the file
+// must not change while it is hashed. A writer rewriting the file in place
+// while it streams is not detected; the runtime replaces a file by renaming a
+// new one in, which the open handle does not see.
+func openHashed(root *os.Root, rel string) (*hashedFile, error) {
+	segs := strings.Split(rel, "/")
+	for i := range segs {
+		fi, err := root.Lstat(filepath.Join(segs[:i+1]...))
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+			return nil, errHashedNoFile
+		}
+		if i == len(segs)-1 && !fi.Mode().IsRegular() {
+			return nil, errHashedNoFile
+		}
+	}
+	f, err := root.Open(filepath.FromSlash(rel))
 	if err != nil {
-		noFile()
-		return
+		return nil, errHashedNoFile
 	}
-	defer f.Close()
 	before, err := f.Stat()
 	if err != nil || !before.Mode().IsRegular() {
-		noFile()
-		return
+		_ = f.Close()
+		return nil, errHashedNoFile
 	}
 	sum := sha256.New()
 	head := make([]byte, 512)
@@ -243,39 +295,38 @@ func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
 	head = head[:n]
 	sum.Write(head)
 	if _, err := io.Copy(sum, f); err != nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "file: reading "+inbox.Ref(rel)+" failed; try again")
-		return
+		_ = f.Close()
+		return nil, errHashedRead
 	}
 	after, err := f.Stat()
 	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "file: "+inbox.Ref(rel)+" changed while it was read; try again")
-		return
+		_ = f.Close()
+		return nil, errHashedChanged
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "file: reading "+inbox.Ref(rel)+" failed; try again")
-		return
+		_ = f.Close()
+		return nil, errHashedRead
 	}
-	digest := hex.EncodeToString(sum.Sum(nil))
+	return &hashedFile{f: f, mod: before.ModTime(), head: head, digest: hex.EncodeToString(sum.Sum(nil))}, nil
+}
 
-	mediaType, origin := inbox.Sniff("", head, path.Base(rel)), "unknown"
-	if tree, live := s.treeSets.liveInbox(box.root); live {
-		if rec, ok := inbox.Lookup(inbox.With(ctx, s.inboxService(), tree), rel); ok && rec.SHA256 == digest {
-			mediaType, origin = rec.MediaType, rec.Origin
-		}
-	}
-
+// serveDownload serves hf as an attachment named base: typed only from
+// inboxDownloadTypes, nosniff, under a sandboxing CSP, never cached, with the
+// hash of the bytes and their recorded origin. Both downloads answer through
+// it, so their headers cannot drift apart.
+func serveDownload(w http.ResponseWriter, r *http.Request, hf *hashedFile, base, mediaType, origin string) {
 	h := w.Header()
 	h.Set("Content-Type", inboxDownloadType(mediaType))
-	h.Set("Content-Disposition", attachmentDisposition(path.Base(rel)))
+	h.Set("Content-Disposition", attachmentDisposition(base))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	h.Set("Cache-Control", "private, no-store")
-	h.Set("ETag", `"`+digest+`"`)
-	h.Set("X-Loomcycle-SHA256", digest)
+	h.Set("ETag", `"`+hf.digest+`"`)
+	h.Set("X-Loomcycle-SHA256", hf.digest)
 	h.Set("X-Loomcycle-Origin", origin)
 	// The name is "" so ServeContent never types the response from it: the
 	// Content-Type above is the only one.
-	http.ServeContent(w, r, "", before.ModTime(), f)
+	http.ServeContent(w, r, "", hf.mod, hf.f)
 }
 
 // attachmentDisposition is a Content-Disposition that saves the file as name,
