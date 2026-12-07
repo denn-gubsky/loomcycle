@@ -105,6 +105,10 @@ func TestApplyDataOps_KeepsLargeNumbersExactly(t *testing.T) {
 	if back := mustData(t, string(b)); valuesJSON(t, back) != `{"id":9007199254740993}` {
 		t.Fatalf("round trip gave %s", valuesJSON(t, back))
 	}
+	var viaJSON Data
+	if err := json.Unmarshal(b, &viaJSON); err != nil || valuesJSON(t, viaJSON) != `{"id":9007199254740993}` {
+		t.Fatalf("json.Unmarshal gave %s, %v", valuesJSON(t, viaJSON), err)
+	}
 }
 
 func TestApplyDataOps_AppendDropsTheOldestPastMax(t *testing.T) {

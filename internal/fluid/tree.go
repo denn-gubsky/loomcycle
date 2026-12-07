@@ -312,8 +312,8 @@ func applyOp(root *Node, op PatchOp) (*Node, error) {
 }
 
 // updateProps merges props into a node: a key set to null is removed. The
-// id, the type and the children are not props; on, bind and from are, and the node
-// is checked again as a whole afterwards.
+// id, the type and the children are not props; on, bind and from are, and
+// the node is checked again as a whole afterwards.
 func updateProps(n *Node, props map[string]json.RawMessage) error {
 	if len(props) == 0 {
 		return invalidf("update needs props")

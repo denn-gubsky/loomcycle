@@ -99,6 +99,17 @@ func (d Data) MarshalJSON() ([]byte, error) {
 	}{d.Rev, values})
 }
 
+// UnmarshalJSON is ParseData, so a model read by encoding/json keeps its
+// numbers exact too.
+func (d *Data) UnmarshalJSON(raw []byte) error {
+	p, err := ParseData(raw)
+	if err != nil {
+		return err
+	}
+	*d = p
+	return nil
+}
+
 // ParseData reads a stored data model. Nothing stored (empty or null) is
 // the empty model at revision 0.
 func ParseData(raw []byte) (Data, error) {
