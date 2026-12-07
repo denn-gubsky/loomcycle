@@ -37,8 +37,9 @@ permissions:
   contents: read
 
 # Self-hosted runners: the Go jobs (changes, census, go, fuzz, go-race, go-postgres,
-# runtime-codejs) run there when the repository variable CI_SELF_HOSTED is "true",
-# which takes them out of GitHub's concurrent-job limit. Two runner classes, each
+# runtime-codejs, render-office, workspace-container), the bridge image builds and
+# the short checks run there when the repository variable CI_SELF_HOSTED is
+# "true", which takes them out of GitHub's concurrent-job limit. Two runner classes, each
 # with its own caches and Docker, so a pull request can never write what a main
 # job reads: cloud-home takes pull requests from this repository, cloud-home-main
 # takes main (push, schedule, dispatch). Everything else (a fork's pull request, a
@@ -269,7 +270,7 @@ jobs:
     name: Rendered files open in LibreOffice
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home-light"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main-light"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -277,7 +278,7 @@ jobs:
         with:
           go-version: "1.26.x"
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Install LibreOffice Writer and epubcheck
         run: |
@@ -402,7 +403,7 @@ jobs:
     name: Workspace container engine
     needs: changes
     if: needs.changes.outputs.runtime == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -410,7 +411,7 @@ jobs:
         with:
           go-version: "1.26.x"
           check-latest: true
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
 
       - name: Isolate a session
         env:
@@ -469,7 +470,9 @@ jobs:
           EGRESS_REQUIRE_API: "1"
           WORKSPACE_IMAGE: ci-loomcycle-workspace
         run: |
-          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+          # A self-hosted runner's container already starts at 0 (Docker's
+          # default) and its /proc/sys is read-only, so set it only where not.
+          [ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)" = 0 ] || sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
           EGRESS_ENGINE=host ./test/runtime/workspace/egress.sh
           EGRESS_ENGINE=container ./test/runtime/workspace/egress.sh
 
@@ -1171,7 +1174,7 @@ jobs:
     name: Bridge images
     needs: changes
     if: needs.changes.outputs.bridges == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home-light"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main-light"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
