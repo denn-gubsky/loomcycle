@@ -19,10 +19,13 @@ leave. For a small change, `patch` is cheaper.
   an unknown kind morphs, `ms` is rounded and clamped, other keys are
   dropped. A person who asked for reduced motion sees none, and a `fade`
   or `slide` while they type in a field the new tree keeps morphs instead.
+- `data` — the data model's values, replacing the whole model (help topic
+  Surface, "Live data"). Without it the data stays as it is.
 
 ## Returns
 
-`{workspace, rev}`: the tree's new revision.
+`{workspace, rev}`: the tree's new revision; with `data`, also `data_rev`,
+the data model's.
 
 ## Examples
 
