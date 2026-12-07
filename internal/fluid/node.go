@@ -58,7 +58,7 @@ var (
 	idPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	namePattern  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	bindPattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-	reservedKeys = map[string]bool{"id": true, "type": true, "children": true, "on": true, "bind": true}
+	reservedKeys = map[string]bool{"id": true, "type": true, "children": true, "on": true, "bind": true, "from": true}
 )
 
 // Handler is one entry of a node's "on": the event the gesture sends,
@@ -81,7 +81,11 @@ type Node struct {
 	Children []*Node
 	On       map[string]Handler
 	Bind     string
-	Props    map[string]json.RawMessage
+	// From binds props to the surface's data model (RFC HR §2): a prop name
+	// to the JSON Pointer its value is read from. The page reads them; the
+	// core checks only that each names a prop the type lets bind.
+	From  map[string]string
+	Props map[string]json.RawMessage
 }
 
 // ParseNode decodes and checks the shape of a node and its subtree: ids,
@@ -136,6 +140,13 @@ func parseNode(raw []byte, depth int) (*Node, error) {
 		}
 		n.On = on
 	}
+	if raw, ok := fields["from"]; ok && !isNull(raw) {
+		from, err := parseFrom(raw, n.ID)
+		if err != nil {
+			return nil, err
+		}
+		n.From = from
+	}
 	for k, v := range fields {
 		if !reservedKeys[k] {
 			n.Props[k] = v
@@ -179,6 +190,9 @@ func checkNode(n *Node, spec typeSpec) error {
 			return invalidf("node %q: bind key %q: a letter or _, then letters, digits and _, at most 64", n.ID, n.Bind)
 		}
 	}
+	if err := checkFrom(n, spec); err != nil {
+		return err
+	}
 	if spec.check != nil {
 		return spec.check(n)
 	}
@@ -188,7 +202,7 @@ func checkNode(n *Node, spec typeSpec) error {
 // MarshalJSON writes the node back in the shape the agent sent, its props
 // beside the reserved keys.
 func (n *Node) MarshalJSON() ([]byte, error) {
-	m := make(map[string]any, len(n.Props)+5)
+	m := make(map[string]any, len(n.Props)+6)
 	for k, v := range n.Props {
 		m[k] = v
 	}
@@ -202,6 +216,9 @@ func (n *Node) MarshalJSON() ([]byte, error) {
 	}
 	if n.Bind != "" {
 		m["bind"] = n.Bind
+	}
+	if len(n.From) > 0 {
+		m["from"] = n.From
 	}
 	return json.Marshal(m)
 }
@@ -224,6 +241,12 @@ func (n *Node) clone() *Node {
 		c.On = make(map[string]Handler, len(n.On))
 		for k, v := range n.On {
 			c.On[k] = v
+		}
+	}
+	if n.From != nil {
+		c.From = make(map[string]string, len(n.From))
+		for k, v := range n.From {
+			c.From[k] = v
 		}
 	}
 	c.Props = make(map[string]json.RawMessage, len(n.Props))
