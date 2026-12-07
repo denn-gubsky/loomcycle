@@ -4069,12 +4069,45 @@ export interface OntologyScheme {
   render?: boolean;
   meaning?: string;
   concepts?: OntologyConcept[];
+  /** RFC GM P1.5: a scheme cut at 500 concepts carries how many it has and the
+   *  `after` to read on from (getOntologySchemeConcepts); both absent when whole. */
+  concepts_total?: number;
+  concepts_next?: string;
   chunk_id?: string;
   issues?: string[];
   /** "retired" (RFC GQ): kept for reads, offered for no new write; absent when live. */
   entry_status?: "retired";
   /** The entry carries @locked (RFC GQ P2.3): it cannot be renamed, moved, retired or deleted. */
   locked?: boolean;
+}
+
+/** One page of a scheme's concepts (GET /v1/_ontology/schemes/concepts, RFC GM P1.5). */
+export interface OntologySchemeConceptsPage {
+  scheme: string;
+  document_id: string;
+  /** What the ontology declares now; absent on a partial read (then not compared). */
+  content_version?: string;
+  total: number;
+  concepts: OntologyConcept[];
+  /** The `after` of the next page; absent on the last. */
+  next?: string;
+}
+
+/**
+ * Read one page of a scheme's concepts after the concept `after` (a chunk id: the
+ * scheme's concepts_next, or a page's next). A refusal throws an ApiError with the
+ * server's code: invalid_limit (400), scheme_not_found (404), cursor_stale (409: page
+ * again from the start), ontology_unavailable (503).
+ */
+export function getOntologySchemeConcepts(
+  scheme: string,
+  after?: string,
+  limit?: number,
+): Promise<OntologySchemeConceptsPage> {
+  const q = new URLSearchParams({ scheme });
+  if (after) q.set("after", after);
+  if (limit !== undefined) q.set("limit", String(limit));
+  return jsonFetch<OntologySchemeConceptsPage>(`/v1/_ontology/schemes/concepts?${q.toString()}`);
 }
 
 /** One `@expect` line of a competency question, as declared (RFC GQ P7.3). */
@@ -4094,6 +4127,68 @@ export interface OntologyDeclaredQuestion {
   groups?: string[];
   sources?: OntologyDeclaredQuestionSource[];
   issues?: string[];
+}
+
+/** One `@expect` line of a competency question, as a run resolved it (RFC GQ P7.4). */
+export interface OntologyQuestionSource {
+  form: "key" | "work" | "path";
+  value: string;
+  /** The document it resolved to; absent, with `issue`, when it did not. */
+  document_id?: string;
+  /** Its place among the documents the search returned, 1 first; absent when it
+   *  was not returned or the question was not run. */
+  rank?: number;
+  issue?: string;
+  out_of_force?: boolean;
+}
+
+/** One competency question's run, in document order. */
+export interface OntologyQuestionResult {
+  chunk_id: string;
+  question: string;
+  groups?: string[];
+  result: "pass" | "fail" | "unresolved" | "not_run";
+  sources: OntologyQuestionSource[] | null;
+  /** A resolved source's document rests on what the plan's changes retire or delete. */
+  out_of_force: boolean;
+  /** It passes now and every source that put it among the first documents is out of force. */
+  would_fail: boolean;
+}
+
+/** A run of the tenant ontology's competency questions (RFC GQ P7.4). Nothing is
+ *  stored; no document title is returned. */
+export interface OntologyQuestionsRun {
+  ran: number;
+  pass: number;
+  fail: number;
+  unresolved: number;
+  not_run: number;
+  /** False when any question was not run. */
+  complete: boolean;
+  top_documents: number;
+  backend: string;
+  /** Why questions were not run when the reason is the server's. */
+  unavailable?: string;
+  issues: string[] | null;
+  /** Set when a retire or delete was counted against the sources. */
+  note?: string;
+  questions: OntologyQuestionResult[] | null;
+}
+
+/** A question that passed before an ontology write and not after it. */
+export interface OntologyQuestionChange {
+  chunk_id: string;
+  question: string;
+  result: "fail" | "unresolved" | "not_run" | "absent";
+}
+
+/** The questions run before and after an accept or a rollback (RFC GQ P7.4b). */
+export interface OntologyQuestionsCompare {
+  before: OntologyQuestionsRun;
+  after?: OntologyQuestionsRun;
+  stopped_passing: OntologyQuestionChange[] | null;
+  unavailable?: string;
+  note?: string;
 }
 
 /** One factor of a declared measure (RFC GM P8.1). */
@@ -4270,17 +4365,22 @@ export interface OntologyResponse {
   /** RFC GQ P6.8: what the tenant's corpus uses and the ontology does not declare.
    *  On GET only; absent for a member. */
   signals?: OntologySignals;
+  /** RFC GQ P7.4b: on an accept asked with run_questions only. */
+  questions_run?: OntologyQuestionsCompare;
+}
+
+/** Whether this read of the ontology declares competency questions — only an
+ *  operator's does. A write asks to run them (run_questions) only then. */
+export function ontologyHasQuestions(r: OntologyResponse | null | undefined): boolean {
+  return (r?.questions ?? []).length > 0;
 }
 
 /**
  * Plan retiring an ontology entry (RFC GQ P1): what rests on it and the fingerprint
  * the retire must carry. Writes nothing. POST /v1/_ontology/plan.
  */
-export function planOntologyRetire(chunkId: string): Promise<OntologyPlanResult> {
-  return postJSON<OntologyPlanResult>(
-    "/v1/_ontology/plan",
-    JSON.stringify({ changes: [{ op: "retire", entry: chunkId }] }),
-  );
+export function planOntologyRetire(chunkId: string, runQuestions?: boolean): Promise<OntologyPlanResult> {
+  return planOntologyChanges([{ op: "retire", entry: chunkId }], runQuestions);
 }
 
 /**
@@ -4319,14 +4419,16 @@ export function resolveOntologyProposal(
   action: "accept" | "reject",
   tenant?: string,
   planFingerprint?: string,
+  runQuestions?: boolean,
 ): Promise<OntologyResponse> {
   const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
   // plan_fingerprint: accepting a change or retire proposal something rests on needs
   // a current plan's (RFC GQ P4.2); a refusal (409 plan_required / plan_stale) is
-  // thrown with its code.
-  const body = planFingerprint
-    ? { chunk_id: chunkId, action, plan_fingerprint: planFingerprint }
-    : { chunk_id: chunkId, action };
+  // thrown with its code. run_questions (accept only, RFC GQ P7.4b) answers
+  // questions_run: the questions run before and after the accept.
+  const body: Record<string, unknown> = { chunk_id: chunkId, action };
+  if (planFingerprint) body.plan_fingerprint = planFingerprint;
+  if (runQuestions && action === "accept") body.run_questions = true;
   return postJSON<OntologyResponse>(`/v1/_ontology/proposals${q}`, JSON.stringify(body));
 }
 
@@ -4334,8 +4436,16 @@ export function resolveOntologyProposal(
  * Plan direct changes to ontology entries (RFC GQ P1): what rests on them and the
  * fingerprint a change must carry. Writes nothing. POST /v1/_ontology/plan.
  */
-export function planOntologyChanges(changes: OntologyPlanChange[]): Promise<OntologyPlanResult> {
-  return postJSON<OntologyPlanResult>("/v1/_ontology/plan", JSON.stringify({ changes }));
+export function planOntologyChanges(changes: OntologyPlanChange[], runQuestions?: boolean): Promise<OntologyPlanResult> {
+  // run_questions (RFC GQ P7.4) adds `questions`: each competency question's run now,
+  // and which of them rest on what the changes retire or delete.
+  const body = runQuestions ? { changes, run_questions: true } : { changes };
+  return postJSON<OntologyPlanResult>("/v1/_ontology/plan", JSON.stringify(body));
+}
+
+/** Run the competency questions now: a plan with no changes (RFC GQ P7.4). Writes nothing. */
+export function runOntologyQuestions(): Promise<OntologyPlanResult> {
+  return planOntologyChanges([], true);
 }
 
 /**
@@ -4558,6 +4668,8 @@ export interface OntologyRollbackReport {
 export interface ApplyOntologyRollbackResult {
   tenant: string;
   rollback: OntologyRollbackReport;
+  /** RFC GQ P7.4b: only when the rollback was asked with run_questions. */
+  questions_run?: OntologyQuestionsCompare;
 }
 
 /** A rollback the server refused with a 409 or 422: the body carries `code` and
@@ -4569,8 +4681,8 @@ export interface OntologyRollbackFailure {
 }
 
 /** Plan rolling the ontology back to release `seq`. Writes nothing. */
-export function planOntologyRollback(seq: number): Promise<OntologyPlanResult> {
-  return planOntologyChanges([{ op: "release", seq }]);
+export function planOntologyRollback(seq: number, runQuestions?: boolean): Promise<OntologyPlanResult> {
+  return planOntologyChanges([{ op: "release", seq }], runQuestions);
 }
 
 /** Apply the plan of rolling back to release `seq` with that plan's fingerprint. A
@@ -4579,11 +4691,14 @@ export function planOntologyRollback(seq: number): Promise<OntologyPlanResult> {
 export async function applyOntologyRollback(
   seq: number,
   planFingerprint: string,
+  runQuestions?: boolean,
 ): Promise<{ ok: true; data: ApplyOntologyRollbackResult } | { ok: false; failure: OntologyRollbackFailure }> {
+  const body: Record<string, unknown> = { seq, plan_fingerprint: planFingerprint };
+  if (runQuestions) body.run_questions = true;
   const r = await jsonFetchAllowing<ApplyOntologyRollbackResult>("/v1/_ontology/rollback", [409, 422], {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ seq, plan_fingerprint: planFingerprint }),
+    body: JSON.stringify(body),
   });
   if (r.ok) return r;
   return { ok: false, failure: { status: r.status, body: r.body } };

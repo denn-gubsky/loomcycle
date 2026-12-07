@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { OntologyResponse } from "../../api";
 import { useKnowledgeT } from "../../i18n/knowledge";
 import {
@@ -36,6 +36,8 @@ export default function EntryDetail({
   onSelectEntry,
   state,
   actions,
+  onLoadMoreConcepts,
+  note,
 }: {
   entry: OntologyEntry;
   // The entries from the root down to this one, for the breadcrumb.
@@ -45,6 +47,10 @@ export default function EntryDetail({
   onSelectEntry: (id: string) => void;
   state: OntologyResponse;
   actions?: EntryActions;
+  // RFC GM P1.5: read a cut scheme's next page of concepts onto it.
+  onLoadMoreConcepts?: (scheme: string) => Promise<void>;
+  // What the last page read said about the scheme (read again from the top).
+  note?: string | null;
 }) {
   const t = useKnowledgeT();
   const crumbs: Crumb[] = [
@@ -118,8 +124,28 @@ export default function EntryDetail({
     <div className="console-detail" aria-label={t("knowledge.ontology.detail.aria", { kind: entryKindLabel(entry.kind, t), name: entry.name })}>
       <DetailHeader crumbs={crumbs} actions={buttons.length ? buttons : undefined} />
       <div className="console-detail-body">
-        <EntryBody entry={entry} />
+        <EntryBody entry={entry} onLoadMoreConcepts={onLoadMoreConcepts} note={note} />
       </div>
+    </div>
+  );
+}
+
+// LoadMore reads a cut scheme's next page of concepts (RFC GM P1.5).
+function LoadMore({ onLoad }: { onLoad: () => Promise<void> }) {
+  const t = useKnowledgeT();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="settings-row-actions">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void onLoad().finally(() => setBusy(false));
+        }}
+      >
+        {busy ? t("knowledge.ontology.scheme.loading") : t("knowledge.ontology.scheme.loadMore")}
+      </button>
     </div>
   );
 }
@@ -172,7 +198,15 @@ function Meaning({ text }: { text?: string }) {
   return text ? <p className="onto-meaning">{text}</p> : null;
 }
 
-function EntryBody({ entry }: { entry: OntologyEntry }) {
+function EntryBody({
+  entry,
+  onLoadMoreConcepts,
+  note,
+}: {
+  entry: OntologyEntry;
+  onLoadMoreConcepts?: (scheme: string) => Promise<void>;
+  note?: string | null;
+}) {
   const t = useKnowledgeT();
   const yes = t("knowledge.ontology.value.yes");
   const status = <Status entry={entry} />;
@@ -255,11 +289,18 @@ function EntryBody({ entry }: { entry: OntologyEntry }) {
           rows={[
             [t("knowledge.ontology.meta.kind"), t("knowledge.ontology.value.conceptScheme")],
             [t("knowledge.ontology.meta.status"), hasStatus && status],
-            [t("knowledge.ontology.meta.concepts"), String((s.concepts ?? []).length)],
+            [
+              t("knowledge.ontology.meta.concepts"),
+              s.concepts_total !== undefined && s.concepts_total > (s.concepts ?? []).length
+                ? t("knowledge.ontology.scheme.shownOf", { shown: (s.concepts ?? []).length, total: s.concepts_total })
+                : String((s.concepts ?? []).length),
+            ],
             [t("knowledge.ontology.meta.ordered"), s.ordered && yes],
             [t("knowledge.ontology.meta.listed"), s.render && yes],
           ]}
         />
+        {note && <p className="settings-help" role="status">{note}</p>}
+        {s.concepts_next && onLoadMoreConcepts && <LoadMore onLoad={() => onLoadMoreConcepts(s.name)} />}
         <Warnings items={s.issues ?? []} />
         <Meaning text={s.meaning} />
       </>

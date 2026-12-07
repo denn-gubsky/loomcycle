@@ -2,6 +2,7 @@ import type { ProposedChange } from "../api";
 import type { OntologyPlanResult } from "./ontologyRetirePlan";
 import type { KnowledgeT } from "../i18n/knowledge";
 import { englishKnowledgeT } from "./ontologyText";
+import { questionsPlanLines } from "./ontologyQuestions";
 
 /** One change the plan route takes (POST /v1/_ontology/plan): a direct change of an
  *  entry, or an open proposal by its chunk id (RFC GQ P4.3), which the runtime plans as
@@ -50,6 +51,7 @@ export function changeConfirmText(
   if (plan && !plan.complete) {
     lines.push(tr("knowledge.ontology.change.notCounted", { skipped: plan.scopes_skipped ?? 0 }));
   }
+  lines.push(...questionsPlanLines(plan?.questions, tr));
   return lines.join("\n");
 }
 

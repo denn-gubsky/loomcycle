@@ -1209,6 +1209,66 @@ paths:
           description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/_ontology/schemes/document:
+    post:
+      tags: [documents]
+      summary: Give an empty scheme a scheme document.
+      description: |
+        Creates an empty document in the tenant scope and writes
+        `@document <its id>` into the scheme's entry, so the scheme keeps its
+        concepts there (RFC GM P1.5). The scheme must be in force (not a
+        proposal, not retired), carry no `@document` yet, and have no inline
+        concept and no chunk under its entry. The entry is written through the
+        ordinary update, so the plan gate, `@locked` and the peer-binding
+        refusal apply: a scheme something rests on needs the fingerprint of a
+        plan. When that write is refused the new document is deleted again.
+        For a tenant operator (`substrate:tenant`, its own tenant) or an admin
+        (`?tenant=` focuses another); refused inside a run.
+      operationId: createOntologySchemeDocument
+      parameters:
+        - { $ref: "#/components/parameters/OntologyReleaseTenant" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheme]
+              additionalProperties: false
+              properties:
+                scheme: { type: string, description: "The in-force scheme's name." }
+                title: { type: string, description: "The new document's title; default `<scheme> concepts`." }
+                path: { type: string, description: "The new document's Path name; default the ontology document's Path name plus `-schemes/<scheme>` (`/memory/ontology-schemes/<scheme>`)." }
+                fingerprint: { type: string, description: "A plan's fingerprint, for a scheme something rests on (see the 409)." }
+      responses:
+        "200":
+          description: The document was created and the scheme names it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scheme, document_id, path]
+                properties:
+                  scheme: { type: string }
+                  document_id: { type: string }
+                  path: { type: string }
+                  content_version: { type: string, description: "The ontology's content version after the write." }
+        "400":
+          description: "`invalid_body`: no scheme, or an unknown field."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403": { description: "`forbidden`: not an admin or a tenant operator, or a call from inside a run." }
+        "404":
+          description: "`scheme_not_found`: no scheme of that name is in force."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`scheme_has_document`, `scheme_not_empty` (names the count), `scheme_retired`, `entry_locked`, `entry_write_refused` (a concurrent edit of the entry, or a peer-bound document), or `plan_required` / `plan_stale` (the body carries the current `fingerprint`). Nothing is left behind."
+        "422":
+          description: "`document_refused`: the document could not be created (the path is taken or reserved, an invalid title)."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/_ontology/proposals:
     post:
       tags: [documents]

@@ -16,6 +16,8 @@ import {
   adoptOntologyType,
   deleteOntologyEntry,
   getOntology,
+  getOntologySchemeConcepts,
+  ontologyHasQuestions,
   planOntologyChanges,
   planOntologyRetire,
   retireOntologyEntry,
@@ -27,6 +29,8 @@ import EntryDetail, { type EntryActions } from "./ontology/EntryDetail";
 import OntologyJobPanel from "./ontology/JobPanel";
 import SectionView from "./ontology/SectionView";
 import SuggestionDetail from "./ontology/SuggestionDetail";
+import { QuestionsCompareView } from "./ontology/Questions";
+import { loadMoreSchemeConcepts } from "../lib/ontologySchemePaging";
 import { CollapseButton, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 
 // The ontology page (/ontology): the tenant ontology's confirm gate and the layered
@@ -51,6 +55,7 @@ const releasesTab = (t: KnowledgeT): OntologyTab => ({ id: "releases", label: t(
 function countLabel(t: KnowledgeT, id: OntologyTabId, count: number): string {
   if (id === "suggestions") return t("knowledge.ontology.count.pending", { count });
   if (id === "health") return t("knowledge.ontology.count.findings", { count });
+  if (id === "questions") return t("knowledge.ontology.count.questions", { count });
   return t("knowledge.ontology.count.entries", { count });
 }
 
@@ -74,8 +79,14 @@ export default function OntologySection() {
   const [sectionOpen, setSectionOpen] = useState(true);
   const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.ontology.collapsed.tree");
 
+  // The content version each scheme's concepts were last paged under (RFC GM P1.5),
+  // by scheme name; absent = the ontology read's own. Every read of the ontology
+  // replaces the schemes with their first page, so it is cleared with it.
+  const schemeVersions = useRef(new Map<string, string | undefined>());
+
   const load = useCallback(async () => {
     try {
+      schemeVersions.current.clear();
       setState(await getOntology());
       setErr(null);
     } catch (e) {
@@ -94,6 +105,7 @@ export default function OntologySection() {
     setBusy(true);
     try {
       const next = await call();
+      schemeVersions.current.clear();
       setState((prev) => keepSignals(prev, next));
       setErr(null);
     } catch (e) {
@@ -102,10 +114,14 @@ export default function OntologySection() {
       setBusy(false);
     }
   };
+  // RFC GQ P7.6: when the ontology declares competency questions, a plan runs them
+  // (which would stop passing), and an accept runs them before and after
+  // (run_questions) so the page shows the ones that stopped passing.
+  const withQuestions = ontologyHasQuestions(state);
   // RFC CA: accept puts the entity in force where it already sits; reject keeps it as a
   // tombstone so a curator stops re-proposing it.
   const resolveProposal = (chunkId: string, action: "accept" | "reject") =>
-    act(() => resolveOntologyProposal(chunkId, action));
+    act(() => resolveOntologyProposal(chunkId, action, undefined, undefined, withQuestions && action === "accept"));
   // RFC GQ P4.2: a change or retire proposal is applied to the entry it names. The
   // proposal itself is planned first (P4.3: the runtime plans the direct changes
   // accepting it makes, as the accept does), the operator confirms against the plan's
@@ -113,14 +129,35 @@ export default function OntologySection() {
   const acceptChange = (chunkId: string, change: ProposedChange) =>
     act(async () => {
       const done = await applyWithPlan((plan) => changeConfirmText(change, plan, t), {
-        plan: () => planOntologyChanges([{ op: "proposal", id: chunkId }]),
-        apply: (fp) => resolveOntologyProposal(chunkId, "accept", undefined, fp),
+        plan: () => planOntologyChanges([{ op: "proposal", id: chunkId }], withQuestions),
+        apply: (fp) => resolveOntologyProposal(chunkId, "accept", undefined, fp, withQuestions),
         confirm: (text) => window.confirm(text),
       });
       return done ?? getOntology();
     });
   const adopt = (name: string, section?: "relations") => act(() => adoptOntologyType(name, undefined, section));
   const flip = (status: "confirmed" | "draft") => act(() => setOntologyStatus(status));
+  // RFC GM P1.5: read a cut scheme's next page onto it. A cursor the server no longer
+  // knows, or an ontology that changed between pages, reads the scheme again from the
+  // top (loadMoreSchemeConcepts); the page says so.
+  const [schemeNote, setSchemeNote] = useState<{ scheme: string; text: string } | null>(null);
+  const loadMoreConcepts = async (name: string) => {
+    const sc = (state?.schemes ?? []).find((s) => s.name === name);
+    if (!sc) return;
+    const versions = schemeVersions.current;
+    const known = versions.has(name) ? versions.get(name) : state?.content_version;
+    try {
+      const res = await loadMoreSchemeConcepts(sc, known, getOntologySchemeConcepts);
+      versions.set(name, res.version);
+      setState((prev) =>
+        prev ? { ...prev, schemes: (prev.schemes ?? []).map((s) => (s.name === name ? res.scheme : s)) } : prev,
+      );
+      setSchemeNote(res.reloaded ? { scheme: name, text: t("knowledge.ontology.scheme.reloaded") } : null);
+      setErr(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
   // RFC GQ P2.2: retire keeps what uses an entry; delete is refused while anything
   // does, and the refusal (with its counts) lands in the page's error line.
   const entryActions: EntryActions | undefined = decides
@@ -133,7 +170,7 @@ export default function OntologySection() {
             const done = await retireWithPlan(
               name,
               {
-                plan: () => planOntologyRetire(chunkId),
+                plan: () => planOntologyRetire(chunkId, withQuestions),
                 retire: (fp) => retireOntologyEntry(chunkId, fp),
                 confirm: (text) => window.confirm(text),
               },
@@ -272,10 +309,11 @@ export default function OntologySection() {
       <div className="console-find" role="search">
         <input
           type="search"
-          // Health and releases list no entries; their report is in the detail pane.
-          disabled={section === "health" || section === "releases"}
+          // Health, questions and releases list no entries; their report is in the
+          // detail pane.
+          disabled={noEntries(section)}
           placeholder={
-            section === "health" || section === "releases"
+            noEntries(section)
               ? t("knowledge.ontology.tree.filterNone")
               : t("knowledge.ontology.tree.filterPlaceholder", { section: sectionLabel })
           }
@@ -288,7 +326,7 @@ export default function OntologySection() {
         <ul className="etree" role="tree" aria-label={t("knowledge.ontology.tree.aria")} onKeyDown={treeKeyDown}>
           {tabs.map((tab) => {
             const current = tab.id === section;
-            const hasEntries = tab.id !== "health" && tab.id !== "releases";
+            const hasEntries = !noEntries(tab.id);
             return (
               <TreeItem
                 key={tab.id}
@@ -375,6 +413,8 @@ export default function OntologySection() {
         onSelectEntry={setSelectedId}
         state={state}
         actions={entryActions}
+        onLoadMoreConcepts={loadMoreConcepts}
+        note={schemeNote && selected.scheme?.name === schemeNote.scheme ? schemeNote.text : null}
       />
     );
   } else if (state) {
@@ -431,6 +471,12 @@ export default function OntologySection() {
           {/* Keyed by jobRead: a rollback's class rename starts a job, so the panel
               mounts again and reads it. */}
           {decides && <OntologyJobPanel key={jobRead} />}
+          {state.questions_run && (
+            <QuestionsCompareView
+              compare={state.questions_run}
+              onClose={() => setState((prev) => (prev ? { ...prev, questions_run: undefined } : prev))}
+            />
+          )}
           <Splitter
             className="console-split"
             defaultLeftWidth={340}
@@ -448,6 +494,11 @@ export default function OntologySection() {
       )}
     </div>
   );
+}
+
+// noEntries: the sections whose content is a report in the detail pane, not a tree.
+function noEntries(id: OntologyTabId): boolean {
+  return id === "health" || id === "questions" || id === "releases";
 }
 
 // EntryMarks are a row's words ("yours", "retired") and its warning mark. The words
