@@ -50,8 +50,6 @@ export const shell: Translations<typeof en> = {
   },
 
   "shell.language.label": "Язык",
-  "shell.language.betaMark": "бета",
-  "shell.language.beta": "Перевод в бета-версии: еще не переведенные страницы показаны на английском.",
 
   "console.collapsePane": "Свернуть {label}",
   "console.showPane": "Показать {label}",

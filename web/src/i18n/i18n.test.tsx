@@ -11,7 +11,7 @@ import { messages as ruMessages } from "./ru";
 import uk from "./locales/uk";
 import ru from "./locales/ru";
 import I18nRoot from "./I18nRoot";
-import { COOKIE_NAME, STORAGE_KEY, languageCookie, saveLanguage, storedLanguage } from "./language";
+import { COOKIE_NAME, STORAGE_KEY, initialLanguage, languageCookie, preferredLanguage, saveLanguage } from "./language";
 import { NAV_GROUPS, NAV_ITEMS, visibleNavTree } from "../components/navItems";
 import Layout from "../components/Layout";
 import SidebarNav from "../components/SidebarNav";
@@ -123,14 +123,26 @@ describe("the language preference", () => {
     return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
   };
 
-  it("TestStoredLanguage_IsEnglishUntilOneIsChosen", () => {
-    expect(storedLanguage(null)).toBe("en");
+  it("TestInitialLanguage_TheChoiceWinsOverTheBrowser", () => {
     const store = memory();
-    expect(storedLanguage(store)).toBe("en");
-    store.setItem(STORAGE_KEY, "de");
-    expect(storedLanguage(store)).toBe("en");
-    store.setItem(STORAGE_KEY, "uk");
-    expect(storedLanguage(store)).toBe("uk");
+    store.setItem(STORAGE_KEY, "en");
+    expect(initialLanguage(store, ["uk-UA", "uk"])).toBe("en");
+    store.setItem(STORAGE_KEY, "ru");
+    expect(initialLanguage(store, ["uk"])).toBe("ru");
+  });
+
+  it("TestInitialLanguage_FollowsTheBrowserWhenNothingIsChosen", () => {
+    expect(initialLanguage(null, ["uk-UA", "en-US"])).toBe("uk");
+    expect(initialLanguage(memory(), ["de-DE", "RU", "uk"])).toBe("ru");
+    const store = memory();
+    store.setItem(STORAGE_KEY, "de"); // not a language the UI has: no choice
+    expect(initialLanguage(store, ["uk"])).toBe("uk");
+  });
+
+  it("TestInitialLanguage_IsEnglishWhenTheBrowserPrefersNoneOfOurs", () => {
+    expect(initialLanguage(null, [])).toBe("en");
+    expect(initialLanguage(memory(), ["de-DE", "fr"])).toBe("en");
+    expect(preferredLanguage(["en-GB", "uk"])).toBe("en");
   });
 
   it("TestSaveLanguage_StoresItSetsTheCookieAndHtmlLang", () => {

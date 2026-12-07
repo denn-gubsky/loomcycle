@@ -1,20 +1,16 @@
-// The literal-text ratchet (RFC HQ P7). Counts, per directory of web/src, the
+// The literal-text check (RFC HQ P7, strict since P9). Finds, across web/src, the
 // text a component writes into the page without the catalog: JSX text with a
 // letter in it, and the title / placeholder / aria-label / alt attributes given
-// a string literal. The count may only fall: a page translated in P8/P9 lowers
-// its directory's number, and new English text added to the page fails here.
-//
-// After translating a page, write the lower counts with
-//   UPDATE_LITERALS=1 npx vitest run src/i18n/literals.test.ts
-// and commit literals-baseline.json. The baseline reaches zero at P9, when this
-// becomes a strict check.
-import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+// a string literal. Since P9 every page is translated and the count must be
+// zero: put new text in the catalog (src/i18n), or, where it is truly an
+// identifier that stays English, mark it with an i18n-allow comment and a
+// reason (see textIsAllowed and attributeIsAllowed below).
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const SRC = path.resolve(__dirname, "..");
-const BASELINE = path.join(__dirname, "literals-baseline.json");
 const ATTRS = new Set(["title", "placeholder", "aria-label", "alt"]);
 const LETTER = /\p{L}/u;
 
@@ -71,18 +67,16 @@ export function literalsIn(file: string, source: string): string[] {
   return found;
 }
 
-function countByDirectory(): Record<string, number> {
-  const counts: Record<string, number> = {};
+/** Every counted literal in web/src, as "file: literal". */
+function untranslatedLiterals(): string[] {
+  const found: string[] = [];
   for (const file of sourceFiles(SRC)) {
-    const n = literalsIn(file, readFileSync(file, "utf8")).length;
-    if (n === 0) continue;
-    const dir = path.relative(SRC, path.dirname(file)) || ".";
-    counts[dir] = (counts[dir] ?? 0) + n;
+    for (const lit of literalsIn(file, readFileSync(file, "utf8"))) found.push(`${path.relative(SRC, file)}: ${lit}`);
   }
-  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+  return found;
 }
 
-describe("literal-text ratchet", () => {
+describe("the literal-text check", () => {
   it("TestLiterals_CountsFindJsxTextAndLabelAttributes", () => {
     const src = `const A = () => (
       <div title="Hello" aria-label={"Close"} data-x="ignored">
@@ -110,16 +104,10 @@ describe("literal-text ratchet", () => {
     expect(literalsIn("a.tsx", src)).toEqual(["Counted", "Also counted", 'title="Counted title"', 'alt="Empty reason counts"']);
   });
 
-  it("TestLiterals_NoDirectoryGainsUntranslatedText", () => {
-    const counts = countByDirectory();
-    if (process.env.UPDATE_LITERALS) {
-      writeFileSync(BASELINE, JSON.stringify(counts, null, 2) + "\n");
-      return;
-    }
-    const baseline = JSON.parse(readFileSync(BASELINE, "utf8")) as Record<string, number>;
-    const risen = Object.entries(counts)
-      .filter(([dir, n]) => n > (baseline[dir] ?? 0))
-      .map(([dir, n]) => `${dir}: ${baseline[dir] ?? 0} → ${n}`);
-    expect(risen, "put the new text in the catalog (src/i18n), or lower the baseline after translating").toEqual([]);
+  it("TestLiterals_NoPageWritesUntranslatedText", () => {
+    expect(
+      untranslatedLiterals(),
+      "put the new text in the catalog (src/i18n), or mark an identifier with i18n-allow and a reason",
+    ).toEqual([]);
   });
 });

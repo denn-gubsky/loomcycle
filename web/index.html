@@ -23,10 +23,20 @@
           document.documentElement.setAttribute("data-theme", t);
           var m = document.querySelector('meta[name="color-scheme"]');
           if (m) m.setAttribute("content", t);
-          // The language this browser chose (RFC HQ P7, src/i18n/language.ts),
-          // so <html lang> is right before the first paint.
+          // The page language (RFC HQ, src/i18n/language.ts initialLanguage):
+          // the reader's choice, else the browser's first preferred language
+          // the UI has, so <html lang> is right before the first paint.
+          var ok = { en: 1, uk: 1, ru: 1 };
           var l = localStorage.getItem("loomcycle.lang");
-          if (l === "uk" || l === "ru") document.documentElement.lang = l;
+          if (!ok[l]) {
+            l = "en";
+            var p = navigator.languages || [navigator.language];
+            for (var i = 0; i < p.length; i++) {
+              var s = String(p[i]).split("-")[0].toLowerCase();
+              if (ok[s]) { l = s; break; }
+            }
+          }
+          document.documentElement.lang = l;
         } catch (e) {}
       })();
     </script>

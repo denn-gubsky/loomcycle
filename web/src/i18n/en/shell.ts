@@ -52,8 +52,6 @@ export const shell = {
 
   // The language menu.
   "shell.language.label": "Language",
-  "shell.language.betaMark": "beta",
-  "shell.language.beta": "Translations are in beta: pages not translated yet show in English.",
 
   // The two-pane consoles' shared parts (components/console/parts.tsx). A
   // page passes {label} worded to follow the verb ("the volume list").

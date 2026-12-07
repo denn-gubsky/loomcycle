@@ -6,12 +6,12 @@ import { LANGUAGES, isLanguage } from "../i18n/language";
 // LanguageMenu picks the Web UI's language (RFC HQ P7). A native select: it is
 // keyboard- and screen-reader-ready as it stands, and three rows need no more.
 // Each language is named in its own language, so a reader who cannot read the
-// current one still finds theirs. Marked beta until every page is translated.
+// current one still finds theirs.
 export default function LanguageMenu({ id = "ui_language" }: { id?: string }) {
   const t = useWebT();
   const { language, setLanguage } = useLanguage();
   return (
-    <span className="language-menu" title={t("shell.language.beta")}>
+    <span className="language-menu">
       <label htmlFor={id} className="language-menu-icon">
         <Languages size={16} aria-hidden="true" />
       </label>
@@ -29,7 +29,6 @@ export default function LanguageMenu({ id = "ui_language" }: { id?: string }) {
           </option>
         ))}
       </select>
-      <sup className="language-menu-beta">{t("shell.language.betaMark")}</sup>
     </span>
   );
 }

@@ -91,7 +91,7 @@ textarea::placeholder {
   border-color: var(--lc-accent);
 }
 
-/* Topbar language menu (RFC HQ P7): an icon, the select, and a beta mark. */
+/* Topbar language menu (RFC HQ P7): an icon and the select. */
 .language-menu {
   display: inline-flex;
   align-items: center;
@@ -101,10 +101,6 @@ textarea::placeholder {
   display: inline-flex;
   color: var(--lc-text-muted);
   cursor: pointer;
-}
-.language-menu-beta {
-  color: var(--lc-text-faint);
-  font-size: 0.7em;
 }
 
 .layout {

@@ -2,12 +2,14 @@
 // only (ruling D13): localStorage for the app, mirrored into a cookie so the
 // server-rendered pages (sign-in gate, OAuth consent; P10) can follow it.
 //
-// While the translation is in beta (until P9), only an explicit choice switches
-// the language: a browser that merely prefers Ukrainian still gets English,
-// because most pages are not translated yet and a half-translated page is worse
-// than an English one. P9 adds matching on navigator.languages.
+// A reader who never chose gets the first of the browser's preferred languages
+// (navigator.languages) that the UI has, else English. That guess is not
+// stored, so a browser setting changed later still takes effect; only a choice
+// in the menu is remembered. The server-rendered pages make the same guess from
+// Accept-Language when the cookie is absent (P10).
 //
-// index.html sets <html lang> from the same storage key before React mounts.
+// index.html makes the same choice for <html lang> before React mounts; keep
+// the two in step.
 
 export type Language = "en" | "uk" | "ru";
 
@@ -28,13 +30,38 @@ export function isLanguage(v: unknown): v is Language {
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
-/** The language this browser chose, or "en" when it chose none. */
-export function storedLanguage(store: Store | null): Language {
+/** The language this browser chose, or null when it chose none. */
+function chosenLanguage(store: Store | null): Language | null {
   try {
     const v = store?.getItem(STORAGE_KEY) ?? null;
-    return isLanguage(v) ? v : "en";
+    return isLanguage(v) ? v : null;
   } catch {
-    return "en";
+    return null;
+  }
+}
+
+/** The first of the browser's preferred languages the UI has, by primary
+ *  subtag ("uk-UA" is "uk"), or null. */
+export function preferredLanguage(preferred: readonly string[]): Language | null {
+  for (const tag of preferred) {
+    const primary = tag.split("-")[0].toLowerCase();
+    if (isLanguage(primary)) return primary;
+  }
+  return null;
+}
+
+/** The language to show: the reader's choice, else the browser's preference,
+ *  else English. */
+export function initialLanguage(store: Store | null, preferred: readonly string[]): Language {
+  return chosenLanguage(store) ?? preferredLanguage(preferred) ?? "en";
+}
+
+/** The browser's preferred languages, most preferred first. */
+export function browserLanguages(): readonly string[] {
+  try {
+    return navigator.languages?.length ? navigator.languages : [navigator.language];
+  } catch {
+    return [];
   }
 }
 
