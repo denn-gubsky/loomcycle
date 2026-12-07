@@ -917,9 +917,14 @@ export class LoomcycleClient {
    *  (`volume:inbox:documents/a.pdf`).
    *
    *  Any reader of the run may download (`runs:read`). `range` is sent as the
-   *  Range header (`bytes=0-1023`). The inbox is deleted when its run ends, so
-   *  a finished run's file — like a missing file, run, or another tenant's run —
-   *  is a {@link NotFoundError}. */
+   *  Range header (`bytes=0-1023`). A one-shot run's inbox is deleted when the
+   *  run ends, so its file is then a {@link NotFoundError}, like a missing file,
+   *  run, or another tenant's run. An interactive run's inbox is its chat's: its
+   *  files stay downloadable through any run of the session, ended or not,
+   *  until the session is deleted or idle past the server's
+   *  `LOOMCYCLE_FILE_SESSION_INBOX_TTL`. A chat file another server of the
+   *  deployment received is a {@link NotFoundError} whose code is
+   *  `received_elsewhere`. */
   async downloadRunInboxFile(
     runId: string,
     path: string,

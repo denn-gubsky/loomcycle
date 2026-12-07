@@ -2,7 +2,8 @@
 name: File/keep
 description: "File op=keep — copy a file from the run's inbox into one of your read-write volumes, so it outlives the run."
 ---
-The inbox is deleted when the run ends. `keep` copies one of its files into a
+The inbox is deleted when the run ends (in an interactive chat, when the chat is
+deleted or has been idle for the operator's time to live). `keep` copies one of its files into a
 volume you are bound to read-write; the copy is made by the runtime, so the
 bytes never pass through you.
 
