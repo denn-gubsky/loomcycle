@@ -23,6 +23,7 @@ import { retryDelayMs, revokeQueueFromSpec, type RevokeQueue } from "./revokes.j
 import { statusOf, TokenBroker, type TokenSource } from "./tokens.js";
 import { DEFAULT_VOICE_CONFIG, VoiceInfoCache, type VoiceConfig, type VoicePort } from "./voice.js";
 import { DEFAULT_FILES_CONFIG, type FilePort } from "./files.js";
+import { installedClient, MIN_FILES_CLIENT } from "./client.js";
 
 export interface BridgeContext<TRef> {
   config: SharedConfig;
@@ -112,6 +113,19 @@ export function createBridge<TRef>(cfg: SharedConfig, adapter: BridgeAdapter<TRe
   // surface it does not know, and a bridge with files off must keep working
   // against one. A gate's issued_token.surfaces ceiling still decides.
   const surfaces: TokenSurface[] = files ? [...spoken, "inbox_put"] : spoken;
+
+  // Name the installed client once, so a bridge whose lock file holds a client
+  // too old for files says so at boot, not at the first file a person sends.
+  // Only for the real client: a test's factory is not the installed one.
+  if (!opts.clients) {
+    const c = installedClient();
+    log.info("loomcycle client", { version: c.version ?? "unknown", files: c.files });
+    if (files && !c.files) {
+      log.warn(`BRIDGE_FILES=1, but the installed @loomcycle/client has no putInboxFile; every file will be refused. Files need @loomcycle/client ${MIN_FILES_CLIENT} or later`, {
+        version: c.version ?? "unknown",
+      });
+    }
+  }
 
   // Every send goes through here, so /healthz knows when the platform last
   // took a message.

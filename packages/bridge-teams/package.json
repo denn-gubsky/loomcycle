@@ -1,6 +1,6 @@
 {
   "name": "@loomcycle/bridge-teams",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "type": "module",
   "description": "Microsoft Teams bridge for loomcycle interactive agents (RFC EN, on @loomcycle/bridge-core per RFC EQ): each Teams user chats with a loomcycle agent as their own loomcycle user, with streamed replies, steering, question and review cards, and restart recovery.",
   "license": "Apache-2.0",
@@ -49,11 +49,11 @@
   },
   "dependencies": {
     "@loomcycle/bridge-core": "^0.8.0",
+    "@loomcycle/client": "^1.168.0",
     "@microsoft/teams.api": "~2.2.0",
     "@microsoft/teams.apps": "~2.2.0"
   },
   "devDependencies": {
-    "@loomcycle/client": "^1.115.0",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
