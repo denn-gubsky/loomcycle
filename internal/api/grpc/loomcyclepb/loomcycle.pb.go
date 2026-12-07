@@ -5479,7 +5479,9 @@ type Event struct {
 	Admission *AdmissionInfo `protobuf:"bytes,22,opt,name=admission,proto3" json:"admission,omitempty"`
 	// file carries the payload on type=file_captured frames: a file a tool
 	// returned, kept in the run tree's inbox volume instead of reaching the
-	// model as bytes (RFC FF). SERVER-generated. Nil on every other event type.
+	// model as bytes (RFC FF); and on type=file_stored frames: a file the File
+	// tool wrote into a named volume, a copy that outlives the run (RFC HS S3).
+	// SERVER-generated. Nil on every other event type.
 	File *FileCapturedInfo `protobuf:"bytes,23,opt,name=file,proto3" json:"file,omitempty"`
 	// transcription carries the payload on type=transcription frames: one OCR or
 	// speech-to-text pass a File tool call made over an inbox file — the source,
@@ -7230,16 +7232,23 @@ func (x *LimitInfo) GetMessage() string {
 	return ""
 }
 
-// FileCapturedInfo is the payload on type=file_captured frames. Mirrors
-// providers.FileCapturedInfo. Never the bytes, never a URL's query string.
+// FileCapturedInfo is the payload on type=file_captured and type=file_stored
+// frames. Mirrors providers.FileCapturedInfo. Never the bytes, never a URL's
+// query string.
 type FileCapturedInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ref           string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"` // volume:inbox:<dir>/<name>
-	MediaType     string                 `protobuf:"bytes,2,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
-	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
-	Sha256        string                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`            // hex
-	Origin        string                 `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`            // mcp:<server>/<tool> | http | webfetch | download:<host>
-	RunId         string                 `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"` // the run whose tool call returned it
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Ref       string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"` // file_captured: volume:inbox:<dir>/<name>; file_stored: volume:<volume>:<path>
+	MediaType string                 `protobuf:"bytes,2,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	Size      int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	Sha256    string                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`            // hex
+	Origin    string                 `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`            // file_captured: mcp:<server>/<tool> | http | webfetch | download:<host>
+	RunId     string                 `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"` // the run whose tool call returned (or wrote) it
+	// The fields below are set on file_stored only (RFC HS S3).
+	Volume        string `protobuf:"bytes,7,opt,name=volume,proto3" json:"volume,omitempty"`
+	Path          string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                                      // inside the volume
+	From          string `protobuf:"bytes,9,opt,name=from,proto3" json:"from,omitempty"`                                      // the reference the bytes were read from; empty for a render
+	Op            string `protobuf:"bytes,10,opt,name=op,proto3" json:"op,omitempty"`                                         // keep | copy | render
+	DownloadPath  string `protobuf:"bytes,11,opt,name=download_path,json=downloadPath,proto3" json:"download_path,omitempty"` // GET /v1/volumes/<volume>/files/<path>, segments escaped
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7312,6 +7321,41 @@ func (x *FileCapturedInfo) GetOrigin() string {
 func (x *FileCapturedInfo) GetRunId() string {
 	if x != nil {
 		return x.RunId
+	}
+	return ""
+}
+
+func (x *FileCapturedInfo) GetVolume() string {
+	if x != nil {
+		return x.Volume
+	}
+	return ""
+}
+
+func (x *FileCapturedInfo) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FileCapturedInfo) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *FileCapturedInfo) GetOp() string {
+	if x != nil {
+		return x.Op
+	}
+	return ""
+}
+
+func (x *FileCapturedInfo) GetDownloadPath() string {
+	if x != nil {
+		return x.DownloadPath
 	}
 	return ""
 }
@@ -21096,7 +21140,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06window\x18\x04 \x01(\tR\x06window\x12\x12\n" +
 	"\x04used\x18\x05 \x01(\x03R\x04used\x12\x14\n" +
 	"\x05limit\x18\x06 \x01(\x03R\x05limit\x12\x18\n" +
-	"\amessage\x18\a \x01(\tR\amessage\"\x9e\x01\n" +
+	"\amessage\x18\a \x01(\tR\amessage\"\x93\x02\n" +
 	"\x10FileCapturedInfo\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x1d\n" +
 	"\n" +
@@ -21104,7 +21148,13 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x04size\x18\x03 \x01(\x03R\x04size\x12\x16\n" +
 	"\x06sha256\x18\x04 \x01(\tR\x06sha256\x12\x16\n" +
 	"\x06origin\x18\x05 \x01(\tR\x06origin\x12\x15\n" +
-	"\x06run_id\x18\x06 \x01(\tR\x05runId\"\xfc\x01\n" +
+	"\x06run_id\x18\x06 \x01(\tR\x05runId\x12\x16\n" +
+	"\x06volume\x18\a \x01(\tR\x06volume\x12\x12\n" +
+	"\x04path\x18\b \x01(\tR\x04path\x12\x12\n" +
+	"\x04from\x18\t \x01(\tR\x04from\x12\x0e\n" +
+	"\x02op\x18\n" +
+	" \x01(\tR\x02op\x12#\n" +
+	"\rdownload_path\x18\v \x01(\tR\fdownloadPath\"\xfc\x01\n" +
 	"\vSurfaceInfo\x12\x1f\n" +
 	"\vexposure_id\x18\x01 \x01(\tR\n" +
 	"exposureId\x12\x1c\n" +

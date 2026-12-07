@@ -25,3 +25,23 @@ func TestEventToProto_FileCapturedCarriesTheRecord(t *testing.T) {
 		t.Error("a text frame carries a file")
 	}
 }
+
+// A file_stored frame names the lasting copy and the route to fetch it, so a
+// gRPC client can show the card the SSE stream and the transcript do.
+func TestEventToProto_FileStoredCarriesTheVolumeCopyAndItsRoute(t *testing.T) {
+	out := eventToProto(providers.Event{Type: providers.EventFileStored, File: &providers.FileCapturedInfo{
+		Ref: "volume:docs:board/minutes.pdf", MediaType: "application/pdf", Size: 48211, SHA256: "cd34", RunID: "run-3",
+		Volume: "docs", Path: "board/minutes.pdf", From: "volume:inbox:rendered/minutes.pdf", Op: "keep",
+		DownloadPath: "/v1/volumes/docs/files/board/minutes.pdf",
+	}})
+	f := out.GetFile()
+	if out.GetType() != "file_stored" || f == nil {
+		t.Fatalf("event = %+v", out)
+	}
+	if f.GetRef() != "volume:docs:board/minutes.pdf" || f.GetMediaType() != "application/pdf" || f.GetSize() != 48211 ||
+		f.GetSha256() != "cd34" || f.GetRunId() != "run-3" || f.GetVolume() != "docs" || f.GetPath() != "board/minutes.pdf" ||
+		f.GetFrom() != "volume:inbox:rendered/minutes.pdf" || f.GetOp() != "keep" ||
+		f.GetDownloadPath() != "/v1/volumes/docs/files/board/minutes.pdf" {
+		t.Errorf("file = %+v", f)
+	}
+}
