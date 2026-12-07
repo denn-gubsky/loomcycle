@@ -292,6 +292,21 @@ func TestVolumeFile_AStaticVolumeOpensOnlyWithDownloads(t *testing.T) {
 	}
 }
 
+// Config validation refuses downloads on the dynamic root and on a volume
+// holding it; the route refuses them again against the live config, so a
+// config that skipped validation still serves no tenant's dynamic volume.
+func TestVolumeFile_TheDynamicRootIsNeverServedEvenIfFlagged(t *testing.T) {
+	f := newVolumeFileFixture(t)
+	f.write(t, f.docs, "docs", "a.pdf", "acme", "alice", []byte("%PDF-1.7 a"))
+	vols := f.srv.cfg().Volumes
+	pool := vols["pool"]
+	pool.Downloads = true
+	vols["pool"] = pool
+	vols["outer"] = config.Volume{Path: f.dynRoot, Mode: "ro", Downloads: true}
+	wantNotFound(t, "the dynamic root, flagged", f.do(t, "GET", volURL("pool", "acme/docs/a.pdf"), volTokAdmin, "", nil))
+	wantNotFound(t, "a volume holding the dynamic root, flagged", f.do(t, "GET", volURL("outer", "acme/docs/a.pdf"), volTokAdmin, "", nil))
+}
+
 // A path is relative, plain and visible: "..", a leading "/", a hidden
 // segment, a backslash or a control character is a 400. A symlink, at the
 // end or in the middle, is not a file the volume serves, even to the admin.
@@ -314,7 +329,9 @@ func TestVolumeFile_RefusesPathsOutsideTheVolume(t *testing.T) {
 	if err := os.Symlink(filepath.Join(f.shared, "ok.pdf"), filepath.Join(f.shared, "sub", "in.pdf")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(f.shared, "sub"), filepath.Join(f.shared, "subdir")); err != nil {
+	// Relative, so the os.Root would follow it: only the segment check
+	// refuses it.
+	if err := os.Symlink("sub", filepath.Join(f.shared, "subdir")); err != nil {
 		t.Fatal(err)
 	}
 	// A regular file reached through a symlinked folder: the folder is the
