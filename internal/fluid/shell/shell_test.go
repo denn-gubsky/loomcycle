@@ -67,6 +67,25 @@ func TestPage_HostChannelTakesOnlyItsParentsContext(t *testing.T) {
 	}
 }
 
+// RFC HR §2, §4: the page takes the stream's data frames, draws each bound
+// prop from the data by own keys only, and redraws only the nodes that bind
+// (shell_browser_test.go checks it in a browser where there is one). The
+// clocks share one timer, and every animation honours reduced motion.
+func TestPage_AppliesLiveDataToBoundNodesOnly(t *testing.T) {
+	js, _, _ := Asset("/shell.js")
+	src := string(js)
+	for _, want := range []string{
+		`es.addEventListener("data"`, "bound(withHost(node))", "redraw(tree, (n) => !!n.from)",
+		"own(cur, t)", `replace(/~1/g, "/").replace(/~0/g, "~")`, `const RESERVED = ["id", "type", "on", "children", "bind", "from"]`,
+		"if (reducedMotion() || typeof requestAnimationFrame", "clockTimer = setInterval(tickClocks, 1000)",
+		"new Intl.NumberFormat(pageLocale()", `stat: {`, `gauge: {`, `clock: {`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("shell.js lacks %s", want)
+		}
+	}
+}
+
 // The stylesheet reads the fixed set of the client's tokens the Surface
 // help lists, each with the shell's own value to fall back on.
 func TestPage_StylesheetReadsTheHostTokens(t *testing.T) {
