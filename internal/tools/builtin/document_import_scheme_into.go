@@ -37,6 +37,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -59,6 +60,44 @@ const (
 // schemeImportMark is the import proposal's data: the scheme entry it imports into.
 type schemeImportMark struct {
 	Scheme string `json:"scheme"`
+}
+
+// schemeImportsDDL records each import proposal import_scheme filed. The mark alone
+// proves nothing: an agent may write any fields into a document that is not yet a
+// scheme document, and an operator may later point @document at it. A chunk is an
+// import proposal only when this table, which no tool input writes (the SQL facet
+// refuses the Document tables), names it for the same scheme entry.
+const schemeImportsDDL = `CREATE TABLE IF NOT EXISTS scheme_imports (
+		chunk_id TEXT PRIMARY KEY, scheme TEXT NOT NULL, document_id TEXT NOT NULL,
+		created_at BIGINT NOT NULL)`
+
+// recordedImports are the import proposals import_scheme filed in scheme document
+// docID, each with the scheme entry it imports into.
+func (d *Document) recordedImports(ctx context.Context, key sqlmem.ScopeKey, docID string) (map[string]string, error) {
+	res, err := d.query(ctx, key, `SELECT chunk_id, scheme FROM scheme_imports WHERE document_id = ?`, docID)
+	if err != nil {
+		return nil, err
+	}
+	if res.Truncated {
+		return nil, fmt.Errorf("the import record of document %s is larger than one read returns", docID)
+	}
+	out := make(map[string]string, len(res.Rows))
+	for _, r := range res.Rows {
+		if len(r) >= 2 {
+			out[asStr(r[0])] = asStr(r[1])
+		}
+	}
+	return out, nil
+}
+
+// isRecordedImport reports whether import_scheme filed chunkID as an import proposal
+// into the scheme entry scheme.
+func (d *Document) isRecordedImport(ctx context.Context, key sqlmem.ScopeKey, chunkID, scheme string) (bool, error) {
+	res, err := d.query(ctx, key, `SELECT scheme FROM scheme_imports WHERE chunk_id = ?`, chunkID)
+	if err != nil {
+		return false, err
+	}
+	return len(res.Rows) == 1 && len(res.Rows[0]) > 0 && asStr(res.Rows[0][0]) == scheme, nil
 }
 
 func (d *Document) schemeImportCeilingOr() int {
@@ -263,9 +302,15 @@ func (d *Document) planSchemeImport(ctx context.Context, key sqlmem.ScopeKey, ms
 	}
 	roots := kids[plan.root]
 	sort.SliceStable(roots, func(i, j int) bool { return roots[i].position < roots[j].position })
+	// An import proposal is a chunk under the root that import_scheme recorded AND that
+	// carries the mark; a marked chunk with no record is an ordinary one.
+	recorded, err := d.recordedImports(ctx, key, s.Document)
+	if err != nil {
+		return plan, err
+	}
 	containers := map[string]bool{}
 	for _, c := range roots {
-		if !memrank.IsInertEntityStatus(c.status) {
+		if _, ok := recorded[c.id]; !ok || !memrank.IsInertEntityStatus(c.status) {
 			continue
 		}
 		b, err := d.readBody(ctx, mscope, key, c.id)
@@ -273,7 +318,7 @@ func (d *Document) planSchemeImport(ctx context.Context, key sqlmem.ScopeKey, ms
 			return plan, err
 		}
 		var m schemeImportMark
-		if proposalMark(b.Fields, schemeImportField, &m) {
+		if proposalMark(b.Fields, schemeImportField, &m) && m.Scheme == recorded[c.id] {
 			containers[c.id] = true
 			if plan.container == "" && m.Scheme == s.ChunkID && strings.EqualFold(c.status, memrank.OntologyStatusProposed) {
 				plan.container = c.id
@@ -372,6 +417,13 @@ func (d *Document) fileSchemeImport(ctx context.Context, key sqlmem.ScopeKey, ms
 				"each can also be accepted or rejected on its own.", total, s.Name), mark)
 		if err != nil {
 			return errFrom("import_scheme: "+err.Error(), err), nil
+		}
+		if err := d.exec(ctx, key, `INSERT INTO scheme_imports (chunk_id, scheme, document_id, created_at) VALUES (?, ?, ?, ?)`,
+			id, s.ChunkID, s.Document, time.Now().UnixNano()); err != nil {
+			// Unrecorded, the chunk is no import proposal: take it back rather than leave a
+			// stray proposal for review.
+			_, _ = d.cascadeDeleteChunks(ctx, key, mscope, []string{id})
+			return errFrom("import_scheme: record the import: "+err.Error(), err), nil
 		}
 		container = id
 	}

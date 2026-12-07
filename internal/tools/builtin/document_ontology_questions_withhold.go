@@ -266,6 +266,9 @@ var questionShadowOpen = map[string]bool{
 	"document_moves": true, "chunk_types": true, "chunk_projection_basis": true, "ontology_jobs": true,
 	"subject_key_aliases": true, "statement_rulings": true, "measure_points": true,
 	"measure_point_terms": true, "node_definitions": true, "node_stats": true,
+	// Ids of import proposals, which are chunks of scheme documents, never of the
+	// ontology document, and no text.
+	"scheme_imports": true,
 }
 
 // questionShadows builds the views a raw query_chunks SELECT runs under (RFC GQ P7.2):

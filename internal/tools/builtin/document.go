@@ -1050,6 +1050,9 @@ var docSchemaDDL = []string{
 	ontologyJobsDDL,
 	subjectKeyAliasesDDL,
 	subjectKeyAliasesToDDL,
+	// scheme_imports: the import proposals import_scheme into filed, the record that
+	// makes a marked chunk one (document_import_scheme_into.go).
+	schemeImportsDDL,
 }
 
 // maxChunkDepth caps the ancestor walk in move_chunk (cycle detection) so a

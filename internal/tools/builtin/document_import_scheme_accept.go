@@ -116,6 +116,9 @@ func (d *Document) importProposalEntry(ctx context.Context, key sqlmem.ScopeKey,
 	if !proposalMark(b.Fields, schemeImportField, &m) {
 		return "", nil
 	}
+	if ok, err := d.isRecordedImport(ctx, key, id, entry); err != nil || !ok {
+		return "", err
+	}
 	return entry, nil
 }
 
@@ -136,6 +139,12 @@ func (d *Document) checkSchemeImport(ctx context.Context, key sqlmem.ScopeKey, m
 	entry, underRoot := t.entryOfRoot[self.parent]
 	if !t.inSchemeDoc || !underRoot || entry != mark.Scheme {
 		return ci, fmt.Errorf("%w: an import proposal is filed under the root of its scheme's document", ErrSchemeProposalInvalid)
+	}
+	if ok, err := d.isRecordedImport(ctx, key, self.id, entry); err != nil {
+		return ci, err
+	} else if !ok {
+		return ci, fmt.Errorf("%w: this chunk carries an import mark, but import_scheme did not file it; reject it",
+			ErrSchemeProposalInvalid)
 	}
 	ci.root = self.parent
 	found := false
@@ -241,9 +250,7 @@ func (d *Document) acceptSchemeImport(ctx context.Context, key sqlmem.ScopeKey, 
 	}
 	rep.Concepts = len(ids)
 	// Tidying, best effort (the file comment says why either may fail harmlessly).
-	if _, err := d.cascadeDeleteChunks(ctx, key, mscope, []string{self.id}); err != nil {
-		rep.Warnings = append(rep.Warnings, "the empty import proposal could not be removed ("+err.Error()+"); accept it again to remove it")
-	}
+	rep.Warnings = append(rep.Warnings, d.removeEmptyImport(ctx, key, mscope, self.id)...)
 	kept := 0
 	for i, m := range ci.members {
 		body := acceptedBody(m.node.body.Body, ci.dirs[i])
@@ -255,6 +262,27 @@ func (d *Document) acceptSchemeImport(ctx context.Context, key sqlmem.ScopeKey, 
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%d concepts in force keep their proposal mark in their fields; it is not read", kept))
 	}
 	return rep, nil
+}
+
+// removeEmptyImport deletes the accepted import proposal and its record, unless a chunk
+// filed under it some other way is still there: that one is reviewed on its own, under
+// the proposal, which stays. Returns the warnings the accept reports.
+func (d *Document) removeEmptyImport(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, id string) []string {
+	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE parent_id = ?`, id)
+	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
+		return []string{"the import proposal could not be checked for what is left under it; it stays"}
+	}
+	if n := asInt(res.Rows[0][0]); n > 0 {
+		return []string{fmt.Sprintf("%d chunk(s) under the import proposal were not filed by the import; they stay "+
+			"proposals under it, to accept or reject on their own", n)}
+	}
+	if _, err := d.cascadeDeleteChunks(ctx, key, mscope, []string{id}); err != nil {
+		return []string{"the empty import proposal could not be removed (" + err.Error() + "); accept it again to remove it"}
+	}
+	if err := d.exec(ctx, key, `DELETE FROM scheme_imports WHERE chunk_id = ?`, id); err != nil {
+		return []string{"the import record could not be removed; it names a chunk that is gone, and is not read"}
+	}
+	return nil
 }
 
 // writeProposalBody is step 1 for one concept: update_chunk's write of its body, its
@@ -312,6 +340,14 @@ func (d *Document) flipSchemeImport(ctx context.Context, txn, root, container st
 	if len(res.Rows) > 0 && len(res.Rows[0]) > 0 {
 		base = asInt(res.Rows[0][0])
 	}
-	return d.execTxn(ctx, txn, `UPDATE chunks SET parent_id = ?, position = position + ?, updated_at = ? WHERE parent_id = ?`,
-		root, base+1, now, container)
+	// Only the concepts checked above move: a chunk filed under the import proposal some
+	// other way is no concept of the import, and stays where it was filed.
+	for start := 0; start < len(ids); start += schemeImportInBatch {
+		ph, args := inPlaceholders(ids[start:min(start+schemeImportInBatch, len(ids))])
+		if err := d.execTxn(ctx, txn, `UPDATE chunks SET parent_id = ?, position = position + ?, updated_at = ? WHERE parent_id = ? AND id IN (`+ph+`)`,
+			append([]any{root, base + 1, now, container}, args...)...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
