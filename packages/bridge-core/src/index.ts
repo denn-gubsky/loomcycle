@@ -77,4 +77,6 @@ export {
   sniff,
   zipNames,
 } from "./files.js";
+export { atLeast, installedClient, MIN_FILES_CLIENT } from "./client.js";
+export type { InstalledClient } from "./client.js";
 export type { BlockInputClient, FileClient, FileIn, FilePort, FileRefusal, FilesConfig, InboxPutResult, InputBlock } from "./files.js";

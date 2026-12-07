@@ -81,9 +81,13 @@ type mockConnector struct {
 	rollbackReq connector.ApplyOntologyRollbackRequest
 	rollbackRes connector.ApplyOntologyRollbackResult
 	rollbackErr error
-	acceptReq   connector.AcceptOntologyChangeRequest
-	acceptRes   connector.AcceptOntologyChangeResult
-	acceptErr   error
+	// MoveOntologyScheme's capture and answer.
+	schemeMoveReq connector.MoveOntologySchemeRequest
+	schemeMoveRes connector.MoveOntologySchemeResult
+	schemeMoveErr error
+	acceptReq     connector.AcceptOntologyChangeRequest
+	acceptRes     connector.AcceptOntologyChangeResult
+	acceptErr     error
 
 	dirTenant atomic.Value
 	// identityTool, when set, answers Identity calls as the server would
@@ -2181,6 +2185,12 @@ func (m *mockConnector) ResumeOntologyJob(_ context.Context, req connector.Resum
 func (m *mockConnector) ApplyOntologyRollback(_ context.Context, req connector.ApplyOntologyRollbackRequest) (connector.ApplyOntologyRollbackResult, error) {
 	m.rollbackReq = req
 	return m.rollbackRes, m.rollbackErr
+}
+
+// MoveOntologyScheme records the request and answers with the configured result.
+func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.MoveOntologySchemeRequest) (connector.MoveOntologySchemeResult, error) {
+	m.schemeMoveReq = req
+	return m.schemeMoveRes, m.schemeMoveErr
 }
 
 // AcceptOntologyChange records the request and answers with the configured result.

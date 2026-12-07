@@ -1563,6 +1563,14 @@ const (
 	// P7.10): the class_merge job moves Entry's rows to Into's name, then Entry's
 	// entry goes, or stays retired when Into already records a former name.
 	OntologyPlanMerge = "merge"
+	// OntologyPlanMoveScheme plans moving a scheme's concepts, in place and
+	// keeping every chunk id, into a scheme document or back into the ontology
+	// document (RFC GM P1.5 PR7). Entry is the scheme entry's chunk id. The
+	// direction is the scheme's own: one whose entry names a scheme document
+	// (@document) moves inline, any other moves into a document. Parent, for a
+	// move into a document only, names an existing empty tenant document;
+	// omitted, applying the move creates one. It is the request's only change.
+	OntologyPlanMoveScheme = "move_scheme"
 )
 
 // OntologyPlanMaxRequestBytes bounds one plan request on every transport, measured
@@ -1825,6 +1833,57 @@ type OntologyRollbackReport struct {
 	RollbackRelease int64    `json:"rollback_release,omitempty"`
 	Notes           []string `json:"notes,omitempty"`
 	Warnings        []string `json:"warnings,omitempty"`
+}
+
+// Where a scheme move takes the scheme's concepts (MoveOntologySchemeRequest.To).
+const (
+	SchemeMoveToDocument = "document"
+	SchemeMoveToInline   = "inline"
+)
+
+// MoveOntologySchemeRequest moves a scheme's concepts into a scheme document, or
+// back into the ontology document, in place: every concept keeps its chunk id
+// (RFC GM P1.5 PR7). Scheme is the scheme entry's chunk id or its name. To is
+// SchemeMoveToDocument or SchemeMoveToInline. DocumentID, for To document only,
+// names an existing empty tenant document; omitted, the move creates one.
+// PlanFingerprint is the fingerprint of the plan of {op: move_scheme}, which the
+// move computes again and refuses unless it is the same. Tenant: only an admin
+// may name one.
+type MoveOntologySchemeRequest struct {
+	Tenant          string `json:"tenant,omitempty"`
+	Scheme          string `json:"scheme"`
+	To              string `json:"to"`
+	DocumentID      string `json:"document_id,omitempty"`
+	PlanFingerprint string `json:"fingerprint,omitempty"`
+}
+
+// OntologySchemeMoveReport says what a scheme move did.
+type OntologySchemeMoveReport struct {
+	Scheme OntologyPlanEntry `json:"scheme"`
+	To     string            `json:"to"`
+	// FromDocument and ToDocument are the documents the concepts left and went
+	// to; DocumentCreated says the move created ToDocument.
+	FromDocument    string `json:"from_document"`
+	ToDocument      string `json:"to_document"`
+	DocumentCreated bool   `json:"document_created,omitempty"`
+	// Concepts counts the scheme's concepts in force; Chunks every chunk moved,
+	// proposals and retired concepts included.
+	Concepts int `json:"concepts"`
+	Chunks   int `json:"chunks"`
+	// ContentVersionBefore and ContentVersion are the content versions in force
+	// before and after the move.
+	ContentVersionBefore string `json:"content_version_before"`
+	ContentVersion       string `json:"content_version"`
+	// Release is the release taken of the ontology the move left (0: none).
+	Release  int64    `json:"release,omitempty"`
+	Notes    []string `json:"notes,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// MoveOntologySchemeResult is an applied scheme move.
+type MoveOntologySchemeResult struct {
+	Tenant string                   `json:"tenant"`
+	Move   OntologySchemeMoveReport `json:"move"`
 }
 
 // ApplyOntologyRollbackResult is an applied rollback.

@@ -91,6 +91,10 @@ func CarvedOut(method, path string) bool {
 	// P1.5): the operator's, as adopting a type is.
 	case path == "/v1/_ontology/schemes/document":
 		return true
+	// Moving a scheme's concepts between documents (RFC GM P1.5 PR7) is the operator's
+	// structural write, as a rollback is.
+	case path == "/v1/_ontology/schemes/move":
+		return true
 	// The rename and re-tag job rewrites stored rows in every scope of the tenant (RFC
 	// GQ P5.6): reading where it is and giving it a slice are the operator's.
 	case path == "/v1/_ontology/job" || strings.HasPrefix(path, "/v1/_ontology/job/"):

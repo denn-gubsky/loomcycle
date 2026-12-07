@@ -160,6 +160,12 @@ func (d *Document) planOntologyAt(ctx context.Context, key sqlmem.ScopeKey, msco
 		// it expands to, in batches (document_ontology_rollback.go).
 		return d.planRelease(ctx, key, mscope, changes[0].Seq)
 	}
+	if changes[0].Op == connector.OntologyPlanMoveScheme {
+		// The request's only change too: a whole scheme's concepts change document,
+		// planned on its own (document_ontology_scheme_move.go).
+		res, _, err := d.planSchemeMove(ctx, key, mscope, changes[0])
+		return res, err
+	}
 	return d.planChangesAt(ctx, key, mscope, changes, 0)
 }
 
@@ -380,6 +386,12 @@ func validatePlanChanges(changes []connector.OntologyChange) error {
 			return err
 		}
 		if ch.Op == connector.OntologyPlanRelease {
+			continue
+		}
+		if ch.Op == connector.OntologyPlanMoveScheme {
+			if err := validateSchemeMoveChange(at, ch, len(changes)); err != nil {
+				return err
+			}
 			continue
 		}
 		if strings.TrimSpace(ch.Entry) == "" {

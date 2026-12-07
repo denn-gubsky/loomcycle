@@ -814,7 +814,7 @@ paths:
                     type: object
                     required: [op]
                     properties:
-                      op: { type: string, enum: [retire, unretire, rename, move, edit, delete, merge, add, release, proposal] }
+                      op: { type: string, enum: [retire, unretire, rename, move, edit, delete, merge, add, release, proposal, move_scheme] }
                       entry: { type: string, description: "Every op but proposal and release (required): an in-force entry's chunk id (a class, relation, scheme, concept or instance); for unretire a retired one; for add a chunk id of release `seq` that is not in force now." }
                       seq: { type: integer, minimum: 1, description: "release (required, and its only field; the request's only change): roll back to this release — the plan lists the direct changes that make the ontology declare what the release declared (rename, edit, move, retire, unretire of entries in both; delete of an entry added since, or retire when something rests on it; add of an entry only in the release), each carrying `release`. Apply it with POST /v1/_ontology/rollback. add (required): the release the entry is added back from." }
                       name: { type: string, description: "rename: the new name, one line, at most 200 characters." }
@@ -1268,6 +1268,83 @@ paths:
         "503":
           description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/_ontology/schemes/move:
+    post:
+      tags: [documents]
+      summary: Move a scheme's concepts into a scheme document, or back.
+      description: |
+        Moves every chunk under a scheme, in place and keeping its chunk id, into
+        a scheme document (`to: document`) or back into the ontology document
+        (`to: inline`), and writes or removes the scheme entry's `@document` (RFC
+        GM P1.5). Concepts, retired concepts and new-concept proposals move with
+        their parents; tags, paths, placements, statements, annotations and
+        history are keyed by chunk id and stay as they are, so no re-tag job runs.
+        `to: document` fills `document_id`, an existing empty tenant document a
+        scheme may be kept in, or a new document it creates. `to: inline` leaves
+        the emptied scheme document in place, unreferenced. Planned as
+        `{"op": "move_scheme", "entry": <scheme>, "parent": <document_id>?}` (POST
+        /v1/_ontology/plan): the call is refused unless `fingerprint` is that
+        plan's, and the refusal carries the plan. A failure leaves both documents
+        as they were. A move that applied takes an `apply` release. A rollback to
+        a release taken before a move is refused until the scheme is moved back.
+        For a tenant operator (`substrate:tenant`, its own tenant) or an admin
+        (`?tenant=` focuses another).
+      operationId: moveOntologyScheme
+      parameters:
+        - name: tenant
+          in: query
+          required: false
+          description: An admin's focus on another tenant; ignored for anyone else.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheme, to]
+              additionalProperties: false
+              properties:
+                scheme: { type: string, description: "The scheme entry's chunk id, or the scheme's name." }
+                to: { type: string, enum: [document, inline] }
+                document_id: { type: string, description: "to document only: an existing empty tenant document to hold the concepts; omitted, one is created." }
+                fingerprint: { type: string, description: "The fingerprint of the plan of `{op: move_scheme, entry, parent?}`." }
+      responses:
+        "200":
+          description: The scheme was moved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant: { type: string }
+                  move:
+                    type: object
+                    properties:
+                      scheme: { type: object, description: "The scheme entry: chunk_id, name, section, kind." }
+                      to: { type: string, enum: [document, inline] }
+                      from_document: { type: string }
+                      to_document: { type: string }
+                      document_created: { type: boolean }
+                      concepts: { type: integer, description: "The scheme's concepts in force." }
+                      chunks: { type: integer, description: "Every chunk moved, proposals and retired concepts included." }
+                      content_version_before: { type: string }
+                      content_version: { type: string }
+                      release: { type: integer, description: "The `apply` release taken of the ontology the move left." }
+                      notes: { type: array, items: { type: string } }
+                      warnings: { type: array, items: { type: string } }
+        "400":
+          description: "`invalid_body`, or `invalid_request` (two schemes carry that name: pass the chunk id)."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403": { description: "`forbidden`: not an admin or a tenant operator." }
+        "404": { description: "`entry_not_found`: no scheme in force by that id or name, or no ontology." }
+        "409":
+          description: "`plan_required` / `plan_stale` (the body carries `fingerprint` and the current `plan`; nothing was written), or `scheme_move_refused`: a retired scheme or one out of force, a direction the scheme is already in, a target document that is not empty or may not hold a scheme, an open change or retire proposal of the scheme, chunks under a document scheme's entry, or a move inline past the SQL row cap."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422": { description: "`invalid_request`: no scheme, `to` is not document or inline, or a document_id on a move inline." }
+        "500": { description: "`ontology_write_failed`: the move failed and was undone; see the server log." }
+        "503": { description: "`unavailable`: no SQL Memory on this server." }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/_ontology/proposals:
     post:

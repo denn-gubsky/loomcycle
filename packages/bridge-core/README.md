@@ -168,7 +168,7 @@ With `BRIDGE_FILES=1`, on a platform package that supports it, a person can atta
 
 **What loomcycle needs.**
 
-- **loomcycle 1.168 or later**, which has the inbox put, and **`@loomcycle/client` 1.168 or later** in the bridge: an older client has no `putInboxFile`, and every file is refused with "I can't take files here." and a log line saying so.
+- **loomcycle 1.168 or later**, which has the inbox put, and **`@loomcycle/client` 1.168 or later** in the bridge: an older client has no `putInboxFile`, and every file is refused with "I can't take files here." and a log line saying so. The bridge logs the installed client's version at boot (`loomcycle client`, with `files: true|false`), and warns then when `BRIDGE_FILES=1` and the client is too old.
 - **A grant on each user token.** With files on the bridge asks for the `inbox_put` surface. For a gate bridge, add `inbox_put` to the gate's `issued_token.surfaces` in loomcycle; without it loomcycle refuses the put and the person hears "I can't take files here."
 - **Room.** loomcycle caps one file (`LOOMCYCLE_FILE_CLIENT_PUT_MAX_BYTES`) and a run's inbox; a full inbox is told "There's no room for more files in this conversation."
 

@@ -334,7 +334,12 @@ func TestRunner_OneCallAllocatorsAreBounded(t *testing.T) {
 			new Uint8Array(new ArrayBuffer(8)).length === 8 && Uint8Array.BYTES_PER_ELEMENT === 1;
 		return ok ? {} : {decision: "deny", reason: "an in-bounds call misbehaved"};
 	}`
-	if d, err := r.Run(context.Background(), codeHook(at), "pre_tool_use", preCall("Read", `{}`)); err != nil || d.Decision != "" {
+	// The in-bounds calls build MiB-sized values; under -race on a loaded CI
+	// runner that can pass the default 1s budget, which this case does not
+	// test, so it runs with room to finish.
+	roomy := codeHook(at)
+	roomy.Timeout = 30 * time.Second
+	if d, err := r.Run(context.Background(), roomy, "pre_tool_use", preCall("Read", `{}`)); err != nil || d.Decision != "" {
 		t.Errorf("at the bounds: %+v, %v", d, err)
 	}
 }
