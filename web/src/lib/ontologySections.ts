@@ -186,6 +186,7 @@ export type OntologyTabId =
   | "schemes"
   | "instances"
   | "grammars"
+  | "questions"
   | "health"
   | "releases";
 
@@ -256,6 +257,16 @@ export function ontologyTabs(r: OntologyResponse, tr: KnowledgeT = englishKnowle
       label: tr("knowledge.ontology.tab.grammars"),
       count: (r.grammars ?? []).length,
       warn: (r.grammars ?? []).some((g) => !!g.issue),
+    });
+  }
+  // RFC GQ P7.6: the competency questions are the operator's — a member's read carries
+  // neither the questions nor the section's name, and gets no tab.
+  if (r.questions !== undefined || (r.question_issues ?? []).length > 0) {
+    tabs.push({
+      id: "questions",
+      label: tr("knowledge.ontology.tab.questions"),
+      count: (r.questions ?? []).length,
+      warn: (r.question_issues ?? []).length > 0 || (r.questions ?? []).some((q) => (q.issues ?? []).length > 0),
     });
   }
   const findings = ontologyHealthFindings(r);

@@ -3,6 +3,7 @@ import ErrorNotice from "../../components/ErrorNotice";
 import { forbiddenKind } from "../../lib/apiError";
 import { useKnowledgeT } from "../../i18n/knowledge";
 import {
+  type OntologyQuestionsCompare,
   type DiffOntologyReleasesResult,
   type GetOntologyReleaseResult,
   type OntologyRelease,
@@ -32,6 +33,7 @@ import {
   rollbackRefusal,
   rollbackRiskWarning,
 } from "../../lib/ontologyRollback";
+import { QuestionsCompareView, QuestionsPlanView } from "./Questions";
 
 // ReleasesError reads a refusal as one: a scope or access-control refusal the way
 // every page shows it (ErrorNotice), and the releases routes' own 403 (`forbidden`,
@@ -55,7 +57,7 @@ function ReleasesError({ error }: { error: unknown }) {
 // written, then what the apply did — or the refusal that stopped it.
 type RollbackState =
   | { seq: number; plan: OntologyPlanResult; replanned?: boolean }
-  | { seq: number; report: OntologyRollbackReport }
+  | { seq: number; report: OntologyRollbackReport; questions?: OntologyQuestionsCompare }
   | { seq: number; refused: { code: string; message: string }; applied?: OntologyRollbackStep[] };
 
 // RollbackPlanView is the plan of rolling back to a release: every change it makes,
@@ -146,6 +148,7 @@ function RollbackPlanView({
           {t("knowledge.ontology.rollback.after", { issue: i })}
         </p>
       ))}
+      {plan.questions && <QuestionsPlanView run={plan.questions} />}
       <div className="settings-row-actions">
         {rows.length > 0 && (
           <button type="button" disabled={busy} onClick={onApply}>
@@ -240,6 +243,7 @@ function RollbackOutcome({ state, onClose }: { state: RollbackState; onClose: ()
           {n}
         </p>
       ))}
+      {state.questions && <QuestionsCompareView compare={state.questions} />}
     </div>
   );
 }
@@ -251,10 +255,14 @@ function RollbackOutcome({ state, onClose }: { state: RollbackState; onClose: ()
 export default function OntologyReleasesTab({
   currentVersion,
   canRollBack,
+  runQuestions = false,
   onRolledBack,
 }: {
   currentVersion?: string;
   canRollBack: boolean;
+  // RFC GQ P7.6: the ontology declares competency questions, so a rollback's plan
+  // runs them (which would stop passing) and its apply compares them before and after.
+  runQuestions?: boolean;
   onRolledBack: () => void;
 }) {
   const t = useKnowledgeT();
@@ -311,7 +319,7 @@ export default function OntologyReleasesTab({
   const planRollback = (seq: number) =>
     void run(async () => {
       setRollback(null);
-      setRollback({ seq, plan: await planOntologyRollback(seq) });
+      setRollback({ seq, plan: await planOntologyRollback(seq, runQuestions) });
     });
   // A write was made (in whole or in part): the rollback took releases and may have
   // started a rename job, so the list and the page above it are read again.
@@ -327,9 +335,9 @@ export default function OntologyReleasesTab({
     void run(async () => {
       if (!rollback || !("plan" in rollback)) return;
       const { seq, plan } = rollback;
-      const res = await applyOntologyRollback(seq, plan.fingerprint);
+      const res = await applyOntologyRollback(seq, plan.fingerprint, runQuestions);
       if (res.ok) {
-        setRollback({ seq, report: res.data.rollback });
+        setRollback({ seq, report: res.data.rollback, questions: res.data.questions_run });
         await afterWrite();
         return;
       }
@@ -337,7 +345,7 @@ export default function OntologyReleasesTab({
       // The ontology moved after the plan: plan again and show it. Never applied on
       // its own — the operator confirms against the counts that hold now.
       if (refused.code === "plan_stale" || refused.code === "plan_required") {
-        setRollback({ seq, plan: await planOntologyRollback(seq), replanned: true });
+        setRollback({ seq, plan: await planOntologyRollback(seq, runQuestions), replanned: true });
         return;
       }
       const applied = res.failure.body?.applied ?? [];

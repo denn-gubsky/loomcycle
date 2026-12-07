@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { OntologyProposal, OntologyResponse } from "../../api";
+import { ontologyHasQuestions, type OntologyProposal, type OntologyResponse } from "../../api";
 import { useKnowledgeT } from "../../i18n/knowledge";
 import { kbOntologistReportHref } from "../../lib/ontologyEntryProposal";
 import { ontologistRunHref } from "../../lib/ontologyEditHref";
 import { buildRelationTree, type OntologyTabId, type RelationNode } from "../../lib/ontologySections";
 import OntologyFormatHelp from "./FormatHelp";
 import OntologyHealthTab from "./Health";
+import OntologyQuestionsTab from "./Questions";
 import OntologyReleasesTab from "./Releases";
 import { proposalKind } from "./proposalKind";
 import { DetailHeader } from "../../components/console/parts";
@@ -80,12 +81,20 @@ export default function SectionView({
         </p>
       );
       break;
+    case "questions":
+      body = <OntologyQuestionsTab state={state} />;
+      break;
     case "health":
       body = <OntologyHealthTab state={state} onRecount={onRecount} busy={busy} />;
       break;
     case "releases":
       body = (
-        <OntologyReleasesTab currentVersion={state.content_version} canRollBack={decides} onRolledBack={onRolledBack} />
+        <OntologyReleasesTab
+          currentVersion={state.content_version}
+          canRollBack={decides}
+          runQuestions={ontologyHasQuestions(state)}
+          onRolledBack={onRolledBack}
+        />
       );
       break;
   }
