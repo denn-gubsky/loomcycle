@@ -44,14 +44,18 @@ export class ApiError extends Error {
   // Set only on a 403 acl_denied.
   readonly acl?: AclDenial;
   readonly requiredScope?: string;
+  // The body's own `error` text, where it had one: ErrorNotice shows it under
+  // a code's translated headline instead of the raw body.
+  readonly detail?: string;
 
-  constructor(message: string, status: number, code?: string, acl?: AclDenial, requiredScope?: string) {
+  constructor(message: string, status: number, code?: string, acl?: AclDenial, requiredScope?: string, detail?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.acl = acl;
     this.requiredScope = requiredScope;
+    this.detail = detail;
   }
 }
 
@@ -137,8 +141,8 @@ export function apiError(status: number, statusText: string, raw: string, opts: 
   if (status === 503 && code === "acl_unavailable") {
     return new ApiError(prefixed("access control is unavailable right now — try again in a moment"), status, code);
   }
-  if (opts.serverMessage && serverText) return new ApiError(serverText, status, code);
-  return new ApiError(`${statusLine}: ${raw.slice(0, 200)}`, status, code);
+  if (opts.serverMessage && serverText) return new ApiError(serverText, status, code, undefined, undefined, serverText);
+  return new ApiError(`${statusLine}: ${raw.slice(0, 200)}`, status, code, undefined, undefined, serverText);
 }
 
 // forbiddenKind says whether an error is a "you may not" refusal, and which.
