@@ -285,6 +285,11 @@ type StoredFeed struct {
 	// Cursor is the id of the last channel message the feed applied; the
 	// feed reads after it and never acks, claims or leases a message.
 	Cursor string `json:"cursor,omitempty"`
+	// Started is set once the core first read the source, so a feed that
+	// asked for no replay of an empty channel still applies the first
+	// message that arrives (an empty Cursor alone cannot tell the two
+	// apart).
+	Started bool `json:"started,omitempty"`
 	// Fails counts failures in a row; Noted is set once the failure note
 	// went to the agent, and cleared by a success.
 	Fails int  `json:"fails,omitempty"`
