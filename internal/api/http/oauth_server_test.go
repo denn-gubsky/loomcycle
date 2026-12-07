@@ -822,3 +822,46 @@ func TestOAuthRevoke_RetiresAnAccessTokenStillUnderTheLegacyPepper(t *testing.T)
 		t.Fatalf("an access token under the legacy pepper still works after its revoke: %d", c)
 	}
 }
+
+// RFC HQ P10: loomcycle's own authorize error page is worded in the reader's
+// language — the Web UI's language cookie first, then Accept-Language, then
+// English — and says which, so a cache keeps the versions apart.
+func TestOAuthAuthorize_ErrorPageSpeaksTheReadersLanguage(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	page := func(acceptLang, cookie string) (*httptest.ResponseRecorder, string) {
+		q := appAuthorizeParams(func(v url.Values) { v.Set("redirect_uri", "https://evil.example/cb") })
+		r := httptest.NewRequest(http.MethodGet, "/v1/_oauth/authorize?"+q.Encode(), nil)
+		r.Header.Set("User-Agent", testUA)
+		r.AddCookie(f.cookie)
+		if acceptLang != "" {
+			r.Header.Set("Accept-Language", acceptLang)
+		}
+		if cookie != "" {
+			r.AddCookie(&http.Cookie{Name: "loomcycle.lang", Value: cookie})
+		}
+		rec := httptest.NewRecorder()
+		f.s.handleOAuthAuthorize(rec, r)
+		return rec, rec.Body.String()
+	}
+	for _, c := range []struct{ acceptLang, cookie, lang, title, home string }{
+		{"", "", "en", "Invalid sign-in link", "Go to loomcycle"},
+		{"uk-UA,uk;q=0.9", "", "uk", "Недійсне посилання для входу", "Перейти до loomcycle"},
+		{"uk-UA,uk;q=0.9", "ru", "ru", "Недействительная ссылка для входа", "Перейти в loomcycle"},
+		{"de-DE", "", "en", "Invalid sign-in link", "Go to loomcycle"},
+	} {
+		rec, body := page(c.acceptLang, c.cookie)
+		if rec.Code != http.StatusBadRequest || rec.Header().Get("Location") != "" {
+			t.Fatalf("%q/%q: %d Location=%q", c.acceptLang, c.cookie, rec.Code, rec.Header().Get("Location"))
+		}
+		if !strings.Contains(body, `<html lang="`+c.lang+`">`) || !strings.Contains(body, "<h1>"+c.title+"</h1>") ||
+			!strings.Contains(body, c.home) || strings.Contains(body, "{label}") {
+			t.Errorf("%q/%q: page is not in %s:\n%s", c.acceptLang, c.cookie, c.lang, body)
+		}
+		if got := rec.Header().Get("Content-Language"); got != c.lang {
+			t.Errorf("%q/%q: Content-Language = %q, want %q", c.acceptLang, c.cookie, got, c.lang)
+		}
+		if v := rec.Header().Values("Vary"); !strings.Contains(strings.Join(v, ","), "Accept-Language") {
+			t.Errorf("%q/%q: Vary = %q, want Accept-Language and Cookie", c.acceptLang, c.cookie, v)
+		}
+	}
+}

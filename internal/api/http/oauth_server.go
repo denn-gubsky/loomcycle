@@ -42,6 +42,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
+	"github.com/denn-gubsky/loomcycle/internal/webui/i18n"
 )
 
 const (
@@ -192,26 +193,26 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	ctx := r.Context()
 	if !s.authConfigured(ctx) {
-		oauthErrorPage(w, http.StatusConflict, "Sign-in is off", "This server has no authentication configured, so it cannot sign you in to an app.")
+		oauthErrorPage(w, r, http.StatusConflict, "oauth.off.title", "oauth.off.body")
 		return
 	}
 	if s.store == nil {
-		oauthErrorPage(w, http.StatusServiceUnavailable, "Sign-in is unavailable", "This server cannot keep sign-ins.")
+		oauthErrorPage(w, r, http.StatusServiceUnavailable, "oauth.unavailable.title", "oauth.unavailable.store")
 		return
 	}
 	q, ok := singleParams(r.URL.Query())
 	if !ok {
-		oauthErrorPage(w, http.StatusBadRequest, "Invalid sign-in link", "A parameter was sent more than once.")
+		oauthErrorPage(w, r, http.StatusBadRequest, "oauth.invalid.title", "oauth.invalid.repeated")
 		return
 	}
 	client, ok, err := s.appClient(ctx, q["client_id"])
 	if err != nil {
 		slog.Error("oauth: reading the client failed", "err", err)
-		oauthErrorPage(w, http.StatusServiceUnavailable, "Sign-in is unavailable", "Try again in a moment.")
+		oauthErrorPage(w, r, http.StatusServiceUnavailable, "oauth.unavailable.title", "oauth.unavailable.retry")
 		return
 	}
 	if !ok {
-		oauthErrorPage(w, http.StatusBadRequest, "Unknown app", "The app that sent you here is not registered with this server.")
+		oauthErrorPage(w, r, http.StatusBadRequest, "oauth.unknown.title", "oauth.unknown.body")
 		return
 	}
 	// The redirect target is the client's registered URI (RegisteredRedirectURI
@@ -219,16 +220,15 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	redirectURI, redirectOK := client.RegisteredRedirectURI(q["redirect_uri"])
 	if !redirectOK {
 		s.recordAuthEvent(audit.Event{Action: "oauth_refused", AuthClient: client.ID, AuthReason: "redirect_uri", SourceAddr: s.clientSource(r)})
-		oauthErrorPage(w, http.StatusBadRequest, "Invalid sign-in link",
-			"The address this sign-in would return to is not one the app "+client.Label+" registered.")
+		oauthErrorPage(w, r, http.StatusBadRequest, "oauth.invalid.title", "oauth.invalid.redirect", "label", client.Label)
 		return
 	}
 	state := q["state"]
 	if len(state) > oauthMaxStateLen {
-		oauthErrorPage(w, http.StatusBadRequest, "Invalid sign-in link", "The sign-in state is too long.")
+		oauthErrorPage(w, r, http.StatusBadRequest, "oauth.invalid.title", "oauth.invalid.state")
 		return
 	}
-	back := func(code, desc string) { s.oauthRedirectError(w, redirectURI, state, code, desc) }
+	back := func(code, desc string) { s.oauthRedirectError(w, r, redirectURI, state, code, desc) }
 	if q["response_type"] != "code" {
 		back("unsupported_response_type", "only response_type=code is supported")
 		return
@@ -242,7 +242,7 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.oauthAllowed(ctx, r, client.ID) {
-		oauthErrorPage(w, http.StatusTooManyRequests, "Too many sign-in attempts", "Wait a few minutes and try again.")
+		oauthErrorPage(w, r, http.StatusTooManyRequests, "oauth.throttled.title", "oauth.throttled.body")
 		return
 	}
 	// The browser's session, if it has one. Without one, the person signs in
@@ -271,8 +271,7 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	// a code, and the person learns why on loomcycle's page, not the app's.
 	if !client.ServesTenant(sess.TenantID) {
 		refuse("tenant")
-		oauthErrorPage(w, http.StatusForbidden, "This app is not for your organisation",
-			"The app "+client.Label+" signs in only people of the organisation that registered it.")
+		oauthErrorPage(w, r, http.StatusForbidden, "oauth.tenant.title", "oauth.tenant.body", "label", client.Label)
 		return
 	}
 	if ui.pending {
@@ -332,16 +331,16 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAuthEvent(audit.Event{Action: "oauth_code_issued", ActorTenant: sess.TenantID, ActorSubject: sess.Subject,
 		AuthGate: sess.Gate, AuthAMR: sess.AMR, AuthClient: client.ID, SourceAddr: s.clientSource(r)})
-	s.oauthRedirect(w, redirectURI, url.Values{"code": {code}}, state)
+	s.oauthRedirect(w, r, redirectURI, url.Values{"code": {code}}, state)
 }
 
 // oauthRedirect sends the browser to the app's registered redirect_uri with
 // params added to its query (RFC 6749 §3.1.2 keeps the registered query).
-func (s *Server) oauthRedirect(w http.ResponseWriter, redirectURI string, params url.Values, state string) {
+func (s *Server) oauthRedirect(w http.ResponseWriter, r *http.Request, redirectURI string, params url.Values, state string) {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		// A registered URI always parses; refuse rather than guess.
-		oauthErrorPage(w, http.StatusInternalServerError, "Sign-in failed", "The app's return address could not be read.")
+		oauthErrorPage(w, r, http.StatusInternalServerError, "oauth.failed.title", "oauth.invalid.return")
 		return
 	}
 	q := u.Query()
@@ -361,23 +360,32 @@ func (s *Server) oauthRedirect(w http.ResponseWriter, redirectURI string, params
 	w.WriteHeader(http.StatusSeeOther)
 }
 
-func (s *Server) oauthRedirectError(w http.ResponseWriter, redirectURI, state, code, desc string) {
+func (s *Server) oauthRedirectError(w http.ResponseWriter, r *http.Request, redirectURI, state, code, desc string) {
 	p := url.Values{"error": {code}}
 	if desc != "" {
 		p.Set("error_description", desc)
 	}
-	s.oauthRedirect(w, redirectURI, p, state)
+	s.oauthRedirect(w, r, redirectURI, p, state)
 }
 
 // oauthErrorPage is loomcycle's own page for an authorize error that must not
-// go back to the app.
-func oauthErrorPage(w http.ResponseWriter, status int, title, msg string) {
+// go back to the app, worded in the reader's language (RFC HQ P10): titleKey
+// and bodyKey name messages in internal/webui/i18n, args fill their
+// placeholders (name, value, …).
+func oauthErrorPage(w http.ResponseWriter, r *http.Request, status int, titleKey, bodyKey string, args ...string) {
+	lang := i18n.Pick(r)
+	title := i18n.T(lang, titleKey, args...)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Language", string(lang))
+	// The language follows the cookie and Accept-Language: a cache must not
+	// hand one reader's page to another.
+	w.Header().Add("Vary", "Accept-Language, Cookie")
 	w.WriteHeader(status)
-	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`+
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`+
 		`<title>%s</title><style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#222}`+
-		`h1{font-size:1.3rem}</style></head><body><h1>%s</h1><p>%s</p><p><a href="/ui/">Go to loomcycle</a></p></body></html>`,
-		html.EscapeString(title), html.EscapeString(title), html.EscapeString(msg))
+		`h1{font-size:1.3rem}</style></head><body><h1>%s</h1><p>%s</p><p><a href="/ui/">%s</a></p></body></html>`,
+		html.EscapeString(string(lang)), html.EscapeString(title), html.EscapeString(title), html.EscapeString(i18n.T(lang, bodyKey, args...)),
+		html.EscapeString(i18n.T(lang, "oauth.home")))
 }
 
 // ---- POST /v1/_oauth/token ----
