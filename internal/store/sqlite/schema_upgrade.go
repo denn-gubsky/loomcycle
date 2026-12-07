@@ -400,6 +400,9 @@ func columnsSection2() schemaPlan {
 		// A FluidUI surface's tree (RFC HM P1, D7); NULL, no surface, for
 		// every row before. Mirrors postgres 0153.
 		`ALTER TABLE workspace_exposures ADD COLUMN fluid_tree TEXT`,
+		// A FluidUI surface's data model (RFC HR P1, D5); NULL, no data,
+		// for every row before. Mirrors postgres 0154.
+		`ALTER TABLE workspace_exposures ADD COLUMN fluid_data TEXT`,
 	}}
 }
 

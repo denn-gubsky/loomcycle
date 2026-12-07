@@ -284,3 +284,139 @@ func testWorkspaceExposureTreeIsACompareAndSet(t *testing.T, s store.Store) {
 		t.Fatalf("a closed page's tree was written: %v, %v", ok, err)
 	}
 }
+
+// exposureFluid reads the tenant's exposure and returns its tree and data.
+func exposureFluid(t *testing.T, s store.Store, tenantID, id string) (tree, data *string) {
+	t.Helper()
+	e, err := s.WorkspaceExposureGet(context.Background(), tenantID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.FluidTree, e.FluidData
+}
+
+// A surface's data model (RFC HR §1) moves as its tree does: a write lands
+// only while the data is still the text it was written against, another
+// tenant writes nothing, every read carries the data, and a closed page's
+// data is never written.
+func testWorkspaceExposureDataIsACompareAndSet(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	createWorkspace(t, s, mkWorkspace("ws1", "acme", "run1", "w", "wk1"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex1", "acme", "ws1", 8790), 4); err != nil {
+		t.Fatal(err)
+	}
+	str := func(v string) *string { return &v }
+	if _, got := exposureFluid(t, s, "acme", "ex1"); got != nil {
+		t.Fatalf("a new exposure has data %q, want none", *got)
+	}
+	d1, d2 := str(`{"rev":1,"values":{"t":20}}`), str(`{"rev":2,"values":{"t":21}}`)
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", d1, d2); err != nil || ok {
+		t.Fatalf("a write against data that is not there = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", nil, d1); err != nil || !ok {
+		t.Fatalf("the first data = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", nil, d2); err != nil || ok {
+		t.Fatalf("a second first data = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "other", "ex1", d1, d2); err != nil || ok {
+		t.Fatalf("another tenant's write = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", d1, d2); err != nil || !ok {
+		t.Fatalf("the next revision = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", d1, d1); err != nil || ok {
+		t.Fatalf("a write against a stale revision = %v, %v; want false", ok, err)
+	}
+	if _, got := exposureFluid(t, s, "acme", "ex1"); got == nil || *got != *d2 {
+		t.Fatalf("data = %v, want revision 2", got)
+	}
+	list, err := s.WorkspaceExposureListByWorkspace(ctx, "acme", "ws1")
+	if err != nil || len(list) != 1 || list[0].FluidData == nil || *list[0].FluidData != *d2 {
+		t.Fatalf("the list does not carry the data: %+v, %v", list, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", d2, nil); err != nil || !ok {
+		t.Fatalf("clearing = %v, %v", ok, err)
+	}
+	if _, got := exposureFluid(t, s, "acme", "ex1"); got != nil {
+		t.Fatalf("cleared data reads %q", *got)
+	}
+	if _, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", nil, d1); err != nil || ok {
+		t.Fatalf("a closed page's data was written: %v, %v", ok, err)
+	}
+}
+
+// The tree and the data model are two compare-and-sets on two columns (RFC
+// HR D5): a data write never moves the tree, and a tree write never moves
+// the data, so neither writer's base goes stale by the other's write.
+func testWorkspaceExposureDataAndTreeAreIndependent(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	createWorkspace(t, s, mkWorkspace("ws1", "acme", "run1", "w", "wk1"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex1", "acme", "ws1", 8790), 4); err != nil {
+		t.Fatal(err)
+	}
+	str := func(v string) *string { return &v }
+	tree1, tree2 := str(`{"rev":1,"root":{"id":"a","type":"stat"}}`), str(`{"rev":2,"root":{"id":"a","type":"gauge"}}`)
+	data1, data2 := str(`{"rev":1,"values":{"t":20}}`), str(`{"rev":2,"values":{"t":21}}`)
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", nil, tree1); err != nil || !ok {
+		t.Fatalf("the first tree = %v, %v", ok, err)
+	}
+	if tr, d := exposureFluid(t, s, "acme", "ex1"); d != nil || tr == nil || *tr != *tree1 {
+		t.Fatalf("after a tree write: tree %v, data %v; want tree 1 and no data", tr, d)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", nil, data1); err != nil || !ok {
+		t.Fatalf("the first data beside a tree = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", data1, data2); err != nil || !ok {
+		t.Fatalf("the second data = %v, %v", ok, err)
+	}
+	if tr, _ := exposureFluid(t, s, "acme", "ex1"); tr == nil || *tr != *tree1 {
+		t.Fatalf("data writes moved the tree to %v", tr)
+	}
+	// The tree's writer still holds tree 1 as its base: the data writes
+	// must not have made it stale.
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", tree1, tree2); err != nil || !ok {
+		t.Fatalf("a tree write after data writes = %v, %v", ok, err)
+	}
+	if _, d := exposureFluid(t, s, "acme", "ex1"); d == nil || *d != *data2 {
+		t.Fatalf("a tree write moved the data to %v", d)
+	}
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", tree2, nil); err != nil || !ok {
+		t.Fatalf("clearing the tree = %v, %v", ok, err)
+	}
+	if tr, d := exposureFluid(t, s, "acme", "ex1"); tr != nil || d == nil || *d != *data2 {
+		t.Fatalf("after clearing the tree: tree %v, data %v; want no tree and data 2", tr, d)
+	}
+}
+
+// Closing a page drops its data model in the same write (RFC HR, Privacy:
+// it may hold a person's private values, and no reader serves a closed
+// page) and keeps its tree, as a closed row always has.
+func testWorkspaceExposureCloseDropsDataKeepsTree(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	createWorkspace(t, s, mkWorkspace("ws1", "acme", "run1", "w", "wk1"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex1", "acme", "ws1", 8790), 4); err != nil {
+		t.Fatal(err)
+	}
+	str := func(v string) *string { return &v }
+	tree, data := str(`{"rev":1,"root":{"id":"a","type":"stat"}}`), str(`{"rev":1,"values":{"pos":[50.45,30.52]}}`)
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", nil, tree); err != nil || !ok {
+		t.Fatalf("set tree = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", nil, data); err != nil || !ok {
+		t.Fatalf("set data = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", store.WorkspaceExposureClosedReleased, time.Now()); err != nil || !ok {
+		t.Fatalf("close = %v, %v", ok, err)
+	}
+	tr, d := exposureFluid(t, s, "acme", "ex1")
+	if d != nil {
+		t.Fatalf("a closed page still holds its data %q", *d)
+	}
+	if tr == nil || *tr != *tree {
+		t.Fatalf("a closed page's tree = %v, want it kept", tr)
+	}
+}
