@@ -237,6 +237,9 @@ var questionShadowFiltered = map[string]shadowFilter{
 	"chunk_projection_anchor": {where: notIn("chunk_id")},
 	"chunk_annotations":       {where: notIn("chunk_id")},
 	"document_renders":        {where: notIn("root_chunk_id")},
+	// Import proposals' chunk ids (document_import_scheme_into.go): scheme-document
+	// chunks today, filtered all the same in case an import ever names an ontology one.
+	"scheme_imports": {where: notIn("chunk_id")},
 	"chunk_edges": {where: func(in, _ string, _ func(string) string) string {
 		return "from_id NOT IN " + in + " AND to_id NOT IN " + in
 	}},
@@ -266,9 +269,6 @@ var questionShadowOpen = map[string]bool{
 	"document_moves": true, "chunk_types": true, "chunk_projection_basis": true, "ontology_jobs": true,
 	"subject_key_aliases": true, "statement_rulings": true, "measure_points": true,
 	"measure_point_terms": true, "node_definitions": true, "node_stats": true,
-	// Ids of import proposals, which are chunks of scheme documents, never of the
-	// ontology document, and no text.
-	"scheme_imports": true,
 }
 
 // questionShadows builds the views a raw query_chunks SELECT runs under (RFC GQ P7.2):
