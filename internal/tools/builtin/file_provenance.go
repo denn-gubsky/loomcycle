@@ -87,7 +87,7 @@ func (f *File) provenanceRow(ctx context.Context, r dataRef, rel, digest string)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if !errors.As(err, &nf) {
-			slog.WarnContext(ctx, "file provenance: read failed", "run_id", tools.RunID(ctx), "err", err)
+			slog.WarnContext(ctx, "file provenance: read failed")
 		}
 		return store.FileProvenanceRow{}, false
 	}
@@ -150,7 +150,7 @@ func (f *File) recordWritten(ctx context.Context, to dataRef, rel, digest, media
 		}
 	}
 	if err := f.Provenance.FileProvenancePut(ctx, row); err != nil {
-		slog.WarnContext(ctx, "file provenance: the file was written but its record was not", "run_id", runID, "err", err)
+		slog.WarnContext(ctx, "file provenance: the file was written but its record was not")
 	}
 }
 
@@ -183,6 +183,6 @@ func (f *File) forgetProvenance(ctx context.Context, r dataRef, rel string, unde
 		vol, p = store.FileProvenanceInboxVolume(root), ""
 	}
 	if _, err := f.Provenance.FileProvenanceDelete(ctx, tools.RunIdentity(ctx).TenantID, vol, p, under); err != nil {
-		slog.WarnContext(ctx, "file provenance: could not delete a removed file's record", "run_id", tools.RunID(ctx), "err", err)
+		slog.WarnContext(ctx, "file provenance: could not delete a removed file's record")
 	}
 }
