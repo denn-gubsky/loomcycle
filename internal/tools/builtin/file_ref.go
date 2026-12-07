@@ -172,7 +172,8 @@ type volumeLoc struct {
 	// written, when set, is told of each file a write placed in a volume
 	// (never the inbox): rel is its path in the volume, sub its path under
 	// the copied folder ("" for a single file), and the digest and media
-	// type are the written bytes'. File provenance records it (RFC HS S1).
+	// type are the written bytes'. File provenance records it, and the run is
+	// told of it as file_stored (RFC HS S1, S3).
 	written func(rel, sub, digest, mediaType string, size int64)
 }
 
