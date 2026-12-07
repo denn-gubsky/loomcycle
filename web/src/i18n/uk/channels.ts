@@ -27,7 +27,7 @@ export const channels: Translations<typeof en> = {
   "channels.page.emptyHelp":
     "Каналів ще немає. Оголосіть канал тут, інструментом ChannelDef або в розділі channels: у loomcycle.yaml.",
   "channels.page.selectHelp":
-    "Виберіть канал, щоб побачити його останні повідомлення, опублікувати, розіслати або очікувати.",
+    "Виберіть канал, щоб побачити його останні повідомлення, опублікувати, розіслати всім або очікувати.",
   "channels.page.sectionCount": {
     one: "{count} канал",
     few: "{count} канали",
@@ -134,7 +134,7 @@ export const channels: Translations<typeof en> = {
   "channels.detail.tabs": "Канал",
   "channels.detail.tab.messages": "повідомлення {count}",
   "channels.detail.tab.publish": "опублікувати",
-  "channels.detail.tab.broadcast": "розіслати",
+  "channels.detail.tab.broadcast": "розіслати всім",
   "channels.detail.tab.await": "очікувати",
   "channels.detail.tab.release": "відпустити {count}",
   "channels.detail.peekNote": "{count} найновіших, scope=global — перегляд, який не зсуває курсор",
@@ -189,11 +189,11 @@ export const channels: Translations<typeof en> = {
   "channels.publish.submit": "Опублікувати",
 
   "channels.broadcast.tooMany": "забагато каналів ({count}); сервер обмежує розсилку {max} каналами.",
-  "channels.broadcast.deliverAtHint": "2026-01-01T00:00:00Z — пропустіть, щоб розіслати зараз",
+  "channels.broadcast.deliverAtHint": "2026-01-01T00:00:00Z — пропустіть, щоб розіслати всім зараз",
   "channels.broadcast.result": "Розсилка: опубліковано {published}, помилок {failed}.",
   "channels.broadcast.deferred": " (відкладено → {at})",
   "channels.broadcast.broadcasting": "Розсилання…",
-  "channels.broadcast.submit": "Розіслати",
+  "channels.broadcast.submit": "Розіслати всім",
 
   "channels.await.tooMany": "забагато каналів ({count}); сервер обмежує очікування {max} каналами.",
   "channels.await.nInvalid": "для mode=at_least n має бути додатним цілим числом.",

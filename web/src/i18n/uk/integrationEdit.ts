@@ -38,7 +38,7 @@ export const integrationEdit: Translations<typeof en> = {
   "integrations.edit.addRow": "+ додати рядок",
   "integrations.edit.commaSeparated": "{key} (через кому)",
   "integrations.edit.apiKeyEnvHint":
-    "— НАЗВА змінної середовища з токеном партнера (з префіксом LOOMCYCLE_ або відомий ключ; ніколи не значення секрету)",
+    "— НАЗВА змінної середовища з токеном вузла (з префіксом LOOMCYCLE_ або відомий ключ; ніколи не значення секрету)",
   "integrations.edit.envPatternHint": "— якщо задано, має містити {token}",
   "integrations.edit.baseUrlInvalid": "config.base_url має бути коректною http(s) URL-адресою з хостом.",
   "integrations.edit.baseUrlNotHttp": "config.base_url має бути http(s) URL-адресою з хостом.",
@@ -137,19 +137,19 @@ export const integrationEdit: Translations<typeof en> = {
   "integrations.edit.a2a.err.endpointInvalid": "endpoint має бути коректною http(s) URL-адресою.",
 
   "integrations.edit.mb.kind": "тип",
-  "integrations.edit.mb.remote": "{value} (партнерський loomcycle)",
+  "integrations.edit.mb.remote": "{value} (віддалений вузол loomcycle)",
   "integrations.edit.mb.prefixPatternHint": "— ОБОВ’ЯЗКОВО містить {token}",
-  "integrations.edit.mb.err.baseUrlRequired": "kind=remote потребує config.base_url (партнерський loomcycle).",
+  "integrations.edit.mb.err.baseUrlRequired": "kind=remote потребує config.base_url (віддалений вузол loomcycle).",
   "integrations.edit.mb.err.sharedPrefixRemote":
-    "shared_key_with_prefix не підтримується для kind=remote (API пошуку партнера не має параметра префікса ключа); використовуйте key_per_tenant.",
+    "shared_key_with_prefix не підтримується для kind=remote (API пошуку віддаленого вузла не має параметра префікса ключа); використовуйте key_per_tenant.",
   "integrations.edit.mb.err.prefixToken":
     "tenancy_strategy.prefix_pattern має містити {token} (префікс — єдиний механізм ізоляції тенантів).",
 
   "integrations.edit.ds.trust": "довіра",
   "integrations.edit.ds.trustHint":
-    "— {proposed}: отримання даних подає твердження партнера тут на перевірку; {asserted}: вони чинні так, як їх стверджує партнер",
+    "— {proposed}: отримання даних подає твердження віддаленого вузла тут на перевірку; {asserted}: вони чинні так, як їх стверджує вузол",
   "integrations.edit.ds.proposedDefault": "{value} (типово)",
-  "integrations.edit.ds.err.baseUrlRequired": "config.base_url обов’язковий (партнерський loomcycle).",
+  "integrations.edit.ds.err.baseUrlRequired": "config.base_url обов’язковий (віддалений вузол loomcycle).",
 
   "integrations.edit.server.static": "Елемент із цією назвою визначено в yaml. Виберіть іншу назву.",
   "integrations.edit.server.noVersion": "Для цієї назви не знайдено жодної версії. Скористайтеся «Створити» замість «Редагувати».",
