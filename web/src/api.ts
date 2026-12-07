@@ -4079,6 +4079,9 @@ export interface OntologyScheme {
   entry_status?: "retired";
   /** The entry carries @locked (RFC GQ P2.3): it cannot be renamed, moved, retired or deleted. */
   locked?: boolean;
+  /** RFC GM P1.5: the id of the scheme document holding the concepts; absent when
+   *  they are inline under the entry in the ontology document. */
+  document?: string;
 }
 
 /** One page of a scheme's concepts (GET /v1/_ontology/schemes/concepts, RFC GM P1.5). */
@@ -4441,6 +4444,57 @@ export function planOntologyChanges(changes: OntologyPlanChange[], runQuestions?
   // and which of them rest on what the changes retire or delete.
   const body = runQuestions ? { changes, run_questions: true } : { changes };
   return postJSON<OntologyPlanResult>("/v1/_ontology/plan", JSON.stringify(body));
+}
+
+/**
+ * Plan moving a scheme's concepts (RFC GM P1.5 PR7): into a scheme document or back
+ * inline, by where the concepts are now. Writes nothing; the move needs this plan's
+ * fingerprint. No parent is sent, so a move into a document creates the document.
+ */
+export function planOntologySchemeMove(schemeChunkId: string, runQuestions?: boolean): Promise<OntologyPlanResult> {
+  return planOntologyChanges([{ op: "move_scheme", entry: schemeChunkId }], runQuestions);
+}
+
+/** What an applied scheme move did (POST /v1/_ontology/schemes/move). */
+export interface OntologySchemeMoveReport {
+  scheme: { chunk_id: string; name: string; section: string; kind: string };
+  to: "document" | "inline";
+  /** The documents the concepts left and went to. */
+  from_document: string;
+  to_document: string;
+  /** The move created to_document. */
+  document_created?: boolean;
+  /** The scheme's concepts in force, and every chunk moved (proposals and retired included). */
+  concepts: number;
+  chunks: number;
+  content_version_before: string;
+  content_version: string;
+  /** The release taken of the ontology the move left (absent: none). */
+  release?: number;
+  notes?: string[];
+  warnings?: string[];
+}
+
+export interface MoveOntologySchemeResult {
+  tenant: string;
+  move: OntologySchemeMoveReport;
+}
+
+/**
+ * Move a scheme's concepts into a scheme document (to "document"; with no document_id
+ * the server creates one) or back inline, with the fingerprint of a plan of {op:
+ * move_scheme}. A refusal is thrown as an ApiError with its code: plan_required /
+ * plan_stale (409), scheme_move_refused (409), entry_not_found (404), invalid_request
+ * (422). A refusal's body may carry a partial `move`; it is never read as applied.
+ * No ?tenant= is sent: the page plans without one too, and the fingerprint must come
+ * from a plan of the same focus.
+ */
+export function moveOntologyScheme(
+  scheme: string,
+  to: "document" | "inline",
+  fingerprint: string,
+): Promise<MoveOntologySchemeResult> {
+  return postJSON<MoveOntologySchemeResult>("/v1/_ontology/schemes/move", JSON.stringify({ scheme, to, fingerprint }));
 }
 
 /** Run the competency questions now: a plan with no changes (RFC GQ P7.4). Writes nothing. */

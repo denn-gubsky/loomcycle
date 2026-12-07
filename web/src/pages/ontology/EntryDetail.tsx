@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import type { OntologyResponse } from "../../api";
+import { ontologyEditHref } from "../../lib/ontologyEditHref";
 import { useKnowledgeT } from "../../i18n/knowledge";
 import {
   classDirectiveNotes,
@@ -18,6 +20,9 @@ export type EntryActions = {
   retire: (chunkId: string, name: string) => void;
   remove: (chunkId: string, name: string) => void;
   adopt: (name: string, section?: "relations") => void;
+  // RFC GM P1.5 PR7: move a scheme's concepts into a new scheme document
+  // (toDocument) or back inline under the entry.
+  moveScheme: (chunkId: string, name: string, toDocument: boolean) => void;
 };
 
 // EntryDetail is one entry in the detail pane: a header with its breadcrumb and every
@@ -84,6 +89,28 @@ export default function EntryDetail({
         title={t("knowledge.ontology.detail.deleteTitle", { name: entry.name })}
       >
         {t("knowledge.ontology.detail.delete")}
+      </button>,
+    );
+  }
+  // MOVE — a scheme's concepts into a scheme document, or back inline (RFC GM P1.5
+  // PR7). Offered on a locked scheme too: a lock keeps an entry's name and place, which
+  // the move does not change. Not on a retired one, which the runtime refuses.
+  if (actions && entry.scheme && entry.chunkId && !entry.retired) {
+    const chunkId = entry.chunkId;
+    const toDocument = !entry.scheme.document;
+    buttons.push(
+      <button
+        key="move-scheme"
+        type="button"
+        disabled={actions.busy}
+        onClick={() => actions.moveScheme(chunkId, entry.name, toDocument)}
+        title={
+          toDocument
+            ? t("knowledge.ontology.scheme.move.toDocumentTitle", { name: entry.name })
+            : t("knowledge.ontology.scheme.move.inlineTitle", { name: entry.name })
+        }
+      >
+        {toDocument ? t("knowledge.ontology.scheme.move.toDocument") : t("knowledge.ontology.scheme.move.inline")}
       </button>,
     );
   }
@@ -297,9 +324,19 @@ function EntryBody({
             ],
             [t("knowledge.ontology.meta.ordered"), s.ordered && yes],
             [t("knowledge.ontology.meta.listed"), s.render && yes],
+            [
+              t("knowledge.ontology.meta.schemeDocument"),
+              s.document && <Link to={ontologyEditHref(s.document)}>{s.document}</Link>,
+            ],
           ]}
         />
-        {note && <p className="settings-help" role="status">{note}</p>}
+        {note && (
+          <div className="settings-help" role="status">
+            {note.split("\n").map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </div>
+        )}
         {s.concepts_next && onLoadMoreConcepts && <LoadMore onLoad={() => onLoadMoreConcepts(s.name)} />}
         <Warnings items={s.issues ?? []} />
         <Meaning text={s.meaning} />
