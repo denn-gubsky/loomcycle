@@ -2948,6 +2948,18 @@ HEAD /v1/volumes/{volume}/files/{path}     its headers alone
 
 `path` is relative to the volume's root, each segment URL-escaped: a keep to `volume:docs:board/minutes.pdf` is `GET /v1/volumes/docs/files/board/minutes.pdf`. The TS client's `downloadVolumeFile(volume, path, { range, head })` takes either form.
 
+A client learns of the copy from the run's `file_stored` event (RFC HS S3), put on the run's stream and in its transcript after each file a `keep`, `copy` or `render` with `to` writes into a named volume (not the inbox, which `file_captured` reports, and not an ephemeral volume). A folder copy reports each file it placed. Its `file` payload names the copy and the route, never the bytes:
+
+```json
+{"type": "file_stored",
+ "file": {"ref": "volume:docs:board/minutes.pdf", "volume": "docs", "path": "board/minutes.pdf",
+          "media_type": "application/pdf", "size": 48211, "sha256": "…", "run_id": "…",
+          "from": "volume:inbox:rendered/minutes.pdf", "op": "keep",
+          "download_path": "/v1/volumes/docs/files/board/minutes.pdf"}}
+```
+
+`op` is `keep`, `copy` or `render` (a render has no `from`). The same payload rides gRPC `Event.file` (type `file_stored`), the TS `AgentEvent.file` and the Python `AgentEvent.file` (`from` as `from_ref`). The event grants nothing: the route decides whether the viewer may read the file, so a card shown to someone else answers 404.
+
 - **Which volumes.** A dynamic volume (`VolumeDef`) of the caller's own tenant, served only at the path the runtime derives for it, or a static volume whose entry says `downloads: true` ([9d](#9d-filesystem-volumes--per-agent-rorw-scopes-rfc-ah)). Never the `dynamic_root` volume, an ephemeral volume, or the inbox (that is `GET /v1/runs/{run_id}/inbox/{path}`).
 - **Who.** The file's **writer** and **operators**. The writer is the user whose run kept, copied or rendered the file there (or who uploaded it, when the keep carried a person's upload), as the file's provenance record says, and only while the file's bytes still hash to that record: a file changed since by any other path (Write, Edit, a workspace sync, someone on the host) has no writer. An admin may read any file. A tenant operator may read any file of its tenant's dynamic volumes; in a static volume, which every tenant shares, only a file whose record is its own tenant's. A file with no writer on record is an operator's only, and in a static volume an admin's only.
 - **Everyone else gets 404**, the same body as a missing file: another user of the tenant, another tenant, a volume not opened to downloads, and a caller whose access rules deny `read volume:<name>` (not `403 acl_denied` on this route; the deny is still audited as `acl_denied`). The route never says that a file exists to someone who may not read it.

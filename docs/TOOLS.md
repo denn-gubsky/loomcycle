@@ -355,6 +355,14 @@ A run the caller may not read answers exactly as a missing one does. A run that 
 
 Since #2081, #2086, #2085, #2088, #2093, #2097 and #2109 (RFC FF Phases 1–5), `/loomcycle/rfcs/files-by-reference`; OCR since RFC FG Phase 2 and speech-to-text and captions since Phase 3 (#2160), `/loomcycle/rfcs/transcription-ocr-stt`; the `url` check since #2151; provenance and call-argument names since #2161; the HTTP route, downloads and the tenant-operator rule since #2158; import `headings` and the changed-file note since #2211; heading `drop` since #2281 (v1.128.1); heading `level` since #2460; `structure.infer_headings` since #2452; source `revision`, `updated_at`, kind `skybits` and the re-import refresh since #2458 (RFC GB); table bounds, the extraction limit and recovered panics since #2414 and #2432 (RFC FZ); the helper wrapper since #2422; `render` since #2658, #2659, #2663 and #2670 (RFC GR, `/loomcycle/rfcs/document-rendering`); EPUB and `metadata` since RFC GV P1 (#2753, `/loomcycle/rfcs/ebook-and-djvu-extraction`); an agent's `ocr_model` since #2755; FB2 and the DjVu text layer since RFC GV P2 and P3; RTF since RFC GV §4.9; OCR of DjVu pages since RFC GV P4; `unpack` since RFC GV P5; MOBI, AZW3 and PalmDOC since RFC GV P2; MOBI footnotes and KF8 contents labels since the RFC GV P2 follow-up; DOC and CHM since RFC GX.
 
+### Files that outlive the run — the `file_stored` event
+
+The inbox goes with the run, and `file_captured` names only inbox files. When `keep`, `copy` or `render` with `to` writes a file into a named volume, the run's stream and transcript get a `file_stored` event (RFC HS S3) after the write, one per file written (a folder copy reports each file it placed; a render, its output and the pictures it wrote beside it). Nothing is reported for the inbox, an ephemeral volume, a workspace, or a write that failed.
+
+Its `file` payload is the capture's shape plus where the copy went: `ref` (`volume:<volume>:<path>`), `volume`, `path`, `media_type`, `size`, `sha256`, `run_id` (the run that wrote it), `from` (the reference the bytes were read from; none for a render), `op` (`keep`, `copy` or `render`) and `download_path`, the route a client fetches it from with its own bearer, `GET /v1/volumes/<volume>/files/<path>`. Never the bytes. The route, not the event, decides who may read the file: its writer and the operators ([CONFIGURATION.md](CONFIGURATION.md#downloading-a-file-of-a-volume)). The same payload rides gRPC `Event.file`, the TS `AgentEvent.file` and the Python `AgentEvent.file` (`from` as `from_ref`); a separate type, so a client that builds an inbox link from `file_captured` never builds one for a volume file.
+
+Since RFC HS P3, `/loomcycle/rfcs/rfc-hs-files-outlive-the-run`.
+
 ## Layer 2 — agent-side: exposing tools
 
 Each agent definition lists which tools it can access. The list is **anchored**: anything not on it is invisible.
