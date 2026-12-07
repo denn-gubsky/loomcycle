@@ -329,6 +329,8 @@ export type {
   OntologyQuestionsRun,
   OntologyQuestionChange,
   OntologyQuestionsCompare,
+  OntologySchemeConcept,
+  OntologySchemeConceptsPage,
   ReviewQueueFilter,
   ReviewQueueGroup,
   ReviewQueueResult,

@@ -346,6 +346,25 @@ describe("ontology job", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe("http://test-loomcycle:8787/v1/_ontology/job?tenant=globex");
   });
 
+  it("getOntologySchemeConcepts GETs one page of a scheme from the cursor given", async () => {
+    const page = {
+      scheme: "Topics",
+      document_id: "doc-onto",
+      content_version: "c1",
+      total: 501,
+      concepts: [{ scheme: "Topics", name: "Risk", path: ["Risk"], tag: "topics/risk", chunk_id: "k501" }],
+    };
+    const { client, fetchMock } = makeClient([jsonResponse(page)]);
+    const res = await client.getOntologySchemeConcepts("Topics", { after: "k500", limit: 100, tenant: "globex" });
+    expect(res.total).toBe(501);
+    expect(res.next).toBeUndefined();
+    expect(res.concepts[0]!.tag).toBe("topics/risk");
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      "http://test-loomcycle:8787/v1/_ontology/schemes/concepts?scheme=Topics&after=k500&limit=100&tenant=globex",
+    );
+    expect(fetchMock.mock.calls[0]![1]!.method).toBe("GET");
+  });
+
   it("resumeOntologyJob POSTs the job's id and returns the job as the slice left it", async () => {
     const { client, fetchMock } = makeClient([jsonResponse({ tenant: "acme", job: { ...job, state: "done" } })]);
     const res = await client.resumeOntologyJob({ id: "j1", tenant: "globex" });
