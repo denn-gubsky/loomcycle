@@ -594,6 +594,36 @@ type OntologyRollbackRefusal struct {
 	Applied     []OntologyRollbackStep
 }
 
+// A scheme move that was refused (Connector.MoveOntologyScheme,
+// OntologySchemeMoveRefusal.Code). Nothing was written for any of them. The
+// plan's own refusals — no such scheme, a caller that may not plan, no SQL
+// Memory — are the ErrOntologyPlan* sentinels instead.
+const (
+	// SchemeMovePlanRequired / SchemeMovePlanStale — no fingerprint, or not the
+	// ontology's current one; the refusal carries the current plan.
+	SchemeMovePlanRequired = "plan_required"
+	SchemeMovePlanStale    = "plan_stale"
+	// SchemeMoveInvalid — the request's shape (HTTP 422).
+	SchemeMoveInvalid = "invalid_request"
+	// SchemeMoveRefused — the scheme or the target cannot be moved as asked: a
+	// retired scheme, a direction the scheme is already in, a target that is not
+	// empty or may not be a scheme document, an open change proposal of the
+	// scheme, chunks under the entry the read does not read, or a main document
+	// the move would take past the SQL row cap. The message says which.
+	SchemeMoveRefused = "scheme_move_refused"
+)
+
+// OntologySchemeMoveRefusal is a scheme move that wrote nothing: Code, the
+// message, and for plan_required and plan_stale the current plan (its
+// Fingerprint is what the caller sends back).
+type OntologySchemeMoveRefusal struct {
+	Code    string
+	Message string
+	Plan    *PlanOntologyResult
+}
+
+func (e *OntologySchemeMoveRefusal) Error() string { return e.Message }
+
 func (e *OntologyRollbackRefusal) Error() string { return e.Message }
 
 // A change accept that did not complete (Connector.AcceptOntologyChange,

@@ -1414,6 +1414,11 @@ func (m *mockConnector) ApplyOntologyRollback(_ context.Context, req connector.A
 	return m.rollbackRes, m.rollbackErr
 }
 
+// MoveOntologyScheme has no gRPC twin; the mock answers nothing.
+func (m *mockConnector) MoveOntologyScheme(context.Context, connector.MoveOntologySchemeRequest) (connector.MoveOntologySchemeResult, error) {
+	return connector.MoveOntologySchemeResult{}, nil
+}
+
 // AcceptOntologyChange records the request and answers with the configured result.
 func (m *mockConnector) AcceptOntologyChange(_ context.Context, req connector.AcceptOntologyChangeRequest) (connector.AcceptOntologyChangeResult, error) {
 	m.acceptReq = req

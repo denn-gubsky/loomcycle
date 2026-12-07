@@ -461,6 +461,7 @@ var httpRoutes = []Route{
 	row("GET /v1/_ontology/schemes/concepts", ScopeTenant, false, q("read", "document", "*")),
 	// RFC GM P1.5: give an empty scheme a scheme document, the operator's as adopt is.
 	row("POST /v1/_ontology/schemes/document", ScopeTenant, false, q("write", "document", "*")),
+	row("POST /v1/_ontology/schemes/move", ScopeTenant, false, q("write", "document", "*")),
 	// RFC GQ P5.6: the ontology job's status and its resume, the operator's as the rename is.
 	row("GET /v1/_ontology/job", ScopeTenant, false, q("read", "document", "*")),
 	row("POST /v1/_ontology/job/resume", ScopeTenant, false, q("write", "document", "*")),

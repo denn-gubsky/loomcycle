@@ -3749,6 +3749,10 @@ func (s *Server) ontologyPlanRoutes(mux *http.ServeMux) *http.ServeMux {
 	// routes above, open to the member path as it is.
 	mux.Handle("GET /v1/_ontology/schemes/concepts", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologySchemeConcepts))))
 	mux.Handle("POST /v1/_ontology/schemes/document", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologySchemeDocument))))
+	// RFC GM P1.5 PR7: move a scheme's concepts into a scheme document or back. A write
+	// of the tenant's vocabulary: gated as the rollback is and carved out of the member
+	// path; the connector checks the caller again.
+	mux.Handle("POST /v1/_ontology/schemes/move", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologySchemeMove))))
 	return mux
 }
 

@@ -281,6 +281,15 @@ type Connector interface {
 	// ErrOntologyPlan* sentinels. Reachable via POST /v1/_ontology/rollback.
 	ApplyOntologyRollback(ctx context.Context, req ApplyOntologyRollbackRequest) (ApplyOntologyRollbackResult, error)
 
+	// MoveOntologyScheme moves a scheme's concepts into a scheme document, or
+	// back into the ontology document, keeping every chunk id (RFC GM P1.5
+	// PR7). It plans {op: move_scheme} again and refuses unless the request
+	// carries that plan's fingerprint. Operator-only on every transport. A
+	// refused move is an *OntologySchemeMoveRefusal; the plan's own refusals
+	// wrap the ErrOntologyPlan* sentinels. Reachable via POST
+	// /v1/_ontology/schemes/move.
+	MoveOntologyScheme(ctx context.Context, req MoveOntologySchemeRequest) (MoveOntologySchemeResult, error)
+
 	// AcceptOntologyChange accepts an open change or retire proposal of the
 	// tenant ontology (RFC GQ P4.2, its transports in P7.5): the change is
 	// applied to the entry it names through the ontology's own guards,
