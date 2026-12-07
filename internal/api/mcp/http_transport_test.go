@@ -845,6 +845,10 @@ func (m *httpMockConnector) ApplyOntologyRollback(context.Context, connector.App
 	return connector.ApplyOntologyRollbackResult{}, nil
 }
 
+func (m *httpMockConnector) MoveOntologyScheme(context.Context, connector.MoveOntologySchemeRequest) (connector.MoveOntologySchemeResult, error) {
+	return connector.MoveOntologySchemeResult{}, nil
+}
+
 func (m *httpMockConnector) AcceptOntologyChange(context.Context, connector.AcceptOntologyChangeRequest) (connector.AcceptOntologyChangeResult, error) {
 	return connector.AcceptOntologyChangeResult{}, nil
 }
