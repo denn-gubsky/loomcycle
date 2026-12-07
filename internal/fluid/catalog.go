@@ -137,6 +137,10 @@ var catalog = map[string]typeSpec{
 	"markdown": {},
 	"progress": {bindable: props("value")},
 	"badge":    {bindable: props("text")},
+	// Live data (RFC HR §5): display only, no gestures.
+	"stat":  {check: checkStat, bindable: props("value", "delta", "spark")},
+	"gauge": {check: checkGauge, bindable: props("value")},
+	"clock": {check: checkClock, bindable: props("at")},
 	// Feedback.
 	"thinking": {},
 	"toast":    {},
