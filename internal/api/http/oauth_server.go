@@ -384,7 +384,7 @@ func oauthErrorPage(w http.ResponseWriter, r *http.Request, status int, titleKey
 	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`+
 		`<title>%s</title><style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#222}`+
 		`h1{font-size:1.3rem}</style></head><body><h1>%s</h1><p>%s</p><p><a href="/ui/">%s</a></p></body></html>`,
-		lang, html.EscapeString(title), html.EscapeString(title), html.EscapeString(i18n.T(lang, bodyKey, args...)),
+		html.EscapeString(string(lang)), html.EscapeString(title), html.EscapeString(title), html.EscapeString(i18n.T(lang, bodyKey, args...)),
 		html.EscapeString(i18n.T(lang, "oauth.home")))
 }
 
