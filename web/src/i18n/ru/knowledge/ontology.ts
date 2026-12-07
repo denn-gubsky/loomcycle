@@ -234,6 +234,7 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.suggestion.aRun": "запуск",
   "knowledge.ontology.suggestion.run": "запуск {id}",
   "knowledge.ontology.suggestion.filedOutside": "подано вне запуска",
+  "knowledge.ontology.suggestion.changeAria": "предложение изменения {name}",
   "knowledge.ontology.suggestion.noHeader": "без заголовка",
   "knowledge.ontology.suggestion.schemeSummary": {
     one: "{header} — {count} понятие",
@@ -245,6 +246,10 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.signal.undeclaredType": "тип в употреблении, который не объявляет ни один класс",
   "knowledge.ontology.signal.undeclaredKind": "вид связи в употреблении, который не объявляет ни одна связь",
   "knowledge.ontology.signal.invalidEnds": "утверждения, концы которых этот вид не допускает",
+  "knowledge.ontology.signal.recurringSubject": "субъект, на который ссылается много документов и за которым не стоит ни один экземпляр",
+  "knowledge.ontology.signal.undeclaredField": "поля, которые несут фрагменты класса, но класс их не объявляет",
+  "knowledge.ontology.signal.nearDuplicate": "два элемента, похожие на одно, объявленное дважды",
+  "knowledge.ontology.signal.unused": "давний элемент, который ничто не использует",
   "knowledge.ontology.counts.statements": {
     one: "{count} утверждение",
     few: "{count} утверждения",
@@ -286,6 +291,8 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.change.meaning": "значение: {meaning}",
   "knowledge.ontology.change.directivesNone": "директивы: нет (очищает их)",
   "knowledge.ontology.change.directives": "директивы:",
+  "knowledge.ontology.change.addFields": "добавить поля:",
+  "knowledge.ontology.change.mergeInto": "слить его строки в класс {name}",
   "knowledge.ontology.retire.confirm":
     "Архивировать «{name}»? Все, что его использует, сохраняется и остается доступным для чтения; новое использование невозможно.",
   "knowledge.ontology.retire.with": "Вместе с ним архивируется: {list}.",
@@ -461,6 +468,62 @@ export const knowledgeOntology: Translations<typeof en> = {
   },
   "knowledge.ontology.signals.truncated": "Обрезано на лимите: {list}.",
   "knowledge.ontology.signals.nothing": "Ничего: каждый тип и вид в употреблении объявлен.",
+
+  "knowledge.ontology.maintain.aria": "сигналы сопровождения",
+  "knowledge.ontology.maintain.title": "Что поддерживает онтологию в актуальном состоянии",
+  "knowledge.ontology.maintain.help":
+    "Четыре проверки, по которым kb/ontologist подаёт предложения экземпляров, изменений и архивирования. Они обходят планы онтологии, поэтому читаются по вашему запросу, а не вместе со страницей.",
+  "knowledge.ontology.maintain.load": "Проверить",
+  "knowledge.ontology.maintain.loadAgain": "Проверить снова",
+  "knowledge.ontology.maintain.loading": "Проверка…",
+  "knowledge.ontology.maintain.none": "Сервер не дал сигналов для этого читателя.",
+  "knowledge.ontology.maintain.empty": "Нет.",
+  "knowledge.ontology.maintain.truncated": "Подошло больше, чем показано.",
+  "knowledge.ontology.maintain.col.subject": "документ субъекта",
+  "knowledge.ontology.maintain.col.class": "класс",
+  "knowledge.ontology.maintain.col.field": "поле",
+  "knowledge.ontology.maintain.col.inferred": "выведенный тип",
+  "knowledge.ontology.maintain.col.chunks": "фрагменты",
+  "knowledge.ontology.maintain.col.retire": "архивировать",
+  "knowledge.ontology.maintain.col.mergeInto": "слить в",
+  "knowledge.ontology.maintain.col.match": "совпадение",
+  "knowledge.ontology.maintain.col.overlap": "пересечение полей",
+  "knowledge.ontology.maintain.col.collisions": "коллизии идентичности",
+  "knowledge.ontology.maintain.col.entry": "элемент",
+  "knowledge.ontology.maintain.col.age": "возраст в днях",
+  "knowledge.ontology.maintain.recurring.title": "Повторяющиеся субъекты",
+  "knowledge.ontology.maintain.recurring.help":
+    "Субъекты области тенанта из класса, у которого уже есть экземпляры, на которые ссылается много других документов и за которыми не стоит ни один экземпляр: кандидаты в экземпляры.",
+  "knowledge.ontology.maintain.fields.title": "Необъявленные поля",
+  "knowledge.ontology.maintain.fields.help":
+    "Для каждого класса — поля, которые несут его новейшие фрагменты в области тенанта, но класс их не объявляет, с типом, на который указывают их значения.",
+  "knowledge.ontology.maintain.fields.scanned": {
+    one: "Просмотрен {count} класс.",
+    few: "Просмотрено {count} класса.",
+    many: "Просмотрено {count} классов.",
+    other: "Просмотрено {count} класса.",
+  },
+  "knowledge.ontology.maintain.fields.class": "{class}: прочитано {sampled} из {rows} фрагментов",
+  "knowledge.ontology.maintain.fields.incomplete": "Бюджет исчерпан раньше, чем был просмотрен каждый класс.",
+  "knowledge.ontology.maintain.dup.title": "Почти дубликаты",
+  "knowledge.ontology.maintain.dup.help":
+    "Элементы, похожие на одно, объявленное дважды. Пара классов читается как архивирование одного со слиянием в другой; пары отношений и экземпляров только перечислены.",
+  "knowledge.ontology.maintain.dup.side": "{class} · строки {rows}, зависимые {dependents}",
+  "knowledge.ontology.maintain.dup.relations": "Пары отношений",
+  "knowledge.ontology.maintain.dup.instances": "Пары экземпляров",
+  "knowledge.ontology.maintain.dup.incomplete":
+    "Зависимые не удалось посчитать в каждой области; остающийся класс выбран по его строкам в области тенанта.",
+  "knowledge.ontology.maintain.unused.title": "Неиспользуемые элементы",
+  "knowledge.ontology.maintain.unused.help":
+    "Элементы возрастом не менее 90 дней, на которых план их архивирования не находит ничего, что на них опирается, ни в одной области.",
+  "knowledge.ontology.maintain.unused.checked": {
+    one: "Проверен {count} элемент.",
+    few: "Проверено {count} элемента.",
+    many: "Проверено {count} элементов.",
+    other: "Проверено {count} элемента.",
+  },
+  "knowledge.ontology.maintain.unused.incomplete":
+    "Подсчёт неполный, поэтому ни один элемент не показан: неполный подсчёт не может сказать, что элемент ничто не использует.",
 
   "knowledge.ontology.job.aria": "задание онтологии",
   "knowledge.ontology.job.current": "Задание переименования",

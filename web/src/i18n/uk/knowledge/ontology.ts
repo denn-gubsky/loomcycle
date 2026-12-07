@@ -235,6 +235,7 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.suggestion.aRun": "запуск",
   "knowledge.ontology.suggestion.run": "запуск {id}",
   "knowledge.ontology.suggestion.filedOutside": "подано поза запуском",
+  "knowledge.ontology.suggestion.changeAria": "пропозиція зміни {name}",
   "knowledge.ontology.suggestion.noHeader": "без заголовка",
   "knowledge.ontology.suggestion.schemeSummary": {
     one: "{header} — {count} поняття",
@@ -246,6 +247,10 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.signal.undeclaredType": "тип у вжитку, якого не оголошує жоден клас",
   "knowledge.ontology.signal.undeclaredKind": "вид зв’язку у вжитку, якого не оголошує жоден зв’язок",
   "knowledge.ontology.signal.invalidEnds": "твердження, кінці яких цей вид не допускає",
+  "knowledge.ontology.signal.recurringSubject": "суб’єкт, на який посилається багато документів і за яким не стоїть жоден екземпляр",
+  "knowledge.ontology.signal.undeclaredField": "поля, які несуть фрагменти класу, але клас їх не оголошує",
+  "knowledge.ontology.signal.nearDuplicate": "два елементи, схожі на одне, оголошене двічі",
+  "knowledge.ontology.signal.unused": "давній елемент, який ніщо не використовує",
   "knowledge.ontology.counts.statements": {
     one: "{count} твердження",
     few: "{count} твердження",
@@ -287,6 +292,8 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.change.meaning": "значення: {meaning}",
   "knowledge.ontology.change.directivesNone": "директиви: немає (очищує їх)",
   "knowledge.ontology.change.directives": "директиви:",
+  "knowledge.ontology.change.addFields": "додати поля:",
+  "knowledge.ontology.change.mergeInto": "злити його рядки в клас {name}",
   "knowledge.ontology.retire.confirm":
     "Архівувати «{name}»? Усе, що його використовує, зберігається й лишається доступним для читання; нове використання неможливе.",
   "knowledge.ontology.retire.with": "Разом із ним архівується: {list}.",
@@ -462,6 +469,62 @@ export const knowledgeOntology: Translations<typeof en> = {
   },
   "knowledge.ontology.signals.truncated": "Обрізано на ліміті: {list}.",
   "knowledge.ontology.signals.nothing": "Нічого: кожен тип і вид у вжитку оголошено.",
+
+  "knowledge.ontology.maintain.aria": "сигнали супроводу",
+  "knowledge.ontology.maintain.title": "Що підтримує онтологію в актуальному стані",
+  "knowledge.ontology.maintain.help":
+    "Чотири перевірки, з яких kb/ontologist подає пропозиції екземплярів, змін і архівування. Вони обходять плани онтології, тому читаються на ваш запит, а не разом зі сторінкою.",
+  "knowledge.ontology.maintain.load": "Перевірити",
+  "knowledge.ontology.maintain.loadAgain": "Перевірити знову",
+  "knowledge.ontology.maintain.loading": "Перевірка…",
+  "knowledge.ontology.maintain.none": "Сервер не дав сигналів для цього читача.",
+  "knowledge.ontology.maintain.empty": "Немає.",
+  "knowledge.ontology.maintain.truncated": "Підійшло більше, ніж показано.",
+  "knowledge.ontology.maintain.col.subject": "документ суб’єкта",
+  "knowledge.ontology.maintain.col.class": "клас",
+  "knowledge.ontology.maintain.col.field": "поле",
+  "knowledge.ontology.maintain.col.inferred": "виведений тип",
+  "knowledge.ontology.maintain.col.chunks": "фрагменти",
+  "knowledge.ontology.maintain.col.retire": "архівувати",
+  "knowledge.ontology.maintain.col.mergeInto": "злити в",
+  "knowledge.ontology.maintain.col.match": "збіг",
+  "knowledge.ontology.maintain.col.overlap": "перетин полів",
+  "knowledge.ontology.maintain.col.collisions": "колізії ідентичності",
+  "knowledge.ontology.maintain.col.entry": "елемент",
+  "knowledge.ontology.maintain.col.age": "вік у днях",
+  "knowledge.ontology.maintain.recurring.title": "Повторювані суб’єкти",
+  "knowledge.ontology.maintain.recurring.help":
+    "Суб’єкти області тенанта з класу, що вже має екземпляри, на які посилається багато інших документів і за якими не стоїть жоден екземпляр: кандидати в екземпляри.",
+  "knowledge.ontology.maintain.fields.title": "Неоголошені поля",
+  "knowledge.ontology.maintain.fields.help":
+    "Для кожного класу — поля, які несуть його найновіші фрагменти в області тенанта, але клас їх не оголошує, з типом, на який указують їхні значення.",
+  "knowledge.ontology.maintain.fields.scanned": {
+    one: "Переглянуто {count} клас.",
+    few: "Переглянуто {count} класи.",
+    many: "Переглянуто {count} класів.",
+    other: "Переглянуто {count} класу.",
+  },
+  "knowledge.ontology.maintain.fields.class": "{class}: прочитано {sampled} з {rows} фрагментів",
+  "knowledge.ontology.maintain.fields.incomplete": "Бюджет вичерпався раніше, ніж було переглянуто кожен клас.",
+  "knowledge.ontology.maintain.dup.title": "Майже дублікати",
+  "knowledge.ontology.maintain.dup.help":
+    "Елементи, схожі на одне, оголошене двічі. Пара класів читається як архівування одного зі злиттям у другий; пари відношень і екземплярів лише перелічено.",
+  "knowledge.ontology.maintain.dup.side": "{class} · рядки {rows}, залежні {dependents}",
+  "knowledge.ontology.maintain.dup.relations": "Пари відношень",
+  "knowledge.ontology.maintain.dup.instances": "Пари екземплярів",
+  "knowledge.ontology.maintain.dup.incomplete":
+    "Залежні не вдалося порахувати в кожній області; клас, що лишається, обрано за його рядками в області тенанта.",
+  "knowledge.ontology.maintain.unused.title": "Невикористані елементи",
+  "knowledge.ontology.maintain.unused.help":
+    "Елементи віком щонайменше 90 днів, на яких план їхнього архівування не знаходить нічого, що на них спирається, у жодній області.",
+  "knowledge.ontology.maintain.unused.checked": {
+    one: "Перевірено {count} елемент.",
+    few: "Перевірено {count} елементи.",
+    many: "Перевірено {count} елементів.",
+    other: "Перевірено {count} елемента.",
+  },
+  "knowledge.ontology.maintain.unused.incomplete":
+    "Підрахунок неповний, тому жоден елемент не показано: неповний підрахунок не може сказати, що елемент ніщо не використовує.",
 
   "knowledge.ontology.job.aria": "завдання онтології",
   "knowledge.ontology.job.current": "Завдання перейменування",

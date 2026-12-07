@@ -207,6 +207,7 @@ export const knowledgeOntology = {
   "knowledge.ontology.suggestion.aRun": "a run",
   "knowledge.ontology.suggestion.run": "run {id}",
   "knowledge.ontology.suggestion.filedOutside": "filed outside a run",
+  "knowledge.ontology.suggestion.changeAria": "change proposal {name}",
   "knowledge.ontology.suggestion.noHeader": "no header",
   "knowledge.ontology.suggestion.schemeSummary": {
     one: "{header} — {count} concept",
@@ -217,6 +218,10 @@ export const knowledgeOntology = {
   "knowledge.ontology.signal.undeclaredType": "type in use that no class declares",
   "knowledge.ontology.signal.undeclaredKind": "relation kind in use that no relation declares",
   "knowledge.ontology.signal.invalidEnds": "statements whose ends the kind does not admit",
+  "knowledge.ontology.signal.recurringSubject": "a subject many documents point at that no instance stands for",
+  "knowledge.ontology.signal.undeclaredField": "fields a class’s chunks carry that the class does not declare",
+  "knowledge.ontology.signal.nearDuplicate": "two entries that look like one thing declared twice",
+  "knowledge.ontology.signal.unused": "an old entry nothing uses",
   "knowledge.ontology.counts.statements": { one: "{count} statement", other: "{count} statements" },
   "knowledge.ontology.counts.rows": { one: "{count} row", other: "{count} rows" },
   "knowledge.ontology.counts.documents": { one: "{count} document", other: "{count} documents" },
@@ -242,6 +247,8 @@ export const knowledgeOntology = {
   "knowledge.ontology.change.meaning": "meaning: {meaning}",
   "knowledge.ontology.change.directivesNone": "directives: none (clears them)",
   "knowledge.ontology.change.directives": "directives:",
+  "knowledge.ontology.change.addFields": "add fields:",
+  "knowledge.ontology.change.mergeInto": "merge its rows into the class {name}",
   "knowledge.ontology.retire.confirm": 'Retire "{name}"? Everything that uses it is kept and readable; nothing new may use it.',
   "knowledge.ontology.retire.with": "Retired with it: {list}.",
 
@@ -374,6 +381,59 @@ export const knowledgeOntology = {
   "knowledge.ontology.signals.privateEnds": { one: "{count} pair", other: "{count} pairs" },
   "knowledge.ontology.signals.truncated": "Cut at their limit: {list}.",
   "knowledge.ontology.signals.nothing": "Nothing: every type and kind in use is declared.",
+
+  // MaintainSignals (RFC GQ P7.13): the four signals GET /v1/_ontology?signals=all adds.
+  "knowledge.ontology.maintain.aria": "maintenance signals",
+  "knowledge.ontology.maintain.title": "What keeps the ontology up to date",
+  "knowledge.ontology.maintain.help":
+    "Four checks kb/ontologist files instance, change and retire proposals from. They walk the ontology’s plans, so they are read when you ask, not with the page.",
+  "knowledge.ontology.maintain.load": "Check",
+  "knowledge.ontology.maintain.loadAgain": "Check again",
+  "knowledge.ontology.maintain.loading": "Checking…",
+  "knowledge.ontology.maintain.none": "The server gave no signals for this reader.",
+  "knowledge.ontology.maintain.empty": "None.",
+  "knowledge.ontology.maintain.truncated": "More qualified than are listed.",
+  "knowledge.ontology.maintain.col.subject": "subject document",
+  "knowledge.ontology.maintain.col.class": "class",
+  "knowledge.ontology.maintain.col.field": "field",
+  "knowledge.ontology.maintain.col.inferred": "inferred type",
+  "knowledge.ontology.maintain.col.chunks": "chunks",
+  "knowledge.ontology.maintain.col.retire": "retire",
+  "knowledge.ontology.maintain.col.mergeInto": "merge into",
+  "knowledge.ontology.maintain.col.match": "match",
+  "knowledge.ontology.maintain.col.overlap": "field overlap",
+  "knowledge.ontology.maintain.col.collisions": "identity collisions",
+  "knowledge.ontology.maintain.col.entry": "entry",
+  "knowledge.ontology.maintain.col.age": "age in days",
+  "knowledge.ontology.maintain.recurring.title": "Recurring subjects",
+  "knowledge.ontology.maintain.recurring.help":
+    "Tenant-scope subjects of a class that already has instances, which many other documents point at and no instance stands for: candidates for an instance.",
+  "knowledge.ontology.maintain.fields.title": "Undeclared fields",
+  "knowledge.ontology.maintain.fields.help":
+    "Per class, the fields its newest tenant-scope chunks carry that it does not declare, with the type their values suggest.",
+  "knowledge.ontology.maintain.fields.scanned": {
+    one: "{count} class scanned.",
+    other: "{count} classes scanned.",
+  },
+  "knowledge.ontology.maintain.fields.class": "{class}: {sampled} of {rows} chunks read",
+  "knowledge.ontology.maintain.fields.incomplete": "The budget ran out before every class was scanned.",
+  "knowledge.ontology.maintain.dup.title": "Near duplicates",
+  "knowledge.ontology.maintain.dup.help":
+    "Entries that look like one thing declared twice. A class pair reads as a retire of one merged into the other; relation and instance pairs are only listed.",
+  "knowledge.ontology.maintain.dup.side": "{class} · rows {rows}, dependents {dependents}",
+  "knowledge.ontology.maintain.dup.relations": "Relation pairs",
+  "knowledge.ontology.maintain.dup.instances": "Instance pairs",
+  "knowledge.ontology.maintain.dup.incomplete":
+    "Not every scope’s dependents could be counted; the class kept was chosen by its tenant-scope rows.",
+  "knowledge.ontology.maintain.unused.title": "Unused entries",
+  "knowledge.ontology.maintain.unused.help":
+    "Entries at least 90 days old on which a plan of their retirement finds nothing resting, in any scope.",
+  "knowledge.ontology.maintain.unused.checked": {
+    one: "{count} entry checked.",
+    other: "{count} entries checked.",
+  },
+  "knowledge.ontology.maintain.unused.incomplete":
+    "The count was incomplete, so no entry is listed: an incomplete count cannot say that nothing uses an entry.",
 
   // JobPanel and lib/ontologyJob.ts.
   "knowledge.ontology.job.aria": "ontology job",

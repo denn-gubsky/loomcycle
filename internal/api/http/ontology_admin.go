@@ -204,7 +204,7 @@ type ontologyResponse struct {
 	// names only user and agent scopes use counted rather than named
 	// (ontology_signals_view.go). On GET only, and absent when the op refuses the
 	// caller (a member): it reads every scope of the tenant, too much for every write's
-	// answer.
+	// answer. `?signals=all` adds the four maintain lists (RFC GQ P7.13).
 	Signals *ontologySignalsView `json:"signals,omitempty"`
 }
 
@@ -235,13 +235,20 @@ func (s *Server) handleOntology(w http.ResponseWriter, r *http.Request) {
 	// operator is pinned to its own and the wire value is ignored. An admin with no
 	// focus operates on its own tenant — the same one its own runs use.
 	tenant := s.ontologyTenant(r)
+	// Refused before the read: GET provisions, and a bad parameter should change nothing.
+	want, ok := ontologySignalsParam(r.URL.Query())
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "invalid_signals",
+			`signals takes one value, "all" (the four maintain signals as well); omit it for the default signals`)
+		return
+	}
 
 	resp, err := s.ontologyState(r.Context(), tenant)
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "ontology_unavailable", err.Error())
 		return
 	}
-	resp.Signals = s.ontologySignals(r.Context(), tenant, resp)
+	resp.Signals = s.ontologySignals(r.Context(), tenant, resp, want)
 	writeJSON(w, http.StatusOK, resp)
 }
 

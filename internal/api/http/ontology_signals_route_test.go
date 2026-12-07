@@ -189,3 +189,101 @@ func TestOntologySignalsView_HidesPrivateTypesInEnds(t *testing.T) {
 		t.Error("the view changed the op's answer it was given")
 	}
 }
+
+// opSignalsWith is opSignals asking for the opt-in lists too.
+func (s *Server) opSignalsWith(t *testing.T, mi memInject, want []string) builtin.OntologySignals {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"op": "ontology_signals", "scope": "tenant", "signals": want})
+	res, err := s.ontologyDocument().Execute(s.ontologyDocCtx(context.Background(), mi), b)
+	if err != nil || res.IsError {
+		t.Fatalf("ontology_signals: %v %s", err, res.Text)
+	}
+	var out builtin.OntologySignals
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+		t.Fatalf("decode signals: %v", err)
+	}
+	return out
+}
+
+// getOntologyRaw serves GET /v1/_ontology with the query given, as ctx's caller.
+func (s *Server) getOntologyRaw(ctx context.Context, query string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	s.handleOntology(rec, httptest.NewRequest(http.MethodGet, "/v1/_ontology"+query, nil).WithContext(ctx))
+	return rec
+}
+
+// TestOntologyRoute_SignalsAllCarriesTheNewLists (RFC GQ P7.13): `?signals=all` asks the
+// op for the four maintain signals, and the route carries them as the op answers them.
+func TestOntologyRoute_SignalsAllCarriesTheNewLists(t *testing.T) {
+	s, mi, _ := signalsRouteFixture(t)
+
+	rec := s.getOntologyRaw(context.Background(), "?signals=all&tenant="+mi.Tenant)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d: %s", rec.Code, rec.Body.String())
+	}
+	var got ontologyResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Signals == nil {
+		t.Fatal("GET ?signals=all carries no signals")
+	}
+	sig := got.Signals.OntologySignals
+	if sig.RecurringSubjects == nil || sig.UndeclaredFields == nil || sig.NearDuplicates == nil || sig.UnusedEntries == nil {
+		t.Fatalf("a maintain list is missing: recurring %v fields %v near %v unused %v",
+			sig.RecurringSubjects, sig.UndeclaredFields, sig.NearDuplicates, sig.UnusedEntries)
+	}
+	want := s.opSignalsWith(t, mi, []string{"recurring_subjects", "undeclared_fields", "near_duplicates", "unused_entries"})
+	if !reflect.DeepEqual(sig, want) {
+		t.Errorf("route signals differ from the op's:\nroute %+v\nop    %+v", sig, want)
+	}
+}
+
+// TestOntologyRoute_PlainGetSignalsAreUnchanged: without the parameter the route asks the
+// op exactly what it asked before P7.13, so no maintain list is carried, and any value
+// but `all` is refused 400 invalid_signals rather than read as the default.
+func TestOntologyRoute_PlainGetSignalsAreUnchanged(t *testing.T) {
+	s, mi, _ := signalsRouteFixture(t)
+
+	got := s.getOntology(t, mi.Tenant)
+	if got.Signals == nil {
+		t.Fatal("GET carries no signals")
+	}
+	if !reflect.DeepEqual(got.Signals.OntologySignals, s.opSignals(t, mi)) {
+		t.Errorf("plain GET signals differ from the op's default answer")
+	}
+	rec := s.getOntologyRaw(context.Background(), "?tenant="+mi.Tenant)
+	for _, key := range []string{"recurring_subjects", "undeclared_fields", "near_duplicates", "unused_entries"} {
+		if strings.Contains(rec.Body.String(), `"`+key+`"`) {
+			t.Errorf("a plain GET carries %s: %s", key, rec.Body.String())
+		}
+	}
+
+	for _, q := range []string{"?signals=", "?signals=recurring_subjects", "?signals=ALL", "?signals=all&signals=all"} {
+		rec := s.getOntologyRaw(context.Background(), q+"&tenant="+mi.Tenant)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_signals") {
+			t.Errorf("GET %s = %d %s, want 400 invalid_signals", q, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// TestOntologyRoute_MemberGetsNoMaintainSignals: `?signals=all` reads every scope of the
+// tenant as the default lists do, so a member asking for it gets no signals at all.
+func TestOntologyRoute_MemberGetsNoMaintainSignals(t *testing.T) {
+	s, mi, _ := signalsRouteFixture(t)
+	member := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "m", Scopes: []string{auth.ScopeRunsCreate}})
+	rec := s.getOntologyRaw(member, "?signals=all")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, key := range []string{`"signals"`, "recurring_subjects", "unused_entries"} {
+		if strings.Contains(rec.Body.String(), key) {
+			t.Errorf("a member's read carries %s: %s", key, rec.Body.String())
+		}
+	}
+
+	op := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "o", Scopes: []string{auth.ScopeTenant}})
+	if body := s.getOntologyRaw(op, "?signals=all").Body.String(); !strings.Contains(body, `"unused_entries"`) {
+		t.Errorf("a tenant operator's read carries no maintain signals: %s", body)
+	}
+}
