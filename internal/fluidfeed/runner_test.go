@@ -22,6 +22,10 @@ type fakeStore struct {
 	loseWrite int                               // the next n feed writes lose their compare-and-set
 	onLose    func(*fakeStore)                  // what the winning writer did meanwhile
 	writes    int
+	peeks     int         // ChannelPeek calls
+	claimsAt  []int       // peeks made before each lease claim or renew
+	lists     int         // WorkspaceExposureListFed calls
+	onList    func(n int) // runs at the nth list, outside the lock
 }
 
 func newFakeStore() *fakeStore {
@@ -36,6 +40,13 @@ func eq(a, b *string) bool {
 }
 
 func (s *fakeStore) WorkspaceExposureListFed(ctx context.Context) ([]store.WorkspaceExposure, error) {
+	s.mu.Lock()
+	s.lists++
+	n, hook := s.lists, s.onList
+	s.mu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.WorkspaceExposure
@@ -64,6 +75,7 @@ func (s *fakeStore) WorkspaceExposureClaimFeeds(ctx context.Context, tenantID, i
 	if !ok || !e.Live() || e.FluidFeeds == nil {
 		return false, nil
 	}
+	s.claimsAt = append(s.claimsAt, s.peeks)
 	free := e.FeedLeaseHolder == "" || e.FeedLeaseExpiresAt == nil || !e.FeedLeaseExpiresAt.After(now)
 	if !free && e.FeedLeaseHolder != holder {
 		return false, nil
@@ -106,6 +118,7 @@ func (s *fakeStore) WorkspaceExposureSetFeedWrite(ctx context.Context, tenantID,
 func (s *fakeStore) ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.peeks++
 	at, id, oldest, err := store.DecodeChannelCursor(fromCursor)
 	if err != nil {
 		return nil, err
@@ -342,6 +355,108 @@ func TestPass_AReadPastItsBoundReportsMore(t *testing.T) {
 	}
 	if got := jsonOf(st.data(t, "e1").Values["v"]); got != fmt.Sprint(pageSize*maxPages) {
 		t.Fatalf("v = %s", got)
+	}
+}
+
+// A feed first read with more backlog than one pass may read skips all of
+// it: no message of the backlog reaches the data, and the next message does.
+func TestPass_WithoutReplayABacklogPastOnePassIsSkippedWhole(t *testing.T) {
+	st := newFakeStore()
+	for i := 0; i < 2*pageSize*maxPages+5; i++ {
+		st.publish("c", fmt.Sprintf(`{"v": %d}`, i))
+	}
+	st.addSurface(t, "e1", map[string]string{"m": `{"channel": "c", "pick": "/v", "into": "/v", "replay": false}`})
+	r := newRunner(st)
+	for i := 0; onePass(t, r, st, "e1"); i++ {
+		if i > 5 {
+			t.Fatal("the backlog never drained")
+		}
+	}
+	if v, ok := st.data(t, "e1").Values["v"]; ok {
+		t.Fatalf("a backlog message reached the data: v = %s", jsonOf(v))
+	}
+	if !st.feeds(t, "e1").Feeds["m"].Started {
+		t.Fatal("the feed is not started after its backlog")
+	}
+	st.publish("c", `{"v": -1}`)
+	onePass(t, r, st, "e1")
+	if got := jsonOf(st.data(t, "e1").Values["v"]); got != "-1" {
+		t.Fatalf("v = %s, want the message after the backlog", got)
+	}
+}
+
+// A replaying feed first read with a backlog of exactly what one pass reads
+// still replays the newest message, though the pass that reaches the end
+// reads nothing new.
+func TestPass_ReplayOfABacklogOfExactlyOnePassAppliesTheNewest(t *testing.T) {
+	st := newFakeStore()
+	last := pageSize*maxPages - 1
+	for i := 0; i <= last; i++ {
+		st.publish("c", fmt.Sprintf(`{"v": %d}`, i))
+	}
+	st.addSurface(t, "e1", map[string]string{"m": `{"channel": "c", "pick": "/v", "into": "/v"}`})
+	r := newRunner(st)
+	for i := 0; onePass(t, r, st, "e1"); i++ {
+		if i > 5 {
+			t.Fatal("the backlog never drained")
+		}
+	}
+	if got := jsonOf(st.data(t, "e1").Values["v"]); got != fmt.Sprint(last) {
+		t.Fatalf("v = %s, want %d", got, last)
+	}
+}
+
+// A surface draining a backlog over several passes keeps renewing its
+// lease: a drain longer than the lease must not let another replica in.
+func TestSurface_RenewsTheLeaseWhileABacklogDrains(t *testing.T) {
+	st := newFakeStore()
+	st.addSurface(t, "e1", map[string]string{"m": `{"channel": "c", "pick": "/v", "into": "/v"}`})
+	r := &Runner{Store: st, Bus: channels.NewBus(), Holder: "r1", Renew: time.Millisecond, MinGap: 3 * time.Millisecond, Poll: time.Hour}
+	onePass(t, r, st, "e1")
+	total := 4*pageSize*maxPages + 1
+	for i := 0; i < total; i++ {
+		st.publish("c", fmt.Sprintf(`{"v": %d}`, i))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.surface(ctx, "t", "e1"); close(done) }()
+	waitFor(t, "the drain", func() bool { return jsonOf(st.data(t, "e1").Values["v"]) == fmt.Sprint(total-1) })
+	st.mu.Lock()
+	drained, claims := st.peeks, append([]int(nil), st.claimsAt...)
+	st.mu.Unlock()
+	cancel()
+	<-done
+	for _, at := range claims {
+		if at > 0 && at < drained {
+			return
+		}
+	}
+	t.Fatalf("no renew while the backlog drained (renews after peeks %v, drained at %d)", claims, drained)
+}
+
+// A panic in the scan unwinds Run rather than hanging it on the surfaces it
+// runs, so the supervisor can start the runner again.
+func TestRun_APanicInTheScanEndsRun(t *testing.T) {
+	st := newFakeStore()
+	st.addSurface(t, "e1", map[string]string{"m": `{"channel": "c", "pick": "/v", "into": "/v"}`})
+	st.onList = func(n int) {
+		if n == 2 {
+			panic("scan fault")
+		}
+	}
+	r := &Runner{Store: st, Bus: channels.NewBus(), Holder: "r1", Scan: 20 * time.Millisecond, Poll: time.Hour}
+	done := make(chan any)
+	go func() {
+		defer func() { done <- recover() }()
+		r.Run(context.Background())
+	}()
+	select {
+	case p := <-done:
+		if p != "scan fault" {
+			t.Fatalf("recovered %v", p)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run hung after a panic in its scan")
 	}
 }
 

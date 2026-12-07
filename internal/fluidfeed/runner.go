@@ -137,7 +137,14 @@ func (r *Runner) Run(ctx context.Context) {
 	r.mu.Lock()
 	r.running = map[string]context.CancelFunc{}
 	r.mu.Unlock()
-	defer r.wg.Wait()
+	// The surfaces run under a context Run cancels before it waits for
+	// them: a panic unwinding Run must not wait on loops only the caller's
+	// context ends, or the supervisor never gets to start Run again.
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		r.wg.Wait()
+	}()
 	scan := time.NewTicker(orDefault(r.Scan, DefaultScan))
 	defer scan.Stop()
 	for {
@@ -246,6 +253,14 @@ func (r *Runner) surface(ctx context.Context, tenantID, id string) {
 			// The pass read as much as it may and messages wait: go on
 			// after the gap, with no wake needed.
 			stop()
+			// A drain may outlast the lease: renew it here too when due.
+			select {
+			case <-renew.C:
+				if !r.renew(ctx, tenantID, id) {
+					return
+				}
+			default:
+			}
 			if !r.sleep(ctx, minGap) {
 				return
 			}
@@ -361,7 +376,9 @@ func (r *Runner) pass(ctx context.Context, exp store.WorkspaceExposure) (more bo
 				return false, fmt.Errorf("feed %s: %w", name, err)
 			}
 			more = more || full
-			if !f.Started {
+			// A feed is started once its first read reached the end of
+			// what its channel held, not at a read its bound cut short.
+			if !f.Started && !full {
 				f.Started, changed = true, true
 			}
 			if cursor != "" && cursor != f.Cursor {
@@ -449,7 +466,10 @@ func (r *Runner) note(ctx context.Context, exp store.WorkspaceExposure, n note) 
 // (nil for none) and the cursor after it. A feed never read before skips
 // to the end, keeping the newest message only when it replays; one read
 // before applies the newest of what came since (a burst coalesces, §3.4).
-// full is true when the read stopped at its bound with more to come.
+// full is true when the read stopped at its bound with more to come. A
+// feed never read before whose read stopped there applies nothing yet and
+// keeps its cursor one message short, so the pass that reaches the end
+// still holds the newest message to replay.
 func (r *Runner) read(ctx context.Context, tenantID string, f fluid.StoredFeed) (latest *store.ChannelMessage, cursor string, full bool, err error) {
 	cursor = f.Cursor
 	for page := 0; page < maxPages; page++ {
@@ -460,14 +480,22 @@ func (r *Runner) read(ctx context.Context, tenantID string, f fluid.StoredFeed) 
 		if len(msgs) == 0 {
 			break
 		}
+		before := cursor
+		if len(msgs) > 1 {
+			p := msgs[len(msgs)-2]
+			before = store.EncodeChannelCursor(p.VisibleAt, p.ID)
+		}
 		m := msgs[len(msgs)-1]
 		latest = &m
 		cursor = store.EncodeChannelCursor(m.VisibleAt, m.ID)
+		if page == maxPages-1 && len(msgs) == pageSize {
+			full = true
+			if !f.Started {
+				return nil, before, true, nil
+			}
+		}
 		if len(msgs) < pageSize {
 			break
-		}
-		if page == maxPages-1 {
-			full = true
 		}
 	}
 	if !f.Started && !f.Replays() {
