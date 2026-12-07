@@ -365,7 +365,7 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
 
 **Delivery.** The page's stream (`./_fluid/stream`) reads the exposure row every 500 ms. Beside `event: snapshot` it now sends `event: data` with the whole model, `{"rev", "values"}` (the empty model at `rev` 0 when none is stored): right after the snapshot when the page connects or reconnects, in the same flush, so the page never draws a tree without its data; and again whenever the stored model changes. A data change sends no snapshot, and a tree change no data. The page applies a data frame to the nodes that bind and nothing else: it never rebuilds the tree, moves focus or touches a field the person is typing in.
 
-**Format.** `stat` and `gauge` take `format: {decimals, unit, style}`: `decimals` 0 to 10, `unit` text of at most 16 characters written after the number, `style` `percent` (Intl's: `0.42` is 42 %) or `compact` (`12K`). Numbers are written with `Intl.NumberFormat` in the page's locale (the client's `locale`, else the browser's).
+**Format.** `stat` and `gauge` take `format: {decimals, unit, style}`: `decimals` 0 to 10, `unit` text of at most 16 characters written after the number and a space (so give `"°C"`, not `" °C"`), `style` `percent` (Intl's: `0.42` is 42 %) or `compact` (`12K`). Numbers are written with `Intl.NumberFormat` in the page's locale (the client's `locale`, else the browser's).
 
 **The three types.** All are drawn by the shell itself, in SVG and DOM with no third-party library, in the theme's colours, and send no events. Each animates a change unless the person asked for reduced motion, which draws the new value at once.
 
