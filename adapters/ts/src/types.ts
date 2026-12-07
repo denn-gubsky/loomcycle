@@ -7865,6 +7865,10 @@ export type ScheduledRunHook =
       kind: "channel.publish";
       channel: string;
       payload?: Record<string, unknown>;
+      /** Add the run's final output to the message as `result` (parsed when
+       *  the whole output is one JSON value, else text; at most 64 KiB, past
+       *  that cut with `result_truncated: true`). Off by default. */
+      include_result?: boolean;
     }
   | {
       kind: "mcp.call";

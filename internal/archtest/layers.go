@@ -285,6 +285,10 @@ var layers = []layer{
 			"internal/decisionbuild",
 			"internal/errclassify",
 			"internal/help",
+			// What an on_complete hook hands on of a finished run (RFC HR
+			// P2): reads the run from the store, shared by the scheduler and
+			// the webhook receiver.
+			"internal/hookresult",
 			"internal/lanegate",
 			"internal/lookup",
 			"internal/loop",
@@ -429,6 +433,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/loop", "internal/tools"},
 	{"internal/runner", "internal/loop"},
 	{"internal/scheduler", "internal/errclassify"},
+	{"internal/scheduler", "internal/hookresult"},
 	{"internal/scheduler", "internal/lanegate"},
 	{"internal/scheduler", "internal/loop"},
 	{"internal/scheduler", "internal/runner"},

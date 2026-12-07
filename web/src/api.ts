@@ -2273,6 +2273,7 @@ export interface ScheduleHook {
   // channel.publish:
   channel?: string;
   payload?: Record<string, unknown>;
+  include_result?: boolean;
   // mcp.call:
   server?: string;
   tool?: string;

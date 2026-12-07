@@ -538,7 +538,11 @@ func (s *Scheduler) dispatchFanoutHooks(ctx context.Context, scheduleName string
 		}
 		hookDef := def
 		hookDef.TenantID = tenant
-		s.dispatchHooks(ctx, scheduleName, hookDef, b.lastRunID, "")
+		// No include_result here: a tenant's fan-out is many runs (one per
+		// pass), and lastRunID only correlates the message with one of them.
+		// Publishing that run's answer would present one pass's output as the
+		// tenant's whole consolidation.
+		s.dispatchHooks(ctx, scheduleName, hookDef, b.lastRunID, "", false)
 	}
 }
 
