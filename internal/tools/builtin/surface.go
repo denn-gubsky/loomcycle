@@ -455,7 +455,10 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 			return s.newData(values, cur.Rev)
 		})
 		if !ok {
-			return refusal
+			// The tree is already stored: say so, or the agent would take
+			// the whole render as refused and patch against the old rev.
+			class, detail := refusalParts(refusal)
+			return workspaceRefusal(class, fmt.Sprintf("%s (the tree was rendered at rev %d; the data was not written)", detail, next.Rev))
 		}
 		out["data_rev"] = d.Rev
 	}

@@ -226,6 +226,30 @@ func storedText(p *string) string {
 	return *p
 }
 
+// dataLosingStore loses every data compare-and-set.
+type dataLosingStore struct{ store.Store }
+
+func (dataLosingStore) WorkspaceExposureSetData(context.Context, string, string, *string, *string) (bool, error) {
+	return false, nil
+}
+
+// A render whose data cannot be written after its tree was says the tree
+// moved, so the agent does not patch against the old revision.
+func TestSurface_RenderWhoseDataFailsSaysTheTreeWasRendered(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+statTree+`}`)
+	f.surface.Store = dataLosingStore{f.st}
+	res := f.surfaceCall(t, ctx, `{"op":"render","workspace":"game","tree":`+statTree+`,"data":{"a":1}}`)
+	if refusalClass(res) != "conflict" || !strings.Contains(res.Text, "rendered at rev 2") {
+		t.Fatalf("render with unwritable data: %s", res.Text)
+	}
+	if tr, _ := f.storedTree(t, ctx, "game"); tr.Rev != 2 {
+		t.Errorf("the tree is at rev %d, want 2", tr.Rev)
+	}
+}
+
 // A data write that loses its compare-and-set re-reads and applies its ops
 // again on top of the other writer's: neither write is lost. With a base_rev
 // the re-read finds the data moved and refuses stale_rev instead.
