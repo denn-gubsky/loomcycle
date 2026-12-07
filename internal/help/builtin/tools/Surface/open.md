@@ -15,11 +15,14 @@ runs in the workspace.
 - `kind` — `page` (the default) or `panel`.
 - `idle_timeout_s` — the page's own idle timeout.
 - `transition` — how the first tree appears, as for `render`.
+- `data` — the data model's first values, which the tree's `from`
+  bindings show (help topic Surface, "Live data").
 
 ## Returns
 
-`{workspace, exposure_id, base_path, rev, channels, listening}`. `rev`
-is the tree's revision: 1 with a tree, 0 without.
+`{workspace, exposure_id, base_path, rev, data_rev, channels, listening}`.
+`rev` is the tree's revision: 1 with a tree, 0 without; `data_rev` the data
+model's: 1 with `data`, 0 without.
 
 ## Limits
 
