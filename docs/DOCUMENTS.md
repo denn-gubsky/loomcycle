@@ -1466,7 +1466,7 @@ The tenant ontology is one Document in the tenant scope that says what the tenan
 
 ### Sections and their shape
 
-The document's title is the root chunk. Each heading under it (a `##` in Markdown) is a **section** when its **first** directive is `@section <kind>`, with kind `classes`, `relations`, `schemes`, `instances` or `review` (case-insensitive). Everything nested under a section means what the section says. A heading with no `@section` line is a class, which is how an ontology written before sections reads: a flat list of entity types still works unchanged. A second section of one kind, or an unknown kind, is read as a class and reported as an issue.
+The document's title is the root chunk. Each heading under it (a `##` in Markdown) is a **section** when its **first** directive is `@section <kind>`, with kind `classes`, `relations`, `schemes`, `instances`, `review` or `measures` (case-insensitive). Everything nested under a section means what the section says. A heading with no `@section` line is a class, which is how an ontology written before sections reads: a flat list of entity types still works unchanged. A second section of one kind, or an unknown kind, is read as a class and reported as an issue.
 
 **Directive syntax.** A directive is a line `@name value`, or a bullet ``- `@name` value — note``. The name is case-insensitive; the value keeps its case and spacing. On a bare line the value is the whole rest of the line, so never put a note after a pattern. A bare line inside a ```` ``` ```` fence or indented four spaces is an example and is not read; a bullet directive is read even inside a fence. The first prose line of an entry (not a directive, bullet or heading) is its `meaning`.
 
@@ -1477,20 +1477,22 @@ The document's title is the root chunk. Each heading under it (a `##` in Markdow
 
 **Relations** (`@section relations`). Each heading is a relation kind; a nested heading is a sub-kind, so a filter or walk for the parent includes it. Names read best as `lower_snake_case` (advisory; a kind is stored exactly as written). Declaring the section, even empty, switches the vocabulary on: the runtime's reserved kinds (`about`, `supersedes`, `references`, `mentions`, `derived_from`, `supported_by`), the standard seed kinds (`cites`, `based_on`, `amends`, `implements`, `related`, …) and the tenant's own. A tenant entry named like a seed kind replaces it (a top-level one keeps the seed's parent); one named like a reserved kind only groups the sub-kinds under it, its directives ignored. Only the tenant's own kinds (declared, or adopted on the Ontology page) are listed in the extraction prompt. Once the section is in force, a person's `link_chunks` that breaks it is refused (`kind_not_declared`, `domain_range_violation`, `characteristic_violation`, `qualifier_violation`); every other writer's statement is filed with `ontology_valid: false` and `warnings`.
 
-**Schemes** (`@section schemes`). Each heading is a concept scheme (topics, a priority ranking, a file plan); each heading under a scheme is a concept, and a nested concept is narrower than its parent. Concepts inherit nothing and carry no fields (a field bullet is reported). Confirming gives each concept the tag `<scheme>/<path>`: each segment lowercased with its words joined by `-`, and a `/` in a title read as a space, e.g. `topics/security/access-control`. A document is classified under a concept by carrying its tag (or, in the tenant scope, by a `subject` statement), and `concept` / `concept_prefix` on `search` and `related` find it. A scheme's header (`@domain`, `@projects`, `@origin`, `@source`, `@version`) and a concept's `@focus` are in the directive table.
+**Schemes** (`@section schemes`). Each heading is a concept scheme (topics, a priority ranking, a file plan); each heading under a scheme is a concept, and a nested concept is narrower than its parent. Concepts inherit nothing and carry no fields (a field bullet is reported). Confirming gives each concept the tag `<scheme>/<path>`: each segment lowercased with its words joined by `-`, and a `/` in a title read as a space, e.g. `topics/security/access-control`. A document is classified under a concept by carrying its tag (or, in the tenant scope, by a `subject` statement), and `concept` / `concept_prefix` on `search` and `related` find it. A scheme's header (`@domain`, `@projects`, `@origin`, `@source`, `@version`) and a concept's `@focus` are in the directive table. A scheme may keep its concepts in a separate **scheme document** named by `@document <document id>`; see "Scheme documents (RFC GM P1.5)".
 - **Depth.** Concepts nest up to eight levels below their scheme; a deeper one is flattened onto level eight and the scheme reports an issue. Markdown has six heading levels and the title, the section and the scheme use three of them, so one Markdown document holds three concept levels. Make deeper concepts with `create_chunk` or `move_chunk`, or with `import_md` under a parent chunk (`document_id` and `parent_id`). `export_md` writes every level below the sixth as `######`, so re-importing that export flattens them.
 
 **Instances** (`@section instances`). Each heading is one real thing: an organisation, a unit, a post. `@a <class>` says what it is, and the class must be in force, or the instance is reported and never adopted. A nested heading is another instance, related to its parent by the parent's `@nesting` kind. Any directive that is not an instance directive or another section's is read as a relation kind: `@reports_to Head of Security` declares a `reports_to` statement to the instance titled `Head of Security`, and whether the kind is in force is checked when the statement is written. So a misspelt directive here becomes a relation of a kind nobody declared. Confirming adopts each instance as a tenant subject; renaming one keeps its identity, removing one never deletes the subject. Field bullets are reported and ignored.
 
 **Review** (`@section review`). Each list item is one rule (`accept`, `reject`, `judge`, `human`), plus optional `judge_floor: <0..1>` and `judge_audit: <0..1>` lines; see [review policies](#review-policies). Fail closed: one unreadable rule, or a chunk nested under the section, leaves the whole policy unapplied.
 
+**Measures** (`@section measures`). Each heading is one declared measure: a number taken on a scheme's nodes per period from its members' factors. Its directives are in "Measures (RFC GM P8)". Any issue in a measure, a chunk nested under it included, takes that measure alone out of force; the rest of the section and the ontology stay in force.
+
 ### Directive reference
 
-Every directive this build reads. *Inherited* means a subclass takes its nearest ancestor's value when it declares none. An unknown directive, or one used in the wrong section, is reported in that entry's `issues` and ignored; the entry itself stays in force.
+Every directive this build reads. *Inherited* means a subclass takes its nearest ancestor's value when it declares none. An unknown directive, or one used in the wrong section, is reported in that entry's `issues` and ignored; the entry itself stays in force. The exception is a measure: there an unknown directive takes the measure out of force (see "Measures (RFC GM P8)", which lists the measure directives).
 
 | Directive | Goes on | Value | Inherited | What reads it | Misuse |
 |---|---|---|---|---|---|
-| `@section` | a top-level heading, as its first directive | `classes` · `relations` · `schemes` · `instances` · `review` | — | the ontology reader | unknown kind or a second section of one kind: read as a class, issue |
+| `@section` | a top-level heading, as its first directive | `classes` · `relations` · `schemes` · `instances` · `review` · `measures` | — | the ontology reader | unknown kind or a second section of one kind: read as a class, issue |
 | `@version` | the root | any | — | nothing (informational; the version in force is the root chunk's revision) | — |
 | `@memory_scope` | an entity type | `user` · `tenant` | yes | the memory writer: where facts about things of this type are stored | another value: the type stays in force but places nothing, issue |
 | `@identity` (bare) | a class | none | yes | the title is the natural key, when no field is marked `@identity`; a second chunk with the same key is refused (`identity_collision`) | — |
@@ -1517,6 +1519,7 @@ Every directive this build reads. *Inherited* means a subclass takes its nearest
 | `@auto_assert` | a relation kind | none | — | without a Review section: `accept kind:<kind> method:rule:* when quotes:resolved` | with a Review section: does not apply, issue |
 | `@render` | a scheme | none | — | lists the scheme's concepts in the extraction prompt | — |
 | `@ordered` | a scheme | none | — | a concept's position is its `rank` | — |
+| `@document` | a scheme | a document id (never a Path) | — | the scheme's concepts live in that scheme document, which is then guarded like the ontology (see "Scheme documents (RFC GM P1.5)") | a Path value or an invalid target: not followed, issue; on a proposal: never followed |
 | `@domain` | a scheme | one line of text | — | reported (`schemes[].domain`): the knowledge domain the taxonomy covers | given twice: the last applies, issue |
 | `@projects` | a scheme | class names separated by `,` (repeatable) | — | reported (`schemes[].projects`): the classes whose things the scheme arranges — document, entity or fact classes, subclasses included; without it, every document class | a class that does not exist: ignored, issue |
 | `@origin` | a scheme | `adopted` · `declared` · `generated` | — | reported: a published scheme taken over, one the tenant wrote, or one generated from the corpus | another value: ignored, issue |
@@ -1895,6 +1898,125 @@ The answer's `matches` says whether the content version afterwards equals the re
 
 **Rolling back from the Web UI.** On the Releases tab an operator sees **roll back to this release** on each release. It plans the rollback first and shows every change it would make (op, entry, risk, and what each one stales or destroys), with a warning when the risk is not none. Nothing is written until you press **Apply rollback**, which sends the plan's fingerprint. If the ontology changed in the meantime, the page plans again and shows the new plan for you to confirm; it never applies that plan on its own. If another write interrupts the rollback, the page lists what was applied: roll back again to finish. When it is done, the page shows the release the rollback took, and why the content version differs when it does. A class rename in a rollback starts a rename job, which appears in the job panel. Members see the releases but not the control.
 
+### Competency questions (RFC GQ P7)
+
+A tenant ontology can carry the questions its knowledge base must keep answering, and say which documents answer each one. Running them tells an operator whether search still finds those documents, and whether a planned change would cut one off.
+
+**Writing them.** Questions live in their own section of the ontology document: a chunk whose body is `@section questions`. Under it, each question is a chunk whose title is the question and whose body has one or more `@expect` lines naming a document that answers it:
+
+```
+## Questions
+@section questions
+
+### Which rule decides who approves leave?
+@expect path /kb/policies/leave
+@expect key Policy:leave-approval
+```
+
+- `@expect path <Path>`: the document at that Path name.
+- `@expect key <identity key>`: the document of the chunk with that identity key. A key under a class's former name (`@renamed_from`) still resolves, so a rename never breaks a question.
+- `@expect work <work key>#<anchor>`: a part of an edition-tracked work, by its anchor or stable id. The anchor is read, never assigned, so a work whose anchors are not assigned yet reads as unresolved until `resolve_anchor` or a reimport runs.
+
+A chunk with no `@expect` and with children is a group heading; groups only nest. Each question carries its own issues, never the ontology's: a chunk with no `@expect` and no children, an unknown form, a chunk id given as a source, `work` without `#anchor`, any other directive (`@locked`, `@as_of`, a status word), a proposed or rejected chunk under the section, and chunks below depth 8. At most 200 questions and 10 `@expect` lines per question are read; the rest are cut, with an issue.
+
+Questions are not entries. Editing or deleting one needs no plan, they are outside the content version, and releases copy them but never compare or restore them. They do move the plan fingerprint, so editing a question stales open plans. Agents cannot write them: `propose_entity` takes no questions section.
+
+**Who sees them.** Questions never reach a prompt render or the ontology issues shown to agents. Off the operator plane every Document read of the tenant scope withholds the whole Questions subtree: search, related, graph_recall, query_chunks (raw SQL included, answered through per-statement views without those rows), graph_snapshot, get_chunk, lineage, export_md, export_canvas, edges and annotations. A withheld chunk reads as one that does not exist. If the ontology cannot be read, every chunk of the ontology document is withheld from that call. On the operator plane they read as any chunk.
+
+**Running them on a plan.** Add `run_questions: true` to a plan. With it, `changes` may be empty, which runs the ontology as it stands under the same fingerprint; without it an empty change list is still refused.
+
+| Plan | HTTP | MCP `ontology` | gRPC | TS · Python |
+|---|---|---|---|---|
+| run the questions | `POST /v1/_ontology/plan` `{"changes", "run_questions": true}` | `plan` with `run_questions` | `PlanOntologyRequest.run_questions`, answer `PlanOntologyResponse.questions` | `planOntology(changes, {runQuestions: true})` · `plan_ontology(changes, run_questions=True)` |
+
+For each question, in document order, its sources are resolved and its title is searched in the tenant scope with the in-process backend: 50 chunks, no rerank, every ontology document left out, folded to documents in rank order.
+- `pass`: a resolved source is among the first 10 documents.
+- `fail`: some source resolved, and none is among the 10.
+- `unresolved`: no source resolved. A source naming nothing, a folder or an ontology document is an issue on that source, not a failure.
+- `not_run`: there is no embedder, or the questions' 20-second budget ran out (`complete: false`).
+
+Under the planned changes, only retires and deletes count, including what a `proposal` or `release` op expands to. A source is `out_of_force` when its document's type is a retired or deleted class (a subclass or a former name included), or it is the subject document of a retired or deleted instance. `would_fail` is true when the question passes now and every source in the first 10 is out of force. That is a dependency verdict: a retired class's documents stay searchable, and the answer's `note` says so.
+
+The `questions` block has the counts `ran`, `pass`, `fail`, `unresolved` and `not_run`, plus `complete`, `top_documents` (10), `backend`, `unavailable` and `issues`. Per question it gives `chunk_id`, `question`, `groups`, `result`, `sources` (each with `form`, `value`, `document_id`, `rank` and `issue`), `out_of_force` and `would_fail`. It returns no document titles and stores nothing.
+
+**Running them around an accept or a rollback.** Accepting a change proposal and rolling back to a release take `run_questions` too. The questions are run before the write and again after it, each under its own 20-second budget and outside the write's own budget and lock. The answer's `questions_run` has `before`, `after` and `stopped_passing`: the questions that passed before and do not after, each with its result after (`fail`, `unresolved`, `not_run`, or `absent` when it left the section). A `note` says when an ontology job (a rename, re-tag or merge) is still unfinished, so `after` is the state before the job's remaining work. A refused or partly applied write answers no `questions_run`. If the run before fails, the write is refused with nothing written.
+
+| Write | HTTP | MCP `ontology` | gRPC | TS · Python |
+|---|---|---|---|---|
+| accept a change or retire proposal | `POST /v1/_ontology/proposals` `{"chunk_id", "action": "accept", "plan_fingerprint", "run_questions"}` | `accept` (`chunk_id`, `plan_fingerprint`, `run_questions`) | `AcceptOntologyChange` | `acceptOntologyChange(chunkId, {planFingerprint, runQuestions})` · `accept_ontology_change(chunk_id, plan_fingerprint=, run_questions=)` |
+| roll back | `POST /v1/_ontology/rollback` `{"seq", "plan_fingerprint", "run_questions"}` | `rollback` with `run_questions` | `ApplyOntologyRollbackRequest.run_questions`, answer `questions_run` | `rollbackOntology(seq, fp, {runQuestions})` · `rollback_ontology(..., run_questions=)` |
+
+The accept on MCP, gRPC and Python takes change and retire proposals only, and answers `{tenant, change_accepted, questions_run}`; another kind is refused `not_a_change_proposal`. Over HTTP (and so TS) the route accepts every kind as before, and answers with the ontology state; `run_questions` with `action: reject` is refused. The accept is an operator's: a tenant operator for its own tenant, an admin for any. Its refusals carry HTTP's codes: on gRPC `not_a_proposal` is `NOT_FOUND`; `invalid_proposal` and `not_a_change_proposal` are `INVALID_ARGUMENT`; `not_pending`, `entry_locked`, `rename_job_pending`, `target_changed`, `plan_required`, `plan_stale` (with `metadata.fingerprint`) and `partially_applied` (with `metadata.applied`) are `FAILED_PRECONDITION`.
+
+### Reading the declared questions (RFC GQ P7.3)
+
+An operator reads the questions as declared, without running them, in two places:
+
+| Read | How | Answer |
+|---|---|---|
+| Document tool | `describe_ontology` with `with_questions: true` | `questions` and `question_issues` beside the rest of the ontology |
+| HTTP | `GET /v1/_ontology` | `questions` and `question_issues`, to an operator only |
+
+Each question gives `chunk_id`, `question`, `groups` (the group headings above it, outermost first), `sources` (each `@expect` as written: its `form` and `value`, and for a `work` source its `work_key` and `anchor`) and its own `issues`. `question_issues` holds the section's own issues, such as a `@locked` header. Nothing is resolved or searched; run them on a plan for that.
+
+- **Operators only.** `with_questions` is answered on the operator plane alone. From inside a run, or for a member, it is refused with a permission error. A member's `GET /v1/_ontology` carries neither field.
+- **Without the flag** `describe_ontology` lists no questions and no question issues, and off the operator plane `questions` is not among the listed `sections` either. An ontology with no Questions section answers as before.
+- **Not with paging.** `with_questions` together with `scheme` (the concept paging of a large scheme) is refused, as `with_counts` is.
+
+The ontology console's Questions tab reads them from `GET /v1/_ontology`.
+
+### Questions and large schemes in the console (RFC GQ P7.6)
+
+**Competency questions.** When the ontology document declares a Questions section, an operator sees a **questions** tab on the Ontology page. It lists each question under its group headings, with the documents it expects (its `@expect` lines) and any problem the runtime found in it or in the section. **Run now** plans no change with `run_questions` (`{"changes": [], "run_questions": true}`): it searches the tenant scope for every question, leaving the ontology's own documents out, and checks whether an expected document is among the first results. Nothing is written or stored. Each question is marked *pass*, *fail*, *unresolved* (none of its expected documents could be found) or *not run*. Each expected document shows its place among the results, and its id links to the document. A run that could not finish, for example with no embedder configured, says so rather than reporting a partial result as whole.
+
+The questions also guard changes. When questions are declared, planning a retire, accepting a proposal or rolling back to a release asks `run_questions` too. The plan names every question that rests on what the change takes out of force, and highlights those that pass now and would stop passing. After an accept or a rollback, the page compares the questions before and after the write and lists any that stopped passing. A direct retire through the document editor shows the would-fail lines in its confirmation, with no before-and-after comparison. A member sees none of this: questions are the operator's.
+
+**Large schemes.** A concept scheme of more than 500 concepts is first shown with its first 500 ("500 of 1,240 shown"). **Load more concepts** reads the next page from `GET /v1/_ontology/schemes/concepts` with `after`. If the ontology changed between pages (`409 cursor_stale`, or a different `content_version`), the scheme is read again from its first concept, so its concepts never mix two editions. Loaded pages last until the page next reads the ontology. The TS client reads the same route with `getOntologySchemeConcepts`.
+
+### Maintain signals on the Health tab (RFC GQ P7.13)
+
+**Health tab: maintain signals.** Besides what the corpus uses and the ontology does not declare, the Health tab can show the four signals kb/ontologist uses to maintain an ontology in force. They are read on request: press **Check**. The read walks a plan per old entry, so the page never runs it on load. The tab is always shown to an operator, with no count or warning when nothing is found.
+
+- *Recurring subjects* are tenant-scope subjects of a class that already has instances, which at least three other documents point at and no instance stands for. They are candidates for an instance.
+- *Undeclared fields* lists, per class, the fields its newest tenant-scope chunks carry that the class does not declare, with the type their values suggest.
+- *Near duplicates* pairs classes whose names normalise to one word or match an `@alt`. Each pair is shown as a retire of one class merged into the other, with each side's rows and dependents. Relation and instance pairs are only listed.
+- *Unused entries* are entries at least 90 days old on which a plan of their retirement finds nothing resting. When the count could not cover every scope, none is listed, and the card says why.
+
+Every card shows ids, names and counts only. A proposal kb/ontologist files from one of these signals shows its signal, the quotes it rests on, the fields a class edit would add or the class a retire would merge into, and the run that filed it.
+
+**API.** `GET /v1/_ontology?signals=all` (operator only) adds `recurring_subjects`, `undeclared_fields`, `near_duplicates` and `unused_entries` to `signals`, exactly as Document `op=ontology_signals` answers them when `signals` names all four. Without the parameter the answer is unchanged. Any other value is refused with `400 invalid_signals` before the read. A member's answer carries no `signals`.
+
+### Maintaining the ontology: signals, proposals and class merges (RFC GQ P7)
+
+Once an ontology is confirmed, the corpus keeps moving. Four opt-in signals on `ontology_signals` say where the ontology no longer fits it, four proposal shapes carry the fix to a reviewer, and a `class_merge` job folds one class into another.
+
+**The signals.** Ask for them by name: `ontology_signals` with `signals: ["recurring_subjects", "undeclared_fields", "near_duplicates", "unused_entries"]`, any subset. With no `signals` (or `[]`) the answer is exactly as before, and so is every GET `/v1/_ontology`, which runs the plain op. An unknown name is refused. Access is the op's: the operator plane, or a run granted `ontology`. Each list carries ids, counts and entry or field names only, never a title, body, field value or identity value, and the op writes and provisions nothing. Every threshold below is a starting value, not a measured one.
+
+| Signal | Lists | Floor and limits |
+|---|---|---|
+| `recurring_subjects` | `subjects: [{document_id, root_chunk_id, class, documents, statements}]`: tenant-scope subject documents of a class in force that some non-retired instance already names in `@a`, and that no instance stands for yet. Left out: a subject tagged `ontology-instance`, keyed by an instance's `registry_key` (or the key adoption would derive), named like an instance or its `@alt`, or bound to a user. | Live statements from at least 3 other documents (the ontology's own documents never count); at most 20 |
+| `undeclared_fields` | Per class in force with at least 5 tenant-scope chunks, the field names its newest 200 chunks carry that the class neither declares nor inherits, and that the runtime does not write itself; each with an inferred type (`number`, `date` or `text`). | A field on at least 5 chunks, in at least 2 documents and at least 20% of the sample; at most 50 classes, those with the most rows first; `complete: false` when the budget ran out |
+| `near_duplicates` | Pairs of leaf classes in force whose names normalise to one word (case, punctuation and a plural `-s`/`-ies` aside) or one is the other's `@alt`, both with tenant-scope rows, and with a field overlap of at least 0.5 or a shared identity value. Each pair is `{retire, merge_into}`: the survivor has more dependents, then is the older entry. Identity collisions are counted. Relation pairs and instance pairs are listed only, never proposed. | At most 20 pairs |
+| `unused_entries` | `entries: [{chunk_id, kind, age_days}]`: classes, relations and instances (never concepts) at least 90 days old that nothing uses, counted by retire plans in batches of 50. Left out: locked, seed-named, adopted and retired entries, and those with a child in force. | Listed only when the count is complete and every count is 0; an incomplete walk lists none; at most 20 |
+
+The fields the runtime writes itself (`RuntimeChunkFields`) are never counted as undeclared. They are `classification`, `principal`, `provenance`, `merged_into`, `_remote`, `aliases`, the ontology's proposal marks, `registry_key`, and an image's `kind`, `media_type`, `size` and `filename` (set by `set_asset`, and kept when an image chunk is re-typed to a class).
+
+**The proposal shapes.** Each signal has a proposal an operator rules on like any other, through the plan and the accept.
+- A change proposal (`propose_entity` with `change`) may carry `signal` (`undeclared_field` on an edit, `near_duplicate` or `unused` on a retire), up to 5 `evidence` quotes (each must occur in its tenant-scope chunk) and `filed_by`. A change filed without them is stored exactly as before.
+- **`add_fields`** on a class edit: `[{name, type}]`, type `text`, `number` or `date`. A field the class already has (its own or inherited), a reserved field or a field named twice is refused (`field_exists` for the first). The accept appends the field lines and keeps the rest of the class. Accepting fields on a class that had none turns on field warnings for it.
+- **`merge_into`** on a class retire names the survivor, by chunk id or name. Both classes must be in force, not retired, different and leaves. This is checked when filed and again on accept.
+- **An instance add** (`section: instances`) with `meaning`, `evidence` or `signal: recurring_subject` files a structured proposal whose only directive is `@a`, equal to its parent class. On accept the body is `@a <class>` above the meaning, never the evidence. A plain instance add files as before.
+
+A run files at most 10 open proposals, entry and change proposals counted together.
+
+**Merging two classes.** Accepting a retire with `merge_into` merges the class into its survivor; it never just retires it. The plan shows it as `{"op": "merge", "entry": B, "into": A}` with a `class_merge` job block: the rows per step and the identity collisions in every scope. A merge is never risk `none`. Plan it directly on any transport (`into` on HTTP and MCP changes, gRPC `OntologyChange.into`, TS `OntologyMergeChange`, a Python change dict). A relation or instance merge is refused `listed_only`; merge two subjects with `merge_subjects` instead.
+
+The accept, under the plan's fingerprint:
+1. plans the merge again, and refuses it on any collision or an incomplete count (`rename_job_pending`). Merge the colliding subjects first.
+2. retires B. From then on no new row may be typed B, in any scope (`entry_retired`).
+3. runs the job, which moves every stored row from B (and B's former name) to A exactly as a class rename does: types, identity and subject keys (with aliases), ontology mentions, annotations, statistics and classification records. It runs in slices under the `ontology-rename` lease and is resumed like a rename (`GET /v1/_ontology/job`, `POST /v1/_ontology/job/resume`).
+4. finishes. If A has no `@renamed_from`, B's entry is deleted and `@renamed_from B` is written on A, so writes under B resolve to A (`alias: written` on the job). Otherwise B stays as a retired tombstone (`alias: not_written`). Either way the job takes an `apply` release.
+
 ### Node statistics — `node_stats` (RFC GM)
 
 Each node of the tenant's taxonomy — every concept of every scheme, and every document class — can carry statistics about the documents filed under it. `Document op=node_stats` keeps them; `describe_ontology` with `with_stats: true` reads them.
@@ -2087,5 +2209,3 @@ naming layer.
 versioned chunks — prose in Memory, structure in SQL Memory, named in the Path
 tree — so agents and humans can co-author and query a document the way they
 query a database, not diff a blob.
-
-
