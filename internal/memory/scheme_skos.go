@@ -56,12 +56,18 @@ type skosReader struct {
 // warning. scheme picks one skos:ConceptScheme by IRI or label when the file holds more
 // than one. The proposal is not Checked here; its header is left to the caller.
 func ParseSKOS(data []byte, lang, scheme string) (SchemeProposal, []string, error) {
+	return ParseSKOSWithin(data, lang, scheme, SchemeProposalMaxConcepts)
+}
+
+// ParseSKOSWithin is ParseSKOS refusing more than max concepts in place of
+// SchemeProposalMaxConcepts (import_scheme into a scheme document, RFC GM P1.5).
+func ParseSKOSWithin(data []byte, lang, scheme string, max int) (SchemeProposal, []string, error) {
 	r := &skosReader{dec: xml.NewDecoder(bytes.NewReader(data)), nodes: map[string]*skosNode{}}
 	r.dec.Strict = true
 	if err := r.read(); err != nil {
 		return SchemeProposal{}, nil, err
 	}
-	return r.proposal(lang, scheme)
+	return r.proposal(lang, scheme, max)
 }
 
 func (r *skosReader) read() error {
@@ -292,7 +298,7 @@ func (w *skosWarnings) list() []string {
 	return out
 }
 
-func (r *skosReader) proposal(lang, want string) (SchemeProposal, []string, error) {
+func (r *skosReader) proposal(lang, want string, max int) (SchemeProposal, []string, error) {
 	var w skosWarnings
 	var schemes, concepts []*skosNode
 	for _, n := range r.nodes {
@@ -351,9 +357,9 @@ func (r *skosReader) proposal(lang, want string) (SchemeProposal, []string, erro
 		}
 	}
 	in := r.members(s, concepts, parentsOf, len(schemes) > 1)
-	if len(in) > SchemeProposalMaxConcepts {
+	if len(in) > max {
 		return SchemeProposal{}, nil, fmt.Errorf("%w: the scheme has %d concepts, over the limit of %d per proposal",
-			ErrSchemeTooLarge, len(in), SchemeProposalMaxConcepts)
+			ErrSchemeTooLarge, len(in), max)
 	}
 	parent := map[string]string{}
 	for _, c := range concepts {
