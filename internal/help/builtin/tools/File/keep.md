@@ -25,6 +25,12 @@ The runtime records the copy's provenance: this run as its writer, and, when
 the inbox file is a person's unchanged upload, that upload. `stat` on the
 copy reports it (see `File/stat`).
 
+After the run, the person your run is for can download a copy kept in a
+dynamic volume (or in a static volume the operator opened to downloads) at
+`GET /v1/volumes/<name>/files/<path>`: only that person, as the copy's
+writer, and the operators. Link the person to the `ref`, not to the inbox
+file, which is gone when the run ends.
+
 ## Errors
 
 - You do not hold the Write tool (keep writes into a volume as Write would).

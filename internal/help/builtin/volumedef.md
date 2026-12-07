@@ -142,6 +142,15 @@ one — `volumes: [repo-a]` in its AgentDef. Run-start resolves the name
 file/exec tools confine to its root. Spawn confinement is unchanged: a
 sub-agent's volumes are the narrow-only intersection with the parent's.
 
+## Downloading its files
+
+A client reads a file of a dynamic volume back over
+`GET /v1/volumes/<name>/files/<path>`, after the run that wrote it ended.
+Only the file's writer (the user whose run kept, copied or rendered it
+there) and the tenant's operators may; anyone else is told the file does
+not exist. A file written by Write or Edit has no writer on record and is
+the operators' alone.
+
 ## Snapshots
 
 A snapshot carries each persistent dynamic volume's name and mode, never
