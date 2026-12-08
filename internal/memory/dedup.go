@@ -178,6 +178,61 @@ func mergeProvenance(retained json.RawMessage, dup store.MemorySearchEntry) json
 	return retained
 }
 
+// mergedEnvelope is mergeProvenance's envelope, read back.
+type mergedEnvelope struct {
+	Value      json.RawMessage `json:"value"`
+	MergedFrom []struct {
+		Key   string          `json:"key"`
+		Value json.RawMessage `json:"value"`
+	} `json:"merged_from"`
+}
+
+// MergedFromKeys returns the keys a merge dedup folded into value (its
+// merged_from entries), or nil when value is not a merge envelope.
+func MergedFromKeys(value json.RawMessage) []string {
+	var env mergedEnvelope
+	if err := json.Unmarshal(value, &env); err != nil || env.MergedFrom == nil {
+		return nil
+	}
+	keys := make([]string, 0, len(env.MergedFrom))
+	for _, m := range env.MergedFrom {
+		keys = append(keys, m.Key)
+	}
+	return keys
+}
+
+// DropMergedFrom removes from value's merged_from the entries whose key drop
+// names. Nothing named: value is returned as it was. Every entry named: the
+// retained row's own value is returned, unwrapped, so the answer carries no
+// trace that anything was merged into it. A value that is not a merge envelope
+// is returned as it was.
+func DropMergedFrom(value json.RawMessage, drop func(key string) bool) json.RawMessage {
+	var env mergedEnvelope
+	if err := json.Unmarshal(value, &env); err != nil || env.MergedFrom == nil {
+		return value
+	}
+	kept := env.MergedFrom[:0]
+	for _, m := range env.MergedFrom {
+		if !drop(m.Key) {
+			kept = append(kept, m)
+		}
+	}
+	switch {
+	case len(kept) == len(env.MergedFrom):
+		return value
+	case len(kept) == 0:
+		return env.Value
+	}
+	env.MergedFrom = kept
+	b, err := json.Marshal(env)
+	if err != nil {
+		// Cannot re-wrap: answer with the retained value alone, never with the
+		// entries that were to be removed.
+		return env.Value
+	}
+	return b
+}
+
 // cosineSimilarity returns the cosine of the angle between a and b in
 // [-1, 1]; for embedding vectors in practice [0, 1]. Zero-norm vectors and
 // mismatched dimensions return 0 (treated as orthogonal / not-similar) so a

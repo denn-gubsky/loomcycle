@@ -287,8 +287,22 @@ func (s *Server) loginConfig(r *http.Request) webui.LoginConfig {
 	if s.sessionRefusal(r) != "" {
 		lc.SessionRefused = "insecure_transport"
 	}
-	if label, dest, ok := s.loginApp(r); ok {
-		lc.App = &webui.LoginApp{Label: label, Destination: dest}
+	if app, dest, ok := s.loginApp(r); ok {
+		lc.App = &webui.LoginApp{Label: app.Label, Destination: dest}
+		lc.App.LogoURL, lc.App.Accent = appBrandingWire(app)
+		// An app that names its gates takes sign-ins through those alone, so
+		// the page offers only them and, knowing the list, does not continue
+		// with a session from another gate (authorize would refuse it).
+		if app.AllowedGates != nil {
+			lc.App.AllowedGates = app.AllowedGates
+			kept := lc.Gates[:0:0]
+			for _, g := range lc.Gates {
+				if app.GateAllowed(g.Name) {
+					kept = append(kept, g)
+				}
+			}
+			lc.Gates = kept
+		}
 	}
 	return lc
 }
@@ -468,30 +482,38 @@ type sessionIdentity struct {
 // cookie, the audit record. It is the one place a session is created, whichever
 // gate verified the person.
 func (s *Server) establishSession(w http.ResponseWriter, r *http.Request, ident sessionIdentity) error {
+	_, err := s.establishSessionID(w, r, ident)
+	return err
+}
+
+// establishSessionID is establishSession that also returns the new session's
+// id, for a caller that acts as the session in the same response (an app
+// sign-in's callback issuing the app's code).
+func (s *Server) establishSessionID(w http.ResponseWriter, r *http.Request, ident sessionIdentity) ([]byte, error) {
 	if s.store == nil {
-		return errSessionsUnavailable
+		return nil, errSessionsUnavailable
 	}
 	if ident.TenantID == "" || ident.Subject == "" || ident.Gate == "" {
-		return errors.New("web ui session: tenant, subject and gate are required")
+		return nil, errors.New("web ui session: tenant, subject and gate are required")
 	}
 	ctx := r.Context()
 	// RFC FA P5: a tenant whose people must come through named gates.
 	if err := s.tenantGateAllowed(ctx, ident.TenantID, ident.Gate); err != nil {
 		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", ActorTenant: ident.TenantID, ActorSubject: ident.Subject,
 			AuthGate: ident.Gate, AuthReason: "tenant_policy", SourceAddr: s.clientSource(r)})
-		return err
+		return nil, err
 	}
 	h, err := s.hasher()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	kind, ref, credHash, err := s.credentialBinding(ctx, h, ident)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id := make([]byte, sessionIDBytes)
 	if _, err := rand.Read(id); err != nil {
-		return err
+		return nil, err
 	}
 	now := time.Now()
 	policy := s.cfg().ResolvedAuth
@@ -527,7 +549,7 @@ func (s *Server) establishSession(w http.ResponseWriter, r *http.Request, ident 
 		AbsoluteExpiresAt: now.Add(policy.SessionAbsolute()),
 	}
 	if err := s.store.UISessionCreate(ctx, row); err != nil {
-		return err
+		return nil, err
 	}
 	secure := s.requestSecure(r)
 	if !secure {
@@ -545,7 +567,7 @@ func (s *Server) establishSession(w http.ResponseWriter, r *http.Request, ident 
 		Action: "auth_login", ActorTenant: ident.TenantID, ActorSubject: ident.Subject,
 		AuthGate: ident.Gate, AuthAMR: ident.AMR, SourceAddr: s.clientSource(r),
 	})
-	return nil
+	return id, nil
 }
 
 // credentialBinding decides what a new session is bound to: the kind and

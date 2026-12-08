@@ -2737,16 +2737,18 @@ export class LoomcycleClient {
    *  at the gate (`POST /v1/_authgate/{gate}/resets`). A user with an
    *  authenticator still needs a code from it. Completing the reset ends the
    *  user's sessions from the old password and retires its delegated tokens.
-   *  404 `login_not_found` when the user has no login at the gate. */
+   *  404 `login_not_found` when the user has no login at the gate.
+   *  `opts.app` names an app client whose name, logo and accent the reset
+   *  page shows (400 `invalid_app` unless it serves the tenant). */
   async createPasswordReset(
     gate: string,
     subject: string,
-    opts?: { tenant?: string; signal?: AbortSignal },
+    opts?: { tenant?: string; app?: string; signal?: AbortSignal },
   ): Promise<CreatedPasswordReset> {
     return postJSON<CreatedPasswordReset>(
       this.ctx,
       `/v1/_authgate/${encodeURIComponent(gate)}/resets`,
-      withTenant({ subject }, opts?.tenant),
+      withTenant(opts?.app ? { subject, app: opts.app } : { subject }, opts?.tenant),
       { signal: opts?.signal },
     );
   }
@@ -4415,7 +4417,8 @@ export class LoomcycleClient {
    *  exist and `expires_at` must be in the future, or InvalidArgumentError
    *  (code `acl_binding_invalid`). A delegated writer may not bind itself, a
    *  group it is in, its token or its tenant (403 `acl_self_elevation`). An
-   *  empty `subject_id` / `expires_at` is left out of the request. */
+   *  empty `subject_id` / `expires_at` / `except_groups` is left out of the
+   *  request. */
   async createAclBinding(
     body: CreateAclBindingBody,
     opts?: { tenant?: string; signal?: AbortSignal },
@@ -4423,6 +4426,7 @@ export class LoomcycleClient {
     const out: CreateAclBindingBody = { acl: body.acl, subject_kind: body.subject_kind };
     if (body.subject_id) out.subject_id = body.subject_id;
     if (body.expires_at) out.expires_at = body.expires_at;
+    if (body.except_groups?.length) out.except_groups = body.except_groups;
     return postJSON<AclBinding>(this.ctx, this.aclPath("/v1/_aclbinding", opts?.tenant), out, opts);
   }
 

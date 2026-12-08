@@ -29,6 +29,7 @@ import (
 //	acl_bindings:
 //	  - { acl: support-tier-1, group: support, tenant: acme }
 //	  - { acl: read-only, tenant_wide: true, tenant: acme }
+//	  - { acl: restricted, tenant_wide: true, tenant: acme, except_groups: [restricted-readers] }
 
 // ACLDefConfig is one declared rule list.
 type ACLDefConfig struct {
@@ -55,6 +56,10 @@ type ACLBindingConfig struct {
 	Token      string    `yaml:"token"`
 	TenantWide bool      `yaml:"tenant_wide"`
 	ExpiresAt  time.Time `yaml:"expires_at"`
+
+	// ExceptGroups names the groups the binding does not apply to (RFC HT
+	// D1): only on a tenant_wide or group binding of a list that only denies.
+	ExceptGroups []string `yaml:"except_groups"`
 }
 
 // ResolveACLModes validates acl_modes (RFC EZ P5) against the deployment's
@@ -166,7 +171,7 @@ func ResolveACLConfig(c *Config) error {
 		}
 	}
 	for i, b := range c.ACLBindings {
-		bind := authz.Binding{ACL: b.ACL, ExpiresAt: b.ExpiresAt}
+		bind := authz.Binding{ACL: b.ACL, ExpiresAt: b.ExpiresAt, ExceptGroups: b.ExceptGroups}
 		set := 0
 		if b.User != "" {
 			bind.SubjectKind, bind.SubjectID = authz.SubjectUser, b.User
@@ -190,10 +195,53 @@ func ResolveACLConfig(c *Config) error {
 		if err := bind.Validate(); err != nil {
 			return fmt.Errorf("acl_bindings[%d]: %w", i, err)
 		}
+		// RFC HT D2: an exemption only on a list that only denies. A yaml
+		// list resolves before any stored one, so this is the list the
+		// binding reaches; one only the store has is checked when it is
+		// written, and the engine voids an exemption on a list that holds
+		// an allow either way.
+		if a, ok := out.ACLs[bind.ACL]; ok && len(bind.ExceptGroups) > 0 && a.HasAllow() {
+			return fmt.Errorf("acl_bindings[%d]: except_groups is allowed only on a list that only denies, and %q holds an allow rule (exemption_on_allow_list)", i, bind.ACL)
+		}
 		// A binding may name a list only the store has: the resolver reports
 		// it missing until the list exists, and it matches nothing before.
 		out.Bindings = append(out.Bindings, authz.StaticBinding{Tenant: b.Tenant, Binding: bind})
 	}
 	c.ResolvedACL = out
+	c.Warnings = append(c.Warnings, floorExemptionWarnings(c)...)
 	return nil
+}
+
+// floorExemptionWarnings warns of a yaml binding that exempts a group every
+// new user joins (the deployment's new_user groups or a gate's): the
+// exemption then covers every user a gate provisions, which an operator
+// rarely means — an exempt group should be one somebody is put in. It warns
+// rather than fails: a deployment may mean it, and the store's bindings,
+// which a load cannot see, are not checked.
+func floorExemptionWarnings(c *Config) []string {
+	floor := map[string][]string{}
+	add := func(where string, groups []string) {
+		for _, g := range groups {
+			floor[g] = append(floor[g], where)
+		}
+	}
+	add("auth.lifecycle.new_user", c.ResolvedAuth.NewUserFloor().Groups)
+	for _, g := range c.ResolvedAuth.Gates {
+		if g.Password != nil && g.Password.NewUserGroups != nil {
+			add("auth.gates."+g.Name, g.Password.NewUserGroups)
+		}
+		if g.Identity != nil && g.Identity.NewUser.Groups != nil {
+			add("auth.gates."+g.Name, g.Identity.NewUser.Groups)
+		}
+	}
+	var out []string
+	for i, b := range c.ACLBindings {
+		for _, e := range b.ExceptGroups {
+			if where, ok := floor[e]; ok {
+				out = append(out, fmt.Sprintf("acl_bindings[%d]: except_groups names %q, a group new users join (%s): every user those provision is exempt from %q",
+					i, e, strings.Join(where, ", "), b.ACL))
+			}
+		}
+	}
+	return out
 }

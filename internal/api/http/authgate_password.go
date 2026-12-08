@@ -817,6 +817,9 @@ func (s *Server) codeFailure(ctx context.Context, g PasswordGateSettings, codeHa
 
 type inviteCodeRequest struct {
 	Code string `json:"code"`
+	// App is the ?app= of the link the page was opened from: the info
+	// answer then carries that app's public branding.
+	App string `json:"app,omitempty"`
 }
 
 type redeemInviteRequest struct {
@@ -862,6 +865,9 @@ func (s *Server) handleInviteInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"gate": g.Name, "login": inv.Login, "email": inv.Email, "require_mfa": g.RequireMFA,
 		"min_length": password.MinLengthSoleFactor, "min_length_with_mfa": password.MinLengthWithMFA, "expires_at": inv.ExpiresAt}
+	if app := s.linkApp(r.Context(), req.App, inv.TenantID); app != nil {
+		out["app"] = app
+	}
 	account := inv.Login
 	if account == "" {
 		account = inv.Email
@@ -1276,6 +1282,9 @@ func (s *Server) handleResetInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{"gate": g.Name, "login": login, "has_totp": hasTOTP, "has_passkey": hasPasskey, "require_mfa": g.RequireMFA,
 		"min_length": password.MinLengthSoleFactor, "min_length_with_mfa": password.MinLengthWithMFA, "expires_at": rs.ExpiresAt}
+	if app := s.linkApp(ctx, req.App, rs.TenantID); app != nil {
+		out["app"] = app
+	}
 	// An account with a second factor confirms it; it is never offered a new
 	// one through the link.
 	if !hasTOTP && !hasPasskey {

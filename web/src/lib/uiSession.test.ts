@@ -91,8 +91,23 @@ describe("parseLoginConfig", () => {
     expect(parseLoginConfig({ app: { label: "loomboard", destination: "board.example.com" } }).app).toEqual({
       label: "loomboard",
       destination: "board.example.com",
+      logoUrl: "",
+      accent: "",
+      allowedGates: null,
     });
+    expect(
+      parseLoginConfig({ app: { label: "loomboard", destination: "", allowed_gates: ["entra", 3, "people"] } }).app
+        ?.allowedGates,
+    ).toEqual(["entra", "people"]);
     expect(parseLoginConfig({ app: { label: 3 } }).app).toBeNull();
+  });
+
+  it("reads a branded app's logo path and accent", () => {
+    const app = parseLoginConfig({
+      app: { label: "Loomboard", destination: "board.example.com", logo_url: "/v1/_oauth/clients/loomboard/logo", accent: "#1f6feb" },
+    }).app;
+    expect(app?.logoUrl).toBe("/v1/_oauth/clients/loomboard/logo");
+    expect(app?.accent).toBe("#1f6feb");
   });
 
   it("treats a missing or malformed document as empty", () => {

@@ -467,6 +467,9 @@ type createInviteRequest struct {
 	Email      string   `json:"email"`
 	TTL        string   `json:"ttl"`
 	ReturnTo   string   `json:"return_to"`
+	// App names the app client the link's page is branded for (?app= on
+	// the link); it must serve the invite's tenant.
+	App string `json:"app"`
 }
 
 type createdLink struct {
@@ -567,6 +570,9 @@ func (s *Server) handleAuthgateCreateInvite(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, "invalid_return_to", "return_to must be a path on this server or one of the gate's allowed_return_to")
 		return
 	}
+	if !s.checkLinkApp(w, ctx, req.App, tenant) {
+		return
+	}
 	row := store.AuthInviteRow{
 		Gate: g.Name, TenantID: tenant, ReturnTo: req.ReturnTo, Email: strings.TrimSpace(req.Email),
 		CreatedBy: principalSubject(ctx), CreatedAt: now, ExpiresAt: now.Add(ttl),
@@ -614,7 +620,7 @@ func (s *Server) handleAuthgateCreateInvite(w http.ResponseWriter, r *http.Reque
 	}
 	s.recordGateAudit(ctx, "auth_invite_created", g.Name, row.InviteID, tenant, row.Subject, floorTarget{recovery: grant.recovery, accessMode: grant.targetMode})
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"invite_id": row.InviteID, "url": pg.publicURL + "/ui/invite#" + code, "expires_at": row.ExpiresAt,
+		"invite_id": row.InviteID, "url": linkURL(pg.publicURL, "/ui/invite", req.App, code), "expires_at": row.ExpiresAt,
 	})
 }
 
@@ -871,6 +877,9 @@ func (s *Server) handleAuthgateRevokeInvite(w http.ResponseWriter, r *http.Reque
 type createResetRequest struct {
 	Tenant  string `json:"tenant"`
 	Subject string `json:"subject"`
+	// App names the app client the reset page is branded for, as an
+	// invite's.
+	App string `json:"app"`
 }
 
 // handleAuthgateCreateReset serves POST /v1/_authgate/{gate}/resets: a
@@ -899,6 +908,9 @@ func (s *Server) handleAuthgateCreateReset(w http.ResponseWriter, r *http.Reques
 	if _, ok := s.gateIdentity(w, ctx, g.Name, tenant, subject); !ok {
 		return
 	}
+	if !s.checkLinkApp(w, ctx, req.App, tenant) {
+		return
+	}
 	target, ok := s.holdManagerToFloorTarget(w, ctx, caller, &g, tenant, subject, "reset", true)
 	if !ok {
 		return
@@ -922,7 +934,7 @@ func (s *Server) handleAuthgateCreateReset(w http.ResponseWriter, r *http.Reques
 	}
 	s.recordGateAudit(ctx, "auth_reset_issued", g.Name, id, tenant, subject, target)
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"reset_id": id, "url": pg.publicURL + "/ui/reset#" + code, "expires_at": row.ExpiresAt,
+		"reset_id": id, "url": linkURL(pg.publicURL, "/ui/reset", req.App, code), "expires_at": row.ExpiresAt,
 	})
 }
 

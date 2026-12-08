@@ -427,12 +427,18 @@ func clientDefView(row store.ClientDefRow, cl config.AppClient) map[string]any {
 }
 
 func configClientView(cl config.AppClient) map[string]any {
-	return map[string]any{
+	v := map[string]any{
 		"name": cl.ID, "source": "config", "label": cl.Label, "all_tenants": true, "tenant_id": "",
 		"redirect_uris": nonNil(cl.RedirectURIs), "allowed_origins": nonNil(cl.AllowedOrigins),
 		"access_token_ttl": cl.AccessTTL.String(), "refresh_idle": cl.RefreshIdle.String(),
 		"refresh_absolute": cl.RefreshAbs.String(), "read_only": true,
 	}
+	// Absent means every gate, so it stays absent rather than reading as an
+	// empty list (no gate at all).
+	if cl.AllowedGates != nil {
+		v["allowed_gates"] = cl.AllowedGates
+	}
+	return v
 }
 
 func nonNil(v []string) []string {

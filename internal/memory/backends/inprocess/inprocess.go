@@ -338,6 +338,18 @@ func (b *Backend) Search(ctx context.Context, scope store.MemoryScope, scopeID s
 		}
 	}
 
+	// The caller's withheld rows leave the pool before anything else reads it:
+	// the time report's counts, the ranking, a merge dedup (which copies a
+	// dropped row's text into the row it keeps), the rerank model and the trim.
+	if q.Withhold != nil {
+		var werr error
+		if pool, werr = withholdRows(ctx, q.Withhold, at, pool); werr != nil {
+			werr = fmt.Errorf("withhold: %w", werr)
+			lcotel.SetSpanError(span, werr)
+			return memory.SearchResult{}, werr
+		}
+	}
+
 	// truncated: more distinct rows matched than the caller's top_k, computed
 	// before the trim.
 	truncated := len(pool) > topK
@@ -449,6 +461,43 @@ func (b *Backend) Search(ctx context.Context, scope store.MemoryScope, scopeID s
 		}
 	}
 	return out, nil
+}
+
+// withholdRows asks withhold once per memory scope the pool holds rows of (at
+// names a row's scope) and returns the pool without the rows it named, in order.
+func withholdRows(ctx context.Context, withhold memory.WithholdFunc, at func(string) (store.MemoryScope, string),
+	pool []store.MemorySearchEntry) ([]store.MemorySearchEntry, error) {
+	type scopeKey struct {
+		scope   store.MemoryScope
+		scopeID string
+	}
+	keys := map[scopeKey][]string{}
+	var order []scopeKey
+	for _, e := range pool {
+		s, id := at(e.Key)
+		k := scopeKey{s, id}
+		if _, seen := keys[k]; !seen {
+			order = append(order, k)
+		}
+		keys[k] = append(keys[k], e.Key)
+	}
+	out := map[scopeKey]map[string]bool{}
+	for _, k := range order {
+		w, err := withhold(ctx, k.scope, k.scopeID, keys[k])
+		if err != nil {
+			return nil, err
+		}
+		out[k] = w
+	}
+	kept := make([]store.MemorySearchEntry, 0, len(pool))
+	for _, e := range pool {
+		s, id := at(e.Key)
+		if out[scopeKey{s, id}][e.Key] {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	return kept, nil
 }
 
 // dropDeadLinks is the RFC BL §2.10 read-time dead-link floor for the memory
@@ -635,7 +684,7 @@ func (b *Backend) Recall(ctx context.Context, scope store.MemoryScope, scopeID s
 	}
 	res, err := b.Search(ctx, scope, scopeID,
 		memory.SearchQuery{QueryText: q.Query, TopK: topK, Sources: sources, When: q.When, Rerank: q.Rerank, NoUnits: q.NoUnits,
-			IDs: q.IDs, ExcludeIDs: q.ExcludeIDs, Documents: q.Documents},
+			IDs: q.IDs, ExcludeIDs: q.ExcludeIDs, Documents: q.Documents, Withhold: q.Withhold},
 		memory.DefaultRankConfig(), memory.DedupConfig{})
 	if err != nil {
 		return memory.RecallResult{}, err

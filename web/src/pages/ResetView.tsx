@@ -12,6 +12,8 @@ import {
   resetInfo,
 } from "../lib/passwordGate";
 import { withPasskeyStepUp } from "../lib/passkeys";
+import { type AppBranding, appFromSearch, brandedCard, parseAppBranding } from "../lib/appBranding";
+import { AppBrand } from "../components/AppBrand";
 import { useAccessT } from "../i18n/access";
 
 // ResetView is loomcycle's page for a password reset link
@@ -23,6 +25,10 @@ import { useAccessT } from "../i18n/access";
 export default function ResetView() {
   const t = useAccessT();
   const [code] = useState(() => codeFromHash(window.location.hash));
+  // The app the link is for (?app=): the server answers its branding with
+  // the link's info, or nothing.
+  const [appId] = useState(() => appFromSearch(window.location.search));
+  const [app, setApp] = useState<AppBranding | null>(null);
   const [info, setInfo] = useState<ResetInfo | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [pw, setPw] = useState("");
@@ -44,15 +50,16 @@ export default function ResetView() {
       setRefusal({ code: "link_invalid" });
       return;
     }
-    resetInfo(code).then((r) => {
+    resetInfo(code, appId).then((r) => {
       if (r.ok) {
         setInfo(r.data);
+        setApp(parseAppBranding(r.data.app));
         setAddTotp(r.data.require_mfa && !r.data.has_totp);
       } else {
         setRefusal(r.refusal);
       }
     });
-  }, [code]);
+  }, [code, appId]);
 
   if (done) {
     // Recovery codes first (shown once), then the passkeys to check.
@@ -62,7 +69,7 @@ export default function ResetView() {
         : window.location.assign(done.redirect);
     return (
       <div className="login-page">
-        <div className="login-card">
+        <div {...brandedCard(app)}>
           {done.codes.length > 0 ? (
             <RecoveryCodes codes={done.codes} onDone={next} />
           ) : (
@@ -116,8 +123,9 @@ export default function ResetView() {
 
   return (
     <div className="login-page">
-      <form className="login-card" onSubmit={submit}>
+      <form {...brandedCard(app)} onSubmit={submit}>
         <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
+        {app && <AppBrand app={app} />}
         <h1 className="login-title">{t("access.signin.reset.title")}</h1>
         {refusal && (
           <p className="login-error" role="alert">
@@ -137,6 +145,7 @@ export default function ResetView() {
             {info.has_totp && (
               <input
                 className="login-input"
+                name="one-time-code"
                 autoComplete="one-time-code"
                 aria-label={t("access.signin.codeLabel")}
                 placeholder={t("access.signin.codePlaceholder")}
@@ -157,6 +166,8 @@ export default function ResetView() {
             <button className="login-btn" type="submit" disabled={busy || !ready}>
               {t("access.signin.reset.submit")}
             </button>
+            {/* After the button: text beside the code field must not say "recovery" (LoginView OtpStepFields). */}
+            {info.has_totp && <p className="login-hint">{t("access.signin.password.otpHint")}</p>}
           </>
         )}
       </form>

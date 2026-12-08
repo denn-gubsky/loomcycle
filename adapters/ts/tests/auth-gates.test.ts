@@ -137,6 +137,15 @@ describe("createPasswordReset", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({ subject: "bob", tenant: "acme" });
   });
+
+  it("sends the app the reset page is branded for", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ reset_id: "rst_2", url: "https://lc.example/ui/reset?app=loomboard#code", expires_at: "2026-10-28T00:00:00Z" }, 201),
+    ]);
+    await client.createPasswordReset("password", "bob", { app: "loomboard" });
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(JSON.parse(init.body as string)).toEqual({ subject: "bob", app: "loomboard" });
+  });
 });
 
 describe("removeGateCredentials", () => {

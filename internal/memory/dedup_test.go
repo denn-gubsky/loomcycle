@@ -237,3 +237,28 @@ func TestCosineSimilarity_IdenticalIsOne(t *testing.T) {
 		t.Fatalf("identical similarity = %v, want 1.0", got)
 	}
 }
+
+// TestDropMergedFrom_RemovesNamedEntriesAndUnwrapsWhenNoneLeft — the reader of
+// mergeProvenance's envelope: it removes exactly the named entries, keeps the
+// rest, and with none left answers the retained row's own value.
+func TestDropMergedFrom_RemovesNamedEntriesAndUnwrapsWhenNoneLeft(t *testing.T) {
+	v := mergeProvenance(json.RawMessage(`"keep"`), vecEntry("a", nil))
+	v = mergeProvenance(v, store.MemorySearchEntry{MemoryEntry: store.MemoryEntry{Key: "b", Value: json.RawMessage(`"bee"`)}})
+	if got := MergedFromKeys(v); len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("MergedFromKeys = %v, want [a b]", got)
+	}
+	one := DropMergedFrom(v, func(k string) bool { return k == "a" })
+	if got := MergedFromKeys(one); len(got) != 1 || got[0] != "b" {
+		t.Errorf("after dropping a: %s", one)
+	}
+	if got := string(DropMergedFrom(v, func(string) bool { return true })); got != `"keep"` {
+		t.Errorf("all dropped = %s, want the retained value", got)
+	}
+	if got := DropMergedFrom(v, func(string) bool { return false }); string(got) != string(v) {
+		t.Errorf("none dropped changed the value: %s", got)
+	}
+	plain := json.RawMessage(`{"value":1}`)
+	if MergedFromKeys(plain) != nil || string(DropMergedFrom(plain, func(string) bool { return true })) != `{"value":1}` {
+		t.Error("a value that is not a merge envelope was read as one")
+	}
+}

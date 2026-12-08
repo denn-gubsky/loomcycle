@@ -3706,6 +3706,10 @@ export interface CreateInviteBody {
   /** Where the person lands after redeeming: a path on the server, or one
    *  of the gate's `allowed_return_to`. */
   return_to?: string;
+  /** An app client's id: the invite page shows that app's name, logo and
+   *  accent (the link becomes `/ui/invite?app=<id>#<code>`). The client must
+   *  serve the invite's tenant (400 `invalid_app` otherwise). */
+  app?: string;
 }
 
 /** A one-time invite link. `url` carries the code in its fragment: hand it to
@@ -10349,6 +10353,8 @@ export interface AclBinding {
   /** Set once retired; absent while live. */
   retired_at?: string;
   source?: AclSource;
+  /** The groups the binding does not apply to (RFC HT); absent when none. */
+  except_groups?: string[];
 }
 
 export interface AclBindingListResponse {
@@ -10363,6 +10369,11 @@ export interface CreateAclBindingBody {
   subject_kind: AclSubjectKind;
   subject_id?: string;
   expires_at?: string;
+  /** Groups the binding does not apply to: a member of one, directly or
+   *  through nesting, is exempt (RFC HT). Only on a `tenant` or `group`
+   *  binding, at most 16 names, and only of a list with no allow rule
+   *  (else 400 `exemption_on_allow_list`). */
+  except_groups?: string[];
 }
 
 /** One rule that decided: list, its version, the rule's index, its effect. */
@@ -10452,6 +10463,23 @@ export interface AuthzAppliedBinding {
   subject_kind: AclSubjectKind;
   subject_id?: string;
   expires_at?: string;
+  except_groups?: string[];
+}
+
+/** A binding that named the subject and that one of its `except_groups`
+ *  exempted the subject from (`group`). `void`: the list holds an allow
+ *  rule, so the exemption was not honoured and the binding applied. */
+export interface AuthzExemptedBinding {
+  binding: AuthzAppliedBinding;
+  group: string;
+  void?: boolean;
+}
+
+/** An `except_groups` entry no group of the tenant has: it exempts nobody. */
+export interface AuthzDanglingExemption {
+  binding_id?: string;
+  acl: string;
+  group: string;
 }
 
 /** `POST /v1/_authz/explain`: the decision, every rule read for the resource's
@@ -10463,6 +10491,10 @@ export interface AuthzExplainResponse {
   missing_acls: string[] | null;
   applied_bindings: AuthzAppliedBinding[] | null;
   groups: string[] | null;
+  /** The bindings an exemption took off the subject (RFC HT); absent when none. */
+  exempted_bindings?: AuthzExemptedBinding[];
+  /** Exemption names no group has; only to a caller who may read lists. */
+  dangling_exemptions?: AuthzDanglingExemption[];
 }
 
 /** A draft binding for {@link LoomcycleClient.authzSimulate}. */
@@ -10471,6 +10503,7 @@ export interface AuthzDraftBinding {
   subject_kind: AclSubjectKind;
   subject_id?: string;
   expires_at?: string;
+  except_groups?: string[];
 }
 
 /** Evaluate questions against a DRAFT: the subject's lists and bindings now,
@@ -10554,6 +10587,10 @@ export interface BeginAuthorizeOptions {
   /** An opaque value to round-trip; a random one is generated when omitted.
    *  1 to 1024 characters. */
   state?: string;
+  /** A sign-in gate to go straight to: an `oidc` or `oauth` gate the client
+   *  allows. With no session visible, the server starts that gate's login
+   *  instead of showing its login page; any other value is ignored. */
+  gate?: string;
 }
 
 /** What `LoomcycleOAuth.beginAuthorize` returns. Persist `verifier` and
@@ -10646,6 +10683,9 @@ export interface AppClientConfig {
   /** Narrows every token the client's sign-ins mint, as a token's
    *  restrictions record does. */
   restrictions?: Record<string, unknown>;
+  /** The sign-in gates the app accepts, and the gates an authorize `gate`
+   *  hint may start. Omit for every gate; an empty list is refused. */
+  allowed_gates?: string[];
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -10733,6 +10773,8 @@ export interface ConfigAppClient {
   tenant_id: string;
   redirect_uris: string[];
   allowed_origins: string[];
+  /** Present only when the config lists gates; absent is every gate. */
+  allowed_gates?: string[];
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;

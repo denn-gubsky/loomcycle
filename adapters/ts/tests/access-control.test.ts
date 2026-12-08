@@ -183,6 +183,19 @@ describe("bindings", () => {
     expect(row.expires_at).toBeUndefined();
   });
 
+  it("createAclBinding sends except_groups when set and leaves an empty list out", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ binding_id: "b1", acl: "restricted", subject_kind: "tenant", except_groups: ["readers"], created_at: "x" }, 201),
+      jsonResponse({ binding_id: "b2", acl: "restricted", subject_kind: "tenant", created_at: "x" }, 201),
+    ]);
+    const row = await client.createAclBinding({ acl: "restricted", subject_kind: "tenant", except_groups: ["readers"] });
+    expect(call(fetchMock).body).toEqual({ acl: "restricted", subject_kind: "tenant", except_groups: ["readers"] });
+    expect(row.except_groups).toEqual(["readers"]);
+    const plain = await client.createAclBinding({ acl: "restricted", subject_kind: "tenant", except_groups: [] });
+    expect(call(fetchMock, 1).body).toEqual({ acl: "restricted", subject_kind: "tenant" });
+    expect(plain.except_groups).toBeUndefined();
+  });
+
   it("deleteAclBinding deletes /v1/_aclbinding/{id}", async () => {
     const { client, fetchMock } = makeClient([jsonResponse({ retired: "b/1" })]);
     const res = await client.deleteAclBinding("b/1");

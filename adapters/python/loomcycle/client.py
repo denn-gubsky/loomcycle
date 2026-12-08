@@ -1154,7 +1154,8 @@ class LoomcycleClient:
         the config's ``auth.clients``. Op-discriminated: ``create`` /
         ``update`` (``name``, ``client`` — the same fields as a config
         client: ``kind``, ``label``, ``redirect_uris``, ``allowed_origins``,
-        ``access_token_ttl``, ``refresh``, ``restrictions`` — and
+        ``access_token_ttl``, ``refresh``, ``restrictions``,
+        ``allowed_gates`` — and
         ``description``), ``get`` (``name`` or ``def_id``), ``list``,
         ``retire`` (``name``), ``verify`` (``name``, ``content_sha256``).
         A tenant operator (``substrate:tenant``) registers its own tenant's
@@ -1208,10 +1209,14 @@ class LoomcycleClient:
         """Bindings of a rule list to a subject. Ops: ``list``
         (``include_retired``); ``create`` (``acl``, ``subject_kind``
         ``"user"`` | ``"group"`` | ``"token"`` | ``"tenant"``,
-        ``subject_id``, ``expires_at`` RFC 3339 or omitted); ``delete``
+        ``subject_id``, ``expires_at`` RFC 3339 or omitted, and
+        ``except_groups`` — on a tenant or group binding of a list with no
+        allow rule, up to 16 groups it does not apply to); ``delete``
         (``id`` — the ``binding_id``; the binding is retired). A binding to a
         list no layer has, or with an expiry in the past, raises
-        AclRefusedError with reason ``acl_binding_invalid``."""
+        AclRefusedError with reason ``acl_binding_invalid``; ``except_groups``
+        on a list with an allow rule raises it with reason
+        ``exemption_on_allow_list``."""
         return await self._dispatch_acl("AclBinding", input)
 
     async def authz(self, input: Mapping[str, Any]) -> Mapping[str, Any]:

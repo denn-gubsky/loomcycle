@@ -898,6 +898,8 @@ export type {
   AuthzEvaluationsResponse,
   AuthzTrace,
   AuthzAppliedBinding,
+  AuthzDanglingExemption,
+  AuthzExemptedBinding,
   AuthzExplainResponse,
   AuthzDraftBinding,
   AuthzSimulateRequest,

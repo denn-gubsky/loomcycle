@@ -402,13 +402,16 @@ func (r *Resolver) input(ctx context.Context, subj authz.Subject, version int64)
 		in.ACLs[authz.BaselineRunPlane] = authz.ACLVersion{ACL: authz.RunPlaneGranting(surfaces)}
 	}
 	for _, row := range rows {
-		in.Bindings = append(in.Bindings, authz.Binding{ID: row.BindingID, ACL: row.ACLName, SubjectKind: authz.SubjectKind(row.SubjectKind), SubjectID: row.SubjectID, ExpiresAt: row.ExpiresAt})
+		in.Bindings = append(in.Bindings, BindingOf(row))
 	}
 	// Config-declared bindings of the tenant apply beside the stored ones;
-	// AppliesTo filters them to this principal at compile.
+	// Compile filters them to this principal.
 	in.Bindings = append(in.Bindings, static.BindingsIn(subj.TenantID)...)
 	for _, b := range in.Bindings {
-		if _, seen := in.ACLs[b.ACL]; seen || authz.IsBuiltin(b.ACL) || !b.AppliesTo(in.Subject) {
+		// Names, not AppliesTo: a binding the subject is exempt from still
+		// needs its list, which Compile reads to void an exemption on a
+		// list that holds an allow (RFC HT D2).
+		if _, seen := in.ACLs[b.ACL]; seen || authz.IsBuiltin(b.ACL) || !b.Names(in.Subject) {
 			continue
 		}
 		av, found, err := r.lookupACL(ctx, subj.TenantID, b.ACL, static)
@@ -420,6 +423,20 @@ func (r *Resolver) input(ctx context.Context, subj authz.Subject, version int64)
 		}
 	}
 	return in, nil
+}
+
+// BindingOf is the engine's binding for a stored row.
+func BindingOf(row store.AclBindingRow) authz.Binding {
+	return authz.Binding{ID: row.BindingID, ACL: row.ACLName, SubjectKind: authz.SubjectKind(row.SubjectKind),
+		SubjectID: row.SubjectID, ExpiresAt: row.ExpiresAt, ExceptGroups: row.ExceptGroups}
+}
+
+// LookupACL is the list a binding in tenant to name resolves to, as the
+// engine reads it: the config-declared one, then the tenant's live stored
+// row, then the shared tenant's; found is false when no layer has it.
+func (r *Resolver) LookupACL(ctx context.Context, tenant, name string) (authz.ACL, bool, error) {
+	av, found, err := r.lookupACL(ctx, tenant, name, r.staticNow())
+	return av.ACL, found, err
 }
 
 // lookupACL resolves a list by name: the config-declared one, then the

@@ -28,6 +28,8 @@ const (
 	MaxSubjectIDBytes    = 128
 	MaxGroupMembers      = 10000
 	MaxGroupNestingDepth = 8
+	// MaxExceptGroups bounds a binding's except_groups (RFC HT D1).
+	MaxExceptGroups = 16
 )
 
 // Rule is one entry of an ACL: an effect on a set of actions over a set of
@@ -46,6 +48,17 @@ type ACL struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Rules       []Rule `json:"rules"`
+}
+
+// HasAllow reports whether the list holds an allow rule: such a list takes
+// no exemption (RFC HT D2).
+func (a ACL) HasAllow() bool {
+	for _, r := range a.Rules {
+		if r.Effect == Allow {
+			return true
+		}
+	}
+	return false
 }
 
 // nameRe is what an ACL or group name may look like: the agent-name shape,
@@ -192,6 +205,12 @@ type Binding struct {
 	// tenant-wide binding.
 	SubjectID string    `json:"subject_id,omitempty"`
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
+	// ExceptGroups names the groups the binding does not apply to (RFC HT
+	// D1): a subject in any of them, directly or through nesting, is exempt.
+	// Only a tenant or group binding takes it, and only a list that only
+	// denies honours it (Compile voids it on a list holding an allow, D2).
+	// A name no group has exempts nobody. nil/empty is no exemption.
+	ExceptGroups []string `json:"except_groups,omitempty"`
 }
 
 // MarshalJSON leaves an unset ExpiresAt out (`omitempty` does nothing for a
@@ -234,6 +253,30 @@ func (b Binding) Validate() error {
 	if len(b.SubjectID) > MaxSubjectIDBytes {
 		return fmt.Errorf("binding: subject_id is longer than %d bytes", MaxSubjectIDBytes)
 	}
+	return b.validateExceptGroups()
+}
+
+// validateExceptGroups checks except_groups (RFC HT D1): only on a tenant or
+// group binding (a user or token binding is retired instead), never on a
+// built-in list, at most MaxExceptGroups names, each a valid group name.
+func (b Binding) validateExceptGroups() error {
+	if len(b.ExceptGroups) == 0 {
+		return nil
+	}
+	if b.SubjectKind != SubjectTenant && b.SubjectKind != SubjectGroup {
+		return fmt.Errorf("binding: except_groups is allowed only on a tenant or group binding, not a %s binding", b.SubjectKind)
+	}
+	if IsBuiltin(b.ACL) {
+		return fmt.Errorf("binding: a built-in list takes no except_groups")
+	}
+	if len(b.ExceptGroups) > MaxExceptGroups {
+		return fmt.Errorf("binding: except_groups names %d groups, at most %d", len(b.ExceptGroups), MaxExceptGroups)
+	}
+	for _, g := range b.ExceptGroups {
+		if !ValidName(g) {
+			return fmt.Errorf("binding: except_groups: %q is not a valid group name", g)
+		}
+	}
 	return nil
 }
 
@@ -242,10 +285,31 @@ func (b Binding) Active(now time.Time) bool {
 	return b.ExpiresAt.IsZero() || now.Before(b.ExpiresAt)
 }
 
-// AppliesTo reports whether the binding's subject is one of the principal's:
-// its own subject, one of its (transitively closed) groups, its token
-// definition, or the whole tenant.
+// AppliesTo reports whether the binding applies to the principal: it Names
+// the principal and the principal is in none of its ExceptGroups. Compile
+// goes further and voids an exemption on a list that holds an allow (RFC HT
+// D2), which AppliesTo cannot see.
 func (b Binding) AppliesTo(s Subject) bool {
+	return b.Names(s) && b.ExemptedBy(s) == ""
+}
+
+// ExemptedBy returns the first of the binding's ExceptGroups the principal
+// is in (Subject.Groups is the nesting closure), or "" when none.
+func (b Binding) ExemptedBy(s Subject) string {
+	for _, e := range b.ExceptGroups {
+		for _, g := range s.Groups {
+			if g == e {
+				return e
+			}
+		}
+	}
+	return ""
+}
+
+// Names reports whether the binding's subject is one of the principal's:
+// its own subject, one of its (transitively closed) groups, its token
+// definition, or the whole tenant. It ignores ExceptGroups.
+func (b Binding) Names(s Subject) bool {
 	switch b.SubjectKind {
 	case SubjectTenant:
 		return true

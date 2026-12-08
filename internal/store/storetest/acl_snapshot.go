@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,8 @@ func seedAclSnapshotRows(t *testing.T, s store.Store, tenant string) {
 	}
 	must("member user", s.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: tenant, GroupName: "support", MemberKind: store.GroupMemberUser, MemberID: "alice", AddedBy: "op"}))
 	must("member group", s.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: tenant, GroupName: "support", MemberKind: store.GroupMemberGroup, MemberID: "contractors", AddedBy: "op"}))
-	_, err = s.AclBindingPut(ctx, store.AclBindingRow{BindingID: "aclb_" + tenant + "_grp", TenantID: tenant, ACLName: "support", SubjectKind: "group", SubjectID: "support", CreatedBy: "op"})
+	_, err = s.AclBindingPut(ctx, store.AclBindingRow{BindingID: "aclb_" + tenant + "_grp", TenantID: tenant, ACLName: "support", SubjectKind: "group", SubjectID: "support",
+		ExceptGroups: []string{"contractors"}, CreatedBy: "op"})
 	must("binding group", err)
 	_, err = s.AclBindingPut(ctx, store.AclBindingRow{BindingID: "aclb_" + tenant + "_exp", TenantID: tenant, ACLName: "support", SubjectKind: "user", SubjectID: "bob",
 		ExpiresAt: aclSnapT0.Add(240 * time.Hour), CreatedBy: "op"})
@@ -168,7 +170,8 @@ func testAclSnapshotReadsEveryTenantAndRestoresEveryField(t *testing.T, s store.
 	for _, a := range srcB {
 		b, ok := byID[a.BindingID]
 		if !ok || a.ACLName != b.ACLName || a.SubjectKind != b.SubjectKind || a.SubjectID != b.SubjectID ||
-			!a.ExpiresAt.Equal(b.ExpiresAt) || !a.CreatedAt.Equal(b.CreatedAt) || a.CreatedBy != b.CreatedBy || !a.RetiredAt.Equal(b.RetiredAt) {
+			!a.ExpiresAt.Equal(b.ExpiresAt) || !a.CreatedAt.Equal(b.CreatedAt) || a.CreatedBy != b.CreatedBy || !a.RetiredAt.Equal(b.RetiredAt) ||
+			!slices.Equal(a.ExceptGroups, b.ExceptGroups) {
 			t.Errorf("binding %s: restored %+v, source %+v", a.BindingID, b, a)
 		}
 	}

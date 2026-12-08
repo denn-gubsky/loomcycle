@@ -1,3 +1,5 @@
+import { type AppBranding, parseAppBranding } from "./appBranding";
+
 // Web UI session plumbing (RFC FA P0).
 //
 // The browser holds an HttpOnly session cookie and nothing else — no bearer.
@@ -104,10 +106,12 @@ export interface LoginConfig {
   app: LoginApp | null;
 }
 
-/** The app a sign-in hands the person to, and where it will send them. */
-export interface LoginApp {
-  label: string;
+/** The app a sign-in hands the person to, where it will send them, and the
+ *  app's branding when it has some (lib/appBranding.ts). */
+export interface LoginApp extends AppBranding {
   destination: string;
+  /** The gates the app accepts sign-ins through; null when it accepts any. */
+  allowedGates: string[] | null;
 }
 
 /** Reads /ui/login-config.json defensively: a field of the wrong shape is
@@ -133,8 +137,14 @@ export function parseLoginConfig(raw: unknown): LoginConfig {
 }
 
 function parseLoginApp(raw: unknown): LoginApp | null {
-  if (!raw || typeof raw !== "object") return null;
+  const app = parseAppBranding(raw);
+  if (!app) return null;
   const a = raw as Record<string, unknown>;
-  if (typeof a.label !== "string" || a.label === "") return null;
-  return { label: a.label, destination: typeof a.destination === "string" ? a.destination : "" };
+  return {
+    ...app,
+    destination: typeof a.destination === "string" ? a.destination : "",
+    allowedGates: Array.isArray(a.allowed_gates)
+      ? a.allowed_gates.filter((g): g is string => typeof g === "string")
+      : null,
+  };
 }

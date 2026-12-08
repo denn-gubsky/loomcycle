@@ -22,7 +22,7 @@ import (
 //	                       | add-member --name G --kind user|group --id ID | remove-member --name G --kind K --id ID
 //	loomcycle acl policies list [--include-retired] | names | catalog | get --name L | retire --name L
 //	                       | create --name L -f rules.yaml [--description D] | validate -f rules.yaml
-//	loomcycle acl bindings list [--include-retired] | create --acl L --kind user|group|token|tenant [--id ID] [--expires-at RFC3339]
+//	loomcycle acl bindings list [--include-retired] | create --acl L --kind user|group|token|tenant [--id ID] [--expires-at RFC3339] [--except-groups G1,G2]
 //	                       | delete --id B
 //	loomcycle acl check    --action A --resource type[:id] [--subject S] [--owner O] [--transport T]
 //	loomcycle acl explain  (the check flags)
@@ -97,6 +97,7 @@ func aclBuild(noun, verb string, args []string, stderr io.Writer) (aclRequest, a
 	id := fs.String("id", "", "the member's id, the binding's subject id, or (bindings delete) the binding id")
 	acl := fs.String("acl", "", "bindings create: the list to bind")
 	expiresAt := fs.String("expires-at", "", "bindings create: when the binding stops applying (RFC 3339)")
+	exceptGroups := fs.String("except-groups", "", "bindings create: comma-separated groups the binding does not apply to (tenant or group bindings of a deny-only list)")
 	file := fs.String("f", "", "policies create / validate: a YAML or JSON file of rules (an array, or an object with rules)")
 	includeRetired := fs.Bool("include-retired", false, "list: include retired rows")
 	if err := fs.Parse(args); err != nil {
@@ -205,6 +206,15 @@ func aclBuild(noun, verb string, args []string, stderr io.Writer) (aclRequest, a
 				return aclRequest{}, common, 2
 			}
 			body["expires_at"] = *expiresAt
+		}
+		if *exceptGroups != "" {
+			var groups []string
+			for _, g := range strings.Split(*exceptGroups, ",") {
+				if g = strings.TrimSpace(g); g != "" {
+					groups = append(groups, g)
+				}
+			}
+			body["except_groups"] = groups
 		}
 		return aclRequest{method: http.MethodPost, path: "/v1/_aclbinding", body: body}, common, 0
 	case "bindings delete":

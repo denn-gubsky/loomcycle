@@ -2548,8 +2548,9 @@ paths:
         - { name: code_challenge, in: query, required: true, description: "base64url SHA-256 of the verifier (43 characters).", schema: { type: string } }
         - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [S256] } }
         - { name: state, in: query, required: false, schema: { type: string, maxLength: 1024 } }
+        - { name: gate, in: query, required: false, description: "An oidc or oauth gate the client allows. With no session visible, the server starts that gate's login instead of redirecting to the login page, and the gate's callback issues the code (or an error) to redirect_uri. Any other value is ignored.", schema: { type: string } }
       responses:
-        "303": { description: "To the app's redirect_uri (code or error), or to the login page." }
+        "303": { description: "To the app's redirect_uri (code or error), to the login page, or with a gate hint to the identity provider." }
         "400": { description: "loomcycle's error page: unknown client, unregistered redirect_uri, a parameter sent twice." }
         "403": { description: "loomcycle's error page: the app signs in only its own tenant's people." }
         "429": { description: "loomcycle's error page: too many sign-in attempts." }
@@ -2623,6 +2624,31 @@ paths:
       responses:
         "200": { description: Revoked (or nothing to revoke). }
         "401": { description: "`invalid_client`." }
+  /v1/_oauth/clients/{id}/logo:
+    get:
+      tags: [oauth]
+      summary: A config app client's sign-in logo.
+      description: |
+        The logo of a client declared in config (`auth.clients.<id>.branding.logo_file`),
+        for the sign-in, invite and reset pages' `<img>`. PNG, JPEG, WebP or
+        SVG, with `X-Content-Type-Options: nosniff`, a sandboxed
+        `Content-Security-Policy` that runs no script, a content-hash `ETag`
+        and `Cache-Control: public, max-age=300`. 404 for a client with no
+        logo, a runtime client (ClientDef) and an unknown id alike.
+      operationId: oauthClientLogo
+      security: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The logo.
+          content:
+            image/png: {}
+            image/jpeg: {}
+            image/webp: {}
+            image/svg+xml: {}
+        "304": { description: Not modified (If-None-Match). }
+        "404": { $ref: "#/components/responses/NotFound" }
   /.well-known/oauth-authorization-server:
     get:
       tags: [oauth]
@@ -2644,7 +2670,7 @@ paths:
         Op-dispatched: `create`, `update`, `get`, `list`, `retire`,
         `verify`. `client` is an `auth.clients` entry (kind, label,
         redirect_uris, allowed_origins, access_token_ttl, refresh,
-        restrictions). An admin registers for any tenant (`tenant`) or for
+        restrictions, allowed_gates). An admin registers for any tenant (`tenant`) or for
         every tenant (no `tenant`); a tenant operator for its own tenant
         only. Config clients are listed read-only and never changed. `update`
         voids the client's unused codes; `retire` also revokes every sign-in
@@ -2886,6 +2912,14 @@ paths:
                 email: { type: string }
                 ttl: { type: string, description: "Go duration; default 168h, at most the gate's max (720h)." }
                 return_to: { type: string, description: A path on this server or one of the gate's allowed_return_to. }
+                app:
+                  type: string
+                  description: |
+                    An app client's id: the invite page shows that app's name,
+                    logo and accent. The client must serve the invite's tenant
+                    (400 `invalid_app` otherwise, the same for an unknown id).
+                    The link becomes `/ui/invite?app=<id>#<code>`; nothing is
+                    stored. Where the person lands afterwards is `return_to`.
       responses:
         "201":
           description: The invite and its link.
@@ -2959,6 +2993,13 @@ paths:
               properties:
                 tenant: { type: string }
                 subject: { type: string }
+                app:
+                  type: string
+                  description: |
+                    An app client's id, as on an invite: the reset page shows
+                    that app's branding and the link becomes
+                    `/ui/reset?app=<id>#<code>`. 400 `invalid_app` for a client
+                    that does not serve the tenant.
       responses:
         "201":
           description: The reset and its link.
@@ -3153,7 +3194,14 @@ paths:
       security: []
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } }
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                app: { type: string, description: "The link's `?app=`: the answer then carries that app's `app` branding (`label`, `logo_url`, `accent`) when the client serves the link's tenant; otherwise no `app`, never a refusal." }
       responses:
         "200": { description: "The gate, a fixed login or a suggested e-mail, whether an authenticator is required, the length minimums, and a TOTP enrolment (`secret`, `otpauth_uri`, `enrolment`)." }
         "404": { description: "`link_invalid`: unknown, used, revoked or expired." }
@@ -3194,7 +3242,14 @@ paths:
       security: []
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } }
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                app: { type: string, description: "The link's `?app=`: the answer then carries that app's `app` branding (`label`, `logo_url`, `accent`) when the client serves the link's tenant; otherwise no `app`, never a refusal." }
       responses:
         "200": { description: "The gate, the login, whether the account has an authenticator (`has_totp`) or a passkey (`has_passkey`), the length minimums and, with neither, a TOTP enrolment." }
         "404": { description: "`link_invalid`." }

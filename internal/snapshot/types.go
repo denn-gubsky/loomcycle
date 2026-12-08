@@ -308,6 +308,10 @@ type ACLBindingEntry struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	CreatedBy   string     `json:"created_by,omitempty"`
 	RetiredAt   *time.Time `json:"retired_at,omitempty"`
+
+	// ExceptGroups is the binding's exemptions (RFC HT D1); absent in a
+	// snapshot taken before them, which restores as no exemption.
+	ExceptGroups []string `json:"except_groups,omitempty"`
 }
 
 // TokenLimitsSection carries every per-scope token budget and, optionally, the
