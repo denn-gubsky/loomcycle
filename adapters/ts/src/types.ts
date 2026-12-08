@@ -10328,6 +10328,8 @@ export interface AclBinding {
   /** Set once retired; absent while live. */
   retired_at?: string;
   source?: AclSource;
+  /** The groups the binding does not apply to (RFC HT); absent when none. */
+  except_groups?: string[];
 }
 
 export interface AclBindingListResponse {
@@ -10342,6 +10344,11 @@ export interface CreateAclBindingBody {
   subject_kind: AclSubjectKind;
   subject_id?: string;
   expires_at?: string;
+  /** Groups the binding does not apply to: a member of one, directly or
+   *  through nesting, is exempt (RFC HT). Only on a `tenant` or `group`
+   *  binding, at most 16 names, and only of a list with no allow rule
+   *  (else 400 `exemption_on_allow_list`). */
+  except_groups?: string[];
 }
 
 /** One rule that decided: list, its version, the rule's index, its effect. */
@@ -10431,6 +10438,23 @@ export interface AuthzAppliedBinding {
   subject_kind: AclSubjectKind;
   subject_id?: string;
   expires_at?: string;
+  except_groups?: string[];
+}
+
+/** A binding that named the subject and that one of its `except_groups`
+ *  exempted the subject from (`group`). `void`: the list holds an allow
+ *  rule, so the exemption was not honoured and the binding applied. */
+export interface AuthzExemptedBinding {
+  binding: AuthzAppliedBinding;
+  group: string;
+  void?: boolean;
+}
+
+/** An `except_groups` entry no group of the tenant has: it exempts nobody. */
+export interface AuthzDanglingExemption {
+  binding_id?: string;
+  acl: string;
+  group: string;
 }
 
 /** `POST /v1/_authz/explain`: the decision, every rule read for the resource's
@@ -10442,6 +10466,10 @@ export interface AuthzExplainResponse {
   missing_acls: string[] | null;
   applied_bindings: AuthzAppliedBinding[] | null;
   groups: string[] | null;
+  /** The bindings an exemption took off the subject (RFC HT); absent when none. */
+  exempted_bindings?: AuthzExemptedBinding[];
+  /** Exemption names no group has; only to a caller who may read lists. */
+  dangling_exemptions?: AuthzDanglingExemption[];
 }
 
 /** A draft binding for {@link LoomcycleClient.authzSimulate}. */
@@ -10450,6 +10478,7 @@ export interface AuthzDraftBinding {
   subject_kind: AclSubjectKind;
   subject_id?: string;
   expires_at?: string;
+  except_groups?: string[];
 }
 
 /** Evaluate questions against a DRAFT: the subject's lists and bindings now,
