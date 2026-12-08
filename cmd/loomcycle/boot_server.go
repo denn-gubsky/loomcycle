@@ -111,6 +111,11 @@ func (b *boot) buildServer() {
 	if pwGates != nil {
 		srv.SetPasswordGates(pwGates)
 		slog.Info("auth: password gates", "gates", pwGates.Names(), "breached_list_entries", pwGates.PolicySize())
+		// RFC HT D5: a stored manager group that is not inert fails no boot
+		// (the yaml ones failed the load); each grant of it is refused.
+		for _, v := range srv.ManagerGroupViolations(context.Background()) {
+			slog.Warn("auth: a manager group is not inert; grants of it are refused until it is fixed", "violation", v)
+		}
 	}
 	if w := lchttp.ProxyThrottleWarning(cfg); w != "" {
 		slog.Warn(w)

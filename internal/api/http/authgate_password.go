@@ -1001,8 +1001,9 @@ func (s *Server) handleRedeemInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A website's link to an existing user is held to the floor again now:
-	// the user may have been promoted since the link was issued.
-	if inv.IssuedByManager && inv.Subject != "" && !s.managerLinkStillAllowed(ctx, &g, inv.TenantID, inv.Subject, "redeem_invite") {
+	// the user may have been promoted since the link was issued. Its manager
+	// groups too (RFC HT D8): still listed, and still inert.
+	if inv.IssuedByManager && !s.managerInviteStillAllowed(ctx, &g, inv) {
 		if _, err := s.store.AuthInviteRevoke(ctx, inv.InviteID, now); err != nil {
 			slog.Warn("authgate: revoking a refused invite failed", "err", err)
 		}

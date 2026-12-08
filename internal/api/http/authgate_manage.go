@@ -66,6 +66,11 @@ type PasswordGateSettings struct {
 	// user with: "pending" holds the person at the approval queue until an
 	// operator approves them. "" or "active" creates them active.
 	NewUserStatus string
+	// ManagerGroups are the groups an auth:manage credential may add a floor
+	// user of this gate to and remove one from (RFC HT D4). Each must stay
+	// inert (D5), so membership in one is no authority: the floor tolerates
+	// it (D7).
+	ManagerGroups []string
 }
 
 // floorPolicy is a provisioning floor: an access mode and the groups every
@@ -149,6 +154,7 @@ func PasswordGatesFromConfig(cfg *config.Config) (*PasswordGates, error) {
 			InviteDefaultTTL: p.InviteDefaultTTL, InviteMaxTTL: p.InviteMaxTTL, ResetTTL: p.ResetTTL,
 			AllowedReturnTo: p.AllowedReturnTo, Throttle: password.Throttle{MaxFailures: p.MaxFailures, Lockout: p.Lockout},
 			NewUserAccessMode: p.NewUserAccessMode, NewUserGroups: p.NewUserGroups, NewUserStatus: p.NewUserStatus,
+			ManagerGroups: p.ManagerGroups,
 		})
 		if p.DenylistFile != "" {
 			b, err := os.ReadFile(p.DenylistFile)
@@ -317,7 +323,8 @@ func (s *Server) tenantBootstrapped(ctx context.Context, tenant string) (bool, e
 //
 //   - its access_mode is above the floor's;
 //   - it is in a group, directly or through nesting, stored or declared in
-//     config, that is not one of the floor's groups;
+//     config, that is not one of the floor's groups nor a manager group (RFC
+//     HT D7: the gate's, or on the gate-less /v1/_users routes any gate's);
 //   - an ACL binding applies to it other than tenant-wide ones and those on
 //     the floor's groups — on its subject, a group above, or one of its tokens;
 //   - it holds a live token with a scope its floor access mode does not grant.
@@ -343,9 +350,13 @@ func (s *Server) aboveFloor(ctx context.Context, tenant, subject string, g *Pass
 		res = aclres.New(s.store, authz.ModeCompat, 0)
 	}
 	floorGroup := func(name string) bool { return slices.Contains(f.groups, name) }
+	// RFC HT D7: a manager group is tolerated as a MEMBERSHIP only. A
+	// binding on one, or a group it nests into, still counts below, so a
+	// manager group that is not inert gives no cover.
+	managed := s.managerGroupsOf(g)
 	beyondFloor := func(in authz.Input) bool {
 		for _, gr := range in.Subject.Groups {
-			if !floorGroup(gr) {
+			if !floorGroup(gr) && !managed[gr] {
 				return true
 			}
 		}
@@ -658,7 +669,21 @@ func (s *Server) newUserGrant(w http.ResponseWriter, ctx context.Context, g Pass
 	f := floorOf(&g)
 	beyondFloor := accessRank(mode) > accessRank(f.accessMode)
 	for _, gr := range groups {
-		if !slices.Contains(f.groups, gr) {
+		switch {
+		case slices.Contains(f.groups, gr):
+		case g.managesGroup(gr):
+			// RFC HT D8: a manager group is no step beyond the floor, as
+			// long as it is inert; redemption checks it again.
+			why, err := s.managerGroupViolation(ctx, tenant, gr)
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+				return inviteGrant{}, false
+			}
+			if why != "" {
+				writeNotInert(w, ctx, tenant, gr, why)
+				return inviteGrant{}, false
+			}
+		default:
 			beyondFloor = true
 		}
 	}

@@ -8,6 +8,7 @@ DELETE /v1/_auth/tenant-policies/x	substrate:admin	false	manage runtime:tenants
 DELETE /v1/_auth/totp	any	false	-
 DELETE /v1/_authgate/x/credentials/x	substrate:tenant	false	manage principal:user:*
 DELETE /v1/_authgate/x/invites/x	substrate:tenant	false	manage principal:user:*
+DELETE /v1/_authgate/x/users/x/groups/x	substrate:tenant	false	manage principal:user:*
 DELETE /v1/_channels/_await	substrate:tenant	false	await channel:*
 DELETE /v1/_channels/_broadcast	substrate:tenant	false	broadcast channel:*
 DELETE /v1/_channels/x	substrate:tenant	false	manage channel:x
@@ -87,6 +88,7 @@ GET /v1/_authgate	substrate:admin	false	read runtime:config
 GET /v1/_authgate/x/identities	substrate:tenant	false	manage principal:user:*
 GET /v1/_authgate/x/invites	substrate:tenant	false	manage principal:user:*
 GET /v1/_authgate/x/tenant-status	substrate:tenant	false	manage principal:user:*
+GET /v1/_authgate/x/users/x/groups	substrate:tenant	false	manage principal:user:*
 GET /v1/_channels	substrate:tenant	false	subscribe channel:*
 GET /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	subscribe channel:*
 GET /v1/_channels/c/peek	substrate:tenant	false	subscribe channel:c
@@ -267,6 +269,7 @@ HEAD /v1/_authgate	substrate:admin	false	read runtime:config
 HEAD /v1/_authgate/x/identities	substrate:tenant	false	manage principal:user:*
 HEAD /v1/_authgate/x/invites	substrate:tenant	false	manage principal:user:*
 HEAD /v1/_authgate/x/tenant-status	substrate:tenant	false	manage principal:user:*
+HEAD /v1/_authgate/x/users/x/groups	substrate:tenant	false	manage principal:user:*
 HEAD /v1/_channels	substrate:tenant	false	subscribe channel:*
 HEAD /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	subscribe channel:*
 HEAD /v1/_channels/c/peek	substrate:tenant	false	subscribe channel:c
@@ -659,6 +662,7 @@ PUT /healthz	any	false	-
 PUT /scim/v2/Groups/x	scim:provision	false	manage principal:scim:groups
 PUT /scim/v2/Users/x	scim:provision	false	manage principal:scim:users
 PUT /v1/_auth/tenant-policies/x	substrate:admin	false	manage runtime:tenants
+PUT /v1/_authgate/x/users/x/groups/x	substrate:tenant	false	manage principal:user:*
 PUT /v1/_limits	substrate:tenant	false	manage runtime:limits
 PUT /v1/_memory/scopes/user/u/keys/k	substrate:tenant	false	write memory:*
 PUT /v1/_memory/scopes/user/u/keys/k/x	substrate:tenant	false	write memory:*

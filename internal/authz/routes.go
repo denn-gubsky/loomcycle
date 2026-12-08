@@ -342,6 +342,9 @@ var httpRoutes = []Route{
 	row("PATCH /v1/_authgate/{gate}/logins/{subject}", ScopeTenant, false, q("manage", "principal", "user:*")),
 	row("POST /v1/_authgate/{gate}/resets", ScopeTenant, false, q("manage", "principal", "user:*")),
 	row("GET /v1/_authgate/{gate}/tenant-status", ScopeTenant, false, q("manage", "principal", "user:*")),
+	row("GET /v1/_authgate/{gate}/users/{subject}/groups", ScopeTenant, false, q("manage", "principal", "user:*")),
+	row("DELETE /v1/_authgate/{gate}/users/{subject}/groups/{group}", ScopeTenant, false, q("manage", "principal", "user:*")),
+	row("PUT /v1/_authgate/{gate}/users/{subject}/groups/{group}", ScopeTenant, false, q("manage", "principal", "user:*")),
 	// The AuthZEN-shaped questions, open to any principal for itself and
 	// confined to it by the handler.
 	rowOpen("POST /v1/_authz/evaluation", "", false),

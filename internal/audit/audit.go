@@ -210,7 +210,9 @@ type Event struct {
 
 	// --- Password gate management (Action = "auth_invite_created" |
 	// "auth_invite_revoked" | "auth_invite_redeemed" | "auth_reset_issued" |
-	// "auth_password_set" | "auth_credential_removed" | "auth_login_renamed") ---
+	// "auth_password_set" | "auth_credential_removed" | "auth_login_renamed" |
+	// "auth_manage_group_added" | "auth_manage_group_removed", which name the
+	// group in TargetName) ---
 	//
 	// The gate travels in AuthGate above; this adds the invite or reset row
 	// id. Never a code, a link, a password or a TOTP secret. The user travels
@@ -425,9 +427,13 @@ func changeKinds() map[string]ChangeKind {
 		"rotate": ChangeGrants,
 		"retire": ChangeReduces,
 		// Users.
-		"user_created":               ChangeGrants,
-		"auth_user_approved":         ChangeGrants,
-		"auth_login_renamed":         ChangeGrants,
+		"user_created":       ChangeGrants,
+		"auth_user_approved": ChangeGrants,
+		"auth_login_renamed": ChangeGrants,
+		// RFC HT D9: a manager group's membership. A removal is a grant too,
+		// as every membership change is below.
+		"auth_manage_group_added":    ChangeGrants,
+		"auth_manage_group_removed":  ChangeGrants,
 		"user_updated":               ChangeGrants, // re-enable, access mode, display name
 		"user_disabled":              ChangeReduces,
 		"user_deleted":               ChangeReduces,

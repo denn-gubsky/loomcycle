@@ -455,6 +455,12 @@ func (s *Server) aclGroupPut(ctx context.Context, focus string, req groupRequest
 	if r := s.aclGroupExternal(ctx, tenant, strings.TrimSpace(req.Name)); r != nil {
 		return *r
 	}
+	if req.ExternalID != "" {
+		// RFC HT D5: a manager group is never an identity provider's.
+		if r := s.aclManagerGroupWrite(strings.TrimSpace(req.Name), "be given an external_id"); r != nil {
+			return *r
+		}
+	}
 	if r := s.aclGroupHandOver(ctx, tenant, strings.TrimSpace(req.Name), req.ExternalID); r != nil {
 		return *r
 	}
@@ -679,6 +685,15 @@ func (s *Server) aclGroupAddMember(ctx context.Context, focus, name string, req 
 	tenant := s.adminFocusedTenant(ctx, focus)
 	if r := s.aclGroupExternal(ctx, tenant, name); r != nil {
 		return *r
+	}
+	if req.Kind == store.GroupMemberGroup {
+		// RFC HT D5: a manager group neither holds nor joins a group.
+		if r := s.aclManagerGroupWrite(name, "hold a member group"); r != nil {
+			return *r
+		}
+		if r := s.aclManagerGroupWrite(strings.TrimSpace(req.ID), "be nested in another group"); r != nil {
+			return *r
+		}
 	}
 	// RFC HT D3: joining a group an exemption names lifts that list for the
 	// member (and for a nested group's members), as leaving one that
@@ -1344,6 +1359,13 @@ func (s *Server) aclBindingCreate(ctx context.Context, focus string, req binding
 	}
 	if r := s.aclExemptionOnAllowList(ctx, tenant, req); r != nil {
 		return *r
+	}
+	if req.SubjectKind == string(authz.SubjectGroup) {
+		// RFC HT D5: naming a manager group in except_groups is what it is
+		// for; binding a list to it would give it an effect of its own.
+		if r := s.aclManagerGroupWrite(strings.TrimSpace(req.SubjectID), "be bound to a list"); r != nil {
+			return *r
+		}
 	}
 	// The binding's id is the store's to choose: the intent names the list,
 	// whom it binds and whom it exempts (RFC HT D9).

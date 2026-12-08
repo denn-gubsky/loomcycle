@@ -28,6 +28,10 @@ var authManageWant = map[string]bool{
 	"PATCH /v1/_authgate/{gate}/logins/{subject}":       true,
 	"GET /v1/_authgate/{gate}/identities":               true,
 	"GET /v1/_authgate/{gate}/tenant-status":            true,
+	// RFC HT D6: a floor user's manager-group memberships.
+	"GET /v1/_authgate/{gate}/users/{subject}/groups":            true,
+	"PUT /v1/_authgate/{gate}/users/{subject}/groups/{group}":    true,
+	"DELETE /v1/_authgate/{gate}/users/{subject}/groups/{group}": true,
 }
 
 // The route census (RFC FA security row "auth:manage refused on every route
