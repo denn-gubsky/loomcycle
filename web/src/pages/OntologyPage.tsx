@@ -12,9 +12,16 @@ import { kbOntologistReportHref, keepSignals } from "../lib/ontologyEntryProposa
 import { applyWithPlan, retireWithPlan } from "../lib/ontologyRetirePlan";
 import { schemeMoveConfirmText, schemeMoveError, schemeMoveResultText } from "../lib/ontologySchemeMove";
 import {
+  createSchemeDocumentConfirmed,
+  defaultSchemeDocPath,
+  defaultSchemeDocTitle,
+  schemeDocumentResultText,
+} from "../lib/ontologySchemeDocument";
+import {
   OntologyResponse,
   ProposedChange,
   adoptOntologyType,
+  createOntologySchemeDocument,
   deleteOntologyEntry,
   getOntology,
   getOntologySchemeConcepts,
@@ -204,6 +211,29 @@ export default function OntologySection() {
             }
             const next = await getOntology();
             setSchemeNote(done ? { scheme: name, text: schemeMoveResultText(done.move, t) } : null);
+            return next;
+          }),
+        // RFC GM P1.5: an empty scheme's own scheme document. The route has no plan
+        // step: a plan refusal carries the current fingerprint, which is sent only after
+        // the operator confirms again (createSchemeDocumentConfirmed). The scheme detail
+        // links the new document once the ontology is read again.
+        createSchemeDocument: (name, title, path) =>
+          void act(async () => {
+            const shown = {
+              title: title.trim() || defaultSchemeDocTitle(name),
+              path: path.trim() || defaultSchemeDocPath(state?.path, name),
+            };
+            const done = await createSchemeDocumentConfirmed(
+              name,
+              shown,
+              {
+                create: (fp) => createOntologySchemeDocument({ scheme: name, title, path, fingerprint: fp }),
+                confirm: (text) => window.confirm(text),
+              },
+              t,
+            );
+            const next = await getOntology();
+            setSchemeNote(done ? { scheme: name, text: schemeDocumentResultText(done, t) } : null);
             return next;
           }),
       }

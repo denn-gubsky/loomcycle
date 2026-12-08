@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { OntologyResponse } from "../../api";
 import { ontologyEditHref } from "../../lib/ontologyEditHref";
+import { defaultSchemeDocPath, defaultSchemeDocTitle, schemeIsEmpty } from "../../lib/ontologySchemeDocument";
 import { useKnowledgeT } from "../../i18n/knowledge";
 import {
   classDirectiveNotes,
@@ -23,6 +24,9 @@ export type EntryActions = {
   // RFC GM P1.5 PR7: move a scheme's concepts into a new scheme document
   // (toDocument) or back inline under the entry.
   moveScheme: (chunkId: string, name: string, toDocument: boolean) => void;
+  // RFC GM P1.5: give an empty scheme a new empty scheme document; an empty title or
+  // path takes the server's default.
+  createSchemeDocument: (name: string, title: string, path: string) => void;
 };
 
 // EntryDetail is one entry in the detail pane: a header with its breadcrumb and every
@@ -58,6 +62,8 @@ export default function EntryDetail({
   note?: string | null;
 }) {
   const t = useKnowledgeT();
+  // The entry whose scheme-document form is open; another entry selected closes it.
+  const [docFormFor, setDocFormFor] = useState<string | null>(null);
   const crumbs: Crumb[] = [
     { label: sectionLabel, onClick: onSelectSection },
     ...path.slice(0, -1).map((e) => ({ label: e.name, onClick: () => onSelectEntry(e.id) })),
@@ -92,10 +98,31 @@ export default function EntryDetail({
       </button>,
     );
   }
+  // CREATE SCHEME DOCUMENT — an empty scheme (no concepts, no @document) gets a new
+  // empty scheme document of its own (RFC GM P1.5). It replaces "Move into a document"
+  // there, so one state offers one way. Not on a locked scheme: the route writes
+  // @document into the entry, which the lock refuses; a locked empty scheme keeps the
+  // move. Not on a retired one, which the runtime refuses.
+  const createsDocument =
+    !!actions && !!entry.scheme && !!entry.chunkId && !entry.retired && !entry.locked && schemeIsEmpty(entry.scheme);
+  const docFormOpen = createsDocument && docFormFor === entry.id;
+  if (actions && createsDocument) {
+    buttons.push(
+      <button
+        key="scheme-document"
+        type="button"
+        disabled={actions.busy || docFormOpen}
+        onClick={() => setDocFormFor(entry.id)}
+        title={t("knowledge.ontology.scheme.document.createTitle", { name: entry.name })}
+      >
+        {t("knowledge.ontology.scheme.document.create")}
+      </button>,
+    );
+  }
   // MOVE — a scheme's concepts into a scheme document, or back inline (RFC GM P1.5
   // PR7). Offered on a locked scheme too: a lock keeps an entry's name and place, which
   // the move does not change. Not on a retired one, which the runtime refuses.
-  if (actions && entry.scheme && entry.chunkId && !entry.retired) {
+  if (actions && entry.scheme && entry.chunkId && !entry.retired && !createsDocument) {
     const chunkId = entry.chunkId;
     const toDocument = !entry.scheme.document;
     buttons.push(
@@ -151,9 +178,67 @@ export default function EntryDetail({
     <div className="console-detail" aria-label={t("knowledge.ontology.detail.aria", { kind: entryKindLabel(entry.kind, t), name: entry.name })}>
       <DetailHeader crumbs={crumbs} actions={buttons.length ? buttons : undefined} />
       <div className="console-detail-body">
+        {actions && docFormOpen && (
+          <SchemeDocumentForm
+            key={entry.id}
+            busy={actions.busy}
+            defaultTitle={defaultSchemeDocTitle(entry.name)}
+            defaultPath={defaultSchemeDocPath(state.path, entry.name)}
+            onCreate={(title, path) => actions.createSchemeDocument(entry.name, title, path)}
+            onCancel={() => setDocFormFor(null)}
+          />
+        )}
         <EntryBody entry={entry} onLoadMoreConcepts={onLoadMoreConcepts} note={note} />
       </div>
     </div>
+  );
+}
+
+// SchemeDocumentForm takes the optional title and path of a new scheme document (RFC GM
+// P1.5). Each placeholder is the server's default, which an empty field takes; the
+// page asks for confirmation before anything is sent.
+function SchemeDocumentForm({
+  busy,
+  defaultTitle,
+  defaultPath,
+  onCreate,
+  onCancel,
+}: {
+  busy: boolean;
+  defaultTitle: string;
+  defaultPath: string;
+  onCreate: (title: string, path: string) => void;
+  onCancel: () => void;
+}) {
+  const t = useKnowledgeT();
+  const [title, setTitle] = useState("");
+  const [path, setPath] = useState("");
+  return (
+    <form
+      className="onto-scheme-doc-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onCreate(title, path);
+      }}
+    >
+      <label>
+        <span>{t("knowledge.ontology.scheme.document.titleLabel")}</span>
+        <input type="text" value={title} placeholder={defaultTitle} onChange={(e) => setTitle(e.target.value)} disabled={busy} />
+      </label>
+      <label>
+        <span>{t("knowledge.ontology.scheme.document.pathLabel")}</span>
+        <input type="text" value={path} placeholder={defaultPath} onChange={(e) => setPath(e.target.value)} disabled={busy} />
+      </label>
+      <p className="settings-help">{t("knowledge.ontology.scheme.document.hint")}</p>
+      <div className="settings-row-actions">
+        <button type="submit" disabled={busy}>
+          {t("knowledge.ontology.scheme.document.submit")}
+        </button>
+        <button type="button" onClick={onCancel} disabled={busy}>
+          {t("knowledge.ontology.scheme.document.cancel")}
+        </button>
+      </div>
+    </form>
   );
 }
 

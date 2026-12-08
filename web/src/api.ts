@@ -4498,6 +4498,59 @@ export function moveOntologyScheme(
   return postJSON<MoveOntologySchemeResult>("/v1/_ontology/schemes/move", JSON.stringify({ scheme, to, fingerprint }));
 }
 
+/** What POST /v1/_ontology/schemes/document made (RFC GM P1.5): the empty scheme
+ *  document now named by the scheme entry's @document, and the ontology's version. */
+export interface CreateOntologySchemeDocumentResult {
+  scheme: string;
+  document_id: string;
+  path: string;
+  content_version: string;
+}
+
+/** A refused scheme-document request (400/404/409/422): `code` and `error`, plus the
+ *  current `fingerprint` on plan_required / plan_stale. */
+export interface CreateOntologySchemeDocumentRefusal {
+  status: number;
+  code?: string;
+  error?: string;
+  fingerprint?: string;
+}
+
+/**
+ * Give an EMPTY scheme (no concepts, nothing under its entry, no @document) a new empty
+ * scheme document and point the entry at it. title and path default on the server
+ * ("<scheme> concepts", "<ontology path>-schemes/<slug>"); empty ones are not sent. A
+ * refusal is returned with its body (a plan refusal's fingerprint lets the operator
+ * send it again); a 403 or 503 throws. No ?tenant= is sent, as for the scheme move.
+ */
+export async function createOntologySchemeDocument(req: {
+  scheme: string;
+  title?: string;
+  path?: string;
+  fingerprint?: string;
+}): Promise<{ ok: true; data: CreateOntologySchemeDocumentResult } | { ok: false; refusal: CreateOntologySchemeDocumentRefusal }> {
+  const body: Record<string, string> = { scheme: req.scheme };
+  if (req.title?.trim()) body.title = req.title.trim();
+  if (req.path?.trim()) body.path = req.path.trim();
+  if (req.fingerprint) body.fingerprint = req.fingerprint;
+  const r = await jsonFetchAllowing<CreateOntologySchemeDocumentResult>("/v1/_ontology/schemes/document", [400, 404, 409, 422], {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (r.ok) return r;
+  const b = (r.body ?? {}) as { code?: unknown; error?: unknown; fingerprint?: unknown };
+  return {
+    ok: false,
+    refusal: {
+      status: r.status,
+      code: typeof b.code === "string" ? b.code : undefined,
+      error: typeof b.error === "string" ? b.error : undefined,
+      fingerprint: typeof b.fingerprint === "string" ? b.fingerprint : undefined,
+    },
+  };
+}
+
 /** Run the competency questions now: a plan with no changes (RFC GQ P7.4). Writes nothing. */
 export function runOntologyQuestions(): Promise<OntologyPlanResult> {
   return planOntologyChanges([], true);

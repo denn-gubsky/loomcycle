@@ -753,4 +753,21 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.scheme.move.release": "Після перенесення створено випуск онтології {seq}.",
   "knowledge.ontology.scheme.move.warning": "Попередження: {warning}",
   "knowledge.ontology.scheme.move.refused": "Схему не перенесено: {reason}",
+  "knowledge.ontology.scheme.document.create": "Створити документ схеми",
+  "knowledge.ontology.scheme.document.createTitle":
+    "Дати порожній схемі «{name}» власний новий порожній документ схеми для її понять",
+  "knowledge.ontology.scheme.document.titleLabel": "Назва",
+  "knowledge.ontology.scheme.document.pathLabel": "Шлях",
+  "knowledge.ontology.scheme.document.hint":
+    "Залиште поле порожнім, щоб узяти показане в ньому значення за замовчуванням. Запис схеми буде спрямовано на новий документ через @document.",
+  "knowledge.ontology.scheme.document.submit": "Створити",
+  "knowledge.ontology.scheme.document.cancel": "Скасувати",
+  "knowledge.ontology.scheme.document.confirm":
+    "Створити порожній документ схеми «{title}» за шляхом {path} для схеми «{name}»? Запис схеми буде спрямовано на нього, і відтепер поняття схеми зберігатимуться там.",
+  "knowledge.ontology.scheme.document.serverPath": "шлях за замовчуванням",
+  "knowledge.ontology.scheme.document.confirmAgain":
+    "Онтологія змінилася, і для цього запису потрібен її поточний план: {reason}\nСтворити документ схеми для схеми «{name}» з огляду на онтологію в її теперішньому стані?",
+  "knowledge.ontology.scheme.document.done":
+    "Створено документ схеми {document} за шляхом {path}. Тепер схема читає свої поняття з нього.",
+  "knowledge.ontology.scheme.document.refused": "Документ схеми не створено: {reason}",
 };

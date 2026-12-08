@@ -639,4 +639,22 @@ export const knowledgeOntology = {
   "knowledge.ontology.scheme.move.release": "Release {seq} was taken of the ontology after the move.",
   "knowledge.ontology.scheme.move.warning": "Warning: {warning}",
   "knowledge.ontology.scheme.move.refused": "The scheme was not moved: {reason}",
+  // Giving an empty scheme a scheme document of its own (RFC GM P1.5, POST /v1/_ontology/schemes/document).
+  "knowledge.ontology.scheme.document.create": "Create scheme document",
+  "knowledge.ontology.scheme.document.createTitle":
+    'Give the empty scheme "{name}" a new, empty scheme document of its own to hold its concepts',
+  "knowledge.ontology.scheme.document.titleLabel": "Title",
+  "knowledge.ontology.scheme.document.pathLabel": "Path",
+  "knowledge.ontology.scheme.document.hint":
+    "Leave a field empty to use the default shown in it. The scheme entry is pointed at the new document with @document.",
+  "knowledge.ontology.scheme.document.submit": "Create",
+  "knowledge.ontology.scheme.document.cancel": "Cancel",
+  "knowledge.ontology.scheme.document.confirm":
+    'Create the empty scheme document "{title}" at {path} for scheme "{name}"? The scheme entry is pointed at it, and the scheme\'s concepts are kept there from now on.',
+  "knowledge.ontology.scheme.document.serverPath": "the default path",
+  "knowledge.ontology.scheme.document.confirmAgain":
+    'The ontology changed, and this write needs its current plan: {reason}\nCreate the scheme document for scheme "{name}" against the ontology as it is now?',
+  "knowledge.ontology.scheme.document.done":
+    "Created the scheme document {document} at {path}. The scheme reads its concepts from it now.",
+  "knowledge.ontology.scheme.document.refused": "The scheme document was not created: {reason}",
 } as const satisfies Catalog;
