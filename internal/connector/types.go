@@ -1886,6 +1886,31 @@ type MoveOntologySchemeResult struct {
 	Move   OntologySchemeMoveReport `json:"move"`
 }
 
+// CreateOntologySchemeDocumentRequest asks for a scheme document for an empty
+// scheme (RFC GM P1.5, plan question 3). Scheme is the name of an in-force
+// scheme. Title defaults to "<scheme> concepts"; Path to the ontology
+// document's Path name plus "-schemes/<scheme>". PlanFingerprint is passed to
+// the entry write, for a scheme something rests on. Tenant: only an admin may
+// name one.
+type CreateOntologySchemeDocumentRequest struct {
+	Tenant          string `json:"tenant,omitempty"`
+	Scheme          string `json:"scheme"`
+	Title           string `json:"title,omitempty"`
+	Path            string `json:"path,omitempty"`
+	PlanFingerprint string `json:"fingerprint,omitempty"`
+}
+
+// CreateOntologySchemeDocumentResult is the scheme document made: its id and
+// Path name, and the ontology's content version after the reference was
+// written. Tenant is whose ontology it is.
+type CreateOntologySchemeDocumentResult struct {
+	Tenant         string `json:"tenant"`
+	Scheme         string `json:"scheme"`
+	DocumentID     string `json:"document_id"`
+	Path           string `json:"path"`
+	ContentVersion string `json:"content_version,omitempty"`
+}
+
 // ApplyOntologyRollbackResult is an applied rollback.
 type ApplyOntologyRollbackResult struct {
 	Tenant   string                 `json:"tenant"`

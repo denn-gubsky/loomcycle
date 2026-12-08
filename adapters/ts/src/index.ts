@@ -324,6 +324,8 @@ export type {
   OntologySchemeMoveReport,
   MoveOntologySchemeResult,
   OntologySchemeMovePlanRefusal,
+  CreateOntologySchemeDocumentResult,
+  OntologySchemeDocumentPlanRefusal,
   OntologyChangeAccepted,
   AcceptOntologyChangeResult,
   OntologyDeclaredQuestionSource,
