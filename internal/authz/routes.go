@@ -443,6 +443,7 @@ var httpRoutes = []Route{
 	// The app sign-in routes (RFC FL), authenticated by the code or the
 	// refresh token, not a bearer; never behind the HTTP gates.
 	rowOpen("GET /v1/_oauth/authorize", ScopeAdmin, false),
+	rowOpen("GET /v1/_oauth/clients/{id}/logo", ScopeAdmin, false),
 	rowOpen("OPTIONS /v1/_oauth/revoke", ScopeAdmin, false),
 	rowOpen("POST /v1/_oauth/revoke", ScopeAdmin, false),
 	rowOpen("OPTIONS /v1/_oauth/token", ScopeAdmin, false),

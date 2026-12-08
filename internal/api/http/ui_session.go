@@ -287,8 +287,9 @@ func (s *Server) loginConfig(r *http.Request) webui.LoginConfig {
 	if s.sessionRefusal(r) != "" {
 		lc.SessionRefused = "insecure_transport"
 	}
-	if label, dest, ok := s.loginApp(r); ok {
-		lc.App = &webui.LoginApp{Label: label, Destination: dest}
+	if c, dest, ok := s.loginApp(r); ok {
+		lc.App = &webui.LoginApp{Label: c.Label, Destination: dest}
+		lc.App.LogoURL, lc.App.Accent = appBrandingWire(c)
 	}
 	return lc
 }
