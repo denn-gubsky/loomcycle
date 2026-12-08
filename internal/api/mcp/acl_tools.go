@@ -52,7 +52,7 @@ func aclToolDescriptors() []loommcp.ToolDescriptor {
 		{
 			Name: connector.ACLFamilyAclBinding,
 			Description: "BIND an access-control list to whoever it applies to in your tenant: a user, a group, a token, or the whole tenant. Ops: list, create, delete. " +
-				"create takes acl, subject_kind (user, group, token or tenant), subject_id (not for tenant) and an optional expires_at; delete retires a binding by its id. " +
+				"create takes acl, subject_kind (user, group, token or tenant), subject_id (not for tenant), an optional expires_at and, on a tenant or group binding of a list that only denies, optional except_groups (the groups it does not apply to); delete retires a binding by its id. " +
 				"A binding to a list that does not exist yet applies nothing until the list is created. " +
 				"You cannot bind a list to yourself, your token, a group you are in or the tenant unless you hold the tenant's whole authority. " +
 				"Needs substrate:tenant — a tenant's members do not see this tool. Confined to your own tenant; an admin may focus another with tenant. " +
@@ -62,6 +62,7 @@ func aclToolDescriptors() []loommcp.ToolDescriptor {
 				"subject_kind":    {"type": "string", "enum": ["user", "group", "token", "tenant"], "description": "create: what the binding applies to."},
 				"subject_id":      {"type": "string", "description": "create: the user's subject, the group's name or the token's def_id; omit for tenant."},
 				"expires_at":      {"type": "string", "format": "date-time", "description": "create: when the binding stops applying (RFC 3339). Omit for no expiry."},
+				"except_groups":   {"type": "array", "items": {"type": "string"}, "maxItems": 16, "description": "create: groups the binding does not apply to (a member of one, directly or through nesting, is exempt). Only on a tenant or group binding of a list with no allow rule; a name no group has exempts nobody."},
 				"id":              {"type": "string", "description": "delete: the binding's id (binding_id from create or list)."},
 				"include_retired": {"type": "boolean", "description": "list: include retired bindings."}`),
 		},
@@ -69,7 +70,7 @@ func aclToolDescriptors() []loommcp.ToolDescriptor {
 			Name: connector.ACLFamilyAuthz,
 			Description: "Ask what the ACCESS-CONTROL rules decide, without doing the thing. Ops: evaluation, evaluations, explain, simulate. " +
 				"evaluation answers one question — action {name} on resource {type, id} — with decision, outcome (allow, deny or no_match) and the rules that decided; evaluations answers up to 256 (options.evaluations_semantic: execute_all, deny_on_first_deny or permit_on_first_permit); " +
-				"explain returns every rule that matched or did not, and the bindings that applied; simulate answers against a DRAFT — lists and bindings you pass in, added to the stored ones — and writes nothing. " +
+				"explain returns every rule that matched or did not, the bindings that applied and those an except_groups exemption skipped; simulate answers against a DRAFT — lists and bindings you pass in, added to the stored ones — and writes nothing. " +
 				"Asked about yourself by default; naming another subject (subject {id}) needs a tenant operator. A decision of false with outcome no_match means no rule spoke: in compat mode the scope a token holds still decides such a request. Do NOT use it to change a rule: it only asks; acldef and aclbinding write.",
 			InputSchema: aclToolSchema(connector.ACLFamilyAuthz, `
 				"subject":     {"type": "object", "properties": {"id": {"type": "string"}}, "description": "Whose rules to ask (default: you)."},
@@ -79,7 +80,7 @@ func aclToolDescriptors() []loommcp.ToolDescriptor {
 				"evaluations": {"type": "array", "items": {"type": "object"}, "description": "evaluations: the questions; each inherits action, resource and context from the top level when it omits them."},
 				"options":     {"type": "object", "properties": {"evaluations_semantic": {"type": "string", "enum": ["execute_all", "deny_on_first_deny", "permit_on_first_permit"]}}},
 				"acls":        {"type": "array", "items": {"type": "object"}, "description": "simulate: draft lists {name, rules}, replacing stored lists of the same name."},
-				"bindings":    {"type": "array", "items": {"type": "object"}, "description": "simulate: draft bindings {acl, subject_kind, subject_id}."},
+				"bindings":    {"type": "array", "items": {"type": "object"}, "description": "simulate: draft bindings {acl, subject_kind, subject_id, except_groups?}."},
 				"requests":    {"type": "array", "items": {"type": "object"}, "description": "simulate: the questions to answer now and with the draft."}`),
 		},
 	}

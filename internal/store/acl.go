@@ -89,9 +89,13 @@ type AclBindingRow struct {
 	// SubjectID is the subject, group name or token def id; "" for tenant.
 	SubjectID string    `json:"subject_id,omitempty"`
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	CreatedBy string    `json:"created_by,omitempty"`
-	RetiredAt time.Time `json:"retired_at,omitempty"`
+	// ExceptGroups names the groups the binding does not apply to (RFC HT
+	// D1; authz.Binding.ExceptGroups). nil is no exemption, and so is a row
+	// written before the column existed (NULL).
+	ExceptGroups []string  `json:"except_groups,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	CreatedBy    string    `json:"created_by,omitempty"`
+	RetiredAt    time.Time `json:"retired_at,omitempty"`
 }
 
 // AclSnapshot is every tenant's access-control rows, as a snapshot capture

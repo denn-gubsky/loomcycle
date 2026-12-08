@@ -170,7 +170,7 @@ var pinnedEntryKeys = map[string][]string{
 	"ACLGroupEntry":  {"tenant_id", "name", "description", "external_id", "created_at", "updated_at", "created_by"},
 	"ACLMemberEntry": {"tenant_id", "group", "member_kind", "member_id", "added_at", "added_by"},
 	"ACLBindingEntry": {"binding_id", "tenant_id", "acl", "subject_kind", "subject_id", "expires_at", "created_at",
-		"created_by", "retired_at"},
+		"created_by", "retired_at", "except_groups"},
 
 	"AgentDefEntry": {"def_id", "tenant_id", "name", "version", "parent_def_id", "definition", "description",
 		"created_at", "created_by_agent_id", "created_by_run_id", "retired", "bootstrapped_from_static",

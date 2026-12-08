@@ -363,6 +363,7 @@ func testAclBindingPutListRetireAndFor(t *testing.T, s store.Store) {
 	if l, _ := s.AclBindingList(ctx, "empty", true); l == nil || len(l) != 0 {
 		t.Errorf("empty list = %v", l)
 	}
+	t.Run("ExceptGroupsRoundTrip", func(t *testing.T) { testAclBindingExceptGroupsRoundTrip(t, s) })
 }
 
 func testAclVersionBumpsOnEveryWrite(t *testing.T, s store.Store) {
@@ -555,5 +556,79 @@ func testAclEraseTokenBindingsRemovesOnlyThoseTokensRows(t *testing.T, s store.S
 	}
 	if v, _ := s.AclVersion(ctx, "acme"); v != before+1 {
 		t.Errorf("a no-op erase bumped the version to %d", v)
+	}
+}
+
+// testAclBindingExceptGroupsRoundTrip: a binding's except_groups (RFC HT D1)
+// is stored and read back on every read (list, for, snapshot); a binding
+// with none reads back as absent (nil, left out of the JSON), never as an
+// empty list; and an exemption the engine cannot honour is refused.
+func testAclBindingExceptGroupsRoundTrip(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	exempt, err := s.AclBindingPut(ctx, store.AclBindingRow{TenantID: "exempt", ACLName: "restricted", SubjectKind: "tenant",
+		ExceptGroups: []string{"restricted-readers", "auditors"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := s.AclBindingPut(ctx, store.AclBindingRow{TenantID: "exempt", ACLName: "restricted", SubjectKind: "group", SubjectID: "staff",
+		ExceptGroups: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"restricted-readers", "auditors"}
+	if !reflect.DeepEqual(exempt.ExceptGroups, want) || plain.ExceptGroups != nil {
+		t.Errorf("put returned %v / %#v, want %v / nil", exempt.ExceptGroups, plain.ExceptGroups, want)
+	}
+	check := func(what string, rows []store.AclBindingRow) {
+		t.Helper()
+		seen := 0
+		for _, r := range rows {
+			switch r.BindingID {
+			case exempt.BindingID:
+				seen++
+				if !reflect.DeepEqual(r.ExceptGroups, want) {
+					t.Errorf("%s: exempting binding read back %v, want %v", what, r.ExceptGroups, want)
+				}
+			case plain.BindingID:
+				seen++
+				if r.ExceptGroups != nil {
+					t.Errorf("%s: a binding with no exemption read back %#v, want nil", what, r.ExceptGroups)
+				}
+				if raw, _ := json.Marshal(r); strings.Contains(string(raw), "except_groups") {
+					t.Errorf("%s: a binding with no exemption marshals %s", what, raw)
+				}
+			}
+		}
+		if seen != 2 {
+			t.Errorf("%s: saw %d of the 2 bindings", what, seen)
+		}
+	}
+	list, err := s.AclBindingList(ctx, "exempt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("list", list)
+	forRows, err := s.AclBindingsFor(ctx, "exempt", "u", []string{"staff"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("for", forRows)
+	snap, err := s.SnapshotReadAcl(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("snapshot", snap.Bindings)
+	for _, bad := range []store.AclBindingRow{
+		{TenantID: "exempt", ACLName: "x", SubjectKind: "user", SubjectID: "alice", ExceptGroups: []string{"g"}},
+		{TenantID: "exempt", ACLName: "x", SubjectKind: "token", SubjectID: "def", ExceptGroups: []string{"g"}},
+		{TenantID: "exempt", ACLName: "x", SubjectKind: "tenant", ExceptGroups: []string{"not a name"}},
+	} {
+		if _, err := s.AclBindingPut(ctx, bad); err == nil {
+			t.Errorf("stored %+v", bad)
+		}
+		if ok, err := s.SnapshotRestoreAclBinding(ctx, store.AclBindingRow{BindingID: "aclb_bad_" + bad.SubjectKind, TenantID: bad.TenantID,
+			ACLName: bad.ACLName, SubjectKind: bad.SubjectKind, SubjectID: bad.SubjectID, ExceptGroups: bad.ExceptGroups}); err == nil || ok {
+			t.Errorf("restored %+v", bad)
+		}
 	}
 }

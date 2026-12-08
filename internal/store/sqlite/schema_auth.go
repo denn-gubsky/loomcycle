@@ -72,7 +72,8 @@ func authSection() schemaPlan {
 			expires_at   INTEGER,
 			created_at   INTEGER NOT NULL,
 			created_by   TEXT    NOT NULL DEFAULT '',
-			retired_at   INTEGER
+			retired_at   INTEGER,
+			except_groups TEXT
 		)`,
 		`CREATE INDEX IF NOT EXISTS acl_bindings_by_subject ON acl_bindings(tenant_id, subject_kind, subject_id) WHERE retired_at IS NULL`,
 		`CREATE TABLE IF NOT EXISTS acl_version (

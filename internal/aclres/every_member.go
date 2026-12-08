@@ -41,8 +41,7 @@ func (r *Resolver) EveryMemberSets(ctx context.Context, tenant string) (member, 
 	}
 	bindings := make([]authz.Binding, 0, len(rows))
 	for _, row := range rows {
-		bindings = append(bindings, authz.Binding{ID: row.BindingID, ACL: row.ACLName, SubjectKind: authz.SubjectKind(row.SubjectKind),
-			SubjectID: row.SubjectID, ExpiresAt: row.ExpiresAt})
+		bindings = append(bindings, BindingOf(row))
 	}
 	bindings = append(bindings, static.BindingsIn(tenant)...)
 	acls := map[string]authz.ACLVersion{}
@@ -69,7 +68,9 @@ func (r *Resolver) EveryMemberSets(ctx context.Context, tenant string) (member, 
 			memberIn.Bindings = append(memberIn.Bindings, b)
 		}
 		everyone := b
-		everyone.SubjectKind, everyone.SubjectID = authz.SubjectTenant, ""
+		// An exempting binding still denies the members outside its
+		// except_groups, so it counts here as bound to everyone.
+		everyone.SubjectKind, everyone.SubjectID, everyone.ExceptGroups = authz.SubjectTenant, "", nil
 		deniesIn.Bindings = append(deniesIn.Bindings, everyone)
 	}
 	for name, av := range acls {

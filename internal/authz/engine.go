@@ -111,7 +111,8 @@ type ACLVersion struct {
 }
 
 // Input is what Compile needs: the principal, every binding that applies to
-// it (the caller may pass more; Compile filters by AppliesTo and expiry),
+// it (the caller may pass more; Compile filters by Names, except_groups and
+// expiry),
 // the active version of every ACL a binding names, and the clock.
 type Input struct {
 	Subject  Subject
@@ -175,6 +176,10 @@ type Effective struct {
 	byType  map[string]*typeRules
 	// applied is the bindings that contributed, for Explain.
 	applied []Binding
+	// exemptions is the bindings that name the subject and that an
+	// except_groups entry exempted it from (RFC HT D1), or would have but
+	// for a list holding an allow (Void, D2), for Explain.
+	exemptions []Exemption
 	// missing is the ACL names bound but not supplied (retired or unknown),
 	// which match nothing and which the doctor should name.
 	missing []string
@@ -256,8 +261,22 @@ func Compile(in Input) (*Effective, error) {
 	}
 	seenACL := map[string]bool{}
 	for _, b := range in.Bindings {
-		if !b.AppliesTo(in.Subject) || !b.Active(in.Now) {
+		if !b.Names(in.Subject) || !b.Active(in.Now) {
 			continue
+		}
+		if g := b.ExemptedBy(in.Subject); g != "" {
+			// An exemption only lifts denies an operator made liftable (RFC
+			// HT D2). On a list that holds an allow — one written around
+			// the write-time checks: a config list edited later, a restored
+			// row — it is void and the binding applies, which keeps every
+			// deny (fails closed) and hands the exempt subject no more than
+			// the list gives everyone else.
+			av, ok := in.ACLs[b.ACL]
+			void := ok && av.ACL.HasAllow()
+			e.exemptions = append(e.exemptions, Exemption{Binding: b, Group: g, Void: void})
+			if !void {
+				continue
+			}
 		}
 		e.applied = append(e.applied, b)
 		if av, ok := in.ACLs[b.ACL]; ok {
@@ -324,6 +343,20 @@ func Compile(in Input) (*Effective, error) {
 	sort.Strings(e.missing)
 	return e, nil
 }
+
+// Exemption is one binding that names a subject and that one of its
+// except_groups exempted the subject from (RFC HT D1). Void: the binding's
+// list holds an allow rule, so the exemption was not honoured and the
+// binding applied (D2).
+type Exemption struct {
+	Binding Binding `json:"binding"`
+	Group   string  `json:"group"`
+	Void    bool    `json:"void,omitempty"`
+}
+
+// Exemptions returns the bindings an exemption took off the subject, and
+// the void ones that still applied, for Explain.
+func (e *Effective) Exemptions() []Exemption { return append([]Exemption(nil), e.exemptions...) }
 
 // Missing returns the ACL names bound to the subject but not resolvable.
 func (e *Effective) Missing() []string { return append([]string(nil), e.missing...) }
@@ -766,12 +799,15 @@ type Explanation struct {
 	Traces   []Trace   `json:"traces"`
 	Missing  []string  `json:"missing_acls,omitempty"`
 	Applied  []Binding `json:"applied_bindings"`
+	// Exempted is the bindings an except_groups entry took off the subject
+	// (and the void exemptions, which did not), RFC HT.
+	Exempted []Exemption `json:"exempted_bindings,omitempty"`
 }
 
 // Explain answers a request and says why, rule by rule. It is for the
 // operator console and the `acl explain` command; it is never on a hot path.
 func (e *Effective) Explain(req Request) Explanation {
-	ex := Explanation{Decision: e.Decide(req), Missing: e.Missing(), Applied: e.Applied()}
+	ex := Explanation{Decision: e.Decide(req), Missing: e.Missing(), Applied: e.Applied(), Exempted: e.Exemptions()}
 	if ex.Decision.TenantFloor {
 		return ex
 	}

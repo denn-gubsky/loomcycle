@@ -416,6 +416,9 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE auth_login_states ADD COLUMN app_redirect_uri TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE auth_login_states ADD COLUMN app_code_challenge TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE auth_login_states ADD COLUMN app_state TEXT NOT NULL DEFAULT ''`,
+		// A binding's exemptions (RFC HT D1), a JSON array of group names;
+		// NULL, no exemption, for every row before. Mirrors postgres 0158.
+		`ALTER TABLE acl_bindings ADD COLUMN except_groups TEXT`,
 	}}
 }
 

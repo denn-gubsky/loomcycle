@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -547,16 +548,57 @@ func mintBindingID() string {
 }
 
 func bindingSelect() string {
-	return `SELECT binding_id, tenant_id, acl_name, subject_kind, subject_id, expires_at, created_at, created_by, retired_at FROM acl_bindings`
+	return `SELECT binding_id, tenant_id, acl_name, subject_kind, subject_id, expires_at, created_at, created_by, retired_at, except_groups FROM acl_bindings`
 }
 
 func scanBinding(d Dialect, sc Row) (store.AclBindingRow, error) {
-	var r store.AclBindingRow
+	var (
+		r      store.AclBindingRow
+		except sql.NullString
+	)
 	if err := sc.Scan(&r.BindingID, &r.TenantID, &r.ACLName, &r.SubjectKind, &r.SubjectID, &nullTimeDest{&r.ExpiresAt},
-		d.TimeDest(&r.CreatedAt), &r.CreatedBy, &nullTimeDest{&r.RetiredAt}); err != nil {
+		d.TimeDest(&r.CreatedAt), &r.CreatedBy, &nullTimeDest{&r.RetiredAt}, &except); err != nil {
 		return store.AclBindingRow{}, err
 	}
+	groups, err := decodeExceptGroups(except)
+	if err != nil {
+		return store.AclBindingRow{}, fmt.Errorf("acl binding %s: %w", r.BindingID, err)
+	}
+	r.ExceptGroups = groups
 	return r, nil
+}
+
+// exceptGroupsArg is a binding's except_groups as the column stores them: a
+// JSON array, or NULL for none, so a row with no exemption reads back as nil
+// (absent), never as an empty list.
+func exceptGroupsArg(groups []string) (any, error) {
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(groups)
+	if err != nil {
+		return nil, err
+	}
+	return string(b), nil
+}
+
+// decodeExceptGroups reads the column: NULL (every row written before RFC
+// HT) and an empty text are no exemption. A value that does not decode is an
+// error, never "no exemption": a binding read without the groups it exempts
+// would still deny them, but one read with a garbled list could exempt the
+// wrong ones, so the read fails instead.
+func decodeExceptGroups(v sql.NullString) ([]string, error) {
+	if !v.Valid || v.String == "" {
+		return nil, nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(v.String), &out); err != nil {
+		return nil, fmt.Errorf("except_groups: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func collectBindings(d Dialect, rows Rows) ([]store.AclBindingRow, error) {
@@ -573,18 +615,22 @@ func collectBindings(d Dialect, rows Rows) ([]store.AclBindingRow, error) {
 }
 
 func AclBindingPut(ctx context.Context, db DB, row store.AclBindingRow) (store.AclBindingRow, error) {
-	b := authz.Binding{ACL: row.ACLName, SubjectKind: authz.SubjectKind(row.SubjectKind), SubjectID: row.SubjectID, ExpiresAt: row.ExpiresAt}
+	b := authz.Binding{ACL: row.ACLName, SubjectKind: authz.SubjectKind(row.SubjectKind), SubjectID: row.SubjectID, ExpiresAt: row.ExpiresAt, ExceptGroups: row.ExceptGroups}
 	if err := b.Validate(); err != nil {
+		return store.AclBindingRow{}, fmt.Errorf("acl binding put: %w", err)
+	}
+	except, err := exceptGroupsArg(row.ExceptGroups)
+	if err != nil {
 		return store.AclBindingRow{}, fmt.Errorf("acl binding put: %w", err)
 	}
 	if row.BindingID == "" {
 		row.BindingID = mintBindingID()
 	}
 	d := db.Dialect()
-	err := db.InTx(ctx, func(tx Querier) error {
-		n, err := tx.Exec(ctx, `INSERT INTO acl_bindings (binding_id, tenant_id, acl_name, subject_kind, subject_id, expires_at, created_at, created_by, retired_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) ON CONFLICT (binding_id) DO NOTHING`,
-			row.BindingID, row.TenantID, row.ACLName, row.SubjectKind, row.SubjectID, nullTimeArg(d, row.ExpiresAt), d.TimeArg(time.Now().UTC()), row.CreatedBy)
+	err = db.InTx(ctx, func(tx Querier) error {
+		n, err := tx.Exec(ctx, `INSERT INTO acl_bindings (binding_id, tenant_id, acl_name, subject_kind, subject_id, expires_at, created_at, created_by, retired_at, except_groups)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) ON CONFLICT (binding_id) DO NOTHING`,
+			row.BindingID, row.TenantID, row.ACLName, row.SubjectKind, row.SubjectID, nullTimeArg(d, row.ExpiresAt), d.TimeArg(time.Now().UTC()), row.CreatedBy, except)
 		if err != nil {
 			return err
 		}

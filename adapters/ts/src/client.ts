@@ -4417,7 +4417,8 @@ export class LoomcycleClient {
    *  exist and `expires_at` must be in the future, or InvalidArgumentError
    *  (code `acl_binding_invalid`). A delegated writer may not bind itself, a
    *  group it is in, its token or its tenant (403 `acl_self_elevation`). An
-   *  empty `subject_id` / `expires_at` is left out of the request. */
+   *  empty `subject_id` / `expires_at` / `except_groups` is left out of the
+   *  request. */
   async createAclBinding(
     body: CreateAclBindingBody,
     opts?: { tenant?: string; signal?: AbortSignal },
@@ -4425,6 +4426,7 @@ export class LoomcycleClient {
     const out: CreateAclBindingBody = { acl: body.acl, subject_kind: body.subject_kind };
     if (body.subject_id) out.subject_id = body.subject_id;
     if (body.expires_at) out.expires_at = body.expires_at;
+    if (body.except_groups?.length) out.except_groups = body.except_groups;
     return postJSON<AclBinding>(this.ctx, this.aclPath("/v1/_aclbinding", opts?.tenant), out, opts);
   }
 

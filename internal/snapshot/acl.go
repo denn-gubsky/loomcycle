@@ -88,6 +88,8 @@ func captureACL(ctx context.Context, s store.Store, out *ACLSection) error {
 			CreatedAt:   r.CreatedAt.UTC(),
 			CreatedBy:   r.CreatedBy,
 			RetiredAt:   utcPtr(r.RetiredAt),
+
+			ExceptGroups: r.ExceptGroups,
 		})
 	}
 	return nil
@@ -191,6 +193,8 @@ func restoreACL(ctx context.Context, s store.Store, sec *ACLSection, result *Res
 			CreatedAt:   e.CreatedAt,
 			CreatedBy:   e.CreatedBy,
 			RetiredAt:   orZero(e.RetiredAt),
+
+			ExceptGroups: e.ExceptGroups,
 		})
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("acl binding %s (%s): %v; skipped",
