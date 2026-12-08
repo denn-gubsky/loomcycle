@@ -36,8 +36,9 @@ among pictures, a form, a step-by-step flow, a value to tune with a slider.
 5. Numbers that change on their own (a score, a temperature, a countdown)
    go in the surface's **data model**, not the tree: nodes bind to it with
    `from`, and `op=data` changes it without resending the tree (Live data,
-   below). A **feed** (`op=feeds`) fills it from a channel's messages with
-   no turn of yours: a webhook, a schedule or another agent drives the page.
+   below). A **feed** (`op=feeds`) fills it with no turn of yours: from a
+   channel's messages (a webhook, a schedule or another agent drives the
+   page), or from a route of your workspace the runtime polls.
 
 ## The tree
 
@@ -136,11 +137,17 @@ value changes, with no new tree:
 
 ## Feeds (`op=feeds`)
 
-A **feed** keeps part of the data model filled with no turn of yours: the
-runtime applies each message published on a channel, so whatever already
-publishes there drives the page — an inbound webhook, a schedule, another
-agent or run, a client. You declare it once; the page stays current while
-you wait, and the values never enter your context.
+A **feed** keeps part of the data model filled with no turn of yours. It
+has one source:
+
+- a **channel**: the runtime applies each message published there, so
+  whatever already publishes drives the page — an inbound webhook, a
+  schedule, another agent or run, a client;
+- a **route** of the surface's workspace: the runtime GETs a JSON answer
+  every `every_s` seconds while someone has the page open.
+
+You declare it once; the page stays current while you wait, and the values
+never enter your context.
 
 ```json
 {"op": "feeds", "workspace": "w", "feeds": {
@@ -179,9 +186,35 @@ you wait, and the values never enter your context.
   `@<workspace>/input` (with your next turn; it never wakes you): "feed
   score is failing: …".
 - **Lifetime.** Feeds end when the surface closes, with your run.
+
+### Route feeds
+
+```json
+{"op": "feeds", "workspace": "w", "feeds": {
+  "kyiv": {"route": "open-meteo",
+           "path": "v1/forecast?latitude=50.45&longitude=30.52&current=temperature_2m",
+           "every_s": 300,
+           "pick": {"temp": "/current/temperature_2m"}, "into": "/weather/kyiv"}}}
+```
+
+- **`route`** must be one the workspace was opened with (its `egress`), else
+  `no_route`. **`path`** is the rest of the URL under the route, with its
+  query, no leading `/`. The request goes out exactly as one from the
+  workspace's session would: the route's credential is added by the
+  runtime, and the route's rate and byte limits apply.
+- **GET, JSON only.** An answer that is not JSON, not 2xx, or over 1 MiB is
+  a failure, recorded in the status.
+- **`every_s`** is at least 10 (the operator's
+  `workspace.surface.feed_min_interval_s`) and at most 86400.
+- **Only while watched.** The runtime fetches once when you declare the
+  feed, so the first view has data, then every `every_s` only while the
+  page is open; it stops within about a minute of the page closing.
+- **Stale.** Without `stale_after_s`, the page marks the values stale after
+  three intervals with no success. `replay` is a channel feed's only.
+
 - Refusals: `invalid_feed`, `too_many_feeds`, `not_granted` (a channel you
-  may not read), `unsupported_source` (route and MCP feeds come later),
-  `feeds_off`.
+  may not read), `no_route` (a route the workspace does not hold),
+  `unsupported_source` (MCP feeds come later), `feeds_off`.
 
 ## Prepared reactions (`then`)
 

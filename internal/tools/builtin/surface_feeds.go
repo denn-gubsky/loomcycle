@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
@@ -25,18 +26,27 @@ type SurfaceWaker interface {
 }
 
 // prepareFeeds checks a feed set the agent sent and resolves each feed's
-// channel as the run may read it (RFC HR §3.4, Authority). Nothing is
-// stored: open checks the feeds before it starts anything.
-func (s *Surface) prepareFeeds(ctx context.Context, raw json.RawMessage) (map[string]fluid.StoredFeed, tools.Result, bool) {
+// source: a channel as the run may read it (RFC HR §3.4, Authority), a
+// route only when row's workspace holds it (§3.3), so a route feed reaches
+// no host its workspace could not. Nothing is stored: open checks the feeds
+// before it starts anything.
+func (s *Surface) prepareFeeds(ctx context.Context, row store.WorkspaceRow, raw json.RawMessage) (map[string]fluid.StoredFeed, tools.Result, bool) {
 	if s.Channels == nil {
 		return nil, workspaceRefusal("feeds_off", "this runtime runs no surface feeds"), false
 	}
-	feeds, err := fluid.ParseFeeds(raw, fluid.FeedOptions{MaxFeeds: s.Config.MaxFeeds})
+	feeds, err := fluid.ParseFeeds(raw, fluid.FeedOptions{MaxFeeds: s.Config.MaxFeeds, MinIntervalS: s.Config.FeedMinIntervalS})
 	if err != nil {
 		return nil, dataRefusal(err), false
 	}
 	out := make(map[string]fluid.StoredFeed, len(feeds))
 	for name, f := range feeds {
+		if f.Polls() {
+			if !slices.Contains(row.Egress, f.Route) {
+				return nil, workspaceRefusal("no_route", fmt.Sprintf("feed %s: workspace %q holds no route %q; a route feed uses only the routes its workspace was opened with", name, row.Name, f.Route)), false
+			}
+			out[name] = fluid.StoredFeed{Feed: f, Source: fluid.FeedSource{Route: f.Route}}
+			continue
+		}
 		stored, scope, scopeID, err := s.Channels.ResolveReadable(ctx, f.Channel)
 		if err != nil {
 			return nil, workspaceRefusal("not_granted", fmt.Sprintf("feed %s: channel %q: %v", name, f.Channel, err)), false
@@ -130,7 +140,7 @@ func (s *Surface) feeds(ctx context.Context, row store.WorkspaceRow, exp store.W
 	if len(raw) == 0 {
 		return workspaceRefusal("invalid_argument", "feeds needs feeds: an object of names to feeds, {} to remove them")
 	}
-	next, refusal, ok := s.prepareFeeds(ctx, raw)
+	next, refusal, ok := s.prepareFeeds(ctx, row, raw)
 	if !ok {
 		return refusal
 	}
