@@ -160,7 +160,12 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
 
 describe.skipIf(!haveGo)("ClientDef types match the Go server", () => {
   it("AppClientConfig ⇔ config.AuthClientConfig", () => {
-    bothWays("AppClientConfig", goKeys(CONFIG, "AuthClientConfig"));
+    // `branding` is read from the server's config file only: a ClientDef
+    // carrying it is refused, so the type an app authors must not offer it.
+    bothWays(
+      "AppClientConfig",
+      goKeys(CONFIG, "AuthClientConfig").filter((k) => k !== "branding"),
+    );
   });
 
   it("AppClientRefresh ⇔ config.AuthClientRefresh", () => {
