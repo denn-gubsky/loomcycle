@@ -341,8 +341,25 @@ const checkJS = `"use strict";
   check(stv.textContent === "—", "a stat whose value is gone shows its placeholder, got " + stv.textContent);
   check(window.__pwned === undefined, "a value's markup ran");
 
+  // A feed's status (RFC HR §3.2) marks the nodes bound under it stale once
+  // its last success is older than its stale_after_s, and only those.
+  const fresh = new Date().toISOString(), old = new Date(Date.now() - 600000).toISOString();
+  window.__emit("data", { rev: 4, values: Object.assign({}, next, { _feeds: {
+    wx: { ok: false, at: fresh, last_ok: old, error: "x", into: ["/w"], stale_after_s: 60 },
+    gg: { ok: true, at: fresh, last_ok: fresh, into: ["/g"], stale_after_s: 60 },
+    never: { ok: false, at: fresh, error: "y", into: ["/pnum"], stale_after_s: 60 } } }) });
+  await sleep(50);
+  const stale = (id) => q(id).hasAttribute("data-fl-stale");
+  check(stale("t") && stale("st"), "nodes bound under a stale feed are marked");
+  check(stale("p"), "a node bound under a feed that never succeeded is marked");
+  check(!stale("g") && !stale("gl") && !stale("miss"), "nodes bound under a fresh feed or none are not marked");
+  window.__emit("data", { rev: 5, values: Object.assign({}, next, { _feeds: {
+    wx: { ok: true, at: fresh, last_ok: fresh, into: ["/w"], stale_after_s: 60 } } }) });
+  await sleep(50);
+  check(!stale("t") && !stale("st") && !stale("p"), "a fresh success clears the mark");
+
   // The x- component's frame posts what it was handed; give it time.
-  window.__emit("data", { rev: 4, values: next });
+  window.__emit("data", { rev: 6, values: next });
   await sleep(1500);
   await fetch("./result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ failures, checks }) });
 })().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
