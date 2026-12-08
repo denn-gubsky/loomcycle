@@ -163,7 +163,22 @@ type SearchQuery struct {
 	// search of this scope only, exactly as before. Only the in-process backend
 	// serves it; the caller has authorized the leg's scope.
 	Documents *DocumentsLeg
+
+	// Withhold, when set, names the rows the caller may not see: given keys of
+	// one memory scope, it returns those to leave out. A backend that applies it
+	// asks it over the whole candidate pool BEFORE ranking, dedup, the rerank and
+	// the trim, so no later step sees a withheld row: a merge dedup cannot fold
+	// one's text into a kept hit, a rerank model is never shown one, and the page
+	// is filled from rows the caller may see. An error fails the search. nil
+	// withholds nothing. Set by the caller from its own authority (the document
+	// access check), never from tool input. A backend that cannot apply it (a
+	// remote service) ignores it, so the caller still filters what comes back.
+	Withhold WithholdFunc
 }
+
+// WithholdFunc is SearchQuery.Withhold: the keys among keys, all of the memory
+// scope (scope, scopeID), to leave out of a search.
+type WithholdFunc func(ctx context.Context, scope store.MemoryScope, scopeID string, keys []string) (map[string]bool, error)
 
 // DocumentsLeg is a documents-only search leg in another scope of the run's
 // tenant: an agent's own memory in one scope, its reference corpus in another,

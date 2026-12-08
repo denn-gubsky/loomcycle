@@ -1646,6 +1646,7 @@ func (m *Memory) execSearch(ctx context.Context, scope store.MemoryScope, scopeI
 		When:      when,
 		Rerank:    rerank,
 		NoUnits:   noUnits(ctx),
+		Withhold:  m.withholdUnreadable,
 	}
 	var legPlan *DocumentsLegPlan
 	if in.DocumentsScope != "" {
@@ -1973,7 +1974,7 @@ func (m *Memory) execRecall(ctx context.Context, scope store.MemoryScope, scopeI
 		Sources:   sources,
 		When:      when,
 		Rerank:    rerank,
-		NoUnits:   noUnits(ctx),
+		NoUnits:   noUnits(ctx), Withhold: m.withholdUnreadable,
 	}
 	var legPlan *DocumentsLegPlan
 	if in.DocumentsScope != "" {
@@ -2310,7 +2311,7 @@ func (m *Memory) RecallFallback(ctx context.Context, query string, topK int) []m
 		if err != nil {
 			continue // scope not permitted / not resolvable on this run — skip silently
 		}
-		res, err := layer.Recall(ctx, s, sid, memrank.RecallQuery{Query: query, TopK: topK})
+		res, err := layer.Recall(ctx, s, sid, memrank.RecallQuery{Query: query, TopK: topK, Withhold: m.withholdUnreadable})
 		if err != nil {
 			continue
 		}

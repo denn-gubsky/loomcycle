@@ -76,6 +76,9 @@ func leakCorpus(t *testing.T) (m *Memory, open, limited context.Context, c leakD
 	}
 	c.readable = mk("/kb/open/notes", "Notes", "savepoint nesting gamma readable")
 	c.restricted = mk("/kb/restricted/plan", "Plan", "savepoint nesting "+restrictedMarker)
+	// A second readable chunk, similar to neither (cosine 0.58 and 0.71), so a
+	// rerank still has two candidates once the restricted one is left out.
+	mk("/kb/open/extra", "Extra", "savepoint readable extra")
 	limited = tenantDocCtx(base, aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"read"},
 		Resources: []string{"document:tenant:/kb/restricted/**"}}))
 	m = &Memory{Store: &realHitStore{Store: d.Store}, Embedder: d.Embedder, SqlMem: d.SqlMem, DocumentFilters: d}
