@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -193,6 +194,61 @@ func TestAppClient_RegisteredRedirectURIIsBuiltFromTheRegistration(t *testing.T)
 	} {
 		if got, ok := cl.RegisteredRedirectURI(bad); ok {
 			t.Errorf("RegisteredRedirectURI(%q) = %q, matched; want refused", bad, got)
+		}
+	}
+}
+
+// allowed_gates: absent allows every gate; a list allows only its gates; an
+// empty list, a bad name or too many names is refused.
+func TestAuthClients_AllowedGatesAbsentIsEveryGateAndAListIsOnlyItsGates(t *testing.T) {
+	c, err := loadYAMLString(t, `
+auth:
+  clients:
+    open:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+    narrow:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+      allowed_gates: [entra, people, entra]
+`)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	open, _ := c.ResolvedAuth.Client("open")
+	if open.AllowedGates != nil || !open.GateAllowed("entra") || !open.GateAllowed("token") {
+		t.Fatalf("absent allowed_gates = %+v", open.AllowedGates)
+	}
+	narrow, _ := c.ResolvedAuth.Client("narrow")
+	if len(narrow.AllowedGates) != 2 || !narrow.GateAllowed("entra") || !narrow.GateAllowed("people") ||
+		narrow.GateAllowed("token") || narrow.GateAllowed("") {
+		t.Fatalf("listed allowed_gates = %+v", narrow.AllowedGates)
+	}
+	if _, err := loadYAMLString(t, `
+auth:
+  clients:
+    empty:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+      allowed_gates: []
+`); err == nil || !strings.Contains(err.Error(), "allowed_gates") {
+		t.Fatalf("an empty allowed_gates loaded: %v", err)
+	}
+	tooMany := make([]string, maxAppAllowedGates+1)
+	for i := range tooMany {
+		tooMany[i] = "gate-" + strconv.Itoa(i)
+	}
+	for name, gates := range map[string][]string{
+		"empty":     {},
+		"uppercase": {"Entra"},
+		"space":     {"en tra"},
+		"blank":     {""},
+		"too long":  {strings.Repeat("a", 33)},
+		"too many":  tooMany,
+	} {
+		if _, err := ResolveAppClient("x", "app", AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://a.example/cb"},
+			AllowedGates: gates}); err == nil || !strings.Contains(err.Error(), "allowed_gates") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
