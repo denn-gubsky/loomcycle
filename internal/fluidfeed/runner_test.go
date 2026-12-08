@@ -156,12 +156,16 @@ func (s *fakeStore) addSurface(t *testing.T, id string, feeds map[string]string)
 	t.Helper()
 	stored := fluid.StoredFeeds{Rev: 1, Feeds: map[string]fluid.StoredFeed{}}
 	for name, raw := range feeds {
-		parsed, err := fluid.ParseFeeds(json.RawMessage(`{"`+name+`": `+raw+`}`), fluid.FeedOptions{})
+		parsed, err := fluid.ParseFeeds(json.RawMessage(`{"`+name+`": `+raw+`}`), fluid.FeedOptions{MinIntervalS: fluid.LeastMinIntervalS})
 		if err != nil {
 			t.Fatal(err)
 		}
 		f := parsed[name]
-		stored.Feeds[name] = fluid.StoredFeed{Feed: f, Source: fluid.FeedSource{Channel: f.Channel, Scope: "user", ScopeID: "u1"}}
+		src := fluid.FeedSource{Channel: f.Channel, Scope: "user", ScopeID: "u1"}
+		if f.Polls() {
+			src = fluid.FeedSource{Route: f.Route}
+		}
+		stored.Feeds[name] = fluid.StoredFeed{Feed: f, Source: src}
 	}
 	text, _ := encode(stored)
 	s.mu.Lock()
@@ -208,7 +212,7 @@ func onePass(t *testing.T, r *Runner, st *fakeStore, id string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	more, err := r.pass(context.Background(), exp)
+	more, err := r.pass(context.Background(), exp, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

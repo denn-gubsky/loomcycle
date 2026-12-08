@@ -114,7 +114,9 @@ func TestSurface_FeedsRefusalsStoreNothing(t *testing.T) {
 		"undeclared":        {`{"a": {"channel": "nope", "pick": "/x", "into": "/x"}}`, "not_granted"},
 		"workspace channel": {`{"a": {"channel": "@board/input", "pick": "/x", "into": "/x"}}`, "not_granted"},
 		"stored ws name":    {`{"a": {"channel": "_ws/x/input", "pick": "/x", "into": "/x"}}`, "not_granted"},
-		"route later":       {`{"a": {"route": "r", "pick": "/x", "into": "/x"}}`, fluid.FeedCodeUnsupported},
+		"route not held":    {`{"a": {"route": "weather", "every_s": 60, "pick": "/x", "into": "/x"}}`, "no_route"},
+		"route too often":   {`{"a": {"route": "weather", "every_s": 5, "pick": "/x", "into": "/x"}}`, fluid.FeedCodeInvalid},
+		"mcp later":         {`{"a": {"mcp": {}, "pick": "/x", "into": "/x"}}`, fluid.FeedCodeUnsupported},
 		"into _feeds":       {`{"a": {"channel": "scores", "pick": "/x", "into": "/_feeds/a"}}`, fluid.FeedCodeInvalid},
 		"null":              {`null`, ""},
 	} {
@@ -132,6 +134,36 @@ func TestSurface_FeedsRefusalsStoreNothing(t *testing.T) {
 	f.surface.Channels = nil
 	if res := f.surfaceCall(t, ctx, `{"op":"feeds","workspace":"board","feeds":`+scoresFeed+`}`); !res.IsError || !strings.Contains(res.Text, "feeds_off") {
 		t.Fatalf("feeds with no resolver answered %s", res.Text)
+	}
+}
+
+// RFC HR P3: a route feed reaches only a route the surface's workspace was
+// opened with, so it adds no way out the workspace did not have.
+func TestSurface_RouteFeedsUseOnlyTheWorkspacesOwnRoutes(t *testing.T) {
+	f, n := feedFixture(t)
+	ctx := f.feedCtx(t, "alice")
+	pol := tools.PolicyOf(ctx)
+	pol.Workspace.Egress = []string{"weather", "crm"}
+	ctx = tools.WithRunPolicy(ctx, pol)
+	f.mustOK(t, ctx, `{"op":"open","name":"board","egress":["weather"]}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"board","tree":`+statTree+`}`)
+
+	// The agent holds crm too, but the workspace was not opened with it.
+	if res := f.surfaceCall(t, ctx, `{"op":"feeds","workspace":"board","feeds":{"a": {"route": "crm", "every_s": 60, "pick": "/x", "into": "/x"}}}`); !res.IsError || !strings.Contains(res.Text, "no_route") {
+		t.Fatalf("a route the workspace does not hold answered %s", res.Text)
+	}
+	f.surfaceOK(t, ctx, `{"op":"feeds","workspace":"board","feeds":{"kyiv": {"route": "weather", "path": "v1/forecast?latitude=50.45", "every_s": 300, "pick": "/t", "into": "/temp"}}}`)
+	s, ok := f.storedFeeds(t, ctx, "board")
+	if !ok {
+		t.Fatal("no feeds stored")
+	}
+	k := s.Feeds["kyiv"]
+	if k.Source != (fluid.FeedSource{Route: "weather"}) || k.Path != "v1/forecast?latitude=50.45" || k.EveryS != 300 || k.Started {
+		t.Fatalf("stored = %+v", k)
+	}
+	_, e := f.storedTree(t, ctx, "board")
+	if !n.has(fluidfeed.ChangedKey(e.ID)) {
+		t.Fatal("the runner was not woken")
 	}
 }
 
