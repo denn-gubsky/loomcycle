@@ -1956,7 +1956,7 @@ A chat bridge's user token is limited to the bridge's agent, but the bridge also
 | `speech` | `POST /v1/audio/speech` and `GET /v1/_speech` |
 | `transcription` | `POST /v1/audio/transcriptions` and `GET /v1/_speech` |
 | `inbox_put` | `PUT /v1/runs/{run_id}/inbox/{name}` and the gRPC `PutInboxFile`, into a run the token's own subject started ([Putting a file into a run's inbox](#putting-a-file-into-a-runs-inbox)) |
-| `volume_files` | `GET`/`HEAD /v1/volumes/{volume}/files/{path}`, a file the token's own subject wrote ([Downloading a file of a volume](#downloading-a-file-of-a-volume)) |
+| `volume_files` | `GET`/`HEAD /v1/volumes/{volume}/files/{path}` and the gRPC `DownloadVolumeFile`, a file the token's own subject wrote ([Downloading a file of a volume](#downloading-a-file-of-a-volume)) |
 
 | Where | How |
 |---|---|
@@ -3016,6 +3016,8 @@ HEAD /v1/volumes/{volume}/files/{path}     its headers alone
 
 `path` is relative to the volume's root, each segment URL-escaped: a keep to `volume:docs:board/minutes.pdf` is `GET /v1/volumes/docs/files/board/minutes.pdf`. The TS client's `downloadVolumeFile(volume, path, { range, head })` takes either form.
 
+**Over gRPC** (RFC HS P4) the same download is the server-streaming `DownloadVolumeFile` (`volume`, `path`, optional `offset` and `length`), and the inbox download's twin is `DownloadRunInboxFile` (`run_id`, `path`, `offset`, `length`). The first message carries `info` — what the HTTP headers say: `name`, `media_type` (the served type), `size` and `sha256` of the whole file, `origin`, `modified_at` (Unix nanoseconds), and the `offset` and `length` the data covers — and every later message up to 64 KiB of `data`, in order. `offset`/`length` are the counterpart of `Range` (`length` 0 = to the end; an `offset` past the end is `OutOfRange`); there is no `HEAD` counterpart. Both RPCs decide through the routes' own code, so every rule below holds as written, and they answer `NotFound` where the route answers 404 (the same text for a refusal and a missing file), `InvalidArgument` for 400, `ResourceExhausted` (`file_too_large`) for 413 and `Unavailable` for 503 (`audit_unavailable` in `ErrorInfo.reason` when the audit is down). `DownloadVolumeFile` asks `read volume:*` at its gate and the connector then asks `read volume:<name>` of the volume the request names, a deny answered as the missing file; a token limited to certain agents needs `volume_files` for it. The Python client's `download_volume_file(volume, path, offset=, length=)` and `download_run_inbox_file(run_id, path, ...)` return the bytes with that info as one dict (`data` beside it), and `iter_volume_file` / `iter_run_inbox_file` yield the info and then each piece, for a file too large to hold; both take a `volume:<volume>:` reference as the path.
+
 A client learns of the copy from the run's `file_stored` event (RFC HS S3), put on the run's stream and in its transcript after each file a `keep`, `copy` or `render` with `to` writes into a named volume (not the inbox, which `file_captured` reports, and not an ephemeral volume). A folder copy reports each file it placed. Its `file` payload names the copy and the route, never the bytes:
 
 ```json
@@ -3035,7 +3037,7 @@ A client learns of the copy from the run's `file_stored` event (RFC HS S3), put 
 - **The path** is relative and plain: a `..` segment, a leading `/`, a hidden segment, a backslash or a control character is `400`. The file is opened inside the volume's root; a symlink anywhere in the path, a directory or anything not a regular file is `404`.
 - **The response** carries the inbox download's headers, from the same code: `Content-Type` only from a list of types a browser cannot run (anything else is `application/octet-stream`), `Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`, `ETag` and `X-Loomcycle-SHA256` (the sha256 of the bytes served), and `X-Loomcycle-Origin` (the record's source, `run` or `client`, else `unknown`). Ranges and conditional requests work.
 - **Exactly the bytes allowed.** Where the answer rests on the file's hash (a writer, or a tenant operator in a static volume), the bytes are copied while they are hashed and the copy is served, so a write to the file in the meantime cannot reach the caller. A file larger than `LOOMCYCLE_FILE_MAX_BYTES` is not copied: such a caller gets `413 file_too_large`; an admin, or the tenant operator of a dynamic volume, is served the file itself. A file that changes while it is read is `503`.
-- **Audit.** Each `GET` is recorded as `volume_file_downloaded` with the caller, the volume, the size and the sha256, never the file's path or name. A download the audit cannot record is refused (`503 audit_unavailable`).
+- **Audit.** Each `GET` (and each gRPC download) is recorded as `volume_file_downloaded` with the caller, the volume, the size and the sha256, never the file's path or name. A download the audit cannot record is refused (`503 audit_unavailable`).
 - **Several servers.** A dynamic volume lives under the `dynamic_root` and a static one where you mapped it. With storage every server shares, any server answers; without it, a server that does not hold the file answers `404`.
 
 ### 9d.3 Volumes console tab (RFC AH Phase 4)

@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -133,31 +134,40 @@ func (s *Server) volumeFileCopyMax() int64 {
 	return config.FileMaxBytesDefault
 }
 
-// handleVolumeFile serves the route.
+// handleVolumeFile serves the route. Its gate has asked read volume:<name>
+// already (authz volumeFileAsk, a deny answered as not found).
 func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	notFound := func() { writeJSONError(w, http.StatusNotFound, "not_found", opaqueNotFoundText) }
-	rel, ok := volumeRelPath(r.PathValue("path"))
-	if !ok {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", "the path must name a file inside the volume: reports/a.pdf, with no \"..\", leading \"/\", hidden segment or control character")
+	d, err := s.openVolumeDownload(r.Context(), connector.FileDownloadRequest{
+		Volume: r.PathValue("volume"), Path: r.PathValue("path"), HeadOnly: r.Method == http.MethodHead,
+	})
+	if err != nil {
+		writeFileDownloadError(w, err)
 		return
+	}
+	defer d.Body.Close()
+	serveDownload(w, r, d)
+}
+
+// openVolumeDownload decides whether the caller may read the file and opens
+// it: every transport's volume download, after its ACL question.
+func (s *Server) openVolumeDownload(ctx context.Context, req connector.FileDownloadRequest) (*connector.FileDownload, error) {
+	rel, ok := volumeRelPath(req.Path)
+	if !ok {
+		return nil, fileDownloadRefused(connector.FileDownloadBadRequest, "bad_request", "the path must name a file inside the volume: reports/a.pdf, with no \"..\", leading \"/\", hidden segment or control character")
 	}
 	p, hasP := auth.PrincipalFromContext(ctx)
 	tenant := p.TenantID
-	vol, ok, err := s.downloadableVolume(ctx, tenant, r.PathValue("volume"))
+	vol, ok, err := s.downloadableVolume(ctx, tenant, req.Volume)
 	if err != nil {
 		slog.ErrorContext(ctx, "volume file: reading the volume failed", "tenant", tenant, "err", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal", "volume file: the volume could not be read")
-		return
+		return nil, errors.New("volume file: the volume could not be read")
 	}
 	if !ok {
-		notFound()
-		return
+		return nil, opaqueFileNotFound()
 	}
 	root, err := os.OpenRoot(vol.root)
 	if err != nil {
-		notFound()
-		return
+		return nil, opaqueFileNotFound()
 	}
 	defer root.Close()
 
@@ -175,44 +185,42 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 	row, found, err := s.volumeProvenance(ctx, tenant, vol.name, rel)
 	if err != nil {
 		slog.ErrorContext(ctx, "volume file: reading the file's provenance failed", "tenant", tenant, "err", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal", "volume file: the file's record could not be read")
-		return
+		return nil, errors.New("volume file: the file's record could not be read")
 	}
 	hashed := hashDecides(p, hasP, vol.static)
 	if hashed && !mayDownloadVolumeFile(p, hasP, vol.static, row, found) {
 		// Not allowed even if the file still hashes to its row: answered
 		// before the file is opened, so a refusal neither reads nor copies
 		// it, and takes no longer for a large file than for a missing one.
-		notFound()
-		return
+		return nil, opaqueFileNotFound()
 	}
 	if hashed {
 		hf, herr = copyHashed(root, rel, s.volumeFileCopyMax())
 	} else {
 		hf, herr = openHashed(root, rel)
 	}
+	served := false
 	if hf != nil && hf.f != nil {
-		defer hf.f.Close()
+		defer func() {
+			if !served {
+				_ = hf.f.Close()
+			}
+		}()
 	}
 	live := found && (herr == nil || herr == errHashedTooLarge) && row.SHA256 == hf.digest
 	if !mayDownloadVolumeFile(p, hasP, vol.static, row, live) {
-		notFound()
-		return
+		return nil, opaqueFileNotFound()
 	}
 	switch herr {
 	case nil:
 	case errHashedNoFile:
-		notFound()
-		return
+		return nil, opaqueFileNotFound()
 	case errHashedTooLarge:
-		writeJSONError(w, http.StatusRequestEntityTooLarge, "file_too_large", "volume file: the file is larger than LOOMCYCLE_FILE_MAX_BYTES, the most this route copies to serve to its writer; an operator can download it")
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadTooLarge, "file_too_large", "volume file: the file is larger than LOOMCYCLE_FILE_MAX_BYTES, the most this route copies to serve to its writer; an operator can download it")
 	case errHashedChanged:
-		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "volume file: the file changed while it was read; try again")
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "unavailable", "volume file: the file changed while it was read; try again")
 	default:
-		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "volume file: reading the file failed; try again")
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "unavailable", "volume file: reading the file failed; try again")
 	}
 
 	base := path.Base(rel)
@@ -223,7 +231,7 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 			mediaType = row.MediaType
 		}
 	}
-	if r.Method == http.MethodGet && s.tokenAudit != nil {
+	if !req.HeadOnly && s.tokenAudit != nil {
 		ev := audit.Event{Action: "volume_file_downloaded", TargetName: "volume:" + vol.name, TargetTenant: tenant,
 			VolumeFileBytes: hf.size, VolumeFileSHA256: hf.digest}
 		if hasP {
@@ -232,14 +240,14 @@ func (s *Server) handleVolumeFile(w http.ResponseWriter, r *http.Request) {
 		if aerr := s.tokenAudit.Record(ev); aerr != nil {
 			// A download is recorded or it is not served.
 			slog.ErrorContext(ctx, "audit: a volume file download was refused because its record could not be written", "tenant", tenant, "err", aerr)
-			writeAuditUnavailable(w)
-			return
+			return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "audit_unavailable", auditUnavailableMessage)
 		}
 	}
 	if s.volumeFileDecidedHook != nil {
 		s.volumeFileDecidedHook()
 	}
-	serveDownload(w, r, hf, base, mediaType, origin)
+	served = true
+	return newFileDownload(hf, base, mediaType, origin, nil), nil
 }
 
 // volumeProvenance is the provenance row of the file at rel in the caller's

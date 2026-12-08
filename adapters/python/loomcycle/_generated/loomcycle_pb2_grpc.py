@@ -143,6 +143,16 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.PutInboxFileRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.PutInboxFileResponse.FromString,
                 _registered_method=True)
+        self.DownloadRunInboxFile = channel.unary_stream(
+                '/loomcycle.v1.Loomcycle/DownloadRunInboxFile',
+                request_serializer=loomcycle__pb2.DownloadRunInboxFileRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.FileDownloadChunk.FromString,
+                _registered_method=True)
+        self.DownloadVolumeFile = channel.unary_stream(
+                '/loomcycle.v1.Loomcycle/DownloadVolumeFile',
+                request_serializer=loomcycle__pb2.DownloadVolumeFileRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.FileDownloadChunk.FromString,
+                _registered_method=True)
         self.RetuneRun = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/RetuneRun',
                 request_serializer=loomcycle__pb2.RetuneRunRequest.SerializeToString,
@@ -794,6 +804,38 @@ class LoomcycleServicer:
         quota; ErrorInfo.reason client_put_max_bytes / inbox_full), Unavailable
         (the run is served by another server, or the put could not be recorded),
         InvalidArgument (no run_id or name on the first message).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DownloadRunInboxFile(self, request, context):
+        """DownloadRunInboxFile streams one file of the inbox of a run the caller
+        may read (RFC HS P4): the twin of GET /v1/runs/{run_id}/inbox/{path...},
+        deciding through the same code. Server-streaming: the first message
+        carries info (what the HTTP headers say) and no data, every later one
+        a piece of the bytes, in order. Refusals: NotFound (no such run, a run
+        the caller may not read, or no file at the path), InvalidArgument (the
+        path is not a plain relative path, or a bad range), OutOfRange (offset
+        past the end), Unavailable (the file changed while it was read).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DownloadVolumeFile(self, request, context):
+        """DownloadVolumeFile streams one file of a named volume after the run
+        that wrote it has ended (RFC HS S2): the twin of GET /v1/volumes/
+        {volume}/files/{path...}, deciding through the same code. The volume is
+        a dynamic volume of the caller's tenant or a static one the operator
+        opened with downloads: true; only the file's writer and operators may
+        read it, and everyone else — another user, another tenant, a caller
+        whose access rules deny read volume:<name> — gets the NotFound a
+        missing file gets. A token limited to certain agents needs the
+        volume_files surface. Each download is audited (volume_file_downloaded)
+        or refused Unavailable (ErrorInfo.reason audit_unavailable).
+        ResourceExhausted (file_too_large): the file is over
+        LOOMCYCLE_FILE_MAX_BYTES, the most copied to serve its writer.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2087,6 +2129,16 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     request_deserializer=loomcycle__pb2.PutInboxFileRequest.FromString,
                     response_serializer=loomcycle__pb2.PutInboxFileResponse.SerializeToString,
             ),
+            'DownloadRunInboxFile': grpc.unary_stream_rpc_method_handler(
+                    servicer.DownloadRunInboxFile,
+                    request_deserializer=loomcycle__pb2.DownloadRunInboxFileRequest.FromString,
+                    response_serializer=loomcycle__pb2.FileDownloadChunk.SerializeToString,
+            ),
+            'DownloadVolumeFile': grpc.unary_stream_rpc_method_handler(
+                    servicer.DownloadVolumeFile,
+                    request_deserializer=loomcycle__pb2.DownloadVolumeFileRequest.FromString,
+                    response_serializer=loomcycle__pb2.FileDownloadChunk.SerializeToString,
+            ),
             'RetuneRun': grpc.unary_unary_rpc_method_handler(
                     servicer.RetuneRun,
                     request_deserializer=loomcycle__pb2.RetuneRunRequest.FromString,
@@ -3079,6 +3131,60 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/PutInboxFile',
             loomcycle__pb2.PutInboxFileRequest.SerializeToString,
             loomcycle__pb2.PutInboxFileResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DownloadRunInboxFile(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/DownloadRunInboxFile',
+            loomcycle__pb2.DownloadRunInboxFileRequest.SerializeToString,
+            loomcycle__pb2.FileDownloadChunk.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DownloadVolumeFile(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/DownloadVolumeFile',
+            loomcycle__pb2.DownloadVolumeFileRequest.SerializeToString,
+            loomcycle__pb2.FileDownloadChunk.FromString,
             options,
             channel_credentials,
             insecure,
