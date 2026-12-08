@@ -207,8 +207,63 @@ func ResolveACLConfig(c *Config) error {
 		// it missing until the list exists, and it matches nothing before.
 		out.Bindings = append(out.Bindings, authz.StaticBinding{Tenant: b.Tenant, Binding: bind})
 	}
+	if err := checkManagerGroupsInert(c, out); err != nil {
+		return err
+	}
 	c.ResolvedACL = out
 	c.Warnings = append(c.Warnings, floorExemptionWarnings(c)...)
+	return nil
+}
+
+// checkManagerGroupsInert refuses a yaml group or binding that would give a
+// password gate's manager group an effect of its own (RFC HT D5): a binding
+// on it, nesting either way, or an external_id. A manager group then
+// matters only through an except_groups entry, which D2 keeps to lifting
+// denies an operator made liftable. Groups are per tenant and a gate serves
+// every tenant, so a name is checked in every tenant. The store's rows, which
+// a load cannot see, are checked at each grant and each write.
+func checkManagerGroupsInert(c *Config, out *authz.Static) error {
+	gateOf := map[string]string{}
+	for _, g := range c.ResolvedAuth.Gates {
+		if g.Password == nil {
+			continue
+		}
+		for _, name := range g.Password.ManagerGroups {
+			if _, ok := gateOf[name]; !ok {
+				gateOf[name] = g.Name
+			}
+		}
+	}
+	if len(gateOf) == 0 {
+		return nil
+	}
+	refuse := func(name, why string) error {
+		return fmt.Errorf("auth.gates.%s.manager_groups: group %q %s; a manager group may carry no binding, "+
+			"no nesting and no external_id (manager_group_not_inert)", gateOf[name], name, why)
+	}
+	for _, g := range out.Groups {
+		if _, ok := gateOf[g.Name]; ok {
+			if g.ExternalID != "" {
+				return refuse(g.Name, "has an external_id in groups")
+			}
+			if len(g.Groups) > 0 {
+				return refuse(g.Name, "has member groups in groups")
+			}
+		}
+		for _, m := range g.Groups {
+			if _, ok := gateOf[m]; ok {
+				return refuse(m, fmt.Sprintf("is a member of group %q", g.Name))
+			}
+		}
+	}
+	for i, b := range out.Bindings {
+		if b.Binding.SubjectKind != authz.SubjectGroup {
+			continue
+		}
+		if _, ok := gateOf[b.Binding.SubjectID]; ok {
+			return refuse(b.Binding.SubjectID, fmt.Sprintf("is bound by acl_bindings[%d]", i))
+		}
+	}
 	return nil
 }
 
