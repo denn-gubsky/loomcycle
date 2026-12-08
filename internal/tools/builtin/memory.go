@@ -2314,6 +2314,12 @@ func (m *Memory) RecallFallback(ctx context.Context, query string, topK int) []m
 		if err != nil {
 			continue
 		}
+		// The same access check op=recall makes: a fact homed in a document the
+		// caller may not read is left out. When it cannot be made, this scope adds
+		// nothing — never its hits unchecked.
+		if err := m.dropUnreadableRecallHits(ctx, s, sid, &res, nil); err != nil {
+			continue
+		}
 		for _, f := range res.Facts {
 			key := string(s) + "|" + f.Memory
 			if seen[key] {
