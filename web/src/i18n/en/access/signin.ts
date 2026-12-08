@@ -15,6 +15,8 @@ export const accessSignin = {
   "access.signin.loading": "Loading…",
   "access.signin.login.noGates": "This server offers no way to sign in to the Web UI.",
   "access.signin.login.unknownGates": "This page cannot offer this server's sign-in methods: {gates}.",
+  // An app that accepts only some gates, and the browser's session is from another.
+  "access.signin.login.appNeedsOtherGate": "{app} needs a different sign-in. Sign in with one of the options below.",
   "access.signin.signIn": "Sign in",
   "access.signin.continue": "Continue",
 

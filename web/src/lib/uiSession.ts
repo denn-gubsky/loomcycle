@@ -108,6 +108,8 @@ export interface LoginConfig {
 export interface LoginApp {
   label: string;
   destination: string;
+  /** The gates the app accepts sign-ins through; null when it accepts any. */
+  allowedGates: string[] | null;
 }
 
 /** Reads /ui/login-config.json defensively: a field of the wrong shape is
@@ -136,5 +138,11 @@ function parseLoginApp(raw: unknown): LoginApp | null {
   if (!raw || typeof raw !== "object") return null;
   const a = raw as Record<string, unknown>;
   if (typeof a.label !== "string" || a.label === "") return null;
-  return { label: a.label, destination: typeof a.destination === "string" ? a.destination : "" };
+  return {
+    label: a.label,
+    destination: typeof a.destination === "string" ? a.destination : "",
+    allowedGates: Array.isArray(a.allowed_gates)
+      ? a.allowed_gates.filter((g): g is string => typeof g === "string")
+      : null,
+  };
 }

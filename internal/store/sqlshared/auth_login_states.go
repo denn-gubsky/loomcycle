@@ -14,7 +14,7 @@ import (
 // group create an identity provider's group sync uses.
 
 const loginStateCols = `state_hash, gate, binding_hash, purpose, return_to, reauth, link_tenant, link_subject,
-	link_session_hash, created_at, expires_at, consumed_at`
+	link_session_hash, app_client_id, app_redirect_uri, app_code_challenge, app_state, created_at, expires_at, consumed_at`
 
 // AuthLoginStateCreate inserts a login state.
 func AuthLoginStateCreate(ctx context.Context, db DB, row store.AuthLoginStateRow) error {
@@ -29,9 +29,10 @@ func AuthLoginStateCreate(ctx context.Context, db DB, row store.AuthLoginStateRo
 	}
 	d := db.Dialect()
 	_, err := db.Exec(ctx, `INSERT INTO auth_login_states (`+loginStateCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 		row.StateHash, row.Gate, row.BindingHash, row.Purpose, row.ReturnTo, row.Reauth, row.LinkTenant,
-		row.LinkSubject, row.LinkSessionHash, d.TimeArg(row.CreatedAt), d.TimeArg(row.ExpiresAt))
+		row.LinkSubject, row.LinkSessionHash, row.AppClientID, row.AppRedirectURI, row.AppCodeChallenge, row.AppState,
+		d.TimeArg(row.CreatedAt), d.TimeArg(row.ExpiresAt))
 	if IsUniqueViolation(err) {
 		return &store.ErrConflict{Kind: "auth_login_state", ID: "<hash>"}
 	}
@@ -60,7 +61,8 @@ func AuthLoginStateConsume(ctx context.Context, db DB, stateHash string, now tim
 		// consumed_at was set just above, so it scans as a NOT NULL time.
 		return tx.QueryRow(ctx, `SELECT `+loginStateCols+` FROM auth_login_states WHERE state_hash = ?`, stateHash).Scan(
 			&out.StateHash, &out.Gate, &out.BindingHash, &out.Purpose, &out.ReturnTo, &out.Reauth,
-			&out.LinkTenant, &out.LinkSubject, &out.LinkSessionHash, d.TimeDest(&out.CreatedAt),
+			&out.LinkTenant, &out.LinkSubject, &out.LinkSessionHash, &out.AppClientID, &out.AppRedirectURI,
+			&out.AppCodeChallenge, &out.AppState, d.TimeDest(&out.CreatedAt),
 			d.TimeDest(&out.ExpiresAt), d.TimeDest(&out.ConsumedAt))
 	})
 	if err != nil {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { type LoginConfig, type LoginGate, parseLoginConfig } from "../lib/uiSession";
 import { refusalText as passwordRefusalText, signInWithPassword } from "../lib/passwordGate";
 import { REDIRECT_GATE_KINDS, redirectLoginError, redirectLoginHref } from "../lib/oidcGate";
-import { afterSignInHref, appReturnTo, appSignInRequest, mayAutoContinue } from "../lib/appSignIn";
+import { afterSignInHref, appAcceptsGate, appReturnTo, appSignInRequest, mayAutoContinue } from "../lib/appSignIn";
 import { signedInDestination } from "../lib/returnPath";
 import { proxyRefusalText, signInThroughProxy } from "../lib/headerGate";
 import {
@@ -433,9 +433,13 @@ export default function LoginView() {
 
   // A browser already signed in goes straight back to the authorize step: the
   // cookie did not travel on the app's cross-site navigation here
-  // (SameSite=Strict), but it does on this same-site one.
+  // (SameSite=Strict), but it does on this same-site one. Not with a session
+  // from a gate the app does not accept: authorize would refuse it, so the
+  // page offers the app's own gates instead. Waits for the config, which
+  // names them.
+  const [otherGate, setOtherGate] = useState(false);
   useEffect(() => {
-    if (!oauth) return;
+    if (!oauth || config === null) return;
     let storage: Storage | null = null;
     try {
       storage = window.sessionStorage;
@@ -443,11 +447,18 @@ export default function LoginView() {
       storage = null;
     }
     fetch("/v1/_me", { credentials: "same-origin" })
-      .then((r) => {
-        if (r.ok && mayAutoContinue(oauth, storage)) window.location.href = next;
+      .then(async (r) => {
+        if (!r.ok) return;
+        const me = (await r.json().catch(() => null)) as { auth?: { gate?: unknown } } | null;
+        const gate = typeof me?.auth?.gate === "string" ? me.auth.gate : "";
+        if (!appAcceptsGate(config.app?.allowedGates ?? null, gate)) {
+          setOtherGate(true);
+          return;
+        }
+        if (mayAutoContinue(oauth, storage)) window.location.href = next;
       })
       .catch(() => {});
-  }, [oauth, next]);
+  }, [oauth, next, config]);
 
   // postMessage login handoff: accept a bearer from an ALLOWED first-party
   // origin and exchange it for a session. The origin pin is the login-CSRF
@@ -495,6 +506,11 @@ export default function LoginView() {
                   destination: config.app.destination,
                 })
               : t.rich("access.signin.login.toApp", { app: <strong>{config.app.label}</strong> })}
+          </p>
+        )}
+        {otherGate && config?.app && (
+          <p className="login-sub" role="status">
+            {t("access.signin.login.appNeedsOtherGate", { app: config.app.label })}
           </p>
         )}
         {blocked && (

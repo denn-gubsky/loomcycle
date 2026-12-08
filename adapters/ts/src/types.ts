@@ -10533,6 +10533,10 @@ export interface BeginAuthorizeOptions {
   /** An opaque value to round-trip; a random one is generated when omitted.
    *  1 to 1024 characters. */
   state?: string;
+  /** A sign-in gate to go straight to: an `oidc` or `oauth` gate the client
+   *  allows. With no session visible, the server starts that gate's login
+   *  instead of showing its login page; any other value is ignored. */
+  gate?: string;
 }
 
 /** What `LoomcycleOAuth.beginAuthorize` returns. Persist `verifier` and
@@ -10625,6 +10629,9 @@ export interface AppClientConfig {
   /** Narrows every token the client's sign-ins mint, as a token's
    *  restrictions record does. */
   restrictions?: Record<string, unknown>;
+  /** The sign-in gates the app accepts, and the gates an authorize `gate`
+   *  hint may start. Omit for every gate; an empty list is refused. */
+  allowed_gates?: string[];
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -10712,6 +10719,8 @@ export interface ConfigAppClient {
   tenant_id: string;
   redirect_uris: string[];
   allowed_origins: string[];
+  /** Present only when the config lists gates; absent is every gate. */
+  allowed_gates?: string[];
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;

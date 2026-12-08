@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -194,5 +197,102 @@ func TestAppClient_RegisteredRedirectURIIsBuiltFromTheRegistration(t *testing.T)
 		if got, ok := cl.RegisteredRedirectURI(bad); ok {
 			t.Errorf("RegisteredRedirectURI(%q) = %q, matched; want refused", bad, got)
 		}
+	}
+}
+
+// allowed_gates: absent allows every gate; a list allows only its gates; an
+// empty list, a bad name or too many names is refused.
+func TestAuthClients_AllowedGatesAbsentIsEveryGateAndAListIsOnlyItsGates(t *testing.T) {
+	c, err := loadYAMLString(t, `
+auth:
+  clients:
+    open:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+    narrow:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+      allowed_gates: [entra, people, entra]
+`)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	open, _ := c.ResolvedAuth.Client("open")
+	if open.AllowedGates != nil || !open.GateAllowed("entra") || !open.GateAllowed("token") {
+		t.Fatalf("absent allowed_gates = %+v", open.AllowedGates)
+	}
+	narrow, _ := c.ResolvedAuth.Client("narrow")
+	if len(narrow.AllowedGates) != 2 || !narrow.GateAllowed("entra") || !narrow.GateAllowed("people") ||
+		narrow.GateAllowed("token") || narrow.GateAllowed("") {
+		t.Fatalf("listed allowed_gates = %+v", narrow.AllowedGates)
+	}
+	if _, err := loadYAMLString(t, `
+auth:
+  clients:
+    empty:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+      allowed_gates: []
+`); err == nil || !strings.Contains(err.Error(), "allowed_gates") {
+		t.Fatalf("an empty allowed_gates loaded: %v", err)
+	}
+	tooMany := make([]string, maxAppAllowedGates+1)
+	for i := range tooMany {
+		tooMany[i] = "gate-" + strconv.Itoa(i)
+	}
+	for name, gates := range map[string][]string{
+		"empty":     {},
+		"uppercase": {"Entra"},
+		"space":     {"en tra"},
+		"blank":     {""},
+		"too long":  {strings.Repeat("a", 33)},
+		"too many":  tooMany,
+	} {
+		if _, err := ResolveAppClient("x", "app", AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://a.example/cb"},
+			AllowedGates: gates}); err == nil || !strings.Contains(err.Error(), "allowed_gates") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// An allowed_gates entry that names no configured gate is a load warning,
+// not an error, checked on the merged layers: a gate another layer declares
+// is found.
+func TestAuthClients_AllowedGatesNamingNoGateWarnsAfterTheLayersMerge(t *testing.T) {
+	// A test key (a configured gate turns on the signed audit stream).
+	t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	base := write("base.yaml", `
+auth:
+  clients:
+    board:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+      allowed_gates: [paste, entra]
+`)
+	gates := write("gates.yaml", `
+auth:
+  gates:
+    paste: {kind: token}
+`)
+	c, err := Load(base, gates)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var hits []string
+	for _, w := range c.Warnings {
+		if strings.Contains(w, "allowed_gates") {
+			hits = append(hits, w)
+		}
+	}
+	if len(hits) != 1 || !strings.Contains(hits[0], "auth.clients.board") || !strings.Contains(hits[0], `"entra"`) {
+		t.Fatalf("allowed_gates warnings = %q", hits)
 	}
 }

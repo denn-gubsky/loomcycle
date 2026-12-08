@@ -186,11 +186,7 @@ func singleParams(v url.Values) (map[string]string, bool) {
 // to redirect anywhere; every other error goes back to the app's registered
 // redirect_uri, as RFC 6749 §4.1.2.1 asks.
 func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
+	setOAuthPageHeaders(w)
 	ctx := r.Context()
 	if !s.authConfigured(ctx) {
 		oauthErrorPage(w, r, http.StatusConflict, "oauth.off.title", "oauth.off.body")
@@ -258,10 +254,48 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		p, ui, ok = s.sessionPrincipal(r, id)
 	}
+	req := appCodeRequest{client: client, redirectURI: redirectURI, challenge: q["code_challenge"], state: state}
 	if !ok || ui.session == nil {
+		// A gate hint starts that gate's login here, so the person sees only
+		// the provider and the app; any other hint is ignored.
+		if s.startAppGateLogin(w, r, req, q["gate"]) {
+			return
+		}
 		http.Redirect(w, r, "/ui/login?"+url.Values{"oauth": {r.URL.RawQuery}}.Encode(), http.StatusSeeOther)
 		return
 	}
+	s.issueAppCode(w, r, req, p, ui)
+}
+
+// setOAuthPageHeaders are the headers of every answer of the browser half of
+// an app sign-in: unframeable, never cached, and no Referer carrying a code.
+func setOAuthPageHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+}
+
+// appCodeRequest is a validated app authorize request: the client as resolved
+// now, the redirect URI rebuilt from its registration, the PKCE challenge and
+// the app's state.
+type appCodeRequest struct {
+	client      config.AppClient
+	redirectURI string
+	challenge   string
+	state       string
+}
+
+// issueAppCode is the half of an app sign-in that runs once a session is in
+// hand: the user checks, then the code, bound to the session, and the
+// redirect to the app. Authorize calls it with the browser's session and a
+// gate-hinted login's callback with the session it just created, so the two
+// paths cannot drift apart.
+func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCodeRequest, p auth.Principal, ui uiAuth) {
+	ctx := r.Context()
+	client, redirectURI, state := req.client, req.redirectURI, req.state
+	back := func(code, desc string) { s.oauthRedirectError(w, r, redirectURI, state, code, desc) }
 	sess := ui.session
 	refuse := func(reason string) {
 		s.recordAuthEvent(audit.Event{Action: "oauth_refused", ActorTenant: sess.TenantID, ActorSubject: sess.Subject,
@@ -272,6 +306,13 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if !client.ServesTenant(sess.TenantID) {
 		refuse("tenant")
 		oauthErrorPage(w, r, http.StatusForbidden, "oauth.tenant.title", "oauth.tenant.body", "label", client.Label)
+		return
+	}
+	// A client that names its gates takes sign-ins through those alone: a
+	// session from any other gate (a pasted token, say) never becomes a code.
+	if !client.GateAllowed(sess.Gate) {
+		refuse("gate")
+		back("access_denied", "gate")
 		return
 	}
 	if ui.pending {
@@ -321,7 +362,7 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	if err := s.store.OAuthCodeCreate(ctx, store.OAuthCodeRow{
-		CodeHash: hashOAuthSecret(code), ClientID: client.ID, RedirectURI: redirectURI, CodeChallenge: q["code_challenge"],
+		CodeHash: hashOAuthSecret(code), ClientID: client.ID, RedirectURI: redirectURI, CodeChallenge: req.challenge,
 		TenantID: sess.TenantID, Subject: sess.Subject, Gate: sess.Gate, AMR: sess.AMR, SessionHash: sess.SessionHash,
 		ScopeCap: scopeCap, RestrictionsJSON: rj, CreatedAt: now, ExpiresAt: now.Add(oauthCodeTTL),
 	}); err != nil {
@@ -578,6 +619,10 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 	case !client.ServesTenant(code.TenantID):
 		refused("tenant")
 		return
+	case !client.GateAllowed(code.Gate):
+		// allowed_gates narrowed between authorize and the exchange.
+		refused("gate")
+		return
 	case !s.codeSessionLive(ctx, code, now):
 		// The person signed out (or the session ended) between approving
 		// the sign-in and the app exchanging the code.
@@ -710,6 +755,10 @@ func (s *Server) oauthRefreshFamily(w http.ResponseWriter, r *http.Request, clie
 	}
 	if !client.ServesTenant(fam.TenantID) {
 		refused("tenant")
+		return
+	}
+	if !client.GateAllowed(fam.Gate) {
+		refused("gate")
 		return
 	}
 	idle := now.Add(client.RefreshIdle)
@@ -978,20 +1027,20 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 // authorize query it was handed (?oauth=). The page names the app and where
 // the person will be sent; nil when the query names no registered client and
 // redirect_uri.
-func (s *Server) loginApp(r *http.Request) (string, string, bool) {
+func (s *Server) loginApp(r *http.Request) (config.AppClient, string, bool) {
 	raw := r.URL.Query().Get("oauth")
 	if raw == "" {
-		return "", "", false
+		return config.AppClient{}, "", false
 	}
 	q, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", "", false
+		return config.AppClient{}, "", false
 	}
 	c, ok, err := s.appClient(r.Context(), q.Get("client_id"))
 	if err != nil || !ok || !c.MatchRedirectURI(q.Get("redirect_uri")) {
-		return "", "", false
+		return config.AppClient{}, "", false
 	}
-	return c.Label, redirectDestination(q.Get("redirect_uri")), true
+	return c, redirectDestination(q.Get("redirect_uri")), true
 }
 
 // redirectDestination is how the login page names where a sign-in goes: the
