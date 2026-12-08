@@ -20,7 +20,7 @@ export const accessAccount = {
   "access.account.loading": "Loading…",
   "access.account.confirmItIsYou": "confirm it is you",
   "access.account.currentPassword": "Current password",
-  "access.account.codeLabel": "Authenticator or recovery code",
+  "access.account.codeLabel": "Authenticator code",
   "access.account.codePlaceholder": "Code from your authenticator app",
   "access.account.fact.signedInAs": "signed in as",
   "access.account.fact.signIn": "sign-in",
