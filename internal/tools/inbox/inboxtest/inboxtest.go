@@ -85,8 +85,24 @@ func NewWithoutDynamicRoot(t *testing.T, rootRunID string) *Run {
 	return build(rootRunID, inbox.Service{})
 }
 
+// NewSession returns a run tree rooted at rootRunID whose inbox is session's
+// (a top-level interactive run's), in svc's dynamic root. Pass the same
+// dynamic root to two runs of one session to have the second find the
+// first's files.
+func NewSession(t *testing.T, rootRunID, session string, receivedElsewhere bool, svc inbox.Service) *Run {
+	t.Helper()
+	if svc.DynamicRoot == "" {
+		svc.DynamicRoot = t.TempDir()
+	}
+	return buildTree(rootRunID, svc, inbox.NewSessionTree(session, receivedElsewhere))
+}
+
 func build(rootRunID string, svc inbox.Service) *Run {
-	r := &Run{Set: tools.NewEphemeralVolumeSet(), Store: &Store{Volumes: map[string]bool{}}, Tree: inbox.NewTree()}
+	return buildTree(rootRunID, svc, inbox.NewTree())
+}
+
+func buildTree(rootRunID string, svc inbox.Service, tree *inbox.Tree) *Run {
+	r := &Run{Set: tools.NewEphemeralVolumeSet(), Store: &Store{Volumes: map[string]bool{}}, Tree: tree}
 	if svc.Store == nil {
 		svc.Store = r.Store
 	}

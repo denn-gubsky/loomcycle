@@ -832,6 +832,10 @@ func PurgeEphemeralRunTree(dynRoot, rootRunID, who string) (removed bool, err er
 	if rootRunID == "" {
 		return false, fmt.Errorf("empty root run id")
 	}
+	if dynvol.ReservedRootRunID(rootRunID) {
+		// _ephemeral/session holds every chat's inbox; no run tree is there.
+		return false, fmt.Errorf("root run id %q is reserved", rootRunID)
+	}
 	rootResolved, rerr := filepath.EvalSymlinks(dynRoot)
 	if rerr != nil {
 		return false, fmt.Errorf("dynamic root: %w", rerr)
@@ -839,6 +843,49 @@ func PurgeEphemeralRunTree(dynRoot, rootRunID, who string) (removed bool, err er
 	expectedParent := filepath.Join(rootResolved, dynvol.EphemeralSegment)
 	target := dynvol.EphemeralRunDir(dynRoot, rootRunID)
 	return fencedRemoveAll(dynRoot, expectedParent, target, who)
+}
+
+// PurgeSessionInbox RemoveAll's a session's inbox tree,
+// <dynamic_root>/_ephemeral/session/<session_id>, behind the fence
+// PurgeEphemeralRunTree uses, with <dynamic_root>/_ephemeral/session as the
+// parent it must sit strictly under. removed=false when it was already gone.
+func PurgeSessionInbox(dynRoot, sessionID, who string) (removed bool, err error) {
+	if err := dynvol.ValidSessionID(sessionID); err != nil {
+		return false, err
+	}
+	rootResolved, rerr := filepath.EvalSymlinks(dynRoot)
+	if rerr != nil {
+		return false, fmt.Errorf("dynamic root: %w", rerr)
+	}
+	expectedParent := filepath.Join(rootResolved, dynvol.EphemeralSegment, dynvol.SessionSegment)
+	return fencedRemoveAll(dynRoot, expectedParent, dynvol.SessionDir(dynRoot, sessionID), who)
+}
+
+// SessionInboxIDs lists the sessions that have an inbox tree on this
+// replica's disk: the real directories under <dynamic_root>/_ephemeral/session
+// whose names are session ids. Anything else there (a link, a file, a name no
+// session can have) is skipped, never followed.
+func SessionInboxIDs(dynRoot string) ([]string, error) {
+	rootResolved, err := filepath.EvalSymlinks(dynRoot)
+	if err != nil {
+		return nil, fmt.Errorf("dynamic root: %w", err)
+	}
+	// #nosec G304 -- operator config (dynamic_root) plus two fixed segments.
+	entries, err := os.ReadDir(filepath.Join(rootResolved, dynvol.EphemeralSegment, dynvol.SessionSegment))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() || e.Type()&os.ModeSymlink != 0 || dynvol.ValidSessionID(e.Name()) != nil {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	return out, nil
 }
 
 // volumeDefRowResponse shapes the tool's reply for one row. mode is the

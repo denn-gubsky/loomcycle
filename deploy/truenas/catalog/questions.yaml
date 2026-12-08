@@ -858,13 +858,19 @@ questions:
               default: ""
           - variable: LOOMCYCLE_FILE_MAX_BYTES
             label: LOOMCYCLE_FILE_MAX_BYTES
-            description: 'A file a tool returns (an MCP attachment or image) is kept in the run tree''s inbox volume, under the dynamic_root volume, and the model is handed a one-line reference instead of the bytes. Deleted with the run. Needs a volume marked dynamic_root: true; without one a file is refused, not passed through. A bad value refuses the boot. (example: 67108864)'
+            description: 'A file a tool returns (an MCP attachment or image) is kept in the run tree''s inbox volume, under the dynamic_root volume, and the model is handed a one-line reference instead of the bytes. Deleted with the run (a chat''s with its session). Needs a volume marked dynamic_root: true; without one a file is refused, not passed through. A bad value refuses the boot. (example: 67108864)'
             schema:
               type: string
               default: ""
           - variable: LOOMCYCLE_FILE_INBOX_MAX_BYTES
             label: LOOMCYCLE_FILE_INBOX_MAX_BYTES
             description: '(example: 1073741824)'
+            schema:
+              type: string
+              default: ""
+          - variable: LOOMCYCLE_FILE_SESSION_INBOX_TTL
+            label: LOOMCYCLE_FILE_SESSION_INBOX_TTL
+            description: '(example: 7d)'
             schema:
               type: string
               default: ""

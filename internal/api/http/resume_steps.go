@@ -783,9 +783,15 @@ func (r *resumeAttempt) loopContext() {
 	// a volume one of them creates or makes read-only after the resume has to
 	// hold for the others too.
 	ephSet, releaseEphSet := s.treeSets.acquire(rootRunID)
+	// The inbox state first: a chat's inbox is its session's (RFC HE F2), and
+	// loading the tree's recorded volumes places the inbox by it.
+	treeInbox := s.treeInbox(loopCtx, rootRunID, s.resumedInboxSession(loopCtx, run, rootRunID))
 	loopCtx = tools.WithEphemeralVolumes(loopCtx, s.loadEphemeralVolumes(loopCtx, rootRunID, ephSet))
-	loopCtx = inbox.With(loopCtx, s.inboxService(), s.treeSets.inbox(rootRunID))
+	loopCtx = inbox.With(loopCtx, s.inboxService(), treeInbox)
 	loopCtx = s.withEphemeralRecord(loopCtx, rootRunID)
+	if err := inbox.AttachExisting(loopCtx); err != nil {
+		slog.WarnContext(loopCtx, "session inbox: could not attach the chat's inbox on resume", "run_id", run.ID, "err", err)
+	}
 	loopCtx = tools.WithEventEmitter(loopCtx, emit)
 	// RFC BB: per-agent web-search fallback list (empty = global search_priority).
 	loopCtx = tools.WithSearchProviders(loopCtx, agentDef.SearchProviders)

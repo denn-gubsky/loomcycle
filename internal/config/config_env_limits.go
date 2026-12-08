@@ -58,6 +58,20 @@ func applyEnvToolLimits(cfg *Config) error {
 	}
 	// A client put is a kept file, so the per-file cap bounds it too.
 	cfg.Env.FileClientPutMaxBytes = min(cfg.Env.FileClientPutMaxBytes, cfg.Env.FileMaxBytes)
+	// How long a chat's inbox outlives its last run (RFC HE F2). Refused when
+	// it does not parse, or is zero: "0" read as "keep nothing" would delete a
+	// chat's files while the person is still reading the answer.
+	cfg.Env.FileSessionInboxTTL = FileSessionInboxTTLDefault
+	if v := strings.TrimSpace(os.Getenv("LOOMCYCLE_FILE_SESSION_INBOX_TTL")); v != "" {
+		d, err := ParseHumanDuration(v)
+		if err != nil {
+			return fmt.Errorf("LOOMCYCLE_FILE_SESSION_INBOX_TTL: %v", err)
+		}
+		if d <= 0 {
+			return fmt.Errorf("LOOMCYCLE_FILE_SESSION_INBOX_TTL: %q must be longer than zero, such as 7d or 12h", v)
+		}
+		cfg.Env.FileSessionInboxTTL = d
+	}
 	// Extraction concurrency (RFC FZ Part B). Unset or non-positive takes
 	// GOMAXPROCS; a value that does not parse is refused rather than
 	// defaulted, so a bound the operator meant to lower is never read as a

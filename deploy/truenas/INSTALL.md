@@ -248,7 +248,8 @@ services:
       # --- files tools return (the run inbox, under the `dynamic` volume) ---
       # Defaults shown; uncomment to change.
       # LOOMCYCLE_FILE_MAX_BYTES: "67108864"          # one kept file (64 MiB)
-      # LOOMCYCLE_FILE_INBOX_MAX_BYTES: "1073741824"  # a run tree's whole inbox (1 GiB)
+      # LOOMCYCLE_FILE_INBOX_MAX_BYTES: "1073741824"  # a run tree's whole inbox, or a chat's (1 GiB)
+      # LOOMCYCLE_FILE_SESSION_INBOX_TTL: "7d"        # how long a chat's inbox outlives its last run
       # LOOMCYCLE_MCP_MAX_FRAME_BYTES: "16777216"     # one MCP response (stdio line / HTTP body)
     volumes:
       - /mnt/APPS2/loomcycle/data:/data
