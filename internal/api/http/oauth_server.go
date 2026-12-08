@@ -186,11 +186,7 @@ func singleParams(v url.Values) (map[string]string, bool) {
 // to redirect anywhere; every other error goes back to the app's registered
 // redirect_uri, as RFC 6749 §4.1.2.1 asks.
 func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
+	setOAuthPageHeaders(w)
 	ctx := r.Context()
 	if !s.authConfigured(ctx) {
 		oauthErrorPage(w, r, http.StatusConflict, "oauth.off.title", "oauth.off.body")
@@ -258,10 +254,43 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		p, ui, ok = s.sessionPrincipal(r, id)
 	}
+	req := appCodeRequest{client: client, redirectURI: redirectURI, challenge: q["code_challenge"], state: state}
 	if !ok || ui.session == nil {
 		http.Redirect(w, r, "/ui/login?"+url.Values{"oauth": {r.URL.RawQuery}}.Encode(), http.StatusSeeOther)
 		return
 	}
+	s.issueAppCode(w, r, req, p, ui)
+}
+
+// setOAuthPageHeaders are the headers of every answer of the browser half of
+// an app sign-in: unframeable, never cached, and no Referer carrying a code.
+func setOAuthPageHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+}
+
+// appCodeRequest is a validated app authorize request: the client as resolved
+// now, the redirect URI rebuilt from its registration, the PKCE challenge and
+// the app's state.
+type appCodeRequest struct {
+	client      config.AppClient
+	redirectURI string
+	challenge   string
+	state       string
+}
+
+// issueAppCode is the half of an app sign-in that runs once a session is in
+// hand: the user checks, then the code, bound to the session, and the
+// redirect to the app. Authorize calls it with the browser's session and a
+// gate-hinted login's callback with the session it just created, so the two
+// paths cannot drift apart.
+func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCodeRequest, p auth.Principal, ui uiAuth) {
+	ctx := r.Context()
+	client, redirectURI, state := req.client, req.redirectURI, req.state
+	back := func(code, desc string) { s.oauthRedirectError(w, r, redirectURI, state, code, desc) }
 	sess := ui.session
 	refuse := func(reason string) {
 		s.recordAuthEvent(audit.Event{Action: "oauth_refused", ActorTenant: sess.TenantID, ActorSubject: sess.Subject,
@@ -321,7 +350,7 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	if err := s.store.OAuthCodeCreate(ctx, store.OAuthCodeRow{
-		CodeHash: hashOAuthSecret(code), ClientID: client.ID, RedirectURI: redirectURI, CodeChallenge: q["code_challenge"],
+		CodeHash: hashOAuthSecret(code), ClientID: client.ID, RedirectURI: redirectURI, CodeChallenge: req.challenge,
 		TenantID: sess.TenantID, Subject: sess.Subject, Gate: sess.Gate, AMR: sess.AMR, SessionHash: sess.SessionHash,
 		ScopeCap: scopeCap, RestrictionsJSON: rj, CreatedAt: now, ExpiresAt: now.Add(oauthCodeTTL),
 	}); err != nil {

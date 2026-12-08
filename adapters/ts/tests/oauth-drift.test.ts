@@ -109,11 +109,11 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
   });
 
   it("AuthorizeResponseParams ⇔ the parameters the redirect carries", () => {
-    const authorize = goFunc(SERVER, "handleOAuthAuthorize");
-    // The success redirect's own parameters (not the login page hand-off,
-    // which also builds a url.Values).
-    const code = [...authorize.matchAll(/oauthRedirect\([^)]*url\.Values\{"([a-z_]+)"/g)].map((m) => m[1]!);
-    expect(code, "handleOAuthAuthorize: no oauthRedirect(…url.Values{…}) found").not.toEqual([]);
+    // The success redirect's own parameters, written by issueAppCode, which
+    // authorize and a gate-hinted login's callback share.
+    const issue = goFunc(SERVER, "issueAppCode");
+    const code = [...issue.matchAll(/oauthRedirect\([^)]*url\.Values\{"([a-z_]+)"/g)].map((m) => m[1]!);
+    expect(code, "issueAppCode: no oauthRedirect(…url.Values{…}) found").not.toEqual([]);
     const redirect = goFunc(SERVER, "oauthRedirect");
     const errRedirect = goFunc(SERVER, "oauthRedirectError");
     const set = (s: string) => [...s.matchAll(/\.Set\("([a-z_]+)"/g)].map((m) => m[1]!);
