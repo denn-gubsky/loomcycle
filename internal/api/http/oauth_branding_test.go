@@ -91,6 +91,60 @@ func TestOAuthClientLogo_ServesTheConfigLogoWithAnInertPolicy(t *testing.T) {
 	}
 }
 
+// A reload re-reads the logo file even when the yaml did not change: the
+// candidate config is loaded whole and always replaces the running one.
+func TestReloadConfig_PicksUpAChangedLogoFile(t *testing.T) {
+	f := newGateFixture(t)
+	dir := t.TempDir()
+	logo := filepath.Join(dir, "logo.svg")
+	p := filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(p, []byte(`
+auth:
+  clients:
+    loomboard:
+      kind: public
+      redirect_uris: [https://board.example.com/auth/callback]
+      branding: { logo_file: logo.svg }
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := f.srv.cfg().Env
+	f.srv.SetConfigReloader(func() (*config.Config, error) {
+		c, err := config.Load(p)
+		if err == nil {
+			c.Env = env
+		}
+		return c, err
+	})
+	get := func() (string, string) {
+		resp, err := http.Get(f.ts.URL + "/v1/_oauth/clients/loomboard/logo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var b bytes.Buffer
+		_, _ = b.ReadFrom(resp.Body)
+		return b.String(), resp.Header.Get("ETag")
+	}
+	var etags []string
+	for _, body := range []string{`<svg xmlns="http://www.w3.org/2000/svg"/>`, `<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>`} {
+		if err := os.WriteFile(logo, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.srv.ReloadConfig(t.Context(), false); err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		got, etag := get()
+		if got != body {
+			t.Fatalf("logo after reload = %q, want %q", got, body)
+		}
+		etags = append(etags, etag)
+	}
+	if etags[0] == etags[1] {
+		t.Fatalf("the ETag did not change with the logo: %v", etags)
+	}
+}
+
 func TestOAuthClientLogo_IsA404WithoutAConfigLogo(t *testing.T) {
 	f := newGateFixture(t)
 	plain, err := config.ResolveAppClient("test", "plain", config.AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://plain.example.com/cb"}})
