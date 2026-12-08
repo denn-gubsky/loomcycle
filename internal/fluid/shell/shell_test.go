@@ -178,3 +178,24 @@ func TestPage_DrawsEachTransitionKindItsOwnWay(t *testing.T) {
 		}
 	}
 }
+
+// The page's sandbox has no allow-forms, so the browser blocks a native
+// form submission before its submit event fires: a form must be sent from
+// its button's click and from Enter in its fields, never by the browser.
+// The form's button is a plain button, so there is no native submission to
+// block, and the sandbox stays without forms.
+func TestPage_SendsFormsWithoutTheBrowsersSubmission(t *testing.T) {
+	if strings.Contains(Policy, "allow-forms") || !strings.Contains(Policy, "form-action 'none'") {
+		t.Errorf("the page's policy allows forms: %q", Policy)
+	}
+	js, _, _ := Asset("/shell.js")
+	src := string(js)
+	if strings.Contains(src, `type = "submit"`) {
+		t.Error("shell.js draws a native submit button, which the sandbox blocks")
+	}
+	for _, want := range []string{"submit.onclick", "el.onkeydown"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("shell.js lacks %s: the form is sent from neither its button nor Enter", want)
+		}
+	}
+}
