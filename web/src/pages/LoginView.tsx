@@ -243,6 +243,8 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
       >
         {t("access.signin.signIn")}
       </button>
+      {/* Below the button, not beside the field: see OtpStepFields. */}
+      {needOtp && <p className="login-hint">{t("access.signin.password.otpHint")}</p>}
       <p className="login-hint">{t("access.signin.password.forgot")}</p>
     </form>
   );
@@ -305,7 +307,12 @@ export function PasswordStepFields({
 /** The second step: the one-time code alone. A hidden username field keeps
  *  the login on the form, so a password manager knows which saved login the
  *  code belongs to. The field is text, not numeric: a recovery code has
- *  letters. */
+ *  letters. Nothing on or next to the field may say "recovery" or "backup"
+ *  in English: Bitwarden reads the field's label, placeholder and the text
+ *  of its sibling elements up to the next button or input, and refuses to
+ *  treat a field as a one-time-code field when it finds either word, whatever
+ *  its autocomplete says. So the hint about recovery codes is rendered by the
+ *  form, after the submit button. */
 export function OtpStepFields({
   login,
   otp,
@@ -343,7 +350,6 @@ export function OtpStepFields({
         autoFocus
         disabled={disabled}
       />
-      <p className="login-hint">{t("access.signin.password.otpHint")}</p>
     </>
   );
 }
