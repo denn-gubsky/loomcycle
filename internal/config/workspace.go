@@ -119,19 +119,25 @@ type WorkspaceSurfaceConfig struct {
 	// MaxFeeds bounds the feeds one surface may declare, of all sources
 	// together (RFC HR §3.2). Default 8.
 	MaxFeeds int `yaml:"max_feeds,omitempty"`
+	// FeedMinIntervalS is the least every_s a polling feed may declare
+	// (RFC HR §3.3, D9). Default 10; an operator may lower it to 2.
+	FeedMinIntervalS int `yaml:"feed_min_interval_s,omitempty"`
 }
 
 // The workspace.surface defaults and bounds. They are the fluid package's
 // (internal/fluid), restated because config imports no runtime package.
 const (
-	DefaultWorkspaceSurfaceMaxTreeBytes = 256 << 10
-	MaxWorkspaceSurfaceMaxTreeBytes     = 1 << 20
-	DefaultWorkspaceSurfaceMaxNodes     = 2000
-	MaxWorkspaceSurfaceMaxNodes         = 10000
-	DefaultWorkspaceSurfaceMaxDataBytes = 64 << 10
-	MaxWorkspaceSurfaceMaxDataBytes     = 1 << 20
-	DefaultWorkspaceSurfaceMaxFeeds     = 8
-	MaxWorkspaceSurfaceMaxFeeds         = 64
+	DefaultWorkspaceSurfaceMaxTreeBytes     = 256 << 10
+	MaxWorkspaceSurfaceMaxTreeBytes         = 1 << 20
+	DefaultWorkspaceSurfaceMaxNodes         = 2000
+	MaxWorkspaceSurfaceMaxNodes             = 10000
+	DefaultWorkspaceSurfaceMaxDataBytes     = 64 << 10
+	MaxWorkspaceSurfaceMaxDataBytes         = 1 << 20
+	DefaultWorkspaceSurfaceMaxFeeds         = 8
+	MaxWorkspaceSurfaceMaxFeeds             = 64
+	DefaultWorkspaceSurfaceFeedMinIntervalS = 10
+	LeastWorkspaceSurfaceFeedMinIntervalS   = 2
+	MaxWorkspaceSurfaceFeedMinIntervalS     = 86400
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -491,6 +497,9 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	}
 	if w.Surface.MaxFeeds == 0 {
 		w.Surface.MaxFeeds = DefaultWorkspaceSurfaceMaxFeeds
+	}
+	if w.Surface.FeedMinIntervalS == 0 {
+		w.Surface.FeedMinIntervalS = DefaultWorkspaceSurfaceFeedMinIntervalS
 	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
@@ -936,6 +945,9 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	}
 	if n := s.MaxFeeds; n < 0 || n > MaxWorkspaceSurfaceMaxFeeds {
 		return fmt.Errorf("workspace.surface.max_feeds: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceMaxFeeds, MaxWorkspaceSurfaceMaxFeeds)
+	}
+	if n := s.FeedMinIntervalS; n < 0 || (n > 0 && n < LeastWorkspaceSurfaceFeedMinIntervalS) || n > MaxWorkspaceSurfaceFeedMinIntervalS {
+		return fmt.Errorf("workspace.surface.feed_min_interval_s: %d is out of range (0 for the default %d, or %d to %d)", n, DefaultWorkspaceSurfaceFeedMinIntervalS, LeastWorkspaceSurfaceFeedMinIntervalS, MaxWorkspaceSurfaceFeedMinIntervalS)
 	}
 	return nil
 }
