@@ -8,6 +8,61 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.181.0
+
+*A FluidUI surface can show live data (RFC HR P1–P3). It keeps a data model beside its tree, its nodes bind props to it with `from`, and three new components draw it: `stat`, `gauge` and `clock`. The agent writes the model with `Surface op=data`, and feeds the core runs keep it current with no model turn: a channel feed takes each new message on a channel, and a route feed polls one of the workspace's own routes while the page is watched. A file a run keeps in a volume records who wrote it and can be downloaded after the run ends (RFC HS), and a chat's inbox lasts as long as the chat. An app's sign-in can go straight to an identity-provider gate. Ontology schemes can move into a scheme document and back, on every transport and in the Web UI.*
+
+The v1.181 line: #3359 to #3400.
+- `@loomcycle/client` moves to 1.181.0 with `downloadVolumeFile` (#3388), `moveOntologyScheme` (#3381), `createOntologySchemeDocument` (#3394), `getOntologySchemeConcepts` (#3368), `include_result` on `ScheduledRunHook` (#3379), and `allowed_gates` on app clients plus a `gate` option on `beginAuthorize` (#3400). The Python adapter moves to 1.181.0 (`python-v1.181.0`) with `move_ontology_scheme` and `create_ontology_scheme_document`.
+- Migrations 0154–0157: `workspace_exposures.fluid_data` (#3362); `fluid_feeds` and the feed lease on `workspace_exposures` (#3378); the `file_provenance` table (#3385); four `app_*` columns on `auth_login_states` (#3400). Proto: `MoveOntologyScheme` (#3381) and `CreateOntologySchemeDocument` (#3394) RPCs. Code-js ABI unchanged (1.5.0).
+
+### Upgrade notes
+
+- **A chat's inbox moved (#3386).** A top-level interactive run's inbox is now `<dynamic_root>/_ephemeral/session/<session_id>/inbox/` and is no longer purged when the run ends; it goes with the session (a session delete, an erasure, a retention prune, or a per-replica 60 s sweep). An interactive run paused or snapshotted before this release had its files in its tree's inbox; resumed now, it looks in its chat's inbox and does not find them. `LOOMCYCLE_FILE_INBOX_MAX_BYTES` now counts the whole chat. On several replicas, mount the `dynamic_root` volume on shared storage, or a chat continued on another replica answers `received_elsewhere` for its earlier files.
+- **`from` is a reserved node key in a FluidUI tree (#3363).** An `x-` component with a literal prop named `from` is refused `invalid_tree`.
+- **Closing a surface drops its data model and its feeds (#3362, #3378).** The tree is kept on the closed row, as before.
+- **The Web UI follows the browser's language (#3359).** A reader with no stored choice whose browser prefers Ukrainian or Russian now gets that language; the "beta" mark is gone. The authorize error page is localised the same way (cookie, then `Accept-Language`) (#3361).
+
+### FluidUI live data (RFC HR)
+
+- **Data model and bindings (P1, #3362–#3365).** `Surface op=data` applies `set`, `append` and `remove` ops at JSON Pointers, all or none, with an optional `base_rev`; it never moves the tree's revision. `open` and `render` take initial `data`; a `render` without `data` keeps the model. `Surface op=state with_data: true` returns the values inside one `<untrusted>` block. Numbers stay exact. `workspace.surface.max_data_bytes` (64 KiB default, 1 KiB to 1 MiB). The page stream sends `event: data`, and the shell redraws only bound nodes, without moving focus.
+- **`stat`, `gauge` and `clock` (#3363, #3364).** A stat counts to its new value with a delta arrow and a sparkline; a gauge is radial or linear with tone bands; a clock shows a time, a countdown or elapsed time. Numbers format in the page's locale; reduced motion turns every animation off.
+- **Channel feeds (P2, #3373, #3378, #3379, #3387).** `Surface op=feeds` (and `feeds` on `open`) declares up to `workspace.surface.max_feeds` feeds. A channel feed is resolved with the run's own subscribe authority, writes each new message's pick into the model, keeps its status at `/_feeds/<name>`, and greys a value past `stale_after_s`. One replica runs a surface's feeds under a lease; bursts coalesce to two writes a second. After five failures in a row, one note goes to the workspace's input channel. An `on_complete: channel.publish` hook on a schedule or webhook takes `include_result: true` to carry the run's answer, so a scheduled collector can feed every board on a channel.
+- **Route feeds (P3, #3396).** A feed may poll `{route, path, every_s}`: a route the workspace was opened with (`no_route` otherwise), through the workspace's own egress gate with its grant, credential, netguard, audit and limits. JSON only, 2xx only, at most 1 MiB, 15 s each, at most 16 in flight per replica. It fetches once when declared and then only while the page is watched. `every_s` runs from `workspace.surface.feed_min_interval_s` (default 10, least 2) to 86400. A failure is one status line with no URL, query, header or credential.
+
+### Files outlive the run (RFC HS, RFC HE)
+
+- **Provenance (P1, #3385).** A runtime-only record of who wrote a volume file (`written_by`, run, agent) or uploaded it to an inbox, returned by `File op=stat` while the file's sha256 still matches. A subject erasure clears the name from the records.
+- **Download (P2, #3388).** `GET`/`HEAD /v1/volumes/{volume}/files/{path}` serves a file of a dynamic volume of the caller's tenant, or of a static volume with the new `downloads: true`. A member gets only a file it wrote or uploaded; every refusal is the same `404` as a missing file.
+- **A chat's inbox lasts as long as the chat (P5, #3386)**; see the upgrade notes. Any run of the chat, ended or not, serves its files to the chat's owner.
+
+### Sign-in
+
+- **A gate hint on authorize (#3400).** An app may add `gate=<name>` to `GET /v1/_oauth/authorize`; with no session, loomcycle starts that OIDC or OAuth gate's login itself and the gate's callback issues the code, so the login page no longer flashes. A failure after a valid request goes back to the app as `error=access_denied` or `temporarily_unavailable`. `allowed_gates` on a client (`auth.clients.<id>` and ClientDef) limits which gates' sessions become its codes, and the login page lists only those gates for that app. An `allowed_gates` entry naming no configured gate is a config-load warning.
+- The one-time-code fields no longer mention recovery codes in their labels, so Bitwarden offers and fills a TOTP code (#3399).
+
+### Ontology and the knowledge base (RFC GM, RFC GQ)
+
+- **Scheme documents (#3369, #3371, #3374, #3380, #3393, #3395).** `POST /v1/_ontology/schemes/document` gives an empty scheme a new scheme document. `POST /v1/_ontology/schemes/move` (and MCP `ontology op=move_scheme`) moves a scheme's concepts into a document or back inline, keeping every chunk id, behind a plan; the moved chunks are re-indexed for search. `Document op=import_scheme into:<scheme>` fills a scheme document from an outline or SKOS, up to 50,000 concepts, as one import proposal accepted whole. The Web UI has buttons for the create and the move; gRPC, TS and Python have the move and the create (#3381, #3394).
+- **The console (#3368, #3370).** A Questions tab shows the ontology's competency questions and runs them; plans, accepts and rollbacks report the questions a change would stop passing. A cut scheme loads more concepts. The Health tab's Check reads the four maintain signals (`GET /v1/_ontology?signals=all`).
+- **kb/ontologist propose mode (#3372).** `{"signals": "maintain", "mode": "propose"}` files the instance adds, field edits, merges and retirements its maintain report ranks.
+
+### Localized UI (RFC HQ)
+
+- The Web UI follows the browser's language and drops the beta mark; the literal-text check is strict (#3359). The authorize error page and 41 API error headlines are in Ukrainian and Russian (#3361). "Peer" is «вузол»/«узел», broadcast «розіслати всім» (#3360). `@loomcycle/i18n` 0.1.2 (#3366).
+
+### Bridges
+
+- The Teams bridge sent no files: its lock held a client without `putInboxFile`. bridge-core 0.8.2 and bridge-teams 0.7.3 lock a current client, log its version at boot, and test the installed one (#3375).
+
+### Docs
+
+- The FluidUI guide, SECURITY.md and CONFIGURATION.md cover live data, channel feeds and route feeds (#3367, #3392, #3398); DOCUMENTS.md covers the GQ P7 questions and maintain signals (#3376), the scheme move on every transport (#3391) and scheme documents (#3395). The Account page's last CSS rule is closed (#3397).
+
+### CI and tests
+
+- Render-office, workspace-container and bridge-images jobs run on the self-hosted runners (#3383). Vitest gets a 20 s default timeout (#3382). Two flaky tests fixed at their cause (#3377, #3384).
+
 ## What's in v1.180.0
 
 *A FluidUI surface now animates each change the way the agent asks: a morph that moves and resizes what stayed, a cross-fade, or a slide to the next screen. A run hears when its workspace's worker goes away and when it comes back (`workspace_lost`, `workspace_ready`), on every transport, and the model is told on its next turn. The Ukrainian and Russian Web UI covers the integrations, channels and schedules pages too.*

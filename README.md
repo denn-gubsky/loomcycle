@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.180) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.181) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,13 +214,18 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.180.0) animates each change to a FluidUI surface
-the way the agent asks (morph, fade, slide or none), tells a run and its
-model when a workspace's worker goes away and comes back
-(`workspace_lost`, `workspace_ready`), and finishes the Ukrainian and
-Russian Web UI. Read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.181.0) gives a FluidUI surface live data: a data
+model its nodes bind to, new `stat`, `gauge` and `clock` components, and
+feeds the core runs from a channel or by polling one of the workspace's
+routes, so a board stays current without a model turn. A file a run keeps in
+a volume now records who wrote it and can be downloaded after the run ends,
+and a chat's inbox lasts as long as the chat. An app's sign-in can go straight
+to an identity-provider gate. Read the upgrade notes in
+[`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.179.0 adds FluidUI: with the `Surface` tool an
+Before it, v1.180.0 animates each change to a FluidUI surface the way the
+agent asks and tells a run when a workspace's worker goes away and comes
+back; v1.179.0 adds FluidUI: with the `Surface` tool an
 agent shows the person a page the runtime draws from the agent's UI tree,
 changes it with patches while the person uses it, and hears what the person
 does as the person's own events, checked against the tree and published by
