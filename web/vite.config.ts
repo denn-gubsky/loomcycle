@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { defineConfig } from "vite";
@@ -149,6 +150,14 @@ export default defineConfig({
     // the warning catches a future regression where someone bundles a
     // 500 KB chart library without thinking.
     chunkSizeWarningLimit: 512,
+  },
+  // The page-level tests (every i18n pseudo-locale walk, the document
+  // viewer, the explorer) render whole pages and run 2-5 s on an idle CI
+  // runner; on a busy self-hosted runner the same tests took twice that and
+  // crossed vitest's 5 s default (2026-12-07, PR #3371, no web change). A
+  // longer default keeps a slow runner from failing a test that passes.
+  test: {
+    testTimeout: 20_000,
   },
   server: {
     port: 5173,

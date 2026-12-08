@@ -176,6 +176,9 @@ func validateScheduledRuns(c *Config) error {
 			default:
 				return fmt.Errorf("scheduled_runs.%s.on_complete[%d]: unknown kind %q (want: channel.publish | mcp.call | memory.set)", name, i, hook.Kind)
 			}
+			if err := CheckHookIncludeResult(hook.Kind, hook.IncludeResult); err != nil {
+				return fmt.Errorf("scheduled_runs.%s.on_complete[%d]: %w", name, i, err)
+			}
 		}
 	}
 	return nil
@@ -195,10 +198,24 @@ func CheckChannelTarget(channel string) error {
 	return nil
 }
 
+// CheckHookIncludeResult refuses include_result on a hook that is not a
+// channel.publish (RFC HR D17): only a published message carries the run's
+// output, so on another kind the flag would be accepted and do nothing. One
+// check for the yaml load and the WebhookDef and ScheduleDef tools.
+func CheckHookIncludeResult(kind string, includeResult bool) error {
+	if includeResult && kind != "channel.publish" {
+		return fmt.Errorf("include_result is only valid on kind channel.publish, not %q", kind)
+	}
+	return nil
+}
+
 // CheckOnCompleteChannels is CheckChannelTarget for each channel.publish
-// hook of an on_complete list.
+// hook of an on_complete list, and CheckHookIncludeResult for every hook.
 func CheckOnCompleteChannels(hooks []ScheduledRunHook) error {
 	for i, h := range hooks {
+		if err := CheckHookIncludeResult(h.Kind, h.IncludeResult); err != nil {
+			return fmt.Errorf("on_complete[%d]: %w", i, err)
+		}
 		if h.Kind != "channel.publish" {
 			continue
 		}

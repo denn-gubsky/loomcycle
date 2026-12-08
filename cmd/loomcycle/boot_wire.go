@@ -334,6 +334,10 @@ func (b *boot) bindStoreToTools() {
 		b.workspaces.SetWorkspaceStateNotifier(builtin.WorkspaceStateNotifier(storeIface))
 		b.workspaceTool.Manager = b.workspaces
 		b.surfaceTool.Store = storeIface
+		// A surface's channel feeds read with the run's channel authority
+		// and wake the feed runner on the channel bus (RFC HR §3.4).
+		b.surfaceTool.Channels = b.channelTool
+		b.surfaceTool.Bus = b.channelBus
 		b.wireWorkspaceEgress()
 		// File reaches workspaces by reference (RFC GW P2) through the same
 		// bookkeeping, so the same pin and grant hold.

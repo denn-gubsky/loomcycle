@@ -550,14 +550,14 @@ const authGateLinkRetention = 7 * 24 * time.Hour
 
 // startStoreSweepers starts the periodic store sweepers: expired tokens,
 // memory TTL, drained queue rows, the change feed and its push engine,
-// dead-link GC, channels and interrupts.
+// dead-link GC, channels, interrupts and the FluidUI feed runner.
 //
 // The steps run in this order, each starting its own goroutine (if its
 // settings enable it) before the next step runs:
 //
 //	expired_token > ui_session > auth_gate > auth_lifecycle > memory >
 //	memory_pending > memory_changes > change_subscriptions > deadlink >
-//	document_boot_pass > projection > channels > interrupts
+//	document_boot_pass > projection > channels > interrupts > fluid_feeds
 //
 // The steps share no in-memory state, and each periodic sweeper takes its
 // own advisory lock key, so one replica per cluster runs a tick. Their
@@ -593,6 +593,7 @@ func (b *boot) runStoreSweeperSteps(sweeperStepHook func(step string)) {
 		{"projection", b.startDocumentProjectionSweeper},
 		{"channels", b.startChannelsSweeper},
 		{"interrupts", b.startInterruptsSweeper},
+		{"fluid_feeds", b.startFluidFeeds},
 	}
 	for _, s := range steps {
 		if sweeperStepHook != nil {

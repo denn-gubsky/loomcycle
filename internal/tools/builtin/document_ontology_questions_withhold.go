@@ -237,6 +237,9 @@ var questionShadowFiltered = map[string]shadowFilter{
 	"chunk_projection_anchor": {where: notIn("chunk_id")},
 	"chunk_annotations":       {where: notIn("chunk_id")},
 	"document_renders":        {where: notIn("root_chunk_id")},
+	// Import proposals' chunk ids (document_import_scheme_into.go): scheme-document
+	// chunks today, filtered all the same in case an import ever names an ontology one.
+	"scheme_imports": {where: notIn("chunk_id")},
 	"chunk_edges": {where: func(in, _ string, _ func(string) string) string {
 		return "from_id NOT IN " + in + " AND to_id NOT IN " + in
 	}},

@@ -851,7 +851,7 @@ func proposalMarkIn(fields json.RawMessage) string {
 	if len(fields) == 0 || json.Unmarshal(fields, &m) != nil {
 		return ""
 	}
-	for _, k := range []string{changeProposalField, schemeProposalField, conceptProposalField, entryProposalField} {
+	for _, k := range []string{changeProposalField, schemeProposalField, conceptProposalField, entryProposalField, schemeImportField} {
 		if _, ok := m[k]; ok {
 			return k
 		}

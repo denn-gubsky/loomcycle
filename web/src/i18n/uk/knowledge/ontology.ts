@@ -186,6 +186,7 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.meta.concepts": "поняття",
   "knowledge.ontology.meta.ordered": "упорядкована",
   "knowledge.ontology.meta.listed": "показано агентам",
+  "knowledge.ontology.meta.schemeDocument": "документ схеми",
   "knowledge.ontology.meta.scheme": "схема",
   "knowledge.ontology.meta.tag": "тег",
   "knowledge.ontology.meta.notation": "позначення",
@@ -732,4 +733,24 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.scheme.loadMore": "Завантажити ще поняття",
   "knowledge.ontology.scheme.loading": "Завантаження…",
   "knowledge.ontology.scheme.reloaded": "Онтологія змінилася, поки цю схему читали, тож її прочитано знову з першого поняття.",
+  "knowledge.ontology.scheme.move.toDocument": "Перенести в документ",
+  "knowledge.ontology.scheme.move.toDocumentTitle":
+    "Перенести поняття схеми «{name}» з документа онтології в окремий новий документ схеми",
+  "knowledge.ontology.scheme.move.inline": "Повернути в документ онтології",
+  "knowledge.ontology.scheme.move.inlineTitle":
+    "Повернути поняття схеми «{name}» з її документа схеми назад у документ онтології",
+  "knowledge.ontology.scheme.move.confirmToDocument":
+    "Перенести поняття схеми «{name}» у новий документ схеми? Для них буде створено новий документ тенанта, і кожен фрагмент збереже свій id.",
+  "knowledge.ontology.scheme.move.confirmInline":
+    "Повернути поняття схеми «{name}» у документ онтології? Кожен фрагмент збереже свій id; документ схеми лишиться на місці, але на нього вже ніщо не посилатиметься.",
+  "knowledge.ontology.scheme.move.counts": "Поняття: {concepts}; фрагменти, що переносяться: {chunks}.",
+  "knowledge.ontology.scheme.move.newIssue": "Нове зауваження після перенесення: {issue}",
+  "knowledge.ontology.scheme.move.doneDocument": "Перенесено в документ {document}: понять — {concepts}, фрагментів — {chunks}.",
+  "knowledge.ontology.scheme.move.doneNewDocument":
+    "Перенесено в новий документ {document}: понять — {concepts}, фрагментів — {chunks}.",
+  "knowledge.ontology.scheme.move.doneInline":
+    "Повернуто в документ онтології з документа {document}: понять — {concepts}, фрагментів — {chunks}.",
+  "knowledge.ontology.scheme.move.release": "Після перенесення створено випуск онтології {seq}.",
+  "knowledge.ontology.scheme.move.warning": "Попередження: {warning}",
+  "knowledge.ontology.scheme.move.refused": "Схему не перенесено: {reason}",
 };

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/hookresult"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -33,8 +34,15 @@ type MCPCaller interface {
 // runID + agentID are stamped into channel messages + memory writes
 // for traceability so operators can correlate `last_run_id` on a
 // failed schedule to the hook delivery that follow-on consumed.
-func (s *Scheduler) dispatchHooks(ctx context.Context, scheduleName string, def scheduleDef, runID, agentID string) {
+//
+// withResult says runID names THE run whose answer a channel.publish hook's
+// include_result reports. A caller that reports no single run (the
+// consolidation fan-out) passes false, and those hooks publish no result.
+func (s *Scheduler) dispatchHooks(ctx context.Context, scheduleName string, def scheduleDef, runID, agentID string, withResult bool) {
 	for i, h := range def.OnComplete {
+		if !withResult {
+			h.IncludeResult = false
+		}
 		if err := s.dispatchOneHook(ctx, scheduleName, def.UserID, def.Agent, def.TenantID, h, runID, agentID); err != nil {
 			s.logger.Warn("scheduler: schedule on_complete hook failed",
 				"schedule", scheduleName, "hook", i, "hook_kind", h.Kind, "err", err)
@@ -61,12 +69,24 @@ func (s *Scheduler) dispatchChannelPublish(ctx context.Context, scheduleName, us
 	if h.Channel == "" {
 		return fmt.Errorf("channel.publish missing `channel`")
 	}
-	payload, err := json.Marshal(map[string]any{
+	msg := map[string]any{
 		"schedule_name": scheduleName,
 		"run_id":        runID,
 		"agent_id":      agentID,
 		"payload":       h.Payload,
-	})
+	}
+	if h.IncludeResult && runID != "" {
+		// Read only when asked: a hook without include_result publishes
+		// exactly what it did before, and costs no run read.
+		text, err := hookresult.FinalText(ctx, s.store, runID)
+		if err != nil {
+			// The message still goes out (result null): its consumers wait for
+			// the tick, and a missing answer is better told than withheld.
+			s.logger.Warn("scheduler: on_complete include_result: read the run's answer failed", "schedule", scheduleName, "run_id", runID, "err", err)
+		}
+		hookresult.Add(msg, text)
+	}
+	payload, err := json.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}

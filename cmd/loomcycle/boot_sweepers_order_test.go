@@ -13,7 +13,7 @@ import (
 var storeSweeperStepOrder = []string{
 	"expired_token", "ui_session", "auth_gate", "auth_lifecycle", "memory",
 	"memory_pending", "memory_changes", "change_subscriptions", "deadlink",
-	"document_boot_pass", "projection", "channels", "interrupts",
+	"document_boot_pass", "projection", "channels", "interrupts", "fluid_feeds",
 }
 
 // WHY: the sweepers start in the order the boot log has always shown them,
