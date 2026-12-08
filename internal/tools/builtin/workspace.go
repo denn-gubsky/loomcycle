@@ -68,7 +68,7 @@ func (w *Workspace) Name() string { return "Workspace" }
 
 func (w *Workspace) Description() string {
 	return "Open a workspace — a directory on a workspace worker, away from the runtime — and run shell commands and file operations in it. " +
-		"Pick the operation with `op`: open (`name`, optional `toolchain` or `toolchains`: what the worker must carry, default python and node; optional `egress`: the routes it may reach the network through, default all your grant names; with `repo`, an https repository URL, a git workspace: the repository checked out on its own branch, optional `branch` (default loom/<name>-<id>), `base` (a full ref or commit to start at, default the forge's default branch) and `credential` ($cred:<name>), which needs your git_remote fetch), list, status, release; toolchains lists the toolchains a workspace you open may ask for, each with the engines it is on; exec (`command`, optional `cwd`, `timeout_s`); " +
+		"Pick the operation with `op`: open (`name`, optional `toolchain` or `toolchains`: what the worker must carry, default python and node; optional `egress`: the routes it may reach the network through, default all your grant names (one that is no route is refused no_route when named, and left out and named in `warnings` when not); with `repo`, an https repository URL, a git workspace: the repository checked out on its own branch, optional `branch` (default loom/<name>-<id>), `base` (a full ref or commit to start at, default the forge's default branch) and `credential` ($cred:<name>), which needs your git_remote fetch), list, status, release; toolchains lists the toolchains a workspace you open may ask for, each with the engines it is on; exec (`command`, optional `cwd`, `timeout_s`); " +
 		"read, write, edit, glob, grep with the same arguments as the Read, Write, Edit, Glob and Grep tools (no `volume`); " +
 		"run_cell (`code`, optional `kernel` python|node, `timeout_s`) runs code in an interpreter that keeps its variables between cells, reset_kernel starts it clean. " +
 		"view (`path`) shows you a PNG, JPEG, GIF or WebP from the workspace as a picture, e.g. a chart you drew. " +
@@ -723,6 +723,10 @@ func (w *Workspace) open(ctx context.Context, o lifecycle.Owner, pol tools.Works
 	if !ok {
 		return refusal
 	}
+	routes, warnings, refusal, ok := w.resolveOpenEgress(ctx, o, routes, in.Egress != nil)
+	if !ok {
+		return refusal
+	}
 	req := lifecycle.OpenRequest{Name: in.Name, Engine: pol.Engine, Egress: routes, Lifetime: in.Lifetime, Root: in.Root}
 	if len(in.Channels) > 0 {
 		// Checked before anything is placed; the lifecycle writes it once
@@ -751,7 +755,7 @@ func (w *Workspace) open(ctx context.Context, o lifecycle.Owner, pol tools.Works
 		if in.Template != "" || asksToolchains {
 			return workspaceRefusal("invalid_argument", "a root is your folder as it is: open it without template, toolchain or toolchains")
 		}
-		return w.finishOpen(ctx, o, req)
+		return w.finishOpen(ctx, o, req, warnings)
 	}
 	if in.Repo != "" {
 		if in.Template != "" {
@@ -776,14 +780,14 @@ func (w *Workspace) open(ctx context.Context, o lifecycle.Owner, pol tools.Works
 		// added to the template's own for placement. t is this call's copy.
 		t.Toolchains = unionToolchains(t.Toolchains, pol.Toolchains)
 		req.Template = &t
-		return w.finishOpen(ctx, o, req)
+		return w.finishOpen(ctx, o, req, warnings)
 	}
 	tc, refusal, ok := openToolchains(in, pol.Toolchains)
 	if !ok {
 		return refusal
 	}
 	req.Toolchains = tc
-	return w.finishOpen(ctx, o, req)
+	return w.finishOpen(ctx, o, req, warnings)
 }
 
 // generalToolchains are what a general workspace (RFC GW §4.4) needs: an
@@ -869,7 +873,7 @@ func (w *Workspace) toolchains(o lifecycle.Owner, pol tools.WorkspacePolicyValue
 	return res
 }
 
-func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifecycle.OpenRequest) tools.Result {
+func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifecycle.OpenRequest, warnings []string) tools.Result {
 	row, err := w.Manager.Open(ctx, o, req)
 	var undeclared *lifecycle.ChannelsNotDeclaredError
 	if errors.As(err, &undeclared) {
@@ -896,6 +900,9 @@ func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifec
 	}
 	withGit(out, row.Git)
 	withEgress(out, row.Egress)
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
+	}
 	if req.Channels != nil {
 		w.declared(ctx, row, out)
 	}
@@ -1014,6 +1021,39 @@ func openEgress(pol tools.WorkspacePolicyValue, asked *[]string) ([]string, tool
 		}
 	}
 	return out, tools.Result{}, true
+}
+
+// resolveOpenEgress holds an open's routes to what they reach now (G43),
+// through the same resolution a request out meets (Manager.UnresolvedRoutes).
+// Named by the call (explicit), a name that reaches no route refuses the
+// open no_route with why. Taken from the grant, the names that reach no
+// route are dropped and their reasons returned as warnings: the grant is
+// the operator's, and a route it names may be added later. The workspace
+// then records only what resolves, so a route added after it opened is
+// reached by a workspace opened after that.
+func (w *Workspace) resolveOpenEgress(ctx context.Context, o lifecycle.Owner, routes []string, explicit bool) ([]string, []string, tools.Result, bool) {
+	if len(routes) == 0 {
+		return routes, nil, tools.Result{}, true
+	}
+	missing, err := w.Manager.UnresolvedRoutes(ctx, o.TenantID, o.IsPrincipal(), routes)
+	if err != nil {
+		return nil, nil, workspaceRefusal("failed", "the egress routes could not be checked: "+err.Error()), false
+	}
+	if len(missing) == 0 {
+		return routes, nil, tools.Result{}, true
+	}
+	kept, reasons := []string{}, []string{}
+	for _, name := range routes {
+		if reason, ok := missing[name]; ok {
+			reasons = append(reasons, "egress: "+reason)
+			continue
+		}
+		kept = append(kept, name)
+	}
+	if explicit {
+		return nil, nil, workspaceRefusal("no_route", strings.Join(reasons, "; ")), false
+	}
+	return kept, reasons, tools.Result{}, true
 }
 
 // withEgress names a workspace's routes in an answer, when it has any.
