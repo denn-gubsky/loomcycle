@@ -1027,20 +1027,20 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 // authorize query it was handed (?oauth=). The page names the app and where
 // the person will be sent; nil when the query names no registered client and
 // redirect_uri.
-func (s *Server) loginApp(r *http.Request) (string, string, bool) {
+func (s *Server) loginApp(r *http.Request) (config.AppClient, string, bool) {
 	raw := r.URL.Query().Get("oauth")
 	if raw == "" {
-		return "", "", false
+		return config.AppClient{}, "", false
 	}
 	q, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", "", false
+		return config.AppClient{}, "", false
 	}
 	c, ok, err := s.appClient(r.Context(), q.Get("client_id"))
 	if err != nil || !ok || !c.MatchRedirectURI(q.Get("redirect_uri")) {
-		return "", "", false
+		return config.AppClient{}, "", false
 	}
-	return c.Label, redirectDestination(q.Get("redirect_uri")), true
+	return c, redirectDestination(q.Get("redirect_uri")), true
 }
 
 // redirectDestination is how the login page names where a sign-in goes: the

@@ -287,8 +287,21 @@ func (s *Server) loginConfig(r *http.Request) webui.LoginConfig {
 	if s.sessionRefusal(r) != "" {
 		lc.SessionRefused = "insecure_transport"
 	}
-	if label, dest, ok := s.loginApp(r); ok {
-		lc.App = &webui.LoginApp{Label: label, Destination: dest}
+	if app, dest, ok := s.loginApp(r); ok {
+		lc.App = &webui.LoginApp{Label: app.Label, Destination: dest}
+		// An app that names its gates takes sign-ins through those alone, so
+		// the page offers only them and, knowing the list, does not continue
+		// with a session from another gate (authorize would refuse it).
+		if app.AllowedGates != nil {
+			lc.App.AllowedGates = app.AllowedGates
+			kept := lc.Gates[:0:0]
+			for _, g := range lc.Gates {
+				if app.GateAllowed(g.Name) {
+					kept = append(kept, g)
+				}
+			}
+			lc.Gates = kept
+		}
 	}
 	return lc
 }

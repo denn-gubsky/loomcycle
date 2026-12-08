@@ -48,6 +48,9 @@ type LoginConfig struct {
 type LoginApp struct {
 	Label       string `json:"label"`
 	Destination string `json:"destination"`
+	// AllowedGates are the gates the app accepts sign-ins through (its
+	// allowed_gates); absent when it accepts every gate.
+	AllowedGates []string `json:"allowed_gates,omitempty"`
 }
 
 // LoginGate is one sign-in option on the login page.
