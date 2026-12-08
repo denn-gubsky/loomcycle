@@ -3678,6 +3678,10 @@ export interface CreateInviteBody {
   /** Where the person lands after redeeming: a path on the server, or one
    *  of the gate's `allowed_return_to`. */
   return_to?: string;
+  /** An app client's id: the invite page shows that app's name, logo and
+   *  accent (the link becomes `/ui/invite?app=<id>#<code>`). The client must
+   *  serve the invite's tenant (400 `invalid_app` otherwise). */
+  app?: string;
 }
 
 /** A one-time invite link. `url` carries the code in its fragment: hand it to
