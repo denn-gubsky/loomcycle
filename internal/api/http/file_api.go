@@ -216,7 +216,7 @@ func (s *Server) File(ctx context.Context, input json.RawMessage) (connector.Too
 	}
 	defer box.release()
 
-	tctx, res, ok := s.fileTwinCtx(ctx, in, box.root, box.dir, box.dynRoot, p, admin || owner)
+	tctx, res, ok := s.fileTwinCtx(ctx, in, box, p, admin || owner)
 	if !ok {
 		return res, nil
 	}
@@ -250,9 +250,12 @@ func (s *Server) fileTwinReadableRun(ctx context.Context, runID string) (store.R
 }
 
 // fileTwinInbox is a readable run's tree inbox, held: release must be called.
+// session is set when the inbox is its chat's (RFC HE F2). elsewhere is set,
+// on a refusal, when the chat's files are on another replica.
 type fileTwinInbox struct {
-	root, dir, dynRoot string
-	release            func()
+	root, dir, dynRoot, session string
+	release                     func()
+	elsewhere                   bool
 }
 
 // fileTwinHoldInbox finds the inbox of run's tree and holds the tree, so a
@@ -271,9 +274,21 @@ func (s *Server) fileTwinHoldInbox(ctx context.Context, run store.Run) (fileTwin
 	// The root's id names a folder under dynamic_root. The run's own id was
 	// checked at the wire, but a parent's comes from a stored row, so check it
 	// again here rather than trust the store with a path segment.
-	dir := dynvol.DerivedEphemeralPath(dynRoot, root, inbox.Name)
-	if !validIdent(root) || dynvol.AssertInsideRoot(dynRoot, dir) != nil {
+	if !validIdent(root) {
 		return fileTwinInbox{}, fileTwinNotFound(run.ID), false
+	}
+	// A top-level interactive tree keeps its chat's inbox (RFC HE F2): any
+	// run of the chat reads it, whether its own run has ended or not.
+	session := s.resumedInboxSession(ctx, run, root)
+	dir := inbox.Path(dynRoot, root, session)
+	if dynvol.AssertInsideRoot(dynRoot, dir) != nil {
+		return fileTwinInbox{}, fileTwinNotFound(run.ID), false
+	}
+	if session != "" {
+		if res, elsewhere, ok := s.fileTwinSessionInboxPresent(ctx, run, session, dynRoot); !ok {
+			return fileTwinInbox{elsewhere: elsewhere}, res, false
+		}
+		return fileTwinInbox{root: root, dir: dir, dynRoot: dynRoot, session: session, release: func() {}}, connector.ToolResult{}, true
 	}
 	release := s.holdRunTree(root)
 	if res, ok := s.fileTwinInboxPresent(ctx, run, root, dir); !ok {
@@ -281,6 +296,21 @@ func (s *Server) fileTwinHoldInbox(ctx context.Context, run store.Run) (fileTwin
 		return fileTwinInbox{}, res, false
 	}
 	return fileTwinInbox{root: root, dir: dir, dynRoot: dynRoot, release: release}, connector.ToolResult{}, true
+}
+
+// fileTwinSessionInboxPresent reports whether a chat's inbox is on this
+// replica. Absent, the answer says why: the chat kept its files on another
+// server (elsewhere true), or it has kept none, or they were removed.
+func (s *Server) fileTwinSessionInboxPresent(ctx context.Context, run store.Run, session, dynRoot string) (connector.ToolResult, bool, bool) {
+	if sessionInboxHere(dynRoot, session) {
+		return connector.ToolResult{}, false, true
+	}
+	if s.sessionInboxElsewhere(ctx, session) {
+		return fileTwinRefusal(tools.CategoryBusiness, "file: "+inbox.ElsewhereMessage,
+			"Ask the person to send the file again."), true, false
+	}
+	return fileTwinRefusal(tools.CategoryValidation, fmt.Sprintf("file: nothing is kept in the inbox of run %s's chat", run.ID),
+		"A file one of the chat's tools returns, or one the person sends, lands there; a chat idle longer than the inbox's time to live loses its files."), false, false
 }
 
 // fileTwinAdmin reports whether the caller is an admin of the run for the
@@ -374,21 +404,30 @@ func (s *Server) fileTwinInboxPresent(ctx context.Context, run store.Run, root, 
 //   - the tools the op needs and nothing else: File, plus Document for import
 //     (the Document tool builds it, with its own scope checks) and Write for
 //     keep, whose only volume is the named target.
-func (s *Server) fileTwinCtx(ctx context.Context, in fileTwinInput, root, dir, dynRoot string, caller auth.Principal, mayChange bool) (context.Context, connector.ToolResult, bool) {
+func (s *Server) fileTwinCtx(ctx context.Context, in fileTwinInput, box fileTwinInbox, caller auth.Principal, mayChange bool) (context.Context, connector.ToolResult, bool) {
+	root, dynRoot := box.root, box.dynRoot
 	ident := tools.RunIdentity(ctx)
 	ident.RootRunID = root
 	ctx = tools.WithRunIdentity(ctx, ident)
 
 	writable := mayChange && (in.Op == "rm" || in.Op == "clear")
 	set := tools.NewEphemeralVolumeSet()
-	set.Add(inbox.Name, tools.EphemeralVolumeRef{Root: dir, ReadOnly: !writable})
+	set.Add(inbox.Name, tools.EphemeralVolumeRef{Root: box.dir, ReadOnly: !writable})
 	ctx = tools.WithEphemeralVolumes(ctx, set)
-	// A write asks the tree's record before it trusts the set: an inbox made
-	// read-only by its run stays read-only here.
-	ctx = tools.WithEphemeralModeCheck(ctx, s.ephemeralModeCheck(root))
 
 	tree, live := s.treeSets.liveInbox(root)
-	if !live {
+	// A write asks the tree's record before it trusts the set: an inbox made
+	// read-only by its run stays read-only here. A chat's inbox whose tree has
+	// ended has no record left to ask (the tree's rows go with it), and no run
+	// that could have closed it.
+	if box.session == "" || live {
+		ctx = tools.WithEphemeralModeCheck(ctx, s.ephemeralModeCheck(root))
+	}
+	switch {
+	case live:
+	case box.session != "":
+		tree = inbox.NewSessionTree(box.session, s.sessionInboxElsewhere(ctx, box.session))
+	default:
 		tree = inbox.NewTree()
 	}
 	ctx = inbox.With(ctx, s.inboxService(), tree)

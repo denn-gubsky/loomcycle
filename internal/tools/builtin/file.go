@@ -342,6 +342,9 @@ func openRef(ctx context.Context, r dataRef, write bool) (vfs *fsops.VolumeFS, r
 		return nil, "", notOnWorkspace(r), false
 	}
 	if inboxMissing(ctx, r) {
+		if inbox.ReceivedElsewhere(ctx) {
+			return nil, "", receivedElsewhere(), false
+		}
 		return nil, "", errNotFound("nothing has been kept in this run's inbox yet", "A file a tool returns lands there; until one does, the inbox does not exist."), false
 	}
 	// The inbox is this tool's own: the files in it are the run's tool
@@ -361,6 +364,11 @@ func openRef(ctx context.Context, r dataRef, write bool) (vfs *fsops.VolumeFS, r
 		err = fsops.OutsideFence(fence, resolved)
 	}
 	if err != nil {
+		if r.volume == inbox.Name && !write && errors.Is(err, fs.ErrNotExist) && inbox.ReceivedElsewhere(ctx) {
+			// The chat kept files on another replica as well: a file of its
+			// inbox that is not here may be one of those.
+			return nil, "", receivedElsewhere(), false
+		}
 		return nil, "", errPermission(err.Error(), ""), false
 	}
 	vfs, err = fsops.OpenVolumeFS(root, fence)
@@ -379,6 +387,12 @@ func openRef(ctx context.Context, r dataRef, write bool) (vfs *fsops.VolumeFS, r
 // nothing yet: the volume is made on the first capture.
 func inboxMissing(ctx context.Context, r dataRef) bool {
 	return r.volume == inbox.Name && !tools.EphemeralVolumes(ctx).Has(inbox.Name)
+}
+
+// receivedElsewhere refuses a file of the chat's inbox that another replica
+// received (RFC HE F2): the run can do nothing to reach it, the person can.
+func receivedElsewhere() tools.Result {
+	return errBusiness(inbox.ElsewhereMessage, "Tell the person the file needs to be sent again.")
 }
 
 // ---- stat ----
@@ -476,7 +490,11 @@ func (f *File) ls(ctx context.Context, in fileInput) (tools.Result, error) {
 		return f.lsWorkspace(ctx, r, in.Recursive)
 	}
 	if inboxMissing(ctx, r) {
-		return okJSON(map[string]any{"path": r.raw, "entries": []fileEntry{}, "note": "nothing has been kept in this run's inbox yet"})
+		note := "nothing has been kept in this run's inbox yet"
+		if inbox.ReceivedElsewhere(ctx) {
+			note = "the files this chat received earlier are on another server of this deployment; ask the person to send any you need again"
+		}
+		return okJSON(map[string]any{"path": r.raw, "entries": []fileEntry{}, "note": note})
 	}
 	vfs, rel, res, ok := openRef(ctx, r, false)
 	if !ok {

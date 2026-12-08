@@ -162,6 +162,12 @@ func (s *Server) deleteRunTree(ctx context.Context, req connector.DeleteRunTreeR
 	res.Counts["interrupts"] = del.Interrupts
 	res.Counts["evaluations"] = del.Evaluations
 	res.Counts["memory_pending"] = del.MemoryPending
+	// A deleted chat's inbox goes with it (RFC HE F2): here at once, on any
+	// other replica's disk at its sweeper's next tick (it finds the session
+	// gone).
+	for _, sid := range del.RemovedSessionIDs {
+		s.removeSessionInbox(sid, "session delete")
+	}
 	if del.Runs == 0 && del.Sessions == 0 {
 		return tenant, res, nil
 	}

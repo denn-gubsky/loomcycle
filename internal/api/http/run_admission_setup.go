@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -512,9 +513,20 @@ func (a *runAdmission) buildLoopCtx() {
 	// tree's purge.
 	treeSet, _ := s.treeSets.acquire(a.runID)
 	a.loopCtx = tools.WithEphemeralVolumes(a.loopCtx, treeSet)
-	// RFC FF: the tree's inbox, where files its tools return are kept.
-	a.loopCtx = inbox.With(a.loopCtx, s.inboxService(), s.treeSets.inbox(a.runID))
+	// RFC FF: the tree's inbox, where files its tools return are kept. An
+	// interactive run's is its chat's (RFC HE F2): it outlives the run, and
+	// a run continuing the chat attaches what an earlier one kept here.
+	inboxSession := ""
+	if a.in.Interactive {
+		inboxSession = a.sessionID
+	}
+	a.loopCtx = inbox.With(a.loopCtx, s.inboxService(), s.treeInbox(a.loopCtx, a.runID, inboxSession))
 	a.loopCtx = s.withEphemeralRecord(a.loopCtx, a.runID)
+	if err := inbox.AttachExisting(a.loopCtx); err != nil {
+		// The run goes on: its tools keep files as soon as one is captured,
+		// which retries the attach.
+		slog.WarnContext(a.loopCtx, "session inbox: could not attach the chat's inbox", "run_id", a.runID, "session_id", a.sessionID, "err", err)
+	}
 	a.loopCtx = tools.WithEventEmitter(a.loopCtx, a.emit)
 	// RFC BB: per-agent web-search fallback list (empty = global search_priority).
 	a.loopCtx = tools.WithSearchProviders(a.loopCtx, a.agentDef.SearchProviders)

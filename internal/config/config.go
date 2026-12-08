@@ -4561,6 +4561,11 @@ type Env struct {
 	// LOOMCYCLE_FILE_CLIENT_PUT_MAX_BYTES (default 20 MiB) and never above
 	// FileMaxBytes: a person's upload is a kept file like any other.
 	FileClientPutMaxBytes int64
+	// FileSessionInboxTTL is how long a chat's inbox (a top-level interactive
+	// run's, kept by session, RFC HE F2) is kept after the chat's last run.
+	// Sourced from LOOMCYCLE_FILE_SESSION_INBOX_TTL (a duration such as 7d or
+	// 12h; default 7d).
+	FileSessionInboxTTL time.Duration
 	// ExtractConcurrency bounds the file extractions the process runs at once
 	// (File op=extract, op=import and the PDF page cuts OCR makes; RFC FZ
 	// Part B). Sourced from LOOMCYCLE_EXTRACT_CONCURRENCY; unset, zero or
@@ -6985,6 +6990,9 @@ const (
 	FileInboxMaxBytesDefault = 1 << 30
 	// FileClientPutMaxBytesDefault is the cap on one client put (RFC HE F1).
 	FileClientPutMaxBytesDefault = 20 << 20
+	// FileSessionInboxTTLDefault is how long a chat's inbox outlives its last
+	// run (RFC HE F2).
+	FileSessionInboxTTLDefault = 7 * 24 * time.Hour
 )
 
 // MCPMaxFrameBytesDefault caps one MCP response. 16 MiB was the stdio line
