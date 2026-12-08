@@ -3434,6 +3434,31 @@ a.login-btn {
   color: var(--fg);
   border: 1px solid var(--border, #2a2f3a);
 }
+/* An app's branding on its sign-in, invite and reset pages
+   (lib/appBranding.ts): its logo beside its name, and its accent on the
+   primary button and the links. The accent reaches the page only as
+   --login-accent, set by brandedCard; --login-accent-fg is black or white,
+   whichever reads on it. */
+.login-app {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+.login-app-logo {
+  max-height: 40px;
+  max-width: 160px;
+  object-fit: contain;
+}
+.login-card.login-branded .login-btn:not(.secondary) {
+  background: var(--login-accent);
+  color: var(--login-accent-fg);
+}
+.login-card.login-branded a:not(.login-btn),
+.login-card.login-branded .login-link {
+  color: var(--login-accent);
+}
 
 .role-badge {
   font-size: 0.72rem;

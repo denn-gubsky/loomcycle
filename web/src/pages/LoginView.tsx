@@ -14,6 +14,8 @@ import {
 } from "../lib/passkeys";
 import { type AccessT, useAccessT } from "../i18n/access";
 import { accessSignin } from "../i18n/en/access/signin";
+import { brandedCard } from "../lib/appBranding";
+import { AppBrand } from "../components/AppBrand";
 
 // LoginView is the sign-in page. It renders from /ui/login-config.json: the
 // deployment's mode and its gates (name, kind, label) — nothing else about the
@@ -478,8 +480,9 @@ export default function LoginView() {
 
   return (
     <div className="login-page">
-      <div className="login-card">
+      <div {...brandedCard(config?.app ?? null)}>
         <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
+        {config?.app?.logoUrl && <AppBrand app={config.app} />}
         <h1 className="login-title">{t("access.signin.login.title")}</h1>
         {config?.app && (
           <p className="login-sub">

@@ -11,6 +11,8 @@ import {
   refusalText,
 } from "../lib/passwordGate";
 import { withPasskeyStepUp } from "../lib/passkeys";
+import { type AppBranding, appFromSearch, brandedCard, parseAppBranding } from "../lib/appBranding";
+import { AppBrand } from "../components/AppBrand";
 import { useAccessT } from "../i18n/access";
 
 // InviteView is loomcycle's own page for an invitation link
@@ -21,6 +23,10 @@ import { useAccessT } from "../i18n/access";
 export default function InviteView() {
   const t = useAccessT();
   const [code] = useState(() => codeFromHash(window.location.hash));
+  // The app the link is for (?app=): the server answers its branding with
+  // the link's info, or nothing.
+  const [appId] = useState(() => appFromSearch(window.location.search));
+  const [app, setApp] = useState<AppBranding | null>(null);
   const [info, setInfo] = useState<InviteInfo | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [login, setLogin] = useState("");
@@ -38,22 +44,23 @@ export default function InviteView() {
       setRefusal({ code: "link_invalid" });
       return;
     }
-    inviteInfo(code).then((r) => {
+    inviteInfo(code, appId).then((r) => {
       if (r.ok) {
         setInfo(r.data);
+        setApp(parseAppBranding(r.data.app));
         setLogin(r.data.login || r.data.email || "");
         setAddTotp(r.data.require_mfa);
       } else {
         setRefusal(r.refusal);
       }
     });
-  }, [code]);
+  }, [code, appId]);
 
   if (done) {
     const go = () => window.location.assign(done.redirect);
     return (
       <div className="login-page">
-        <div className="login-card">
+        <div {...brandedCard(app)}>
           {done.codes.length > 0 ? <RecoveryCodes codes={done.codes} onDone={go} /> : null}
           {done.codes.length === 0 && (
             <>
@@ -96,8 +103,9 @@ export default function InviteView() {
 
   return (
     <div className="login-page">
-      <form className="login-card" onSubmit={submit}>
+      <form {...brandedCard(app)} onSubmit={submit}>
         <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
+        {app && <AppBrand app={app} />}
         <h1 className="login-title">{t("access.signin.invite.title")}</h1>
         {refusal && (
           <p className="login-error" role="alert">
