@@ -214,6 +214,9 @@ type AuthIdentityStore interface {
 const (
 	LoginPurposeLogin = "login"
 	LoginPurposeLink  = "link"
+	// LoginPurposeApp is an app's sign-in started from the OAuth authorize
+	// endpoint with a gate hint: the callback issues the app's code itself.
+	LoginPurposeApp = "app"
 )
 
 // AuthLoginStateRow is one started redirect login (RFC FA §3.5, §5): an OIDC
@@ -225,17 +228,26 @@ type AuthLoginStateRow struct {
 	StateHash   string
 	Gate        string
 	BindingHash string
-	// Purpose is LoginPurposeLogin, or LoginPurposeLink for an account link,
-	// which names the user and the session that asked for it.
+	// Purpose is LoginPurposeLogin, LoginPurposeLink for an account link,
+	// which names the user and the session that asked for it, or
+	// LoginPurposeApp for an app sign-in, which carries the app's request.
 	Purpose         string
 	ReturnTo        string
 	Reauth          bool
 	LinkTenant      string
 	LinkSubject     string
 	LinkSessionHash string
-	CreatedAt       time.Time
-	ExpiresAt       time.Time
-	ConsumedAt      time.Time
+	// The app request of a LoginPurposeApp row, as authorize validated it:
+	// the client id, the redirect URI rebuilt from the client's registration
+	// (never the request's string), the PKCE challenge and the app's state.
+	// Kept server-side so none of it rides in a URL through the provider.
+	AppClientID      string
+	AppRedirectURI   string
+	AppCodeChallenge string
+	AppState         string
+	CreatedAt        time.Time
+	ExpiresAt        time.Time
+	ConsumedAt       time.Time
 }
 
 // AuthLoginStateStore persists started redirect logins.

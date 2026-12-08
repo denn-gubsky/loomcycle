@@ -49,6 +49,26 @@ func testAuthLoginStateConsumesOnceAndRoundTrips(t *testing.T, s store.Store) {
 	}
 }
 
+// An app sign-in's state carries the app request from authorize to the
+// callback, every field intact.
+func testAuthLoginStateAppRequestRoundTrips(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	row := store.AuthLoginStateRow{StateHash: "st-app", Gate: "entra", BindingHash: "bind-st-app", Purpose: store.LoginPurposeApp,
+		AppClientID: "loomboard", AppRedirectURI: "https://board.example.com/cb?x=1", AppCodeChallenge: "challenge-43",
+		AppState: "app-state-1", CreatedAt: pwgT0, ExpiresAt: pwgT0.Add(10 * time.Minute)}
+	if err := s.AuthLoginStateCreate(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AuthLoginStateConsume(ctx, "st-app", pwgT0.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Purpose != store.LoginPurposeApp || got.AppClientID != row.AppClientID || got.AppRedirectURI != row.AppRedirectURI ||
+		got.AppCodeChallenge != row.AppCodeChallenge || got.AppState != row.AppState || got.ReturnTo != "" || got.LinkSubject != "" {
+		t.Fatalf("round trip = %+v", got)
+	}
+}
+
 func testAuthLoginStateExpiredIsRefusedAndSwept(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	if err := s.AuthLoginStateCreate(ctx, loginState("st-old", pwgT0.Add(10*time.Minute))); err != nil {

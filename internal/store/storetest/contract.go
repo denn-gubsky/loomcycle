@@ -531,6 +531,7 @@ func Run(t *testing.T, factory Factory) {
 		{"UserIdentityCreateGetListRenameRoundTrip", testUserIdentityCreateGetListRenameRoundTrip},
 		// RFC FA P1 (oidc_gate.go).
 		{"AuthLoginStateConsumesOnceAndRoundTrips", testAuthLoginStateConsumesOnceAndRoundTrips},
+		{"AuthLoginStateAppRequestRoundTrips", testAuthLoginStateAppRequestRoundTrips},
 		{"AuthLoginStateExpiredIsRefusedAndSwept", testAuthLoginStateExpiredIsRefusedAndSwept},
 		{"AuthLoginStateConcurrentConsumeHasOneWinner", testAuthLoginStateConcurrentConsumeHasOneWinner},
 		{"UserIdentityDeleteRemovesOnlyThatGate", testUserIdentityDeleteRemovesOnlyThatGate},
