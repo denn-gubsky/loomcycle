@@ -752,4 +752,21 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.scheme.move.release": "После переноса создан выпуск онтологии {seq}.",
   "knowledge.ontology.scheme.move.warning": "Предупреждение: {warning}",
   "knowledge.ontology.scheme.move.refused": "Схема не перенесена: {reason}",
+  "knowledge.ontology.scheme.document.create": "Создать документ схемы",
+  "knowledge.ontology.scheme.document.createTitle":
+    "Дать пустой схеме «{name}» собственный новый пустой документ схемы для ее понятий",
+  "knowledge.ontology.scheme.document.titleLabel": "Название",
+  "knowledge.ontology.scheme.document.pathLabel": "Путь",
+  "knowledge.ontology.scheme.document.hint":
+    "Оставьте поле пустым, чтобы взять показанное в нем значение по умолчанию. Запись схемы будет направлена на новый документ через @document.",
+  "knowledge.ontology.scheme.document.submit": "Создать",
+  "knowledge.ontology.scheme.document.cancel": "Отмена",
+  "knowledge.ontology.scheme.document.confirm":
+    "Создать пустой документ схемы «{title}» по пути {path} для схемы «{name}»? Запись схемы будет направлена на него, и отныне понятия схемы будут храниться там.",
+  "knowledge.ontology.scheme.document.serverPath": "путь по умолчанию",
+  "knowledge.ontology.scheme.document.confirmAgain":
+    "Онтология изменилась, и для этой записи нужен ее текущий план: {reason}\nСоздать документ схемы для схемы «{name}» с учетом онтологии в ее нынешнем состоянии?",
+  "knowledge.ontology.scheme.document.done":
+    "Создан документ схемы {document} по пути {path}. Теперь схема читает свои понятия из него.",
+  "knowledge.ontology.scheme.document.refused": "Документ схемы не создан: {reason}",
 };
