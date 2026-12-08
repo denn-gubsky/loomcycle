@@ -198,6 +198,12 @@ func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
 	}
 	box, res, ok := s.fileTwinHoldInbox(ctx, run)
 	if !ok {
+		if box.elsewhere {
+			// The chat's files are on another replica's disk (RFC HE F2):
+			// said so, under its own code, rather than as a bare not-found.
+			writeJSONError(w, http.StatusNotFound, "received_elsewhere", res.Text)
+			return
+		}
 		if res.ErrorInfo != nil && res.ErrorInfo.Category == tools.CategoryTransient {
 			writeJSONError(w, http.StatusServiceUnavailable, "unavailable", res.Text)
 			return
@@ -208,6 +214,11 @@ func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
 	defer box.release()
 
 	noFile := func() {
+		if box.session != "" && s.sessionInboxElsewhere(ctx, box.session) {
+			// The chat kept files on another replica too; this may be one.
+			writeJSONError(w, http.StatusNotFound, "received_elsewhere", "file: "+inbox.ElsewhereMessage)
+			return
+		}
 		writeJSONError(w, http.StatusNotFound, "not_found", "file: no file at "+inbox.Ref(rel)+" in run "+run.ID+"'s inbox")
 	}
 	root, err := os.OpenRoot(box.dir)

@@ -603,6 +603,13 @@ func (b *boot) startVolumeAndAgentSweepers() {
 				}
 			})
 		slog.Info("ephemeral_volumes: sweeper enabled", "interval", ephemeralVolumeSweepInterval, "dynamic_root", dynRoot)
+		// RFC HE F2: a chat's inbox outlives its runs, so the row-driven sweep
+		// above never removes it. This one walks the session inboxes on THIS
+		// replica's disk, so it runs on every replica, not behind the lock.
+		if b.srv != nil {
+			goSupervised(bgCtx, "session_inbox.sweeper", b.srv.RunSessionInboxSweeper)
+			slog.Info("session_inbox: sweeper enabled", "ttl", cfg.Env.FileSessionInboxTTL)
+		}
 	}
 
 	// RFC GW workspace sweeper. The run-end release is the primary path;
