@@ -86,7 +86,8 @@ Pass exactly one of `document`, `doc_path` and `path`.
 ## Returns
 
 `{ref, format, media_type, size, sha256, render_id, reused, document_id,
-report}`. `ref` is the file; `render_id` its row in the document's render log;
+report}`. With `to` a volume, the runtime records this run as the file's
+writer (its provenance, which `stat` reports). `ref` is the file; `render_id` its row in the document's render log;
 `reused` is true when an earlier, unchanged file was used. `report` counts
 `sections`, `images` and `tables`, and what was left out: `images_skipped`
 (a picture that is not PNG, JPEG, GIF or WebP, too large, or only linked),

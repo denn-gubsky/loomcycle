@@ -62,7 +62,7 @@ func newFileTwinFixture(t *testing.T) *fileTwinFixture {
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
 	docs := &builtin.Document{Store: st, SqlMem: mgr}
-	file := &builtin.File{Docs: docs}
+	file := &builtin.File{Docs: docs, Provenance: st}
 	srv := New(cfg, &stubResolver{p: &scriptedProvider{}}, []tools.Tool{file, docs}, concurrency.New(4, 4, time.Second), st)
 	srv.sqlMem = mgr
 	return &fileTwinFixture{srv: srv, st: st, dynRoot: dynRoot, docs: docs}

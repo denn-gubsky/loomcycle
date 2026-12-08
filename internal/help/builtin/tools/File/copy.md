@@ -57,6 +57,10 @@ A file: `{from, ref, size, sha256, media_type}`. A folder: `{from, to,
 files, bytes, skipped}`. A copy the worker did: `{from, to, files, bytes,
 same_worker: true}`.
 
+Into a volume, the runtime records each copied file's provenance: this run
+as its writer, and a person's upload carried from the source while the
+source is unchanged. `stat` reports it (see `File/stat`).
+
 ## Errors
 
 - `this run has no workspace named …`: open it first; only the run that

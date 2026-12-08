@@ -308,6 +308,11 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "tenant egress routes must pass the target's operator ceiling again; snapshot section is a follow-up"},
 	"ephemeral_volume_defs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "run-bound scratch volumes"},
+	// RFC HE F4 / RFC HS S1: a row is bound to the sha256 of a file on this
+	// deployment's disk, which a snapshot does not carry; on a target whose
+	// files differ it would be stale, and stale reads as no row anyway.
+	"file_provenance": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "bound to file bytes on the source's disk, which never travel"},
 	// A workspace's files live on a worker and never travel (RFC GW P12).
 	// A template's archive is a file under the data directory that never
 	// travels; its row joins snapshots, if ever, with durable state (P12).

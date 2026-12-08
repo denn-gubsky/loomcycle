@@ -718,6 +718,11 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 	} else {
 		rep.Tier1.set(durablePlane, int64(n))
 	}
+	if n, err := s.Store.FileProvenanceCountSubject(ctx, tenant, subject); err != nil {
+		fail(fileProvenancePlane, err)
+	} else {
+		rep.Tier1.set(fileProvenancePlane, int64(n))
+	}
 	if n, err := s.tenantTemplatesBy(ctx, tenant, subject); err != nil {
 		fail(templatesPlane, err)
 	} else {
@@ -903,7 +908,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		Access: emptyAccess(), BoundSubjects: []BoundSubject{},
 	}
 	for _, plane := range append([]string{
-		"chats", "memory_rows", "path_entries", templatesPlane,
+		"chats", "memory_rows", "path_entries", templatesPlane, fileProvenancePlane,
 		"acl_memberships", "acl_bindings", "acl_token_bindings",
 		"credentials", "token_limits", "usage_carry", "interrupts",
 	}, store.AuthSubjectFamilies()...) {
@@ -1113,6 +1118,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	}
 
 	s.eraseTemplates(ctx, tenant, subject, req.DryRun, &res, fail)
+	s.eraseFileProvenance(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseDurableWorkspaces(ctx, tenant, subject, req.DryRun, &res, fail)
 
 	// ---- chats LAST ----

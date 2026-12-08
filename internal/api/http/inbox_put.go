@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -194,6 +195,16 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 	}
 	rec := kept.Record
 
+	// The person's upload, bound to its bytes (RFC HE F4): what a walk's
+	// File op=stat checks, and what a keep of it carries. Recorded or the
+	// file is not kept, as for the audit below.
+	if err := s.recordInboxPutProvenance(ctx, run, root, rec, uploader); err != nil {
+		slog.ErrorContext(ctx, "inbox put: refused, the file's provenance could not be written", "run_id", run.ID, "err", err)
+		s.inboxPutUndo(pctx, svc, root, rec.Path)
+		return connector.InboxPutResult{}, inboxPutRefused(connector.InboxPutUnavailable, "unavailable",
+			"the file's record could not be written; try again")
+	}
+
 	if s.tokenAudit != nil {
 		ev := audit.Event{Action: "run_inbox_put", TargetTenant: run.TenantID,
 			InboxRunID: run.ID, InboxBytes: rec.Size, InboxMediaType: rec.MediaType, InboxSHA256: rec.SHA256}
@@ -204,6 +215,10 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 			// A put is recorded or it is not kept.
 			slog.ErrorContext(ctx, "audit: an inbox put was refused because its record could not be written", "run_id", run.ID, "err", aerr)
 			s.inboxPutUndo(pctx, svc, root, rec.Path)
+			if _, perr := s.store.FileProvenanceDelete(context.WithoutCancel(ctx), run.TenantID,
+				store.FileProvenanceInboxVolume(root), rec.Path, false); perr != nil {
+				slog.WarnContext(ctx, "inbox put: could not delete a refused put's provenance", "run_id", run.ID, "err", perr)
+			}
 			return connector.InboxPutResult{}, inboxPutRefused(connector.InboxPutUnavailable, "audit_unavailable", auditUnavailableMessage)
 		}
 	}
@@ -215,6 +230,35 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 		SHA256:    rec.SHA256,
 		MediaType: rec.MediaType,
 	}, nil
+}
+
+// recordInboxPutProvenance writes the put file's provenance row: source
+// client, the uploader and when, bound to the kept bytes. Only this path
+// writes an inbox row; the values come from the authenticated principal and
+// the kept record, never from the request beyond its bytes.
+func (s *Server) recordInboxPutProvenance(ctx context.Context, run store.Run, root string, rec inbox.Record, uploader string) error {
+	at := time.Now().UTC()
+	if rec.UploadedAt != nil {
+		at = rec.UploadedAt.UTC()
+	}
+	return s.store.FileProvenancePut(context.WithoutCancel(ctx), store.FileProvenanceRow{
+		TenantID: run.TenantID, Volume: store.FileProvenanceInboxVolume(root), Path: rec.Path,
+		SHA256: rec.SHA256, Source: store.FileProvenanceSourceClient, UploadedBy: uploader, UploadedAt: &at,
+		MediaType: rec.MediaType, RunID: run.ID,
+	})
+}
+
+// forgetInboxProvenance deletes the provenance rows of a purged run tree's
+// inbox. Best effort: a row left behind names bytes no longer on disk, and
+// its key (the tree's root run id) is not used again.
+func (s *Server) forgetInboxProvenance(ctx context.Context, rootRunID string) {
+	top, err := s.store.GetRun(ctx, rootRunID)
+	if err != nil {
+		return
+	}
+	if _, err := s.store.FileProvenanceDelete(ctx, top.TenantID, store.FileProvenanceInboxVolume(rootRunID), "", true); err != nil {
+		slog.Warn("ephemeral inline purge: delete the inbox's provenance failed", "run_id", rootRunID, "err", err)
+	}
 }
 
 // inboxPutTreeEnded reports whether the run, or its tree's top-level run, has

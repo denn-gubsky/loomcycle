@@ -301,6 +301,11 @@ func (b *boot) bindStoreToTools() {
 	contextTool.Embedder = embedder
 	interruptionTool.Store = storeIface
 	mcpServerDefTool.Store = storeIface
+	// RFC HE F4 / RFC HS S1: keep, copy and render with to record who wrote
+	// a volume file; stat reports it.
+	if storeIface != nil {
+		b.fileTool.Provenance = storeIface
+	}
 	// RFC GW: the workspace bookkeeping needs the dispatcher (workspace.mode
 	// not off) and the store; without either the tool refuses every op.
 	if b.workspace != nil && storeIface != nil {
