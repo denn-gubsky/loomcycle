@@ -119,8 +119,9 @@ WTOKEN=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicati
   "$BASE/v1/_operatortokendef" | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
 [[ -n "$WTOKEN" ]] || fail "no token minted"
 # The worker's own environment: HOME is the real one so the docker CLI finds
-# its context (Docker Desktop keeps it under ~/.docker).
-env -i PATH="$PATH" HOME="$HOME" \
+# its context (Docker Desktop keeps it under ~/.docker), and DOCKER_HOST is
+# kept where set (a CI runner reaches its own Docker daemon that way).
+env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+"DOCKER_HOST=$DOCKER_HOST"} \
 LOOMCYCLE_WORKER_TOKEN="$WTOKEN" \
 LOOMCYCLE_WORKER_INSECURE=1 \
 LOOMCYCLE_WORKSPACE_ROOT="$ROOT" \
