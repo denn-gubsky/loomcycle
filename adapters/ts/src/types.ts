@@ -10618,6 +10618,9 @@ export interface AppClientConfig {
   /** Narrows every token the client's sign-ins mint, as a token's
    *  restrictions record does. */
   restrictions?: Record<string, unknown>;
+  /** The sign-in gates the app accepts, and the gates an authorize `gate`
+   *  hint may start. Omit for every gate; an empty list is refused. */
+  allowed_gates?: string[];
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -10705,6 +10708,8 @@ export interface ConfigAppClient {
   tenant_id: string;
   redirect_uris: string[];
   allowed_origins: string[];
+  /** Present only when the config lists gates; absent is every gate. */
+  allowed_gates?: string[];
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;

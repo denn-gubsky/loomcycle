@@ -51,7 +51,8 @@ function goFunc(rel: string, name: string): string {
 
 /** The string keys (`"key":`) of the map literals in a Go snippet. */
 function mapKeys(snippet: string): string[] {
-  const keys = [...new Set([...snippet.matchAll(/"([a-z0-9_]+)":/g)].map((m) => m[1]!))];
+  // A literal's `"key":` and a key set only sometimes, `v["key"] = …`.
+  const keys = [...new Set([...snippet.matchAll(/"([a-z0-9_]+)":|\["([a-z0-9_]+)"\]\s*=[^=]/g)].map((m) => (m[1] ?? m[2])!))];
   expect(keys.length, "no map keys found").toBeGreaterThan(0);
   return keys.sort();
 }

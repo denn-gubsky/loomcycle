@@ -2644,7 +2644,7 @@ paths:
         Op-dispatched: `create`, `update`, `get`, `list`, `retire`,
         `verify`. `client` is an `auth.clients` entry (kind, label,
         redirect_uris, allowed_origins, access_token_ttl, refresh,
-        restrictions). An admin registers for any tenant (`tenant`) or for
+        restrictions, allowed_gates). An admin registers for any tenant (`tenant`) or for
         every tenant (no `tenant`); a tenant operator for its own tenant
         only. Config clients are listed read-only and never changed. `update`
         voids the client's unused codes; `retire` also revokes every sign-in

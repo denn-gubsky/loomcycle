@@ -303,6 +303,13 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 		oauthErrorPage(w, r, http.StatusForbidden, "oauth.tenant.title", "oauth.tenant.body", "label", client.Label)
 		return
 	}
+	// A client that names its gates takes sign-ins through those alone: a
+	// session from any other gate (a pasted token, say) never becomes a code.
+	if !client.GateAllowed(sess.Gate) {
+		refuse("gate")
+		back("access_denied", "gate")
+		return
+	}
 	if ui.pending {
 		refuse("pending")
 		back("access_denied", "pending")
@@ -607,6 +614,10 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 	case !client.ServesTenant(code.TenantID):
 		refused("tenant")
 		return
+	case !client.GateAllowed(code.Gate):
+		// allowed_gates narrowed between authorize and the exchange.
+		refused("gate")
+		return
 	case !s.codeSessionLive(ctx, code, now):
 		// The person signed out (or the session ended) between approving
 		// the sign-in and the app exchanging the code.
@@ -739,6 +750,10 @@ func (s *Server) oauthRefreshFamily(w http.ResponseWriter, r *http.Request, clie
 	}
 	if !client.ServesTenant(fam.TenantID) {
 		refused("tenant")
+		return
+	}
+	if !client.GateAllowed(fam.Gate) {
+		refused("gate")
 		return
 	}
 	idle := now.Add(client.RefreshIdle)
