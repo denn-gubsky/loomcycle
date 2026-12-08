@@ -1919,17 +1919,18 @@ A token with an `agents` list:
 | `GET /v1/users/{id}/agents`, `…/agents/stream`, `…/interrupts` | channels, memory, documents, paths, usage, the credential store |
 | `GET /v1/_runnable-agents` (lists only its agents), `GET /v1/_me`, `GET /v1/config` | A2A: such a token is not accepted as an A2A peer |
 | `/v1/_mcp` (run tools only) | anything added later, until it is listed as a run endpoint |
-| the speech routes and the inbox put, **only when granted** (below) | the speech routes and the inbox put, when not granted |
+| the speech routes, the inbox put and the volume file download, **only when granted** (below) | the same, when not granted |
 
 #### Granting the speech routes
 
-A chat bridge's user token is limited to the bridge's agent, but the bridge also needs to transcribe that person's voice notes and read replies aloud as that person, so the usage is billed to them (RFC GA), and to put the files the person sends into the inbox of the person's own run (RFC HE). A token with an `agents` list may be granted these off-run **surfaces** as well:
+A chat bridge's user token is limited to the bridge's agent, but the bridge also needs to transcribe that person's voice notes and read replies aloud as that person, so the usage is billed to them (RFC GA), to put the files the person sends into the inbox of the person's own run (RFC HE), and to fetch the files the person's runs kept for them (RFC HS). A token with an `agents` list may be granted these off-run **surfaces** as well:
 
 | Surface | Opens |
 |---|---|
 | `speech` | `POST /v1/audio/speech` and `GET /v1/_speech` |
 | `transcription` | `POST /v1/audio/transcriptions` and `GET /v1/_speech` |
 | `inbox_put` | `PUT /v1/runs/{run_id}/inbox/{name}` and the gRPC `PutInboxFile`, into a run the token's own subject started ([Putting a file into a run's inbox](#putting-a-file-into-a-runs-inbox)) |
+| `volume_files` | `GET`/`HEAD /v1/volumes/{volume}/files/{path}`, a file the token's own subject wrote ([Downloading a file of a volume](#downloading-a-file-of-a-volume)) |
 
 | Where | How |
 |---|---|
@@ -1941,7 +1942,7 @@ A chat bridge's user token is limited to the bridge's agent, but the bridge also
 - **Only beside `agents`.** A token with no `agents` list already reaches every route its scopes allow, so `surfaces` without `agents` is refused.
 - **Held to the minter.** A token limited to certain agents can grant only the surfaces it holds itself. A gate whose `issued_token` names `agents` and no `surfaces` issues none: the bridge sees `speech` and `transcription` false in `GET /v1/_me` and stays on text.
 - **Opens nothing else.** The model gateways, `/v1/_decide` and every other off-run route stay refused.
-- **Every other check still applies:** the `runs:create` scope, the ACL (`use gateway:speech` / `use gateway:transcription` / `use gateway:inbox_put`, so a deny bound to the user or the token wins), the hard token budget, the token's run rate (each speech or transcription call takes one start from it), and the usage row under the token's own user.
+- **Every other check still applies:** the scope (`runs:create`, or `runs:read` for the download), the ACL (`use gateway:speech` / `use gateway:transcription` / `use gateway:inbox_put`, and `read volume:<name>` for the download, so a deny bound to the user or the token wins), the hard token budget, the token's run rate (each speech or transcription call takes one start from it), and the usage row under the token's own user.
 - `GET /v1/_me` reports the result in `effective.surfaces.speech` / `.transcription`, and `GET /v1/_speech` shows only the granted directions.
 
 Rules worth knowing:
@@ -2540,6 +2541,7 @@ auth:
       access_token_ttl: 1h              # 1m–24h
       refresh: { idle: 7d, absolute: 30d }   # Go durations or whole days; absolute ≤ 365d
       restrictions: {}                  # narrows every token of this client (agents, overrides, rate, retention)
+      allowed_gates: [entra, people]    # optional: only these gates sign people in to this app (absent = every gate)
 ```
 
 **The `loomboard` preset.** `LOOMCYCLE_PRESETS=…,loomboard` declares the `loomboard` client with the addresses that are the same on every install: the desktop app's loopback callback `http://127.0.0.1/auth/callback` (any port) and its private-use scheme `com.loomboard.app:/auth/callback`, plus the origins a Tauri webview stamps on its token calls (`tauri://localhost` on macOS/Linux, `http://tauri.localhost` on Windows). The two addresses that differ per install are yours to add:
@@ -2569,6 +2571,7 @@ Sign-in also needs `LOOMCYCLE_PUBLIC_URL` (the issuer; metadata is a 404 without
 
 1. The app opens `GET /v1/_oauth/authorize?response_type=code&client_id=…&redirect_uri=…&code_challenge=<S256>&code_challenge_method=S256&state=…`. An unknown client or an unregistered `redirect_uri` ends on loomcycle's own error page — it never redirects there.
 2. With no session in this browser, loomcycle sends the person to `/ui/login?oauth=<the request>`; the page names the app and where the sign-in goes, offers the configured gates, and returns to the authorize step once they are signed in. A browser already signed in to the Web UI goes straight through (single sign-on).
+   **A gate hint skips the login page.** `&gate=<name>` on the authorize request names an `oidc` or `oauth` gate: when no session is visible on the request, loomcycle starts that gate's login itself and the person sees only the identity provider and the app. The gate's callback (`/v1/_auth/complete/<name>`) signs the person in to the Web UI as any gate login does and then issues the app's code, with the same checks as step 3. The app's request (client, registered `redirect_uri`, PKCE challenge, `state`) waits in the server-side login state, bound to the browser that started the sign-in, and the client is resolved again at the callback: one retired or no longer registering the `redirect_uri` meanwhile gets no redirect at all. A refusal after the provider returns goes back to the app as `redirect_uri?error=…&state=…&iss=…` — `access_denied` for a provider refusal, a refused identity, an unknown person under `provision: known` or a disabled user, `access_denied` with `error_description=pending` for a user awaiting approval, `temporarily_unavailable` for a provider or store fault — except a person of another tenant than a tenant client's, who stops on loomcycle's page as at authorize. A callback that cannot be tied to this browser (no state, an expired one, another browser's) ends on loomcycle's login page and is audited, as for any gate login. A hint naming an unknown gate, a gate of another kind (`password`, `passkey`, `token`, `external`) or a gate the client's `allowed_gates` does not list is ignored: the request continues to `/ui/login?oauth=` as without one. With a session visible on the request the hint is ignored too. Starting the gate is throttled per client address as `/v1/_auth/login/{gate}` is, on top of authorize's own throttle; a start that cannot go ahead (that throttle, a provider that cannot be reached) goes back to the app as `error=temporarily_unavailable`, while a server that may not start sessions over plain HTTP in strict mode answers on loomcycle's login page (`insecure_transport`), as for any gate login.
 3. loomcycle redirects to `redirect_uri?code=…&state=…&iss=…`. The code is single-use, lives 60 s, and is bound to the client, the exact `redirect_uri`, the PKCE challenge, the user and the session. A `pending` user gets `error=access_denied&error_description=pending` and no code.
 4. The app exchanges it: `POST /v1/_oauth/token` (form-encoded, nothing in the URL) with `grant_type=authorization_code, code, redirect_uri, client_id, code_verifier` → `{access_token, token_type: Bearer, expires_in, refresh_token}`, `Cache-Control: no-store`.
 5. Every `/v1/*` call carries `Authorization: Bearer <access_token>`; `GET /v1/_me` reports `auth.app`, `auth.gate` and `auth.amr`.
@@ -2576,6 +2579,8 @@ Sign-in also needs `LOOMCYCLE_PUBLIC_URL` (the issuer; metadata is a 404 without
 7. `POST /v1/_oauth/revoke` (RFC 7009) — a refresh token ends its sign-in, an access token is retired. Signing out of the Web UI does **not** end app sign-ins; a password reset or change does (see the password gate's **Sessions**).
 8. **Disabling a user ends its app sign-ins for good.** An operator's `PATCH /v1/_users/{subject}` `status: disabled`, a removal-policy disable and a SCIM deprovision revoke every sign-in of the user and retire the access tokens issued through them, before the user's other tokens. Re-enabling the user restores none of them: the person signs in to each app again. A subject erasure deletes them.
 9. **Listing and ending app sign-ins.** `GET /v1/_users/{subject}/app-sign-ins` lists the apps a user is signed in to — `family_id`, `client_id`, `client_name` (the app's label), `gate`, `created_at`, `last_used_at`, `expires_at` (the earlier of the idle and absolute expiry), never a token — and `DELETE /v1/_users/{subject}/app-sign-ins/{family_id}` ends one: the sign-in is revoked and the access tokens issued through it retire on every replica, recorded as `oauth_revoked`. They are the tenant operator's, like the other `/v1/_users/{subject}` routes (`substrate:tenant`, not a member's; an admin focuses a tenant with `?tenant=`), and ask `read` / `manage principal:user:<subject>`. `GET /v1/_me/app-sign-ins` and `DELETE /v1/_me/app-sign-ins/{family_id}` are the signed-in person's own: any credential that names a person lists and ends its own sign-ins, and only those. An app's own token (one an app sign-in issued) is refused by all four routes and their gRPC twins (`403 app_token_refused`), so one app cannot sign the person out of the others. Ending a sign-in that a fault left half-ended (revoked, its access tokens not yet retired) finishes the job on a retry. A family that is not a live sign-in of that user answers `404 app_sign_in_not_found`. The gRPC twins are `ListUserAppSignIns` / `EndUserAppSignIn` and `ListMyAppSignIns` / `EndMyAppSignIn`; the TypeScript client has `listUserAppSignIns` / `endUserAppSignIn` / `listMyAppSignIns` / `endMyAppSignIn`, the Python client `list_user_app_sign_ins` / `end_user_app_sign_in` / `list_my_app_sign_ins` / `end_my_app_sign_in`.
+
+**`allowed_gates`** names the gates a person may sign in to this app through: a session from any other gate (the pasted-token box, say) gets `error=access_denied&error_description=gate` at authorize and no code (audited `oauth_refused` with reason `gate`), and an authorize gate hint is honoured only for a listed gate. Narrowing the list also refuses a code issued before the change at its exchange, and a refresh of a sign-in made through a gate no longer listed (`oauth_token_refused`, reason `gate`); access tokens already issued run out on their own `access_token_ttl`. The login page an app sign-in lands on (`/ui/login?oauth=…`) offers only the listed gates, and does not continue on its own with a Web UI session from another gate (which the authorize step would refuse): it says the app needs a different sign-in and shows the listed gates, and signing in through one of them continues to the app. Without `allowed_gates` the page offers every gate, as before. Absent means every gate; an empty list is refused, as is a name that is not a gate-name slug or a list longer than 32. A name that matches no gate in `auth.gates` (checked once the config layers are merged) is a load warning, not an error, so a list may name a gate another layer declares or one added later; a ClientDef's list is not checked against the gates.
 
 **Branding (config clients only).** A config client may carry a `branding` block — a logo and one accent colour. loomcycle's own sign-in page for the app (`/ui/login?oauth=…`), and the invite and reset pages of a link that names the app (the password gate's `app`), then show the logo beside the app's `label` and use the accent on the primary button and the links. The loomcycle mark stays and nothing else about the pages changes: the person still types the password into loomcycle's page, and the pages post the same forms to the same routes.
 
@@ -2755,11 +2760,13 @@ volumes:
   default:   { path: /work/sandbox,     mode: rw, default: true }
   shared-ro: { path: /work/reference,   mode: ro }
   repo-a:    { path: /work/ensembles/a, mode: rw }
+  reports:   { path: /work/reports,     mode: rw, downloads: true }
 ```
 
 - `mode` is `rw` (read+write) or `ro` (read-only); empty defaults to `rw`.
 - Each `path` **must already exist and be a directory** — validated at config-load (static volumes map existing infrastructure; the runtime never `mkdir`s them). Paths are resolved to absolute.
 - At most one volume may be `default: true` — it's the one a tool call uses when it omits the `volume` argument.
+- `downloads: true` opens the volume's files to `GET /v1/volumes/{volume}/files/{path}` ([Downloading a file of a volume](#downloading-a-file-of-a-volume)); off by default. A static volume may map any host path and is shared by every tenant, so this is your consent per volume: never set it on a volume that holds secrets or configuration. It is refused on the `dynamic_root` volume and on a volume whose path holds the dynamic root (either would serve every tenant's dynamic volumes). Dynamic volumes need no flag.
 
 **Per-agent `volumes:` binding** — which volumes an agent's tools may use, validated against the map above (exactly like `tools` against registered tools):
 
@@ -2967,6 +2974,27 @@ A one-shot run's inbox goes with its run tree. A top-level **interactive** run (
 - **Removal.** Not at the run's end. A chat's inbox is removed when the session is deleted (`DELETE /v1/sessions/{id}`, a run tree delete that takes the session), and by a sweeper on every replica, once a minute, when the session is gone (an erasure, a retention prune) or when no run of the session is live and its last run started or ended longer ago than `LOOMCYCLE_FILE_SESSION_INBOX_TTL` (default `7d`; `36h`, `1d12h` and other Go durations with an optional day count). `keep` a file into a volume to hold it longer.
 - **Several replicas.** The inbox is the disk of the replica that received the file. A chat continued on another replica without shared storage does not find it there; the `File` tool then answers "this file was received by another server of this deployment; ask the person to send it again", and the inbox route answers `404` with the code `received_elsewhere`, rather than a bare not-found. Which replica ran the chat is read from the runs table (`runs.replica_id`). Mount the `dynamic_root` volume on storage every replica shares and every replica finds the files.
 - **Upgrading.** An interactive run paused or snapshotted before this release had its files in its tree's inbox; resumed now, it looks in its chat's inbox and does not find them.
+
+#### Downloading a file of a volume
+
+A run's inbox goes with the run (or with its chat), so a file an agent made for a person outlives it only as a copy the agent kept in a volume (`File op=keep`, `copy`, or `render` with `to`). A client reads that copy back here, after the run has ended (RFC HS S2):
+
+```
+GET  /v1/volumes/{volume}/files/{path}     the file's bytes
+HEAD /v1/volumes/{volume}/files/{path}     its headers alone
+```
+
+`path` is relative to the volume's root, each segment URL-escaped: a keep to `volume:docs:board/minutes.pdf` is `GET /v1/volumes/docs/files/board/minutes.pdf`. The TS client's `downloadVolumeFile(volume, path, { range, head })` takes either form.
+
+- **Which volumes.** A dynamic volume (`VolumeDef`) of the caller's own tenant, served only at the path the runtime derives for it, or a static volume whose entry says `downloads: true` ([9d](#9d-filesystem-volumes--per-agent-rorw-scopes-rfc-ah)). Never the `dynamic_root` volume, an ephemeral volume, or the inbox (that is `GET /v1/runs/{run_id}/inbox/{path}`).
+- **Who.** The file's **writer** and **operators**. The writer is the user whose run kept, copied or rendered the file there (or who uploaded it, when the keep carried a person's upload), as the file's provenance record says, and only while the file's bytes still hash to that record: a file changed since by any other path (Write, Edit, a workspace sync, someone on the host) has no writer. An admin may read any file. A tenant operator may read any file of its tenant's dynamic volumes; in a static volume, which every tenant shares, only a file whose record is its own tenant's. A file with no writer on record is an operator's only, and in a static volume an admin's only.
+- **Everyone else gets 404**, the same body as a missing file: another user of the tenant, another tenant, a volume not opened to downloads, and a caller whose access rules deny `read volume:<name>` (not `403 acl_denied` on this route; the deny is still audited as `acl_denied`). The route never says that a file exists to someone who may not read it.
+- **Scope and tokens.** `runs:read`; ACL `read volume:<name>`. The route is off the run plane, so a token limited to certain agents needs the `volume_files` surface ([Limiting a token to certain agents](#limiting-a-token-to-certain-agents)).
+- **The path** is relative and plain: a `..` segment, a leading `/`, a hidden segment, a backslash or a control character is `400`. The file is opened inside the volume's root; a symlink anywhere in the path, a directory or anything not a regular file is `404`.
+- **The response** carries the inbox download's headers, from the same code: `Content-Type` only from a list of types a browser cannot run (anything else is `application/octet-stream`), `Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`, `ETag` and `X-Loomcycle-SHA256` (the sha256 of the bytes served), and `X-Loomcycle-Origin` (the record's source, `run` or `client`, else `unknown`). Ranges and conditional requests work.
+- **Exactly the bytes allowed.** Where the answer rests on the file's hash (a writer, or a tenant operator in a static volume), the bytes are copied while they are hashed and the copy is served, so a write to the file in the meantime cannot reach the caller. A file larger than `LOOMCYCLE_FILE_MAX_BYTES` is not copied: such a caller gets `413 file_too_large`; an admin, or the tenant operator of a dynamic volume, is served the file itself. A file that changes while it is read is `503`.
+- **Audit.** Each `GET` is recorded as `volume_file_downloaded` with the caller, the volume, the size and the sha256, never the file's path or name. A download the audit cannot record is refused (`503 audit_unavailable`).
+- **Several servers.** A dynamic volume lives under the `dynamic_root` and a static one where you mapped it. With storage every server shares, any server answers; without it, a server that does not hold the file answers `404`.
 
 ### 9d.3 Volumes console tab (RFC AH Phase 4)
 

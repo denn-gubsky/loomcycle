@@ -27,7 +27,7 @@ func TestWorkspaceConfig_AbsentIsOffAtTheDefaults(t *testing.T) {
 			RequestsPerSecond: 20, BytesPerSecond: 8 << 20, MaxMessageBytes: 16 << 20, SocketLifetimeS: 14400},
 		Durable: WorkspaceDurableConfig{MaxPerUser: 8},
 		Link:    WorkspaceLinkConfig{MaxHoldS: intPtr(86400), MaxChannels: 8},
-		Surface: WorkspaceSurfaceConfig{MaxTreeBytes: 256 << 10, MaxNodes: 2000, MaxDataBytes: 64 << 10, MaxFeeds: 8}}
+		Surface: WorkspaceSurfaceConfig{MaxTreeBytes: 256 << 10, MaxNodes: 2000, MaxDataBytes: 64 << 10, MaxFeeds: 8, FeedMinIntervalS: 10}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -44,7 +44,7 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 		"  expose:\n    enabled: true\n    max_per_workspace: 4\n    max_connections: 8\n    idle_timeout_s: 60\n    max_idle_timeout_s: 28800\n    max_lease_s: 0\n    requests_per_second: 5\n    bytes_per_second: 1024\n"+
 		"    max_message_bytes: 4096\n    socket_lifetime_s: 600\n  durable:\n    enabled: true\n    max_per_user: 3\n"+
 		"  git:\n    mirror_max_mb: 512\n    mirror_idle_s: 60\n  link:\n    enabled: true\n    max_hold_s: 0\n    max_channels: 32\n"+
-		"  surface:\n    enabled: true\n    max_tree_bytes: 1048576\n    max_nodes: 50\n    max_data_bytes: 2048\n    max_feeds: 3\n")
+		"  surface:\n    enabled: true\n    max_tree_bytes: 1048576\n    max_nodes: 50\n    max_data_bytes: 2048\n    max_feeds: 3\n    feed_min_interval_s: 2\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 		Git:     WorkspaceGitConfig{MirrorMaxMB: 512, MirrorIdleS: 60},
 		Durable: WorkspaceDurableConfig{Enabled: true, MaxPerUser: 3},
 		Link:    WorkspaceLinkConfig{Enabled: true, MaxHoldS: intPtr(0), MaxChannels: 32},
-		Surface: WorkspaceSurfaceConfig{Enabled: true, MaxTreeBytes: 1 << 20, MaxNodes: 50, MaxDataBytes: 2048, MaxFeeds: 3}}
+		Surface: WorkspaceSurfaceConfig{Enabled: true, MaxTreeBytes: 1 << 20, MaxNodes: 50, MaxDataBytes: 2048, MaxFeeds: 3, FeedMinIntervalS: 2}}
 	if got := cfg.Workspace.Resolved(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -123,6 +123,8 @@ func TestWorkspaceConfig_RefusesWhatItCannotServe(t *testing.T) {
 		{"workspace:\n  surface:\n    max_data_bytes: 100\n", "workspace.surface.max_data_bytes: 100 is out of range"},
 		{"workspace:\n  surface:\n    max_feeds: 65\n", "workspace.surface.max_feeds: 65 is out of range (0 for the default 8, or 1 to 64)"},
 		{"workspace:\n  surface:\n    max_feeds: -1\n", "workspace.surface.max_feeds: -1 is out of range"},
+		{"workspace:\n  surface:\n    feed_min_interval_s: 1\n", "workspace.surface.feed_min_interval_s: 1 is out of range (0 for the default 10, or 2 to 86400)"},
+		{"workspace:\n  surface:\n    feed_min_interval_s: -1\n", "workspace.surface.feed_min_interval_s: -1 is out of range"},
 		{"workspace:\n  surface:\n    max_wakes: 5\n", `unknown key "max_wakes"`},
 		{"workspace:\n  copy:\n    max_files: -1\n", "workspace.copy.max_files: -1 is out of range"},
 		{"workspace:\n  copy:\n    max_bytes: 17592186044417\n", "workspace.copy.max_bytes: 17592186044417 is out of range"},

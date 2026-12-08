@@ -18,7 +18,8 @@ func clientDefToolDescriptor() loommcp.ToolDescriptor {
 		Description: "Register the APPS that sign people in through this server's own sign-in page — OAuth clients such as the loomboard web, extension or desktop app. " +
 			"Ops: create, update, get, list, retire, verify. A client is a name (its client_id) and a client object: kind public (no secret; PKCE is required), " +
 			"redirect_uris (https with a host, http only to 127.0.0.1 or [::1] on any port, or an app's private-use scheme; matched exactly, never a wildcard or fragment), " +
-			"allowed_origins for browser calls to the token endpoint, access_token_ttl, refresh {idle, absolute} and restrictions every token of the app carries. " +
+			"allowed_origins for browser calls to the token endpoint, access_token_ttl, refresh {idle, absolute}, restrictions every token of the app carries, " +
+			"and allowed_gates (omit for every gate; else only sign-ins through these gates become codes for the app, and an authorize gate hint may start only these). " +
 			"A redirect URI decides where a person's sign-in code goes, so register only addresses the app really owns. " +
 			"Needs substrate:tenant: a tenant operator registers apps for its own tenant only, and such an app signs in only that tenant's people; an admin may register for any tenant, or for every tenant by leaving tenant empty. " +
 			"Clients declared in the server's config are listed read-only and cannot be changed or retired here. update writes a new version and voids the app's unused sign-in codes; retire ends every sign-in made through the app at once. " +
@@ -39,7 +40,8 @@ func clientDefToolDescriptor() loommcp.ToolDescriptor {
         "allowed_origins":  {"type": "array", "items": {"type": "string"}},
         "access_token_ttl": {"type": "string", "description": "A Go duration, e.g. 1h (default)."},
         "refresh":          {"type": "object", "properties": {"idle": {"type": "string"}, "absolute": {"type": "string"}}, "description": "Go durations or whole days (7d / 30d default)."},
-        "restrictions":     {"type": "object", "description": "Narrows every token the app's sign-ins mint (agents, overrides, rate, retention)."}
+        "restrictions":     {"type": "object", "description": "Narrows every token the app's sign-ins mint (agents, overrides, rate, retention)."},
+        "allowed_gates":    {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The sign-in gates the app accepts. Omit for every gate; an empty list is refused."}
       },
       "required": ["kind", "redirect_uris"]
     },

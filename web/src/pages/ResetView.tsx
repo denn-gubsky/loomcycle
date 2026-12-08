@@ -145,6 +145,7 @@ export default function ResetView() {
             {info.has_totp && (
               <input
                 className="login-input"
+                name="one-time-code"
                 autoComplete="one-time-code"
                 aria-label={t("access.signin.codeLabel")}
                 placeholder={t("access.signin.codePlaceholder")}
@@ -165,6 +166,8 @@ export default function ResetView() {
             <button className="login-btn" type="submit" disabled={busy || !ready}>
               {t("access.signin.reset.submit")}
             </button>
+            {/* After the button: text beside the code field must not say "recovery" (LoginView OtpStepFields). */}
+            {info.has_totp && <p className="login-hint">{t("access.signin.password.otpHint")}</p>}
           </>
         )}
       </form>

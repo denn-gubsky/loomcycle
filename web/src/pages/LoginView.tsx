@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { type LoginConfig, type LoginGate, parseLoginConfig } from "../lib/uiSession";
 import { refusalText as passwordRefusalText, signInWithPassword } from "../lib/passwordGate";
 import { REDIRECT_GATE_KINDS, redirectLoginError, redirectLoginHref } from "../lib/oidcGate";
-import { afterSignInHref, appReturnTo, appSignInRequest, mayAutoContinue } from "../lib/appSignIn";
+import { afterSignInHref, appAcceptsGate, appReturnTo, appSignInRequest, mayAutoContinue } from "../lib/appSignIn";
 import { signedInDestination } from "../lib/returnPath";
 import { proxyRefusalText, signInThroughProxy } from "../lib/headerGate";
 import {
@@ -245,6 +245,8 @@ function PasswordGateForm({ gate, disabled, next }: { gate: LoginGate; disabled:
       >
         {t("access.signin.signIn")}
       </button>
+      {/* Below the button, not beside the field: see OtpStepFields. */}
+      {needOtp && <p className="login-hint">{t("access.signin.password.otpHint")}</p>}
       <p className="login-hint">{t("access.signin.password.forgot")}</p>
     </form>
   );
@@ -307,7 +309,12 @@ export function PasswordStepFields({
 /** The second step: the one-time code alone. A hidden username field keeps
  *  the login on the form, so a password manager knows which saved login the
  *  code belongs to. The field is text, not numeric: a recovery code has
- *  letters. */
+ *  letters. Nothing on or next to the field may say "recovery" or "backup"
+ *  in English: Bitwarden reads the field's label, placeholder and the text
+ *  of its sibling elements up to the next button or input, and refuses to
+ *  treat a field as a one-time-code field when it finds either word, whatever
+ *  its autocomplete says. So the hint about recovery codes is rendered by the
+ *  form, after the submit button. */
 export function OtpStepFields({
   login,
   otp,
@@ -345,7 +352,6 @@ export function OtpStepFields({
         autoFocus
         disabled={disabled}
       />
-      <p className="login-hint">{t("access.signin.password.otpHint")}</p>
     </>
   );
 }
@@ -429,9 +435,13 @@ export default function LoginView() {
 
   // A browser already signed in goes straight back to the authorize step: the
   // cookie did not travel on the app's cross-site navigation here
-  // (SameSite=Strict), but it does on this same-site one.
+  // (SameSite=Strict), but it does on this same-site one. Not with a session
+  // from a gate the app does not accept: authorize would refuse it, so the
+  // page offers the app's own gates instead. Waits for the config, which
+  // names them.
+  const [otherGate, setOtherGate] = useState(false);
   useEffect(() => {
-    if (!oauth) return;
+    if (!oauth || config === null) return;
     let storage: Storage | null = null;
     try {
       storage = window.sessionStorage;
@@ -439,11 +449,18 @@ export default function LoginView() {
       storage = null;
     }
     fetch("/v1/_me", { credentials: "same-origin" })
-      .then((r) => {
-        if (r.ok && mayAutoContinue(oauth, storage)) window.location.href = next;
+      .then(async (r) => {
+        if (!r.ok) return;
+        const me = (await r.json().catch(() => null)) as { auth?: { gate?: unknown } } | null;
+        const gate = typeof me?.auth?.gate === "string" ? me.auth.gate : "";
+        if (!appAcceptsGate(config.app?.allowedGates ?? null, gate)) {
+          setOtherGate(true);
+          return;
+        }
+        if (mayAutoContinue(oauth, storage)) window.location.href = next;
       })
       .catch(() => {});
-  }, [oauth, next]);
+  }, [oauth, next, config]);
 
   // postMessage login handoff: accept a bearer from an ALLOWED first-party
   // origin and exchange it for a session. The origin pin is the login-CSRF
@@ -492,6 +509,11 @@ export default function LoginView() {
                   destination: config.app.destination,
                 })
               : t.rich("access.signin.login.toApp", { app: <strong>{config.app.label}</strong> })}
+          </p>
+        )}
+        {otherGate && config?.app && (
+          <p className="login-sub" role="status">
+            {t("access.signin.login.appNeedsOtherGate", { app: config.app.label })}
           </p>
         )}
         {blocked && (

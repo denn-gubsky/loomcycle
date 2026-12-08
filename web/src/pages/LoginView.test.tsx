@@ -45,6 +45,15 @@ describe("password sign-in fields", () => {
     expect(html).not.toContain('type="password"');
   });
 
+  it("says neither recovery nor backup on or beside the code field", () => {
+    // Bitwarden drops a field from its one-time-code candidates when the
+    // field's label, placeholder or sibling text holds either word.
+    const html = renderToStaticMarkup(
+      createElement(OtpStepFields, { login: "ana", otp: "", onOtp: noop, onRestart: noop, disabled: false }),
+    );
+    expect(html.toLowerCase()).not.toMatch(/recovery|backup/);
+  });
+
   it("keeps the login on the code step in a hidden username field", () => {
     const html = renderToStaticMarkup(
       createElement(OtpStepFields, { login: "ana", otp: "", onOtp: noop, onRestart: noop, disabled: false }),

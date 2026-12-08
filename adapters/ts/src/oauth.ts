@@ -102,6 +102,7 @@ export class LoomcycleOAuth {
       code_challenge_method: "S256",
       state,
     });
+    if (opts.gate) q.set("gate", opts.gate);
     return { url: `${this.baseUrl}/v1/_oauth/authorize?${q.toString()}`, verifier, state };
   }
 

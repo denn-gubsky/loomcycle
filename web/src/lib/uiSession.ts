@@ -110,6 +110,8 @@ export interface LoginConfig {
  *  app's branding when it has some (lib/appBranding.ts). */
 export interface LoginApp extends AppBranding {
   destination: string;
+  /** The gates the app accepts sign-ins through; null when it accepts any. */
+  allowedGates: string[] | null;
 }
 
 /** Reads /ui/login-config.json defensively: a field of the wrong shape is
@@ -138,5 +140,11 @@ function parseLoginApp(raw: unknown): LoginApp | null {
   const app = parseAppBranding(raw);
   if (!app) return null;
   const a = raw as Record<string, unknown>;
-  return { ...app, destination: typeof a.destination === "string" ? a.destination : "" };
+  return {
+    ...app,
+    destination: typeof a.destination === "string" ? a.destination : "",
+    allowedGates: Array.isArray(a.allowed_gates)
+      ? a.allowed_gates.filter((g): g is string => typeof g === "string")
+      : null,
+  };
 }

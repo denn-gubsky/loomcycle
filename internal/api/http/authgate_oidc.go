@@ -178,6 +178,8 @@ type loginStart struct {
 	reauth   bool
 	// link target, for purpose link.
 	linkTenant, linkSubject, linkSession string
+	// app request, for purpose app.
+	app appCodeRequest
 }
 
 // beginRedirectLogin writes the state row and the login cookie and returns the
@@ -191,7 +193,8 @@ func (s *Server) beginRedirectLogin(w http.ResponseWriter, r *http.Request, cfg 
 	now := time.Now().UTC()
 	row := store.AuthLoginStateRow{StateHash: codeflow.StateHash(l.State), Gate: cfg.Name, BindingHash: codeflow.BindingHash(l.Secret),
 		Purpose: st.purpose, ReturnTo: st.returnTo, Reauth: st.reauth, LinkTenant: st.linkTenant, LinkSubject: st.linkSubject,
-		LinkSessionHash: st.linkSession, CreatedAt: now, ExpiresAt: now.Add(codeflow.TTL)}
+		LinkSessionHash: st.linkSession, AppClientID: st.app.client.ID, AppRedirectURI: st.app.redirectURI,
+		AppCodeChallenge: st.app.challenge, AppState: st.app.state, CreatedAt: now, ExpiresAt: now.Add(codeflow.TTL)}
 	if err := s.store.AuthLoginStateCreate(ctx, row); err != nil {
 		return "", err
 	}
@@ -320,6 +323,14 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 		}
 		slog.Warn("auth: sign-in refused", "gate", name, "reason", reason)
 		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: name, AuthReason: reason, SourceAddr: source})
+		if row.Purpose == store.LoginPurposeApp {
+			appCode := "access_denied"
+			if code == "gate_unavailable" {
+				appCode = "temporarily_unavailable"
+			}
+			s.appLoginBack(w, r, row, appCode)
+			return
+		}
 		loginRedirect(w, r, name, code)
 		return
 	}
@@ -329,6 +340,10 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 	}
 	if s.sessionRefusal(r) != "" {
 		loginRedirect(w, r, name, "insecure_transport")
+		return
+	}
+	if row.Purpose == store.LoginPurposeApp {
+		s.completeAppLogin(w, r, cfg, row, a, source)
 		return
 	}
 	out, err := s.provisionOrRefuse(ctx, cfg, a, source)

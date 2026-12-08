@@ -111,6 +111,14 @@ describe("beginAuthorize", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("adds a gate hint only when one is given", async () => {
+    const oauth = new LoomcycleOAuth({ baseUrl: BASE });
+    const hinted = await oauth.beginAuthorize({ clientId: "loomboard", redirectUri: REDIRECT, gate: "entra" });
+    expect(new URL(hinted.url).searchParams.get("gate")).toBe("entra");
+    const plain = await oauth.beginAuthorize({ clientId: "loomboard", redirectUri: REDIRECT });
+    expect(new URL(plain.url).searchParams.has("gate")).toBe(false);
+  });
+
   it("gives every sign-in a fresh verifier and state", async () => {
     const oauth = new LoomcycleOAuth({ baseUrl: BASE });
     const a = await oauth.beginAuthorize({ clientId: "c", redirectUri: REDIRECT });

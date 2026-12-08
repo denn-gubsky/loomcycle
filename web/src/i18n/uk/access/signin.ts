@@ -10,6 +10,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.loading": "Завантаження…",
   "access.signin.login.noGates": "Цей сервер не пропонує способу входу у веб-інтерфейс.",
   "access.signin.login.unknownGates": "Ця сторінка не може запропонувати способи входу цього сервера: {gates}.",
+  "access.signin.login.appNeedsOtherGate": "{app} потребує іншого способу входу. Увійдіть одним зі способів нижче.",
   "access.signin.signIn": "Увійти",
   "access.signin.continue": "Продовжити",
   "access.signin.token.intro": "Вставте свій токен доступу. Токен {scope} відкриває вхід як суперадміністратор (усі тенанти); будь-який інший токен відкриває лише робочий простір свого тенанта.",

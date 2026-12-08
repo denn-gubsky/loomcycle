@@ -121,7 +121,7 @@ describe("AccountView", () => {
     expect(row(el, "Authenticator app").textContent).toContain("set up");
     await act(async () => row(el, "Authenticator app").click());
     expect(detail(el)).toContain("7 left");
-    expect(el.querySelector("[aria-label='Authenticator or recovery code']")).not.toBeNull();
+    expect(el.querySelector("[aria-label='Authenticator code']")).not.toBeNull();
     expect([...el.querySelectorAll("button")].map((b) => b.textContent)).toContain("Remove authenticator");
   });
 

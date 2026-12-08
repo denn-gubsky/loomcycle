@@ -93,7 +93,12 @@ describe("parseLoginConfig", () => {
       destination: "board.example.com",
       logoUrl: "",
       accent: "",
+      allowedGates: null,
     });
+    expect(
+      parseLoginConfig({ app: { label: "loomboard", destination: "", allowed_gates: ["entra", 3, "people"] } }).app
+        ?.allowedGates,
+    ).toEqual(["entra", "people"]);
     expect(parseLoginConfig({ app: { label: 3 } }).app).toBeNull();
   });
 

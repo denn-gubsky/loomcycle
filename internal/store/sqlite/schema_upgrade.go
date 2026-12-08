@@ -409,6 +409,13 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE workspace_exposures ADD COLUMN fluid_feeds TEXT`,
 		`ALTER TABLE workspace_exposures ADD COLUMN feed_lease_holder TEXT`,
 		`ALTER TABLE workspace_exposures ADD COLUMN feed_lease_expires_at INTEGER`,
+		// The app request an app sign-in's login state carries from the OAuth
+		// authorize endpoint to the gate's callback ('' on every other row).
+		// Mirrors postgres 0157.
+		`ALTER TABLE auth_login_states ADD COLUMN app_client_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE auth_login_states ADD COLUMN app_redirect_uri TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE auth_login_states ADD COLUMN app_code_challenge TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE auth_login_states ADD COLUMN app_state TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

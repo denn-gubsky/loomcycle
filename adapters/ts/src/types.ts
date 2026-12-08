@@ -464,6 +464,13 @@ export interface RunInboxDownload {
   headers: Headers;
 }
 
+/** What {@link LoomcycleClient.downloadVolumeFile} returns: one volume file's
+ *  bytes and what the server says about them, in the inbox download's shape.
+ *  `origin` is the file's recorded source: `run` (a run wrote it), `client`
+ *  (a person uploaded it), or `unknown` (no record, or the file changed since
+ *  it was written). */
+export type VolumeFileDownload = RunInboxDownload;
+
 /** What `PUT /v1/runs/{run_id}/inbox/{name}` kept (RFC HE F1). */
 export interface InboxPutResult {
   /** The reference the File tool takes, e.g. `volume:inbox:documents/a.pdf`. */
@@ -3518,7 +3525,7 @@ export interface TokenRestrictions {
   /** Off-run calls a token with `agents` may still make (a chat bridge's
    *  voice messages and files): `"speech"` opens `speech()`, `"transcription"`
    *  opens `transcribe()`, either opens `speechInfo()`; `"inbox_put"` opens
-   *  `putInboxFile()`. */
+   *  `putInboxFile()`; `"volume_files"` opens `downloadVolumeFile()`. */
   surfaces?: TokenSurface[];
   /** `"none"` when every per-run override is locked, or the overrides the
    *  token may still set. Absent when nothing is locked. */
@@ -3530,7 +3537,7 @@ export interface TokenRestrictions {
 }
 
 /** An off-run surface an agent-limited token may be granted. */
-export type TokenSurface = "speech" | "transcription" | "inbox_put";
+export type TokenSurface = "speech" | "transcription" | "inbox_put" | "volume_files";
 
 /** One token row from GET /v1/_users/{subject}/tokens — METADATA ONLY (never
  *  the plaintext or hash). `active` applies the auth-layer validity rule. */
@@ -10530,6 +10537,10 @@ export interface BeginAuthorizeOptions {
   /** An opaque value to round-trip; a random one is generated when omitted.
    *  1 to 1024 characters. */
   state?: string;
+  /** A sign-in gate to go straight to: an `oidc` or `oauth` gate the client
+   *  allows. With no session visible, the server starts that gate's login
+   *  instead of showing its login page; any other value is ignored. */
+  gate?: string;
 }
 
 /** What `LoomcycleOAuth.beginAuthorize` returns. Persist `verifier` and
@@ -10622,6 +10633,9 @@ export interface AppClientConfig {
   /** Narrows every token the client's sign-ins mint, as a token's
    *  restrictions record does. */
   restrictions?: Record<string, unknown>;
+  /** The sign-in gates the app accepts, and the gates an authorize `gate`
+   *  hint may start. Omit for every gate; an empty list is refused. */
+  allowed_gates?: string[];
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -10709,6 +10723,8 @@ export interface ConfigAppClient {
   tenant_id: string;
   redirect_uris: string[];
   allowed_origins: string[];
+  /** Present only when the config lists gates; absent is every gate. */
+  allowed_gates?: string[];
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;

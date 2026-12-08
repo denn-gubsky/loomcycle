@@ -320,8 +320,17 @@ func offRunSurfacesOf(method, path string) []string {
 		return []string{auth.SurfaceSpeech, auth.SurfaceTranscription}
 	case method == http.MethodPut && isInboxPutPath(path):
 		return []string{auth.SurfaceInboxPut}
+	case (method == http.MethodGet || method == http.MethodHead) && isVolumeFilePath(path):
+		return []string{auth.SurfaceVolumeFiles}
 	}
 	return nil
+}
+
+// isVolumeFilePath reports whether path is GET /v1/volumes/{volume}/files/
+// {path...}'s: a volume name and at least one path segment after files.
+func isVolumeFilePath(path string) bool {
+	seg := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	return len(seg) >= 5 && seg[0] == "v1" && seg[1] == "volumes" && seg[2] != "" && seg[3] == "files" && seg[4] != ""
 }
 
 // isInboxPutPath reports whether path is PUT /v1/runs/{run_id}/inbox/{name}'s:

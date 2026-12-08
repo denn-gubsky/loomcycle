@@ -2548,8 +2548,9 @@ paths:
         - { name: code_challenge, in: query, required: true, description: "base64url SHA-256 of the verifier (43 characters).", schema: { type: string } }
         - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [S256] } }
         - { name: state, in: query, required: false, schema: { type: string, maxLength: 1024 } }
+        - { name: gate, in: query, required: false, description: "An oidc or oauth gate the client allows. With no session visible, the server starts that gate's login instead of redirecting to the login page, and the gate's callback issues the code (or an error) to redirect_uri. Any other value is ignored.", schema: { type: string } }
       responses:
-        "303": { description: "To the app's redirect_uri (code or error), or to the login page." }
+        "303": { description: "To the app's redirect_uri (code or error), to the login page, or with a gate hint to the identity provider." }
         "400": { description: "loomcycle's error page: unknown client, unregistered redirect_uri, a parameter sent twice." }
         "403": { description: "loomcycle's error page: the app signs in only its own tenant's people." }
         "429": { description: "loomcycle's error page: too many sign-in attempts." }
@@ -2669,7 +2670,7 @@ paths:
         Op-dispatched: `create`, `update`, `get`, `list`, `retire`,
         `verify`. `client` is an `auth.clients` entry (kind, label,
         redirect_uris, allowed_origins, access_token_ttl, refresh,
-        restrictions). An admin registers for any tenant (`tenant`) or for
+        restrictions, allowed_gates). An admin registers for any tenant (`tenant`) or for
         every tenant (no `tenant`); a tenant operator for its own tenant
         only. Config clients are listed read-only and never changed. `update`
         voids the client's unused codes; `retire` also revokes every sign-in

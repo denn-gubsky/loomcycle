@@ -1,17 +1,19 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluidfeed"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // startFluidFeeds starts the runner of FluidUI surfaces' feeds (RFC HR
-// §3.2) when surfaces are on. Every replica runs one; a surface's lease on
-// its exposure row decides which runs its feeds, so no advisory lock is
-// needed.
+// §3.2), channel feeds (P2) and route feeds (P3), when surfaces are on.
+// Every replica runs one; a surface's lease on its exposure row decides
+// which runs its feeds, so no advisory lock is needed.
 func (b *boot) startFluidFeeds() {
 	ws := b.cfg.Workspace.Resolved()
 	if b.storeIface == nil || b.workspaces == nil || !ws.Surface.Enabled {
@@ -33,6 +35,12 @@ func (b *boot) startFluidFeeds() {
 	}
 	if b.sysPublisher != nil {
 		r.Note = fluidfeed.InputNoter(b.sysPublisher)
+	}
+	// Route feeds (RFC HR P3) go out through the workspace's own egress
+	// gate, as its session's requests do.
+	mgr := b.workspaces
+	r.Fetch = func(ctx context.Context, exp store.WorkspaceExposure, route, path string) ([]byte, error) {
+		return mgr.FeedFetch(ctx, exp.TenantID, exp.WorkspaceID, route, path)
 	}
 	goSupervised(b.bgCtx, "fluidfeed.runner", r.Run)
 	slog.Info("fluid feeds: runner started", "holder", holder)

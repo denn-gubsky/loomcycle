@@ -3,6 +3,7 @@ package fluid
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,7 +15,8 @@ import (
 // turn. This file holds what every feed shares: the declaration the agent
 // sends, the form the core stores (with what it resolved and where it has
 // read to), and how one message of a source becomes a data write. The
-// sources themselves are run elsewhere; P2 has the channel source only.
+// sources themselves are run elsewhere: the channel source (P2) and the
+// route source (P3).
 
 // Bounds of the feeds of one surface (RFC HR D9).
 const (
@@ -32,6 +34,18 @@ const (
 	MaxFeedErrorBytes = 200
 	// MaxStaleAfterS bounds stale_after_s: a day.
 	MaxStaleAfterS = 86400
+	// DefaultMinIntervalS is workspace.surface.feed_min_interval_s'
+	// default: the least every_s of a polling feed.
+	DefaultMinIntervalS = 10
+	// LeastMinIntervalS is the lowest an operator may set that floor to.
+	LeastMinIntervalS = 2
+	// MaxEveryS bounds every_s: a day.
+	MaxEveryS = 86400
+	// MaxFeedPathBytes bounds a route feed's path.
+	MaxFeedPathBytes = 2048
+	// staleIntervals is how many intervals a polling feed's values stay
+	// fresh on the page without a success (RFC HR §3.2).
+	staleIntervals = 3
 )
 
 // Codes a feed refusal carries, beside the data codes.
@@ -45,12 +59,18 @@ func feedErrorf(code, format string, a ...any) error {
 	return &DataError{Code: code, Msg: fmt.Sprintf(format, a...)}
 }
 
-// Feed is one feed as the agent declares it. It names exactly one source;
-// P2 knows the channel source.
+// Feed is one feed as the agent declares it. It names exactly one source:
+// a channel (§3.4) or a route (§3.3).
 type Feed struct {
 	// Channel is the channel whose messages fill the feed (§3.4), by the
 	// name the agent's Channel tool knows it by.
 	Channel string `json:"channel,omitempty"`
+	// Route is the workspace route a route feed GETs (§3.3), by its name;
+	// Path is the rest of the URL under the route, with its query; EveryS
+	// is how often, in seconds.
+	Route  string `json:"route,omitempty"`
+	Path   string `json:"path,omitempty"`
+	EveryS int    `json:"every_s,omitempty"`
 	// Pick is a pointer, or a map of names to pointers, into what the
 	// source produced. With Into, what it picks is written there.
 	Pick json.RawMessage `json:"pick,omitempty"`
@@ -60,10 +80,10 @@ type Feed struct {
 	// arrived ({t, v}): how a chart's series grows.
 	Append *FeedAppend `json:"append,omitempty"`
 	// StaleAfterS marks the values stale on the page when the last success
-	// is older (a channel; polling sources use three intervals).
+	// is older. A route feed without one uses three intervals.
 	StaleAfterS int `json:"stale_after_s,omitempty"`
 	// Replay applies the channel's latest retained message at declaration;
-	// nil is true.
+	// nil is true. A channel feed's only.
 	Replay *bool `json:"replay,omitempty"`
 }
 
@@ -79,10 +99,40 @@ type FeedAppend struct {
 // declaration.
 func (f Feed) Replays() bool { return f.Replay == nil || *f.Replay }
 
+// Polls reports whether the feed is one the core polls (a route), rather
+// than one pushed to it (a channel).
+func (f Feed) Polls() bool { return f.Route != "" }
+
+// Interval is how often a polling feed is fetched; zero for a channel.
+func (f Feed) Interval() time.Duration { return time.Duration(f.EveryS) * time.Second }
+
+// staleAfter is the age past which the page marks the feed's values stale:
+// stale_after_s as declared, else three intervals of a polling feed, else
+// never (0).
+func (f Feed) staleAfter() int {
+	if f.StaleAfterS > 0 || !f.Polls() {
+		return f.StaleAfterS
+	}
+	return staleIntervals * f.EveryS
+}
+
 // FeedOptions bound a declaration.
 type FeedOptions struct {
 	// MaxFeeds is workspace.surface.max_feeds; zero is DefaultMaxFeeds.
 	MaxFeeds int
+	// MinIntervalS is workspace.surface.feed_min_interval_s; zero is
+	// DefaultMinIntervalS.
+	MinIntervalS int
+}
+
+func (o FeedOptions) minInterval() int {
+	switch {
+	case o.MinIntervalS <= 0:
+		return DefaultMinIntervalS
+	case o.MinIntervalS < LeastMinIntervalS:
+		return LeastMinIntervalS
+	}
+	return o.MinIntervalS
 }
 
 func (o FeedOptions) maxFeeds() int {
@@ -115,7 +165,7 @@ func ParseFeeds(raw json.RawMessage, opt FeedOptions) (map[string]Feed, error) {
 	}
 	out := make(map[string]Feed, len(named))
 	for _, name := range sortedKeys(named) {
-		f, err := parseFeed(name, named[name])
+		f, err := parseFeed(name, named[name], opt)
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +174,7 @@ func ParseFeeds(raw json.RawMessage, opt FeedOptions) (map[string]Feed, error) {
 	return out, nil
 }
 
-func parseFeed(name string, raw json.RawMessage) (Feed, error) {
+func parseFeed(name string, raw json.RawMessage, opt FeedOptions) (Feed, error) {
 	if err := checkFeedName(name); err != nil {
 		return Feed{}, err
 	}
@@ -132,10 +182,8 @@ func parseFeed(name string, raw json.RawMessage) (Feed, error) {
 	if err := json.Unmarshal(raw, &keys); err != nil || keys == nil {
 		return Feed{}, feedErrorf(FeedCodeInvalid, "feed %s must be an object", name)
 	}
-	for _, later := range []string{"route", "mcp"} {
-		if _, ok := keys[later]; ok {
-			return Feed{}, feedErrorf(FeedCodeUnsupported, "feed %s: %s feeds are not available in this release; use a channel", name, later)
-		}
+	if _, ok := keys["mcp"]; ok {
+		return Feed{}, feedErrorf(FeedCodeUnsupported, "feed %s: mcp feeds are not available in this release; use a channel or a route", name)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -143,11 +191,8 @@ func parseFeed(name string, raw json.RawMessage) (Feed, error) {
 	if err := dec.Decode(&f); err != nil {
 		return Feed{}, feedErrorf(FeedCodeInvalid, "feed %s: %v", name, err)
 	}
-	if strings.TrimSpace(f.Channel) == "" {
-		return Feed{}, feedErrorf(FeedCodeInvalid, "feed %s names no source: give it a channel", name)
-	}
-	if len(f.Channel) > 256 || strings.ContainsAny(f.Channel, "\x00\n\r") {
-		return Feed{}, feedErrorf(FeedCodeInvalid, "feed %s: %q is not a channel name", name, f.Channel)
+	if err := checkSource(name, f, opt); err != nil {
+		return Feed{}, err
 	}
 	hasPick, hasInto := !isNull(f.Pick), f.Into != ""
 	if hasPick != hasInto {
@@ -182,6 +227,69 @@ func parseFeed(name string, raw json.RawMessage) (Feed, error) {
 		return Feed{}, feedErrorf(FeedCodeInvalid, "feed %s: stale_after_s must be 0 to %d", name, MaxStaleAfterS)
 	}
 	return f, nil
+}
+
+// checkSource holds a feed to exactly one source, with only that source's
+// keys.
+func checkSource(name string, f Feed, opt FeedOptions) error {
+	hasChannel, hasRoute := strings.TrimSpace(f.Channel) != "", f.Route != ""
+	switch {
+	case hasChannel && hasRoute:
+		return feedErrorf(FeedCodeInvalid, "feed %s names two sources: give it a channel or a route, not both", name)
+	case hasChannel:
+		if len(f.Channel) > 256 || strings.ContainsAny(f.Channel, "\x00\n\r") {
+			return feedErrorf(FeedCodeInvalid, "feed %s: %q is not a channel name", name, f.Channel)
+		}
+		if f.Path != "" || f.EveryS != 0 {
+			return feedErrorf(FeedCodeInvalid, "feed %s: path and every_s are a route feed's; a channel feed is pushed to", name)
+		}
+		return nil
+	case hasRoute:
+		return checkRouteFeed(name, f, opt)
+	}
+	return feedErrorf(FeedCodeInvalid, "feed %s names no source: give it a channel or a route", name)
+}
+
+// checkRouteFeed checks a route feed's own keys. Whether the workspace holds
+// the route is the caller's to check; the path is held under the route's
+// URL again by the proxy that sends it.
+func checkRouteFeed(name string, f Feed, opt FeedOptions) error {
+	if !routeName(f.Route) {
+		return feedErrorf(FeedCodeInvalid, "feed %s: %q is not a route name", name, f.Route)
+	}
+	if f.Replay != nil {
+		return feedErrorf(FeedCodeInvalid, "feed %s: replay is a channel feed's; a route feed is fetched once when declared", name)
+	}
+	if len(f.Path) > MaxFeedPathBytes {
+		return feedErrorf(FeedCodeInvalid, "feed %s: path is over %d bytes", name, MaxFeedPathBytes)
+	}
+	if strings.HasPrefix(f.Path, "/") || strings.Contains(f.Path, "://") || strings.ContainsFunc(f.Path, func(r rune) bool { return r < 0x21 || r == 0x7f }) {
+		return feedErrorf(FeedCodeInvalid, "feed %s: path is the rest of the URL under the route, with no leading / and no spaces, e.g. v1/forecast?latitude=50.45", name)
+	}
+	p, _, _ := strings.Cut(f.Path, "?")
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." || seg == "." {
+			return feedErrorf(FeedCodeInvalid, "feed %s: path may not hold . or .. segments", name)
+		}
+	}
+	if least := opt.minInterval(); f.EveryS < least || f.EveryS > MaxEveryS {
+		return feedErrorf(FeedCodeInvalid, "feed %s: every_s must be %d to %d", name, least, MaxEveryS)
+	}
+	return nil
+}
+
+// routeName is a route's name as config allows it: a lowercase letter, then
+// lowercase letters, digits or -, under 64 characters.
+func routeName(s string) bool {
+	if s == "" || len(s) >= 64 {
+		return false
+	}
+	for i, r := range s {
+		if !(r >= 'a' && r <= 'z' || i > 0 && (r >= '0' && r <= '9' || r == '-')) {
+			return false
+		}
+	}
+	return true
 }
 
 // checkFeedName holds a name to a plain key: it is written as a key under
@@ -283,12 +391,14 @@ type StoredFeed struct {
 	// and scope id.
 	Source FeedSource `json:"source"`
 	// Cursor is the id of the last channel message the feed applied; the
-	// feed reads after it and never acks, claims or leases a message.
+	// feed reads after it and never acks, claims or leases a message. A
+	// route feed has none.
 	Cursor string `json:"cursor,omitempty"`
 	// Started is set once the core first read the source, so a feed that
 	// asked for no replay of an empty channel still applies the first
 	// message that arrives (an empty Cursor alone cannot tell the two
-	// apart).
+	// apart). A route feed is fetched once when declared, watched or not,
+	// and Started records that it was.
 	Started bool `json:"started,omitempty"`
 	// Fails counts failures in a row; Noted is set once the failure note
 	// went to the agent, and cleared by a success.
@@ -296,11 +406,13 @@ type StoredFeed struct {
 	Noted bool `json:"noted,omitempty"`
 }
 
-// FeedSource is a channel feed's resolved channel.
+// FeedSource is a feed's resolved source: a channel feed's stored channel,
+// scope and scope id, or a route feed's route.
 type FeedSource struct {
-	Channel string `json:"channel"`
-	Scope   string `json:"scope"`
+	Channel string `json:"channel,omitempty"`
+	Scope   string `json:"scope,omitempty"`
 	ScopeID string `json:"scope_id,omitempty"`
+	Route   string `json:"route,omitempty"`
 }
 
 // ParseStoredFeeds reads fluid_feeds; nothing stored is no feeds.
@@ -368,10 +480,7 @@ type FeedWrite struct {
 // alone, with the error: a feed's failure is recorded, never returned. An
 // error comes back only when not even the status can be written.
 func ApplyFeedMessage(cur Data, name string, f Feed, payload []byte, now time.Time, opt DataOptions) (FeedWrite, error) {
-	status := FeedStatus{At: FeedTime(now), Into: f.Pointers(), StaleAfterS: f.StaleAfterS}
-	if prev, ok := lastStatus(cur, name); ok {
-		status.LastOK = prev.LastOK
-	}
+	status := newStatus(cur, name, f, now)
 	ops, err := feedOps(f, payload, now)
 	if err == nil {
 		ok := status
@@ -388,6 +497,30 @@ func ApplyFeedMessage(cur Data, name string, f Feed, payload []byte, now time.Ti
 		return FeedWrite{}, serr
 	}
 	return FeedWrite{Data: next, Status: status, Err: err}, nil
+}
+
+// ApplyFeedFailure writes the status of an attempt that brought nothing to
+// pick from: a route feed's fetch that failed. line is the reason, one line
+// that holds no credential. As ApplyFeedMessage, the write's Err is the
+// failure, and an error comes back only when the status cannot be written.
+func ApplyFeedFailure(cur Data, name string, f Feed, line string, now time.Time, opt DataOptions) (FeedWrite, error) {
+	status := newStatus(cur, name, f, now)
+	status.Error = FeedErrorLine(line)
+	next, err := writeWithStatus(cur, nil, name, status, opt)
+	if err != nil {
+		return FeedWrite{}, err
+	}
+	return FeedWrite{Data: next, Status: status, Err: errors.New(status.Error)}, nil
+}
+
+// newStatus is a feed's status for an attempt at now, carrying the last
+// success the model holds.
+func newStatus(cur Data, name string, f Feed, now time.Time) FeedStatus {
+	status := FeedStatus{At: FeedTime(now), Into: f.Pointers(), StaleAfterS: f.staleAfter()}
+	if prev, ok := lastStatus(cur, name); ok {
+		status.LastOK = prev.LastOK
+	}
+	return status
 }
 
 // PruneFeedStatus removes the status of every feed not in keep, so a feed

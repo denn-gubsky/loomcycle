@@ -15,6 +15,8 @@ export const accessSignin = {
   "access.signin.loading": "Loading…",
   "access.signin.login.noGates": "This server offers no way to sign in to the Web UI.",
   "access.signin.login.unknownGates": "This page cannot offer this server's sign-in methods: {gates}.",
+  // An app that accepts only some gates, and the browser's session is from another.
+  "access.signin.login.appNeedsOtherGate": "{app} needs a different sign-in. Sign in with one of the options below.",
   "access.signin.signIn": "Sign in",
   "access.signin.continue": "Continue",
 
@@ -59,7 +61,7 @@ export const accessSignin = {
   "access.signin.password.password": "Password",
   "access.signin.password.signingInAs": "Signing in as {login}.",
   "access.signin.password.anotherAccount": "Use another account",
-  "access.signin.password.otpLabel": "One-time code (or a recovery code)",
+  "access.signin.password.otpLabel": "One-time code",
   "access.signin.password.otpHint": "The code from your authenticator app, or one of your recovery codes.",
 
   // The passkey gate.
@@ -123,8 +125,8 @@ export const accessSignin = {
   "access.signin.invite.signedIn": "You are signed in",
   "access.signin.invite.loginPlaceholder": "Login (your e-mail, or a name)",
   "access.signin.confirmWithPasskey": "You will confirm with your passkey.",
-  "access.signin.codeLabel": "Authenticator or recovery code",
-  "access.signin.codePlaceholder": "Code from your authenticator app, or a recovery code",
+  "access.signin.codeLabel": "Authenticator code",
+  "access.signin.codePlaceholder": "Code from your authenticator app",
   "access.signin.invite.addTotp": "Also add an authenticator app (a shorter password is then allowed)",
   "access.signin.invite.submit": "Create account and sign in",
 

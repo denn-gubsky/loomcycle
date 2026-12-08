@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 //	      access_token_ttl: 1h
 //	      refresh: { idle: 7d, absolute: 30d }
 //	      restrictions: {}                               # narrows every token
+//	      allowed_gates: [entra, people]                 # absent: every gate
 //
 // A client is also authored at runtime as a ClientDef, with the same fields;
 // ResolveAppClient validates both, so a runtime client can never be looser
@@ -48,6 +50,7 @@ const (
 	maxAppRefreshAbsolute     = 365 * 24 * time.Hour
 	maxAppRedirectURIs        = 32
 	maxAppAllowedOrigins      = 32
+	maxAppAllowedGates        = 32
 	maxAppRedirectURILen      = 2048
 	maxAppLabelLen            = 64
 )
@@ -84,6 +87,11 @@ type AuthClientConfig struct {
 	// Branding is a config client's look on the sign-in pages
 	// (auth_client_branding.go); a ClientDef may not set it.
 	Branding *AuthClientBranding `yaml:"branding,omitempty" json:"branding,omitempty"`
+	// AllowedGates names the gates a person may sign in to this app through,
+	// and the gates an authorize gate hint may start. Absent (nil) is every
+	// gate; an empty list is refused, since it would sign nobody in and
+	// omitempty would read it back as absent.
+	AllowedGates []string `yaml:"allowed_gates,omitempty" json:"allowed_gates,omitempty"`
 }
 
 // AuthClientRefresh is a client's refresh-token lifetimes: Go durations or
@@ -112,6 +120,9 @@ type AppClient struct {
 	DefID string
 	// Branding is set only on a config client.
 	Branding AppBranding
+	// AllowedGates is the gates the client's sign-ins may come through; nil
+	// is every gate.
+	AllowedGates []string
 }
 
 // FromConfig reports whether the client is declared in config (and so may
@@ -121,6 +132,20 @@ func (c AppClient) FromConfig() bool { return c.DefID == "" }
 // ServesTenant reports whether the client may sign in a user of tenant.
 func (c AppClient) ServesTenant(tenant string) bool {
 	return c.TenantID == "" || c.TenantID == tenant
+}
+
+// GateAllowed reports whether a sign-in through gate may become a code for
+// this client.
+func (c AppClient) GateAllowed(gate string) bool {
+	if c.AllowedGates == nil {
+		return true
+	}
+	for _, g := range c.AllowedGates {
+		if g == gate {
+			return true
+		}
+	}
+	return false
 }
 
 // MatchRedirectURI reports whether uri is one of the client's redirect URIs:
@@ -273,6 +298,25 @@ func ResolveAppClient(where, id string, cc AuthClientConfig) (AppClient, error) 
 		}
 		c.RestrictionsJSON = string(b)
 	}
+	if cc.AllowedGates != nil {
+		if len(cc.AllowedGates) == 0 {
+			return AppClient{}, fmt.Errorf("%s.allowed_gates: an empty list signs nobody in; omit it to allow every gate", where)
+		}
+		if len(cc.AllowedGates) > maxAppAllowedGates {
+			return AppClient{}, fmt.Errorf("%s.allowed_gates: at most %d", where, maxAppAllowedGates)
+		}
+		c.AllowedGates = make([]string, 0, len(cc.AllowedGates))
+		seen := map[string]bool{}
+		for _, g := range cc.AllowedGates {
+			if !authGateNameRE.MatchString(g) {
+				return AppClient{}, fmt.Errorf("%s.allowed_gates: invalid gate name %q (lowercase letters, digits, - and _, at most 32)", where, g)
+			}
+			if !seen[g] {
+				seen[g] = true
+				c.AllowedGates = append(c.AllowedGates, g)
+			}
+		}
+	}
 	return c, nil
 }
 
@@ -397,6 +441,17 @@ func resolveAuthClients(c *Config, p *AuthPolicy) error {
 			return err
 		}
 		p.Clients = append(p.Clients, cl)
+		// Not an error: gates are config, and a name may be a gate taken out
+		// for now. Checked here, on the merged layers, so a gate another
+		// layer declares is found. A config resolved twice says it once.
+		for _, g := range cl.AllowedGates {
+			if !slices.ContainsFunc(p.Gates, func(ag AuthGate) bool { return ag.Name == g }) {
+				w := fmt.Sprintf("auth.clients.%s.allowed_gates: %q names no gate in auth.gates, so no sign-in through it can reach this app", id, g)
+				if !slices.Contains(c.Warnings, w) {
+					c.Warnings = append(c.Warnings, w)
+				}
+			}
+		}
 	}
 	return nil
 }

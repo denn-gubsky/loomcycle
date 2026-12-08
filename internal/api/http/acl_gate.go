@@ -110,7 +110,8 @@ func (s *Server) enrichPrincipal(ctx context.Context, p auth.Principal) auth.Pri
 // request.
 func (s *Server) aclGateHTTP(w http.ResponseWriter, r *http.Request, p auth.Principal) (context.Context, bool) {
 	ctx := r.Context()
-	surface, governed := requestRoute(r).Question(r.Method, r.URL.Path)
+	rt := requestRoute(r)
+	surface, governed := rt.Question(r.Method, r.URL.Path)
 	if !governed {
 		return ctx, true
 	}
@@ -123,11 +124,22 @@ func (s *Server) aclGateHTTP(w http.ResponseWriter, r *http.Request, p auth.Prin
 		return ctx, true
 	}
 	res := authz.EvaluateSurface(ctx, p.Effective, surface, true)
-	if !s.applyGate(ctx, w, p, surface, res) {
+	if reply := s.gateReply(ctx, p, surface, res); reply != nil {
+		if reply.status == http.StatusForbidden && rt.DeniesAsNotFound() {
+			// Recorded as acl_denied all the same; only the caller is told
+			// what a missing resource would tell it.
+			writeJSONError(w, http.StatusNotFound, "not_found", opaqueNotFoundText)
+			return ctx, false
+		}
+		writeACLReply(w, *reply)
 		return ctx, false
 	}
 	return withRouteGate(ctx, surface), true
 }
+
+// opaqueNotFoundText is the not-found of a route that DeniesAsNotFound: its
+// gate's deny and its handler's every miss answer it alike.
+const opaqueNotFoundText = "not found"
 
 // applyGate turns a gate result into a response. It is shared by the route
 // gate and the instance checks that can write their own refusal.

@@ -51,7 +51,8 @@ function goFunc(rel: string, name: string): string {
 
 /** The string keys (`"key":`) of the map literals in a Go snippet. */
 function mapKeys(snippet: string): string[] {
-  const keys = [...new Set([...snippet.matchAll(/"([a-z0-9_]+)":/g)].map((m) => m[1]!))];
+  // A literal's `"key":` and a key set only sometimes, `v["key"] = …`.
+  const keys = [...new Set([...snippet.matchAll(/"([a-z0-9_]+)":|\["([a-z0-9_]+)"\]\s*=[^=]/g)].map((m) => (m[1] ?? m[2])!))];
   expect(keys.length, "no map keys found").toBeGreaterThan(0);
   return keys.sort();
 }
@@ -109,11 +110,11 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
   });
 
   it("AuthorizeResponseParams ⇔ the parameters the redirect carries", () => {
-    const authorize = goFunc(SERVER, "handleOAuthAuthorize");
-    // The success redirect's own parameters (not the login page hand-off,
-    // which also builds a url.Values).
-    const code = [...authorize.matchAll(/oauthRedirect\([^)]*url\.Values\{"([a-z_]+)"/g)].map((m) => m[1]!);
-    expect(code, "handleOAuthAuthorize: no oauthRedirect(…url.Values{…}) found").not.toEqual([]);
+    // The success redirect's own parameters, written by issueAppCode, which
+    // authorize and a gate-hinted login's callback share.
+    const issue = goFunc(SERVER, "issueAppCode");
+    const code = [...issue.matchAll(/oauthRedirect\([^)]*url\.Values\{"([a-z_]+)"/g)].map((m) => m[1]!);
+    expect(code, "issueAppCode: no oauthRedirect(…url.Values{…}) found").not.toEqual([]);
     const redirect = goFunc(SERVER, "oauthRedirect");
     const errRedirect = goFunc(SERVER, "oauthRedirectError");
     const set = (s: string) => [...s.matchAll(/\.Set\("([a-z_]+)"/g)].map((m) => m[1]!);
@@ -125,6 +126,7 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
     const req = await new LoomcycleOAuth({ baseUrl: "https://x.test" }).beginAuthorize({
       clientId: "c",
       redirectUri: "https://app.test/cb",
+      gate: "g",
     });
     const sent = [...new URL(req.url).searchParams.keys()].sort();
     expect(sent).toEqual(paramsRead(goFunc(SERVER, "handleOAuthAuthorize"), "q").sort());

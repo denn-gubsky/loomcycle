@@ -10,6 +10,11 @@
 // listens on the in-process channel bus (and, through the cluster
 // backplane, on whichever replica holds the lease) while the surface is
 // live, watched or not, since it sends nothing anywhere.
+//
+// P3 has the route source (§3.3): the core GETs a route the surface's
+// workspace holds, through the gate a session's requests go through, once
+// when the feed is declared and then every interval while someone watches
+// the surface. Nobody watching, no request leaves.
 package fluidfeed
 
 import (
@@ -45,6 +50,12 @@ type Waker interface {
 	Notify(channel string)
 }
 
+// Fetcher brings a route feed's answer: GET path under route for the
+// surface's workspace, through the workspace's own egress grant. Its error
+// is one line, safe to write into the data model; it never holds a
+// credential or the request's query. lifecycle.Manager.FeedFetch is it.
+type Fetcher func(ctx context.Context, exp store.WorkspaceExposure, route, path string) ([]byte, error)
+
 // Noter tells a surface's agent that a feed keeps failing (§3.2): one
 // message on the workspace's input channel, which wakes no one.
 type Noter func(ctx context.Context, exp store.WorkspaceExposure, feed, errLine string) error
@@ -73,6 +84,20 @@ const (
 	DefaultRenew  = 10 * time.Second
 	DefaultMinGap = 500 * time.Millisecond
 	DefaultPoll   = 15 * time.Second
+	// DefaultWatchWindow is how recently a page must have used the surface
+	// for it to count as watched. An open page stream records its use
+	// every 30 to 45 seconds (lifecycle's exposure touch, on the stream's
+	// recheck), so a closed page stops the polling within about a minute.
+	DefaultWatchWindow = 60 * time.Second
+	// DefaultWatchCheck is how often a surface with route feeds nobody
+	// watches is read again to see whether someone does.
+	DefaultWatchCheck = 5 * time.Second
+	// DefaultMaxCalls bounds the route feed requests in flight on one
+	// replica (RFC HR D9).
+	DefaultMaxCalls = 16
+	// fetchTimeout bounds one route feed's request, and the wait for a
+	// place among the requests in flight.
+	fetchTimeout = 15 * time.Second
 	// writeAttempts bounds how often a pass re-reads after losing its
 	// compare-and-set to another writer (the agent, op=feeds).
 	writeAttempts = 4
@@ -93,7 +118,13 @@ type Runner struct {
 	Note Noter
 	// MaxDataBytes is workspace.surface.max_data_bytes.
 	MaxDataBytes int
-	Logger       *slog.Logger
+	// Fetch sends route feeds' requests; nil records each route feed as
+	// failing ("this runtime fetches no route feeds").
+	Fetch Fetcher
+	// MaxCalls bounds route feed requests in flight; zero is
+	// DefaultMaxCalls.
+	MaxCalls int
+	Logger   *slog.Logger
 
 	// Scan, Lease, Renew, MinGap and Poll: zero is the default. MinGap is
 	// the least time between two writes of one surface (two a second,
@@ -101,12 +132,18 @@ type Runner struct {
 	// channels with no wake, for a message the bus did not announce (one
 	// delivered at its deliver_at, or released by a hook).
 	Scan, Lease, Renew, MinGap, Poll time.Duration
+	// WatchWindow and WatchCheck: zero is DefaultWatchWindow and
+	// DefaultWatchCheck.
+	WatchWindow, WatchCheck time.Duration
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 	wg      sync.WaitGroup
+
+	callsOnce sync.Once
+	calls     chan struct{}
 }
 
 func (r *Runner) now() time.Time {
@@ -227,6 +264,11 @@ func (r *Runner) surface(ctx context.Context, tenantID, id string) {
 	defer poll.Stop()
 	minGap := orDefault(r.MinGap, DefaultMinGap)
 	var last time.Time
+	// polled is when each route feed was last fetched by this loop, by
+	// pollKey: a feed declared again with another route or path is a new
+	// one. A replica taking the lease over starts with none, so a watched
+	// surface's route feeds are fetched at once there.
+	polled := map[string]time.Time{}
 	for {
 		exp, err := r.Store.WorkspaceExposureGet(ctx, tenantID, id)
 		if err != nil || !exp.Live() || exp.FluidFeeds == nil {
@@ -244,7 +286,18 @@ func (r *Runner) surface(ctx context.Context, tenantID, id string) {
 		// The wakers go in before the read, so a message published while it
 		// runs wakes the next pass rather than being missed.
 		wake, stop := r.listen(ctx, id, feeds)
-		more, err := r.pass(ctx, exp)
+		fetched, due := r.fetchDue(ctx, exp, feeds, polled)
+		// A slow fetch may have taken a good part of the lease: renew it
+		// here when due.
+		select {
+		case <-renew.C:
+			if !r.renew(ctx, tenantID, id) {
+				stop()
+				return
+			}
+		default:
+		}
+		more, err := r.pass(ctx, exp, fetched)
 		if err != nil && ctx.Err() == nil {
 			r.log().WarnContext(ctx, "fluid feeds: a pass over a surface's feeds failed", "exposure_id", id, "err", err)
 		}
@@ -267,15 +320,26 @@ func (r *Runner) surface(ctx context.Context, tenantID, id string) {
 			continue
 		}
 		renewed := true
+		var dueC <-chan time.Time
+		dueTimer := time.NewTimer(time.Hour)
+		if due.IsZero() {
+			dueTimer.Stop()
+		} else {
+			dueTimer.Reset(max(due.Sub(r.now()), 0))
+			dueC = dueTimer.C
+		}
 		select {
 		case <-ctx.Done():
+			dueTimer.Stop()
 			stop()
 			return
 		case <-wake:
 		case <-poll.C:
+		case <-dueC:
 		case <-renew.C:
 			renewed = r.renew(ctx, tenantID, id)
 		}
+		dueTimer.Stop()
 		stop()
 		if !renewed {
 			return
@@ -312,12 +376,15 @@ func (r *Runner) sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// listen registers a waker on each feed's channel and on the surface's own
-// change key, and merges them into one channel; stop unregisters them.
+// listen registers a waker on each channel feed's channel and on the
+// surface's own change key, and merges them into one channel; stop
+// unregisters them.
 func (r *Runner) listen(ctx context.Context, id string, feeds fluid.StoredFeeds) (<-chan struct{}, func()) {
 	names := map[string]bool{ChangedKey(id): true}
 	for _, f := range feeds.Feeds {
-		names[f.Source.Channel] = true
+		if f.Source.Channel != "" {
+			names[f.Source.Channel] = true
+		}
 	}
 	merged := make(chan struct{}, 1)
 	done := make(chan struct{})
@@ -351,11 +418,13 @@ func (r *Runner) listen(ctx context.Context, id string, feeds fluid.StoredFeeds)
 	}
 }
 
-// pass reads each feed's source from its cursor and applies the newest
-// message of each, all in one write of the data and the cursors. A write
-// that lost to another writer reads again and applies again. more is true
-// when a feed read as much as one pass may and messages still wait.
-func (r *Runner) pass(ctx context.Context, exp store.WorkspaceExposure) (more bool, err error) {
+// pass reads each channel feed's source from its cursor and applies the
+// newest message of each, and applies what fetchDue brought each route
+// feed, all in one write of the data and the cursors. A write that lost to
+// another writer reads again and applies again; a route feed's answer is
+// applied again, never fetched again. more is true when a feed read as much
+// as one pass may and messages still wait.
+func (r *Runner) pass(ctx context.Context, exp store.WorkspaceExposure, fetched map[string]fetchResult) (more bool, err error) {
 	opt := fluid.DataOptions{MaxBytes: r.MaxDataBytes}
 	for attempt := 1; ; attempt++ {
 		data, err := fluid.ParseData(bytesOf(exp.FluidData))
@@ -371,6 +440,30 @@ func (r *Runner) pass(ctx context.Context, exp store.WorkspaceExposure) (more bo
 		more = false
 		for _, name := range feeds.Names() {
 			f := feeds.Feeds[name]
+			if f.Polls() {
+				res, ok := fetched[name]
+				// The answer is applied only to the feed it was fetched
+				// for: one declared again since with another route or
+				// path waits for its own fetch.
+				if !ok || res.key != pollKey(name, f) {
+					continue
+				}
+				var w fluid.FeedWrite
+				var werr error
+				if res.err != nil {
+					w, werr = fluid.ApplyFeedFailure(data, name, f.Feed, res.err.Error(), res.at, opt)
+				} else {
+					w, werr = fluid.ApplyFeedMessage(data, name, f.Feed, res.body, res.at, opt)
+				}
+				f.Started, changed = true, true
+				var n *note
+				data, dataChanged, n = r.record(ctx, exp, name, &f, w, werr, data, dataChanged)
+				if n != nil {
+					notes = append(notes, *n)
+				}
+				feeds.Feeds[name] = f
+				continue
+			}
 			latest, cursor, full, err := r.read(ctx, exp.TenantID, f)
 			if err != nil {
 				return false, fmt.Errorf("feed %s: %w", name, err)
@@ -389,27 +482,11 @@ func (r *Runner) pass(ctx context.Context, exp store.WorkspaceExposure) (more bo
 				continue
 			}
 			changed = true
-			w, err := fluid.ApplyFeedMessage(data, name, f.Feed, latest.Payload, r.now(), opt)
-			switch {
-			case err != nil:
-				// Not even the status fits: the cursor moves on, or the
-				// feed would read the same message forever.
-				r.log().WarnContext(ctx, "fluid feeds: a feed's status cannot be written", "exposure_id", exp.ID, "feed", name, "err", err)
-				f.Fails++
-			case w.Err != nil:
-				data, dataChanged = w.Data, true
-				f.Fails++
-			default:
-				data, dataChanged = w.Data, true
-				f.Fails, f.Noted = 0, false
-			}
-			if f.Fails >= FailuresBeforeNote && !f.Noted {
-				f.Noted = true
-				line := "the feed's status could not be written"
-				if w.Err != nil {
-					line = w.Status.Error
-				}
-				notes = append(notes, note{feed: name, line: line})
+			w, werr := fluid.ApplyFeedMessage(data, name, f.Feed, latest.Payload, r.now(), opt)
+			var n *note
+			data, dataChanged, n = r.record(ctx, exp, name, &f, w, werr, data, dataChanged)
+			if n != nil {
+				notes = append(notes, *n)
 			}
 			feeds.Feeds[name] = f
 		}
@@ -452,6 +529,152 @@ func (r *Runner) pass(ctx context.Context, exp store.WorkspaceExposure) (more bo
 }
 
 type note struct{ feed, line string }
+
+// record takes one attempt's write into the pass: the data it made, the
+// feed's failures in a row, and the note when they reach
+// FailuresBeforeNote. werr is ApplyFeed*'s own error, when not even the
+// status could be written; the feed's source moves on regardless, or it
+// would read the same message forever.
+func (r *Runner) record(ctx context.Context, exp store.WorkspaceExposure, name string, f *fluid.StoredFeed, w fluid.FeedWrite, werr error, data fluid.Data, dataChanged bool) (fluid.Data, bool, *note) {
+	switch {
+	case werr != nil:
+		r.log().WarnContext(ctx, "fluid feeds: a feed's status cannot be written", "exposure_id", exp.ID, "feed", name, "err", werr)
+		f.Fails++
+	case w.Err != nil:
+		data, dataChanged = w.Data, true
+		f.Fails++
+	default:
+		data, dataChanged = w.Data, true
+		f.Fails, f.Noted = 0, false
+	}
+	if f.Fails < FailuresBeforeNote || f.Noted {
+		return data, dataChanged, nil
+	}
+	f.Noted = true
+	line := "the feed's status could not be written"
+	if werr == nil && w.Err != nil {
+		line = w.Status.Error
+	}
+	return data, dataChanged, &note{feed: name, line: line}
+}
+
+// fetchResult is one route feed's fetch: the answer or why there is none,
+// when it was made, and the feed it was made for.
+type fetchResult struct {
+	key  string
+	at   time.Time
+	body []byte
+	err  error
+}
+
+// pollKey names a route feed by what it fetches, so a feed declared again
+// under its name with another route or path is fetched as a new one.
+func pollKey(name string, f fluid.StoredFeed) string {
+	return name + "\x00" + f.Route + "\x00" + f.Path
+}
+
+// watched reports whether someone has the surface open: a page used it
+// within the watch window.
+func (r *Runner) watched(exp store.WorkspaceExposure, now time.Time) bool {
+	return !exp.LastUsedAt.IsZero() && now.Sub(exp.LastUsedAt) <= orDefault(r.WatchWindow, DefaultWatchWindow)
+}
+
+// fetchDue fetches every route feed that is due (RFC HR §3.3, D8): one never
+// fetched since it was declared, watched or not, so the first view has
+// data; and, while the surface is watched, one whose interval has passed.
+// The requests run side by side, each bounded in time. due is when the next
+// route feed is due, or when to look again whether the surface is watched;
+// zero for a surface with no route feeds.
+func (r *Runner) fetchDue(ctx context.Context, exp store.WorkspaceExposure, feeds fluid.StoredFeeds, polled map[string]time.Time) (map[string]fetchResult, time.Time) {
+	now := r.now()
+	watched := r.watched(exp, now)
+	type job struct {
+		name string
+		f    fluid.StoredFeed
+	}
+	var jobs []job
+	var due time.Time
+	soonest := func(t time.Time) {
+		if due.IsZero() || t.Before(due) {
+			due = t
+		}
+	}
+	for _, name := range feeds.Names() {
+		f := feeds.Feeds[name]
+		if !f.Polls() {
+			continue
+		}
+		key := pollKey(name, f)
+		last, seen := polled[key]
+		if (!f.Started && !seen) || (watched && (!seen || now.Sub(last) >= f.Interval())) {
+			jobs = append(jobs, job{name, f})
+			polled[key] = now
+			last = now
+		}
+		if watched {
+			soonest(last.Add(f.Interval()))
+		} else {
+			soonest(now.Add(orDefault(r.WatchCheck, DefaultWatchCheck)))
+		}
+	}
+	// Keys of feeds no longer declared are forgotten.
+	keep := make(map[string]bool, len(feeds.Feeds))
+	for name, f := range feeds.Feeds {
+		keep[pollKey(name, f)] = true
+	}
+	for k := range polled {
+		if !keep[k] {
+			delete(polled, k)
+		}
+	}
+	if len(jobs) == 0 {
+		return nil, due
+	}
+	out := make(map[string]fetchResult, len(jobs))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		wg.Add(1)
+		safego.Go(ctx, "fluidfeed.fetch", func() {
+			defer wg.Done()
+			body, err := r.fetch(ctx, exp, j.f)
+			mu.Lock()
+			out[j.name] = fetchResult{key: pollKey(j.name, j.f), at: r.now(), body: body, err: err}
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	return out, due
+}
+
+// fetch sends one route feed's request, holding one of the replica's
+// places for requests in flight.
+func (r *Runner) fetch(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error) {
+	if r.Fetch == nil {
+		return nil, errors.New("this runtime fetches no route feeds")
+	}
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	calls := r.callSlots()
+	select {
+	case calls <- struct{}{}:
+		defer func() { <-calls }()
+	case <-ctx.Done():
+		return nil, errors.New("too many feed requests are in flight on this server; tried again at the next interval")
+	}
+	return r.Fetch(ctx, exp, f.Route, f.Path)
+}
+
+func (r *Runner) callSlots() chan struct{} {
+	r.callsOnce.Do(func() {
+		n := r.MaxCalls
+		if n <= 0 {
+			n = DefaultMaxCalls
+		}
+		r.calls = make(chan struct{}, n)
+	})
+	return r.calls
+}
 
 func (r *Runner) note(ctx context.Context, exp store.WorkspaceExposure, n note) {
 	if r.Note == nil {

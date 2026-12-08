@@ -218,6 +218,7 @@ export default function AccountView() {
         {info.has_totp && (
           <input
             className="login-input"
+            name="one-time-code"
             autoComplete="one-time-code"
             aria-label={t("access.account.codeLabel")}
             placeholder={t("access.account.codePlaceholder")}
@@ -226,6 +227,8 @@ export default function AccountView() {
           />
         )}
       </div>
+      {/* Outside the field's own container: text beside the code field must not say "recovery" (LoginView OtpStepFields). */}
+      {info.has_totp && <p className="settings-muted">{t("access.signin.password.otpHint")}</p>}
     </>
   );
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterSignInHref, appReturnTo, appSignInRequest, mayAutoContinue } from "./appSignIn";
+import { afterSignInHref, appAcceptsGate, appReturnTo, appSignInRequest, mayAutoContinue } from "./appSignIn";
 
 const q = "response_type=code&client_id=board&redirect_uri=https%3A%2F%2Fboard.example%2Fcb&state=s";
 
@@ -21,6 +21,13 @@ describe("app sign-in", () => {
     expect(back.startsWith("/ui/login?oauth=")).toBe(true);
     expect(new URLSearchParams(back.slice("/ui/login".length)).get("oauth")).toBe(q);
     expect(appReturnTo("")).toBe("");
+  });
+
+  it("accepts a session's gate only when the app names it, or names none", () => {
+    expect(appAcceptsGate(null, "paste")).toBe(true);
+    expect(appAcceptsGate(["entra", "people"], "entra")).toBe(true);
+    expect(appAcceptsGate(["entra", "people"], "paste")).toBe(false);
+    expect(appAcceptsGate(["entra"], "")).toBe(false);
   });
 
   it("auto-continues once per request", () => {
