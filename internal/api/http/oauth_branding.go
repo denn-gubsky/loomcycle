@@ -101,6 +101,14 @@ func (s *Server) checkLinkApp(w http.ResponseWriter, ctx context.Context, id, te
 	return true
 }
 
+// oauthPublicRoutes registers the app sign-in's public reads: the
+// authorization server metadata and a config client's logo for the sign-in
+// pages' <img> (public bytes the operator put in the config).
+func (s *Server) oauthPublicRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /.well-known/oauth-authorization-server", recoveryMiddleware(http.HandlerFunc(s.handleOAuthMetadata)))
+	mux.Handle("GET /v1/_oauth/clients/{id}/logo", recoveryMiddleware(http.HandlerFunc(s.handleOAuthClientLogo)))
+}
+
 // handleOAuthClientLogo serves GET /v1/_oauth/clients/{id}/logo: a config
 // client's logo, unauthenticated, for the sign-in pages' <img>. 404 for a
 // client with no logo, a runtime client and an unknown id alike.
