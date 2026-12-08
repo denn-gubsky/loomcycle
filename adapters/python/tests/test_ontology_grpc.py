@@ -932,3 +932,70 @@ async def test_move_ontology_scheme_refusal_carries_the_code_and_the_plan(code, 
     assert ei.value.reason == reason
     assert ei.value.fingerprint == fingerprint
     assert ei.value.plan == plan
+
+
+class _SchemeDocStub:
+    def __init__(self):
+        self.req = None
+
+    async def CreateOntologySchemeDocument(self, req, metadata=None):
+        self.req = req
+        return pb.CreateOntologySchemeDocumentResponse(
+            tenant="acme", scheme="topics", document_id="d-new", path="/ontology-schemes/topics", content_version="bbbb"
+        )
+
+
+@pytest.mark.asyncio
+async def test_create_ontology_scheme_document_sends_the_request_and_returns_the_document():
+    stub = _SchemeDocStub()
+    got = await _client(stub).create_ontology_scheme_document(
+        "topics", title="Topics", path="/t", plan_fingerprint="f" * 64, tenant="globex"
+    )
+    assert (stub.req.scheme, stub.req.title, stub.req.path, stub.req.plan_fingerprint, stub.req.tenant) == (
+        "topics", "Topics", "/t", "f" * 64, "globex",
+    )
+    assert got == {
+        "tenant": "acme", "scheme": "topics", "document_id": "d-new",
+        "path": "/ontology-schemes/topics", "content_version": "bbbb",
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_ontology_scheme_document_sends_only_the_scheme_by_default():
+    stub = _SchemeDocStub()
+    await _client(stub).create_ontology_scheme_document("topics")
+    assert (stub.req.scheme, stub.req.title, stub.req.path, stub.req.plan_fingerprint, stub.req.tenant) == (
+        "topics", "", "", "", "",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "status", "reason", "meta", "fingerprint"),
+    [
+        (grpc.StatusCode.FAILED_PRECONDITION, 9, "plan_required", {"fingerprint": "e" * 64}, "e" * 64),
+        (grpc.StatusCode.FAILED_PRECONDITION, 9, "plan_stale", {"fingerprint": "e" * 64}, "e" * 64),
+        (grpc.StatusCode.FAILED_PRECONDITION, 9, "scheme_not_empty", {}, ""),
+        (grpc.StatusCode.NOT_FOUND, 5, "scheme_not_found", {}, ""),
+        (grpc.StatusCode.INVALID_ARGUMENT, 3, "document_refused", {}, ""),
+    ],
+)
+async def test_create_ontology_scheme_document_refusal_carries_the_code_and_fingerprint(code, status, reason, meta, fingerprint):
+    trailing = grpc.aio.Metadata()
+    trailing.add("grpc-status-details-bin", _status_with_metadata(status, "refused", reason, meta))
+    err = grpc.aio.AioRpcError(
+        code=code,
+        initial_metadata=grpc.aio.Metadata(),
+        trailing_metadata=trailing,
+        details="refused",
+        debug_error_string="",
+    )
+
+    class _Refusing:
+        async def CreateOntologySchemeDocument(self, req, metadata=None):
+            raise err
+
+    with pytest.raises(LoomcycleError) as ei:
+        await _client(_Refusing()).create_ontology_scheme_document("topics")
+    assert ei.value.reason == reason
+    assert ei.value.fingerprint == fingerprint

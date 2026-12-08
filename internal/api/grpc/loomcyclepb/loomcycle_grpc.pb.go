@@ -38,110 +38,111 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Loomcycle_Run_FullMethodName                   = "/loomcycle.v1.Loomcycle/Run"
-	Loomcycle_Continue_FullMethodName              = "/loomcycle.v1.Loomcycle/Continue"
-	Loomcycle_SpawnRunBatch_FullMethodName         = "/loomcycle.v1.Loomcycle/SpawnRunBatch"
-	Loomcycle_CompactRun_FullMethodName            = "/loomcycle.v1.Loomcycle/CompactRun"
-	Loomcycle_DeleteRunTree_FullMethodName         = "/loomcycle.v1.Loomcycle/DeleteRunTree"
-	Loomcycle_CreateConfiguredRun_FullMethodName   = "/loomcycle.v1.Loomcycle/CreateConfiguredRun"
-	Loomcycle_UpdateConfiguredRun_FullMethodName   = "/loomcycle.v1.Loomcycle/UpdateConfiguredRun"
-	Loomcycle_StartConfiguredRun_FullMethodName    = "/loomcycle.v1.Loomcycle/StartConfiguredRun"
-	Loomcycle_DeleteConfiguredRun_FullMethodName   = "/loomcycle.v1.Loomcycle/DeleteConfiguredRun"
-	Loomcycle_DirectoryUsers_FullMethodName        = "/loomcycle.v1.Loomcycle/DirectoryUsers"
-	Loomcycle_DirectoryInspect_FullMethodName      = "/loomcycle.v1.Loomcycle/DirectoryInspect"
-	Loomcycle_DirectoryTenants_FullMethodName      = "/loomcycle.v1.Loomcycle/DirectoryTenants"
-	Loomcycle_ErasureReport_FullMethodName         = "/loomcycle.v1.Loomcycle/ErasureReport"
-	Loomcycle_ListUserAppSignIns_FullMethodName    = "/loomcycle.v1.Loomcycle/ListUserAppSignIns"
-	Loomcycle_EndUserAppSignIn_FullMethodName      = "/loomcycle.v1.Loomcycle/EndUserAppSignIn"
-	Loomcycle_ListMyAppSignIns_FullMethodName      = "/loomcycle.v1.Loomcycle/ListMyAppSignIns"
-	Loomcycle_EndMyAppSignIn_FullMethodName        = "/loomcycle.v1.Loomcycle/EndMyAppSignIn"
-	Loomcycle_ErasureExecute_FullMethodName        = "/loomcycle.v1.Loomcycle/ErasureExecute"
-	Loomcycle_ReplaySession_FullMethodName         = "/loomcycle.v1.Loomcycle/ReplaySession"
-	Loomcycle_RunInput_FullMethodName              = "/loomcycle.v1.Loomcycle/RunInput"
-	Loomcycle_PutInboxFile_FullMethodName          = "/loomcycle.v1.Loomcycle/PutInboxFile"
-	Loomcycle_RetuneRun_FullMethodName             = "/loomcycle.v1.Loomcycle/RetuneRun"
-	Loomcycle_CancelTurn_FullMethodName            = "/loomcycle.v1.Loomcycle/CancelTurn"
-	Loomcycle_ReviewRun_FullMethodName             = "/loomcycle.v1.Loomcycle/ReviewRun"
-	Loomcycle_ResolveInterrupt_FullMethodName      = "/loomcycle.v1.Loomcycle/ResolveInterrupt"
-	Loomcycle_StreamRun_FullMethodName             = "/loomcycle.v1.Loomcycle/StreamRun"
-	Loomcycle_GetTranscript_FullMethodName         = "/loomcycle.v1.Loomcycle/GetTranscript"
-	Loomcycle_GetAgent_FullMethodName              = "/loomcycle.v1.Loomcycle/GetAgent"
-	Loomcycle_GetRun_FullMethodName                = "/loomcycle.v1.Loomcycle/GetRun"
-	Loomcycle_CancelAgent_FullMethodName           = "/loomcycle.v1.Loomcycle/CancelAgent"
-	Loomcycle_ListUserAgents_FullMethodName        = "/loomcycle.v1.Loomcycle/ListUserAgents"
-	Loomcycle_ListWalkRuns_FullMethodName          = "/loomcycle.v1.Loomcycle/ListWalkRuns"
-	Loomcycle_ListChildRuns_FullMethodName         = "/loomcycle.v1.Loomcycle/ListChildRuns"
-	Loomcycle_UsageReport_FullMethodName           = "/loomcycle.v1.Loomcycle/UsageReport"
-	Loomcycle_TokenLimit_FullMethodName            = "/loomcycle.v1.Loomcycle/TokenLimit"
-	Loomcycle_RetentionOverride_FullMethodName     = "/loomcycle.v1.Loomcycle/RetentionOverride"
-	Loomcycle_TenantTelemetry_FullMethodName       = "/loomcycle.v1.Loomcycle/TenantTelemetry"
-	Loomcycle_MergeSubjects_FullMethodName         = "/loomcycle.v1.Loomcycle/MergeSubjects"
-	Loomcycle_BindSubjectPrincipal_FullMethodName  = "/loomcycle.v1.Loomcycle/BindSubjectPrincipal"
-	Loomcycle_PlanOntology_FullMethodName          = "/loomcycle.v1.Loomcycle/PlanOntology"
-	Loomcycle_ApplyOntologyRollback_FullMethodName = "/loomcycle.v1.Loomcycle/ApplyOntologyRollback"
-	Loomcycle_AcceptOntologyChange_FullMethodName  = "/loomcycle.v1.Loomcycle/AcceptOntologyChange"
-	Loomcycle_MoveOntologyScheme_FullMethodName    = "/loomcycle.v1.Loomcycle/MoveOntologyScheme"
-	Loomcycle_ListOntologyReleases_FullMethodName  = "/loomcycle.v1.Loomcycle/ListOntologyReleases"
-	Loomcycle_DiffOntologyReleases_FullMethodName  = "/loomcycle.v1.Loomcycle/DiffOntologyReleases"
-	Loomcycle_GetOntologyJob_FullMethodName        = "/loomcycle.v1.Loomcycle/GetOntologyJob"
-	Loomcycle_ResumeOntologyJob_FullMethodName     = "/loomcycle.v1.Loomcycle/ResumeOntologyJob"
-	Loomcycle_ListReviewQueue_FullMethodName       = "/loomcycle.v1.Loomcycle/ListReviewQueue"
-	Loomcycle_RuleStatements_FullMethodName        = "/loomcycle.v1.Loomcycle/RuleStatements"
-	Loomcycle_RevertRuling_FullMethodName          = "/loomcycle.v1.Loomcycle/RevertRuling"
-	Loomcycle_ListRulings_FullMethodName           = "/loomcycle.v1.Loomcycle/ListRulings"
-	Loomcycle_ApplyReviewPolicy_FullMethodName     = "/loomcycle.v1.Loomcycle/ApplyReviewPolicy"
-	Loomcycle_Decide_FullMethodName                = "/loomcycle.v1.Loomcycle/Decide"
-	Loomcycle_ListDecisionModels_FullMethodName    = "/loomcycle.v1.Loomcycle/ListDecisionModels"
-	Loomcycle_Calc_FullMethodName                  = "/loomcycle.v1.Loomcycle/Calc"
-	Loomcycle_Health_FullMethodName                = "/loomcycle.v1.Loomcycle/Health"
-	Loomcycle_Config_FullMethodName                = "/loomcycle.v1.Loomcycle/Config"
-	Loomcycle_PauseRuntime_FullMethodName          = "/loomcycle.v1.Loomcycle/PauseRuntime"
-	Loomcycle_ResumeRuntime_FullMethodName         = "/loomcycle.v1.Loomcycle/ResumeRuntime"
-	Loomcycle_GetRuntimeState_FullMethodName       = "/loomcycle.v1.Loomcycle/GetRuntimeState"
-	Loomcycle_ResolveProbe_FullMethodName          = "/loomcycle.v1.Loomcycle/ResolveProbe"
-	Loomcycle_CreateSnapshot_FullMethodName        = "/loomcycle.v1.Loomcycle/CreateSnapshot"
-	Loomcycle_ListSnapshots_FullMethodName         = "/loomcycle.v1.Loomcycle/ListSnapshots"
-	Loomcycle_GetSnapshot_FullMethodName           = "/loomcycle.v1.Loomcycle/GetSnapshot"
-	Loomcycle_ExportSnapshot_FullMethodName        = "/loomcycle.v1.Loomcycle/ExportSnapshot"
-	Loomcycle_RestoreSnapshot_FullMethodName       = "/loomcycle.v1.Loomcycle/RestoreSnapshot"
-	Loomcycle_DeleteSnapshot_FullMethodName        = "/loomcycle.v1.Loomcycle/DeleteSnapshot"
-	Loomcycle_AgentDef_FullMethodName              = "/loomcycle.v1.Loomcycle/AgentDef"
-	Loomcycle_SkillDef_FullMethodName              = "/loomcycle.v1.Loomcycle/SkillDef"
-	Loomcycle_MCPServerDef_FullMethodName          = "/loomcycle.v1.Loomcycle/MCPServerDef"
-	Loomcycle_ScheduleDef_FullMethodName           = "/loomcycle.v1.Loomcycle/ScheduleDef"
-	Loomcycle_A2AServerCardDef_FullMethodName      = "/loomcycle.v1.Loomcycle/A2AServerCardDef"
-	Loomcycle_A2AAgentDef_FullMethodName           = "/loomcycle.v1.Loomcycle/A2AAgentDef"
-	Loomcycle_WebhookDef_FullMethodName            = "/loomcycle.v1.Loomcycle/WebhookDef"
-	Loomcycle_MemoryBackendDef_FullMethodName      = "/loomcycle.v1.Loomcycle/MemoryBackendDef"
-	Loomcycle_DocumentSourceDef_FullMethodName     = "/loomcycle.v1.Loomcycle/DocumentSourceDef"
-	Loomcycle_ClientDef_FullMethodName             = "/loomcycle.v1.Loomcycle/ClientDef"
-	Loomcycle_OperatorTokenDef_FullMethodName      = "/loomcycle.v1.Loomcycle/OperatorTokenDef"
-	Loomcycle_VolumeDef_FullMethodName             = "/loomcycle.v1.Loomcycle/VolumeDef"
-	Loomcycle_EgressRouteDef_FullMethodName        = "/loomcycle.v1.Loomcycle/EgressRouteDef"
-	Loomcycle_TeamDef_FullMethodName               = "/loomcycle.v1.Loomcycle/TeamDef"
-	Loomcycle_HookDef_FullMethodName               = "/loomcycle.v1.Loomcycle/HookDef"
-	Loomcycle_Path_FullMethodName                  = "/loomcycle.v1.Loomcycle/Path"
-	Loomcycle_Document_FullMethodName              = "/loomcycle.v1.Loomcycle/Document"
-	Loomcycle_CredentialDef_FullMethodName         = "/loomcycle.v1.Loomcycle/CredentialDef"
-	Loomcycle_Crypto_FullMethodName                = "/loomcycle.v1.Loomcycle/Crypto"
-	Loomcycle_GroupDef_FullMethodName              = "/loomcycle.v1.Loomcycle/GroupDef"
-	Loomcycle_AclDef_FullMethodName                = "/loomcycle.v1.Loomcycle/AclDef"
-	Loomcycle_AclBinding_FullMethodName            = "/loomcycle.v1.Loomcycle/AclBinding"
-	Loomcycle_Authz_FullMethodName                 = "/loomcycle.v1.Loomcycle/Authz"
-	Loomcycle_History_FullMethodName               = "/loomcycle.v1.Loomcycle/History"
-	Loomcycle_Evaluation_FullMethodName            = "/loomcycle.v1.Loomcycle/Evaluation"
-	Loomcycle_Memory_FullMethodName                = "/loomcycle.v1.Loomcycle/Memory"
-	Loomcycle_ListChannels_FullMethodName          = "/loomcycle.v1.Loomcycle/ListChannels"
-	Loomcycle_StreamUserRunStates_FullMethodName   = "/loomcycle.v1.Loomcycle/StreamUserRunStates"
-	Loomcycle_PublishChannel_FullMethodName        = "/loomcycle.v1.Loomcycle/PublishChannel"
-	Loomcycle_SubscribeChannel_FullMethodName      = "/loomcycle.v1.Loomcycle/SubscribeChannel"
-	Loomcycle_PeekChannel_FullMethodName           = "/loomcycle.v1.Loomcycle/PeekChannel"
-	Loomcycle_AckChannel_FullMethodName            = "/loomcycle.v1.Loomcycle/AckChannel"
-	Loomcycle_ListTeamChannels_FullMethodName      = "/loomcycle.v1.Loomcycle/ListTeamChannels"
-	Loomcycle_PeekTeamChannel_FullMethodName       = "/loomcycle.v1.Loomcycle/PeekTeamChannel"
-	Loomcycle_ReleaseTeamChannel_FullMethodName    = "/loomcycle.v1.Loomcycle/ReleaseTeamChannel"
-	Loomcycle_AwaitChannels_FullMethodName         = "/loomcycle.v1.Loomcycle/AwaitChannels"
-	Loomcycle_BroadcastChannels_FullMethodName     = "/loomcycle.v1.Loomcycle/BroadcastChannels"
+	Loomcycle_Run_FullMethodName                          = "/loomcycle.v1.Loomcycle/Run"
+	Loomcycle_Continue_FullMethodName                     = "/loomcycle.v1.Loomcycle/Continue"
+	Loomcycle_SpawnRunBatch_FullMethodName                = "/loomcycle.v1.Loomcycle/SpawnRunBatch"
+	Loomcycle_CompactRun_FullMethodName                   = "/loomcycle.v1.Loomcycle/CompactRun"
+	Loomcycle_DeleteRunTree_FullMethodName                = "/loomcycle.v1.Loomcycle/DeleteRunTree"
+	Loomcycle_CreateConfiguredRun_FullMethodName          = "/loomcycle.v1.Loomcycle/CreateConfiguredRun"
+	Loomcycle_UpdateConfiguredRun_FullMethodName          = "/loomcycle.v1.Loomcycle/UpdateConfiguredRun"
+	Loomcycle_StartConfiguredRun_FullMethodName           = "/loomcycle.v1.Loomcycle/StartConfiguredRun"
+	Loomcycle_DeleteConfiguredRun_FullMethodName          = "/loomcycle.v1.Loomcycle/DeleteConfiguredRun"
+	Loomcycle_DirectoryUsers_FullMethodName               = "/loomcycle.v1.Loomcycle/DirectoryUsers"
+	Loomcycle_DirectoryInspect_FullMethodName             = "/loomcycle.v1.Loomcycle/DirectoryInspect"
+	Loomcycle_DirectoryTenants_FullMethodName             = "/loomcycle.v1.Loomcycle/DirectoryTenants"
+	Loomcycle_ErasureReport_FullMethodName                = "/loomcycle.v1.Loomcycle/ErasureReport"
+	Loomcycle_ListUserAppSignIns_FullMethodName           = "/loomcycle.v1.Loomcycle/ListUserAppSignIns"
+	Loomcycle_EndUserAppSignIn_FullMethodName             = "/loomcycle.v1.Loomcycle/EndUserAppSignIn"
+	Loomcycle_ListMyAppSignIns_FullMethodName             = "/loomcycle.v1.Loomcycle/ListMyAppSignIns"
+	Loomcycle_EndMyAppSignIn_FullMethodName               = "/loomcycle.v1.Loomcycle/EndMyAppSignIn"
+	Loomcycle_ErasureExecute_FullMethodName               = "/loomcycle.v1.Loomcycle/ErasureExecute"
+	Loomcycle_ReplaySession_FullMethodName                = "/loomcycle.v1.Loomcycle/ReplaySession"
+	Loomcycle_RunInput_FullMethodName                     = "/loomcycle.v1.Loomcycle/RunInput"
+	Loomcycle_PutInboxFile_FullMethodName                 = "/loomcycle.v1.Loomcycle/PutInboxFile"
+	Loomcycle_RetuneRun_FullMethodName                    = "/loomcycle.v1.Loomcycle/RetuneRun"
+	Loomcycle_CancelTurn_FullMethodName                   = "/loomcycle.v1.Loomcycle/CancelTurn"
+	Loomcycle_ReviewRun_FullMethodName                    = "/loomcycle.v1.Loomcycle/ReviewRun"
+	Loomcycle_ResolveInterrupt_FullMethodName             = "/loomcycle.v1.Loomcycle/ResolveInterrupt"
+	Loomcycle_StreamRun_FullMethodName                    = "/loomcycle.v1.Loomcycle/StreamRun"
+	Loomcycle_GetTranscript_FullMethodName                = "/loomcycle.v1.Loomcycle/GetTranscript"
+	Loomcycle_GetAgent_FullMethodName                     = "/loomcycle.v1.Loomcycle/GetAgent"
+	Loomcycle_GetRun_FullMethodName                       = "/loomcycle.v1.Loomcycle/GetRun"
+	Loomcycle_CancelAgent_FullMethodName                  = "/loomcycle.v1.Loomcycle/CancelAgent"
+	Loomcycle_ListUserAgents_FullMethodName               = "/loomcycle.v1.Loomcycle/ListUserAgents"
+	Loomcycle_ListWalkRuns_FullMethodName                 = "/loomcycle.v1.Loomcycle/ListWalkRuns"
+	Loomcycle_ListChildRuns_FullMethodName                = "/loomcycle.v1.Loomcycle/ListChildRuns"
+	Loomcycle_UsageReport_FullMethodName                  = "/loomcycle.v1.Loomcycle/UsageReport"
+	Loomcycle_TokenLimit_FullMethodName                   = "/loomcycle.v1.Loomcycle/TokenLimit"
+	Loomcycle_RetentionOverride_FullMethodName            = "/loomcycle.v1.Loomcycle/RetentionOverride"
+	Loomcycle_TenantTelemetry_FullMethodName              = "/loomcycle.v1.Loomcycle/TenantTelemetry"
+	Loomcycle_MergeSubjects_FullMethodName                = "/loomcycle.v1.Loomcycle/MergeSubjects"
+	Loomcycle_BindSubjectPrincipal_FullMethodName         = "/loomcycle.v1.Loomcycle/BindSubjectPrincipal"
+	Loomcycle_PlanOntology_FullMethodName                 = "/loomcycle.v1.Loomcycle/PlanOntology"
+	Loomcycle_ApplyOntologyRollback_FullMethodName        = "/loomcycle.v1.Loomcycle/ApplyOntologyRollback"
+	Loomcycle_AcceptOntologyChange_FullMethodName         = "/loomcycle.v1.Loomcycle/AcceptOntologyChange"
+	Loomcycle_MoveOntologyScheme_FullMethodName           = "/loomcycle.v1.Loomcycle/MoveOntologyScheme"
+	Loomcycle_CreateOntologySchemeDocument_FullMethodName = "/loomcycle.v1.Loomcycle/CreateOntologySchemeDocument"
+	Loomcycle_ListOntologyReleases_FullMethodName         = "/loomcycle.v1.Loomcycle/ListOntologyReleases"
+	Loomcycle_DiffOntologyReleases_FullMethodName         = "/loomcycle.v1.Loomcycle/DiffOntologyReleases"
+	Loomcycle_GetOntologyJob_FullMethodName               = "/loomcycle.v1.Loomcycle/GetOntologyJob"
+	Loomcycle_ResumeOntologyJob_FullMethodName            = "/loomcycle.v1.Loomcycle/ResumeOntologyJob"
+	Loomcycle_ListReviewQueue_FullMethodName              = "/loomcycle.v1.Loomcycle/ListReviewQueue"
+	Loomcycle_RuleStatements_FullMethodName               = "/loomcycle.v1.Loomcycle/RuleStatements"
+	Loomcycle_RevertRuling_FullMethodName                 = "/loomcycle.v1.Loomcycle/RevertRuling"
+	Loomcycle_ListRulings_FullMethodName                  = "/loomcycle.v1.Loomcycle/ListRulings"
+	Loomcycle_ApplyReviewPolicy_FullMethodName            = "/loomcycle.v1.Loomcycle/ApplyReviewPolicy"
+	Loomcycle_Decide_FullMethodName                       = "/loomcycle.v1.Loomcycle/Decide"
+	Loomcycle_ListDecisionModels_FullMethodName           = "/loomcycle.v1.Loomcycle/ListDecisionModels"
+	Loomcycle_Calc_FullMethodName                         = "/loomcycle.v1.Loomcycle/Calc"
+	Loomcycle_Health_FullMethodName                       = "/loomcycle.v1.Loomcycle/Health"
+	Loomcycle_Config_FullMethodName                       = "/loomcycle.v1.Loomcycle/Config"
+	Loomcycle_PauseRuntime_FullMethodName                 = "/loomcycle.v1.Loomcycle/PauseRuntime"
+	Loomcycle_ResumeRuntime_FullMethodName                = "/loomcycle.v1.Loomcycle/ResumeRuntime"
+	Loomcycle_GetRuntimeState_FullMethodName              = "/loomcycle.v1.Loomcycle/GetRuntimeState"
+	Loomcycle_ResolveProbe_FullMethodName                 = "/loomcycle.v1.Loomcycle/ResolveProbe"
+	Loomcycle_CreateSnapshot_FullMethodName               = "/loomcycle.v1.Loomcycle/CreateSnapshot"
+	Loomcycle_ListSnapshots_FullMethodName                = "/loomcycle.v1.Loomcycle/ListSnapshots"
+	Loomcycle_GetSnapshot_FullMethodName                  = "/loomcycle.v1.Loomcycle/GetSnapshot"
+	Loomcycle_ExportSnapshot_FullMethodName               = "/loomcycle.v1.Loomcycle/ExportSnapshot"
+	Loomcycle_RestoreSnapshot_FullMethodName              = "/loomcycle.v1.Loomcycle/RestoreSnapshot"
+	Loomcycle_DeleteSnapshot_FullMethodName               = "/loomcycle.v1.Loomcycle/DeleteSnapshot"
+	Loomcycle_AgentDef_FullMethodName                     = "/loomcycle.v1.Loomcycle/AgentDef"
+	Loomcycle_SkillDef_FullMethodName                     = "/loomcycle.v1.Loomcycle/SkillDef"
+	Loomcycle_MCPServerDef_FullMethodName                 = "/loomcycle.v1.Loomcycle/MCPServerDef"
+	Loomcycle_ScheduleDef_FullMethodName                  = "/loomcycle.v1.Loomcycle/ScheduleDef"
+	Loomcycle_A2AServerCardDef_FullMethodName             = "/loomcycle.v1.Loomcycle/A2AServerCardDef"
+	Loomcycle_A2AAgentDef_FullMethodName                  = "/loomcycle.v1.Loomcycle/A2AAgentDef"
+	Loomcycle_WebhookDef_FullMethodName                   = "/loomcycle.v1.Loomcycle/WebhookDef"
+	Loomcycle_MemoryBackendDef_FullMethodName             = "/loomcycle.v1.Loomcycle/MemoryBackendDef"
+	Loomcycle_DocumentSourceDef_FullMethodName            = "/loomcycle.v1.Loomcycle/DocumentSourceDef"
+	Loomcycle_ClientDef_FullMethodName                    = "/loomcycle.v1.Loomcycle/ClientDef"
+	Loomcycle_OperatorTokenDef_FullMethodName             = "/loomcycle.v1.Loomcycle/OperatorTokenDef"
+	Loomcycle_VolumeDef_FullMethodName                    = "/loomcycle.v1.Loomcycle/VolumeDef"
+	Loomcycle_EgressRouteDef_FullMethodName               = "/loomcycle.v1.Loomcycle/EgressRouteDef"
+	Loomcycle_TeamDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/TeamDef"
+	Loomcycle_HookDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/HookDef"
+	Loomcycle_Path_FullMethodName                         = "/loomcycle.v1.Loomcycle/Path"
+	Loomcycle_Document_FullMethodName                     = "/loomcycle.v1.Loomcycle/Document"
+	Loomcycle_CredentialDef_FullMethodName                = "/loomcycle.v1.Loomcycle/CredentialDef"
+	Loomcycle_Crypto_FullMethodName                       = "/loomcycle.v1.Loomcycle/Crypto"
+	Loomcycle_GroupDef_FullMethodName                     = "/loomcycle.v1.Loomcycle/GroupDef"
+	Loomcycle_AclDef_FullMethodName                       = "/loomcycle.v1.Loomcycle/AclDef"
+	Loomcycle_AclBinding_FullMethodName                   = "/loomcycle.v1.Loomcycle/AclBinding"
+	Loomcycle_Authz_FullMethodName                        = "/loomcycle.v1.Loomcycle/Authz"
+	Loomcycle_History_FullMethodName                      = "/loomcycle.v1.Loomcycle/History"
+	Loomcycle_Evaluation_FullMethodName                   = "/loomcycle.v1.Loomcycle/Evaluation"
+	Loomcycle_Memory_FullMethodName                       = "/loomcycle.v1.Loomcycle/Memory"
+	Loomcycle_ListChannels_FullMethodName                 = "/loomcycle.v1.Loomcycle/ListChannels"
+	Loomcycle_StreamUserRunStates_FullMethodName          = "/loomcycle.v1.Loomcycle/StreamUserRunStates"
+	Loomcycle_PublishChannel_FullMethodName               = "/loomcycle.v1.Loomcycle/PublishChannel"
+	Loomcycle_SubscribeChannel_FullMethodName             = "/loomcycle.v1.Loomcycle/SubscribeChannel"
+	Loomcycle_PeekChannel_FullMethodName                  = "/loomcycle.v1.Loomcycle/PeekChannel"
+	Loomcycle_AckChannel_FullMethodName                   = "/loomcycle.v1.Loomcycle/AckChannel"
+	Loomcycle_ListTeamChannels_FullMethodName             = "/loomcycle.v1.Loomcycle/ListTeamChannels"
+	Loomcycle_PeekTeamChannel_FullMethodName              = "/loomcycle.v1.Loomcycle/PeekTeamChannel"
+	Loomcycle_ReleaseTeamChannel_FullMethodName           = "/loomcycle.v1.Loomcycle/ReleaseTeamChannel"
+	Loomcycle_AwaitChannels_FullMethodName                = "/loomcycle.v1.Loomcycle/AwaitChannels"
+	Loomcycle_BroadcastChannels_FullMethodName            = "/loomcycle.v1.Loomcycle/BroadcastChannels"
 )
 
 // LoomcycleClient is the client API for Loomcycle service.
@@ -521,6 +522,26 @@ type LoomcycleClient interface {
 	//
 	// Mirrors POST /v1/_ontology/schemes/move.
 	MoveOntologyScheme(ctx context.Context, in *MoveOntologySchemeRequest, opts ...grpc.CallOption) (*MoveOntologySchemeResponse, error)
+	// CreateOntologySchemeDocument gives an empty scheme of the tenant ontology
+	// a scheme document (RFC GM P1.5): it creates an empty tenant document and
+	// writes `@document <id>` into the scheme's entry through the ontology's
+	// own guards (the plan gate, @locked, the peer-binding refusal), deleting
+	// the document again when that write is refused. A scheme with concepts
+	// or any chunk under its entry is refused; MoveOntologyScheme moves those.
+	//
+	// Operator-only, as MoveOntologyScheme. A refusal carries a
+	// google.rpc.ErrorInfo whose reason is the code HTTP returns, and left no
+	// document: scheme_not_found (NOT_FOUND); scheme_retired,
+	// scheme_has_document, scheme_not_empty, entry_locked,
+	// entry_write_refused, and plan_required / plan_stale (FAILED_PRECONDITION;
+	// on the last two the metadata's `fingerprint` is the ontology's current
+	// one, to send back as plan_fingerprint); invalid_body and
+	// document_refused, a title or path create_document refused
+	// (INVALID_ARGUMENT); forbidden (PERMISSION_DENIED); ontology_unavailable
+	// (UNAVAILABLE); ontology_write_failed (INTERNAL).
+	//
+	// Mirrors POST /v1/_ontology/schemes/document.
+	CreateOntologySchemeDocument(ctx context.Context, in *CreateOntologySchemeDocumentRequest, opts ...grpc.CallOption) (*CreateOntologySchemeDocumentResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -1457,6 +1478,16 @@ func (c *loomcycleClient) MoveOntologyScheme(ctx context.Context, in *MoveOntolo
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MoveOntologySchemeResponse)
 	err := c.cc.Invoke(ctx, Loomcycle_MoveOntologyScheme_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *loomcycleClient) CreateOntologySchemeDocument(ctx context.Context, in *CreateOntologySchemeDocumentRequest, opts ...grpc.CallOption) (*CreateOntologySchemeDocumentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateOntologySchemeDocumentResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_CreateOntologySchemeDocument_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2459,6 +2490,26 @@ type LoomcycleServer interface {
 	//
 	// Mirrors POST /v1/_ontology/schemes/move.
 	MoveOntologyScheme(context.Context, *MoveOntologySchemeRequest) (*MoveOntologySchemeResponse, error)
+	// CreateOntologySchemeDocument gives an empty scheme of the tenant ontology
+	// a scheme document (RFC GM P1.5): it creates an empty tenant document and
+	// writes `@document <id>` into the scheme's entry through the ontology's
+	// own guards (the plan gate, @locked, the peer-binding refusal), deleting
+	// the document again when that write is refused. A scheme with concepts
+	// or any chunk under its entry is refused; MoveOntologyScheme moves those.
+	//
+	// Operator-only, as MoveOntologyScheme. A refusal carries a
+	// google.rpc.ErrorInfo whose reason is the code HTTP returns, and left no
+	// document: scheme_not_found (NOT_FOUND); scheme_retired,
+	// scheme_has_document, scheme_not_empty, entry_locked,
+	// entry_write_refused, and plan_required / plan_stale (FAILED_PRECONDITION;
+	// on the last two the metadata's `fingerprint` is the ontology's current
+	// one, to send back as plan_fingerprint); invalid_body and
+	// document_refused, a title or path create_document refused
+	// (INVALID_ARGUMENT); forbidden (PERMISSION_DENIED); ontology_unavailable
+	// (UNAVAILABLE); ontology_write_failed (INTERNAL).
+	//
+	// Mirrors POST /v1/_ontology/schemes/document.
+	CreateOntologySchemeDocument(context.Context, *CreateOntologySchemeDocumentRequest) (*CreateOntologySchemeDocumentResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -3060,6 +3111,9 @@ func (UnimplementedLoomcycleServer) AcceptOntologyChange(context.Context, *Accep
 }
 func (UnimplementedLoomcycleServer) MoveOntologyScheme(context.Context, *MoveOntologySchemeRequest) (*MoveOntologySchemeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MoveOntologyScheme not implemented")
+}
+func (UnimplementedLoomcycleServer) CreateOntologySchemeDocument(context.Context, *CreateOntologySchemeDocumentRequest) (*CreateOntologySchemeDocumentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateOntologySchemeDocument not implemented")
 }
 func (UnimplementedLoomcycleServer) ListOntologyReleases(context.Context, *ListOntologyReleasesRequest) (*ListOntologyReleasesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOntologyReleases not implemented")
@@ -3996,6 +4050,24 @@ func _Loomcycle_MoveOntologyScheme_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).MoveOntologyScheme(ctx, req.(*MoveOntologySchemeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_CreateOntologySchemeDocument_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateOntologySchemeDocumentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).CreateOntologySchemeDocument(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_CreateOntologySchemeDocument_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).CreateOntologySchemeDocument(ctx, req.(*CreateOntologySchemeDocumentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5249,6 +5321,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "MoveOntologyScheme",
 			Handler:    _Loomcycle_MoveOntologyScheme_Handler,
+		},
+		{
+			MethodName: "CreateOntologySchemeDocument",
+			Handler:    _Loomcycle_CreateOntologySchemeDocument_Handler,
 		},
 		{
 			MethodName: "ListOntologyReleases",

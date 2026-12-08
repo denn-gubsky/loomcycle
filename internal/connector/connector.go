@@ -290,6 +290,16 @@ type Connector interface {
 	// /v1/_ontology/schemes/move.
 	MoveOntologyScheme(ctx context.Context, req MoveOntologySchemeRequest) (MoveOntologySchemeResult, error)
 
+	// CreateOntologySchemeDocument gives an empty scheme of the tenant ontology
+	// a scheme document (RFC GM P1.5, plan question 3): it creates an empty
+	// tenant document and writes `@document <id>` into the scheme's entry
+	// through the ontology's own guards (the plan gate, the lock, the
+	// peer-binding refusal), deleting the document again when that write is
+	// refused. Operator-only on every transport. A refused call is an
+	// *OntologySchemeDocumentRefusal and left no document. Reachable via POST
+	// /v1/_ontology/schemes/document.
+	CreateOntologySchemeDocument(ctx context.Context, req CreateOntologySchemeDocumentRequest) (CreateOntologySchemeDocumentResult, error)
+
 	// AcceptOntologyChange accepts an open change or retire proposal of the
 	// tenant ontology (RFC GQ P4.2, its transports in P7.5): the change is
 	// applied to the entry it names through the ontology's own guards,

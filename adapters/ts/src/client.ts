@@ -102,6 +102,7 @@ import type {
   OntologySchemeConceptsPage,
   ApplyOntologyRollbackResult,
   MoveOntologySchemeResult,
+  CreateOntologySchemeDocumentResult,
   AcceptOntologyChangeResult,
   Agent,
   AgentEvent,
@@ -1434,6 +1435,47 @@ export class LoomcycleClient {
     return postJSON<MoveOntologySchemeResult>(
       this.ctx,
       `/v1/_ontology/schemes/move${q}`,
+      body,
+      opts,
+    );
+  }
+
+  /**
+   * Give an empty scheme of the tenant ontology a scheme document (RFC GM
+   * P1.5): an empty tenant document is created and `@document <id>` written
+   * into the scheme's entry through the ontology's own guards (the plan gate,
+   * `@locked`, the peer-binding refusal); a refused write deletes the document
+   * again. `scheme` is the name of an in-force scheme with no concepts and no
+   * chunk under its entry ({@link moveOntologyScheme} moves one that has
+   * them). `title` defaults to `"<scheme> concepts"`, `path` to the ontology
+   * document's Path name plus `-schemes/<scheme>`; `planFingerprint` is a
+   * plan's fingerprint, for a scheme something rests on. Mirrors POST
+   * /v1/_ontology/schemes/document, and the gRPC CreateOntologySchemeDocument
+   * RPC.
+   *
+   * For an admin or a tenant operator only; `tenant` is honored only for an
+   * admin token. A refusal left no document and throws with the server's
+   * code: `scheme_not_found` (404); `scheme_retired`, `scheme_has_document`,
+   * `scheme_not_empty`, `entry_locked`, `entry_write_refused` (409);
+   * `plan_required` / `plan_stale` (409; the error's `bodyText` parses as
+   * {@link OntologySchemeDocumentPlanRefusal}, its `fingerprint` the current
+   * one to send back); `invalid_body` (400), `forbidden` (403),
+   * `document_refused` (422, the title or path), `ontology_unavailable` (503).
+   */
+  async createOntologySchemeDocument(
+    scheme: string,
+    opts?: { title?: string; path?: string; planFingerprint?: string; tenant?: string; signal?: AbortSignal },
+  ): Promise<CreateOntologySchemeDocumentResult> {
+    const q = opts?.tenant !== undefined
+      ? `?tenant=${encodeURIComponent(opts.tenant)}`
+      : "";
+    const body: Record<string, unknown> = { scheme };
+    if (opts?.title) body.title = opts.title;
+    if (opts?.path) body.path = opts.path;
+    if (opts?.planFingerprint) body.fingerprint = opts.planFingerprint;
+    return postJSON<CreateOntologySchemeDocumentResult>(
+      this.ctx,
+      `/v1/_ontology/schemes/document${q}`,
       body,
       opts,
     );

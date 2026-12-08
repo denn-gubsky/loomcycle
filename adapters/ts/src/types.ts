@@ -2645,6 +2645,27 @@ export interface OntologySchemeMovePlanRefusal {
   plan: PlanOntologyResult;
 }
 
+/** Result of {@link LoomcycleClient.createOntologySchemeDocument}: the scheme
+ *  document made for an empty scheme (RFC GM P1.5). */
+export interface CreateOntologySchemeDocumentResult {
+  scheme: string;
+  /** The new, empty tenant document the scheme's entry now names. */
+  document_id: string;
+  /** Its Path name. */
+  path: string;
+  /** The ontology's content version after the reference was written. */
+  content_version?: string;
+}
+
+/** The 409 body of a scheme document refused `plan_required` or
+ *  `plan_stale` (the thrown error's `bodyText`, parsed): the ontology's
+ *  current fingerprint, to send back as `planFingerprint`. */
+export interface OntologySchemeDocumentPlanRefusal {
+  code: "plan_required" | "plan_stale";
+  error: string;
+  fingerprint: string;
+}
+
 /** Result of {@link LoomcycleClient.rollbackOntology}. */
 export interface ApplyOntologyRollbackResult {
   tenant: string;

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { LoomcycleError, SessionBusyError } from "../src/index.js";
-import type { OntologySchemeMovePlanRefusal, OntologyTagMove, PlanOntologyResult } from "../src/index.js";
+import type { OntologySchemeDocumentPlanRefusal, OntologySchemeMovePlanRefusal, OntologyTagMove, PlanOntologyResult } from "../src/index.js";
 import { jsonResponse, makeClient } from "./helpers.js";
 
 const result = {
@@ -704,6 +704,69 @@ describe("ontology scheme move", () => {
   ])("moveOntologyScheme throws %i %s", async (status, code) => {
     const { client } = makeClient([jsonResponse({ code, error: "refused" }, status)]);
     const err = await client.moveOntologyScheme("Topics", "inline").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LoomcycleError);
+    expect((err as LoomcycleError).status).toBe(status);
+    expect((err as LoomcycleError).code).toBe(code);
+  });
+});
+
+describe("ontology scheme document", () => {
+  const made = {
+    scheme: "topics",
+    document_id: "d-new",
+    path: "/ontology-schemes/topics",
+    content_version: "bbbb",
+  };
+
+  it("createOntologySchemeDocument POSTs the scheme, title, path and fingerprint and returns the document typed", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse(made)]);
+    const res = await client.createOntologySchemeDocument("topics", {
+      title: "Topics", path: "/t", planFingerprint: "f".repeat(64), tenant: "globex",
+    });
+    expect(res.document_id).toBe("d-new");
+    expect(res.path).toBe("/ontology-schemes/topics");
+    expect(res.content_version).toBe("bbbb");
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/schemes/document?tenant=globex");
+    expect(call[1]!.method).toBe("POST");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({
+      scheme: "topics", title: "Topics", path: "/t", fingerprint: "f".repeat(64),
+    });
+  });
+
+  it("createOntologySchemeDocument sends only the scheme when nothing else is given", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse(made)]);
+    await client.createOntologySchemeDocument("topics");
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/schemes/document");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ scheme: "topics" });
+  });
+
+  it.each(["plan_required", "plan_stale"])(
+    "createOntologySchemeDocument throws %s with the current fingerprint in its body",
+    async (code) => {
+      const { client } = makeClient([
+        jsonResponse({ code, error: `entry: ${code}`, fingerprint: "e".repeat(64) }, 409),
+      ]);
+      const err = await client.createOntologySchemeDocument("topics").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(LoomcycleError);
+      expect((err as LoomcycleError).status).toBe(409);
+      expect((err as LoomcycleError).code).toBe(code);
+      const body = JSON.parse((err as LoomcycleError).bodyText!) as OntologySchemeDocumentPlanRefusal;
+      expect(body.fingerprint).toBe("e".repeat(64));
+    },
+  );
+
+  it.each([
+    [404, "scheme_not_found"],
+    [409, "scheme_not_empty"],
+    [409, "scheme_has_document"],
+    [400, "invalid_body"],
+    [422, "document_refused"],
+    [403, "forbidden"],
+  ])("createOntologySchemeDocument throws %i %s", async (status, code) => {
+    const { client } = makeClient([jsonResponse({ code, error: "refused" }, status)]);
+    const err = await client.createOntologySchemeDocument("topics").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(LoomcycleError);
     expect((err as LoomcycleError).status).toBe(status);
     expect((err as LoomcycleError).code).toBe(code);
