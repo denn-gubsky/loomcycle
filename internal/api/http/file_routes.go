@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
@@ -176,60 +177,67 @@ func inboxRelPath(p string) (string, bool) {
 // X-Loomcycle-Origin the producer the runtime recorded — or "unknown" when the
 // bytes no longer hash to the record (the run may write to its inbox).
 func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	runID := r.PathValue("run_id")
-	rel, ok := inboxRelPath(r.PathValue("path"))
-	if !ok {
-		writeJSONError(w, http.StatusBadRequest, "bad_request", "the path must name a file inside the run's inbox: documents/a.pdf, with no \"..\", leading \"/\" or hidden segment")
+	d, err := s.openInboxDownload(r.Context(), connector.FileDownloadRequest{
+		RunID: r.PathValue("run_id"), Path: r.PathValue("path"), HeadOnly: r.Method == http.MethodHead,
+	})
+	if err != nil {
+		writeFileDownloadError(w, err)
 		return
 	}
+	defer d.Body.Close()
+	serveDownload(w, r, d)
+}
+
+// openInboxDownload opens one file of the inbox of req.RunID's tree for a
+// caller who may read the run (fileTwinReadableRun), holding the tree until
+// the download's Body is closed. Every transport's inbox download.
+func (s *Server) openInboxDownload(ctx context.Context, req connector.FileDownloadRequest) (*connector.FileDownload, error) {
+	runID := req.RunID
+	rel, ok := inboxRelPath(req.Path)
+	if !ok {
+		return nil, fileDownloadRefused(connector.FileDownloadBadRequest, "bad_request", "the path must name a file inside the run's inbox: documents/a.pdf, with no \"..\", leading \"/\" or hidden segment")
+	}
 	if !validIdent(runID) {
-		writeJSONError(w, http.StatusNotFound, "not_found", fileTwinNotFound(runID).Text)
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadNotFound, "not_found", fileTwinNotFound(runID).Text)
 	}
 	run, res, ok, err := s.fileTwinReadableRun(ctx, runID)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
-		return
+		return nil, err
 	}
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "not_found", res.Text)
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadNotFound, "not_found", res.Text)
 	}
 	box, res, ok := s.fileTwinHoldInbox(ctx, run)
 	if !ok {
 		if res.ErrorInfo != nil && res.ErrorInfo.Category == tools.CategoryTransient {
-			writeJSONError(w, http.StatusServiceUnavailable, "unavailable", res.Text)
-			return
+			return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "unavailable", res.Text)
 		}
-		writeJSONError(w, http.StatusNotFound, "not_found", res.Text)
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadNotFound, "not_found", res.Text)
 	}
-	defer box.release()
+	// Held until the download is closed; released here on any refusal.
+	held := true
+	defer func() {
+		if held {
+			box.release()
+		}
+	}()
 
-	noFile := func() {
-		writeJSONError(w, http.StatusNotFound, "not_found", "file: no file at "+inbox.Ref(rel)+" in run "+run.ID+"'s inbox")
-	}
+	noFile := fileDownloadRefused(connector.FileDownloadNotFound, "not_found", "file: no file at "+inbox.Ref(rel)+" in run "+run.ID+"'s inbox")
 	root, err := os.OpenRoot(box.dir)
 	if err != nil {
-		noFile()
-		return
+		return nil, noFile
 	}
 	defer root.Close()
 	hf, herr := openHashed(root, rel)
 	switch herr {
 	case nil:
 	case errHashedNoFile:
-		noFile()
-		return
+		return nil, noFile
 	case errHashedChanged:
-		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "file: "+inbox.Ref(rel)+" changed while it was read; try again")
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "unavailable", "file: "+inbox.Ref(rel)+" changed while it was read; try again")
 	default:
-		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "file: reading "+inbox.Ref(rel)+" failed; try again")
-		return
+		return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "unavailable", "file: reading "+inbox.Ref(rel)+" failed; try again")
 	}
-	defer hf.f.Close()
 
 	mediaType, origin := inbox.Sniff("", hf.head, path.Base(rel)), "unknown"
 	if tree, live := s.treeSets.liveInbox(box.root); live {
@@ -237,7 +245,8 @@ func (s *Server) handleRunInboxFile(w http.ResponseWriter, r *http.Request) {
 			mediaType, origin = rec.MediaType, rec.Origin
 		}
 	}
-	serveDownload(w, r, hf, path.Base(rel), mediaType, origin)
+	held = false
+	return newFileDownload(hf, path.Base(rel), mediaType, origin, box.release), nil
 }
 
 // hashedFile is one regular file opened through an os.Root and hashed in
@@ -390,23 +399,23 @@ func readHashed(root *os.Root, rel string, copyTo io.Writer) (*hashedFile, error
 	return hf, nil
 }
 
-// serveDownload serves hf as an attachment named base: typed only from
-// inboxDownloadTypes, nosniff, under a sandboxing CSP, never cached, with the
-// hash of the bytes and their recorded origin. Both downloads answer through
-// it, so their headers cannot drift apart.
-func serveDownload(w http.ResponseWriter, r *http.Request, hf *hashedFile, base, mediaType, origin string) {
+// serveDownload serves d as an attachment named d.Name: typed only from
+// inboxDownloadTypes (newFileDownload), nosniff, under a sandboxing CSP,
+// never cached, with the hash of the bytes and their recorded origin. Both
+// downloads answer through it, so their headers cannot drift apart.
+func serveDownload(w http.ResponseWriter, r *http.Request, d *connector.FileDownload) {
 	h := w.Header()
-	h.Set("Content-Type", inboxDownloadType(mediaType))
-	h.Set("Content-Disposition", attachmentDisposition(base))
+	h.Set("Content-Type", inboxDownloadType(d.MediaType))
+	h.Set("Content-Disposition", attachmentDisposition(d.Name))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	h.Set("Cache-Control", "private, no-store")
-	h.Set("ETag", `"`+hf.digest+`"`)
-	h.Set("X-Loomcycle-SHA256", hf.digest)
-	h.Set("X-Loomcycle-Origin", origin)
+	h.Set("ETag", `"`+d.SHA256+`"`)
+	h.Set("X-Loomcycle-SHA256", d.SHA256)
+	h.Set("X-Loomcycle-Origin", d.Origin)
 	// The name is "" so ServeContent never types the response from it: the
 	// Content-Type above is the only one.
-	http.ServeContent(w, r, "", hf.mod, hf.f)
+	http.ServeContent(w, r, "", d.ModTime, d.Body)
 }
 
 // attachmentDisposition is a Content-Disposition that saves the file as name,
