@@ -2737,16 +2737,18 @@ export class LoomcycleClient {
    *  at the gate (`POST /v1/_authgate/{gate}/resets`). A user with an
    *  authenticator still needs a code from it. Completing the reset ends the
    *  user's sessions from the old password and retires its delegated tokens.
-   *  404 `login_not_found` when the user has no login at the gate. */
+   *  404 `login_not_found` when the user has no login at the gate.
+   *  `opts.app` names an app client whose name, logo and accent the reset
+   *  page shows (400 `invalid_app` unless it serves the tenant). */
   async createPasswordReset(
     gate: string,
     subject: string,
-    opts?: { tenant?: string; signal?: AbortSignal },
+    opts?: { tenant?: string; app?: string; signal?: AbortSignal },
   ): Promise<CreatedPasswordReset> {
     return postJSON<CreatedPasswordReset>(
       this.ctx,
       `/v1/_authgate/${encodeURIComponent(gate)}/resets`,
-      withTenant({ subject }, opts?.tenant),
+      withTenant(opts?.app ? { subject, app: opts.app } : { subject }, opts?.tenant),
       { signal: opts?.signal },
     );
   }

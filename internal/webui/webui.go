@@ -44,10 +44,14 @@ type LoginConfig struct {
 	App *LoginApp
 }
 
-// LoginApp names the app a sign-in will hand the person to.
+// LoginApp names the app a sign-in will hand the person to, with its
+// branding when the app is a config client that has some: LogoURL is a
+// same-origin path, Accent a #rrggbb colour.
 type LoginApp struct {
 	Label       string `json:"label"`
 	Destination string `json:"destination"`
+	LogoURL     string `json:"logo_url,omitempty"`
+	Accent      string `json:"accent,omitempty"`
 	// AllowedGates are the gates the app accepts sign-ins through (its
 	// allowed_gates); absent when it accepts every gate.
 	AllowedGates []string `json:"allowed_gates,omitempty"`

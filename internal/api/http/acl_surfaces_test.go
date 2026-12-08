@@ -61,6 +61,8 @@ var aclUngovernedRoutes = map[string]bool{
 	// verifier) or the refresh token; the metadata is public.
 	"GET /v1/_oauth/authorize": true, "POST /v1/_oauth/token": true, "OPTIONS /v1/_oauth/token": true,
 	"POST /v1/_oauth/revoke": true, "OPTIONS /v1/_oauth/revoke": true, "GET /.well-known/oauth-authorization-server": true,
+	// A config client's logo: public bytes from the operator's config.
+	"GET /v1/_oauth/clients/{id}/logo": true,
 	// The evaluate / explain / simulate questions are answered FOR a subject
 	// and confined to it by the handler; they are not themselves governed.
 	"POST /v1/_authz/evaluation": true, "POST /v1/_authz/evaluations": true, "POST /v1/_authz/explain": true, "POST /v1/_authz/simulate": true,

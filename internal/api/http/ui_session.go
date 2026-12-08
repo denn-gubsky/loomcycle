@@ -289,6 +289,7 @@ func (s *Server) loginConfig(r *http.Request) webui.LoginConfig {
 	}
 	if app, dest, ok := s.loginApp(r); ok {
 		lc.App = &webui.LoginApp{Label: app.Label, Destination: dest}
+		lc.App.LogoURL, lc.App.Accent = appBrandingWire(app)
 		// An app that names its gates takes sign-ins through those alone, so
 		// the page offers only them and, knowing the list, does not continue
 		// with a session from another gate (authorize would refuse it).

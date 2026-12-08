@@ -2283,9 +2283,9 @@ A password gate needs **`LOOMCYCLE_SECRET_KEY`** (the password pepper and the ke
 
 | Route | Does |
 |---|---|
-| `POST invites {tenant?, subject?, access_mode?, groups?, login?, email?, ttl?, return_to?}` | A single-use invite → `{invite_id, url, expires_at}`. With `subject`, attaches a password to that existing user (no login or password at the gate yet; its access mode and groups are kept and never raised); when that user already has a passkey or an authenticator, redeeming the invite needs it, as a reset does. `login` fixes the login; `email` suggests one. |
+| `POST invites {tenant?, subject?, access_mode?, groups?, login?, email?, ttl?, return_to?, app?}` | A single-use invite → `{invite_id, url, expires_at}`. With `subject`, attaches a password to that existing user (no login or password at the gate yet; its access mode and groups are kept and never raised); when that user already has a passkey or an authenticator, redeeming the invite needs it, as a reset does. `login` fixes the login; `email` suggests one. |
 | `GET invites`, `DELETE invites/{id}` | List (never a code); revoke a live one. |
-| `POST resets {tenant?, subject}` | A one-time reset link for a user with a login at the gate; a newer one supersedes it. Completing it ends the user's sessions and retires its delegated tokens; an account with an authenticator must also give a code from it, and an account with a passkey confirms with the passkey. |
+| `POST resets {tenant?, subject, app?}` | A one-time reset link for a user with a login at the gate; a newer one supersedes it. Completing it ends the user's sessions and retires its delegated tokens; an account with an authenticator must also give a code from it, and an account with a passkey confirms with the passkey. |
 | `DELETE credentials/{subject}` | Removes the password, authenticator, recovery codes and passkeys; the login stays reserved, so a reset restores it. |
 | `PATCH logins/{subject} {login}` | Renames the login. |
 | `GET identities?subject=` | The user's logins at every gate, and whether it has a password and an authenticator. |
@@ -2309,6 +2309,10 @@ Refusals are `403 target_beyond_floor`, audited `auth_manage_refused`. A link an
 **Person-facing routes** (loomcycle's own pages call them; each is same-origin with `X-Loomcycle-UI: 1`): `POST /v1/_auth/complete/{gate}` (sign in: `login`, `password`, `otp`), `POST /v1/_auth/invite/info` and `POST /v1/_auth/invite`, `POST /v1/_auth/reset/info` and `POST /v1/_auth/reset`, and on a password session `GET /v1/_auth/account`, `POST /v1/_auth/password`, `POST /v1/_auth/totp/begin`, `POST /v1/_auth/totp/confirm`, `DELETE /v1/_auth/totp` — each change re-asks the current password (and code). The pages are `/ui/login`, `/ui/invite`, `/ui/reset` and `/ui/account`.
 
 **Audit** (with `LOOMCYCLE_AUDIT_LOG_PATH`): `auth_invite_created`, `auth_invite_revoked`, `auth_invite_redeemed`, `auth_reset_issued`, `auth_password_set`, `auth_credential_removed`, `auth_login_renamed`, `auth_totp_enrolled`, `auth_totp_removed`, `auth_login_locked`, `auth_manage_refused`, `auth_manage_recovery`, `auth_owner_bound`, besides the sign-in events above — with the gate, tenant, subject and caller, never a code, link or password. Dead invites and resets are deleted a week after they stop working; idle throttle counters hourly.
+
+#### Invite and reset links for an app — `app`
+
+`POST invites` and `POST resets` take an optional **`app`**: the id of an app client (`auth.clients` or a ClientDef) that serves the link's tenant. The link then names it in its query — `/ui/invite?app=<id>#lci_…`, `/ui/reset?app=<id>#lcr_…`, the code still in the fragment — and the page shows that app's name, and for a config client with `branding` its logo and accent (see **Branding** under App sign-in). An unknown id and a client of another tenant are the same `400 invalid_app`. Nothing is stored: the page reads `app` from its own address and sends it with `POST /v1/_auth/invite/info` or `/v1/_auth/reset/info`, which answer the app's public `app` block (`label`, `logo_url`, `accent`) when the client serves the link's tenant, and nothing otherwise — never a refusal, so an edited link only loses its branding. Where the person lands after an invite is still `return_to`; a reset has no `return_to` and lands on the Web UI. The TypeScript client sends it as `CreateInviteBody.app` and `createPasswordReset(gate, subject, { app })`.
 
 ### OAuth gate — `kind: oauth` (RFC FA P5)
 
@@ -2578,6 +2582,23 @@ Sign-in also needs `LOOMCYCLE_PUBLIC_URL` (the issuer; metadata is a 404 without
 
 **`allowed_gates`** names the gates a person may sign in to this app through: a session from any other gate (the pasted-token box, say) gets `error=access_denied&error_description=gate` at authorize and no code (audited `oauth_refused` with reason `gate`), and an authorize gate hint is honoured only for a listed gate. Narrowing the list also refuses a code issued before the change at its exchange, and a refresh of a sign-in made through a gate no longer listed (`oauth_token_refused`, reason `gate`); access tokens already issued run out on their own `access_token_ttl`. The login page an app sign-in lands on (`/ui/login?oauth=…`) offers only the listed gates, and does not continue on its own with a Web UI session from another gate (which the authorize step would refuse): it says the app needs a different sign-in and shows the listed gates, and signing in through one of them continues to the app. Without `allowed_gates` the page offers every gate, as before. Absent means every gate; an empty list is refused, as is a name that is not a gate-name slug or a list longer than 32. A name that matches no gate in `auth.gates` (checked once the config layers are merged) is a load warning, not an error, so a list may name a gate another layer declares or one added later; a ClientDef's list is not checked against the gates.
 
+**Branding (config clients only).** A config client may carry a `branding` block — a logo and one accent colour. loomcycle's own sign-in page for the app (`/ui/login?oauth=…`), and the invite and reset pages of a link that names the app (the password gate's `app`), then show the logo beside the app's `label` and use the accent on the primary button and the links. The loomcycle mark stays and nothing else about the pages changes: the person still types the password into loomcycle's page, and the pages post the same forms to the same routes.
+
+```yaml
+auth:
+  clients:
+    loomboard:
+      label: Loomboard
+      branding:
+        logo_file: branding/loomboard.png   # PNG, JPEG, WebP or SVG, at most 256 KiB
+        accent: "#1f6feb"                   # #rrggbb
+```
+
+- `logo_file` is read when the config loads and kept in memory: relative to the directory of the last config file of the stack (as `system_prompt_file` is), or absolute. A missing file, one over 256 KiB, or one that is not a PNG, JPEG or WebP (decided by its first bytes, not its name) or an SVG (an XML document whose root element is `<svg>`) fails the load, so `loomcycle validate` reports it. A config reload (`POST /v1/_config/reload`) re-reads the file even when the yaml did not change.
+- The logo is served at `GET /v1/_oauth/clients/{id}/logo`, unauthenticated like the other `/v1/_oauth` routes, with its own `Content-Type`, `X-Content-Type-Options: nosniff`, a sandboxed `Content-Security-Policy` that runs no script (so an SVG opened on its own is inert), a content-hash `ETag` and `Cache-Control: public, max-age=300`. A client with no logo, a runtime client and an unknown id are the same 404. The pages load it only as an `<img>`; an SVG is never inlined.
+- `accent` must be `#rrggbb`. The pages apply it only through a CSS custom property, and pick black or white button text by the colour's luminance, so the label reads in both themes.
+- The login page's `/ui/login-config.json` carries `app.logo_url` and `app.accent` only for a valid `?oauth=` request, exactly as it carries the label.
+
 **The token never exceeds the user**: it is an ordinary gate-issued user token (scopes from the user's `access_mode`, named `u-app-<client>`, tagged with the gate that signed the person in), capped by the signing-in session's own scopes and restrictions and by the client's `restrictions`. The tenant is the session's, never the request's. It stands only while its client does: removing a client from the config or retiring its ClientDef stops its tokens on their next use.
 
 **Metadata** (RFC 8414) is published at `GET /.well-known/oauth-authorization-server` with `issuer` = `LOOMCYCLE_PUBLIC_URL` (404 until that is set). The endpoints are throttled per client and client address. Audit actions: `oauth_code_issued`, `oauth_token_issued`, `oauth_code_reuse`, `oauth_refresh_reuse`, `oauth_client_mismatch`, `oauth_revoked`, `oauth_refused`, `oauth_token_refused`. A replayed code or refresh token, or a refresh token presented by another client, ends its sign-in and is recorded once, on the first replay even when the sign-in had already ended for another reason; replaying the same stale token again is recorded as `oauth_code_reuse_repeat` or `oauth_refresh_reuse_repeat`, and an app revoking a sign-in that had already ended as `oauth_revoke_repeat` — queued observations.
@@ -2592,6 +2613,7 @@ Sign-in also needs `LOOMCYCLE_PUBLIC_URL` (the issuer; metadata is a 404 without
 - **Who**: an admin for any tenant (`"tenant": "acme"`), or for every tenant (no `tenant`); a tenant operator (`substrate:tenant`) for its own tenant only, asked the ACL verb `author def:client/<name>`. A member cannot. Config clients are listed read-only and are never changed or retired through the API.
 - **Whom**: a tenant's client signs in only that tenant's people. Anyone else — including a person already signed in to another tenant — is stopped on loomcycle's page and gets no code. Config and every-tenant clients serve every tenant; the token is always confined to the user's own tenant.
 - **The name is the `client_id`**, which travels in every authorize link, so it belongs to one tenant across the deployment: another tenant's create of a taken name (even a retired one) is refused.
+- **No branding**: a `branding` block is refused at create and update (`client.branding: …`). A tenant operator must not be able to make loomcycle's password page look like another organisation's, so a runtime client shows its label only.
 - **After**: `update` writes a new version and voids the client's unused codes; `retire` also revokes every sign-in made through it and retires their access tokens at once, on every replica. Every create, change and retire is audited (`client_def_created|changed|retired`) with its author and redirect URIs.
 - ClientDefs are not carried in snapshots: a restored one would send this deployment's sign-in codes to the source's apps.
 

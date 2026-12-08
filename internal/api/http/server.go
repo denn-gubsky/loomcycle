@@ -4440,7 +4440,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("OPTIONS /v1/_oauth/token", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
 	mux.Handle("POST /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthRevoke)))
 	mux.Handle("OPTIONS /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
-	mux.Handle("GET /.well-known/oauth-authorization-server", recoveryMiddleware(http.HandlerFunc(s.handleOAuthMetadata)))
+	s.oauthPublicRoutes(mux)
 	// OpenAPI contract (RFC CD Part A) — served UNAUTHENTICATED, like /ui:
 	// the machine-readable contract is non-secret and must be discoverable
 	// for codegen, while the data behind it still goes through authMiddleware.

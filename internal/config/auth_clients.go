@@ -84,6 +84,9 @@ type AuthClientConfig struct {
 	// record a token carries). A map so yaml and JSON spell it the same way
 	// the token mint surfaces do; it is checked with auth.ParseRestrictions.
 	Restrictions map[string]any `yaml:"restrictions,omitempty" json:"restrictions,omitempty"`
+	// Branding is a config client's look on the sign-in pages
+	// (auth_client_branding.go); a ClientDef may not set it.
+	Branding *AuthClientBranding `yaml:"branding,omitempty" json:"branding,omitempty"`
 	// AllowedGates names the gates a person may sign in to this app through,
 	// and the gates an authorize gate hint may start. Absent (nil) is every
 	// gate; an empty list is refused, since it would sign nobody in and
@@ -115,6 +118,8 @@ type AppClient struct {
 	// DefID is the ClientDef version this client was read from, "" for a
 	// config client.
 	DefID string
+	// Branding is set only on a config client.
+	Branding AppBranding
 	// AllowedGates is the gates the client's sign-ins may come through; nil
 	// is every gate.
 	AllowedGates []string
@@ -214,6 +219,11 @@ func ResolveAppClient(where, id string, cc AuthClientConfig) (AppClient, error) 
 		return AppClient{}, fmt.Errorf("%s: kind confidential is not supported in this release yet; only public clients (PKCE) are", where)
 	default:
 		return AppClient{}, fmt.Errorf("%s: unknown kind %q (want public)", where, cc.Kind)
+	}
+	// The config path resolves branding itself (resolveAuthClients) and
+	// passes none here, so this refuses it on every runtime client.
+	if cc.Branding != nil {
+		return AppClient{}, fmt.Errorf("%s.branding: %w", where, errBrandingOnRuntimeClient)
 	}
 	c := AppClient{ID: id, Label: strings.TrimSpace(cc.Label)}
 	if c.Label == "" {
@@ -419,8 +429,15 @@ func resolveAuthClients(c *Config, p *AuthPolicy) error {
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		cl, err := ResolveAppClient("auth.clients."+id, id, c.Auth.Clients[id])
+		where := "auth.clients." + id
+		cc := c.Auth.Clients[id]
+		branding := cc.Branding
+		cc.Branding = nil
+		cl, err := ResolveAppClient(where, id, cc)
 		if err != nil {
+			return err
+		}
+		if cl.Branding, err = resolveAppClientBranding(where+".branding", c.configDir, branding); err != nil {
 			return err
 		}
 		p.Clients = append(p.Clients, cl)

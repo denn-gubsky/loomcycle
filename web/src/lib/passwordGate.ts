@@ -91,6 +91,9 @@ export interface InviteInfo {
   min_length_with_mfa: number;
   expires_at: string;
   totp?: TotpEnrolment;
+  /** The app the link names (?app=), when it serves the invite's tenant:
+   *  read with parseAppBranding. */
+  app?: unknown;
 }
 
 export interface ResetInfo {
@@ -104,6 +107,8 @@ export interface ResetInfo {
   min_length_with_mfa: number;
   expires_at: string;
   totp?: TotpEnrolment;
+  /** As InviteInfo's. */
+  app?: unknown;
 }
 
 export interface Redeemed {
@@ -143,7 +148,10 @@ export const signInWithPassword = (
   webauthn?: PasskeyAnswerJSON,
 ) => call<object>(f, "POST", "/v1/_auth/complete/" + encodeURIComponent(gate), { login, password, otp, webauthn });
 
-export const inviteInfo = (code: string, f: typeof fetch = fetch) => call<InviteInfo>(f, "POST", "/v1/_auth/invite/info", { code });
+// The link's app is sent only when it names one, so the request is what it
+// always was otherwise.
+export const inviteInfo = (code: string, app = "", f: typeof fetch = fetch) =>
+  call<InviteInfo>(f, "POST", "/v1/_auth/invite/info", app ? { code, app } : { code });
 
 export const redeemInvite = (
   req: {
@@ -158,7 +166,8 @@ export const redeemInvite = (
   f: typeof fetch = fetch,
 ) => call<Redeemed>(f, "POST", "/v1/_auth/invite", req);
 
-export const resetInfo = (code: string, f: typeof fetch = fetch) => call<ResetInfo>(f, "POST", "/v1/_auth/reset/info", { code });
+export const resetInfo = (code: string, app = "", f: typeof fetch = fetch) =>
+  call<ResetInfo>(f, "POST", "/v1/_auth/reset/info", app ? { code, app } : { code });
 
 export const completeReset = (
   req: { code: string; password: string; otp?: string; webauthn?: PasskeyAnswerJSON; totp_enrolment?: string; totp_code?: string },

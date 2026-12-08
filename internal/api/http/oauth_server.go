@@ -1024,8 +1024,8 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 // ---- the login page and whoami ----
 
 // loginApp is the app a login page is signing a person in to, from the
-// authorize query it was handed (?oauth=). The page names the app and where
-// the person will be sent; nil when the query names no registered client and
+// authorize query it was handed (?oauth=), and where the person will be
+// sent. ok is false when the query names no registered client and
 // redirect_uri.
 func (s *Server) loginApp(r *http.Request) (config.AppClient, string, bool) {
 	raw := r.URL.Query().Get("oauth")
