@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
@@ -115,23 +117,44 @@ type provSource struct {
 	rel string
 }
 
-// recordWritten writes the row of a file this run just wrote into a volume
-// (keep, copy, render with to): digest and mediaType are the written bytes',
-// the writer is the run. An upload's source, uploader and time come over from
-// from's row only while from still holds the bytes that row was written for:
-// the written digest is the source's current hash, since the bytes were read
-// from it. Never into the inbox: its rows come from a person's put only. A
-// fault is logged, not returned: the file is written, and a missing row only
-// means no provenance, never a wrong one (an overwrite's earlier row is bound
-// to other bytes).
-func (f *File) recordWritten(ctx context.Context, to dataRef, rel, digest, mediaType string, from *provSource) {
-	if f.Provenance == nil || to.volume == inbox.Name {
+// storedFile is one file a File op wrote into a volume: the written bytes'
+// digest, media type and size, the op (keep, copy, render) and the reference
+// the bytes were read from (empty for a render, which made them).
+type storedFile struct {
+	op, digest, mediaType, fromRef string
+	size                           int64
+}
+
+// recordWritten is told of each file this run just wrote into a volume
+// (keep, copy, render with to), after the write succeeded: it records the
+// file's provenance row and puts a file_stored event on the run's stream
+// (RFC HS S1, S3). Both cover the same files, the ones provenanceKey names:
+// a named, non-ephemeral volume, never the inbox (whose rows come from a
+// person's put only, and whose files file_captured reports).
+func (f *File) recordWritten(ctx context.Context, to dataRef, rel string, w storedFile, from *provSource) {
+	if to.volume == inbox.Name {
 		return
 	}
 	vol, p, ok := provenanceKey(ctx, to, rel)
 	if !ok {
 		return
 	}
+	f.putProvenance(ctx, vol, p, w, from)
+	emitFileStored(ctx, vol, p, w)
+}
+
+// putProvenance writes the row of a written file: the digest and media type
+// are the written bytes', the writer is the run. An upload's source, uploader
+// and time come over from from's row only while from still holds the bytes
+// that row was written for: the written digest is the source's current hash,
+// since the bytes were read from it. A fault is logged, not returned: the
+// file is written, and a missing row only means no provenance, never a wrong
+// one (an overwrite's earlier row is bound to other bytes).
+func (f *File) putProvenance(ctx context.Context, vol, p string, w storedFile, from *provSource) {
+	if f.Provenance == nil {
+		return
+	}
+	digest, mediaType := w.digest, w.mediaType
 	ident := tools.RunIdentity(ctx)
 	agent := tools.AgentName(ctx)
 	if agent == "" {
@@ -154,14 +177,36 @@ func (f *File) recordWritten(ctx context.Context, to dataRef, rel, digest, media
 	}
 }
 
-// recordWrittenRef is recordWritten for a write that answered a volume
-// reference (render's writes).
-func (f *File) recordWrittenRef(ctx context.Context, ref, digest, mediaType string) {
+// emitFileStored tells the run where the lasting copy went (RFC HS S3): its
+// reference, size and digest and the route a client downloads it from. Never
+// the bytes. The route decides who may read the file, so the event grants
+// nothing.
+func emitFileStored(ctx context.Context, vol, p string, w storedFile) {
+	tools.EventEmitter(ctx)(providers.Event{Type: providers.EventFileStored, File: &providers.FileCapturedInfo{
+		Ref: "volume:" + vol + ":" + p, MediaType: w.mediaType, Size: w.size, SHA256: w.digest,
+		RunID: tools.RunID(ctx), Volume: vol, Path: p, From: w.fromRef, Op: w.op,
+		DownloadPath: volumeDownloadPath(vol, p),
+	}})
+}
+
+// volumeDownloadPath is the volume file route for p in vol (RFC HS S2), each
+// segment escaped so a name holding a space, '#' or '?' stays one segment.
+func volumeDownloadPath(vol, p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return "/v1/volumes/" + url.PathEscape(vol) + "/files/" + strings.Join(segs, "/")
+}
+
+// recordWrittenRef is recordWritten for a render's write that answered a
+// volume reference.
+func (f *File) recordWrittenRef(ctx context.Context, ref, digest, mediaType string, size int64) {
 	r, err := parseDataRef(ref)
 	if err != nil || r.kind != refVolume {
 		return
 	}
-	f.recordWritten(ctx, r, r.path, digest, mediaType, nil)
+	f.recordWritten(ctx, r, r.path, storedFile{op: "render", digest: digest, mediaType: mediaType, size: size}, nil)
 }
 
 // forgetProvenance deletes the rows of a file (or with under, a folder) the

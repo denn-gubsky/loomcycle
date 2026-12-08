@@ -172,8 +172,9 @@ type volumeLoc struct {
 	// written, when set, is told of each file a write placed in a volume
 	// (never the inbox): rel is its path in the volume, sub its path under
 	// the copied folder ("" for a single file), and the digest and media
-	// type are the written bytes'. File provenance records it (RFC HS S1).
-	written func(rel, sub, digest, mediaType string)
+	// type are the written bytes'. File provenance records it, and the run is
+	// told of it as file_stored (RFC HS S1, S3).
+	written func(rel, sub, digest, mediaType string, size int64)
 }
 
 func (l *volumeLoc) Ref() string {
@@ -331,7 +332,7 @@ func (l *volumeLoc) Create(ctx context.Context, size int64, r io.Reader, overwri
 	}
 	w := locWritten{Ref: l.Ref(), Size: n, SHA256: hex.EncodeToString(sum.Sum(nil)), MediaType: inbox.Sniff("", head.b, name)}
 	if l.written != nil {
-		l.written(l.rel, "", w.SHA256, w.MediaType)
+		l.written(l.rel, "", w.SHA256, w.MediaType, w.Size)
 	}
 	return w, tools.Result{}, true
 }
@@ -466,6 +467,7 @@ func (l *volumeLoc) CreateFolder(ctx context.Context, src fileLoc, files []locEn
 // its bytes' digest and media type.
 type stagedFile struct {
 	path, digest, mediaType string
+	size                    int64
 }
 
 // tellWritten reports a folder copy's files, now in place, to written.
@@ -474,7 +476,7 @@ func (l *volumeLoc) tellWritten(staged []stagedFile) {
 		return
 	}
 	for _, sf := range staged {
-		l.written(filepath.Join(l.rel, filepath.FromSlash(sf.path)), sf.path, sf.digest, sf.mediaType)
+		l.written(filepath.Join(l.rel, filepath.FromSlash(sf.path)), sf.path, sf.digest, sf.mediaType, sf.size)
 	}
 }
 
@@ -509,7 +511,7 @@ func writeStaged(ctx context.Context, sd *os.Root, src fileLoc, f locEntry) (sta
 	if n != f.Size {
 		return stagedFile{}, errTransient(fmt.Sprintf("%s changed while it was copied", f.Path), "Try again."), false
 	}
-	return stagedFile{path: f.Path, digest: hex.EncodeToString(sum.Sum(nil)), mediaType: inbox.Sniff("", head.b, path.Base(f.Path))}, tools.Result{}, true
+	return stagedFile{path: f.Path, digest: hex.EncodeToString(sum.Sum(nil)), mediaType: inbox.Sniff("", head.b, path.Base(f.Path)), size: n}, tools.Result{}, true
 }
 
 func (l *volumeLoc) captureFolder(ctx context.Context, src fileLoc, files []locEntry) (tools.Result, bool) {

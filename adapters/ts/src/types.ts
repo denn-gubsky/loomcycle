@@ -60,6 +60,10 @@ export type EventType =
   // reaching the model as bytes; the model saw a one-line stub. The payload
   // rides `AgentEvent.file`.
   | "file_captured"
+  // The File tool wrote a file into a named volume (keep, copy, render with
+  // `to`): a copy that outlives the run. Fetch it with `downloadVolumeFile`;
+  // the route decides who may. The payload rides `AgentEvent.file`.
+  | "file_stored"
   // One OCR or speech-to-text pass a File tool call made over an inbox file:
   // the source, the engine, the units and tokens spent and the cost, never the
   // text. The payload rides `AgentEvent.transcription`.
@@ -764,21 +768,37 @@ export interface AdmissionInfo {
 }
 
 /** Payload on `event: file_captured`: a file a tool returned, as the runtime
- *  kept it in the run's inbox volume. Never the bytes, never a URL's query. */
+ *  kept it in the run's inbox volume; and on `event: file_stored`: a file the
+ *  File tool wrote into a named volume, a copy that outlives the run. Never
+ *  the bytes, never a URL's query. */
 export interface FileCapturedInfo {
-  /** The file's reference, `volume:inbox:<dir>/<name>`. */
+  /** The file's reference: `volume:inbox:<dir>/<name>` on `file_captured`,
+   *  `volume:<volume>:<path>` on `file_stored`. */
   ref: string;
   media_type: string;
   /** Length in bytes. */
   size: number;
   /** Hex SHA-256 of the bytes. */
   sha256: string;
-  /** Which producer returned it: `mcp:<server>/<tool>`, `http`, `webfetch` or
-   *  `download:<host>`. */
+  /** On `file_captured`, which producer returned it: `mcp:<server>/<tool>`,
+   *  `http`, `webfetch` or `download:<host>`. Empty on `file_stored`. */
   origin: string;
-  /** The run whose tool call returned it (a sub-agent's capture is reported
-   *  on the tree's stream). */
+  /** The run whose tool call returned (or wrote) it (a sub-agent's capture is
+   *  reported on the tree's stream). */
   run_id?: string;
+  /** On `file_stored`: the volume the file is in. */
+  volume?: string;
+  /** On `file_stored`: its path inside the volume. */
+  path?: string;
+  /** On `file_stored`: the reference the bytes were read from (keep, copy);
+   *  absent for a render. */
+  from?: string;
+  /** On `file_stored`: the File op that wrote it. */
+  op?: "keep" | "copy" | "render";
+  /** On `file_stored`: the route to fetch it with your own bearer,
+   *  `/v1/volumes/<volume>/files/<path>`, each segment escaped. The route,
+   *  not the event, decides who may read it. */
+  download_path?: string;
 }
 
 /** Payload on `event: surface` / `event: surface_closed` (RFC GW D24): a page
@@ -1161,7 +1181,8 @@ export interface AgentEvent {
    *  Nil on all other event types. */
   limit?: LimitInfo;
   /** Payload on `event: file_captured` — a file a tool returned, kept in the
-   *  run's inbox. Nil on all other event types. */
+   *  run's inbox — and on `event: file_stored` — a file the File tool wrote
+   *  into a named volume. Nil on all other event types. */
   file?: FileCapturedInfo;
   /** Payload on `event: transcription` — one OCR or speech-to-text pass a
    *  File tool call made. Nil on all other event types. */

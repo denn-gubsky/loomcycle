@@ -2029,7 +2029,9 @@ message Event {
 
   // file carries the payload on type=file_captured frames: a file a tool
   // returned, kept in the run tree's inbox volume instead of reaching the
-  // model as bytes (RFC FF). SERVER-generated. Nil on every other event type.
+  // model as bytes (RFC FF); and on type=file_stored frames: a file the File
+  // tool wrote into a named volume, a copy that outlives the run (RFC HS S3).
+  // SERVER-generated. Nil on every other event type.
   FileCapturedInfo file = 23;
 
   // transcription carries the payload on type=transcription frames: one OCR or
@@ -2280,15 +2282,22 @@ message LimitInfo {
   string message = 7;    // human-readable banner (optional)
 }
 
-// FileCapturedInfo is the payload on type=file_captured frames. Mirrors
-// providers.FileCapturedInfo. Never the bytes, never a URL's query string.
+// FileCapturedInfo is the payload on type=file_captured and type=file_stored
+// frames. Mirrors providers.FileCapturedInfo. Never the bytes, never a URL's
+// query string.
 message FileCapturedInfo {
-  string ref = 1;          // volume:inbox:<dir>/<name>
+  string ref = 1;          // file_captured: volume:inbox:<dir>/<name>; file_stored: volume:<volume>:<path>
   string media_type = 2;
   int64 size = 3;
   string sha256 = 4;       // hex
-  string origin = 5;       // mcp:<server>/<tool> | http | webfetch | download:<host>
-  string run_id = 6;       // the run whose tool call returned it
+  string origin = 5;       // file_captured: mcp:<server>/<tool> | http | webfetch | download:<host>
+  string run_id = 6;       // the run whose tool call returned (or wrote) it
+  // The fields below are set on file_stored only (RFC HS S3).
+  string volume = 7;
+  string path = 8;          // inside the volume
+  string from = 9;          // the reference the bytes were read from; empty for a render
+  string op = 10;           // keep | copy | render
+  string download_path = 11; // GET /v1/volumes/<volume>/files/<path>, segments escaped
 }
 
 // SurfaceInfo is the payload on type=surface and type=surface_closed frames.

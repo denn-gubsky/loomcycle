@@ -457,7 +457,7 @@ func (j *renderJob) deliver(ctx context.Context, doc *render.Doc, rep render.Rep
 		if !ok {
 			return res, nil
 		}
-		j.f.recordWrittenRef(ctx, ref, outSHA, mediaType)
+		j.f.recordWrittenRef(ctx, ref, outSHA, mediaType, int64(len(data)))
 		destination = ref
 	} else if wsFile != nil {
 		w, res, ok := wsFile.Create(ctx, int64(len(data)), bytes.NewReader(data), j.in.Overwrite)
@@ -524,7 +524,7 @@ func (j *renderJob) reuse(ctx context.Context, log *renderLog, sourceSHA, optsJS
 		if !ok {
 			return res, true
 		}
-		j.f.recordWrittenRef(ctx, ref, row.OutputSHA256, render.MediaType(j.format))
+		j.f.recordWrittenRef(ctx, ref, row.OutputSHA256, render.MediaType(j.format), int64(len(data)))
 		out["ref"] = ref
 		nr := renderRow{DocumentID: src.DocumentID, RootChunkID: src.RootChunkID, SourceSHA256: sourceSHA, Format: j.format,
 			Options: optsJSON, OutputSHA256: row.OutputSHA256, Size: row.Size, Destination: ref, Actor: renderActor(ctx)}
@@ -615,7 +615,7 @@ func (j *renderJob) writeImages(ctx context.Context, doc *render.Doc, stem strin
 			return nil, nil, res, false
 		}
 		sum := sha256.Sum256(im.Data)
-		j.f.recordWrittenRef(ctx, ref, hex.EncodeToString(sum[:]), im.MediaType)
+		j.f.recordWrittenRef(ctx, ref, hex.EncodeToString(sum[:]), im.MediaType, int64(len(im.Data)))
 		paths[im.Name] = stem + "/" + im.Name
 		refs = append(refs, ref)
 	}

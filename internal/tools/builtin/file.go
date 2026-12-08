@@ -670,7 +670,8 @@ func (f *File) keep(ctx context.Context, in fileInput) (tools.Result, error) {
 	defer dir.Remove(tmpName)
 	sum := sha256.New()
 	head := &headWriter{max: 512}
-	if _, err := io.Copy(io.MultiWriter(tmp, head), io.TeeReader(in1, sum)); err != nil {
+	n, err := io.Copy(io.MultiWriter(tmp, head), io.TeeReader(in1, sum))
+	if err != nil {
 		tmp.Close()
 		return errTransient("keep: copying failed: "+err.Error(), "Try again."), nil
 	}
@@ -690,7 +691,7 @@ func (f *File) keep(ctx context.Context, in fileInput) (tools.Result, error) {
 		out["media_type"], out["origin"] = rec.MediaType, rec.Origin
 		mediaType = rec.MediaType
 	}
-	f.recordWritten(ctx, to, rel, digest, mediaType, &provSource{r: from, rel: srcRel})
+	f.recordWritten(ctx, to, rel, storedFile{op: "keep", digest: digest, mediaType: mediaType, size: n, fromRef: from.raw}, &provSource{r: from, rel: srcRel})
 	return okJSON(out)
 }
 
