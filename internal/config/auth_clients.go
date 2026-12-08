@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -423,6 +424,17 @@ func resolveAuthClients(c *Config, p *AuthPolicy) error {
 			return err
 		}
 		p.Clients = append(p.Clients, cl)
+		// Not an error: gates are config, and a name may be a gate taken out
+		// for now. Checked here, on the merged layers, so a gate another
+		// layer declares is found. A config resolved twice says it once.
+		for _, g := range cl.AllowedGates {
+			if !slices.ContainsFunc(p.Gates, func(ag AuthGate) bool { return ag.Name == g }) {
+				w := fmt.Sprintf("auth.clients.%s.allowed_gates: %q names no gate in auth.gates, so no sign-in through it can reach this app", id, g)
+				if !slices.Contains(c.Warnings, w) {
+					c.Warnings = append(c.Warnings, w)
+				}
+			}
+		}
 	}
 	return nil
 }

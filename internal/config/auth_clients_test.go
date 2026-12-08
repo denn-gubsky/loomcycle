@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -250,5 +252,47 @@ auth:
 			AllowedGates: gates}); err == nil || !strings.Contains(err.Error(), "allowed_gates") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// An allowed_gates entry that names no configured gate is a load warning,
+// not an error, checked on the merged layers: a gate another layer declares
+// is found.
+func TestAuthClients_AllowedGatesNamingNoGateWarnsAfterTheLayersMerge(t *testing.T) {
+	// A test key (a configured gate turns on the signed audit stream).
+	t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	base := write("base.yaml", `
+auth:
+  clients:
+    board:
+      kind: public
+      redirect_uris: [https://a.example/cb]
+      allowed_gates: [paste, entra]
+`)
+	gates := write("gates.yaml", `
+auth:
+  gates:
+    paste: {kind: token}
+`)
+	c, err := Load(base, gates)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var hits []string
+	for _, w := range c.Warnings {
+		if strings.Contains(w, "allowed_gates") {
+			hits = append(hits, w)
+		}
+	}
+	if len(hits) != 1 || !strings.Contains(hits[0], "auth.clients.board") || !strings.Contains(hits[0], `"entra"`) {
+		t.Fatalf("allowed_gates warnings = %q", hits)
 	}
 }
