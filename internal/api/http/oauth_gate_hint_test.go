@@ -276,3 +276,40 @@ func TestOAuthGateHint_AClientChangedMeanwhileGetsNoRedirect(t *testing.T) {
 		t.Fatalf("refusal for a retired client redirected to %q", out.Header().Get("Location"))
 	}
 }
+
+// A hinted start that cannot go ahead (the per-source start throttle, a
+// provider that cannot be reached) goes back to the app, which can retry;
+// a server that may not start sessions over this transport (an operator's
+// misconfiguration) stays on loomcycle's page.
+func TestOAuthGateHint_AFailedStartGoesBackToTheApp(t *testing.T) {
+	t.Run("throttled", func(t *testing.T) {
+		_, af := newHintFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
+		for i := 0; i < loginStartLimit; i++ {
+			if rec, lc := hintStart(t, af); rec.Code != http.StatusSeeOther || lc == nil {
+				t.Fatalf("start %d refused: %d %q", i, rec.Code, rec.Header().Get("Location"))
+			}
+		}
+		rec, lc := hintStart(t, af)
+		q := appRedirect(t, rec)
+		if q.Get("error") != "temporarily_unavailable" || q.Get("state") != "st-1" || q.Get("iss") != "https://lc.example" || lc != nil {
+			t.Fatalf("throttled start = %v (login cookie %v)", q, lc)
+		}
+	})
+	t.Run("provider unreachable", func(t *testing.T) {
+		f, af := newHintFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
+		f.p.Close()
+		rec, _ := hintStart(t, af)
+		if q := appRedirect(t, rec); q.Get("error") != "temporarily_unavailable" || q.Get("state") != "st-1" {
+			t.Fatalf("unreachable provider = %v", q)
+		}
+	})
+	t.Run("insecure transport", func(t *testing.T) {
+		f, af := newHintFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
+		f.s.cfg().ResolvedAuth.Mode = config.AuthModeStrict
+		f.s.cfg().Env.PublicURL = ""
+		rec, _ := hintStart(t, af)
+		if code := loginErrorCode(t, rec); code != "insecure_transport" {
+			t.Fatalf("insecure transport = %q", code)
+		}
+	})
+}

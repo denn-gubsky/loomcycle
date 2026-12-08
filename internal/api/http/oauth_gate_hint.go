@@ -60,19 +60,22 @@ func (s *Server) startAppGateLogin(w http.ResponseWriter, r *http.Request, req a
 	if !ok {
 		return false
 	}
-	// From here on, as /v1/_auth/login/{gate} answers.
+	// An operator's misconfiguration the app cannot act on: loomcycle's page,
+	// as /v1/_auth/login/{gate} answers.
 	if s.sessionRefusal(r) != "" {
 		loginRedirect(w, r, hint, "insecure_transport")
 		return true
 	}
+	// A start that cannot go ahead goes back to the app (its redirect URI is
+	// validated by now), not to a login page that has lost the app request.
 	if !s.loginStartAllowed(r.Context(), r) {
-		loginRedirect(w, r, hint, "too_many_attempts")
+		s.oauthRedirectError(w, r, req.redirectURI, req.state, "temporarily_unavailable", "")
 		return true
 	}
 	u, err := s.beginRedirectLogin(w, r, cfg, gate, loginStart{purpose: store.LoginPurposeApp, app: req})
 	if err != nil {
 		slog.Error("oauth: starting an app's gate sign-in failed", "gate", hint, "client", req.client.ID, "err", err)
-		loginRedirect(w, r, hint, "gate_unavailable")
+		s.oauthRedirectError(w, r, req.redirectURI, req.state, "temporarily_unavailable", "")
 		return true
 	}
 	// #nosec G710 -- u is the configured gate's own authorization URL (operator config), not request input
