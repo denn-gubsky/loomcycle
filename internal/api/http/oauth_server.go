@@ -256,6 +256,11 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	req := appCodeRequest{client: client, redirectURI: redirectURI, challenge: q["code_challenge"], state: state}
 	if !ok || ui.session == nil {
+		// A gate hint starts that gate's login here, so the person sees only
+		// the provider and the app; any other hint is ignored.
+		if s.startAppGateLogin(w, r, req, q["gate"]) {
+			return
+		}
 		http.Redirect(w, r, "/ui/login?"+url.Values{"oauth": {r.URL.RawQuery}}.Encode(), http.StatusSeeOther)
 		return
 	}

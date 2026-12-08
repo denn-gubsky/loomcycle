@@ -10526,6 +10526,10 @@ export interface BeginAuthorizeOptions {
   /** An opaque value to round-trip; a random one is generated when omitted.
    *  1 to 1024 characters. */
   state?: string;
+  /** A sign-in gate to go straight to: an `oidc` or `oauth` gate the client
+   *  allows. With no session visible, the server starts that gate's login
+   *  instead of showing its login page; any other value is ignored. */
+  gate?: string;
 }
 
 /** What `LoomcycleOAuth.beginAuthorize` returns. Persist `verifier` and
