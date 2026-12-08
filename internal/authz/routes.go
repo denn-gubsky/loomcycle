@@ -42,7 +42,15 @@ type Route struct {
 	// path carries (a channel, a user). Neither: no ACL governs the route.
 	ask   *Surface
 	askFn func(method string, rest []string) Surface
+	// opaqueDeny: an ACL deny answers 404, as the resource the route names
+	// would if it were missing (DeniesAsNotFound).
+	opaqueDeny bool
 }
+
+// DeniesAsNotFound reports whether the HTTP gate answers an ACL deny on this
+// route with a plain not-found rather than acl_denied: a route whose handler
+// must not say whether what it names exists to a caller who may not read it.
+func (r Route) DeniesAsNotFound() bool { return r.opaqueDeny }
 
 // Question is the route's ACL question for a request to path, and false for a
 // route no ACL governs.
@@ -74,7 +82,22 @@ func rowFn(pattern, scope string, runPlane bool, f func(method string, rest []st
 	return Route{Pattern: pattern, Scope: scope, RunPlane: runPlane, askFn: f}
 }
 
+// rowFnOpaque is rowFn for a route whose ACL deny must read as the missing
+// resource's not-found (DeniesAsNotFound).
+func rowFnOpaque(pattern, scope string, runPlane bool, f func(method string, rest []string) Surface) Route {
+	return Route{Pattern: pattern, Scope: scope, RunPlane: runPlane, askFn: f, opaqueDeny: true}
+}
+
 func q(action, typ, name string) Surface { return instance(action, typ, name) }
+
+// volumeFileAsk asks read of the volume /v1/volumes/{volume}/files/... names.
+func volumeFileAsk(_ string, rest []string) Surface {
+	name := ""
+	if len(rest) >= 2 {
+		name = rest[1]
+	}
+	return instance("read", "volume", name)
+}
 
 // gateMethod is the method a request is gated as. The mux serves HEAD with
 // the GET handler, so HEAD is asked what GET is asked.
@@ -614,6 +637,13 @@ var httpRoutes = []Route{
 	rowFn("POST /v1/users/{user_id}/channels/{name}/publish", ScopeChannelPublish, false, userChannelAsk("publish")),
 	rowFn("POST /v1/users/{user_id}/channels/{name}/subscribe", ScopeChannelPublish, false, userChannelAsk("subscribe")),
 	row("GET /v1/users/{user_id}/interrupts", ScopeRunsRead, true, q("read", "run", "*")),
+	// A file of a named volume (RFC HS S2): asked read of the volume the
+	// path names, and a deny answers the handler's own not-found, so the
+	// route never says a volume or file exists to a caller who may not read
+	// it. Off the run plane: a token limited to certain agents needs the
+	// volume_files surface. The handler then admits the file's writer and
+	// operators alone (D1).
+	rowFnOpaque("GET /v1/volumes/{volume}/files/{path...}", ScopeRunsRead, false, volumeFileAsk),
 	// A workspace's exposed port (RFC GW §5.3), every method: reading what a
 	// run made. The handler admits the workspace's own user alone (D22).
 	// Off the run plane, so a token limited to certain agents reaches no

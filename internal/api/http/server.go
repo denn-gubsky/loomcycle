@@ -805,6 +805,11 @@ type Server struct {
 	// TestResume_PhasesRunInTheirSecurityOrder,
 	// TestPrepareSubRun_StepsRunInTheirSecurityOrder) record through it.
 	runPhaseHook func(phase string)
+	// volumeFileDecidedHook runs after a volume file download has decided to
+	// serve and before it serves. A test seam only, nil in production:
+	// TestVolumeFile_AWriterIsServedTheBytesItWasAllowed rewrites the file
+	// there.
+	volumeFileDecidedHook func()
 }
 
 // runPhase reports that a RunOnce or resume phase, or a sub-run start step,
@@ -3685,6 +3690,16 @@ func (s *Server) sqlMemRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// fileRoutes registers the file routes: the File twin's ops and one inbox
+// file's bytes (file_routes.go), and one file of a named volume after its
+// run ended (RFC HS S2, volume_files.go). GET also answers HEAD.
+func (s *Server) fileRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("POST /v1/runs/{run_id}/file", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRunFile))))
+	mux.Handle("GET /v1/runs/{run_id}/inbox/{path...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRunInboxFile))))
+	mux.Handle("GET /v1/volumes/{volume}/files/{path...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleVolumeFile))))
+	return mux
+}
+
 // exposureRoutes registers RFC GW §5.3's exposure route: a workspace's
 // exposed port, every method, to the workspace's own user (the handler
 // decides who). Here, beside routes, so the route censuses that read this
@@ -4323,11 +4338,6 @@ func (s *Server) routes() *http.ServeMux {
 	// Re-attach to a running (or finished) run's event stream — the operator
 	// leaves the interactive /run terminal and returns to the same live run.
 	mux.Handle("GET /v1/runs/{run_id}/stream", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRunStream))))
-	// The files a run's tools returned, kept in its tree's inbox: the File
-	// twin's ops, and one file's bytes to save (file_routes.go). GET also
-	// answers HEAD.
-	mux.Handle("POST /v1/runs/{run_id}/file", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRunFile))))
-	mux.Handle("GET /v1/runs/{run_id}/inbox/{path...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRunInboxFile))))
 	// Read one run by its run id — GET /v1/agents/{agent_id}'s shape. The
 	// agent route cannot address a team walk (`team:<name>`) nor tell one walk
 	// of a team from another.
@@ -4462,7 +4472,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(mux))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(mux)))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

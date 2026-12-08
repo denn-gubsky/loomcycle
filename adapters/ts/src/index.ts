@@ -761,6 +761,7 @@ export type {
   RunFileExtractStructure,
   RunFileImportHeading,
   RunInboxDownload,
+  VolumeFileDownload,
   InboxPutResult,
   RunInputContent,
   EffectiveConfigSource,

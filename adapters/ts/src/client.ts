@@ -116,6 +116,7 @@ import type {
   EffectiveConfigResponse,
   RunFileInput,
   RunInboxDownload,
+  VolumeFileDownload,
   InboxPutResult,
   RunInputContent,
   DocumentExport,
@@ -933,14 +934,49 @@ export class LoomcycleClient {
     opts?: { range?: string; head?: boolean; signal?: AbortSignal },
   ): Promise<RunInboxDownload> {
     const rel = path.replace(/^volume:inbox:/, "");
+    return this.fetchDownload(`/v1/runs/${encodeURIComponent(runId)}/inbox/`, rel, opts);
+  }
+
+  /** Download one file of a named volume, after the run that wrote it has
+   *  ended (RFC HS). Mirrors `GET /v1/volumes/{volume}/files/{path}` (HEAD
+   *  with `head: true`). `path` is relative to the volume's root
+   *  (`board/minutes.pdf`) or the volume reference the File tool and the
+   *  `file_stored` event name (`volume:docs:board/minutes.pdf`).
+   *
+   *  The volume is a dynamic volume of your tenant, or a static one the
+   *  operator opened with `downloads: true`. Only the file's writer (the user
+   *  whose run kept, copied or rendered it there, or who uploaded it) and
+   *  operators may download it; for anyone else — another user, another
+   *  tenant, a volume your access rules deny — it is a {@link NotFoundError},
+   *  the same as a missing file. Needs `runs:read`; a token limited to certain
+   *  agents also needs the `volume_files` surface (a 403 `restricted_token`
+   *  otherwise). `range` is sent as the Range header (`bytes=0-1023`). */
+  async downloadVolumeFile(
+    volume: string,
+    path: string,
+    opts?: { range?: string; head?: boolean; signal?: AbortSignal },
+  ): Promise<VolumeFileDownload> {
+    const prefix = `volume:${volume}:`;
+    const rel = path.startsWith(prefix) ? path.slice(prefix.length) : path;
+    return this.fetchDownload(`/v1/volumes/${encodeURIComponent(volume)}/files/`, rel, opts);
+  }
+
+  /** GET (or HEAD) a file download route: base + rel, each segment of rel
+   *  encoded. Both file downloads answer with the same headers. */
+  private async fetchDownload(
+    base: string,
+    rel: string,
+    opts?: { range?: string; head?: boolean; signal?: AbortSignal },
+  ): Promise<RunInboxDownload> {
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
     const headers: Record<string, string> = {};
     if (this.ctx.authToken) headers.Authorization = `Bearer ${this.ctx.authToken}`;
     if (opts?.range) headers.Range = opts.range;
-    const resp = await this.ctx.fetchImpl(
-      `${this.ctx.baseUrl}/v1/runs/${encodeURIComponent(runId)}/inbox/${encoded}`,
-      { method: opts?.head ? "HEAD" : "GET", headers, signal: opts?.signal },
-    );
+    const resp = await this.ctx.fetchImpl(`${this.ctx.baseUrl}${base}${encoded}`, {
+      method: opts?.head ? "HEAD" : "GET",
+      headers,
+      signal: opts?.signal,
+    });
     if (!resp.ok) {
       await raiseFromResponse(resp);
     }

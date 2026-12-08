@@ -2,6 +2,7 @@
  * The File twin over HTTP and the inbox download:
  *   - runFile()              → POST /v1/runs/{run_id}/file
  *   - downloadRunInboxFile() → GET (or HEAD) /v1/runs/{run_id}/inbox/{path}
+ *   - downloadVolumeFile()   → GET (or HEAD) /v1/volumes/{volume}/files/{path}
  */
 
 import { describe, it, expect } from "vitest";
@@ -97,6 +98,59 @@ describe("downloadRunInboxFile", () => {
   it("raises NotFoundError for a missing, finished or another tenant's run", async () => {
     const { client } = makeClient([errorResponse(404, '{"code":"not_found","error":"file: run run_x not found"}')]);
     await expect(client.downloadRunInboxFile("run_x", "documents/a.pdf")).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("downloadVolumeFile", () => {
+  const served = (body: string | null, status = 200) => () =>
+    new Response(body, {
+      status,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": "attachment; filename*=UTF-8''board%20minutes.pdf",
+        "X-Loomcycle-SHA256": "deadbeef",
+        "X-Loomcycle-Origin": "run",
+      },
+    });
+
+  it("GETs the file by its volume reference, each segment encoded, and returns bytes and headers", async () => {
+    const { client, fetchMock } = makeClient([served("%PDF-1.7")]);
+    const res = await client.downloadVolumeFile("docs", "volume:docs:board/board minutes.pdf");
+    expect(new TextDecoder().decode(res.bytes)).toBe("%PDF-1.7");
+    expect(res).toMatchObject({
+      status: 200,
+      contentType: "application/pdf",
+      filename: "board minutes.pdf",
+      sha256: "deadbeef",
+      origin: "run",
+    });
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/volumes/docs/files/board/board%20minutes.pdf");
+    expect(call[1]!.method).toBe("GET");
+  });
+
+  it("takes a path relative to the volume, and keeps another volume's reference as a path", async () => {
+    const { client, fetchMock } = makeClient([served("x"), served("y")]);
+    await client.downloadVolumeFile("docs", "a.pdf");
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://test-loomcycle:8787/v1/volumes/docs/files/a.pdf");
+    await client.downloadVolumeFile("docs", "volume:other:a.pdf");
+    expect(fetchMock.mock.calls[1]![0]).toBe("http://test-loomcycle:8787/v1/volumes/docs/files/volume%3Aother%3Aa.pdf");
+  });
+
+  it("sends Range and HEAD when asked", async () => {
+    const { client, fetchMock } = makeClient([served("PDF", 206), served(null)]);
+    const part = await client.downloadVolumeFile("docs", "a.pdf", { range: "bytes=1-3" });
+    expect(part.status).toBe(206);
+    expect((fetchMock.mock.calls[0]![1]!.headers as Record<string, string>).Range).toBe("bytes=1-3");
+    const head = await client.downloadVolumeFile("docs", "a.pdf", { head: true });
+    expect(fetchMock.mock.calls[1]![1]!.method).toBe("HEAD");
+    expect(head.bytes.length).toBe(0);
+    expect(head.sha256).toBe("deadbeef");
+  });
+
+  it("raises NotFoundError for a file the caller may not read, as for a missing one", async () => {
+    const { client } = makeClient([errorResponse(404, '{"code":"not_found","error":"not found"}')]);
+    await expect(client.downloadVolumeFile("docs", "a.pdf")).rejects.toBeInstanceOf(NotFoundError);
   });
 });
 

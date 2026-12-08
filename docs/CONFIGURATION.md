@@ -1919,17 +1919,18 @@ A token with an `agents` list:
 | `GET /v1/users/{id}/agents`, `…/agents/stream`, `…/interrupts` | channels, memory, documents, paths, usage, the credential store |
 | `GET /v1/_runnable-agents` (lists only its agents), `GET /v1/_me`, `GET /v1/config` | A2A: such a token is not accepted as an A2A peer |
 | `/v1/_mcp` (run tools only) | anything added later, until it is listed as a run endpoint |
-| the speech routes and the inbox put, **only when granted** (below) | the speech routes and the inbox put, when not granted |
+| the speech routes, the inbox put and the volume file download, **only when granted** (below) | the same, when not granted |
 
 #### Granting the speech routes
 
-A chat bridge's user token is limited to the bridge's agent, but the bridge also needs to transcribe that person's voice notes and read replies aloud as that person, so the usage is billed to them (RFC GA), and to put the files the person sends into the inbox of the person's own run (RFC HE). A token with an `agents` list may be granted these off-run **surfaces** as well:
+A chat bridge's user token is limited to the bridge's agent, but the bridge also needs to transcribe that person's voice notes and read replies aloud as that person, so the usage is billed to them (RFC GA), to put the files the person sends into the inbox of the person's own run (RFC HE), and to fetch the files the person's runs kept for them (RFC HS). A token with an `agents` list may be granted these off-run **surfaces** as well:
 
 | Surface | Opens |
 |---|---|
 | `speech` | `POST /v1/audio/speech` and `GET /v1/_speech` |
 | `transcription` | `POST /v1/audio/transcriptions` and `GET /v1/_speech` |
 | `inbox_put` | `PUT /v1/runs/{run_id}/inbox/{name}` and the gRPC `PutInboxFile`, into a run the token's own subject started ([Putting a file into a run's inbox](#putting-a-file-into-a-runs-inbox)) |
+| `volume_files` | `GET`/`HEAD /v1/volumes/{volume}/files/{path}`, a file the token's own subject wrote ([Downloading a file of a volume](#downloading-a-file-of-a-volume)) |
 
 | Where | How |
 |---|---|
@@ -1941,7 +1942,7 @@ A chat bridge's user token is limited to the bridge's agent, but the bridge also
 - **Only beside `agents`.** A token with no `agents` list already reaches every route its scopes allow, so `surfaces` without `agents` is refused.
 - **Held to the minter.** A token limited to certain agents can grant only the surfaces it holds itself. A gate whose `issued_token` names `agents` and no `surfaces` issues none: the bridge sees `speech` and `transcription` false in `GET /v1/_me` and stays on text.
 - **Opens nothing else.** The model gateways, `/v1/_decide` and every other off-run route stay refused.
-- **Every other check still applies:** the `runs:create` scope, the ACL (`use gateway:speech` / `use gateway:transcription` / `use gateway:inbox_put`, so a deny bound to the user or the token wins), the hard token budget, the token's run rate (each speech or transcription call takes one start from it), and the usage row under the token's own user.
+- **Every other check still applies:** the scope (`runs:create`, or `runs:read` for the download), the ACL (`use gateway:speech` / `use gateway:transcription` / `use gateway:inbox_put`, and `read volume:<name>` for the download, so a deny bound to the user or the token wins), the hard token budget, the token's run rate (each speech or transcription call takes one start from it), and the usage row under the token's own user.
 - `GET /v1/_me` reports the result in `effective.surfaces.speech` / `.transcription`, and `GET /v1/_speech` shows only the granted directions.
 
 Rules worth knowing:
@@ -2733,11 +2734,13 @@ volumes:
   default:   { path: /work/sandbox,     mode: rw, default: true }
   shared-ro: { path: /work/reference,   mode: ro }
   repo-a:    { path: /work/ensembles/a, mode: rw }
+  reports:   { path: /work/reports,     mode: rw, downloads: true }
 ```
 
 - `mode` is `rw` (read+write) or `ro` (read-only); empty defaults to `rw`.
 - Each `path` **must already exist and be a directory** — validated at config-load (static volumes map existing infrastructure; the runtime never `mkdir`s them). Paths are resolved to absolute.
 - At most one volume may be `default: true` — it's the one a tool call uses when it omits the `volume` argument.
+- `downloads: true` opens the volume's files to `GET /v1/volumes/{volume}/files/{path}` ([Downloading a file of a volume](#downloading-a-file-of-a-volume)); off by default. A static volume may map any host path and is shared by every tenant, so this is your consent per volume: never set it on a volume that holds secrets or configuration. It is refused on the `dynamic_root` volume and on a volume whose path holds the dynamic root (either would serve every tenant's dynamic volumes). Dynamic volumes need no flag.
 
 **Per-agent `volumes:` binding** — which volumes an agent's tools may use, validated against the map above (exactly like `tools` against registered tools):
 
@@ -2945,6 +2948,27 @@ A one-shot run's inbox goes with its run tree. A top-level **interactive** run (
 - **Removal.** Not at the run's end. A chat's inbox is removed when the session is deleted (`DELETE /v1/sessions/{id}`, a run tree delete that takes the session), and by a sweeper on every replica, once a minute, when the session is gone (an erasure, a retention prune) or when no run of the session is live and its last run started or ended longer ago than `LOOMCYCLE_FILE_SESSION_INBOX_TTL` (default `7d`; `36h`, `1d12h` and other Go durations with an optional day count). `keep` a file into a volume to hold it longer.
 - **Several replicas.** The inbox is the disk of the replica that received the file. A chat continued on another replica without shared storage does not find it there; the `File` tool then answers "this file was received by another server of this deployment; ask the person to send it again", and the inbox route answers `404` with the code `received_elsewhere`, rather than a bare not-found. Which replica ran the chat is read from the runs table (`runs.replica_id`). Mount the `dynamic_root` volume on storage every replica shares and every replica finds the files.
 - **Upgrading.** An interactive run paused or snapshotted before this release had its files in its tree's inbox; resumed now, it looks in its chat's inbox and does not find them.
+
+#### Downloading a file of a volume
+
+A run's inbox goes with the run (or with its chat), so a file an agent made for a person outlives it only as a copy the agent kept in a volume (`File op=keep`, `copy`, or `render` with `to`). A client reads that copy back here, after the run has ended (RFC HS S2):
+
+```
+GET  /v1/volumes/{volume}/files/{path}     the file's bytes
+HEAD /v1/volumes/{volume}/files/{path}     its headers alone
+```
+
+`path` is relative to the volume's root, each segment URL-escaped: a keep to `volume:docs:board/minutes.pdf` is `GET /v1/volumes/docs/files/board/minutes.pdf`. The TS client's `downloadVolumeFile(volume, path, { range, head })` takes either form.
+
+- **Which volumes.** A dynamic volume (`VolumeDef`) of the caller's own tenant, served only at the path the runtime derives for it, or a static volume whose entry says `downloads: true` ([9d](#9d-filesystem-volumes--per-agent-rorw-scopes-rfc-ah)). Never the `dynamic_root` volume, an ephemeral volume, or the inbox (that is `GET /v1/runs/{run_id}/inbox/{path}`).
+- **Who.** The file's **writer** and **operators**. The writer is the user whose run kept, copied or rendered the file there (or who uploaded it, when the keep carried a person's upload), as the file's provenance record says, and only while the file's bytes still hash to that record: a file changed since by any other path (Write, Edit, a workspace sync, someone on the host) has no writer. An admin may read any file. A tenant operator may read any file of its tenant's dynamic volumes; in a static volume, which every tenant shares, only a file whose record is its own tenant's. A file with no writer on record is an operator's only, and in a static volume an admin's only.
+- **Everyone else gets 404**, the same body as a missing file: another user of the tenant, another tenant, a volume not opened to downloads, and a caller whose access rules deny `read volume:<name>` (not `403 acl_denied` on this route; the deny is still audited as `acl_denied`). The route never says that a file exists to someone who may not read it.
+- **Scope and tokens.** `runs:read`; ACL `read volume:<name>`. The route is off the run plane, so a token limited to certain agents needs the `volume_files` surface ([Limiting a token to certain agents](#limiting-a-token-to-certain-agents)).
+- **The path** is relative and plain: a `..` segment, a leading `/`, a hidden segment, a backslash or a control character is `400`. The file is opened inside the volume's root; a symlink anywhere in the path, a directory or anything not a regular file is `404`.
+- **The response** carries the inbox download's headers, from the same code: `Content-Type` only from a list of types a browser cannot run (anything else is `application/octet-stream`), `Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`, `ETag` and `X-Loomcycle-SHA256` (the sha256 of the bytes served), and `X-Loomcycle-Origin` (the record's source, `run` or `client`, else `unknown`). Ranges and conditional requests work.
+- **Exactly the bytes allowed.** Where the answer rests on the file's hash (a writer, or a tenant operator in a static volume), the bytes are copied while they are hashed and the copy is served, so a write to the file in the meantime cannot reach the caller. A file larger than `LOOMCYCLE_FILE_MAX_BYTES` is not copied: such a caller gets `413 file_too_large`; an admin, or the tenant operator of a dynamic volume, is served the file itself. A file that changes while it is read is `503`.
+- **Audit.** Each `GET` is recorded as `volume_file_downloaded` with the caller, the volume, the size and the sha256, never the file's path or name. A download the audit cannot record is refused (`503 audit_unavailable`).
+- **Several servers.** A dynamic volume lives under the `dynamic_root` and a static one where you mapped it. With storage every server shares, any server answers; without it, a server that does not hold the file answers `404`.
 
 ### 9d.3 Volumes console tab (RFC AH Phase 4)
 
