@@ -253,10 +253,28 @@ func dropUnreadableSearchHits(ctx context.Context, reader documentHitReader, sco
 		if id := documentHitChunkID(e.Key); id != "" {
 			ids = append(ids, id)
 		}
+		// A merge dedup's folded rows are checked as hits of their own: their key
+		// and text ride in the kept hit's value.
+		for _, k := range memrank.MergedFromKeys(e.Value) {
+			if id := documentHitChunkID(k); id != "" {
+				ids = append(ids, id)
+			}
+		}
 	}
 	keep, err := readableDocumentHits(ctx, reader, scope, scopeID, ids)
 	if err != nil || keep == nil {
 		return err
+	}
+	// The in-process backend withholds unreadable rows before its dedup, so
+	// none is folded in; this is for a backend that merges where that check
+	// cannot reach (a remote service).
+	for i := range res.Entries {
+		if inScope == nil || inScope(i) {
+			res.Entries[i].Value = memrank.DropMergedFrom(res.Entries[i].Value, func(k string) bool {
+				id := documentHitChunkID(k)
+				return id != "" && !keep(id)
+			})
+		}
 	}
 	compactSearchHits(res, func(i int, key string) bool {
 		if inScope == nil || inScope(i) {
@@ -303,9 +321,40 @@ func (m *Memory) dropUnreadableRecallHits(ctx context.Context, scope store.Memor
 // (nil: all of them), for a caller that may read the scope's memory but not
 // its documents.
 func DropDocumentHits(res *memrank.SearchResult, inScope func(int) bool) {
+	for i := range res.Entries {
+		if inScope == nil || inScope(i) {
+			res.Entries[i].Value = memrank.DropMergedFrom(res.Entries[i].Value, isDocumentKey)
+		}
+	}
 	compactSearchHits(res, func(i int, key string) bool {
 		return (inScope != nil && !inScope(i)) || documentHitChunkID(key) == ""
 	})
+}
+
+// DocumentKeys returns the keys among keys that lie in the document plane — a
+// chunk body, a fact homed in one, or a derived unit: DropDocumentHits' rule, as
+// a SearchQuery.Withhold answer for a caller that may not read the scope's
+// documents at all.
+func DocumentKeys(keys []string) map[string]bool {
+	var out map[string]bool
+	for _, k := range keys {
+		if isDocumentKey(k) {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func isDocumentKey(key string) bool { return documentHitChunkID(key) != "" }
+
+// withholdUnreadable is the Memory tool's SearchQuery.Withhold: the rows of a
+// document the caller may not read, the rule dropUnreadableSearchHits applies,
+// asked before the backend's dedup and rerank instead of after them.
+func (m *Memory) withholdUnreadable(ctx context.Context, scope store.MemoryScope, scopeID string, keys []string) (map[string]bool, error) {
+	return unreadableDocumentKeys(ctx, m.hitReader(), scope, scopeID, keys)
 }
 
 // compactSearchHits keeps the results keep accepts, in order, with their

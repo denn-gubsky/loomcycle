@@ -170,6 +170,9 @@ type RecallQuery struct {
 	// Documents is a documents leg in another scope, as on SearchQuery. It reads
 	// only: recall never writes what the leg finds anywhere.
 	Documents *DocumentsLeg
+
+	// Withhold is the caller's row filter, as on SearchQuery.
+	Withhold WithholdFunc
 }
 
 // RecallFact is one extracted fact returned by Recall. ID is server-assigned
