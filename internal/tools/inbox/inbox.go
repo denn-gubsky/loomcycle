@@ -76,8 +76,9 @@ type Service struct {
 	// configured, and then nothing is kept.
 	DynamicRoot string
 	Store       Store
-	// MaxFileBytes caps one file; MaxTreeBytes caps the run tree's inbox.
-	// Zero takes the default.
+	// MaxFileBytes caps one file; MaxTreeBytes caps the run tree's inbox,
+	// or the session's for a session inbox (each run of the chat counts what
+	// the inbox already holds when it adopts it). Zero takes the default.
 	MaxFileBytes int64
 	MaxTreeBytes int64
 	// StaticVolumeNames are the operator's yaml volumes. One named "inbox"
@@ -113,10 +114,87 @@ type Tree struct {
 	registered int
 	// shared is what other tools keep per run tree beside the inbox (Shared).
 	shared map[any]any
+	// session, when set, keys the inbox by the chat rather than the tree
+	// (RFC HE F2): a top-level interactive run's inbox outlives the run, so a
+	// run that continues the session finds the files an earlier one kept.
+	session string
+	// elsewhere: earlier runs of the session ran on another replica, whose
+	// disk may hold files this one does not (see ReceivedElsewhere).
+	elsewhere bool
 }
 
 // NewTree returns an empty tree state.
 func NewTree() *Tree { return &Tree{index: map[string]Record{}} }
+
+// NewSessionTree returns an empty tree state whose inbox is the session's,
+// at Path(dynRoot, "", sessionID). receivedElsewhere says the session's
+// earlier runs ran on another replica (ReceivedElsewhere).
+func NewSessionTree(sessionID string, receivedElsewhere bool) *Tree {
+	t := NewTree()
+	t.session, t.elsewhere = sessionID, receivedElsewhere
+	return t
+}
+
+// Session is the session whose inbox this tree uses, "" when the inbox is
+// the tree's own.
+func (t *Tree) Session() string { return t.session }
+
+// Path is where an inbox lives: a session's when sessionID is set, else the
+// run tree's, <dynamic_root>/_ephemeral/<root_run_id>/inbox. Derived, never
+// read from a row.
+func Path(dynRoot, rootRunID, sessionID string) string {
+	if sessionID != "" {
+		return dynvol.DerivedSessionInboxPath(dynRoot, sessionID, Name)
+	}
+	return dynvol.DerivedEphemeralPath(dynRoot, rootRunID, Name)
+}
+
+// ElsewhereMessage is the refusal a run gets for a file of its chat this
+// replica does not hold (RFC HE F2).
+const ElsewhereMessage = "this file was received by another server of this deployment; ask the person to send it again"
+
+// ReceivedElsewhere reports whether the run's chat kept files on another
+// replica: a session inbox whose earlier runs ran on a replica other than
+// this one. A file of the inbox this replica does not have may then be one
+// of those, and is refused with ElsewhereMessage rather than not-found.
+func ReceivedElsewhere(ctx context.Context) bool {
+	h, ok := from(ctx)
+	return ok && h.tree.session != "" && h.tree.elsewhere
+}
+
+// AttachExisting takes the session inbox an earlier run of the chat left on
+// this replica's disk into the run's tree, so its files resolve from the
+// first call, before this run keeps anything. A no-op for a tree's own inbox
+// and when the session has none here.
+func AttachExisting(ctx context.Context) error {
+	h, ok := from(ctx)
+	if !ok || h.tree.session == "" || h.svc.DynamicRoot == "" {
+		return nil
+	}
+	dir := Path(h.svc.DynamicRoot, "", h.tree.session)
+	if dynvol.AssertInsideRoot(h.svc.DynamicRoot, dir) != nil {
+		return nil
+	}
+	// #nosec G703 -- dir is derived: dynamic_root (operator config) +
+	// "_ephemeral/session" + a session id checked against [A-Za-z0-9_-] +
+	// the reserved name "inbox".
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	_, err := h.ensure(ctx)
+	return err
+}
+
+// Dir is the directory of the run tree's inbox once it is provisioned.
+func Dir(ctx context.Context) (string, bool) {
+	h, ok := from(ctx)
+	if !ok {
+		return "", false
+	}
+	h.tree.mu.Lock()
+	defer h.tree.mu.Unlock()
+	return h.tree.root, h.tree.root != ""
+}
 
 // Record is what the runtime recorded about one kept file.
 type Record struct {
@@ -491,7 +569,7 @@ func (h handle) ensure(ctx context.Context) (string, error) {
 	if h.svc.DynamicRoot == "" {
 		return "", errors.New("no dynamic_root volume is configured, so tool results cannot be kept as files — see docs/VOLUMES.md")
 	}
-	derived := dynvol.DerivedEphemeralPath(h.svc.DynamicRoot, ident.RootRunID, Name)
+	derived := Path(h.svc.DynamicRoot, ident.RootRunID, h.tree.session)
 	if ref, ok := set.Get(Name); ok {
 		// Taken only at the path the runtime derives for this tree. The set
 		// is built from rows; whatever a row says, the files are written
@@ -518,15 +596,28 @@ func (h handle) ensure(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("could not check for a volume named %q: %v", Name, err)
 		}
 	}
-	dir, created, undo, err := dynvol.ProvisionEphemeral(h.svc.DynamicRoot, ident.RootRunID, Name)
+	provision := func() (string, bool, func(), error) {
+		return dynvol.ProvisionEphemeral(h.svc.DynamicRoot, ident.RootRunID, Name)
+	}
+	if h.tree.session != "" {
+		// The chat's inbox: made by the first run of the session that keeps
+		// a file, found again by the runs that continue it. Its run tree
+		// still records it below, so the tree's own lookups (the mode check,
+		// a sibling on another replica) see it as they see any inbox.
+		provision = func() (string, bool, func(), error) {
+			return dynvol.ProvisionSessionInbox(h.svc.DynamicRoot, h.tree.session, Name)
+		}
+	}
+	dir, created, undo, err := provision()
 	if err != nil {
 		return "", err
 	}
 	recorded := false
 	if !created {
 		// The directory is there and the set does not have it: a run of the
-		// tree on this replica made it and the set was rebuilt without it.
-		// The row decides, as it does for any ephemeral volume.
+		// tree on this replica made it and the set was rebuilt without it,
+		// or, for a session inbox, an earlier run of the chat made it. The
+		// row decides, as it does for any ephemeral volume.
 		rows, err := h.svc.Store.EphemeralVolumeListByRun(ctx, ident.RootRunID)
 		if err != nil {
 			return "", fmt.Errorf("could not read the run's volumes: %v", err)

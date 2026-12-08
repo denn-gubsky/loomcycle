@@ -9413,6 +9413,11 @@ func (s *Server) ephemeralRecords(rootRunID string) tools.EphemeralRecords {
 			rec := tools.EphemeralRecord{Name: r.Name, ReadOnly: body.Mode == "ro", Elsewhere: true}
 			if haveRoot {
 				path := dynvol.DerivedEphemeralPath(dynRoot, rootRunID, r.Name)
+				if r.Name == inbox.Name {
+					// A chat's inbox is its session's, not the tree's (RFC
+					// HE F2); the tree's live state says which.
+					path = inbox.Path(dynRoot, rootRunID, s.treeSets.sessionOf(rootRunID))
+				}
 				if dynvol.AssertInsideRoot(dynRoot, path) == nil {
 					if fi, err := os.Lstat(path); err == nil && fi.IsDir() {
 						rec.Root, rec.Elsewhere = path, false

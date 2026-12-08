@@ -24,10 +24,18 @@ When a file could not be kept, the line says why instead
 - It is made the first time a file is kept, and holds `documents/`, `images/`
   and later other folders.
 - It belongs to the whole run: sub-agents you start see it too.
-- **It is deleted when the run ends.** Copy what must outlive the run into one
-  of your own volumes with `keep`.
-- It has a size limit for each file and for the run as a whole; `rm` and
-  `clear` give space back.
+- **In a one-shot run it is deleted when the run ends.** Copy what must
+  outlive the run into one of your own volumes with `keep`.
+- **In an interactive chat it belongs to the chat.** It stays when the run
+  ends (an idle end, a cancel), and the run that continues the chat has the
+  same inbox: an earlier `volume:inbox:` reference still opens. It is deleted
+  when the chat is deleted, or after the chat has had no run for a time the
+  operator sets (7 days by default). `keep` what must last longer.
+- A file of the chat that another server of the deployment received is not
+  on this one: the call says so ("this file was received by another server of
+  this deployment; ask the person to send it again"). Tell the person.
+- It has a size limit for each file and for the run (or the chat) as a whole;
+  `rm` and `clear` give space back.
 
 ## Operations
 

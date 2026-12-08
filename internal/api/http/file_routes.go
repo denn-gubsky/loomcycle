@@ -209,6 +209,11 @@ func (s *Server) openInboxDownload(ctx context.Context, req connector.FileDownlo
 	}
 	box, res, ok := s.fileTwinHoldInbox(ctx, run)
 	if !ok {
+		if box.elsewhere {
+			// The chat's files are on another replica's disk (RFC HE F2):
+			// said so, under its own code, rather than as a bare not-found.
+			return nil, fileDownloadRefused(connector.FileDownloadNotFound, "received_elsewhere", res.Text)
+		}
 		if res.ErrorInfo != nil && res.ErrorInfo.Category == tools.CategoryTransient {
 			return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "unavailable", res.Text)
 		}
@@ -222,17 +227,24 @@ func (s *Server) openInboxDownload(ctx context.Context, req connector.FileDownlo
 		}
 	}()
 
-	noFile := fileDownloadRefused(connector.FileDownloadNotFound, "not_found", "file: no file at "+inbox.Ref(rel)+" in run "+run.ID+"'s inbox")
+	// Asked only when there is no file: the session lookup is a store read.
+	noFile := func() *connector.FileDownloadError {
+		if box.session != "" && s.sessionInboxElsewhere(ctx, box.session) {
+			// The chat kept files on another replica too; this may be one.
+			return fileDownloadRefused(connector.FileDownloadNotFound, "received_elsewhere", "file: "+inbox.ElsewhereMessage)
+		}
+		return fileDownloadRefused(connector.FileDownloadNotFound, "not_found", "file: no file at "+inbox.Ref(rel)+" in run "+run.ID+"'s inbox")
+	}
 	root, err := os.OpenRoot(box.dir)
 	if err != nil {
-		return nil, noFile
+		return nil, noFile()
 	}
 	defer root.Close()
 	hf, herr := openHashed(root, rel)
 	switch herr {
 	case nil:
 	case errHashedNoFile:
-		return nil, noFile
+		return nil, noFile()
 	case errHashedChanged:
 		return nil, fileDownloadRefused(connector.FileDownloadUnavailable, "unavailable", "file: "+inbox.Ref(rel)+" changed while it was read; try again")
 	default:
