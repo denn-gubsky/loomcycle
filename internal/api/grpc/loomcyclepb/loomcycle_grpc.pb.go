@@ -59,6 +59,8 @@ const (
 	Loomcycle_ReplaySession_FullMethodName         = "/loomcycle.v1.Loomcycle/ReplaySession"
 	Loomcycle_RunInput_FullMethodName              = "/loomcycle.v1.Loomcycle/RunInput"
 	Loomcycle_PutInboxFile_FullMethodName          = "/loomcycle.v1.Loomcycle/PutInboxFile"
+	Loomcycle_DownloadRunInboxFile_FullMethodName  = "/loomcycle.v1.Loomcycle/DownloadRunInboxFile"
+	Loomcycle_DownloadVolumeFile_FullMethodName    = "/loomcycle.v1.Loomcycle/DownloadVolumeFile"
 	Loomcycle_RetuneRun_FullMethodName             = "/loomcycle.v1.Loomcycle/RetuneRun"
 	Loomcycle_CancelTurn_FullMethodName            = "/loomcycle.v1.Loomcycle/CancelTurn"
 	Loomcycle_ReviewRun_FullMethodName             = "/loomcycle.v1.Loomcycle/ReviewRun"
@@ -269,6 +271,28 @@ type LoomcycleClient interface {
 	// (the run is served by another server, or the put could not be recorded),
 	// InvalidArgument (no run_id or name on the first message).
 	PutInboxFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[PutInboxFileRequest, PutInboxFileResponse], error)
+	// DownloadRunInboxFile streams one file of the inbox of a run the caller
+	// may read (RFC HS P4): the twin of GET /v1/runs/{run_id}/inbox/{path...},
+	// deciding through the same code. Server-streaming: the first message
+	// carries info (what the HTTP headers say) and no data, every later one
+	// a piece of the bytes, in order. Refusals: NotFound (no such run, a run
+	// the caller may not read, or no file at the path), InvalidArgument (the
+	// path is not a plain relative path, or a bad range), OutOfRange (offset
+	// past the end), Unavailable (the file changed while it was read).
+	DownloadRunInboxFile(ctx context.Context, in *DownloadRunInboxFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileDownloadChunk], error)
+	// DownloadVolumeFile streams one file of a named volume after the run
+	// that wrote it has ended (RFC HS S2): the twin of GET /v1/volumes/
+	// {volume}/files/{path...}, deciding through the same code. The volume is
+	// a dynamic volume of the caller's tenant or a static one the operator
+	// opened with downloads: true; only the file's writer and operators may
+	// read it, and everyone else — another user, another tenant, a caller
+	// whose access rules deny read volume:<name> — gets the NotFound a
+	// missing file gets. A token limited to certain agents needs the
+	// volume_files surface. Each download is audited (volume_file_downloaded)
+	// or refused Unavailable (ErrorInfo.reason audit_unavailable).
+	// ResourceExhausted (file_too_large): the file is over
+	// LOOMCYCLE_FILE_MAX_BYTES, the most copied to serve its writer.
+	DownloadVolumeFile(ctx context.Context, in *DownloadVolumeFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileDownloadChunk], error)
 	// RetuneRun changes a run's per-run overrides WITHOUT delivering a turn —
 	// the gRPC twin of POST /v1/runs/{run_id}/retune.
 	//
@@ -1215,6 +1239,44 @@ func (c *loomcycleClient) PutInboxFile(ctx context.Context, opts ...grpc.CallOpt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Loomcycle_PutInboxFileClient = grpc.ClientStreamingClient[PutInboxFileRequest, PutInboxFileResponse]
 
+func (c *loomcycleClient) DownloadRunInboxFile(ctx context.Context, in *DownloadRunInboxFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileDownloadChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Loomcycle_ServiceDesc.Streams[4], Loomcycle_DownloadRunInboxFile_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[DownloadRunInboxFileRequest, FileDownloadChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Loomcycle_DownloadRunInboxFileClient = grpc.ServerStreamingClient[FileDownloadChunk]
+
+func (c *loomcycleClient) DownloadVolumeFile(ctx context.Context, in *DownloadVolumeFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileDownloadChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Loomcycle_ServiceDesc.Streams[5], Loomcycle_DownloadVolumeFile_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[DownloadVolumeFileRequest, FileDownloadChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Loomcycle_DownloadVolumeFileClient = grpc.ServerStreamingClient[FileDownloadChunk]
+
 func (c *loomcycleClient) RetuneRun(ctx context.Context, in *RetuneRunRequest, opts ...grpc.CallOption) (*RetuneRunResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RetuneRunResponse)
@@ -1257,7 +1319,7 @@ func (c *loomcycleClient) ResolveInterrupt(ctx context.Context, in *ResolveInter
 
 func (c *loomcycleClient) StreamRun(ctx context.Context, in *StreamRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Event], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Loomcycle_ServiceDesc.Streams[4], Loomcycle_StreamRun_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Loomcycle_ServiceDesc.Streams[6], Loomcycle_StreamRun_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1946,7 +2008,7 @@ func (c *loomcycleClient) ListChannels(ctx context.Context, in *ListChannelsRequ
 
 func (c *loomcycleClient) StreamUserRunStates(ctx context.Context, in *StreamUserRunStatesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RunStateEvent], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Loomcycle_ServiceDesc.Streams[5], Loomcycle_StreamUserRunStates_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Loomcycle_ServiceDesc.Streams[7], Loomcycle_StreamUserRunStates_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2179,6 +2241,28 @@ type LoomcycleServer interface {
 	// (the run is served by another server, or the put could not be recorded),
 	// InvalidArgument (no run_id or name on the first message).
 	PutInboxFile(grpc.ClientStreamingServer[PutInboxFileRequest, PutInboxFileResponse]) error
+	// DownloadRunInboxFile streams one file of the inbox of a run the caller
+	// may read (RFC HS P4): the twin of GET /v1/runs/{run_id}/inbox/{path...},
+	// deciding through the same code. Server-streaming: the first message
+	// carries info (what the HTTP headers say) and no data, every later one
+	// a piece of the bytes, in order. Refusals: NotFound (no such run, a run
+	// the caller may not read, or no file at the path), InvalidArgument (the
+	// path is not a plain relative path, or a bad range), OutOfRange (offset
+	// past the end), Unavailable (the file changed while it was read).
+	DownloadRunInboxFile(*DownloadRunInboxFileRequest, grpc.ServerStreamingServer[FileDownloadChunk]) error
+	// DownloadVolumeFile streams one file of a named volume after the run
+	// that wrote it has ended (RFC HS S2): the twin of GET /v1/volumes/
+	// {volume}/files/{path...}, deciding through the same code. The volume is
+	// a dynamic volume of the caller's tenant or a static one the operator
+	// opened with downloads: true; only the file's writer and operators may
+	// read it, and everyone else — another user, another tenant, a caller
+	// whose access rules deny read volume:<name> — gets the NotFound a
+	// missing file gets. A token limited to certain agents needs the
+	// volume_files surface. Each download is audited (volume_file_downloaded)
+	// or refused Unavailable (ErrorInfo.reason audit_unavailable).
+	// ResourceExhausted (file_too_large): the file is over
+	// LOOMCYCLE_FILE_MAX_BYTES, the most copied to serve its writer.
+	DownloadVolumeFile(*DownloadVolumeFileRequest, grpc.ServerStreamingServer[FileDownloadChunk]) error
 	// RetuneRun changes a run's per-run overrides WITHOUT delivering a turn —
 	// the gRPC twin of POST /v1/runs/{run_id}/retune.
 	//
@@ -2948,6 +3032,12 @@ func (UnimplementedLoomcycleServer) RunInput(context.Context, *RunInputRequest) 
 func (UnimplementedLoomcycleServer) PutInboxFile(grpc.ClientStreamingServer[PutInboxFileRequest, PutInboxFileResponse]) error {
 	return status.Error(codes.Unimplemented, "method PutInboxFile not implemented")
 }
+func (UnimplementedLoomcycleServer) DownloadRunInboxFile(*DownloadRunInboxFileRequest, grpc.ServerStreamingServer[FileDownloadChunk]) error {
+	return status.Error(codes.Unimplemented, "method DownloadRunInboxFile not implemented")
+}
+func (UnimplementedLoomcycleServer) DownloadVolumeFile(*DownloadVolumeFileRequest, grpc.ServerStreamingServer[FileDownloadChunk]) error {
+	return status.Error(codes.Unimplemented, "method DownloadVolumeFile not implemented")
+}
 func (UnimplementedLoomcycleServer) RetuneRun(context.Context, *RetuneRunRequest) (*RetuneRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RetuneRun not implemented")
 }
@@ -3560,6 +3650,28 @@ func _Loomcycle_PutInboxFile_Handler(srv interface{}, stream grpc.ServerStream) 
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Loomcycle_PutInboxFileServer = grpc.ClientStreamingServer[PutInboxFileRequest, PutInboxFileResponse]
+
+func _Loomcycle_DownloadRunInboxFile_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(DownloadRunInboxFileRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(LoomcycleServer).DownloadRunInboxFile(m, &grpc.GenericServerStream[DownloadRunInboxFileRequest, FileDownloadChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Loomcycle_DownloadRunInboxFileServer = grpc.ServerStreamingServer[FileDownloadChunk]
+
+func _Loomcycle_DownloadVolumeFile_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(DownloadVolumeFileRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(LoomcycleServer).DownloadVolumeFile(m, &grpc.GenericServerStream[DownloadVolumeFileRequest, FileDownloadChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Loomcycle_DownloadVolumeFileServer = grpc.ServerStreamingServer[FileDownloadChunk]
 
 func _Loomcycle_RetuneRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RetuneRunRequest)
@@ -5439,6 +5551,16 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "PutInboxFile",
 			Handler:       _Loomcycle_PutInboxFile_Handler,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "DownloadRunInboxFile",
+			Handler:       _Loomcycle_DownloadRunInboxFile_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "DownloadVolumeFile",
+			Handler:       _Loomcycle_DownloadVolumeFile_Handler,
+			ServerStreams: true,
 		},
 		{
 			StreamName:    "StreamRun",

@@ -32,6 +32,8 @@ DirectoryTenants	substrate:admin	false	read runtime:tenants
 DirectoryUsers	substrate:tenant	false	read principal:user:*
 Document	substrate:tenant	false	read document:*
 DocumentSourceDef	substrate:tenant	false	read def:documentsource/*
+DownloadRunInboxFile	runs:read	true	read run:*
+DownloadVolumeFile	runs:read	false	read volume:*
 EgressRouteDef	substrate:tenant	false	read def:egressroute/*
 EndMyAppSignIn	any	false	-
 EndUserAppSignIn	substrate:tenant	false	read principal:user:*

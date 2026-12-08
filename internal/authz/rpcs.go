@@ -82,6 +82,14 @@ var grpcRPCs = map[string]RPC{
 	// {name}: off the run plane, so a token limited to certain agents needs
 	// the inbox_put surface granted.
 	"PutInboxFile": rpc(ScopeRunsCreate, false, q("use", "gateway", "inbox_put")),
+	// The two file downloads (RFC HS P4), as their GET routes. The inbox
+	// one reads a run, on the run plane. The volume one is off it (a token
+	// limited to certain agents needs the volume_files surface) and asks
+	// read volume:* here, the request not being read yet; the connector
+	// then asks read volume:<name> of the volume the request names, as the
+	// route's gate does, and answers a deny as the missing file.
+	"DownloadRunInboxFile": rpc(ScopeRunsRead, true, typeLevel("read", "run")),
+	"DownloadVolumeFile":   rpc(ScopeRunsRead, false, typeLevel("read", "volume")),
 	// Deleting a run tree removes stored records: a scope of its own, as on
 	// HTTP, and off the run plane; the connector also requires read access
 	// to the root.

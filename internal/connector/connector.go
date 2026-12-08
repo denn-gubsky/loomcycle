@@ -528,6 +528,22 @@ type Connector interface {
 	// PUT /v1/runs/{run_id}/inbox/{name} and the gRPC PutInboxFile RPC.
 	PutInboxFile(ctx context.Context, req InboxPutRequest) (InboxPutResult, error)
 
+	// DownloadRunInboxFile opens one file of the inbox of a run the caller
+	// may read, as GET /v1/runs/{run_id}/inbox/{path...} serves it: the same
+	// gate, the same not-found, the same type and origin. A refusal is a
+	// *FileDownloadError. Reachable via that route and the gRPC
+	// DownloadRunInboxFile RPC (RFC HS P4).
+	DownloadRunInboxFile(ctx context.Context, req FileDownloadRequest) (*FileDownload, error)
+
+	// DownloadVolumeFile opens one file of a named volume for its writer or
+	// an operator (RFC HS S2), as GET /v1/volumes/{volume}/files/{path...}
+	// serves it, and asks the caller's access rules read volume:<name> first
+	// (the route's own gate asks that over HTTP). Every refusal of the file
+	// is the one opaque not-found; the download is audited
+	// (volume_file_downloaded) or refused. A refusal is a *FileDownloadError.
+	// Reachable via that route and the gRPC DownloadVolumeFile RPC.
+	DownloadVolumeFile(ctx context.Context, req FileDownloadRequest) (*FileDownload, error)
+
 	// Workspace runs the in-run `Workspace` tool for a caller outside any
 	// run, with its input and output (RFC GW D35). The workspaces belong to
 	// the calling principal's token identity, its tenant and subject, not to

@@ -1094,10 +1094,11 @@ func rpcOnRunPlane(fullMethod string) bool {
 
 // rpcSurfaces names the grantable off-run surface an RPC belongs to (RFC GA,
 // auth.Restrictions.Surfaces): the gRPC counterpart of the HTTP layer's
-// offRunSurfacesOf. Only the file put has a gRPC twin so far; the audio
-// surfaces are HTTP only.
+// offRunSurfacesOf. Only the file put and the volume file download have gRPC
+// twins so far; the audio surfaces are HTTP only.
 var rpcSurfaces = map[string]string{
-	"PutInboxFile": auth.SurfaceInboxPut,
+	"PutInboxFile":       auth.SurfaceInboxPut,
+	"DownloadVolumeFile": auth.SurfaceVolumeFiles,
 }
 
 // rpcSurfaceGranted reports whether p was granted the off-run surface the RPC

@@ -442,6 +442,12 @@ func (m *mockConnector) SteerRunContent(context.Context, string, []loop.PromptCo
 func (m *mockConnector) PutInboxFile(context.Context, connector.InboxPutRequest) (connector.InboxPutResult, error) {
 	return connector.InboxPutResult{}, nil
 }
+func (m *mockConnector) DownloadRunInboxFile(context.Context, connector.FileDownloadRequest) (*connector.FileDownload, error) {
+	return nil, &connector.FileDownloadError{Kind: connector.FileDownloadNotFound}
+}
+func (m *mockConnector) DownloadVolumeFile(context.Context, connector.FileDownloadRequest) (*connector.FileDownload, error) {
+	return nil, &connector.FileDownloadError{Kind: connector.FileDownloadNotFound}
+}
 func (m *mockConnector) Calc(context.Context, json.RawMessage) (connector.ToolResult, error) {
 	return connector.ToolResult{}, nil
 }
