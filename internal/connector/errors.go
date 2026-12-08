@@ -624,6 +624,42 @@ type OntologySchemeMoveRefusal struct {
 
 func (e *OntologySchemeMoveRefusal) Error() string { return e.Message }
 
+// The codes a refused scheme document carries
+// (Connector.CreateOntologySchemeDocument, OntologySchemeDocumentRefusal.Code):
+// HTTP's codes for POST /v1/_ontology/schemes/document. Every other code —
+// scheme_retired, scheme_has_document, scheme_not_empty, plan_required,
+// plan_stale, entry_locked, entry_write_refused — is the state of the scheme
+// or the ontology (HTTP 409). Nothing is left behind by any of them.
+const (
+	// SchemeDocInvalid — the request's shape (HTTP 400).
+	SchemeDocInvalid = "invalid_body"
+	// SchemeDocForbidden — a caller off the operator plane (HTTP 403).
+	SchemeDocForbidden = "forbidden"
+	// SchemeDocNotFound — no in-force scheme of that name (HTTP 404).
+	SchemeDocNotFound = "scheme_not_found"
+	// SchemeDocCreateRefused — the document's title or path was refused (HTTP 422).
+	SchemeDocCreateRefused = "document_refused"
+	// SchemeDocUnavailable — no SQL Memory, or the ontology could not be read
+	// completely (HTTP 503).
+	SchemeDocUnavailable = "ontology_unavailable"
+	// SchemeDocPlanRequired / SchemeDocPlanStale — the entry write needs a
+	// plan's fingerprint, or the one given is not current; Fingerprint is the
+	// current one.
+	SchemeDocPlanRequired = "plan_required"
+	SchemeDocPlanStale    = "plan_stale"
+)
+
+// OntologySchemeDocumentRefusal is a scheme document that was not made: Code,
+// the message, and for plan_required and plan_stale the ontology's current
+// Fingerprint, to send back.
+type OntologySchemeDocumentRefusal struct {
+	Code        string
+	Message     string
+	Fingerprint string
+}
+
+func (e *OntologySchemeDocumentRefusal) Error() string { return e.Code + ": " + e.Message }
+
 func (e *OntologyRollbackRefusal) Error() string { return e.Message }
 
 // A change accept that did not complete (Connector.AcceptOntologyChange,

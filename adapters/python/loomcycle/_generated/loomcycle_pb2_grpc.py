@@ -253,6 +253,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.MoveOntologySchemeRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.MoveOntologySchemeResponse.FromString,
                 _registered_method=True)
+        self.CreateOntologySchemeDocument = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/CreateOntologySchemeDocument',
+                request_serializer=loomcycle__pb2.CreateOntologySchemeDocumentRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.CreateOntologySchemeDocumentResponse.FromString,
+                _registered_method=True)
         self.ListOntologyReleases = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/ListOntologyReleases',
                 request_serializer=loomcycle__pb2.ListOntologyReleasesRequest.SerializeToString,
@@ -1150,6 +1155,31 @@ class LoomcycleServicer:
         unavailable) map as PlanOntology's. A refused move wrote nothing.
 
         Mirrors POST /v1/_ontology/schemes/move.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateOntologySchemeDocument(self, request, context):
+        """CreateOntologySchemeDocument gives an empty scheme of the tenant ontology
+        a scheme document (RFC GM P1.5): it creates an empty tenant document and
+        writes `@document <id>` into the scheme's entry through the ontology's
+        own guards (the plan gate, @locked, the peer-binding refusal), deleting
+        the document again when that write is refused. A scheme with concepts
+        or any chunk under its entry is refused; MoveOntologyScheme moves those.
+
+        Operator-only, as MoveOntologyScheme. A refusal carries a
+        google.rpc.ErrorInfo whose reason is the code HTTP returns, and left no
+        document: scheme_not_found (NOT_FOUND); scheme_retired,
+        scheme_has_document, scheme_not_empty, entry_locked,
+        entry_write_refused, and plan_required / plan_stale (FAILED_PRECONDITION;
+        on the last two the metadata's `fingerprint` is the ontology's current
+        one, to send back as plan_fingerprint); invalid_body and
+        document_refused, a title or path create_document refused
+        (INVALID_ARGUMENT); forbidden (PERMISSION_DENIED); ontology_unavailable
+        (UNAVAILABLE); ontology_write_failed (INTERNAL).
+
+        Mirrors POST /v1/_ontology/schemes/document.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2166,6 +2196,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.MoveOntologyScheme,
                     request_deserializer=loomcycle__pb2.MoveOntologySchemeRequest.FromString,
                     response_serializer=loomcycle__pb2.MoveOntologySchemeResponse.SerializeToString,
+            ),
+            'CreateOntologySchemeDocument': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateOntologySchemeDocument,
+                    request_deserializer=loomcycle__pb2.CreateOntologySchemeDocumentRequest.FromString,
+                    response_serializer=loomcycle__pb2.CreateOntologySchemeDocumentResponse.SerializeToString,
             ),
             'ListOntologyReleases': grpc.unary_unary_rpc_method_handler(
                     servicer.ListOntologyReleases,
@@ -3638,6 +3673,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/MoveOntologyScheme',
             loomcycle__pb2.MoveOntologySchemeRequest.SerializeToString,
             loomcycle__pb2.MoveOntologySchemeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateOntologySchemeDocument(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/CreateOntologySchemeDocument',
+            loomcycle__pb2.CreateOntologySchemeDocumentRequest.SerializeToString,
+            loomcycle__pb2.CreateOntologySchemeDocumentResponse.FromString,
             options,
             channel_credentials,
             insecure,
