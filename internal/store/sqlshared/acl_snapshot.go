@@ -189,15 +189,19 @@ func SnapshotRestoreGroupMember(ctx context.Context, db DB, row store.GroupMembe
 // did not land. beforeInsert (the backend's manager-link revocation) runs only
 // for a live binding not already there: a retired binding grants nothing.
 func SnapshotRestoreAclBinding(ctx context.Context, db DB, row store.AclBindingRow, beforeInsert func() error) (bool, error) {
-	b := authz.Binding{ACL: row.ACLName, SubjectKind: authz.SubjectKind(row.SubjectKind), SubjectID: row.SubjectID, ExpiresAt: row.ExpiresAt}
+	b := authz.Binding{ACL: row.ACLName, SubjectKind: authz.SubjectKind(row.SubjectKind), SubjectID: row.SubjectID, ExpiresAt: row.ExpiresAt, ExceptGroups: row.ExceptGroups}
 	if err := b.Validate(); err != nil {
+		return false, fmt.Errorf("acl binding restore: %w", err)
+	}
+	except, err := exceptGroupsArg(row.ExceptGroups)
+	if err != nil {
 		return false, fmt.Errorf("acl binding restore: %w", err)
 	}
 	if row.BindingID == "" || len(row.BindingID) > authz.MaxSubjectIDBytes {
 		return false, fmt.Errorf("acl binding restore: binding_id is empty or longer than %d bytes", authz.MaxSubjectIDBytes)
 	}
 	var tenant string
-	err := db.QueryRow(ctx, `SELECT tenant_id FROM acl_bindings WHERE binding_id = ?`, row.BindingID).Scan(&tenant)
+	err = db.QueryRow(ctx, `SELECT tenant_id FROM acl_bindings WHERE binding_id = ?`, row.BindingID).Scan(&tenant)
 	switch {
 	case err == nil && tenant == row.TenantID:
 		return false, nil
@@ -214,10 +218,10 @@ func SnapshotRestoreAclBinding(ctx context.Context, db DB, row store.AclBindingR
 	d := db.Dialect()
 	var inserted bool
 	err = db.InTx(ctx, func(tx Querier) error {
-		n, err := tx.Exec(ctx, `INSERT INTO acl_bindings (binding_id, tenant_id, acl_name, subject_kind, subject_id, expires_at, created_at, created_by, retired_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (binding_id) DO NOTHING`,
+		n, err := tx.Exec(ctx, `INSERT INTO acl_bindings (binding_id, tenant_id, acl_name, subject_kind, subject_id, expires_at, created_at, created_by, retired_at, except_groups)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (binding_id) DO NOTHING`,
 			row.BindingID, row.TenantID, row.ACLName, row.SubjectKind, row.SubjectID, nullTimeArg(d, row.ExpiresAt),
-			d.TimeArg(orNow(row.CreatedAt)), row.CreatedBy, nullTimeArg(d, row.RetiredAt))
+			d.TimeArg(orNow(row.CreatedAt)), row.CreatedBy, nullTimeArg(d, row.RetiredAt), except)
 		if err != nil || n == 0 {
 			return err
 		}
