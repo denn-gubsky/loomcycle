@@ -801,6 +801,10 @@ type mockConnector struct {
 	moveRes     connector.MoveOntologySchemeResult
 	moveErr     error
 
+	schemeDocReq connector.CreateOntologySchemeDocumentRequest
+	schemeDocRes connector.CreateOntologySchemeDocumentResult
+	schemeDocErr error
+
 	dirTenant      atomic.Value
 	erasureTenant  atomic.Value
 	erasureSubject atomic.Value
@@ -1427,6 +1431,12 @@ func (m *mockConnector) ApplyOntologyRollback(_ context.Context, req connector.A
 func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.MoveOntologySchemeRequest) (connector.MoveOntologySchemeResult, error) {
 	m.moveReq = req
 	return m.moveRes, m.moveErr
+}
+
+// CreateOntologySchemeDocument records the request and answers with the configured result.
+func (m *mockConnector) CreateOntologySchemeDocument(_ context.Context, req connector.CreateOntologySchemeDocumentRequest) (connector.CreateOntologySchemeDocumentResult, error) {
+	m.schemeDocReq = req
+	return m.schemeDocRes, m.schemeDocErr
 }
 
 // AcceptOntologyChange records the request and answers with the configured result.

@@ -461,6 +461,27 @@ service Loomcycle {
   // Mirrors POST /v1/_ontology/schemes/move.
   rpc MoveOntologyScheme(MoveOntologySchemeRequest) returns (MoveOntologySchemeResponse);
 
+  // CreateOntologySchemeDocument gives an empty scheme of the tenant ontology
+  // a scheme document (RFC GM P1.5): it creates an empty tenant document and
+  // writes `@document <id>` into the scheme's entry through the ontology's
+  // own guards (the plan gate, @locked, the peer-binding refusal), deleting
+  // the document again when that write is refused. A scheme with concepts
+  // or any chunk under its entry is refused; MoveOntologyScheme moves those.
+  //
+  // Operator-only, as MoveOntologyScheme. A refusal carries a
+  // google.rpc.ErrorInfo whose reason is the code HTTP returns, and left no
+  // document: scheme_not_found (NOT_FOUND); scheme_retired,
+  // scheme_has_document, scheme_not_empty, entry_locked,
+  // entry_write_refused, and plan_required / plan_stale (FAILED_PRECONDITION;
+  // on the last two the metadata's `fingerprint` is the ontology's current
+  // one, to send back as plan_fingerprint); invalid_body and
+  // document_refused, a title or path create_document refused
+  // (INVALID_ARGUMENT); forbidden (PERMISSION_DENIED); ontology_unavailable
+  // (UNAVAILABLE); ontology_write_failed (INTERNAL).
+  //
+  // Mirrors POST /v1/_ontology/schemes/document.
+  rpc CreateOntologySchemeDocument(CreateOntologySchemeDocumentRequest) returns (CreateOntologySchemeDocumentResponse);
+
   // ListOntologyReleases lists the tenant ontology's releases — the copies
   // taken when it was confirmed and on each applied or rolled-back change,
   // the newest 50 kept — newest first. It writes nothing.
@@ -3173,6 +3194,33 @@ message OntologySchemeMoveReport {
 message MoveOntologySchemeResponse {
   string tenant = 1;
   OntologySchemeMoveReport move = 2;
+}
+
+message CreateOntologySchemeDocumentRequest {
+  // Whose ontology. Only an admin may name a tenant; for anyone else it is
+  // the caller's own.
+  string tenant = 1;
+  // The name of an in-force scheme with no concepts.
+  string scheme = 2;
+  // The new document's title; empty, "<scheme> concepts".
+  string title = 3;
+  // Its Path name; empty, the ontology document's Path name plus
+  // "-schemes/<scheme>".
+  string path = 4;
+  // A plan's fingerprint, for a scheme something rests on (the entry write
+  // is plan-gated as a hand edit is).
+  string plan_fingerprint = 5;
+}
+
+message CreateOntologySchemeDocumentResponse {
+  // Whose ontology it is.
+  string tenant = 1;
+  string scheme = 2;
+  // The scheme document made, and its Path name.
+  string document_id = 3;
+  string path = 4;
+  // The ontology's content version after the reference was written.
+  string content_version = 5;
 }
 
 // OntologyQuestionsRun is a run of the tenant ontology's competency questions

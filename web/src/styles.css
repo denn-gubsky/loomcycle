@@ -5905,6 +5905,21 @@ h6.doc-chunk-title {
   margin: 0;
   line-height: 1.5;
 }
+/* RFC GM P1.5: the title and path of a new scheme document. */
+.onto-scheme-doc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.onto-scheme-doc-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.onto-scheme-doc-form label > span {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
 .console-section-label {
   color: var(--fg-soft);
   font-size: 11px;
@@ -10068,6 +10083,8 @@ button.danger:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
 /* Health page: replica and team tables whose rows open the item, and the server's warnings. */
 .health-table tbody tr {
   cursor: pointer;

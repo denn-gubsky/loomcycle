@@ -2199,6 +2199,11 @@ func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.Move
 	return m.schemeMoveRes, m.schemeMoveErr
 }
 
+// CreateOntologySchemeDocument has no MCP twin; the mock answers nothing.
+func (m *mockConnector) CreateOntologySchemeDocument(context.Context, connector.CreateOntologySchemeDocumentRequest) (connector.CreateOntologySchemeDocumentResult, error) {
+	return connector.CreateOntologySchemeDocumentResult{}, nil
+}
+
 // AcceptOntologyChange records the request and answers with the configured result.
 func (m *mockConnector) AcceptOntologyChange(_ context.Context, req connector.AcceptOntologyChangeRequest) (connector.AcceptOntologyChangeResult, error) {
 	m.acceptReq = req

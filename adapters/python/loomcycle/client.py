@@ -2549,6 +2549,62 @@ class LoomcycleClient:
             },
         }
 
+    async def create_ontology_scheme_document(
+        self,
+        scheme: str,
+        *,
+        title: str = "",
+        path: str = "",
+        plan_fingerprint: str = "",
+        tenant: str = "",
+    ) -> Mapping[str, Any]:
+        """Give an empty scheme of the tenant ontology a scheme document: create
+        an empty tenant document and write ``@document <id>`` into the scheme's
+        entry, through the ontology's own guards (the plan gate, ``@locked``,
+        the peer-binding refusal). *scheme* is the name of an in-force scheme
+        with no concepts and no chunk under its entry (move one that has them
+        with :meth:`move_ontology_scheme`). *title* defaults to ``"<scheme>
+        concepts"``, *path* to the ontology document's Path name plus
+        ``"-schemes/<scheme>"``. *plan_fingerprint* is a plan's fingerprint,
+        for a scheme something rests on. Mirrors ``POST
+        /v1/_ontology/schemes/document`` over the
+        ``CreateOntologySchemeDocument`` RPC.
+
+        Returns ``{tenant, scheme, document_id, path, content_version}``,
+        ``content_version`` the ontology's after the reference was written.
+
+        For an admin or a tenant operator only; *tenant* is honored only for
+        an admin token. A refusal raises with the code on ``.reason`` and left
+        no document: ``scheme_not_found``; ``scheme_retired``,
+        ``scheme_has_document``, ``scheme_not_empty``, ``entry_locked``,
+        ``entry_write_refused``; ``plan_required`` / ``plan_stale`` (the
+        error's ``.fingerprint`` is the ontology's current one, to send back);
+        ``invalid_body``, ``document_refused`` (the title or path was
+        refused), ``forbidden``, ``ontology_unavailable``,
+        ``ontology_write_failed``."""
+        req = pb.CreateOntologySchemeDocumentRequest(
+            tenant=tenant, scheme=scheme, title=title, path=path, plan_fingerprint=plan_fingerprint
+        )
+        try:
+            resp = await self._stub.CreateOntologySchemeDocument(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            info = _error_info(e)
+            try:
+                _raise_from_grpc(e)
+            except LoomcycleError as le:
+                # What HTTP's 409 body carries beside the code rides the ErrorInfo's
+                # metadata (internal/api/grpc/ontology_scheme_document.go).
+                meta = info[1] if info is not None else {}
+                le.fingerprint = meta.get("fingerprint", "")  # type: ignore[attr-defined]
+                raise
+        return {
+            "tenant": resp.tenant,
+            "scheme": resp.scheme,
+            "document_id": resp.document_id,
+            "path": resp.path,
+            "content_version": resp.content_version,
+        }
+
     async def list_ontology_releases(self, *, tenant: str = "") -> Mapping[str, Any]:
         """List the tenant ontology's releases — the copies taken when it
         was confirmed and on each applied or rolled-back change, the newest

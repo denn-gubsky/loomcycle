@@ -6,6 +6,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/memberpath"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	meminject "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 func (s *Server) postSchemeDocument(ctx context.Context, tenant, body string) *httptest.ResponseRecorder {
@@ -175,5 +178,74 @@ func TestOntologySchemeDocument_IsAnOperatorWrite(t *testing.T) {
 	}
 	if !memberpath.CarvedOut(http.MethodPost, "/v1/_ontology/schemes/document") {
 		t.Error("the route is open to the member path")
+	}
+}
+
+// TestCreateOntologySchemeDocument_TenantOperatorCannotTargetAnotherTenant: the
+// connector method the gRPC CreateOntologySchemeDocument RPC calls confines a tenant
+// operator as the route does. Naming another tenant acts on its own, which has no such
+// scheme (scheme_not_found), and leaves the other tenant's scheme untouched; an admin
+// naming it acts there and is answered with that tenant.
+func TestCreateOntologySchemeDocument_TenantOperatorCannotTargetAnotherTenant(t *testing.T) {
+	s, mi := schemeDocumentFixture(t)
+	operator := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "globex", Subject: "o", Scopes: []string{auth.ScopeTenant}})
+	_, err := s.CreateOntologySchemeDocument(operator, connector.CreateOntologySchemeDocumentRequest{Tenant: mi.Tenant, Scheme: "topics"})
+	var ref *connector.OntologySchemeDocumentRefusal
+	if !errors.As(err, &ref) || ref.Code != connector.SchemeDocNotFound {
+		t.Errorf("another tenant's operator = %v; want %s", err, connector.SchemeDocNotFound)
+	}
+	if sc := schemeNamed(s.getOntology(t, mi.Tenant).Schemes, "topics"); sc == nil || sc.Document != "" {
+		t.Fatalf("another tenant's operator changed topics: %+v", sc)
+	}
+	admin := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "globex", Subject: "a", Scopes: []string{auth.ScopeAdmin}})
+	res, err := s.CreateOntologySchemeDocument(admin, connector.CreateOntologySchemeDocumentRequest{Tenant: mi.Tenant, Scheme: "topics"})
+	if err != nil || res.Tenant != mi.Tenant || res.DocumentID == "" {
+		t.Fatalf("an admin focused on %s = %+v, %v", mi.Tenant, res, err)
+	}
+	if sc := schemeNamed(s.getOntology(t, mi.Tenant).Schemes, "topics"); sc == nil || sc.Document != res.DocumentID {
+		t.Errorf("topics reads as %+v; want document %s", sc, res.DocumentID)
+	}
+}
+
+// TestCreateOntologySchemeDocument_RefusalCarriesTheCode: a refusal reaches every
+// transport as a connector refusal with the Document's code, and the operator check
+// keeps a run-plane token off here, not only at the route.
+func TestCreateOntologySchemeDocument_RefusalCarriesTheCode(t *testing.T) {
+	s, mi := schemeDocumentFixture(t)
+	runPlane := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: mi.Tenant, Subject: "bot",
+		Scopes: []string{auth.ScopeTenant}, Restrictions: auth.Restrictions{Agents: []string{"chat"}}})
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		req  connector.CreateOntologySchemeDocumentRequest
+		code string
+	}{
+		{"a run-plane token", runPlane, connector.CreateOntologySchemeDocumentRequest{Scheme: "topics"}, connector.SchemeDocForbidden},
+		{"has @document", context.Background(), connector.CreateOntologySchemeDocumentRequest{Tenant: mi.Tenant, Scheme: "named"}, "scheme_has_document"},
+		{"no scheme", context.Background(), connector.CreateOntologySchemeDocumentRequest{Tenant: mi.Tenant}, connector.SchemeDocInvalid},
+	} {
+		_, err := s.CreateOntologySchemeDocument(c.ctx, c.req)
+		var ref *connector.OntologySchemeDocumentRefusal
+		if !errors.As(err, &ref) || ref.Code != c.code {
+			t.Errorf("%s = %v; want %s", c.name, err, c.code)
+		}
+	}
+}
+
+// TestSchemeDocumentCodes_ConnectorMatchesTheDocument: the connector names the codes the
+// Document answers with; a drift would map a refusal to the wrong status on gRPC.
+func TestSchemeDocumentCodes_ConnectorMatchesTheDocument(t *testing.T) {
+	for _, p := range [][2]string{
+		{connector.SchemeDocInvalid, builtin.SchemeDocCodeInvalid},
+		{connector.SchemeDocForbidden, builtin.SchemeDocCodeForbidden},
+		{connector.SchemeDocNotFound, builtin.SchemeDocCodeNotFound},
+		{connector.SchemeDocCreateRefused, builtin.SchemeDocCodeCreateRefused},
+		{connector.SchemeDocUnavailable, builtin.SchemeDocCodeUnavailable},
+		{connector.SchemeDocPlanRequired, builtin.SchemeDocCodePlanRequired},
+		{connector.SchemeDocPlanStale, builtin.SchemeDocCodePlanStale},
+	} {
+		if p[0] != p[1] {
+			t.Errorf("connector code %q, the Document's %q", p[0], p[1])
+		}
 	}
 }

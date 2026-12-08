@@ -30,6 +30,7 @@ workspace:
     max_nodes: 2000        # nodes of a surface's tree; default 2000, 1 to 10000 (0 = the default)
     max_data_bytes: 65536  # a surface's stored data model (RFC HR); default 64 KiB, 1024 to 1048576 (0 = the default)
     max_feeds: 8           # a surface's feeds (RFC HR P2); default 8, 1 to 64 (0 = the default)
+    feed_min_interval_s: 10 # a route feed's shortest interval (RFC HR P3); default 10, 2 to 86400 (0 = the default)
 channel_listen:
   enabled: true            # a top-level run hears the person's events as turns, and is woken by them
 ```
@@ -56,6 +57,7 @@ agents:
 - The page closes idle as any exposed page does (`workspace.expose.idle_timeout_s`, or `idle_timeout_s` on `open` up to `workspace.expose.max_idle_timeout_s`), unless a client holds a lease on it (RFC HI).
 - The grant is authority, not content: it is not part of `content_sha256`, it is not per-run overridable, and a sub-agent holds `surface` only when both it and its parent do.
 - A feed (see "Feeds") reads a channel through the agent's `Channel` grant: list the channel under the agent's `channels` subscribe grant, as for `Channel op=peek`.
+- A route feed polls a route the workspace was opened with (`egress` on `Workspace op=open`), so it needs no grant beyond the one that let the workspace hold the route.
 
 ## The tool
 
@@ -375,9 +377,9 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
 - **`gauge`**: `value` between `min` and `max`, `kind` `radial` (an arc and a needle) or `linear` (a bar), optional `bands`, each running from the band before it (or `min`) up to its `to`, coloured by `tone` (`good`, `warn`, `bad`, `muted`, `accent`). The needle or bar eases to a new value; a linear bar takes the tone of the band its value falls in.
 - **`clock`**: `mode` `time` (the time now, in `tz` when given), `countdown` (the time left until `at`, held at zero after it) or `elapsed` (the time since `at`), written `[d] [h:]mm:ss`. It ticks in the browser every second with no update from anyone; every clock on the page shares one timer, which stops when the page has no clock left. A `countdown` or `elapsed` clock needs `at` or `from.at`.
 
-## Feeds: a channel keeps the data current (RFC HR P2)
+## Feeds: a channel or a route keeps the data current (RFC HR P2, P3)
 
-`Surface op=data` needs a turn of the agent's for every change. A **feed** needs none: the agent declares once that a channel's messages fill part of the data model, and the runtime applies each message published there. Whatever already publishes on the channel then drives the page: an inbound webhook, a schedule's `on_complete` hook, another agent, a client. The page stays current while the agent waits, and the values never enter its context.
+`Surface op=data` needs a turn of the agent's for every change. A **feed** needs none: the agent declares once that a channel's messages fill part of the data model, and the runtime applies each message published there. Whatever already publishes on the channel then drives the page: an inbound webhook, a schedule's `on_complete` hook, another agent, a client. The page stays current while the agent waits, and the values never enter its context. A **route feed** (below) needs no publisher at all: the runtime polls one of the workspace's own routes.
 
 ```json
 {"op": "feeds", "workspace": "board", "feeds": {
@@ -392,15 +394,15 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
 
 - **The set replaces the last one** whole (RFC HR D14); `{}` removes every feed. A feed declared again exactly as it was, on the same channel, keeps its place in the channel and its failure count, so declaring the same set twice replays nothing. A feed that changed starts over.
 - **A name** is a letter, then letters, digits, `_` or `-`, at most 64.
-- **`channel`** (required) names a channel the agent's own `Channel` tool could peek: on its subscribe grant, in the scope the channel declares (the run's user, its agent, or the tenant). A workspace's own channels (`@<workspace>/…`) are refused: they are the agent's conversation with its workspace, not data.
+- **`channel`** (or `route`, below) names a channel the agent's own `Channel` tool could peek: on its subscribe grant, in the scope the channel declares (the run's user, its agent, or the tenant). A workspace's own channels (`@<workspace>/…`) are refused: they are the agent's conversation with its workspace, not data.
 - **`pick`** is a JSON Pointer into the message's payload, or a map of names to pointers (at most 32); what it picks is written at **`into`**. A map writes an object of the picked values.
 - **`append`** is `{from, into, max?}`: `{t, v}` added to the array at `into`, `v` the value at `from` and `t` when the message arrived, keeping the newest `max` (default and at most 1000). It is a chart's series.
 - A feed needs `pick` with `into`, or `append`, or both. Its pointers may not be the root, may not be under `/_feeds`, and `into` and `append.into` may not overlap.
 - **`stale_after_s`** (1 to 86400) marks the values stale on the page once the feed's last success is older (below).
 - **`replay`** (default `true`) applies the channel's newest message at once, so the page is not empty until the next one. `false` waits for the next message.
-- **`route`** and **`mcp`** sources are later phases of RFC HR, refused `unsupported_source`.
+- **`route`** makes a route feed (below). **`mcp`** sources are a later phase of RFC HR, refused `unsupported_source`.
 
-Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a channel the run may not read, or a workspace channel), `unsupported_source`, `feeds_off` (the runtime runs no feeds). Nothing is stored when any feed is refused.
+Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a channel the run may not read, or a workspace channel), `no_route` (a route the workspace was not opened with), `unsupported_source`, `feeds_off` (the runtime runs no feeds). Nothing is stored when any feed is refused.
 
 **How it runs.** The channel is resolved once, at declaration, with the run's authority, and stored with the feed: its stored name, scope and scope id. The runtime never resolves it again from anything the model writes later.
 
@@ -419,7 +421,38 @@ Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a chan
 
 **Feeding a channel from a run's answer.** A schedule's or a webhook's `on_complete` `channel.publish` hook takes `include_result: true` (D17), which adds the run's final answer to the message as `result`: the parsed value when the whole answer is one JSON value, otherwise the text. Past 64 KiB the text is cut and the message adds `result_truncated: true`. Only a completed run's answer is passed on; any other run gives `result: null`. A collector agent run on a schedule ("fetch the scores, answer as JSON") then feeds every surface whose feed reads that channel, with `pick` pointers under `/result`. A webhook can also publish straight onto a channel (`delivery: channel`), and a feed picks from its payload. There is no `delivery: surface` (D19): the channel is the one way in.
 
-**Configuration.** `workspace.surface.max_feeds` caps a surface's feeds (default 8, 1 to 64).
+**Configuration.** `workspace.surface.max_feeds` caps a surface's feeds (default 8, 1 to 64). `workspace.surface.feed_min_interval_s` is the shortest interval a route feed may ask for (default 10, 2 to 86400).
+
+### Route feeds: the runtime polls a workspace's route (RFC HR P3)
+
+A channel feed needs something to publish. A **route feed** needs nothing: the runtime itself GETs a path under one of the workspace's egress routes every `every_s` seconds and picks from the JSON answer, as a channel feed picks from a message. A page of outside data (the weather, a price, a status page) stays current with no collector run and no turn of the agent's.
+
+```json
+{"op": "feeds", "workspace": "weather", "feeds": {
+  "kyiv": {"route": "open-meteo",
+           "path": "v1/forecast?latitude=50.45&longitude=30.52&current=temperature_2m",
+           "every_s": 300,
+           "pick": {"temp": "/current/temperature_2m"}, "into": "/weather/kyiv",
+           "append": {"from": "/current/temperature_2m", "into": "/series/kyiv", "max": 96}}}}
+```
+
+**Declaring.** A feed has one source: `channel`, or `route` with `path` and `every_s`. `pick`, `into`, `append` and `stale_after_s` work as for a channel feed.
+
+- **`route`** names a route the workspace was opened with (its `egress`). Any other is refused `no_route`, whatever the operator's route table holds: the workspace's grant is the feed's grant, and a feed adds no way out.
+- **`path`** is the rest of the URL under the route, with its query: no leading `/`, no `://`, no spaces or control characters, no `.` or `..` segment, at most 2048 bytes. The request stays under the route's URL, as a session's request does.
+- **`every_s`** is how often, from the operator's floor `workspace.surface.feed_min_interval_s` (default 10) to 86400.
+- **`stale_after_s`** defaults to three intervals.
+- **`replay`** is a channel feed's; on a route feed it is refused `invalid_feed`.
+
+**The request.** A GET with `Accept: application/json`, through the gate a session's request goes through. The workspace's row is read again for each request, so a route the workspace no longer holds, or a released workspace, ends the fetching. The core adds the route's credential, netguard checks the address at dial, the request has its audit line, and it counts against the workspace's rate and byte limits for the route. The answer must be 2xx, JSON (`application/json` or a `+json` type) and at most 1 MiB, within 15 s.
+
+**When it polls.** Once when declared, then every `every_s` while the page is **watched**: open in a browser in the last minute. An open page's stream checks back with the runtime every 15 s, so an open tab counts. A page nobody has open keeps its last values and asks nothing of the upstream; the runtime looks every 5 s and polls again once someone opens it and the interval has passed.
+
+- Requests run in parallel, at most 16 at a time per replica.
+- An answer is applied in the same compare-and-set pass as a channel feed's message. When the pass's write loses to the agent's, the same answer is applied again on top, never fetched again.
+- An answer lands only on the feed it was fetched for: a feed redeclared with another route or path in the meantime waits for its own.
+
+**Failures** are status, as for a channel feed: `/_feeds/<name>` gets `ok: false` and one line, such as `upstream answered 503`, `the answer is not JSON (text/html)`, `the answer is over 1048576 bytes`, a refusal's reason (a route no longer held, a spent limit), `the upstream did not answer in time` or `the upstream could not be reached`. The line never carries the URL, its query, a header or a credential. Five in a row send the one note on `@<workspace>/input`.
 
 ### Worked example: a live match board
 
@@ -509,9 +542,9 @@ Each minute the collector answers `{"home":2,"away":1,"minute":37}`, and the hoo
 ## See also
 
 - Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
-- The workspaces guide: "Showing a page to the user" and "Talking to the programs: workspace channels".
+- The workspaces guide: "Showing a page to the user" and "Talking to the programs: workspace channels" and the egress routes a workspace holds.
 - The configuration reference: `workspace.surface`, `workspace.link`, `workspace.expose` and `channel_listen`.
 - The scheduled runs and inbound webhooks guides, for `on_complete` hooks and `include_result`.
-- RFC HR (`/loomcycle/rfcs/rfc-hr-fluidui-live-data`) for live data, the route and MCP feeds that come after P2, and the components after stat, gauge and clock.
+- RFC HR (`/loomcycle/rfcs/rfc-hr-fluidui-live-data`) for live data, the MCP feeds that come after P3, and the components after stat, gauge and clock.
 - RFC HM (`/loomcycle/rfcs/rfc-hm-fluidui`), and loomboard's note `/loomboard/plans/fluidui-surfaces` for the client's half.
 

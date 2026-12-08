@@ -19,6 +19,7 @@ CompactRun	runs:create	true	compact run:*
 Config	any	true	-
 Continue	runs:create	true	run agent:*
 CreateConfiguredRun	runs:create	true	run agent:*
+CreateOntologySchemeDocument	substrate:tenant	false	write document:*
 CreateSnapshot	substrate:admin	false	manage runtime:snapshot
 CredentialDef	substrate:tenant	false	use credential:*
 Crypto	substrate:tenant	false	use crypto:*
