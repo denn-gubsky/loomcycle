@@ -27,6 +27,13 @@ export function appReturnTo(oauth: string): string {
   return oauth ? "/ui/login?" + new URLSearchParams({ oauth }).toString() : "";
 }
 
+/** Whether an app accepts a session signed in through gate: any gate when it
+ *  names none (null), else only a gate it names. The authorize step refuses
+ *  any other session, so the page does not continue with one. */
+export function appAcceptsGate(allowedGates: string[] | null, gate: string): boolean {
+  return allowedGates === null || allowedGates.includes(gate);
+}
+
 const autoKey = "lc.oauth.continued";
 
 /** Whether the page may continue an app sign-in on its own because the
