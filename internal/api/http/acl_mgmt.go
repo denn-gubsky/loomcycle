@@ -301,7 +301,12 @@ func (s *Server) aclGroupHandOver(ctx context.Context, tenant, name, externalID 
 	if externalID == current {
 		return nil
 	}
-	return s.aclGroupLock(ctx, tenant, name)
+	if r := s.aclGroupLock(ctx, tenant, name); r != nil {
+		return r
+	}
+	// The provider's sync then also ADDS members: on a group an exemption
+	// names, that lifts the list as a join does (RFC HT D3).
+	return s.aclGroupJoinLock(ctx, tenant, name)
 }
 
 // aclGroupLock asks the retire question of every list group carries, or
@@ -675,6 +680,12 @@ func (s *Server) aclGroupAddMember(ctx context.Context, focus, name string, req 
 	if r := s.aclGroupExternal(ctx, tenant, name); r != nil {
 		return *r
 	}
+	// RFC HT D3: joining a group an exemption names lifts that list for the
+	// member (and for a nested group's members), as leaving one that
+	// carries a list does.
+	if r := s.aclGroupJoinLock(ctx, tenant, name); r != nil {
+		return *r
+	}
 	ev, refused := s.aclIntent(ctx, tenant, "group_member_added", name+"/"+req.Kind+":"+req.ID)
 	if refused != nil {
 		return *refused
@@ -794,6 +805,9 @@ func (s *Server) aclDefOp(ctx context.Context, focus string, req aclDefRequest) 
 			}
 		}
 		if r := s.aclNameReserved(ctx, tenant, strings.TrimSpace(req.Name)); r != nil {
+			return *r
+		}
+		if r := s.aclListGainsAllowCheck(ctx, tenant, strings.TrimSpace(req.Name), req.Rules); r != nil {
 			return *r
 		}
 		ev, refused := s.aclIntent(ctx, tenant, "acl_written", strings.TrimSpace(req.Name))
@@ -1086,6 +1100,8 @@ type aclConfigBinding struct {
 	SubjectID   string     `json:"subject_id,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	Source      string     `json:"source"`
+
+	ExceptGroups []string `json:"except_groups,omitempty"`
 }
 
 // aclEntryName is a list entry's name, stored or config, for sorting.
@@ -1240,6 +1256,8 @@ type bindingRequest struct {
 	SubjectKind string          `json:"subject_kind"`
 	SubjectID   string          `json:"subject_id,omitempty"`
 	ExpiresAt   aclOptionalTime `json:"expires_at,omitempty"`
+
+	ExceptGroups []string `json:"except_groups,omitempty"`
 }
 
 // aclOptionalTime is a request time that may be left empty: "" and null
@@ -1299,7 +1317,8 @@ func (s *Server) aclBindingList(ctx context.Context, focus string, includeRetire
 	// Config-declared bindings of the tenant, read-only; they apply beside
 	// the stored ones (the resolver never shadows a binding).
 	for _, b := range s.aclStatic().BindingsIn(tenant) {
-		entry := aclConfigBinding{TenantID: tenant, ACL: b.ACL, SubjectKind: string(b.SubjectKind), SubjectID: b.SubjectID, Source: aclres.SourceConfig}
+		entry := aclConfigBinding{TenantID: tenant, ACL: b.ACL, SubjectKind: string(b.SubjectKind), SubjectID: b.SubjectID, Source: aclres.SourceConfig,
+			ExceptGroups: b.ExceptGroups}
 		if !b.ExpiresAt.IsZero() {
 			t := b.ExpiresAt.UTC()
 			entry.ExpiresAt = &t
@@ -1323,14 +1342,21 @@ func (s *Server) aclBindingCreate(ctx context.Context, focus string, req binding
 	if r := s.aclBindingTargetCheck(ctx, tenant, req); r != nil {
 		return *r
 	}
-	// The binding's id is the store's to choose: the intent names the list
-	// and whom it binds.
-	ev, refused := s.aclIntent(ctx, tenant, "binding_written", req.ACL+"@"+req.SubjectKind+":"+req.SubjectID)
+	if r := s.aclExemptionOnAllowList(ctx, tenant, req); r != nil {
+		return *r
+	}
+	// The binding's id is the store's to choose: the intent names the list,
+	// whom it binds and whom it exempts (RFC HT D9).
+	target := req.ACL + "@" + req.SubjectKind + ":" + req.SubjectID
+	if len(req.ExceptGroups) > 0 {
+		target += " except " + strings.Join(req.ExceptGroups, ",")
+	}
+	ev, refused := s.aclIntent(ctx, tenant, "binding_written", target)
 	if refused != nil {
 		return *refused
 	}
 	row, err := s.store.AclBindingPut(ctx, store.AclBindingRow{TenantID: tenant, ACLName: req.ACL, SubjectKind: req.SubjectKind,
-		SubjectID: req.SubjectID, ExpiresAt: req.ExpiresAt.Time, CreatedBy: principalSubject(ctx)})
+		SubjectID: req.SubjectID, ExpiresAt: req.ExpiresAt.Time, ExceptGroups: req.ExceptGroups, CreatedBy: principalSubject(ctx)})
 	if err != nil {
 		s.recordFailed(ctx, ev)
 		return aclStoreError(err, "acl_binding")
@@ -1347,6 +1373,13 @@ func (s *Server) aclBindingCreate(ctx context.Context, focus string, req binding
 // With no resolver wired no binding is evaluated, and there is nothing to
 // check against.
 func (s *Server) aclBindingTargetCheck(ctx context.Context, tenant string, req bindingRequest) *aclReply {
+	// The shape first (the store checks it again), so a binding that could
+	// never be stored is named for what it is before the list is looked up.
+	b := authz.Binding{ACL: req.ACL, SubjectKind: authz.SubjectKind(req.SubjectKind), SubjectID: req.SubjectID, ExceptGroups: req.ExceptGroups}
+	if err := b.Validate(); err != nil {
+		r := aclFail(http.StatusBadRequest, "acl_binding_invalid", err.Error())
+		return &r
+	}
 	if !req.ExpiresAt.IsZero() && !req.ExpiresAt.After(time.Now()) {
 		r := aclFail(http.StatusBadRequest, "acl_binding_invalid", fmt.Sprintf("expires_at %s is in the past: the binding would never be in force", req.ExpiresAt.Format(time.RFC3339)))
 		return &r
@@ -1725,10 +1758,14 @@ func (s *Server) authzExplain(ctx context.Context, focus string, req authzEvalua
 	}
 	ex := eff.Explain(areq)
 	out := map[string]any{"decision": decisionWire(ctx, ex.Decision), "traces": ex.Traces, "missing_acls": ex.Missing, "applied_bindings": ex.Applied, "groups": eff.Subject.Groups}
+	if len(ex.Exempted) > 0 {
+		out["exempted_bindings"] = ex.Exempted
+	}
 	// The notes name lists and where they are stored, which a member could
 	// not otherwise learn: only a caller the list-read gate admits gets them.
 	if s.store != nil && s.aclCallerMayReadLists(ctx) {
 		s.explainLocks(ctx, eff.Subject.TenantID, tenant, ex.Applied, areq.Resource, out)
+		s.explainDanglingExemptions(ctx, eff.Subject.TenantID, ex, out)
 	}
 	return aclOK(out)
 }
@@ -1791,11 +1828,21 @@ func (s *Server) authzSimulate(ctx context.Context, focus string, req authzSimul
 		}
 		in.ACLs[a.Name] = authz.ACLVersion{ACL: a, Version: 0}
 	}
+	draftACLs := map[string]bool{}
+	for _, a := range req.ACLs {
+		draftACLs[a.Name] = true
+	}
 	for _, b := range req.Bindings {
 		if err := b.Validate(); err != nil {
 			return aclFail(http.StatusBadRequest, "acl_binding_invalid", err.Error())
 		}
 		in.Bindings = append(in.Bindings, b)
+	}
+	if r := s.aclSimulateLists(ctx, eff.Subject.TenantID, &in, req.Bindings); r != nil {
+		return *r
+	}
+	if r := aclSimulateExemptionCheck(in, draftACLs, len(req.Bindings)); r != nil {
+		return *r
 	}
 	draft, err := authz.Compile(in)
 	if err != nil {

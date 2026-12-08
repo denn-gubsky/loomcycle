@@ -469,7 +469,25 @@ func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, 
 		if !made[name] && !s.groupStillGates(ctx, g.Name, tenant, name) {
 			continue
 		}
-		err := s.store.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: tenant, GroupName: name,
+		// RFC HT D3: joining a group an exemption names lifts that list.
+		// No operator stands behind the sync, so a locked list keeps the
+		// user out, as the same lock keeps a membership in on removal.
+		lists, err := s.aclGroupExemptionLists(ctx, tenant, name)
+		if err != nil {
+			return added, removed, len(made) > 0, err
+		}
+		if len(lists) > 0 {
+			if locks == nil {
+				if locks, err = s.unattendedLocks(ctx, tenant, subject); err != nil {
+					return added, removed, len(made) > 0, fmt.Errorf("access control: %w", err)
+				}
+			}
+			if list, ok := locks.keepsOut(ctx, lists); ok {
+				s.recordJoinKeptOut(ctx, tenant, subject, "gate:"+g.Name, name, list)
+				continue
+			}
+		}
+		err = s.store.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: tenant, GroupName: name,
 			MemberKind: store.GroupMemberUser, MemberID: subject, AddedBy: "gate:" + g.Name})
 		var conflict *store.ErrConflict
 		switch {
