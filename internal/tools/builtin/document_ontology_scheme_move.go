@@ -450,6 +450,11 @@ func (d *Document) MoveOntologyScheme(ctx context.Context, req connector.MoveOnt
 		}
 		return rep, err
 	}
+	// Each moved chunk's index text names its document and heading path, and both
+	// changed. One pass from the chunk the tops now sit under (the scheme document's
+	// root, or the entry) covers the whole moved set, keyed on the document they are in
+	// now; past reindexSyncMax it finishes in the background, like a move_chunk.
+	d.reindexSubtree(ctx, key, mscope, mv.to, mv.toParent)
 	d.publishChange(ctx, mscope, docMemScopeID(mscope, key), mv.from, "move_scheme", mv.entry.ChunkID)
 	d.publishChange(ctx, mscope, docMemScopeID(mscope, key), mv.to, "move_scheme", mv.entry.ChunkID)
 	if rel, err := d.TakeOntologyRelease(ctx, OntologyReleaseApply, rep); err != nil {

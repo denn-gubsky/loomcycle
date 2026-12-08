@@ -2,6 +2,7 @@ package fluid
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,59 @@ func TestParseFeeds_ReadsAChannelFeed(t *testing.T) {
 	}
 }
 
+func TestParseFeeds_ReadsARouteFeed(t *testing.T) {
+	feeds, err := ParseFeeds(json.RawMessage(`{"kyiv": {"route": "open-meteo",
+		"path": "v1/forecast?latitude=50.45&current=temperature_2m", "every_s": 300,
+		"pick": {"temp": "/current/temperature_2m"}, "into": "/weather/kyiv"}}`), FeedOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := feeds["kyiv"]
+	if !f.Polls() || f.Route != "open-meteo" || f.Path != "v1/forecast?latitude=50.45&current=temperature_2m" || f.Interval() != 300*time.Second {
+		t.Fatalf("feed = %+v", f)
+	}
+	if got := f.staleAfter(); got != 900 {
+		t.Fatalf("stale after = %d, want three intervals (900)", got)
+	}
+}
+
+func TestParseFeeds_TheIntervalFloorIsTheOperators(t *testing.T) {
+	raw := json.RawMessage(`{"a": {"route": "r", "every_s": 3, "pick": "/x", "into": "/y"}}`)
+	if _, err := ParseFeeds(raw, FeedOptions{}); DataErrorCode(err) != FeedCodeInvalid {
+		t.Fatalf("every_s 3 under the default floor: err = %v", err)
+	}
+	if _, err := ParseFeeds(raw, FeedOptions{MinIntervalS: 2}); err != nil {
+		t.Fatalf("every_s 3 over a floor of 2: %v", err)
+	}
+	// A floor set under the least is held to it.
+	low := json.RawMessage(`{"a": {"route": "r", "every_s": 1, "pick": "/x", "into": "/y"}}`)
+	if _, err := ParseFeeds(low, FeedOptions{MinIntervalS: 1}); DataErrorCode(err) != FeedCodeInvalid {
+		t.Fatalf("every_s 1: err = %v, want refused under the least floor of 2", err)
+	}
+}
+
+func TestApplyFeedFailure_WritesTheErrorAsStatusAndKeepsTheValues(t *testing.T) {
+	f := Feed{Route: "r", EveryS: 60, Pick: json.RawMessage(`"/t"`), Into: "/temp"}
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	ok, err := ApplyFeedMessage(Data{}, "w", f, []byte(`{"t": 4}`), t0, DataOptions{})
+	if err != nil || ok.Err != nil {
+		t.Fatalf("err = %v / %v", err, ok.Err)
+	}
+	fail, err := ApplyFeedFailure(ok.Data, "w", f, "upstream answered 503", t0.Add(time.Minute), DataOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fail.Err == nil || fail.Status.OK || fail.Status.Error != "upstream answered 503" {
+		t.Fatalf("status = %+v, err = %v", fail.Status, fail.Err)
+	}
+	if fail.Status.LastOK != FeedTime(t0) || fail.Status.StaleAfterS != 180 {
+		t.Fatalf("status = %+v, want last_ok kept and stale after three intervals", fail.Status)
+	}
+	if v := fmt.Sprint(fail.Data.Values["temp"]); v != "4" {
+		t.Fatalf("temp = %v, want the last value kept", v)
+	}
+}
+
 func TestParseFeeds_EmptyObjectIsNoFeeds(t *testing.T) {
 	feeds, err := ParseFeeds(json.RawMessage(`{}`), FeedOptions{})
 	if err != nil || len(feeds) != 0 {
@@ -36,7 +90,18 @@ func TestParseFeeds_RefusesWhatCannotRun(t *testing.T) {
 		"null":            {`null`, FeedCodeInvalid},
 		"array":           {`[]`, FeedCodeInvalid},
 		"no source":       {`{"a": {"pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
-		"route later":     {`{"a": {"route": "r", "pick": "/x", "into": "/y"}}`, FeedCodeUnsupported},
+		"two sources":     {`{"a": {"channel": "c", "route": "r", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"channel every_s": {`{"a": {"channel": "c", "pick": "/x", "into": "/y", "every_s": 60}}`, FeedCodeInvalid},
+		"channel path":    {`{"a": {"channel": "c", "path": "v1", "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"route no every":  {`{"a": {"route": "r", "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"route too often": {`{"a": {"route": "r", "every_s": 9, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"route too rare":  {`{"a": {"route": "r", "every_s": 86401, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"route replay":    {`{"a": {"route": "r", "every_s": 60, "replay": true, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"route bad name":  {`{"a": {"route": "Open_Meteo", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"path absolute":   {`{"a": {"route": "r", "path": "/v1", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"path url":        {`{"a": {"route": "r", "path": "https://evil.test/", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"path dotdot":     {`{"a": {"route": "r", "path": "v1/../admin", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"path space":      {`{"a": {"route": "r", "path": "v1/a b", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
 		"mcp later":       {`{"a": {"mcp": {}, "pick": "/x", "into": "/y"}}`, FeedCodeUnsupported},
 		"unknown key":     {`{"a": {"channel": "c", "pick": "/x", "into": "/y", "every_s": 5}}`, FeedCodeInvalid},
 		"pick no into":    {`{"a": {"channel": "c", "pick": "/x"}}`, FeedCodeInvalid},
