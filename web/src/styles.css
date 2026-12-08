@@ -10068,6 +10068,8 @@ button.danger:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
 /* Health page: replica and team tables whose rows open the item, and the server's warnings. */
 .health-table tbody tr {
   cursor: pointer;
