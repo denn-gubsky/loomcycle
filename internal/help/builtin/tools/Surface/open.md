@@ -17,12 +17,14 @@ runs in the workspace.
 - `transition` — how the first tree appears, as for `render`.
 - `data` — the data model's first values, which the tree's `from`
   bindings show (help topic Surface, "Live data").
+- `feeds` — the surface's first feeds, as for `op=feeds` (help topic
+  Surface/feeds). A feed refused refuses the open: nothing starts.
 
 ## Returns
 
-`{workspace, exposure_id, base_path, rev, data_rev, channels, listening}`.
+`{workspace, exposure_id, base_path, rev, data_rev, feeds?, channels, listening}`.
 `rev` is the tree's revision: 1 with a tree, 0 without; `data_rev` the data
-model's: 1 with `data`, 0 without.
+model's: 1 with `data`, 0 without; `feeds` the names of the feeds set.
 
 ## Limits
 

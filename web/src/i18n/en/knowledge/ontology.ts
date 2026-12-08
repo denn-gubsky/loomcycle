@@ -157,6 +157,7 @@ export const knowledgeOntology = {
   "knowledge.ontology.meta.concepts": "concepts",
   "knowledge.ontology.meta.ordered": "ordered",
   "knowledge.ontology.meta.listed": "listed to agents",
+  "knowledge.ontology.meta.schemeDocument": "scheme document",
   "knowledge.ontology.meta.scheme": "scheme",
   "knowledge.ontology.meta.tag": "tag",
   "knowledge.ontology.meta.notation": "notation",
@@ -617,4 +618,25 @@ export const knowledgeOntology = {
   "knowledge.ontology.scheme.loadMore": "Load more concepts",
   "knowledge.ontology.scheme.loading": "Loading…",
   "knowledge.ontology.scheme.reloaded": "The ontology changed while this scheme was being read, so it was read again from its first concept.",
+  // Moving a scheme's concepts into a scheme document or back inline (RFC GM P1.5 PR7).
+  "knowledge.ontology.scheme.move.toDocument": "Move into a document",
+  "knowledge.ontology.scheme.move.toDocumentTitle":
+    'Move the concepts of scheme "{name}" out of the ontology document into a new scheme document of their own',
+  "knowledge.ontology.scheme.move.inline": "Move back inline",
+  "knowledge.ontology.scheme.move.inlineTitle":
+    'Move the concepts of scheme "{name}" from its scheme document back into the ontology document',
+  "knowledge.ontology.scheme.move.confirmToDocument":
+    'Move the concepts of scheme "{name}" into a new scheme document? A new tenant document is created for them, and every chunk keeps its id.',
+  "knowledge.ontology.scheme.move.confirmInline":
+    'Move the concepts of scheme "{name}" back into the ontology document? Every chunk keeps its id; the scheme document is left in place, unreferenced.',
+  "knowledge.ontology.scheme.move.counts": "Concepts: {concepts}; chunks that move: {chunks}.",
+  "knowledge.ontology.scheme.move.newIssue": "New issue after the move: {issue}",
+  "knowledge.ontology.scheme.move.doneDocument": "Moved into document {document}: concepts {concepts}, chunks {chunks}.",
+  "knowledge.ontology.scheme.move.doneNewDocument":
+    "Moved into the new document {document}: concepts {concepts}, chunks {chunks}.",
+  "knowledge.ontology.scheme.move.doneInline":
+    "Moved back into the ontology document from document {document}: concepts {concepts}, chunks {chunks}.",
+  "knowledge.ontology.scheme.move.release": "Release {seq} was taken of the ontology after the move.",
+  "knowledge.ontology.scheme.move.warning": "Warning: {warning}",
+  "knowledge.ontology.scheme.move.refused": "The scheme was not moved: {reason}",
 } as const satisfies Catalog;

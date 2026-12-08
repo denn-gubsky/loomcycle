@@ -188,3 +188,7 @@ body.fl-waiting .fl-thinking { display: flex; }
 .fl-clock { display: flex; flex-direction: column; gap: 2px; }
 .fl-clock-time { font-size: 2em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .fl-clock[data-done] .fl-clock-time { color: var(--fl-muted); }
+
+/* A value bound under a feed whose last success is too old (RFC HR §3.2). */
+[data-fl-stale] { opacity: .55; filter: grayscale(.6); transition: opacity var(--fl-duration) ease, filter var(--fl-duration) ease; }
+

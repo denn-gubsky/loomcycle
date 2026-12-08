@@ -464,6 +464,27 @@ run, not the hook surface.
 | `mcp.call` | `server` + `tool` + `args` |
 | `memory.set` | `scope` + `key` + `payload` (as the memory value) |
 
+A `channel.publish` hook publishes `{schedule_name, run_id, agent_id,
+payload}`. Set `include_result: true` on it to add the run's final
+output as `result`: the parsed value when the whole output is one JSON
+value, otherwise the text as a string. Past 64 KiB the text is cut (at a
+UTF-8 boundary, sent as a string) and the message adds
+`result_truncated: true`; a run that left no answer (or a no-trace run,
+whose answer is not kept) gives `result: null`. Off by default, so a hook
+without it publishes exactly what it always did. This is how a scheduled
+agent ("summarise today's departures as JSON") feeds every surface
+listening on a channel without calling the Channel tool itself.
+`include_result` is refused on the other kinds, and an operator's
+consolidation schedule publishes no `result` (its tenant's hook reports
+many passes, not one run).
+
+```yaml
+    on_complete:
+      - kind: channel.publish
+        channel: departures-board
+        include_result: true
+```
+
 Mcp.call hook dispatch reuses the per-tool credentials map —
 the substituted credential value is whatever the schedule fork's
 `user_credentials[server]` resolves to.

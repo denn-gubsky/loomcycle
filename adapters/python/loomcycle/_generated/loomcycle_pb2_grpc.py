@@ -258,6 +258,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.AcceptOntologyChangeRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.AcceptOntologyChangeResponse.FromString,
                 _registered_method=True)
+        self.MoveOntologyScheme = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/MoveOntologyScheme',
+                request_serializer=loomcycle__pb2.MoveOntologySchemeRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.MoveOntologySchemeResponse.FromString,
+                _registered_method=True)
         self.ListOntologyReleases = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/ListOntologyReleases',
                 request_serializer=loomcycle__pb2.ListOntologyReleasesRequest.SerializeToString,
@@ -1164,6 +1169,29 @@ class LoomcycleServicer:
 
         Mirrors POST /v1/_ontology/proposals (action accept) for a change or
         retire proposal.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def MoveOntologyScheme(self, request, context):
+        """MoveOntologyScheme moves a scheme's concepts into a scheme document, or
+        back into the ontology document, in place: every concept keeps its chunk
+        id (RFC GM P1.5 PR7). It plans {op: move_scheme, entry, parent?} again
+        (PlanOntology) and is refused unless plan_fingerprint is still that
+        plan's. Never automatic.
+
+        Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+        whose reason is the code HTTP returns. What HTTP's 409 body carries
+        beside the code is in the ErrorInfo's metadata on plan_required and
+        plan_stale (FAILED_PRECONDITION): `fingerprint` (the ontology's current
+        one, to send back) and `plan` (the current plan, as HTTP's JSON object).
+        scheme_move_refused (the scheme or its target cannot be moved as asked;
+        the message says why) is FAILED_PRECONDITION, invalid_request
+        INVALID_ARGUMENT; the plan's own refusals (entry_not_found, forbidden,
+        unavailable) map as PlanOntology's. A refused move wrote nothing.
+
+        Mirrors POST /v1/_ontology/schemes/move.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2185,6 +2213,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.AcceptOntologyChange,
                     request_deserializer=loomcycle__pb2.AcceptOntologyChangeRequest.FromString,
                     response_serializer=loomcycle__pb2.AcceptOntologyChangeResponse.SerializeToString,
+            ),
+            'MoveOntologyScheme': grpc.unary_unary_rpc_method_handler(
+                    servicer.MoveOntologyScheme,
+                    request_deserializer=loomcycle__pb2.MoveOntologySchemeRequest.FromString,
+                    response_serializer=loomcycle__pb2.MoveOntologySchemeResponse.SerializeToString,
             ),
             'ListOntologyReleases': grpc.unary_unary_rpc_method_handler(
                     servicer.ListOntologyReleases,
@@ -3684,6 +3717,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/AcceptOntologyChange',
             loomcycle__pb2.AcceptOntologyChangeRequest.SerializeToString,
             loomcycle__pb2.AcceptOntologyChangeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def MoveOntologyScheme(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/MoveOntologyScheme',
+            loomcycle__pb2.MoveOntologySchemeRequest.SerializeToString,
+            loomcycle__pb2.MoveOntologySchemeResponse.FromString,
             options,
             channel_credentials,
             insecure,

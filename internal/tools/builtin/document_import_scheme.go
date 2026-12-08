@@ -41,6 +41,9 @@ func (d *Document) importScheme(ctx context.Context, in docInput) (tools.Result,
 	if len(in.Body) > proposalBodyMax {
 		return errValidation(fmt.Sprintf("import_scheme: body is %d bytes, over the %d-byte limit", len(in.Body), proposalBodyMax), ""), nil
 	}
+	if strings.TrimSpace(in.Into) != "" {
+		return d.importSchemeInto(ctx, in, outline)
+	}
 	h := memrank.SchemeHeader{}
 	if in.Header != nil {
 		h = *in.Header
@@ -81,7 +84,7 @@ func (d *Document) importScheme(ctx context.Context, in docInput) (tools.Result,
 		next := "Fix the input and import it again."
 		if errors.Is(err, memrank.ErrSchemeTooLarge) {
 			next = "Import a smaller scheme, or its upper levels first. A larger scheme needs a document of its own, " +
-				"which is not supported yet (RFC GM P1.5)."
+				"a scheme document (RFC GM P1.5): declare the scheme with @document naming one, then import_scheme with into."
 		}
 		return errValidation("import_scheme: "+err.Error(), next), nil
 	}

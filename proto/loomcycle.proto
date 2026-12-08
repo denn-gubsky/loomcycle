@@ -442,6 +442,25 @@ service Loomcycle {
   // retire proposal.
   rpc AcceptOntologyChange(AcceptOntologyChangeRequest) returns (AcceptOntologyChangeResponse);
 
+  // MoveOntologyScheme moves a scheme's concepts into a scheme document, or
+  // back into the ontology document, in place: every concept keeps its chunk
+  // id (RFC GM P1.5 PR7). It plans {op: move_scheme, entry, parent?} again
+  // (PlanOntology) and is refused unless plan_fingerprint is still that
+  // plan's. Never automatic.
+  //
+  // Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+  // whose reason is the code HTTP returns. What HTTP's 409 body carries
+  // beside the code is in the ErrorInfo's metadata on plan_required and
+  // plan_stale (FAILED_PRECONDITION): `fingerprint` (the ontology's current
+  // one, to send back) and `plan` (the current plan, as HTTP's JSON object).
+  // scheme_move_refused (the scheme or its target cannot be moved as asked;
+  // the message says why) is FAILED_PRECONDITION, invalid_request
+  // INVALID_ARGUMENT; the plan's own refusals (entry_not_found, forbidden,
+  // unavailable) map as PlanOntology's. A refused move wrote nothing.
+  //
+  // Mirrors POST /v1/_ontology/schemes/move.
+  rpc MoveOntologyScheme(MoveOntologySchemeRequest) returns (MoveOntologySchemeResponse);
+
   // ListOntologyReleases lists the tenant ontology's releases — the copies
   // taken when it was confirmed and on each applied or rolled-back change,
   // the newest 50 kept — newest first. It writes nothing.
@@ -2927,7 +2946,7 @@ message BindSubjectPrincipalResponse {
 // OntologyChange is one change a plan is asked about.
 message OntologyChange {
   // retire | unretire | rename | move | edit | delete | add | release |
-  // proposal | merge
+  // proposal | merge | move_scheme
   string op = 1;
   // The entry's chunk id (every op but proposal and release); for add, a
   // chunk id of release seq that is not in force now.
@@ -2935,7 +2954,9 @@ message OntologyChange {
   // rename: the new name.
   string name = 3;
   // move: the new parent's chunk id (an entry of the same section, or the
-  // section).
+  // section). move_scheme (the request's only change, entry the scheme's
+  // chunk id): for a move into a document, an existing empty tenant
+  // document; empty, applying the move creates one (MoveOntologyScheme).
   string parent = 4;
   // edit: the entry's new body.
   string body = 5;
@@ -3107,6 +3128,51 @@ message AcceptOntologyChangeResponse {
   OntologyChangeAccepted change_accepted = 2;
   // Present only when the request asked for run_questions.
   OntologyQuestionsCompare questions_run = 3;
+}
+
+message MoveOntologySchemeRequest {
+  // Whose ontology. Only an admin may name a tenant; for anyone else it is
+  // the caller's own. The fingerprint must come from a plan of that tenant.
+  string tenant = 1;
+  // The scheme entry's chunk id or its name.
+  string scheme = 2;
+  // document | inline: into a scheme document, or back into the ontology
+  // document.
+  string to = 3;
+  // to document only: an existing empty tenant document; empty, the move
+  // creates one.
+  string document_id = 4;
+  // The fingerprint of the plan of {op: move_scheme, entry, parent?}
+  // (PlanOntology).
+  string plan_fingerprint = 5;
+}
+
+// OntologySchemeMoveReport says what a scheme move did (HTTP's `move`).
+message OntologySchemeMoveReport {
+  OntologyPlanEntry scheme = 1;
+  // document | inline
+  string to = 2;
+  // The documents the concepts left and went to; document_created says the
+  // move created to_document.
+  string from_document = 3;
+  string to_document = 4;
+  bool document_created = 5;
+  // The scheme's concepts in force, and every chunk moved (proposals and
+  // retired concepts included).
+  int32 concepts = 6;
+  int32 chunks = 7;
+  // The content versions in force before and after the move.
+  string content_version_before = 8;
+  string content_version = 9;
+  // The release taken of the ontology the move left; 0 when none was.
+  int64 release = 10;
+  repeated string notes = 11;
+  repeated string warnings = 12;
+}
+
+message MoveOntologySchemeResponse {
+  string tenant = 1;
+  OntologySchemeMoveReport move = 2;
 }
 
 // OntologyQuestionsRun is a run of the tenant ontology's competency questions

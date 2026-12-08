@@ -3,6 +3,8 @@ bind_subject_principal send their arguments and an admin's tenant focus,
 return the result as a mapping, and a refusal carries the code on
 ``.reason``."""
 
+import json
+
 import grpc
 import pytest
 
@@ -852,3 +854,81 @@ async def test_plan_ontology_run_questions_sends_the_flag_and_reads_questions():
     got = await _client(plain).plan_ontology([{"op": "retire", "entry": "c1"}])
     assert plain.req.run_questions is False
     assert "questions" not in got
+
+
+class _SchemeMoveStub:
+    def __init__(self):
+        self.req = None
+
+    async def MoveOntologyScheme(self, req, metadata=None):
+        self.req = req
+        return pb.MoveOntologySchemeResponse(
+            tenant="acme",
+            move=pb.OntologySchemeMoveReport(
+                scheme=pb.OntologyPlanEntry(chunk_id="s1", name="Topics", section="schemes", kind="scheme"),
+                to="document", from_document="d-onto", to_document="d-new", document_created=True,
+                concepts=4, chunks=6, content_version_before="aaaa", content_version="bbbb", release=7,
+                notes=["n"], warnings=["w"],
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_move_ontology_scheme_sends_the_request_and_returns_the_report():
+    stub = _SchemeMoveStub()
+    got = await _client(stub).move_ontology_scheme(
+        "Topics", "document", plan_fingerprint="f" * 64, document_id="d-new", tenant="globex"
+    )
+    assert (stub.req.scheme, stub.req.to, stub.req.document_id, stub.req.plan_fingerprint, stub.req.tenant) == (
+        "Topics", "document", "d-new", "f" * 64, "globex",
+    )
+    assert got == {
+        "tenant": "acme",
+        "move": {
+            "scheme": {"chunk_id": "s1", "name": "Topics", "section": "schemes", "kind": "scheme"},
+            "to": "document", "from_document": "d-onto", "to_document": "d-new", "document_created": True,
+            "concepts": 4, "chunks": 6, "content_version_before": "aaaa", "content_version": "bbbb",
+            "release": 7, "notes": ["n"], "warnings": ["w"],
+        },
+    }
+
+
+_PLAN = {"tenant": "acme", "fingerprint": "e" * 64, "changes": [{"op": "move_scheme", "entry": {"chunk_id": "s1"}}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "status", "reason", "meta", "fingerprint", "plan"),
+    [
+        (
+            grpc.StatusCode.FAILED_PRECONDITION, 9, "plan_required",
+            {"fingerprint": "e" * 64, "plan": json.dumps(_PLAN)}, "e" * 64, _PLAN,
+        ),
+        (
+            grpc.StatusCode.FAILED_PRECONDITION, 9, "plan_stale",
+            {"fingerprint": "e" * 64, "plan": json.dumps(_PLAN)}, "e" * 64, _PLAN,
+        ),
+        (grpc.StatusCode.FAILED_PRECONDITION, 9, "scheme_move_refused", {}, "", None),
+        (grpc.StatusCode.INVALID_ARGUMENT, 3, "invalid_request", {}, "", None),
+    ],
+)
+async def test_move_ontology_scheme_refusal_carries_the_code_and_the_plan(code, status, reason, meta, fingerprint, plan):
+    trailing = grpc.aio.Metadata()
+    trailing.add("grpc-status-details-bin", _status_with_metadata(status, "refused", reason, meta))
+    err = grpc.aio.AioRpcError(
+        code=code,
+        initial_metadata=grpc.aio.Metadata(),
+        trailing_metadata=trailing,
+        details="refused",
+        debug_error_string="",
+    )
+
+    class _Refusing:
+        async def MoveOntologyScheme(self, req, metadata=None):
+            raise err
+
+    with pytest.raises(LoomcycleError) as ei:
+        await _client(_Refusing()).move_ontology_scheme("Topics", "inline")
+    assert ei.value.reason == reason
+    assert ei.value.fingerprint == fingerprint
+    assert ei.value.plan == plan

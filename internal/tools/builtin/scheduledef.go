@@ -111,7 +111,7 @@ const scheduleDefInputSchema = `{
     "retired":       {"type": "boolean", "description": "Required for retire — set true to retire, false to un-retire."},
     "hook": {
       "type": "object",
-      "description": "Required for add_hook — the hook body. {kind: 'channel.publish'|'mcp.call'|'memory.set', + kind-specific fields (channel|server+tool|scope+key) + payload/args}.",
+      "description": "Required for add_hook — the hook body. {kind: 'channel.publish'|'mcp.call'|'memory.set', + kind-specific fields (channel|server+tool|scope+key) + payload/args}. A channel.publish hook may set include_result: true to add the run's final output to the message as result (parsed when the whole output is one JSON value, else text; at most 64 KiB, past that cut with result_truncated: true); refused on the other kinds.",
       "additionalProperties": true
     },
     "hook_index":    {"type": "integer", "description": "Required for remove_hook — 0-indexed position in the parent's on_complete list."}
@@ -1330,6 +1330,9 @@ func validateScheduleDef(def mergedScheduleDef) error {
 		default:
 			return fmt.Errorf("on_complete[%d]: unknown kind %q", i, h.Kind)
 		}
+		if err := config.CheckHookIncludeResult(h.Kind, h.IncludeResult); err != nil {
+			return fmt.Errorf("on_complete[%d]: %w", i, err)
+		}
 	}
 	return nil
 }
@@ -1660,6 +1663,8 @@ type mergedScheduleHook struct {
 	Key     string                 `json:"key,omitempty"`
 	Args    map[string]interface{} `json:"args,omitempty"`
 	Payload map[string]interface{} `json:"payload,omitempty"`
+	// IncludeResult: channel.publish adds the run's answer (RFC HR D17).
+	IncludeResult bool `json:"include_result,omitempty"`
 }
 
 func (d *mergedScheduleDef) applyOverlay(ov mergedScheduleDef) {
@@ -1804,6 +1809,7 @@ func staticToMergedScheduleDef(sr config.ScheduledRun) mergedScheduleDef {
 				Server: h.Server, Tool: h.Tool,
 				Scope: h.Scope, Key: h.Key,
 				Args: h.Args, Payload: h.Payload,
+				IncludeResult: h.IncludeResult,
 			}
 		}
 	}

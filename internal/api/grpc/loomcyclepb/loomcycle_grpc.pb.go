@@ -82,6 +82,7 @@ const (
 	Loomcycle_PlanOntology_FullMethodName          = "/loomcycle.v1.Loomcycle/PlanOntology"
 	Loomcycle_ApplyOntologyRollback_FullMethodName = "/loomcycle.v1.Loomcycle/ApplyOntologyRollback"
 	Loomcycle_AcceptOntologyChange_FullMethodName  = "/loomcycle.v1.Loomcycle/AcceptOntologyChange"
+	Loomcycle_MoveOntologyScheme_FullMethodName    = "/loomcycle.v1.Loomcycle/MoveOntologyScheme"
 	Loomcycle_ListOntologyReleases_FullMethodName  = "/loomcycle.v1.Loomcycle/ListOntologyReleases"
 	Loomcycle_DiffOntologyReleases_FullMethodName  = "/loomcycle.v1.Loomcycle/DiffOntologyReleases"
 	Loomcycle_GetOntologyJob_FullMethodName        = "/loomcycle.v1.Loomcycle/GetOntologyJob"
@@ -526,6 +527,24 @@ type LoomcycleClient interface {
 	// Mirrors POST /v1/_ontology/proposals (action accept) for a change or
 	// retire proposal.
 	AcceptOntologyChange(ctx context.Context, in *AcceptOntologyChangeRequest, opts ...grpc.CallOption) (*AcceptOntologyChangeResponse, error)
+	// MoveOntologyScheme moves a scheme's concepts into a scheme document, or
+	// back into the ontology document, in place: every concept keeps its chunk
+	// id (RFC GM P1.5 PR7). It plans {op: move_scheme, entry, parent?} again
+	// (PlanOntology) and is refused unless plan_fingerprint is still that
+	// plan's. Never automatic.
+	//
+	// Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+	// whose reason is the code HTTP returns. What HTTP's 409 body carries
+	// beside the code is in the ErrorInfo's metadata on plan_required and
+	// plan_stale (FAILED_PRECONDITION): `fingerprint` (the ontology's current
+	// one, to send back) and `plan` (the current plan, as HTTP's JSON object).
+	// scheme_move_refused (the scheme or its target cannot be moved as asked;
+	// the message says why) is FAILED_PRECONDITION, invalid_request
+	// INVALID_ARGUMENT; the plan's own refusals (entry_not_found, forbidden,
+	// unavailable) map as PlanOntology's. A refused move wrote nothing.
+	//
+	// Mirrors POST /v1/_ontology/schemes/move.
+	MoveOntologyScheme(ctx context.Context, in *MoveOntologySchemeRequest, opts ...grpc.CallOption) (*MoveOntologySchemeResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -1490,6 +1509,16 @@ func (c *loomcycleClient) AcceptOntologyChange(ctx context.Context, in *AcceptOn
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AcceptOntologyChangeResponse)
 	err := c.cc.Invoke(ctx, Loomcycle_AcceptOntologyChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *loomcycleClient) MoveOntologyScheme(ctx context.Context, in *MoveOntologySchemeRequest, opts ...grpc.CallOption) (*MoveOntologySchemeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MoveOntologySchemeResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_MoveOntologyScheme_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2496,6 +2525,24 @@ type LoomcycleServer interface {
 	// Mirrors POST /v1/_ontology/proposals (action accept) for a change or
 	// retire proposal.
 	AcceptOntologyChange(context.Context, *AcceptOntologyChangeRequest) (*AcceptOntologyChangeResponse, error)
+	// MoveOntologyScheme moves a scheme's concepts into a scheme document, or
+	// back into the ontology document, in place: every concept keeps its chunk
+	// id (RFC GM P1.5 PR7). It plans {op: move_scheme, entry, parent?} again
+	// (PlanOntology) and is refused unless plan_fingerprint is still that
+	// plan's. Never automatic.
+	//
+	// Operator-only, as PlanOntology. A refusal carries a google.rpc.ErrorInfo
+	// whose reason is the code HTTP returns. What HTTP's 409 body carries
+	// beside the code is in the ErrorInfo's metadata on plan_required and
+	// plan_stale (FAILED_PRECONDITION): `fingerprint` (the ontology's current
+	// one, to send back) and `plan` (the current plan, as HTTP's JSON object).
+	// scheme_move_refused (the scheme or its target cannot be moved as asked;
+	// the message says why) is FAILED_PRECONDITION, invalid_request
+	// INVALID_ARGUMENT; the plan's own refusals (entry_not_found, forbidden,
+	// unavailable) map as PlanOntology's. A refused move wrote nothing.
+	//
+	// Mirrors POST /v1/_ontology/schemes/move.
+	MoveOntologyScheme(context.Context, *MoveOntologySchemeRequest) (*MoveOntologySchemeResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -3100,6 +3147,9 @@ func (UnimplementedLoomcycleServer) ApplyOntologyRollback(context.Context, *Appl
 }
 func (UnimplementedLoomcycleServer) AcceptOntologyChange(context.Context, *AcceptOntologyChangeRequest) (*AcceptOntologyChangeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AcceptOntologyChange not implemented")
+}
+func (UnimplementedLoomcycleServer) MoveOntologyScheme(context.Context, *MoveOntologySchemeRequest) (*MoveOntologySchemeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MoveOntologyScheme not implemented")
 }
 func (UnimplementedLoomcycleServer) ListOntologyReleases(context.Context, *ListOntologyReleasesRequest) (*ListOntologyReleasesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOntologyReleases not implemented")
@@ -4040,6 +4090,24 @@ func _Loomcycle_AcceptOntologyChange_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).AcceptOntologyChange(ctx, req.(*AcceptOntologyChangeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_MoveOntologyScheme_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MoveOntologySchemeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).MoveOntologyScheme(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_MoveOntologyScheme_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).MoveOntologyScheme(ctx, req.(*MoveOntologySchemeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5289,6 +5357,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AcceptOntologyChange",
 			Handler:    _Loomcycle_AcceptOntologyChange_Handler,
+		},
+		{
+			MethodName: "MoveOntologyScheme",
+			Handler:    _Loomcycle_MoveOntologyScheme_Handler,
 		},
 		{
 			MethodName: "ListOntologyReleases",

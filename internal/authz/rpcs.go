@@ -211,6 +211,9 @@ var grpcRPCs = map[string]RPC{
 	// Accepting a change or retire proposal writes it, as POST
 	// /v1/_ontology/proposals.
 	"AcceptOntologyChange": rpc(ScopeTenant, false, typeLevel("write", "document")),
+	// Moving a scheme's concepts between documents writes it, as POST
+	// /v1/_ontology/schemes/move.
+	"MoveOntologyScheme": rpc(ScopeTenant, false, typeLevel("write", "document")),
 	// Releases keep the ontology's text after an edit or an erasure removed
 	// it: operator-only, read documents, as GET /v1/_ontology/releases*. The
 	// rename and re-tag job's status and resume (RFC GQ P5.6) are operator-only

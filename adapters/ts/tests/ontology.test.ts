@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { LoomcycleError, SessionBusyError } from "../src/index.js";
-import type { OntologyTagMove } from "../src/index.js";
+import type { OntologySchemeMovePlanRefusal, OntologyTagMove, PlanOntologyResult } from "../src/index.js";
 import { jsonResponse, makeClient } from "./helpers.js";
 
 const result = {
@@ -619,5 +619,93 @@ describe("ontology rollback", () => {
     expect((err as LoomcycleError).status).toBe(409);
     expect((err as LoomcycleError).code).toBe("plan_stale");
     expect(JSON.parse((err as LoomcycleError).bodyText!).fingerprint).toBe("e".repeat(64));
+  });
+});
+
+describe("ontology scheme move", () => {
+  const moved = {
+    tenant: "acme",
+    move: {
+      scheme: { chunk_id: "s1", name: "Topics", section: "schemes", kind: "scheme" },
+      to: "document",
+      from_document: "d-onto",
+      to_document: "d-new",
+      document_created: true,
+      concepts: 4,
+      chunks: 6,
+      content_version_before: "aaaa",
+      content_version: "bbbb",
+      release: 7,
+    },
+  };
+  const plan: PlanOntologyResult = {
+    tenant: "acme",
+    fingerprint: "e".repeat(64),
+    changes: [{ op: "move_scheme", entry: { chunk_id: "s1", name: "Topics", section: "schemes", kind: "scheme" }, risk: "none", counts: {} }],
+    issues: [],
+    new_issues: [],
+    scopes_counted: 0,
+    scopes_skipped: 0,
+    complete: true,
+  };
+
+  it("planOntology sends a move_scheme change", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse(plan)]);
+    await client.planOntology([{ op: "move_scheme", entry: "s1", parent: "d-new" }]);
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({
+      changes: [{ op: "move_scheme", entry: "s1", parent: "d-new" }],
+    });
+  });
+
+  it("moveOntologyScheme POSTs the scheme, direction, document and fingerprint and returns the move typed", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse(moved)]);
+    const res = await client.moveOntologyScheme("Topics", "document", {
+      documentId: "d-new", planFingerprint: "f".repeat(64), tenant: "globex",
+    });
+    expect(res.move.to_document).toBe("d-new");
+    expect(res.move.scheme.chunk_id).toBe("s1");
+    expect(res.move.chunks).toBe(6);
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/schemes/move?tenant=globex");
+    expect(call[1]!.method).toBe("POST");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({
+      scheme: "Topics", to: "document", document_id: "d-new", fingerprint: "f".repeat(64),
+    });
+  });
+
+  it("moveOntologyScheme sends only the scheme and direction when nothing else is given", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ ...moved, move: { ...moved.move, to: "inline" } })]);
+    await client.moveOntologyScheme("s1", "inline");
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/schemes/move");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ scheme: "s1", to: "inline" });
+  });
+
+  it.each(["plan_required", "plan_stale"])(
+    "moveOntologyScheme throws %s with the current fingerprint and plan in its body",
+    async (code) => {
+      const { client } = makeClient([
+        jsonResponse({ code, error: `move: ${code}`, fingerprint: "e".repeat(64), plan }, 409),
+      ]);
+      const err = await client.moveOntologyScheme("Topics", "document").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(LoomcycleError);
+      expect((err as LoomcycleError).status).toBe(409);
+      expect((err as LoomcycleError).code).toBe(code);
+      const body = JSON.parse((err as LoomcycleError).bodyText!) as OntologySchemeMovePlanRefusal;
+      expect(body.fingerprint).toBe("e".repeat(64));
+      expect(body.plan.changes[0]!.op).toBe("move_scheme");
+    },
+  );
+
+  it.each([
+    [409, "scheme_move_refused"],
+    [422, "invalid_request"],
+    [404, "entry_not_found"],
+  ])("moveOntologyScheme throws %i %s", async (status, code) => {
+    const { client } = makeClient([jsonResponse({ code, error: "refused" }, status)]);
+    const err = await client.moveOntologyScheme("Topics", "inline").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LoomcycleError);
+    expect((err as LoomcycleError).status).toBe(status);
+    expect((err as LoomcycleError).code).toBe(code);
   });
 });

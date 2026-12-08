@@ -10,6 +10,7 @@ import { ontologyTabs, pickOntologyTab, suggestionsTab, type OntologyTab, type O
 import { changeConfirmText } from "../lib/ontologyProposedChange";
 import { kbOntologistReportHref, keepSignals } from "../lib/ontologyEntryProposal";
 import { applyWithPlan, retireWithPlan } from "../lib/ontologyRetirePlan";
+import { schemeMoveConfirmText, schemeMoveError, schemeMoveResultText } from "../lib/ontologySchemeMove";
 import {
   OntologyResponse,
   ProposedChange,
@@ -17,9 +18,11 @@ import {
   deleteOntologyEntry,
   getOntology,
   getOntologySchemeConcepts,
+  moveOntologyScheme,
   ontologyHasQuestions,
   planOntologyChanges,
   planOntologyRetire,
+  planOntologySchemeMove,
   retireOntologyEntry,
   resolveOntologyProposal,
   setOntologyStatus,
@@ -183,6 +186,26 @@ export default function OntologySection() {
           void act(() => deleteOntologyEntry(chunkId));
         },
         adopt: (name, section) => void adopt(name, section),
+        // RFC GM P1.5 PR7: move a scheme's concepts into a scheme document (the server
+        // creates it) or back inline. Planned first; the operator confirms against the
+        // plan and the move carries its fingerprint, re-planned once on plan_stale. The
+        // result is shown on the scheme after the page reads the ontology again.
+        moveScheme: (chunkId, name, toDocument) =>
+          void act(async () => {
+            let done;
+            try {
+              done = await applyWithPlan((plan) => schemeMoveConfirmText(name, toDocument, plan, t), {
+                plan: () => planOntologySchemeMove(chunkId, withQuestions),
+                apply: (fp) => moveOntologyScheme(chunkId, toDocument ? "document" : "inline", fp),
+                confirm: (text) => window.confirm(text),
+              });
+            } catch (e) {
+              throw schemeMoveError(e, t);
+            }
+            const next = await getOntology();
+            setSchemeNote(done ? { scheme: name, text: schemeMoveResultText(done.move, t) } : null);
+            return next;
+          }),
       }
     : undefined;
 

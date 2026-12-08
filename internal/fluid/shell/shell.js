@@ -85,6 +85,7 @@
       const keep = new Set();
       setChildren(root, [build(tree, keep)]);
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
+      markStale();
     });
   }
 
@@ -686,6 +687,48 @@
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
     data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
     if (tree) redraw(tree, (n) => !!n.from);
+    markStale();
+  }
+
+  // --- feed staleness (RFC HR §3.2) ----------------------------------------
+  // The core writes each feed's status at /_feeds/<name>: when it last
+  // succeeded (last_ok), the pointers it writes (into) and how old a value
+  // may grow (stale_after_s). A node bound under a feed whose last success
+  // is older than that is marked data-fl-stale, so the person can tell an
+  // old number from a live one; the mark goes when a fresh value arrives.
+  // Checked on every data frame, every build and every few seconds, since
+  // time alone makes a value stale.
+
+  function staleRoots() {
+    const feeds = data._feeds;
+    if (!feeds || typeof feeds !== "object" || Array.isArray(feeds)) return [];
+    const now = Date.now();
+    const out = [];
+    for (const name of Object.keys(feeds)) {
+      const s = feeds[name];
+      if (!s || typeof s !== "object" || !Array.isArray(s.into)) continue;
+      const after = Number(s.stale_after_s);
+      if (!Number.isFinite(after) || after <= 0) continue;
+      const last = typeof s.last_ok === "string" ? Date.parse(s.last_ok) : NaN;
+      if (Number.isFinite(last) && now - last <= after * 1000) continue;
+      for (const p of s.into) if (typeof p === "string" && p[0] === "/") out.push(p);
+    }
+    return out;
+  }
+
+  function markStale() {
+    if (!tree) return;
+    const roots = staleRoots();
+    const under = (ptr) => typeof ptr === "string" && roots.some((p) => ptr === p || ptr.startsWith(p + "/"));
+    (function walk(n) {
+      const el = els.get(n.id);
+      if (el && n.from && typeof n.from === "object") {
+        const stale = Object.values(n.from).some(under);
+        if (stale) el.setAttribute("data-fl-stale", "");
+        else el.removeAttribute("data-fl-stale");
+      }
+      for (const c of n.children || []) walk(c);
+    })(tree);
   }
 
   // redraw draws again each node of n's subtree that pick names, in its own
@@ -1547,4 +1590,5 @@
 
   hostListen();
   connect();
+  setInterval(markStale, 5000);
 })();
