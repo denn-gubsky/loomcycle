@@ -125,6 +125,10 @@ func (d *Document) planProposal(ctx context.Context, key sqlmem.ScopeKey, mscope
 		if raw, marked := marks[changeProposalField]; marked {
 			return d.planChangeProposal(ctx, key, mscope, at, self, raw)
 		}
+		if _, marked := marks[schemeImportField]; marked {
+			fixed, err := d.planSchemeImportAccept(ctx, key, mscope, at, before, self, b, *listed)
+			return nil, fixed, err
+		}
 		// An add carrying structured data is planned as an add, once its mark passes the
 		// accept's checks: one the accept would refuse is refused here too.
 		if raw, marked := marks[entryProposalField]; marked {
@@ -170,6 +174,42 @@ func proposalResolveErr(it planItem, err error) error {
 	}
 	return connector.WithMessage(connector.ErrOntologyPlanInvalid, "changes["+strconv.Itoa(it.index)+"]: proposal "+
 		strconv.Quote(it.proposal)+" cannot be accepted as it stands: "+err.Error())
+}
+
+// planSchemeImportAccept is an import proposal's plan (document_import_scheme_into.go):
+// an add, risk none, counting the concepts accepting it puts in force. They are found
+// and checked as the accept finds and checks them, so an import the accept would refuse
+// is refused here too.
+func (d *Document) planSchemeImportAccept(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, at string,
+	before OntologyRead, self chunkRow, b chunkBody, listed memrank.OntologyProposal) (*connector.OntologyPlannedChange, error) {
+	var mark schemeImportMark
+	if !proposalMark(b.Fields, schemeImportField, &mark) {
+		return nil, connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": proposal "+strconv.Quote(self.ID)+
+			" carries an import mark that does not decode")
+	}
+	t, err := d.schemeAcceptTree(ctx, key, before, self.ID)
+	if err != nil {
+		return nil, planReadErr(err)
+	}
+	node, ok := t.byID[self.ID]
+	if !ok {
+		return nil, connector.WithMessage(connector.ErrOntologyPlanNotFound, at+": "+strconv.Quote(self.ID)+" is not an open proposal of the tenant ontology")
+	}
+	ci, err := d.checkSchemeImport(ctx, key, mscope, before, t, node, mark)
+	if err != nil {
+		if errors.Is(err, ErrSchemeProposalInvalid) {
+			return nil, connector.WithMessage(connector.ErrOntologyPlanInvalid,
+				at+": proposal "+strconv.Quote(self.ID)+" cannot be accepted as it stands: "+err.Error())
+		}
+		return nil, planReadErr(err)
+	}
+	p := addProposalPlan(listed)
+	n := len(ci.members)
+	p.Entry.Kind = planKindConcept
+	p.Counts["concepts"] = connector.OntologyPlanCount{N: n, Effect: connector.OntologyEffectKept, TenantScope: n}
+	p.Notes = []string{"accepting it puts " + strconv.Itoa(n) + " concepts in force in the scheme " + ci.scheme.Name +
+		" at once, each under its tag; nothing stored rests on them yet"}
+	return p, nil
 }
 
 // addProposalPlan is an add proposal's plan: a new entry, which nothing rests on.

@@ -51,6 +51,9 @@ type conceptProposalMark struct {
 	Notation   string   `json:"notation,omitempty"`
 	Alt        []string `json:"alt,omitempty"`
 	ExactMatch string   `json:"exact_match,omitempty"`
+	// Import is the import proposal a concept filed by import_scheme into belongs to
+	// (document_import_scheme_into.go): accepting that proposal accepts this concept too.
+	Import string `json:"import,omitempty"`
 }
 
 // proposalMark decodes one marker key of a chunk's fields; ok is false when the key is
@@ -105,7 +108,7 @@ func (d *Document) fileSchemeProposal(ctx context.Context, key sqlmem.ScopeKey, 
 		next := "Fix it and file the proposal again."
 		if errors.Is(err, memrank.ErrSchemeTooLarge) {
 			next = "Propose a smaller scheme, or its upper levels first. A larger scheme needs a document of its own, " +
-				"which is not supported yet (RFC GM P1.5)."
+				"a scheme document (RFC GM P1.5): declare the scheme with @document naming one, then import_scheme with into."
 		}
 		return errValidation(op+": "+err.Error(), next), nil
 	}
@@ -300,6 +303,12 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	if self.body, err = d.readBody(ctx, mscope, key, chunkID); err != nil {
 		return false, rep, err
 	}
+	var imark schemeImportMark
+	if proposalMark(self.body.Fields, schemeImportField, &imark) {
+		// An import into a scheme document (document_import_scheme_accept.go).
+		rep, err = d.acceptSchemeImport(ctx, key, mscope, read, t, self, imark)
+		return true, rep, err
+	}
 	var smark schemeProposalMark
 	isScheme := proposalMark(self.body.Fields, schemeProposalField, &smark)
 	var one conceptProposalMark
@@ -314,6 +323,11 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	// one under the scheme entry.
 	parent := self.parent
 	if entry, ok := t.entryOfRoot[parent]; ok {
+		parent = entry
+	} else if entry, err := d.importProposalEntry(ctx, key, mscope, t, parent); err != nil {
+		return true, rep, err
+	} else if entry != "" {
+		// Under an import proposal, which adds no level: checked as under the scheme.
 		parent = entry
 	}
 
@@ -496,13 +510,27 @@ func (d *Document) placeSchemeProposal(ctx context.Context, read OntologyRead, s
 // quoted), the marker leaves its fields, and its status is cleared. The update carries
 // the revision n's body was read at, so an edit made since is refused, not overwritten.
 func (d *Document) acceptProposalChunk(ctx context.Context, n proposalNode, directives []string, mark string) error {
-	body := neutraliseDirectives(strings.TrimSpace(n.body.Body))
-	if len(directives) > 0 {
-		body = strings.TrimSpace(strings.Join(directives, "\n") + "\n\n" + body)
-	}
+	body := acceptedBody(n.body.Body, directives)
 	_, err := d.execOp(ctx, map[string]any{"op": "update_chunk", "scope": "tenant", "id": n.id,
 		"revision": n.revision, "body": body, "fields": withoutMark(n.body.Fields, mark), "status": ""})
 	return err
+}
+
+// acceptedBody is a proposal's body as accepting writes it: the checked directives
+// above its text, any directive line in that text quoted. A body that already starts
+// with exactly those directives (an import accept stopped after writing it,
+// document_import_scheme_accept.go) is taken as that text, so the lines are not quoted
+// under themselves; what is written is the same either way.
+func acceptedBody(body string, directives []string) string {
+	body = strings.TrimSpace(body)
+	if len(directives) == 0 {
+		return neutraliseDirectives(body)
+	}
+	head := strings.Join(directives, "\n")
+	if rest, ok := strings.CutPrefix(body, head); ok && (rest == "" || strings.HasPrefix(rest, "\n\n")) {
+		body = strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace(head + "\n\n" + neutraliseDirectives(body))
 }
 
 // execOp runs one Document op on ctx (the operator's) and returns its JSON text.

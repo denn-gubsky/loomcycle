@@ -37,6 +37,12 @@ type Surface struct {
 	Store SurfaceStore
 	// Config is workspace.surface, resolved.
 	Config config.WorkspaceSurfaceConfig
+	// Channels resolves the channel a feed reads with the run's authority
+	// (RFC HR §3.4); nil refuses feeds.
+	Channels SurfaceFeedChannels
+	// Bus wakes the feed runner when a surface's feeds change; nil leaves
+	// it to its next scan.
+	Bus SurfaceWaker
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
@@ -44,6 +50,7 @@ type SurfaceStore interface {
 	WorkspaceExposureListByWorkspace(ctx context.Context, tenantID, workspaceID string) ([]store.WorkspaceExposure, error)
 	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
 }
 
@@ -53,6 +60,7 @@ func (s *Surface) Description() string {
 	return "Show the person a FluidUI surface: a page the runtime draws from your UI tree, which you change while they use it. " +
 		"op=open starts one on a workspace you opened (a tree to show at once is optional); render replaces the tree, patch changes it, " +
 		"data changes the surface's data model without resending the tree, " +
+		"feeds sets where the core keeps it filled from with no turn of yours (a channel's messages: from webhooks, schedules, other agents), " +
 		"state reads what the person's inputs hold and their device (host: color_scheme, locale, width, height, reduced_motion, visible), and with with_data the data model, close ends it. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
 		"(live-data types stat, gauge and clock; open and render take an initial data object); " +
@@ -65,7 +73,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","state","close"]},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close"]},
 			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open)."},
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
@@ -75,6 +83,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"base_rev":       {"type": "integer", "description": "patch: the tree's revision the patch was written against; data: the data model's revision. Refused when it has moved on."},
 			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is."},
 			"with_data":      {"type": "boolean", "description": "state: also return the data model, fenced as untrusted."},
+			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. The status of each is at /_feeds/<name>."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."}
 		},
 		"required": ["op", "workspace"]
@@ -93,14 +102,16 @@ type surfaceInput struct {
 	Transition   json.RawMessage `json:"transition"`
 	Data         json.RawMessage `json:"data"`
 	WithData     bool            `json:"with_data"`
+	Feeds        json.RawMessage `json:"feeds"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
 var surfaceOpArgs = map[string][]string{
-	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data"},
+	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data", "feeds"},
 	"render": {"tree", "transition", "data"},
 	"patch":  {"ops", "base_rev", "transition"},
 	"data":   {"ops", "base_rev"},
+	"feeds":  {"feeds"},
 	"state":  {"with_data"},
 	"close":  nil,
 }
@@ -114,7 +125,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, state or close")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state or close")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -175,6 +186,8 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		return s.change(ctx, row, exp, cur, in), nil
 	case "data":
 		return s.data(ctx, row, exp, in), nil
+	case "feeds":
+		return s.feeds(ctx, row, exp, in.Feeds), nil
 	case "state":
 		return s.state(ctx, row, exp, cur, in.WithData), nil
 	default:
@@ -274,6 +287,14 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		}
 		data = &d
 	}
+	var feeds map[string]fluid.StoredFeed
+	if len(in.Feeds) > 0 {
+		f, refusal, ok := s.prepareFeeds(ctx, in.Feeds)
+		if !ok {
+			return refusal
+		}
+		feeds = f
+	}
 	// A name the workspace declares itself is refused before anything
 	// starts, so no rollback has the workspace's own channel to keep.
 	if refusal, ok := surfaceConflict(row); !ok {
@@ -303,6 +324,12 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		}
 		dataRev = data.Rev
 	}
+	if len(feeds) > 0 {
+		if _, refusal, ok := s.writeFeeds(ctx, row, e, feeds); !ok {
+			s.withdraw(ctx, owner, row, e.ID, &text)
+			return refusal
+		}
+	}
 	row, refusal, ok := s.declare(ctx, row)
 	if !ok {
 		s.withdraw(ctx, owner, row, e.ID, &text)
@@ -312,6 +339,10 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	ev.Surface.Fluid = fluid.Version
 	tools.EventEmitter(ctx)(ev)
 	out := map[string]any{"workspace": row.Name, "exposure_id": e.ID, "base_path": lifecycle.ExposurePrefix(e.ID), "rev": first.Rev, "data_rev": dataRev}
+	if len(feeds) > 0 {
+		out["feeds"] = feedNames(feeds)
+		s.wakeFeeds(e.ID)
+	}
 	s.Workspace.declared(ctx, row, out)
 	return workspaceOK(out)
 }

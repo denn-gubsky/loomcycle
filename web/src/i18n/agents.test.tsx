@@ -405,7 +405,9 @@ describe("no untranslated text in the agents area", () => {
     expect(allowed(el, [/breakpoint: paused before dispatching state "draft" \(2 of 3 runs pending\)/g, "run_walk"])).toEqual(
       [],
     );
-  });
+    // As heavy as the teams page above on a busy CI runner: it timed out at
+    // vitest's 5 s default there and took the six tests after it down with it.
+  }, 20_000);
 
   it("TestTeamPanels_PseudoLocaleLeavesNoEnglish", async () => {
     const el = await render(

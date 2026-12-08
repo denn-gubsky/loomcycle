@@ -97,6 +97,13 @@ type OutlineNode struct {
 // them (P1.2). Refused: an empty or over-long name, an @origin that is not one, two
 // concepts with the same tag, more than SchemeProposalMaxConcepts concepts.
 func (p *SchemeProposal) Check() (warnings []string, err error) {
+	return p.CheckWithin(SchemeProposalMaxConcepts)
+}
+
+// CheckWithin is Check with max in place of SchemeProposalMaxConcepts: import_scheme
+// into a scheme document (RFC GM P1.5) holds concepts to that document's ceiling, not
+// to what one proposal in the main document may hold.
+func (p *SchemeProposal) CheckWithin(max int) (warnings []string, err error) {
 	p.Name = oneLine(p.Name)
 	if err := checkName("the scheme", p.Name); err != nil {
 		return nil, err
@@ -114,9 +121,9 @@ func (p *SchemeProposal) Check() (warnings []string, err error) {
 		warnings = append(warnings, SchemeDepthIssue())
 	}
 	n := countConcepts(p.Concepts)
-	if n > SchemeProposalMaxConcepts {
+	if n > max {
 		return nil, fmt.Errorf("%w: the scheme has %d concepts, over the limit of %d per proposal",
-			ErrSchemeTooLarge, n, SchemeProposalMaxConcepts)
+			ErrSchemeTooLarge, n, max)
 	}
 	seen := map[string]bool{}
 	var walk func(cs []ProposedConcept, path []string) error
