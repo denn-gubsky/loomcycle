@@ -2469,7 +2469,7 @@ export interface BindSubjectPrincipalResult {
 
 /** One change {@link LoomcycleClient.planOntology} is asked about: a direct
  *  change of an entry, or an open proposal by its chunk id. */
-export type OntologyChange = OntologyEntryChange | OntologyProposalChange | OntologyReleaseChange | OntologyMergeChange;
+export type OntologyChange = OntologyEntryChange | OntologyProposalChange | OntologyReleaseChange | OntologyMergeChange | OntologyMoveSchemeChange;
 
 /** A direct change. `entry` is an in-force entry of the tenant ontology by its
  *  chunk id; for `unretire` a retired one; for `add` a chunk id of release
@@ -2515,6 +2515,20 @@ export interface OntologyProposalChange {
 export interface OntologyReleaseChange {
   op: "release";
   seq: number;
+}
+
+/** Moving a scheme's concepts, in place and keeping every chunk id, into a
+ *  scheme document or back into the ontology document (RFC GM P1.5 PR7), the
+ *  request's only change. `entry` is the scheme entry's chunk id; the direction
+ *  is the scheme's own (one whose entry names a scheme document moves inline,
+ *  any other into a document). `parent`, for a move into a document only, names
+ *  an existing empty tenant document; omitted, applying the move creates one.
+ *  Apply it with {@link LoomcycleClient.moveOntologyScheme} and the plan's
+ *  fingerprint. */
+export interface OntologyMoveSchemeChange {
+  op: "move_scheme";
+  entry: string;
+  parent?: string;
 }
 
 /** An entry of the ontology as a plan names it. */
@@ -2590,6 +2604,45 @@ export interface OntologyRollbackReport {
   rollback_release?: number;
   notes?: string[];
   warnings?: string[];
+}
+
+/** What a scheme move did (RFC GM P1.5 PR7). */
+export interface OntologySchemeMoveReport {
+  scheme: OntologyPlanEntry;
+  /** `document` or `inline`. */
+  to: string;
+  /** The documents the concepts left and went to. */
+  from_document: string;
+  to_document: string;
+  /** True when the move created `to_document`. */
+  document_created?: boolean;
+  /** The scheme's concepts in force. */
+  concepts: number;
+  /** Every chunk moved, proposals and retired concepts included. */
+  chunks: number;
+  /** The content versions in force before and after the move. */
+  content_version_before: string;
+  content_version: string;
+  /** The release taken of the ontology the move left; absent when none was. */
+  release?: number;
+  notes?: string[];
+  warnings?: string[];
+}
+
+/** Result of {@link LoomcycleClient.moveOntologyScheme}: an applied move. */
+export interface MoveOntologySchemeResult {
+  tenant: string;
+  move: OntologySchemeMoveReport;
+}
+
+/** The 409 body of a scheme move refused `plan_required` or `plan_stale`
+ *  (the thrown error's `bodyText`, parsed): the ontology's current
+ *  fingerprint, to send back, and the current plan. */
+export interface OntologySchemeMovePlanRefusal {
+  code: "plan_required" | "plan_stale";
+  error: string;
+  fingerprint: string;
+  plan: PlanOntologyResult;
 }
 
 /** Result of {@link LoomcycleClient.rollbackOntology}. */
@@ -7812,6 +7865,10 @@ export type ScheduledRunHook =
       kind: "channel.publish";
       channel: string;
       payload?: Record<string, unknown>;
+      /** Add the run's final output to the message as `result` (parsed when
+       *  the whole output is one JSON value, else text; at most 64 KiB, past
+       *  that cut with `result_truncated: true`). Off by default. */
+      include_result?: boolean;
     }
   | {
       kind: "mcp.call";

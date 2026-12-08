@@ -185,6 +185,7 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.meta.concepts": "понятия",
   "knowledge.ontology.meta.ordered": "упорядочена",
   "knowledge.ontology.meta.listed": "показано агентам",
+  "knowledge.ontology.meta.schemeDocument": "документ схемы",
   "knowledge.ontology.meta.scheme": "схема",
   "knowledge.ontology.meta.tag": "тег",
   "knowledge.ontology.meta.notation": "обозначение",
@@ -731,4 +732,24 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.scheme.loadMore": "Загрузить еще понятия",
   "knowledge.ontology.scheme.loading": "Загрузка…",
   "knowledge.ontology.scheme.reloaded": "Онтология изменилась, пока эту схему читали, поэтому она прочитана заново с первого понятия.",
+  "knowledge.ontology.scheme.move.toDocument": "Перенести в документ",
+  "knowledge.ontology.scheme.move.toDocumentTitle":
+    "Перенести понятия схемы «{name}» из документа онтологии в отдельный новый документ схемы",
+  "knowledge.ontology.scheme.move.inline": "Вернуть в документ онтологии",
+  "knowledge.ontology.scheme.move.inlineTitle":
+    "Вернуть понятия схемы «{name}» из ее документа схемы обратно в документ онтологии",
+  "knowledge.ontology.scheme.move.confirmToDocument":
+    "Перенести понятия схемы «{name}» в новый документ схемы? Для них будет создан новый документ тенанта, и каждый фрагмент сохранит свой id.",
+  "knowledge.ontology.scheme.move.confirmInline":
+    "Вернуть понятия схемы «{name}» в документ онтологии? Каждый фрагмент сохранит свой id; документ схемы останется на месте, но на него больше ничто не будет ссылаться.",
+  "knowledge.ontology.scheme.move.counts": "Понятия: {concepts}; переносимые фрагменты: {chunks}.",
+  "knowledge.ontology.scheme.move.newIssue": "Новое замечание после переноса: {issue}",
+  "knowledge.ontology.scheme.move.doneDocument": "Перенесено в документ {document}: понятий — {concepts}, фрагментов — {chunks}.",
+  "knowledge.ontology.scheme.move.doneNewDocument":
+    "Перенесено в новый документ {document}: понятий — {concepts}, фрагментов — {chunks}.",
+  "knowledge.ontology.scheme.move.doneInline":
+    "Возвращено в документ онтологии из документа {document}: понятий — {concepts}, фрагментов — {chunks}.",
+  "knowledge.ontology.scheme.move.release": "После переноса создан выпуск онтологии {seq}.",
+  "knowledge.ontology.scheme.move.warning": "Предупреждение: {warning}",
+  "knowledge.ontology.scheme.move.refused": "Схема не перенесена: {reason}",
 };

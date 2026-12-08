@@ -56,6 +56,7 @@ func (f *File) copy(ctx context.Context, in fileInput) (tools.Result, error) {
 		return prefixed("copy", res), nil
 	}
 	defer dst.Close()
+	f.recordCopies(ctx, src, dst)
 	if src.Ref() == dst.Ref() {
 		return errValidation("copy: from and to are the same place", "Name another target."), nil
 	}
@@ -74,6 +75,24 @@ func (f *File) copy(ctx context.Context, in fileInput) (tools.Result, error) {
 		return errValidation(fmt.Sprintf("copy: %s is a link, which a copy does not follow", src.Ref()), "Copy what it points at."), nil
 	}
 	return errValidation(fmt.Sprintf("copy: %s is not a regular file or a folder", src.Ref()), ""), nil
+}
+
+// recordCopies has a copy into a volume record the provenance of each file
+// it writes (RFC HS S1), carrying an upload's columns over from a source in
+// the inbox or a volume; a workspace source has no rows to carry.
+func (f *File) recordCopies(ctx context.Context, src, dst fileLoc) {
+	l, ok := dst.(*volumeLoc)
+	if !ok || l.inbox || f.Provenance == nil {
+		return
+	}
+	s, _ := src.(*volumeLoc)
+	l.written = func(rel, sub, digest, mediaType string) {
+		var from *provSource
+		if s != nil {
+			from = &provSource{r: s.r, rel: filepath.Join(s.rel, filepath.FromSlash(sub))}
+		}
+		f.recordWritten(ctx, l.r, rel, digest, mediaType, from)
+	}
 }
 
 // copyBase is the name a copy keeps inside a folder target: the source's

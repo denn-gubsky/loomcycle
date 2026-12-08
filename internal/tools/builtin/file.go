@@ -95,6 +95,11 @@ type File struct {
 	// reach; nil while workspace.mode is off, which refuses them. Bound at
 	// boot with the Workspace tool's.
 	Workspaces *lifecycle.Manager
+	// Provenance is the file provenance table (RFC HE F4, RFC HS S1):
+	// keep, copy and render with to record who wrote a volume file, stat
+	// reports it while the bytes are unchanged, rm and clear drop it. nil
+	// records and reports none. Late-bound with the store.
+	Provenance FileProvenanceStore
 	// afterListing, for tests, runs once a folder copy has listed and
 	// judged its files and before anything is copied: where a command
 	// writing into the source would land.
@@ -422,11 +427,17 @@ func (f *File) stat(ctx context.Context, in fileInput) (tools.Result, error) {
 		return errTransient(fmt.Sprintf("stat: reading %s failed", r.raw), "Try again."), nil
 	}
 	digest := hex.EncodeToString(sum.Sum(nil))
+	// The provenance row, like the record, describes the file only while it
+	// still hashes to what the row was written for.
+	prov := f.provenanceOf(ctx, r, rel, digest)
 	// The record is what was kept; it describes this file only while the
 	// bytes are still those bytes. A file changed since (the inbox is
 	// writable to the run) is reported for what it is now, origin unknown.
 	if rec, ok := recordFor(ctx, r, rel, digest); ok {
-		return okJSON(rec)
+		return okJSON(struct {
+			inbox.Record
+			Provenance *fileProvenance `json:"provenance,omitempty"`
+		}{rec, prov})
 	}
 	out := map[string]any{
 		"ref":        r.raw,
@@ -436,6 +447,9 @@ func (f *File) stat(ctx context.Context, in fileInput) (tools.Result, error) {
 		"sha256":     digest,
 		"origin":     "unknown",
 		"modified":   info.ModTime().UTC().Format(time.RFC3339),
+	}
+	if prov != nil {
+		out["provenance"] = prov
 	}
 	return okJSON(out)
 }
@@ -655,7 +669,8 @@ func (f *File) keep(ctx context.Context, in fileInput) (tools.Result, error) {
 	}
 	defer dir.Remove(tmpName)
 	sum := sha256.New()
-	if _, err := io.Copy(tmp, io.TeeReader(in1, sum)); err != nil {
+	head := &headWriter{max: 512}
+	if _, err := io.Copy(io.MultiWriter(tmp, head), io.TeeReader(in1, sum)); err != nil {
 		tmp.Close()
 		return errTransient("keep: copying failed: "+err.Error(), "Try again."), nil
 	}
@@ -670,9 +685,12 @@ func (f *File) keep(ctx context.Context, in fileInput) (tools.Result, error) {
 	}
 	digest := hex.EncodeToString(sum.Sum(nil))
 	out := map[string]any{"from": from.raw, "ref": refPrefix(to) + filepath.ToSlash(rel), "size": info.Size(), "sha256": digest}
+	mediaType := inbox.Sniff("", head.b, name)
 	if rec, ok := recordFor(ctx, from, srcRel, digest); ok {
 		out["media_type"], out["origin"] = rec.MediaType, rec.Origin
+		mediaType = rec.MediaType
 	}
+	f.recordWritten(ctx, to, rel, digest, mediaType, &provSource{r: from, rel: srcRel})
 	return okJSON(out)
 }
 
@@ -710,6 +728,7 @@ func (f *File) rm(ctx context.Context, in fileInput) (tools.Result, error) {
 		return errTransient("rm: "+err.Error(), "Try again."), nil
 	}
 	inbox.Forget(ctx, rel)
+	f.forgetProvenance(ctx, r, rel, false)
 	return okJSON(map[string]any{"removed": r.raw, "bytes": fi.Size()})
 }
 
@@ -760,5 +779,6 @@ func (f *File) clear(ctx context.Context, in fileInput) (tools.Result, error) {
 		return errTransient("clear: "+err.Error(), "Try again."), nil
 	}
 	inbox.Forget(ctx, rel)
+	f.forgetProvenance(ctx, r, rel, true)
 	return okJSON(map[string]any{"cleared": r.raw, "files": files, "bytes": bytes})
 }

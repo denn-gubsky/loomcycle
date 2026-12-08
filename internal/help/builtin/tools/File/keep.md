@@ -22,6 +22,10 @@ bytes never pass through you.
 reference and `sha256` the digest of the bytes copied. `media_type` and
 `origin` are given when the file is still the one the runtime kept.
 
+The runtime records the copy's provenance: this run as its writer, and, when
+the inbox file is a person's unchanged upload, that upload. `stat` on the
+copy reports it (see `File/stat`).
+
 ## Errors
 
 - You do not hold the Write tool (keep writes into a volume as Write would).

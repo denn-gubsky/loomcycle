@@ -116,6 +116,9 @@ type WorkspaceSurfaceConfig struct {
 	// MaxDataBytes bounds a surface's data model as stored (RFC HR §1).
 	// Default 64 KiB.
 	MaxDataBytes int `yaml:"max_data_bytes,omitempty"`
+	// MaxFeeds bounds the feeds one surface may declare, of all sources
+	// together (RFC HR §3.2). Default 8.
+	MaxFeeds int `yaml:"max_feeds,omitempty"`
 }
 
 // The workspace.surface defaults and bounds. They are the fluid package's
@@ -127,6 +130,8 @@ const (
 	MaxWorkspaceSurfaceMaxNodes         = 10000
 	DefaultWorkspaceSurfaceMaxDataBytes = 64 << 10
 	MaxWorkspaceSurfaceMaxDataBytes     = 1 << 20
+	DefaultWorkspaceSurfaceMaxFeeds     = 8
+	MaxWorkspaceSurfaceMaxFeeds         = 64
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -483,6 +488,9 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	}
 	if w.Surface.MaxDataBytes == 0 {
 		w.Surface.MaxDataBytes = DefaultWorkspaceSurfaceMaxDataBytes
+	}
+	if w.Surface.MaxFeeds == 0 {
+		w.Surface.MaxFeeds = DefaultWorkspaceSurfaceMaxFeeds
 	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
@@ -925,6 +933,9 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	}
 	if b := s.MaxDataBytes; b < 0 || (b > 0 && b < 1024) || b > MaxWorkspaceSurfaceMaxDataBytes {
 		return fmt.Errorf("workspace.surface.max_data_bytes: %d is out of range (0 for the default %d, or 1024 to %d)", b, DefaultWorkspaceSurfaceMaxDataBytes, MaxWorkspaceSurfaceMaxDataBytes)
+	}
+	if n := s.MaxFeeds; n < 0 || n > MaxWorkspaceSurfaceMaxFeeds {
+		return fmt.Errorf("workspace.surface.max_feeds: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceMaxFeeds, MaxWorkspaceSurfaceMaxFeeds)
 	}
 	return nil
 }

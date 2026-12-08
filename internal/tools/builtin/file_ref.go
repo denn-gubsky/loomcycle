@@ -169,6 +169,11 @@ type volumeLoc struct {
 	rel    string // relative to the volume's root, OS separators
 	inbox  bool
 	origin string // what a capture into the inbox records as the file's origin
+	// written, when set, is told of each file a write placed in a volume
+	// (never the inbox): rel is its path in the volume, sub its path under
+	// the copied folder ("" for a single file), and the digest and media
+	// type are the written bytes'. File provenance records it (RFC HS S1).
+	written func(rel, sub, digest, mediaType string)
 }
 
 func (l *volumeLoc) Ref() string {
@@ -324,7 +329,11 @@ func (l *volumeLoc) Create(ctx context.Context, size int64, r io.Reader, overwri
 	if err := dir.Rename(tmpName, name); err != nil {
 		return locWritten{}, errTransient(err.Error(), "Try again."), false
 	}
-	return locWritten{Ref: l.Ref(), Size: n, SHA256: hex.EncodeToString(sum.Sum(nil)), MediaType: inbox.Sniff("", head.b, name)}, tools.Result{}, true
+	w := locWritten{Ref: l.Ref(), Size: n, SHA256: hex.EncodeToString(sum.Sum(nil)), MediaType: inbox.Sniff("", head.b, name)}
+	if l.written != nil {
+		l.written(l.rel, "", w.SHA256, w.MediaType)
+	}
+	return w, tools.Result{}, true
 }
 
 // capture keeps one file in the inbox at rel (a folder and a name, both
@@ -401,10 +410,13 @@ func (l *volumeLoc) CreateFolder(ctx context.Context, src fileLoc, files []locEn
 		return errTransient(err.Error(), "Try again."), false
 	}
 	defer sd.Close()
+	staged := make([]stagedFile, 0, len(files))
 	for _, f := range files {
-		if res, ok := writeStaged(ctx, sd, src, f); !ok {
+		sf, res, ok := writeStaged(ctx, sd, src, f)
+		if !ok {
 			return res, false
 		}
+		staged = append(staged, sf)
 	}
 	if err := ctx.Err(); err != nil {
 		return errTransient("the call was cancelled", ""), false
@@ -413,6 +425,7 @@ func (l *volumeLoc) CreateFolder(ctx context.Context, src fileLoc, files []locEn
 		if err := parent.Rename(stage, name); err != nil {
 			return errTransient(err.Error(), "Try again."), false
 		}
+		l.tellWritten(staged)
 		return tools.Result{}, true
 	}
 	// A merge: each staged file is renamed onto its place in the existing
@@ -445,39 +458,58 @@ func (l *volumeLoc) CreateFolder(ctx context.Context, src fileLoc, files []locEn
 			return errTransient(err.Error(), "Try again."), false
 		}
 	}
+	l.tellWritten(staged)
 	return tools.Result{}, true
+}
+
+// stagedFile is one file a folder copy wrote: its path under the folder and
+// its bytes' digest and media type.
+type stagedFile struct {
+	path, digest, mediaType string
+}
+
+// tellWritten reports a folder copy's files, now in place, to written.
+func (l *volumeLoc) tellWritten(staged []stagedFile) {
+	if l.written == nil {
+		return
+	}
+	for _, sf := range staged {
+		l.written(filepath.Join(l.rel, filepath.FromSlash(sf.path)), sf.path, sf.digest, sf.mediaType)
+	}
 }
 
 // writeStaged writes one file of a folder copy into the private staging
 // folder sd, at f.Path.
-func writeStaged(ctx context.Context, sd *os.Root, src fileLoc, f locEntry) (tools.Result, bool) {
+func writeStaged(ctx context.Context, sd *os.Root, src fileLoc, f locEntry) (stagedFile, tools.Result, bool) {
 	rel := filepath.FromSlash(f.Path)
 	if d := filepath.Dir(rel); d != "." {
 		if err := sd.MkdirAll(d, 0o700); err != nil {
-			return errTransient(err.Error(), "Try again."), false
+			return stagedFile{}, errTransient(err.Error(), "Try again."), false
 		}
 	}
 	rc, res, ok := src.Open(ctx, f.Path)
 	if !ok {
-		return res, false
+		return stagedFile{}, res, false
 	}
 	defer rc.Close()
 	out, err := sd.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return errTransient(err.Error(), "Try again."), false
+		return stagedFile{}, errTransient(err.Error(), "Try again."), false
 	}
-	n, err := io.Copy(out, io.LimitReader(rc, f.Size+1))
+	sum := sha256.New()
+	head := &headWriter{max: 512}
+	n, err := io.Copy(io.MultiWriter(out, sum, head), io.LimitReader(rc, f.Size+1))
 	closeErr := out.Close()
 	if err != nil {
-		return copyReadError(err), false
+		return stagedFile{}, copyReadError(err), false
 	}
 	if closeErr != nil {
-		return errTransient(closeErr.Error(), "Try again."), false
+		return stagedFile{}, errTransient(closeErr.Error(), "Try again."), false
 	}
 	if n != f.Size {
-		return errTransient(fmt.Sprintf("%s changed while it was copied", f.Path), "Try again."), false
+		return stagedFile{}, errTransient(fmt.Sprintf("%s changed while it was copied", f.Path), "Try again."), false
 	}
-	return tools.Result{}, true
+	return stagedFile{path: f.Path, digest: hex.EncodeToString(sum.Sum(nil)), mediaType: inbox.Sniff("", head.b, path.Base(f.Path))}, tools.Result{}, true
 }
 
 func (l *volumeLoc) captureFolder(ctx context.Context, src fileLoc, files []locEntry) (tools.Result, bool) {

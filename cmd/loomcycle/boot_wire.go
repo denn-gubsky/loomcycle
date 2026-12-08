@@ -301,6 +301,11 @@ func (b *boot) bindStoreToTools() {
 	contextTool.Embedder = embedder
 	interruptionTool.Store = storeIface
 	mcpServerDefTool.Store = storeIface
+	// RFC HE F4 / RFC HS S1: keep, copy and render with to record who wrote
+	// a volume file; stat reports it.
+	if storeIface != nil {
+		b.fileTool.Provenance = storeIface
+	}
 	// RFC GW: the workspace bookkeeping needs the dispatcher (workspace.mode
 	// not off) and the store; without either the tool refuses every op.
 	if b.workspace != nil && storeIface != nil {
@@ -329,6 +334,10 @@ func (b *boot) bindStoreToTools() {
 		b.workspaces.SetWorkspaceStateNotifier(builtin.WorkspaceStateNotifier(storeIface))
 		b.workspaceTool.Manager = b.workspaces
 		b.surfaceTool.Store = storeIface
+		// A surface's channel feeds read with the run's channel authority
+		// and wake the feed runner on the channel bus (RFC HR §3.4).
+		b.surfaceTool.Channels = b.channelTool
+		b.surfaceTool.Bus = b.channelBus
 		b.wireWorkspaceEgress()
 		// File reaches workspaces by reference (RFC GW P2) through the same
 		// bookkeeping, so the same pin and grant hold.

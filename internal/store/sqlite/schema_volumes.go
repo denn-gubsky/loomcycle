@@ -34,6 +34,26 @@ func volumesSection() schemaPlan {
 			updated_at  INTEGER NOT NULL,
 			PRIMARY KEY (tenant_id, name)
 		)`,
+		// RFC HE F4 + RFC HS S1 — who a file came from and which run wrote
+		// it, bound to its sha256; runtime-written only. uploaded_at is NULL
+		// on a file that was not a person's upload. Mirrors postgres
+		// migration 0156.
+		`CREATE TABLE IF NOT EXISTS file_provenance (
+			tenant_id        TEXT NOT NULL DEFAULT '',
+			volume           TEXT NOT NULL,
+			path             TEXT NOT NULL,
+			sha256           TEXT NOT NULL,
+			source           TEXT NOT NULL DEFAULT '',
+			uploaded_by      TEXT NOT NULL DEFAULT '',
+			uploaded_at      INTEGER,
+			media_type       TEXT NOT NULL DEFAULT '',
+			run_id           TEXT NOT NULL DEFAULT '',
+			written_by       TEXT NOT NULL DEFAULT '',
+			written_by_run   TEXT NOT NULL DEFAULT '',
+			written_by_agent TEXT NOT NULL DEFAULT '',
+			created_at       INTEGER NOT NULL,
+			PRIMARY KEY (tenant_id, volume, path)
+		)`,
 		// RFC AR CredentialDef — the secure per-tenant credential store. Flat
 		// (tenant_id, scope, scope_id, name) key; definition holds ONLY sealed
 		// ciphertext (inline backend, see internal/credential) or an external

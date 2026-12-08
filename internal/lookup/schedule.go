@@ -187,6 +187,8 @@ type SubstrateScheduleHook struct {
 	Key     string                 `json:"key,omitempty"`
 	Args    map[string]interface{} `json:"args,omitempty"`
 	Payload map[string]interface{} `json:"payload,omitempty"`
+	// IncludeResult: channel.publish adds the run's answer (RFC HR D17).
+	IncludeResult bool `json:"include_result,omitempty"`
 }
 
 // ToConfigDef projects the substrate JSON shape onto config.ScheduledRun
@@ -244,6 +246,7 @@ func (s SubstrateScheduleDef) ToConfigDef() config.ScheduledRun {
 				Server: h.Server, Tool: h.Tool,
 				Scope: h.Scope, Key: h.Key,
 				Args: h.Args, Payload: h.Payload,
+				IncludeResult: h.IncludeResult,
 			}
 		}
 	}

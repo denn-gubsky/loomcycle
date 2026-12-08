@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/hookresult"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -67,12 +68,29 @@ func (rec *Receiver) dispatchOnCompleteChannelPublish(ctx context.Context, name,
 	if rec.publisher == nil {
 		return fmt.Errorf("channel.publish hook fired but no channel writer wired")
 	}
-	payload, err := json.Marshal(map[string]any{
+	msg := map[string]any{
 		"webhook_name": name,
 		"run_id":       runID,
 		"agent_id":     agentID,
 		"payload":      h.Payload,
-	})
+	}
+	if h.IncludeResult && runID != "" {
+		// Read only when asked, so a hook without include_result publishes
+		// exactly what it did before. The run row is read through an optional
+		// interface: WebhookStore does not carry GetRun, and store.Store (what
+		// is wired in production) has it.
+		var text string
+		if r, ok := rec.store.(hookresult.RunReader); ok {
+			var rerr error
+			if text, rerr = hookresult.FinalText(ctx, r, runID); rerr != nil {
+				rec.logger.Warn("webhook: on_complete include_result: read the run's answer failed", "webhook", name, "run_id", runID, "err", rerr)
+			}
+		} else {
+			rec.logger.Warn("webhook: on_complete include_result: no run reader wired — result is null", "webhook", name)
+		}
+		hookresult.Add(msg, text)
+	}
+	payload, err := json.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}

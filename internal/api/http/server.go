@@ -9341,6 +9341,7 @@ func (s *Server) purgeEphemeralVolumesForRun(rootRunID string) {
 	if _, err := s.store.EphemeralVolumeDeleteByRun(bg, rootRunID); err != nil {
 		slog.Warn("ephemeral inline purge: delete rows failed", "run_id", rootRunID, "err", err)
 	}
+	s.forgetInboxProvenance(bg, rootRunID)
 }
 
 // inboxService is the deployment's side of the run inbox (RFC FF): where it

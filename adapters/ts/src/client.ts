@@ -101,6 +101,7 @@ import type {
   OntologyJobResult,
   OntologySchemeConceptsPage,
   ApplyOntologyRollbackResult,
+  MoveOntologySchemeResult,
   AcceptOntologyChangeResult,
   Agent,
   AgentEvent,
@@ -1394,6 +1395,45 @@ export class LoomcycleClient {
     return postJSON<ApplyOntologyRollbackResult>(
       this.ctx,
       `/v1/_ontology/rollback${q}`,
+      body,
+      opts,
+    );
+  }
+
+  /**
+   * Move a scheme's concepts into a scheme document (`to: "document"`) or
+   * back into the ontology document (`to: "inline"`), in place: every concept
+   * keeps its chunk id (RFC GM P1.5 PR7). `scheme` is the scheme entry's chunk
+   * id or its name; `documentId`, for `"document"` only, an existing empty
+   * tenant document (omitted, the move creates one). The server plans
+   * `{op: "move_scheme", entry, parent?}` again ({@link planOntology}) and
+   * refuses unless `planFingerprint` is still that plan's. Never automatic.
+   * Mirrors POST /v1/_ontology/schemes/move, and the gRPC MoveOntologyScheme
+   * RPC.
+   *
+   * For an admin or a tenant operator only; `tenant` is honored only for an
+   * admin token, and the fingerprint must come from a plan of that tenant. A
+   * refusal wrote nothing and throws with the server's code: `plan_required` /
+   * `plan_stale` (409; the error's `bodyText` parses as
+   * {@link OntologySchemeMovePlanRefusal}: the current `fingerprint`, to send
+   * back, and the current `plan`), `scheme_move_refused` (409; the message
+   * says why), `invalid_request` (422), `invalid_body`, `entry_not_found`,
+   * `forbidden`, `unavailable`.
+   */
+  async moveOntologyScheme(
+    scheme: string,
+    to: "document" | "inline",
+    opts?: { documentId?: string; planFingerprint?: string; tenant?: string; signal?: AbortSignal },
+  ): Promise<MoveOntologySchemeResult> {
+    const q = opts?.tenant !== undefined
+      ? `?tenant=${encodeURIComponent(opts.tenant)}`
+      : "";
+    const body: Record<string, unknown> = { scheme, to };
+    if (opts?.documentId) body.document_id = opts.documentId;
+    if (opts?.planFingerprint) body.fingerprint = opts.planFingerprint;
+    return postJSON<MoveOntologySchemeResult>(
+      this.ctx,
+      `/v1/_ontology/schemes/move${q}`,
       body,
       opts,
     );
