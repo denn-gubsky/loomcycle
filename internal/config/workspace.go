@@ -122,6 +122,10 @@ type WorkspaceSurfaceConfig struct {
 	// FeedMinIntervalS is the least every_s a polling feed may declare
 	// (RFC HR §3.3, D9). Default 10; an operator may lower it to 2.
 	FeedMinIntervalS int `yaml:"feed_min_interval_s,omitempty"`
+	// MaxFeedCalls bounds the polling feeds' requests in flight on one
+	// replica, route requests and MCP tool calls together (RFC HR §3.5,
+	// D9), so dashboards never flood a stdio pool. Default 16.
+	MaxFeedCalls int `yaml:"max_feed_calls,omitempty"`
 }
 
 // The workspace.surface defaults and bounds. They are the fluid package's
@@ -138,6 +142,8 @@ const (
 	DefaultWorkspaceSurfaceFeedMinIntervalS = 10
 	LeastWorkspaceSurfaceFeedMinIntervalS   = 2
 	MaxWorkspaceSurfaceFeedMinIntervalS     = 86400
+	DefaultWorkspaceSurfaceMaxFeedCalls     = 16
+	MaxWorkspaceSurfaceMaxFeedCalls         = 256
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -500,6 +506,9 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	}
 	if w.Surface.FeedMinIntervalS == 0 {
 		w.Surface.FeedMinIntervalS = DefaultWorkspaceSurfaceFeedMinIntervalS
+	}
+	if w.Surface.MaxFeedCalls == 0 {
+		w.Surface.MaxFeedCalls = DefaultWorkspaceSurfaceMaxFeedCalls
 	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
@@ -948,6 +957,9 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	}
 	if n := s.FeedMinIntervalS; n < 0 || (n > 0 && n < LeastWorkspaceSurfaceFeedMinIntervalS) || n > MaxWorkspaceSurfaceFeedMinIntervalS {
 		return fmt.Errorf("workspace.surface.feed_min_interval_s: %d is out of range (0 for the default %d, or %d to %d)", n, DefaultWorkspaceSurfaceFeedMinIntervalS, LeastWorkspaceSurfaceFeedMinIntervalS, MaxWorkspaceSurfaceFeedMinIntervalS)
+	}
+	if n := s.MaxFeedCalls; n < 0 || n > MaxWorkspaceSurfaceMaxFeedCalls {
+		return fmt.Errorf("workspace.surface.max_feed_calls: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceMaxFeedCalls, MaxWorkspaceSurfaceMaxFeedCalls)
 	}
 	return nil
 }

@@ -12,12 +12,22 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/fluidfeed"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
 
 // SurfaceFeedChannels resolves a channel a surface's feed reads, with the
 // calling run's authority (Channel.ResolveReadable).
 type SurfaceFeedChannels interface {
 	ResolveReadable(ctx context.Context, name string) (string, store.MemoryScope, string, error)
+}
+
+// SurfaceFeedTools reaches the MCP tools an mcp feed calls (RFC HR §3.5),
+// in the calling run's tenant.
+type SurfaceFeedTools interface {
+	// Describe is server's tool as the server lists it to the run's tenant.
+	// An error when the tenant sees no such server, or the server no such
+	// tool; its text is safe to show the agent.
+	Describe(ctx context.Context, server, tool string) (mcp.ToolDescriptor, error)
 }
 
 // SurfaceWaker wakes the feed runner when a surface's feeds change.
@@ -28,8 +38,9 @@ type SurfaceWaker interface {
 // prepareFeeds checks a feed set the agent sent and resolves each feed's
 // source: a channel as the run may read it (RFC HR §3.4, Authority), a
 // route only when row's workspace holds it (§3.3), so a route feed reaches
-// no host its workspace could not. Nothing is stored: open checks the feeds
-// before it starts anything.
+// no host its workspace could not, and an MCP tool only as prepareMCPFeed
+// allows (§3.5). Nothing is stored: open checks the feeds before it starts
+// anything.
 func (s *Surface) prepareFeeds(ctx context.Context, row store.WorkspaceRow, raw json.RawMessage) (map[string]fluid.StoredFeed, tools.Result, bool) {
 	if s.Channels == nil {
 		return nil, workspaceRefusal("feeds_off", "this runtime runs no surface feeds"), false
@@ -40,6 +51,14 @@ func (s *Surface) prepareFeeds(ctx context.Context, row store.WorkspaceRow, raw 
 	}
 	out := make(map[string]fluid.StoredFeed, len(feeds))
 	for name, f := range feeds {
+		if f.MCP != nil {
+			src, refusal, ok := s.prepareMCPFeed(ctx, name, f)
+			if !ok {
+				return nil, refusal, false
+			}
+			out[name] = fluid.StoredFeed{Feed: f, Source: src}
+			continue
+		}
 		if f.Polls() {
 			if !slices.Contains(row.Egress, f.Route) {
 				return nil, workspaceRefusal("no_route", fmt.Sprintf("feed %s: workspace %q holds no route %q; a route feed uses only the routes its workspace was opened with", name, row.Name, f.Route)), false
@@ -56,13 +75,46 @@ func (s *Surface) prepareFeeds(ctx context.Context, row store.WorkspaceRow, raw 
 	return out, tools.Result{}, true
 }
 
+// prepareMCPFeed resolves an mcp feed's tool (RFC HR §3.5, D16). The
+// author's word is the authority, since MCP marks no tool read-only: the
+// tool must be one the agent's definition lists in workspace.feed_tools,
+// one the agent holds (its tools, the caller's rules), on a server its
+// tenant sees, which does not declare it destructive. The model chooses only
+// among those, and the arguments it could pass in one call anyway.
+func (s *Surface) prepareMCPFeed(ctx context.Context, name string, f fluid.Feed) (fluid.FeedSource, tools.Result, bool) {
+	if s.FeedTools == nil {
+		return fluid.FeedSource{}, workspaceRefusal("feeds_off", fmt.Sprintf("feed %s: this runtime calls no MCP tools for feeds", name)), false
+	}
+	tool := mcp.ToolName(f.MCP.Server, f.MCP.Tool)
+	pol := tools.PolicyOf(ctx)
+	if !slices.Contains(pol.Workspace.FeedTools, tool) {
+		return fluid.FeedSource{}, workspaceRefusal("not_granted", fmt.Sprintf("feed %s: %s is not one of this agent's feed tools (workspace.feed_tools); a feed calls its tool again and again, so only the agent's author may list one", name, tool)), false
+	}
+	if len(skillToolsExceedingAgent([]string{tool}, pol.Tools, pol.ToolPatterns)) > 0 || slices.Contains(pol.ACLRemovedTools, tool) || !tools.RunMayInvoke(ctx, tool) {
+		return fluid.FeedSource{}, workspaceRefusal("not_granted", fmt.Sprintf("feed %s: this agent does not hold %s", name, tool)), false
+	}
+	desc, err := s.FeedTools.Describe(ctx, f.MCP.Server, f.MCP.Tool)
+	if err != nil {
+		return fluid.FeedSource{}, workspaceRefusal("no_tool", fmt.Sprintf("feed %s: %v", name, err)), false
+	}
+	if desc.DeclaresDestructive() {
+		return fluid.FeedSource{}, workspaceRefusal("destructive", fmt.Sprintf("feed %s: server %q declares %s destructive (destructiveHint); a feed repeats its call, so it calls no such tool", name, f.MCP.Server, f.MCP.Tool)), false
+	}
+	src := fluid.FeedSource{Tool: tool, Agent: tools.AgentName(ctx)}
+	if eff := pol.ACL; eff != nil {
+		s := eff.Subject
+		src.ACL = &fluid.FeedACLSubject{TenantID: s.TenantID, ID: s.ID, Groups: slices.Clone(s.Groups), TokenDefID: s.TokenDefID, Class: s.Class}
+	}
+	return src, tools.Result{}, true
+}
+
 // mergeFeeds is the stored set next makes of cur: a feed declared again as
 // it was, on the same channel, keeps where it has read to, so declaring the
 // same set twice replays nothing and loses no failure count.
 func mergeFeeds(cur fluid.StoredFeeds, next map[string]fluid.StoredFeed) fluid.StoredFeeds {
 	out := fluid.StoredFeeds{Rev: cur.Rev + 1, Feeds: make(map[string]fluid.StoredFeed, len(next))}
 	for name, f := range next {
-		if old, ok := cur.Feeds[name]; ok && old.Source == f.Source && reflect.DeepEqual(feedAsJSON(old.Feed), feedAsJSON(f.Feed)) {
+		if old, ok := cur.Feeds[name]; ok && reflect.DeepEqual(old.Source, f.Source) && reflect.DeepEqual(feedAsJSON(old.Feed), feedAsJSON(f.Feed)) {
 			f.Cursor, f.Started, f.Fails, f.Noted = old.Cursor, old.Started, old.Fails, old.Noted
 		}
 		out.Feeds[name] = f

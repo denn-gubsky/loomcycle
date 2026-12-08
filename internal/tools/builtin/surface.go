@@ -43,6 +43,9 @@ type Surface struct {
 	// Bus wakes the feed runner when a surface's feeds change; nil leaves
 	// it to its next scan.
 	Bus SurfaceWaker
+	// FeedTools reaches the MCP tools an mcp feed calls (RFC HR §3.5); nil
+	// refuses mcp feeds.
+	FeedTools SurfaceFeedTools
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
@@ -60,7 +63,7 @@ func (s *Surface) Description() string {
 	return "Show the person a FluidUI surface: a page the runtime draws from your UI tree, which you change while they use it. " +
 		"op=open starts one on a workspace you opened (a tree to show at once is optional); render replaces the tree, patch changes it, " +
 		"data changes the surface's data model without resending the tree, " +
-		"feeds sets where the core keeps it filled from with no turn of yours (a channel's messages: from webhooks, schedules, other agents; or a route of the workspace, polled while the page is open), " +
+		"feeds sets where the core keeps it filled from with no turn of yours (a channel's messages: from webhooks, schedules, other agents; a route of the workspace or an MCP tool your author listed as a feed tool, polled while the page is open), " +
 		"state reads what the person's inputs hold and their device (host: color_scheme, locale, width, height, reduced_motion, visible), and with with_data the data model, close ends it. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
 		"(live-data types stat, gauge and clock; open and render take an initial data object); " +
@@ -83,7 +86,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"base_rev":       {"type": "integer", "description": "patch: the tree's revision the patch was written against; data: the data model's revision. Refused when it has moved on."},
 			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is."},
 			"with_data":      {"type": "boolean", "description": "state: also return the data model, fenced as untrusted."},
-			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. The status of each is at /_feeds/<name>."},
+			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. The status of each is at /_feeds/<name>."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."}
 		},
 		"required": ["op", "workspace"]

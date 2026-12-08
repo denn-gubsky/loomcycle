@@ -50,6 +50,11 @@ type WorkspacePolicyValue struct {
 	// D6). A requirement, not a grant: Grants does not count it. Never
 	// aliased with a definition's list.
 	Toolchains []string
+	// FeedTools names the MCP tools a surface of the run may poll as feeds
+	// (RFC HR §3.5, D16), exactly. It bounds what op=feeds accepts; alone it
+	// grants nothing, so Grants does not count it. Never aliased with a
+	// definition's list.
+	FeedTools []string
 }
 
 // workspaceEngineRank orders the engine requirements from none to the most
@@ -74,7 +79,7 @@ func WorkspaceFor(w *config.AgentWorkspace) WorkspacePolicyValue {
 	if !w.Grants() {
 		return WorkspacePolicyValue{}
 	}
-	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Link: w.Link, Surface: w.Surface, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains)}
+	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Link: w.Link, Surface: w.Surface, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains), FeedTools: slices.Clone(w.FeedTools)}
 	for _, op := range w.Ops {
 		switch op {
 		case config.WorkspaceOpRead:
@@ -125,7 +130,8 @@ func (v WorkspacePolicyValue) AcceptsEngineRequirement(requirement string) bool 
 
 // NarrowWorkspace is a spawned child's policy: each operation only when both
 // its parent run and its own definition allow it, open and share only when
-// both may, the routes both list (in the order of the child's list), the
+// both may, the routes and the feed tools both list (in the order of the
+// child's list), the
 // stricter of the two engine requirements, and the toolchains either
 // requires (the child's, then the parent's others: RFC HH D6). A side that
 // grants nothing leaves the child nothing.
@@ -165,6 +171,13 @@ func NarrowWorkspace(parent, own WorkspacePolicyValue) WorkspacePolicyValue {
 	if workspaceEngineRank(own.Engine) > workspaceEngineRank(parent.Engine) {
 		out.Engine = own.Engine
 	}
+	// Feed tools: only the ones both list, as routes, so no child polls a
+	// tool on an author's word only its parent's definition gave.
+	for _, t := range own.FeedTools {
+		if slices.Contains(parent.FeedTools, t) {
+			out.FeedTools = append(out.FeedTools, t)
+		}
+	}
 	for _, t := range slices.Concat(own.Toolchains, parent.Toolchains) {
 		if !slices.Contains(out.Toolchains, t) {
 			out.Toolchains = append(out.Toolchains, t)
@@ -196,7 +209,7 @@ func (v WorkspacePolicyValue) Grant() *config.AgentWorkspace {
 	if !v.Grants() {
 		return nil
 	}
-	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Link: v.Link, Surface: v.Surface, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains)}
+	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Link: v.Link, Surface: v.Surface, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains), FeedTools: slices.Clone(v.FeedTools)}
 }
 
 // Report is the policy for Context op=self. Always present: ops [] and open
@@ -204,7 +217,7 @@ func (v WorkspacePolicyValue) Grant() *config.AgentWorkspace {
 func (v WorkspacePolicyValue) Report() map[string]any {
 	egress := append([]string{}, v.Egress...)
 	return map[string]any{"ops": v.Ops(), "open": v.Open, "share": v.Share, "expose": v.Expose, "connect": v.Connect, "durable": v.Durable, "templates": v.Templates, "roots": v.Roots, "link": v.Link, "surface": v.Surface, "egress": egress, "engine": v.Engine,
-		"toolchains": append([]string{}, v.Toolchains...)}
+		"toolchains": append([]string{}, v.Toolchains...), "feed_tools": append([]string{}, v.FeedTools...)}
 }
 
 // SpawnWorkspace is one of a spawn's `workspaces`: a workspace of the parent

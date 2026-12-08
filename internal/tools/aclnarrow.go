@@ -23,6 +23,18 @@ func aclPermits(ctx context.Context, eff *authz.Effective, action string, res au
 	return r.Allowed && !r.Unavailable
 }
 
+// RunMayInvoke reports whether the run's caller rules let it invoke the
+// tool named name, as NarrowToolsByACL judges each of its tools: for an
+// authority a tool grants outside the run's own calls (a FluidUI feed the
+// core calls for the run, RFC HR §3.5).
+func RunMayInvoke(ctx context.Context, name string) bool {
+	eff := PolicyOf(ctx).ACL
+	if eff == nil && authz.ModeFrom(ctx) != authz.ModeEnforce {
+		return true
+	}
+	return aclPermits(ctx, eff, "invoke", authz.ResourceForTool(name))
+}
+
 // NarrowToolsByACL returns the tools the principal may invoke and the names
 // it may not. A removed tool is withheld from the model's schema, not merely
 // refused on call (owner decision D6).

@@ -116,7 +116,7 @@ func TestSurface_FeedsRefusalsStoreNothing(t *testing.T) {
 		"stored ws name":    {`{"a": {"channel": "_ws/x/input", "pick": "/x", "into": "/x"}}`, "not_granted"},
 		"route not held":    {`{"a": {"route": "weather", "every_s": 60, "pick": "/x", "into": "/x"}}`, "no_route"},
 		"route too often":   {`{"a": {"route": "weather", "every_s": 5, "pick": "/x", "into": "/x"}}`, fluid.FeedCodeInvalid},
-		"mcp later":         {`{"a": {"mcp": {}, "pick": "/x", "into": "/x"}}`, fluid.FeedCodeUnsupported},
+		"mcp no tool":       {`{"a": {"mcp": {}, "every_s": 60, "pick": "/x", "into": "/x"}}`, fluid.FeedCodeInvalid},
 		"into _feeds":       {`{"a": {"channel": "scores", "pick": "/x", "into": "/_feeds/a"}}`, fluid.FeedCodeInvalid},
 		"null":              {`null`, ""},
 	} {

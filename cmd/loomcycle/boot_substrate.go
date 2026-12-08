@@ -267,6 +267,7 @@ func (b *boot) wireAuth() {
 	}
 	aclResolver := aclres.New(storeIface, aclMode, time.Duration(cfg.Env.ACLCacheTTLSeconds)*time.Second)
 	srv.SetACLResolver(aclResolver)
+	b.aclResolver, b.aclMode = aclResolver, aclMode
 	srv.ReportUnenforceableACLs(context.Background())
 	// A stored list named like a config-declared one applies nowhere (the
 	// config list resolves first); name each so the operator can rename it.

@@ -444,8 +444,12 @@ func setMCPSpanError(ctx context.Context, span trace.Span, err error, what strin
 	lcotel.SetSpanError(span, err)
 }
 
-func (t *mcpTool) Name() string {
-	return "mcp__" + sanitiseServerName(t.server) + "__" + t.toolName
+func (t *mcpTool) Name() string { return ToolName(t.server, t.toolName) }
+
+// ToolName is the name a run knows server's tool by: mcp__<server>__<tool>,
+// the server's name made safe for a tool name.
+func ToolName(server, tool string) string {
+	return "mcp__" + sanitiseServerName(server) + "__" + tool
 }
 
 func (t *mcpTool) Description() string { return t.descriptor.Description }

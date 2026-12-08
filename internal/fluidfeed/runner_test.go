@@ -11,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
 
 // fakeStore keeps one tenant's exposures and channel messages in memory,
@@ -164,6 +165,9 @@ func (s *fakeStore) addSurface(t *testing.T, id string, feeds map[string]string)
 		src := fluid.FeedSource{Channel: f.Channel, Scope: "user", ScopeID: "u1"}
 		if f.Polls() {
 			src = fluid.FeedSource{Route: f.Route}
+		}
+		if f.MCP != nil {
+			src = fluid.FeedSource{Tool: mcp.ToolName(f.MCP.Server, f.MCP.Tool), Agent: "dash"}
 		}
 		stored.Feeds[name] = fluid.StoredFeed{Feed: f, Source: src}
 	}

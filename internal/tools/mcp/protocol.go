@@ -68,6 +68,27 @@ type ToolDescriptor struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	// Annotations are the hints the server gives about the tool. They are
+	// the server's word, never binding: loomcycle reads one of them,
+	// destructiveHint, to refuse a FluidUI feed on a tool that says it
+	// destroys (RFC HR D16). nil when the server sent none.
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
+}
+
+// ToolAnnotations are a tool's hints (MCP 2025-03-26). Each is a pointer:
+// unset is not false.
+type ToolAnnotations struct {
+	ReadOnlyHint    *bool `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool `json:"openWorldHint,omitempty"`
+}
+
+// DeclaresDestructive reports whether the tool's server says it destroys:
+// destructiveHint true, as sent. A tool with no hint does not count (RFC HR
+// D16 refuses only the declared case; the author's list is the authority).
+func (d ToolDescriptor) DeclaresDestructive() bool {
+	return d.Annotations != nil && d.Annotations.DestructiveHint != nil && *d.Annotations.DestructiveHint
 }
 
 // CallToolParams is the body of `tools/call`.
