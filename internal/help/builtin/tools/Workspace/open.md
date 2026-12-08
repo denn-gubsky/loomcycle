@@ -26,6 +26,11 @@ workspace unchanged.
   `[]` for none. A command reaches a route at `http://egress/<route>/…`;
   nothing else on the network. The routes are fixed when the workspace is
   opened: opening the same name again returns it with the routes it has.
+  Each name must be a route that exists now: an operator route, or, when
+  the operator turned tenant routes on, one your tenant created. A name you
+  list that is no route is refused `no_route`; with `egress` omitted, the
+  names of your grant that are no route are left out and named in
+  `warnings`. A route added later is reached by a workspace opened after it.
 - `template` — a template to start from, by name (`templates` lists them):
   your own first, then your tenant's. The workspace starts as a copy of its
   files and is then yours. Not with `toolchain` or `toolchains`: the
@@ -68,9 +73,10 @@ workspace unchanged.
 
 ## Returns
 
-`{name, state, engine, root?, template?, egress?, channels?}`; `state` is `ready`;
+`{name, state, engine, root?, template?, egress?, warnings?, channels?}`; `state` is `ready`;
 `root` names the root a workspace is on; `egress` lists the routes when it
-has any. A git workspace also answers `repo`, `branch`, `base` (the commit
+has any; `warnings` names each route of your grant that was left out
+because no route of that name exists. A git workspace also answers `repo`, `branch`, `base` (the commit
 it started at) and `default_branch`.
 
 ## Errors
@@ -80,6 +86,9 @@ it started at) and `default_branch`.
 - `not_granted` — `channels` without your grant's `workspace.link`; `egress` names a route your grant does not; or, for a
   durable workspace, your grant has no `durable`, or does not cover the
   engine or routes it was opened with.
+- `no_route` — `egress` names a route that does not exist: no operator
+  route has the name, and tenant routes are off or your tenant has none of
+  it. The detail names it and what would make it one.
 - `durable_off` — durable workspaces are off here.
 - `held` — another run of yours holds that durable workspace; the detail
   names its agent id. It is free when that run releases it or ends.
