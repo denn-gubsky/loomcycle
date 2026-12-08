@@ -30,7 +30,8 @@ workspace:
     max_nodes: 2000        # nodes of a surface's tree; default 2000, 1 to 10000 (0 = the default)
     max_data_bytes: 65536  # a surface's stored data model (RFC HR); default 64 KiB, 1024 to 1048576 (0 = the default)
     max_feeds: 8           # a surface's feeds (RFC HR P2); default 8, 1 to 64 (0 = the default)
-    feed_min_interval_s: 10 # a route feed's shortest interval (RFC HR P3); default 10, 2 to 86400 (0 = the default)
+    feed_min_interval_s: 10 # a route or MCP feed's shortest interval (RFC HR P3); default 10, 2 to 86400 (0 = the default)
+    max_feed_calls: 16     # route and MCP feed calls in flight per replica (RFC HR P4); default 16, 1 to 256 (0 = the default)
 channel_listen:
   enabled: true            # a top-level run hears the person's events as turns, and is woken by them
 ```
@@ -58,6 +59,7 @@ agents:
 - The grant is authority, not content: it is not part of `content_sha256`, it is not per-run overridable, and a sub-agent holds `surface` only when both it and its parent do.
 - A feed (see "Feeds") reads a channel through the agent's `Channel` grant: list the channel under the agent's `channels` subscribe grant, as for `Channel op=peek`.
 - A route feed polls a route the workspace was opened with (`egress` on `Workspace op=open`), so it needs no grant beyond the one that let the workspace hold the route.
+- An MCP feed calls only a tool the agent's definition lists in `workspace.feed_tools`, by its full name (`feed_tools: [mcp__flights__status]`). See "MCP feeds".
 
 ## The tool
 
@@ -377,9 +379,9 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
 - **`gauge`**: `value` between `min` and `max`, `kind` `radial` (an arc and a needle) or `linear` (a bar), optional `bands`, each running from the band before it (or `min`) up to its `to`, coloured by `tone` (`good`, `warn`, `bad`, `muted`, `accent`). The needle or bar eases to a new value; a linear bar takes the tone of the band its value falls in.
 - **`clock`**: `mode` `time` (the time now, in `tz` when given), `countdown` (the time left until `at`, held at zero after it) or `elapsed` (the time since `at`), written `[d] [h:]mm:ss`. It ticks in the browser every second with no update from anyone; every clock on the page shares one timer, which stops when the page has no clock left. A `countdown` or `elapsed` clock needs `at` or `from.at`.
 
-## Feeds: a channel or a route keeps the data current (RFC HR P2, P3)
+## Feeds: a channel, a route or an MCP tool keeps the data current (RFC HR P2–P4)
 
-`Surface op=data` needs a turn of the agent's for every change. A **feed** needs none: the agent declares once that a channel's messages fill part of the data model, and the runtime applies each message published there. Whatever already publishes on the channel then drives the page: an inbound webhook, a schedule's `on_complete` hook, another agent, a client. The page stays current while the agent waits, and the values never enter its context. A **route feed** (below) needs no publisher at all: the runtime polls one of the workspace's own routes.
+`Surface op=data` needs a turn of the agent's for every change. A **feed** needs none: the agent declares once that a channel's messages fill part of the data model, and the runtime applies each message published there. Whatever already publishes on the channel then drives the page: an inbound webhook, a schedule's `on_complete` hook, another agent, a client. The page stays current while the agent waits, and the values never enter its context. A **route feed** (below) needs no publisher at all: the runtime polls one of the workspace's own routes. An **MCP feed** (below) has the runtime call a tool of an MCP server the agent already uses.
 
 ```json
 {"op": "feeds", "workspace": "board", "feeds": {
@@ -394,15 +396,15 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
 
 - **The set replaces the last one** whole (RFC HR D14); `{}` removes every feed. A feed declared again exactly as it was, on the same channel, keeps its place in the channel and its failure count, so declaring the same set twice replays nothing. A feed that changed starts over.
 - **A name** is a letter, then letters, digits, `_` or `-`, at most 64.
-- **`channel`** (or `route`, below) names a channel the agent's own `Channel` tool could peek: on its subscribe grant, in the scope the channel declares (the run's user, its agent, or the tenant). A workspace's own channels (`@<workspace>/…`) are refused: they are the agent's conversation with its workspace, not data.
+- **`channel`** (or `route` or `mcp`, below) names a channel the agent's own `Channel` tool could peek: on its subscribe grant, in the scope the channel declares (the run's user, its agent, or the tenant). A workspace's own channels (`@<workspace>/…`) are refused: they are the agent's conversation with its workspace, not data.
 - **`pick`** is a JSON Pointer into the message's payload, or a map of names to pointers (at most 32); what it picks is written at **`into`**. A map writes an object of the picked values.
 - **`append`** is `{from, into, max?}`: `{t, v}` added to the array at `into`, `v` the value at `from` and `t` when the message arrived, keeping the newest `max` (default and at most 1000). It is a chart's series.
 - A feed needs `pick` with `into`, or `append`, or both. Its pointers may not be the root, may not be under `/_feeds`, and `into` and `append.into` may not overlap.
 - **`stale_after_s`** (1 to 86400) marks the values stale on the page once the feed's last success is older (below).
 - **`replay`** (default `true`) applies the channel's newest message at once, so the page is not empty until the next one. `false` waits for the next message.
-- **`route`** makes a route feed (below). **`mcp`** sources are a later phase of RFC HR, refused `unsupported_source`.
+- **`route`** makes a route feed, **`mcp`** an MCP feed (both below). A feed has exactly one source.
 
-Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a channel the run may not read, or a workspace channel), `no_route` (a route the workspace was not opened with), `unsupported_source`, `feeds_off` (the runtime runs no feeds). Nothing is stored when any feed is refused.
+Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a channel the run may not read, a workspace channel, or a tool that is not one of the agent's feed tools), `no_route` (a route the workspace was not opened with), `no_tool` (no such tool on a server the run's tenant sees), `destructive` (a tool its server marks destructive), `feeds_off` (the runtime runs no feeds, or calls no MCP tools for them). Nothing is stored when any feed is refused.
 
 **How it runs.** The channel is resolved once, at declaration, with the run's authority, and stored with the feed: its stored name, scope and scope id. The runtime never resolves it again from anything the model writes later.
 
@@ -421,7 +423,7 @@ Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a chan
 
 **Feeding a channel from a run's answer.** A schedule's or a webhook's `on_complete` `channel.publish` hook takes `include_result: true` (D17), which adds the run's final answer to the message as `result`: the parsed value when the whole answer is one JSON value, otherwise the text. Past 64 KiB the text is cut and the message adds `result_truncated: true`. Only a completed run's answer is passed on; any other run gives `result: null`. A collector agent run on a schedule ("fetch the scores, answer as JSON") then feeds every surface whose feed reads that channel, with `pick` pointers under `/result`. A webhook can also publish straight onto a channel (`delivery: channel`), and a feed picks from its payload. There is no `delivery: surface` (D19): the channel is the one way in.
 
-**Configuration.** `workspace.surface.max_feeds` caps a surface's feeds (default 8, 1 to 64). `workspace.surface.feed_min_interval_s` is the shortest interval a route feed may ask for (default 10, 2 to 86400).
+**Configuration.** `workspace.surface.max_feeds` caps a surface's feeds (default 8, 1 to 64). `workspace.surface.feed_min_interval_s` is the shortest interval a route or MCP feed may ask for (default 10, 2 to 86400). `workspace.surface.max_feed_calls` caps the route requests and MCP calls in flight on one replica, together (default 16, 1 to 256).
 
 ### Route feeds: the runtime polls a workspace's route (RFC HR P3)
 
@@ -438,7 +440,7 @@ A channel feed needs something to publish. A **route feed** needs nothing: the r
 
 **Declaring.** A feed has one source: `channel`, or `route` with `path` and `every_s`. `pick`, `into`, `append` and `stale_after_s` work as for a channel feed.
 
-- **`route`** names a route the workspace was opened with (its `egress`). Any other is refused `no_route`, whatever the operator's route table holds: the workspace's grant is the feed's grant, and a feed adds no way out.
+- **`route`** names a route the workspace was opened with (its `egress`). Any other is refused `no_route`, whatever the operator's route table holds: the workspace's grant is the feed's grant, and a feed adds no way out. A name the workspace holds that is no route now (it was removed after the workspace opened) is refused `no_route` too, saying so, rather than stored to fail at every fetch; a feed whose route goes away later records `no route named "<name>" exists: …` as its status.
 - **`path`** is the rest of the URL under the route, with its query: no leading `/`, no `://`, no spaces or control characters, no `.` or `..` segment, at most 2048 bytes. The request stays under the route's URL, as a session's request does.
 - **`every_s`** is how often, from the operator's floor `workspace.surface.feed_min_interval_s` (default 10) to 86400.
 - **`stale_after_s`** defaults to three intervals.
@@ -448,11 +450,60 @@ A channel feed needs something to publish. A **route feed** needs nothing: the r
 
 **When it polls.** Once when declared, then every `every_s` while the page is **watched**: open in a browser in the last minute. An open page's stream checks back with the runtime every 15 s, so an open tab counts. A page nobody has open keeps its last values and asks nothing of the upstream; the runtime looks every 5 s and polls again once someone opens it and the interval has passed.
 
-- Requests run in parallel, at most 16 at a time per replica.
+- Requests run in parallel, at most `workspace.surface.max_feed_calls` (default 16) at a time per replica, MCP feed calls included.
 - An answer is applied in the same compare-and-set pass as a channel feed's message. When the pass's write loses to the agent's, the same answer is applied again on top, never fetched again.
 - An answer lands only on the feed it was fetched for: a feed redeclared with another route or path in the meantime waits for its own.
 
 **Failures** are status, as for a channel feed: `/_feeds/<name>` gets `ok: false` and one line, such as `upstream answered 503`, `the answer is not JSON (text/html)`, `the answer is over 1048576 bytes`, a refusal's reason (a route no longer held, a spent limit), `the upstream did not answer in time` or `the upstream could not be reached`. The line never carries the URL, its query, a header or a credential. Five in a row send the one note on `@<workspace>/input`.
+
+### MCP feeds: the runtime calls an MCP tool (RFC HR P4)
+
+A route feed reaches only what the workspace's routes reach. An **MCP feed** calls a tool of an MCP server the agent already uses (a flight's status, a ticket count, a build's state) every `every_s` seconds and picks from what it returns. Its author decides which tools may be polled this way; the model chooses only among them.
+
+```json
+{"op": "feeds", "workspace": "airport", "feeds": {
+  "flight": {"mcp": {"server": "flights", "tool": "status", "args": {"flight": "LH1490"}},
+             "every_s": 60,
+             "pick": {"gate": "/gate", "eta": "/estimated_arrival"}, "into": "/flight"}}}
+```
+
+**The grant.** The agent's definition lists the tools in `workspace.feed_tools`, by full name, with no patterns:
+
+```yaml
+agents:
+  gate-board:
+    tools: [Workspace, Surface, mcp__flights__status]
+    workspace:
+      open: true
+      link: true
+      expose: true
+      surface: true
+      feed_tools: [mcp__flights__status]   # at most 64
+```
+
+- A feed calls its tool again and again, unattended, so being one of the agent's tools is not enough: only its author lists a tool here, for a tool that is safe to repeat (RFC HR D16).
+- The list is authority, not content: it is not part of `content_sha256` and is not per-run overridable. A sub-agent keeps only the feed tools both it and its parent list. An agent that writes a definition at run time (`AgentDef`) may list only feed tools it holds itself. `Context op=self` reports the list under `workspace.feed_tools`.
+
+**Declaring.** `mcp` is `{server, tool, args?}`, with `every_s` as for a route feed. `pick`, `into`, `append` and `stale_after_s` work as for any feed; `stale_after_s` defaults to three intervals, and `replay` and `path` are refused `invalid_feed`.
+
+- **`server`** and **`tool`** name the tool as its server lists it; `mcp__<server>__<tool>` must be in `workspace.feed_tools` and be one of the agent's tools, and the access-control rules that apply to the run must let it invoke the tool (`not_granted` otherwise). A server name may not contain `__`.
+- **The server** is found as the run's own calls find it: the run's tenant's servers, then the operator's, with the operator's per-server tools filter applied. A server or a tool not found is refused `no_tool`.
+- **A tool its server marks `destructiveHint: true`** is refused `destructive`, even when listed. Hints are the server's word: a tool without one is called if its author listed it.
+- **`args`** are the tool's arguments, fixed at declaration: an object of at most 16 KiB, `{}` when left out. The same tool with other arguments is another feed.
+
+**The call.** As the run's tenant, user and agent, so stored credentials (`$cred:`, `$oauth:`) resolve as they do for the run's own calls. The run's own bearer (`user_bearer`) and its per-run credentials (`${run.credentials.*}`) never go with a feed (D20): a server that needs them fails the feed, and its status says so. Before each call the runtime:
+
+- reads again the access-control rules that applied to the run when the feed was declared, so a tool they deny since is no longer called;
+- finds the tool on its server again, so a tool the server has since marked destructive, or the operator has since filtered out, is no longer called.
+
+The result is the tool's `structuredContent`, else its first text block, which must be JSON; at most 1 MiB. A tool's error answer is a failure.
+
+**When it calls.** As a route feed polls: once when declared, then every `every_s` while the page is watched.
+
+- One call at a time to a server for a surface: a surface's calls to one server run one after another, within one 15 s deadline for the pass, so a slow server delays only its own feeds. A call the pass had no time left for is not a failure; it is due again at once.
+- MCP calls and route requests share the replica's `workspace.surface.max_feed_calls` (default 16).
+
+**Failures** are status, as for any feed: one line such as `the tool answered an error`, `the tool's result is not JSON`, `the tool did not answer in time`, `MCP server "flights" could not be reached`, or a credential the feed does not carry. The line never carries the server's URL, the call's arguments or a credential.
 
 ### Worked example: a live match board
 
@@ -542,9 +593,10 @@ Each minute the collector answers `{"home":2,"away":1,"minute":37}`, and the hoo
 ## See also
 
 - Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
-- The workspaces guide: "Showing a page to the user" and "Talking to the programs: workspace channels" and the egress routes a workspace holds.
-- The configuration reference: `workspace.surface`, `workspace.link`, `workspace.expose` and `channel_listen`.
+- The workspaces guide: "Showing a page to the user", "Talking to the programs: workspace channels" and the egress routes a workspace holds.
+- The configuration reference: `workspace.surface`, `workspace.link`, `workspace.expose` and `channel_listen`, and an agent's `workspace.feed_tools`.
 - The scheduled runs and inbound webhooks guides, for `on_complete` hooks and `include_result`.
-- RFC HR (`/loomcycle/rfcs/rfc-hr-fluidui-live-data`) for live data, the MCP feeds that come after P3, and the components after stat, gauge and clock.
+- The MCP integration guide, for how a run finds an MCP server and the credentials (`$cred:`, `$oauth:`) its calls carry.
+- RFC HR (`/loomcycle/rfcs/rfc-hr-fluidui-live-data`) for live data, the MCP feeds (P4, D16, D20), and the components after stat, gauge and clock.
 - RFC HM (`/loomcycle/rfcs/rfc-hm-fluidui`), and loomboard's note `/loomboard/plans/fluidui-surfaces` for the client's half.
 
