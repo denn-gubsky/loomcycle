@@ -2112,7 +2112,7 @@ The knowledge-base bundle's `kb/walker` uses none of these taxonomy moves. A mea
 
 A scheme can be read the way a folder is: one level at a time, its narrower concepts with how many documents sit under each, then the documents placed on it. The documents stay where they are filed; a scheme is another tree over the same documents, and a document placed under two concepts appears under both.
 
-**The route.** `GET /v1/_ontology/schemes/tree?scheme=<name>&node=<concept>&after=&limit=&include_proposed=` (MCP `ontology op=tree`, with the same arguments) reads one level of a scheme of the tenant's confirmed ontology:
+**The route.** `GET /v1/_ontology/schemes/tree?scheme=<name>&node=<concept>&after=&limit=&include_proposed=` (MCP `ontology op=tree`, with the same arguments; the gRPC `OntologySchemeTree` RPC; the TS client's `ontologySchemeTree` and the Python client's `ontology_scheme_tree`) reads one level of a scheme of the tenant's confirmed ontology:
 
 - `node` omitted: the scheme's top. `children` are its top concepts, `documents` is empty.
 - `node` a concept's chunk id or tag (`topics/money-and-tax`): `children` are its narrower concepts and `documents` the documents placed on it.
@@ -2125,9 +2125,9 @@ The answer is `{tenant, scheme: {name, chunk_id, domain, origin, retired, member
 - `path` is the document's first Path name, `brief` its document annotation, `placement` the statement placing it on the node (asserted before proposed, then the most confident), and `also` the tags of the scheme's other concepts it is placed on.
 - `include_proposed=true` also lists documents placed on the node by a proposal, with `placement.status: proposed`, so a reviewer sees what an `assign` or `classify` pass would add. Counts never include proposals.
 
-**Who may read it.** The HTTP route is open to the same callers as `GET /v1/_ontology`, members included; the MCP op, like the rest of the `ontology` tool, needs `substrate:tenant`. Every count and row is over the documents the caller may read, and the caller must be able to read the ontology document. An admin may name another tenant with `?tenant=` (MCP `tenant`).
+**Who may read it.** The HTTP route and the gRPC RPC are open to the same callers as `GET /v1/_ontology`, members included; the MCP op, like the rest of the `ontology` tool, needs `substrate:tenant`. Every count and row is over the documents the caller may read, and the caller must be able to read the ontology document. An admin may name another tenant with `?tenant=` (MCP and gRPC `tenant`).
 
-**Refusals.** `400 invalid_scheme` (no scheme), `invalid_limit`, `invalid_include_proposed`; `403 forbidden` (the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology), `node_not_found`; `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry).
+**Refusals.** `400 invalid_scheme` (no scheme), `invalid_limit`, `invalid_include_proposed`; `403 forbidden` (the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology), `node_not_found`; `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry). Over gRPC each is the ErrorInfo reason, with INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND and UNAVAILABLE for those statuses; there `limit` 0 is the default, as proto3 cannot tell it from an unset one.
 
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 
