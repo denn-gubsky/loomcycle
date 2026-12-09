@@ -22,6 +22,12 @@ type FileProvenanceStore interface {
 	// whose path lies below it ("" with under: the whole volume). Returns how
 	// many rows went.
 	FileProvenanceDelete(ctx context.Context, tenantID, volume, path string, under bool) (int, error)
+	// FileProvenanceDeleteSessionInbox removes every row of a chat's inbox
+	// (the key FileProvenanceSessionInboxVolume gives), in whatever tenant
+	// holds it: the sweeper that removes a gone session's inbox can no longer
+	// read the session's tenant. Safe across tenants because a session id is
+	// server-minted and never reused, so the key names one chat.
+	FileProvenanceDeleteSessionInbox(ctx context.Context, sessionID string) (int, error)
 	// FileProvenanceCountSubject counts the tenant's rows naming subject as
 	// uploaded_by or written_by: what a subject erasure would clear.
 	FileProvenanceCountSubject(ctx context.Context, tenantID, subject string) (int, error)
@@ -34,7 +40,8 @@ type FileProvenanceStore interface {
 
 // FileProvenanceRow is one file's provenance. Path is relative to the
 // volume's root, slash-separated. Volume is the volume's name, or for a run
-// tree's inbox the key FileProvenanceInboxVolume gives.
+// tree's inbox the key FileProvenanceInboxVolume gives (a chat's inbox:
+// FileProvenanceSessionInboxVolume).
 type FileProvenanceRow struct {
 	TenantID string `json:"tenant_id,omitempty"`
 	Volume   string `json:"volume"`
@@ -71,3 +78,10 @@ const FileProvenanceSourceRun = "run"
 // tree's inbox is the volume "inbox", so the key names the tree: two trees'
 // "documents/a.pdf" are two files.
 func FileProvenanceInboxVolume(rootRunID string) string { return "inbox:" + rootRunID }
+
+// FileProvenanceSessionInboxVolume is the volume key of a chat's inbox (RFC
+// HE F2): a top-level interactive run keeps its files in its session's inbox,
+// which outlives the run, so its rows are keyed by the session and a run that
+// continues the chat finds the records an earlier run wrote. No root run id
+// contains ':', so the key never meets a run tree's.
+func FileProvenanceSessionInboxVolume(sessionID string) string { return "inbox:session:" + sessionID }
