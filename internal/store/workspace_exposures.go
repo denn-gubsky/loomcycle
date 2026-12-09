@@ -63,6 +63,13 @@ type WorkspaceExposure struct {
 	// expiry. A lease past its expiry is free for another replica to take.
 	FeedLeaseHolder    string
 	FeedLeaseExpiresAt *time.Time
+	// FluidDesign is the surface's design system and theme (RFC HM
+	// Amendment 4): a JSON object {rev, system, overrides, theme, set_by,
+	// blend_host, resolved} with a revision of its own, so a design or theme
+	// change moves neither the tree nor the data. nil is no design: the page
+	// draws its own look. The fluid package reads and writes it; the store
+	// keeps it as text.
+	FluidDesign *string
 }
 
 // Live reports whether the page has not closed.
@@ -150,6 +157,12 @@ type WorkspaceExposureStore interface {
 	// feeds are no longer from, or the tenant has no live exposure of this
 	// id. to nil clears the feeds.
 	WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	// WorkspaceExposureSetDesign replaces the live exposure's FluidUI design
+	// (RFC HM Amendment 4) by compare-and-set, as WorkspaceExposureSetData
+	// does for the data model: it writes to only while the stored text is
+	// still from (nil: none stored), and reports whether it wrote. A closed
+	// or unknown exposure writes nothing.
+	WorkspaceExposureSetDesign(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	// WorkspaceExposureSetFeedWrite is a feed's own write (RFC HR Storage:
 	// a feed's own write and its status are one update): the values it
 	// picked and its status into the data model, and its advanced cursor

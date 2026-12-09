@@ -420,3 +420,67 @@ func testWorkspaceExposureCloseDropsDataKeepsTree(t *testing.T, s store.Store) {
 		t.Fatalf("a closed page's tree = %v, want it kept", tr)
 	}
 }
+
+// A surface's design (RFC HM Amendment 4, §A4.10) is a compare-and-set of
+// its own: a write lands only while the design is still the text it was
+// written against, another tenant writes nothing, every read carries the
+// design, a design write moves neither the tree nor the data, and a closed
+// page's design is never written.
+func testWorkspaceExposureDesignIsACompareAndSet(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	createWorkspace(t, s, mkWorkspace("ws1", "acme", "run1", "w", "wk1"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex1", "acme", "ws1", 8790), 4); err != nil {
+		t.Fatal(err)
+	}
+	str := func(v string) *string { return &v }
+	design := func() *string {
+		e, err := s.WorkspaceExposureGet(ctx, "acme", "ex1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.FluidDesign
+	}
+	if got := design(); got != nil {
+		t.Fatalf("a new exposure has a design %q, want none", *got)
+	}
+	tree, data := str(`{"rev":1,"root":{"id":"s","type":"screen"}}`), str(`{"rev":1,"values":{}}`)
+	if ok, err := s.WorkspaceExposureSetTree(ctx, "acme", "ex1", nil, tree); err != nil || !ok {
+		t.Fatalf("tree = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetData(ctx, "acme", "ex1", nil, data); err != nil || !ok {
+		t.Fatalf("data = %v, %v", ok, err)
+	}
+	d1, d2 := str(`{"rev":1,"system":"paper","theme":"auto"}`), str(`{"rev":2,"system":"paper","theme":"dark"}`)
+	if ok, err := s.WorkspaceExposureSetDesign(ctx, "acme", "ex1", d1, d2); err != nil || ok {
+		t.Fatalf("a write against a design that is not there = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetDesign(ctx, "acme", "ex1", nil, d1); err != nil || !ok {
+		t.Fatalf("the first design = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetDesign(ctx, "other", "ex1", d1, d2); err != nil || ok {
+		t.Fatalf("another tenant's write = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetDesign(ctx, "acme", "ex1", d1, d2); err != nil || !ok {
+		t.Fatalf("the next revision = %v, %v", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureSetDesign(ctx, "acme", "ex1", d1, d1); err != nil || ok {
+		t.Fatalf("a write against a stale revision = %v, %v; want false", ok, err)
+	}
+	if got := design(); got == nil || *got != *d2 {
+		t.Fatalf("design = %v, want revision 2", got)
+	}
+	gotTree, gotData := exposureFluid(t, s, "acme", "ex1")
+	if gotTree == nil || *gotTree != *tree || gotData == nil || *gotData != *data {
+		t.Fatalf("design writes moved the tree %v or the data %v", gotTree, gotData)
+	}
+	list, err := s.WorkspaceExposureListByWorkspace(ctx, "acme", "ws1")
+	if err != nil || len(list) != 1 || list[0].FluidDesign == nil || *list[0].FluidDesign != *d2 {
+		t.Fatalf("the list does not carry the design: %+v, %v", list, err)
+	}
+	if _, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.WorkspaceExposureSetDesign(ctx, "acme", "ex1", d2, d1); err != nil || ok {
+		t.Fatalf("a closed page's design was written: %v, %v", ok, err)
+	}
+}

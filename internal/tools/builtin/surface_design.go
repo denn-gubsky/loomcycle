@@ -1,0 +1,206 @@
+package builtin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+)
+
+// A surface's design system and theme (RFC HM Amendment 4). The agent picks
+// a built-in system on open or render or with op=design, overrides its
+// tokens, and switches its theme with op=theme; op=designs lists what it may
+// pick. The design is stored on the exposure with a revision of its own
+// (§A4.10), so neither the tree's rev nor the data's moves with it, and the
+// page's stream sends it as an "event: design" frame.
+
+// designs is op=designs: the built-in systems with their themes, or one
+// system whole when name is set, so the agent can read it before
+// overriding.
+func (s *Surface) designs(name string) tools.Result {
+	if name != "" {
+		raw, ok := fluid.BuiltinDesign(name)
+		if !ok {
+			return workspaceRefusal(fluid.DesignCodeUnknownSystem, fmt.Sprintf("no design system %q: one of %s", name, strings.Join(fluid.BuiltinDesignNames(), ", ")))
+		}
+		return workspaceOK(map[string]any{"design": json.RawMessage(raw)})
+	}
+	list, err := fluid.DesignSummaries()
+	if err != nil {
+		return workspaceRefusal("internal", "the built-in designs are unreadable: "+err.Error())
+	}
+	return workspaceOK(map[string]any{"designs": list})
+}
+
+// designRefusal answers a design the fluid package refused, under its code.
+func designRefusal(err error) tools.Result {
+	code := fluid.DesignErrorCode(err)
+	if code == "" {
+		code = fluid.DesignCodeInvalid
+	}
+	return workspaceRefusal(code, strings.TrimPrefix(err.Error(), fluid.ErrInvalid.Error()+": "))
+}
+
+// newDesign checks a design argument and resolves it.
+func newDesign(raw json.RawMessage) (fluid.DesignState, tools.Result, bool) {
+	sel, err := fluid.ParseDesignSelection(raw)
+	if err != nil {
+		return fluid.DesignState{}, designRefusal(err), false
+	}
+	d, err := fluid.ResolveDesign(sel)
+	if err != nil {
+		return fluid.DesignState{}, designRefusal(err), false
+	}
+	return d, tools.Result{}, true
+}
+
+// readDesign is the exposure's design; nil when none is stored.
+func readDesign(exp store.WorkspaceExposure) (*fluid.DesignState, tools.Result, bool) {
+	if exp.FluidDesign == nil {
+		return nil, tools.Result{}, true
+	}
+	d, err := fluid.ParseDesignState([]byte(*exp.FluidDesign))
+	if err != nil {
+		return nil, workspaceRefusal("internal", "the surface's stored design is unreadable: "+err.Error()), false
+	}
+	return &d, tools.Result{}, true
+}
+
+// writeDesign stores what next makes of the surface's current design (nil:
+// none), by compare-and-set on the text it read. A write that lost re-reads
+// the surface and applies again, as a data write does; a base_design_rev
+// then fails as stale.
+func (s *Surface) writeDesign(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, next func(*fluid.DesignState) (fluid.DesignState, tools.Result, bool)) (fluid.DesignState, tools.Result, bool) {
+	for attempt := 1; ; attempt++ {
+		cur, refusal, ok := readDesign(exp)
+		if !ok {
+			return fluid.DesignState{}, refusal, false
+		}
+		d, refusal, ok := next(cur)
+		if !ok {
+			return fluid.DesignState{}, refusal, false
+		}
+		stored, _ := json.Marshal(d)
+		text := string(stored)
+		won, err := s.Store.WorkspaceExposureSetDesign(ctx, row.TenantID, exp.ID, exp.FluidDesign, &text)
+		if err != nil {
+			return fluid.DesignState{}, workspaceError(err, row.Name), false
+		}
+		if won {
+			return d, tools.Result{}, true
+		}
+		if attempt >= surfaceDataAttempts {
+			return fluid.DesignState{}, workspaceRefusal("conflict", "the surface's design kept changing while this write was made: retry"), false
+		}
+		again, live, err := s.liveSurface(ctx, row)
+		if err != nil {
+			return fluid.DesignState{}, workspaceError(err, row.Name), false
+		}
+		if !live || again.ID != exp.ID {
+			return fluid.DesignState{}, workspaceRefusal("not_found", fmt.Sprintf("workspace %q no longer shows the surface this write was made for", row.Name)), false
+		}
+		exp = again
+	}
+}
+
+// replaceDesign is the write of a whole design: open and render with a
+// design, and op=design. It lands one revision above the stored one, so the
+// page sees a replacement as a change even when the design is the same.
+func (s *Surface) replaceDesign(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, d fluid.DesignState, baseRev *int) (fluid.DesignState, tools.Result, bool) {
+	return s.writeDesign(ctx, row, exp, func(cur *fluid.DesignState) (fluid.DesignState, tools.Result, bool) {
+		rev := 0
+		if cur != nil {
+			rev = cur.Rev
+		}
+		if baseRev != nil && *baseRev != rev {
+			return fluid.DesignState{}, workspaceRefusal(fluid.DesignCodeStaleRev, fmt.Sprintf("base_design_rev %d is not the design's revision %d: read it again", *baseRev, rev)), false
+		}
+		next := d
+		next.Rev, next.SetBy = rev+1, fluid.SetByAgent
+		return next, tools.Result{}, true
+	})
+}
+
+// design is op=design: the surface's design replaced whole.
+func (s *Surface) design(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, in surfaceInput) tools.Result {
+	if len(in.Design) == 0 {
+		return workspaceRefusal("invalid_argument", "design needs design: {system, overrides?, theme?, blend_host?}")
+	}
+	d, refusal, ok := newDesign(in.Design)
+	if !ok {
+		return refusal
+	}
+	stored, refusal, ok := s.replaceDesign(ctx, row, exp, d, in.BaseDesignRev)
+	if !ok {
+		return refusal
+	}
+	return workspaceOK(designAnswer(row, stored))
+}
+
+// theme is op=theme: only the theme switched, the cheapest change of the
+// page's look (§A4.3).
+func (s *Surface) theme(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, in surfaceInput) tools.Result {
+	if in.Theme == "" {
+		return workspaceRefusal("invalid_argument", "theme needs theme: a theme of the surface's design, or auto")
+	}
+	stored, refusal, ok := s.writeDesign(ctx, row, exp, func(cur *fluid.DesignState) (fluid.DesignState, tools.Result, bool) {
+		if cur == nil {
+			return fluid.DesignState{}, workspaceRefusal("no_design", fmt.Sprintf(`workspace %q's surface has no design to switch the theme of: set one with op=design, e.g. {"system": "loom", "theme": %q}`, row.Name, in.Theme)), false
+		}
+		if in.BaseDesignRev != nil && *in.BaseDesignRev != cur.Rev {
+			return fluid.DesignState{}, workspaceRefusal(fluid.DesignCodeStaleRev, fmt.Sprintf("base_design_rev %d is not the design's revision %d: read it again", *in.BaseDesignRev, cur.Rev)), false
+		}
+		next, err := cur.WithTheme(in.Theme, fluid.SetByAgent)
+		if err != nil {
+			return fluid.DesignState{}, designRefusal(err), false
+		}
+		return next, tools.Result{}, true
+	})
+	if !ok {
+		return refusal
+	}
+	return workspaceOK(designAnswer(row, stored))
+}
+
+func designAnswer(row store.WorkspaceRow, d fluid.DesignState) map[string]any {
+	return map[string]any{"workspace": row.Name, "design_rev": d.Rev, "system": d.System, "theme": d.Theme, "themes": d.Resolved.ThemeOrder}
+}
+
+// designState is the design block of op=state (§A4.3): what is set, and the
+// theme drawn for the person's colour scheme as the page last reported it.
+func designState(d *fluid.DesignState, host *fluid.Host) map[string]any {
+	if d == nil {
+		return nil
+	}
+	scheme := ""
+	if host != nil {
+		scheme = host.ColorScheme
+	}
+	drawn := d.ThemeFor(scheme)
+	// The page says which theme it draws: under auto it also reads the
+	// browser's prefers-contrast, which only it knows. Taken only when it
+	// names a theme of this design and agrees with what is set.
+	if host != nil && host.Theme != "" {
+		if _, ok := d.Resolved.Themes[host.Theme]; ok && (d.Theme == fluid.ThemeAuto || d.Theme == host.Theme) {
+			drawn = host.Theme
+		}
+	}
+	out := map[string]any{
+		"rev": d.Rev, "system": d.System, "theme": d.Theme, "theme_resolved": drawn,
+		"set_by": d.SetBy, "themes": d.Resolved.ThemeOrder,
+	}
+	if t, ok := d.Resolved.Themes[drawn]; ok {
+		out["scheme"] = t.Scheme
+	}
+	if d.BlendHost {
+		out["blend_host"] = true
+		if host != nil && len(host.BlendRejected) > 0 {
+			out["host_blend_rejected"] = host.BlendRejected
+		}
+	}
+	return out
+}

@@ -40,6 +40,7 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ExposureLeaseLatestExpiryWins":         testWorkspaceExposureLeaseLatestExpiryWins,
 		"ExposureTreeIsACompareAndSet":          testWorkspaceExposureTreeIsACompareAndSet,
 		"ExposureDataIsACompareAndSet":          testWorkspaceExposureDataIsACompareAndSet,
+		"ExposureDesignIsACompareAndSet":        testWorkspaceExposureDesignIsACompareAndSet,
 		"ExposureDataAndTreeAreIndependent":     testWorkspaceExposureDataAndTreeAreIndependent,
 		"ExposureCloseDropsDataKeepsTree":       testWorkspaceExposureCloseDropsDataKeepsTree,
 		// RFC HR P2: a surface's feeds, a feed's own write, and the feed lease.

@@ -58,6 +58,7 @@ type SurfaceStore interface {
 	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+	WorkspaceExposureSetDesign(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
 }
 
@@ -69,6 +70,9 @@ func (s *Surface) Description() string {
 		"data changes the surface's data model without resending the tree, " +
 		"feeds sets where the core keeps it filled from with no turn of yours (a channel's messages: from webhooks, schedules, other agents; a route of the workspace or an MCP tool your author listed as a feed tool, polled while the page is open), " +
 		"state reads what the person's inputs hold and their device (host: color_scheme, locale, width, height, reduced_motion, visible), and with with_data the data model, close ends it. " +
+		"The page's look is a design system you choose: designs lists the built-ins (loom, paper, slate, bloom, mono, clear) and their themes; " +
+		"open and render take design {system, overrides?, theme?, blend_host?}, op=design replaces it and op=theme switches only the theme (auto follows the person's light or dark), " +
+		"each without resending the tree; values are typed tokens checked by the runtime, and a colour pair under readable contrast is refused. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
 		"(live-data types stat, gauge, clock, chart and table; a chart's series name their points by pointer; open and render take an initial data object); " +
 		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
@@ -80,8 +84,8 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close"]},
-			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open)."},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs"]},
+			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs needs it."},
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
 			"idle_timeout_s": {"type": "integer", "description": "open: the page's own idle timeout."},
@@ -91,9 +95,13 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is."},
 			"with_data":      {"type": "boolean", "description": "state: also return the data model, fenced as untrusted."},
 			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. The status of each is at /_feeds/<name>."},
-			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."}
+			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."},
+			"design":         {"type": "object", "description": "open, render, design: {system, overrides?, theme?, blend_host?}. system is a built-in (op=designs lists them); overrides is a partial design merged over it (type, space, shape, motion, density, components, themes; a new theme needs a scheme); theme is one of its themes or auto (the default follows the person's light or dark); blend_host keeps the client's own colours and fonts. A render without design keeps the design."},
+			"theme":          {"type": "string", "description": "theme: a theme of the surface's design, or auto."},
+			"base_design_rev": {"type": "integer", "description": "design, theme: the design's revision the change was made against. Refused when it has moved on."},
+			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it."}
 		},
-		"required": ["op", "workspace"]
+		"required": ["op"]
 	}`)
 }
 
@@ -110,17 +118,26 @@ type surfaceInput struct {
 	Data         json.RawMessage `json:"data"`
 	WithData     bool            `json:"with_data"`
 	Feeds        json.RawMessage `json:"feeds"`
+	// Design, Theme, BaseDesignRev and Name are RFC HM Amendment 4's.
+	Design        json.RawMessage `json:"design"`
+	Theme         string          `json:"theme"`
+	BaseDesignRev *int            `json:"base_design_rev"`
+	Name          string          `json:"name"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
 var surfaceOpArgs = map[string][]string{
-	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data", "feeds"},
-	"render": {"tree", "transition", "data"},
+	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data", "feeds", "design"},
+	"render": {"tree", "transition", "data", "design"},
 	"patch":  {"ops", "base_rev", "transition"},
 	"data":   {"ops", "base_rev"},
 	"feeds":  {"feeds"},
 	"state":  {"with_data"},
 	"close":  nil,
+	// RFC HM Amendment 4: a design and its theme, and the built-ins.
+	"design":  {"design", "base_design_rev"},
+	"theme":   {"theme", "base_design_rev"},
+	"designs": {"name"},
 }
 
 func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
@@ -132,7 +149,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state or close")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme or designs")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -148,7 +165,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 			return in, fmt.Errorf("%s does not take %s", in.Op, k)
 		}
 	}
-	if strings.TrimSpace(in.Workspace) == "" {
+	if strings.TrimSpace(in.Workspace) == "" && in.Op != "designs" {
 		return in, fmt.Errorf("%s needs workspace", in.Op)
 	}
 	return in, nil
@@ -165,6 +182,11 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	}
 	if !s.Config.Enabled {
 		return workspaceRefusal("surface_off", "this runtime does not let agents open surfaces (workspace.surface.enabled is off)"), nil
+	}
+	// The built-in designs are the binary's: listing them needs no
+	// workspace, no surface and no run.
+	if in.Op == "designs" {
+		return s.designs(in.Name), nil
 	}
 	if s.Workspace == nil || s.Workspace.Manager == nil {
 		return workspaceRefusal("workspaces_off", "this runtime serves no workspaces (workspace.mode is off)"), nil
@@ -197,6 +219,10 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		return s.feeds(ctx, row, exp, in.Feeds), nil
 	case "state":
 		return s.state(ctx, row, exp, cur, in.WithData), nil
+	case "design":
+		return s.design(ctx, row, exp, in), nil
+	case "theme":
+		return s.theme(ctx, row, exp, in), nil
 	default:
 		return s.close(ctx, owner, row, exp), nil
 	}
@@ -294,6 +320,14 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		}
 		data = &d
 	}
+	var design *fluid.DesignState
+	if len(in.Design) > 0 {
+		d, refusal, ok := newDesign(in.Design)
+		if !ok {
+			return refusal
+		}
+		design = &d
+	}
 	var feeds map[string]fluid.StoredFeed
 	if len(in.Feeds) > 0 {
 		f, refusal, ok := s.prepareFeeds(ctx, row, in.Feeds)
@@ -337,6 +371,16 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 			return refusal
 		}
 	}
+	designRev := 0
+	if design != nil {
+		stored, _ := json.Marshal(*design)
+		dtext := string(stored)
+		if ok, err := s.Store.WorkspaceExposureSetDesign(ctx, row.TenantID, e.ID, nil, &dtext); err != nil || !ok {
+			s.withdraw(ctx, owner, row, e.ID, &text)
+			return workspaceRefusal("internal", "the surface's design could not be kept")
+		}
+		designRev = design.Rev
+	}
 	row, refusal, ok := s.declare(ctx, row)
 	if !ok {
 		s.withdraw(ctx, owner, row, e.ID, &text)
@@ -346,6 +390,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	ev.Surface.Fluid = fluid.Version
 	tools.EventEmitter(ctx)(ev)
 	out := map[string]any{"workspace": row.Name, "exposure_id": e.ID, "base_path": lifecycle.ExposurePrefix(e.ID), "rev": first.Rev, "data_rev": dataRev}
+	if design != nil {
+		out["design_rev"], out["theme"] = designRev, design.Theme
+	}
 	if len(feeds) > 0 {
 		out["feeds"] = feedNames(feeds)
 		s.wakeFeeds(e.ID)
@@ -479,6 +526,14 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 			return refusal
 		}
 	}
+	var design *fluid.DesignState
+	if len(in.Design) > 0 {
+		d, refusal, ok := newDesign(in.Design)
+		if !ok {
+			return refusal
+		}
+		design = &d
+	}
 	stored, _ := json.Marshal(next)
 	text := string(stored)
 	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, exp.ID, exp.FluidTree, &text); err != nil {
@@ -499,6 +554,14 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 			return workspaceRefusal(class, fmt.Sprintf("%s (the tree was rendered at rev %d; the data was not written)", detail, next.Rev))
 		}
 		out["data_rev"] = d.Rev
+	}
+	if design != nil {
+		d, refusal, ok := s.replaceDesign(ctx, row, exp, *design, nil)
+		if !ok {
+			class, detail := refusalParts(refusal)
+			return workspaceRefusal(class, fmt.Sprintf("%s (the tree was rendered at rev %d; the design was not written)", detail, next.Rev))
+		}
+		out["design_rev"], out["theme"] = d.Rev, d.Theme
 	}
 	return workspaceOK(out)
 }
@@ -658,6 +721,7 @@ func fencedData(d fluid.Data) string {
 // context unasked, and then only fenced.
 func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, cur fluid.Tree, withData bool) tools.Result {
 	out := map[string]any{"workspace": row.Name, "rev": cur.Rev, "shown_rev": nil, "local": map[string]any{}}
+	var host *fluid.Host
 	msgs, err := s.Store.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, fluid.ChannelState), store.MemoryScopeTenant, "", "", 50)
 	if err != nil {
 		return workspaceError(err, row.Name)
@@ -671,8 +735,16 @@ func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, exp store.W
 			}
 			if st.Host != nil {
 				out["host"] = st.Host
+				host = st.Host
 			}
 		}
+	}
+	design, refusal, ok := readDesign(exp)
+	if !ok {
+		return refusal
+	}
+	if b := designState(design, host); b != nil {
+		out["design"] = b
 	}
 	if withData {
 		d, refusal, ok := readData(exp)

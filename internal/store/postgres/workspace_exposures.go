@@ -58,6 +58,10 @@ func (s *Store) WorkspaceExposureSetData(ctx context.Context, tenantID, id strin
 	return sqlshared.WorkspaceExposureSetData(ctx, s.shared(), tenantID, id, from, to)
 }
 
+func (s *Store) WorkspaceExposureSetDesign(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
+	return sqlshared.WorkspaceExposureSetDesign(ctx, s.shared(), tenantID, id, from, to)
+}
+
 func (s *Store) WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error) {
 	return sqlshared.WorkspaceExposureSetFeeds(ctx, s.shared(), tenantID, id, from, to)
 }

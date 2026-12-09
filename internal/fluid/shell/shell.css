@@ -255,3 +255,120 @@ body.fl-waiting .fl-thinking { display: flex; }
 /* A value bound under a feed whose last success is too old (RFC HR §3.2). */
 [data-fl-stale] { opacity: .55; filter: grayscale(.6); transition: opacity var(--fl-duration) ease, filter var(--fl-duration) ease; }
 
+
+/* Design systems and themes (RFC HM Amendment 4). With a design, shell.js
+   sets the core's resolved tokens as --fl-<name> on the root (over the
+   values above and the client's --lc-* tokens) and its component choices
+   as data-fl-<name>; data-fl-design marks it. Every rule here is scoped to
+   it, so a surface with no design draws exactly as before. */
+:root[data-fl-design] { --fl-focus: var(--fl-accent); }
+:root[data-fl-design] body {
+  font: var(--fl-weight-body, 400) var(--fl-size-base, 16px)/var(--fl-line-height, 1.45) var(--fl-font);
+}
+:root[data-fl-design] main { padding: var(--fl-page-pad, 16px); max-width: var(--fl-max-width, 880px); }
+:root[data-fl-design] .fl-heading, :root[data-fl-design] .fl-card-title {
+  font-weight: var(--fl-weight-heading, 600); letter-spacing: var(--fl-heading-tracking, 0);
+}
+:root[data-fl-design] h1.fl-heading { font-size: var(--fl-size-h1, 1.8em); }
+:root[data-fl-design] h2.fl-heading { font-size: var(--fl-size-h2, 1.4em); }
+:root[data-fl-design] h3.fl-heading, :root[data-fl-design] .fl-card-title { font-size: var(--fl-size-h3, 1.15em); }
+:root[data-fl-design] .fl-markdown code, :root[data-fl-design] .fl-markdown pre { font-family: var(--fl-font-mono, monospace); }
+:root[data-fl-design] .fl-stat-value, :root[data-fl-design] .fl-gauge-value, :root[data-fl-design] .fl-clock-time,
+:root[data-fl-design] .fl-table, :root[data-fl-design] .fl-chart-y, :root[data-fl-design] .fl-chart-x,
+:root[data-fl-design] .fl-chart-readout { font-family: var(--fl-font-numeric, var(--fl-font)); }
+:root[data-fl-design] .fl-card { padding: var(--fl-pad, 16px); border-width: var(--fl-border-width, 1px); }
+:root[data-fl-design] .fl-stat { border-width: var(--fl-border-width, 1px); }
+:root[data-fl-design] .fl-choice, :root[data-fl-design] .fl-button {
+  border-radius: var(--fl-radius-control, var(--fl-radius)); border-width: var(--fl-border-width, 1px);
+  transition: transform 120ms var(--fl-easing, ease), background var(--fl-duration) var(--fl-easing, ease), border-color var(--fl-duration) var(--fl-easing, ease);
+}
+:root[data-fl-design] .fl-field input[type="text"], :root[data-fl-design] .fl-field textarea {
+  border-radius: min(var(--fl-radius-control, 8px), 12px); border-width: var(--fl-border-width, 1px);
+}
+/* The focus ring: the theme's focus colour, never thinner than 2px. */
+:root[data-fl-design] button:focus-visible, :root[data-fl-design] input:focus-visible,
+:root[data-fl-design] textarea:focus-visible, :root[data-fl-design] .fl-chart-plot:focus-visible { outline: 3px solid var(--fl-focus); outline-offset: 2px; }
+:root[data-fl-design] .fl-markdown a { color: var(--fl-accent); text-decoration: underline; }
+:root[data-fl-design] .fl-badge[data-tone="good"], :root[data-fl-design] .fl-stat-delta[data-tone="good"] { color: var(--fl-good); }
+:root[data-fl-design] .fl-chart-line { stroke-width: var(--fl-chart-line-px, 2px); }
+:root[data-fl-design] .fl-progress > span, :root[data-fl-design] .fl-tr-enter { transition-timing-function: var(--fl-easing, ease); }
+
+/* Density: control height and padding, table rows. No tap target is under
+   32px (§A4.7). */
+:root[data-fl-density="compact"] .fl-choice, :root[data-fl-density="compact"] .fl-button { min-height: 34px; padding: 6px 14px; }
+:root[data-fl-density="compact"] .fl-table th, :root[data-fl-density="compact"] .fl-table td { padding: 3px 8px; }
+:root[data-fl-density="compact"] .fl-field input[type="text"], :root[data-fl-density="compact"] .fl-field textarea { padding: 6px 10px; }
+:root[data-fl-density="spacious"] .fl-choice, :root[data-fl-density="spacious"] .fl-button { min-height: 52px; padding: 14px 26px; }
+:root[data-fl-density="spacious"] .fl-table th, :root[data-fl-density="spacious"] .fl-table td { padding: 10px 14px; }
+:root[data-fl-density="spacious"] .fl-field input[type="text"], :root[data-fl-density="spacious"] .fl-field textarea { padding: 14px 16px; }
+
+/* Elevation: the shadow under cards and tiles. */
+:root[data-fl-elevation="soft"] .fl-card, :root[data-fl-elevation="soft"] .fl-stat { box-shadow: 0 1px 3px rgb(0 0 0 / .08), 0 1px 2px rgb(0 0 0 / .06); }
+:root[data-fl-elevation="raised"] .fl-card, :root[data-fl-elevation="raised"] .fl-stat { box-shadow: 0 6px 18px rgb(0 0 0 / .12), 0 2px 6px rgb(0 0 0 / .08); }
+:root[data-fl-design][data-theme="dark"][data-fl-elevation="raised"] .fl-card { box-shadow: 0 6px 18px rgb(0 0 0 / .45), 0 2px 6px rgb(0 0 0 / .3); }
+
+/* Buttons: the variant is the look of the main action (a primary button,
+   a form's submit, a chosen choice); the shape and case apply to all. */
+:root[data-fl-button-variant="outline"] .fl-button[data-tone="primary"], :root[data-fl-button-variant="outline"] .fl-form-submit {
+  background: transparent; color: var(--fl-accent); border-color: var(--fl-accent);
+}
+:root[data-fl-button-variant="soft"] .fl-button[data-tone="primary"], :root[data-fl-button-variant="soft"] .fl-form-submit {
+  background: color-mix(in srgb, var(--fl-accent) 14%, var(--fl-bg)); color: var(--fl-fg); border-color: transparent;
+}
+:root[data-fl-button-variant="ghost"] .fl-button, :root[data-fl-button-variant="ghost"] .fl-form-submit { background: transparent; border-color: transparent; }
+:root[data-fl-button-variant="ghost"] .fl-button[data-tone="primary"], :root[data-fl-button-variant="ghost"] .fl-form-submit { color: var(--fl-accent); text-decoration: underline; text-underline-offset: 3px; }
+:root[data-fl-button-variant="ghost"] .fl-button:hover { border-color: var(--fl-border); }
+:root[data-fl-button-shape="pill"] .fl-button, :root[data-fl-button-shape="pill"] .fl-choice { border-radius: 999px; }
+:root[data-fl-button-shape="square"] .fl-button, :root[data-fl-button-shape="square"] .fl-choice { border-radius: 0; }
+:root[data-fl-button-case="upper"] .fl-button, :root[data-fl-button-case="upper"] .fl-choice { text-transform: uppercase; letter-spacing: .05em; }
+
+/* Cards. */
+:root[data-fl-card-style="flat"] .fl-card { background: transparent; border-color: transparent; padding-inline: 0; }
+:root[data-fl-card-style="outlined"] .fl-card, :root[data-fl-card-style="outlined"] .fl-stat { background: transparent; }
+:root[data-fl-card-style="raised"] .fl-card { border-color: transparent; }
+:root[data-fl-card-style="raised"]:not([data-fl-elevation="raised"]) .fl-card { box-shadow: 0 6px 18px rgb(0 0 0 / .12), 0 2px 6px rgb(0 0 0 / .08); }
+
+/* Inputs. */
+:root[data-fl-input-style="filled"] .fl-field input[type="text"], :root[data-fl-input-style="filled"] .fl-field textarea {
+  background: var(--fl-card); border-color: transparent; border-bottom: 2px solid var(--fl-border);
+}
+:root[data-fl-input-style="underline"] .fl-field input[type="text"], :root[data-fl-input-style="underline"] .fl-field textarea {
+  background: transparent; border-width: 0 0 2px; border-radius: 0; padding-inline: 2px;
+}
+
+/* Badges. */
+:root[data-fl-badge-style="outline"] .fl-badge { background: transparent; }
+:root[data-fl-badge-style="solid"] .fl-badge:not([data-tone]) { background: var(--fl-accent); color: var(--fl-accent-fg); border-color: var(--fl-accent); }
+
+/* Headings, tables, charts, stats, gauges. */
+:root[data-fl-heading-rule="on"] h1.fl-heading { padding-bottom: .3em; border-bottom: var(--fl-border-width, 1px) solid var(--fl-border); }
+:root[data-fl-table-style="zebra"] .fl-table tbody tr:nth-child(even) { background: var(--fl-card); }
+:root[data-fl-table-style="zebra"] .fl-table td { border-bottom-color: transparent; }
+:root[data-fl-table-style="plain"] .fl-table th, :root[data-fl-table-style="plain"] .fl-table td { border-bottom-color: transparent; }
+:root[data-fl-chart-grid="none"] .fl-chart-grid { display: none; }
+:root[data-fl-chart-grid="full"] .fl-chart-grid line { stroke: var(--fl-muted); opacity: .45; }
+:root[data-fl-stat-align="center"] .fl-stat { align-items: center; text-align: center; }
+:root[data-fl-stat-align="end"] .fl-stat { align-items: flex-end; text-align: end; }
+:root[data-fl-gauge-track="thin"] .fl-gauge-arc { stroke-width: 6; }
+:root[data-fl-gauge-track="thick"] .fl-gauge-arc { stroke-width: 16; }
+:root[data-fl-gauge-track="thin"] .fl-gauge[data-kind="linear"] svg { height: 8px; }
+:root[data-fl-gauge-track="thick"] .fl-gauge[data-kind="linear"] svg { height: 18px; border-radius: 9px; }
+
+/* A theme switch cross-fades the colours (shell.js sets data-fl-theming
+   for the duration, never under reduced motion). */
+:root[data-fl-theming] body, :root[data-fl-theming] body * {
+  transition: background-color var(--fl-duration) var(--fl-easing, ease), color var(--fl-duration) var(--fl-easing, ease),
+    border-color var(--fl-duration) var(--fl-easing, ease), fill var(--fl-duration) var(--fl-easing, ease),
+    stroke var(--fl-duration) var(--fl-easing, ease), box-shadow var(--fl-duration) var(--fl-easing, ease) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-fl-design]:not([data-motion="full"]) .fl-choice, :root[data-fl-design]:not([data-motion="full"]) .fl-button { transition: none; }
+}
+:root[data-fl-design][data-motion="reduce"] .fl-choice, :root[data-fl-design][data-motion="reduce"] .fl-button { transition: none; }
+/* A badge in a column is as wide as its text, not the column: an outlined
+   or solid badge would show the stretch. */
+:root[data-fl-design] .fl-card > .fl-badge, :root[data-fl-design] .fl-stack > .fl-badge { align-self: flex-start; }
+:root[data-fl-button-shape="square"] .fl-badge, :root[data-fl-button-shape="square"] .fl-choices label { border-radius: 0; }
+/* The gauge's track is a quiet line under the needle: a theme's border may
+   be as strong as its text (a contrast- theme's), which would hide it. */
+:root[data-fl-design] .fl-gauge-seg { fill: color-mix(in srgb, var(--fl-border) 50%, var(--fl-bg)); }

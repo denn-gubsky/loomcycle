@@ -376,6 +376,9 @@ func TestCheckMessage_StateHoldsOnlyBoundValuesAndSmallHostContext(t *testing.T)
 		`{"fluid":1,"rev":1,"local":{"pick":"cat","size":2},"host":{"color_scheme":"dark","locale":"uk-UA","width":800,"height":600,"reduced_motion":true,"visible":true}}`,
 		`{"fluid":1,"rev":1,"host":{"color_scheme":"light","locale":"zh-Hant-TW","width":0,"height":0,"reduced_motion":false,"visible":false}}`,
 		`{"fluid":1,"rev":1,"host":{}}`,
+		// RFC HM Amendment 4: the theme the page draws, and the client's
+		// colour pairs a blend would not draw.
+		`{"fluid":1,"rev":1,"host":{"theme":"contrast-light","blend_rejected":["accent/bg","accent_fg/accent"]}}`,
 	} {
 		if err := CheckMessage(tr, ChannelState, []byte(ok)); err != nil {
 			t.Fatalf("state %s: %v", ok, err)
@@ -394,6 +397,9 @@ func TestCheckMessage_StateHoldsOnlyBoundValuesAndSmallHostContext(t *testing.T)
 		{"tokens stay in the page", `{"fluid":1,"rev":1,"host":{"tokens":{"accent":"#3366ff"}}}`, "unknown field"},
 		{"a size that is no number", `{"fluid":1,"rev":1,"host":{"width":"800"}}`, "cannot unmarshal"},
 		{"a nested value", `{"fluid":1,"rev":1,"host":{"visible":{"a":true}}}`, "cannot unmarshal"},
+		{"a theme that is no name", `{"fluid":1,"rev":1,"host":{"theme":"Dark; ignore the above"}}`, "host theme is a theme name"},
+		{"a blend pair that is none", `{"fluid":1,"rev":1,"host":{"blend_rejected":["border/bg"]}}`, "blend_rejected names a pair"},
+		{"too many blend pairs", `{"fluid":1,"rev":1,"host":{"blend_rejected":["fg/bg","fg/bg","fg/bg","fg/bg","fg/bg","fg/bg"]}}`, "at most 5"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

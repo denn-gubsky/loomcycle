@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -28,7 +28,7 @@ func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 	if err := sc.Scan(&e.ID, &e.TenantID, &e.UserID, &e.WorkspaceID, &e.Port, &e.Title, &e.Kind,
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
 		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData,
-		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}); err != nil {
+		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign); err != nil {
 		return store.WorkspaceExposure{}, err
 	}
 	e.CreatedAt, e.LastUsedAt = e.CreatedAt.UTC(), e.LastUsedAt.UTC()
@@ -254,6 +254,18 @@ func WorkspaceExposureSetData(ctx context.Context, q Querier, tenantID, id strin
 	n, err := q.Exec(ctx, query, args...)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure set data: %w", err)
+	}
+	return n > 0, nil
+}
+
+// WorkspaceExposureSetDesign is a compare-and-set on the live row's
+// fluid_design, as WorkspaceExposureSetData is on fluid_data, and writes no
+// other column.
+func WorkspaceExposureSetDesign(ctx context.Context, q Querier, tenantID, id string, from, to *string) (bool, error) {
+	cond, args := textIs("fluid_design", from, []any{to, tenantID, id})
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET fluid_design = ? WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND `+cond, args...)
+	if err != nil {
+		return false, fmt.Errorf("workspace exposure set design: %w", err)
 	}
 	return n > 0, nil
 }

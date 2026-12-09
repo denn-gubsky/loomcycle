@@ -1,0 +1,31 @@
+---
+name: Surface/designs
+description: "Surface op=designs — list the built-in design systems and their themes, or read one whole."
+---
+`designs` lists the design systems a surface can take, each with its label,
+description, default theme and themes (name and scheme). It needs no
+workspace and no open surface.
+
+## Arguments
+
+- `name` — one system to return whole (its type, space, shape, motion,
+  density, components and themes), to read before overriding it.
+
+## Returns
+
+`{designs: [{name, label, description, default_theme, themes: [{name, scheme, label?}]}]}`,
+or with `name`, `{design: {...}}`.
+
+## Limits
+
+`unknown_system` for a name that is not a built-in.
+
+## Examples
+
+```json
+{"op": "designs"}
+```
+
+```json
+{"op": "designs", "name": "clear"}
+```

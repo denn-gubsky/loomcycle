@@ -419,6 +419,9 @@ func columnsSection2() schemaPlan {
 		// A binding's exemptions (RFC HT D1), a JSON array of group names;
 		// NULL, no exemption, for every row before. Mirrors postgres 0158.
 		`ALTER TABLE acl_bindings ADD COLUMN except_groups TEXT`,
+		// A FluidUI surface's design system and theme (RFC HM Amendment 4);
+		// NULL, no design, for every row before. Mirrors postgres 0159.
+		`ALTER TABLE workspace_exposures ADD COLUMN fluid_design TEXT`,
 	}}
 }
 

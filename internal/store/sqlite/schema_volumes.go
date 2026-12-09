@@ -179,8 +179,9 @@ func volumesSection() schemaPlan {
 		// key to a partial index over live rows (indexesSection), so the
 		// table carries no UNIQUE of its own (rebuildWidenedKeys drops the
 		// old one). RFC HM P1 (postgres 0153) added fluid_tree, RFC HR P1
-		// (postgres 0154) fluid_data, and RFC HR P2 (postgres 0155) the
-		// feeds and their lease.
+		// (postgres 0154) fluid_data, RFC HR P2 (postgres 0155) the feeds
+		// and their lease, and RFC HM Amendment 4 (postgres 0159)
+		// fluid_design.
 		`CREATE TABLE IF NOT EXISTS workspace_exposures (
 			id               TEXT PRIMARY KEY,
 			tenant_id        TEXT NOT NULL DEFAULT '',
@@ -201,7 +202,8 @@ func volumesSection() schemaPlan {
 			fluid_data       TEXT,
 			fluid_feeds      TEXT,
 			feed_lease_holder     TEXT,
-			feed_lease_expires_at INTEGER
+			feed_lease_expires_at INTEGER,
+			fluid_design     TEXT
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,
