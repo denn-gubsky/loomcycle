@@ -203,7 +203,12 @@ class FileCapturedInfo:
     path: str = ""  # inside the volume
     from_ref: str = ""  # the reference the bytes were read from; empty for a render
     op: str = ""  # keep | copy | render
-    download_path: str = ""  # GET /v1/volumes/<volume>/files/<path>, segments escaped
+    download_path: str = ""  # GET /v1/volumes/<volume>/files/<path>, segments escaped; "" for a static volume without downloads: true
+    # A folder copy's summary event only: the files placed past the first 100
+    # reported one by one. That event's ref (ending in "/") and path name the
+    # destination folder, from_ref the source folder, size the unreported
+    # files' total bytes; sha256, media_type and download_path are "".
+    more_files: int = 0
 
 
 @dataclass(frozen=True)
@@ -652,6 +657,7 @@ class AgentEvent:
                 from_ref=getattr(ev.file, "from"),
                 op=ev.file.op,
                 download_path=ev.file.download_path,
+                more_files=ev.file.more_files,
             )
         sf: Optional[SurfaceInfo] = None
         if ev.HasField("surface"):

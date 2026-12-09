@@ -2,8 +2,10 @@ package builtin
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -210,6 +212,74 @@ func TestFileStored_AVolumeClosedToDownloadsGetsNoDownloadPath(t *testing.T) {
 	}
 	if s := log2.stored(); len(s) != 1 || s[0].DownloadPath != "/v1/volumes/docs/files/again.pdf" {
 		t.Errorf("a served volume's event: %+v, want the download_path", s)
+	}
+}
+
+// copyNFiles copies a folder of n one-byte-per-index files within the docs
+// volume and returns the file_stored events the copy emitted and the
+// provenance rows it wrote.
+func copyNFiles(t *testing.T, n int) ([]providers.FileCapturedInfo, *memProvenance) {
+	t.Helper()
+	f, m, ctx, docs := provRun(t)
+	src := filepath.Join(docs, "src")
+	if err := os.Mkdir(filepath.Join(docs, "dst"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		if err := os.WriteFile(filepath.Join(src, fmt.Sprintf("f%03d.txt", i)), make([]byte, i+1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, log := withStoredLog(ctx)
+	out, res := fileOp(t, f, ctx, map[string]any{"op": "copy", "from": "volume:docs:src", "to": "volume:docs:dst/"})
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	if got := out["files"]; got != float64(n) {
+		t.Fatalf("copy placed %v files, want %d", got, n)
+	}
+	return log.stored(), m
+}
+
+// RFC HS ruling 2026-12-09: a folder copy reports its first 100 files one by
+// one and the rest in ONE summary event naming the folders and the count.
+func TestFileStored_FolderCopyPastTheCapEmitsOneSummaryOfTheRest(t *testing.T) {
+	const n = fileStoredPerCopy + 3
+	got, m := copyNFiles(t, n)
+	if len(got) != fileStoredPerCopy+1 {
+		t.Fatalf("file_stored events = %d, want %d per file + 1 summary", len(got), fileStoredPerCopy)
+	}
+	for _, s := range got[:fileStoredPerCopy] {
+		if s.MoreFiles != 0 || s.SHA256 == "" || s.DownloadPath == "" || !strings.HasPrefix(s.Path, "dst/src/f") {
+			t.Fatalf("a per-file event: %+v", s)
+		}
+	}
+	// The files are placed in listing order, so the unreported ones are the
+	// last three: sizes n-2, n-1 and n.
+	want := providers.FileCapturedInfo{Ref: "volume:docs:dst/src/", Size: int64((n - 2) + (n - 1) + n), RunID: "root-1",
+		Volume: "docs", Path: "dst/src", From: "volume:docs:src/", Op: "copy", MoreFiles: 3}
+	if sum := got[fileStoredPerCopy]; sum != want {
+		t.Errorf("summary = %+v\nwant      %+v", sum, want)
+	}
+	// The cap is on the events: an unreported file still has its row.
+	last := fmt.Sprintf("dst/src/f%03d.txt", n-1)
+	if row, ok := m.get("t1", "docs", last); !ok || row.SHA256 != shaHex(make([]byte, n)) {
+		t.Errorf("%s: provenance row %+v (found %v), want one for its bytes", last, row, ok)
+	}
+}
+
+func TestFileStored_FolderCopyAtTheCapEmitsNoSummary(t *testing.T) {
+	got, _ := copyNFiles(t, fileStoredPerCopy)
+	if len(got) != fileStoredPerCopy {
+		t.Fatalf("file_stored events = %d, want %d", len(got), fileStoredPerCopy)
+	}
+	for _, s := range got {
+		if s.MoreFiles != 0 {
+			t.Errorf("a copy of exactly the cap emitted a summary: %+v", s)
+		}
 	}
 }
 

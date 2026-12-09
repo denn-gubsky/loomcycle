@@ -2372,7 +2372,13 @@ message FileCapturedInfo {
   string path = 8;          // inside the volume
   string from = 9;          // the reference the bytes were read from; empty for a render
   string op = 10;           // keep | copy | render
-  string download_path = 11; // GET /v1/volumes/<volume>/files/<path>, segments escaped
+  string download_path = 11; // GET /v1/volumes/<volume>/files/<path>, segments escaped; absent for a static volume without downloads: true
+  // A folder copy's summary event only: the files it placed past the first
+  // 100 it reported one by one. That event's ref and path name the
+  // destination folder (ref ends in "/"), from the source folder, size the
+  // unreported files' total bytes; it has no sha256, media_type or
+  // download_path.
+  int32 more_files = 12;
 }
 
 // SurfaceInfo is the payload on type=surface and type=surface_closed frames.

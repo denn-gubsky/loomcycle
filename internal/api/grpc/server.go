@@ -2197,6 +2197,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 		out.File = &loomcyclepb.FileCapturedInfo{
 			Ref: f.Ref, MediaType: f.MediaType, Size: f.Size, Sha256: f.SHA256, Origin: f.Origin, RunId: f.RunID,
 			Volume: f.Volume, Path: f.Path, From: f.From, Op: f.Op, DownloadPath: f.DownloadPath,
+			MoreFiles: int32(f.MoreFiles),
 		}
 	}
 	if sf := ev.Surface; sf != nil {

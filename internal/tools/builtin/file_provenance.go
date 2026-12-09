@@ -143,6 +143,21 @@ func (f *File) recordWritten(ctx context.Context, to dataRef, rel string, w stor
 	f.emitFileStored(ctx, vol, p, w)
 }
 
+// recordWrittenQuiet is recordWritten without the event, for a folder copy's
+// files past fileStoredPerCopy: it reports whether the file is one a
+// file_stored event would have named, so the copy's summary counts it.
+func (f *File) recordWrittenQuiet(ctx context.Context, to dataRef, rel string, w storedFile, from *provSource) bool {
+	if to.volume == inbox.Name {
+		return false
+	}
+	vol, p, ok := provenanceKey(ctx, to, rel)
+	if !ok {
+		return false
+	}
+	f.putProvenance(ctx, vol, p, w, from)
+	return true
+}
+
 // putProvenance writes the row of a written file: the digest and media type
 // are the written bytes', the writer is the run. An upload's source, uploader
 // and time come over from from's row only while from still holds the bytes

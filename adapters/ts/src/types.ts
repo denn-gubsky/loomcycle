@@ -797,8 +797,15 @@ export interface FileCapturedInfo {
   op?: "keep" | "copy" | "render";
   /** On `file_stored`: the route to fetch it with your own bearer,
    *  `/v1/volumes/<volume>/files/<path>`, each segment escaped. The route,
-   *  not the event, decides who may read it. */
+   *  not the event, decides who may read it. Absent for a static volume the
+   *  route does not serve (no `downloads: true`). */
   download_path?: string;
+  /** On a folder copy's summary `file_stored` only: how many files the copy
+   *  placed past the first 100 it reported one by one. That event's `ref`
+   *  (ending in `/`) and `path` name the destination folder, `from` the
+   *  source folder, `size` the unreported files' total bytes; `sha256` and
+   *  `media_type` are empty and `download_path` absent. */
+  more_files?: number;
 }
 
 /** Payload on `event: surface` / `event: surface_closed` (RFC GW D24): a page
