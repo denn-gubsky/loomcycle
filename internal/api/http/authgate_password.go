@@ -1086,6 +1086,9 @@ func (s *Server) joinInviteGroups(ctx context.Context, g PasswordGateSettings, i
 	names := append(append([]string(nil), floorOf(&g).groups...), inv.Groups...)
 	added := false
 	for _, n := range names {
+		if s.inviteJoinKeptOut(ctx, g, inv, subject, n) {
+			continue
+		}
 		err := s.store.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: inv.TenantID, GroupName: n,
 			MemberKind: store.GroupMemberUser, MemberID: subject, AddedBy: "invite:" + inv.InviteID})
 		var conflict *store.ErrConflict
