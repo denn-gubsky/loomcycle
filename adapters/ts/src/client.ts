@@ -103,6 +103,7 @@ import type {
   ApplyOntologyRollbackResult,
   MoveOntologySchemeResult,
   CreateOntologySchemeDocumentResult,
+  OntologySchemeTreeResult,
   AcceptOntologyChangeResult,
   Agent,
   AgentEvent,
@@ -1515,6 +1516,48 @@ export class LoomcycleClient {
       this.ctx,
       `/v1/_ontology/schemes/document${q}`,
       body,
+      opts,
+    );
+  }
+
+  /**
+   * List one level of a scheme of the tenant ontology as a document tree
+   * (RFC HU P1): the node's narrower concepts with their member counts, and
+   * the documents placed on the node itself. `node` is a concept's chunk id or
+   * tag, or `"(unplaced)"` for the documents of the classes the scheme
+   * arranges placed under none of its concepts; omitted, the scheme's top. A
+   * document is placed by a `subject` statement to a concept;
+   * `includeProposed` counts and lists proposed placements too. Only the
+   * documents the caller may read are listed or counted. `next_cursor` pages
+   * the documents only (pass it back as `after`); `limit` is 1..500, the
+   * default 100. Writes nothing. Mirrors GET /v1/_ontology/schemes/tree, and
+   * the gRPC OntologySchemeTree RPC.
+   *
+   * Open to members as to operators; `tenant` is honored only for an admin
+   * token. A refusal throws with the server's code: `invalid_scheme`,
+   * `invalid_limit`, `invalid_include_proposed` (400), `forbidden` (403),
+   * `scheme_not_found`, `node_not_found` (404), `ontology_unavailable` (503).
+   */
+  async ontologySchemeTree(
+    scheme: string,
+    opts?: {
+      node?: string;
+      after?: string;
+      limit?: number;
+      includeProposed?: boolean;
+      tenant?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<OntologySchemeTreeResult> {
+    const q = new URLSearchParams({ scheme });
+    if (opts?.node) q.set("node", opts.node);
+    if (opts?.after) q.set("after", opts.after);
+    if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
+    if (opts?.includeProposed) q.set("include_proposed", "true");
+    if (opts?.tenant !== undefined) q.set("tenant", opts.tenant);
+    return jsonFetch<OntologySchemeTreeResult>(
+      this.ctx,
+      `/v1/_ontology/schemes/tree?${q.toString()}`,
       opts,
     );
   }
