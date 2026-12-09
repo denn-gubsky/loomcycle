@@ -1596,13 +1596,7 @@ func (m *Memory) execSearch(ctx context.Context, scope store.MemoryScope, scopeI
 	// The resolved backend returns the typed refusal (ErrVectorUnsupported /
 	// ErrEmbedderNotConfigured), which the error handler below renders with
 	// the same message. (execSet delegates its pre-flight the same way.)
-	topK := in.TopK
-	if topK <= 0 {
-		topK = 10
-	}
-	if topK > 50 {
-		topK = 50
-	}
+	topK := searchTopK(in.TopK)
 
 	// RFC I hybrid ranking. Nil rank block = pure semantic = today's
 	// behavior (zero regression).
@@ -1933,6 +1927,14 @@ func (m *Memory) execAdd(ctx context.Context, scope store.MemoryScope, scopeID s
 	return okJSON(out)
 }
 
+// searchTopK is search's and recall's page size: 10 when unset, at most 50.
+func searchTopK(n int) int {
+	if n <= 0 {
+		return 10
+	}
+	return min(n, 50)
+}
+
 // execRecall implements the RFC K `recall` op: natural-language semantic
 // search over a memory-layer backend's extracted facts. Refuses with
 // capability_unsupported when the resolved backend is not a memory layer.
@@ -1945,13 +1947,7 @@ func (m *Memory) execRecall(ctx context.Context, scope store.MemoryScope, scopeI
 		return errValidation("recall: missing required field: query", "Pass query: the question to recall facts for."), nil
 	}
 	foldEqualDocumentsScope(&in)
-	topK := in.TopK
-	if topK <= 0 {
-		topK = 10
-	}
-	if topK > 50 {
-		topK = 50
-	}
+	topK := searchTopK(in.TopK)
 	when, werr := memrank.ParseWhen(in.When)
 	if werr != nil {
 		return errValidation(fmt.Sprintf("recall: %s", werr), "Fix the when window: RFC3339 timestamps, with to not before from."), nil
@@ -1974,7 +1970,8 @@ func (m *Memory) execRecall(ctx context.Context, scope store.MemoryScope, scopeI
 		Sources:   sources,
 		When:      when,
 		Rerank:    rerank,
-		NoUnits:   noUnits(ctx), Withhold: m.withholdUnreadable,
+		NoUnits:   noUnits(ctx),
+		Withhold:  m.withholdUnreadable,
 	}
 	var legPlan *DocumentsLegPlan
 	if in.DocumentsScope != "" {

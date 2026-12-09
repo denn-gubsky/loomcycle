@@ -165,14 +165,20 @@ type SearchQuery struct {
 	Documents *DocumentsLeg
 
 	// Withhold, when set, names the rows the caller may not see: given keys of
-	// one memory scope, it returns those to leave out. A backend that applies it
-	// asks it over the whole candidate pool BEFORE ranking, dedup, the rerank and
-	// the trim, so no later step sees a withheld row: a merge dedup cannot fold
-	// one's text into a kept hit, a rerank model is never shown one, and the page
-	// is filled from rows the caller may see. An error fails the search. nil
-	// withholds nothing. Set by the caller from its own authority (the document
-	// access check), never from tool input. A backend that cannot apply it (a
-	// remote service) ignores it, so the caller still filters what comes back.
+	// one memory scope, it returns those to leave out. The in-process backend asks
+	// it over each store leg's ranked list (once per scope and round) and drops
+	// the named rows BEFORE the lists are fused or merged, so ranks are taken
+	// over visible rows only: the fused score, rank_score, truncated, the time
+	// report's counts, dedup_dropped and the rerank's candidates are what a
+	// search over the corpus without those rows reports, a merge dedup cannot
+	// fold a withheld row's text into a kept hit, and a rerank model is never
+	// shown one. A list that loses rows is refilled by asking the legs once more
+	// at the store's widest window (51 rows); a leg with more withheld rows than
+	// that headroom comes back short. An error fails the search. nil withholds
+	// nothing and costs nothing. Set by the caller from its own authority (the
+	// document access check), never from tool input. A backend that cannot apply
+	// it (a remote service) ignores it, so the caller still filters what comes
+	// back.
 	Withhold WithholdFunc
 }
 
