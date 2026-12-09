@@ -192,6 +192,9 @@ A workspace has no network of its own. What it may reach is a list of **routes**
 - **Which routes a workspace holds.**
   - The agent grant names them: `workspace: {ops: [...], open: true, egress: [pypi, pypi-files, npm, crm]}`.
   - `open` takes every route the grant names, or the subset it lists in `egress`. A name outside the grant is refused `not_granted`.
+  - Each name must be a route that exists when the workspace opens: an operator route, or, with tenant routes on, one of the workspace's tenant. A name `egress` lists that is no route is refused `no_route`, naming it and what would make it one. With `egress` omitted, the grant's names that are no route are left out and named in the answer's `warnings`.
+  - The workspace records only the names that resolved, so a route added after it opened is reached by a workspace opened after that: release it and open it again.
+  - `AgentDef` create and fork store a grant that names a route that does not exist, and add a `warnings` entry naming it: the operator may add the route later.
   - `status` and `list` show the routes a workspace holds.
   - A sub-agent holds only the routes that both it and its parent hold.
   - A workspace given no route has no egress.
@@ -199,7 +202,8 @@ A workspace has no network of its own. What it may reach is a list of **routes**
   - If the operator has a route of that name, the name is the operator's route, even when a tenant wrote a route of the same name.
   - Otherwise, with tenant routes on, it is the workspace's own tenant's route of that name. It is never another tenant's.
   - A tenant route is checked again at each request against `tenant_hosts` as the operator has it now and against the 443-only rule. Deleting it, or narrowing the list, stops it at once.
-  - A name that resolves to nothing is refused with 403: `route "<name>" is not one this workspace holds`.
+  - A name the workspace holds that resolves to nothing (the route was removed after the workspace opened) is refused with 403: `no route named "<name>" exists: …`, saying whether tenant routes are off or the tenant has no route of that name. Another tenant's route of that name reads the same as none.
+  - A name the workspace does not hold is refused with 403: `route "<name>" is not one this workspace holds`.
 - **From a script.**
   - `LOOMCYCLE_EGRESS` holds the base: `curl "${LOOMCYCLE_EGRESS}crm/deals?since=2026"`.
   - The core maps the path under the route's URL, and the path never leaves it. A `.` or `..` segment, an encoded slash, a backslash and an absolute URL are refused. The one exception is the encoded slash in npm's `@scope%2fname`, allowed in the first segment only.
@@ -238,7 +242,8 @@ A workspace has no network of its own. What it may reach is a list of **routes**
 
 | Answer | What it means |
 |---|---|
-| 403 `route "x" is not one this workspace holds` | The grant, `open`'s `egress`, or the routes as they are now do not hold `x`. |
+| 403 `route "x" is not one this workspace holds` | The grant or `open`'s `egress` left `x` out. |
+| 403 `no route named "x" exists: …` | The workspace holds `x`, but no operator route has that name, and tenant routes are off or the tenant has none of it. |
 | 403 `route "x" does not allow POST` | The route lists the methods it allows. |
 | 403 `credential "c" … is not found for this run`, `… does not cover route …`, `… is not restricted to URLs` | The route's credential cannot be sent. |
 | 403 `route "x": host … is not on the operator's workspace.egress.tenant_hosts`, `… port … is not allowed` | A tenant route the operator's ceiling no longer allows. |

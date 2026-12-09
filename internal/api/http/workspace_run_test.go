@@ -60,6 +60,14 @@ func newWSRunFixture(t *testing.T, agents map[string]config.AgentDef, prov provi
 	t.Cleanup(func() { _ = st.Close() })
 	h := workspacetest.Start(t, st, "acme", worker.Options{Capacity: 10})
 	mgr := lifecycle.New(h.D, st, lifecycle.Limits{MaxPerRun: 4}, nil)
+	// An open keeps only the egress names that are routes (G43), so the
+	// names these tests grant must be operator routes.
+	mgr.SetEgress(nil, lifecycle.OperatorRoutes(map[string]config.EgressRoute{
+		"pypi":       {URL: "https://pypi.org/"},
+		"pypi-files": {URL: "https://files.pythonhosted.org/"},
+		"npm":        {URL: "https://registry.npmjs.org/"},
+		"crm":        {URL: "https://crm.example/"},
+	}))
 	tool := &builtin.Workspace{Manager: mgr, ExecDefault: 10 * time.Second, ExecMax: 30 * time.Second}
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{tool}, concurrency.New(4, 4, time.Second), st)
 	srv.SetSteerRegistry(steer.NewRegistry(8))

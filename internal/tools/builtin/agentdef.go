@@ -94,6 +94,47 @@ type AgentDef struct {
 	// override lock off (the deployment audit sink). Nil = no audit sink: the process log line
 	// is then the record.
 	Audit audit.Sink
+
+	// Routes says which route names a workspace.egress grant lists reach
+	// nothing now (the workspace bookkeeping, G43). Nil while workspaces are
+	// off: nothing is checked.
+	Routes EgressRouteResolver
+}
+
+// EgressRouteResolver answers, for a tenant, why each route name that
+// reaches no route does not. *lifecycle.Manager satisfies it: the
+// resolution a workspace's requests go through.
+type EgressRouteResolver interface {
+	UnresolvedRoutes(ctx context.Context, tenantID string, principal bool, names []string) (map[string]string, error)
+}
+
+// egressWarnings advises on the route names def's workspace.egress lists
+// that reach no route for tenantID now (G43): never a refusal, since the
+// operator or a tenant operator may add the route later, but said in the
+// answer so the author need not wait for a run to find out.
+func (a *AgentDef) egressWarnings(ctx context.Context, tenantID string, def mergedDef) []string {
+	if a.Routes == nil || def.Workspace == nil || len(def.Workspace.Egress) == 0 {
+		return nil
+	}
+	missing, err := a.Routes.UnresolvedRoutes(ctx, tenantID, false, def.Workspace.Egress)
+	if err != nil {
+		return []string{"workspace.egress could not be checked: " + err.Error()}
+	}
+	var out []string
+	for _, name := range def.Workspace.Egress {
+		if reason, ok := missing[name]; ok {
+			out = append(out, fmt.Sprintf("workspace.egress names %q, which reaches nothing until the route exists: %s", name, reason))
+		}
+	}
+	return out
+}
+
+// withWarnings adds warnings to an answer, when there are any.
+func withWarnings(resp map[string]any, warnings []string) map[string]any {
+	if len(warnings) > 0 {
+		resp["warnings"] = warnings
+	}
+	return resp
 }
 
 const agentDefDescription = `Author, fork, promote, retire, and inspect agent definitions at runtime. ` +
@@ -109,7 +150,7 @@ const agentDefDescription = `Author, fork, promote, retire, and inspect agent de
 	`A run resolves an agent name by its ACTIVE POINTER, not by the newest version: create promotes by default (fork does not), ` +
 	`creating content identical to the active version returns that version's def_id instead of a new one, and every earlier ` +
 	`version stays live (readable by def_id, forkable, promotable) until retired. Pass retire_others: true on create or promote ` +
-	`to retire every other live version of the name in your tenant in the same step. ` +
+	`to retire every other live version of the name in your tenant in the same step. create and fork also answer "warnings" when workspace.egress names a route that does not exist (the definition is stored anyway). ` +
 	`Operations: create, fork, get, list, retire, promote.`
 
 const agentDefInputSchema = `{
@@ -599,7 +640,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 			}
 			resp["retired_others"] = retired
 		}
-		return okJSON(resp)
+		return okJSON(withWarnings(resp, a.egressWarnings(ctx, tenantID, def)))
 	}
 	// "Create the agent anew" is how its no-trace mode comes off, and only
 	// an operator may do that.
@@ -652,7 +693,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 	if in.RetireOthers {
 		resp["retired_others"] = retired
 	}
-	return okJSON(resp)
+	return okJSON(withWarnings(resp, a.egressWarnings(ctx, tenantID, def)))
 }
 
 // ---- fork ----
@@ -888,7 +929,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 		resp["removed"] = dropped
 		resp["note"] = "the forked version names " + strings.Join(dropped, ", ") + ", which " + config.RemovedIn + " removed; the new version does not carry it (see " + config.MigrationGuide + ")"
 	}
-	return okJSON(resp)
+	return okJSON(withWarnings(resp, a.egressWarnings(ctx, tenantID, def)))
 }
 
 // removedFromParent names what v1.172.0 removed that a forked version's

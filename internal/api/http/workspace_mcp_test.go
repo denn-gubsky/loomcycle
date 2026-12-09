@@ -20,6 +20,9 @@ func wsMCPFixture(t *testing.T, mcp config.WorkspaceMCPConfig) *wsRunFixture {
 	f := newWSRunFixture(t, map[string]config.AgentDef{}, nil)
 	cfg := f.srv.cfg()
 	cfg.Workspace.MCP = mcp
+	// As boot does: the manager resolves a principal workspace's routes
+	// against the same list.
+	f.mgr.SetPrincipalEgress(mcp.Egress)
 	return f
 }
 

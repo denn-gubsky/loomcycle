@@ -53,7 +53,7 @@ reaches you on `@<workspace>/input`, with your next turn.
 At most 8 feeds a surface (the operator's `workspace.surface.max_feeds`); a
 picked value at most 16 KiB. Refusals: `invalid_feed`, `too_many_feeds`,
 `not_granted` (a channel you may not read), `no_route` (a route the
-workspace was not opened with), `unsupported_source` (MCP feeds are not
+workspace was not opened with, or no route of that name exists now), `unsupported_source` (MCP feeds are not
 available yet), `feeds_off`. Nothing is stored when any feed is refused.
 
 ## Examples

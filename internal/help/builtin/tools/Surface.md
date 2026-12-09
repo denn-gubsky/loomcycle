@@ -197,8 +197,8 @@ never enter your context.
            "pick": {"temp": "/current/temperature_2m"}, "into": "/weather/kyiv"}}}
 ```
 
-- **`route`** must be one the workspace was opened with (its `egress`), else
-  `no_route`. **`path`** is the rest of the URL under the route, with its
+- **`route`** must be one the workspace was opened with (its `egress`) and
+  a route that exists now, else `no_route`, whose detail says which. **`path`** is the rest of the URL under the route, with its
   query, no leading `/`. The request goes out exactly as one from the
   workspace's session would: the route's credential is added by the
   runtime, and the route's rate and byte limits apply.
@@ -213,7 +213,8 @@ never enter your context.
   three intervals with no success. `replay` is a channel feed's only.
 
 - Refusals: `invalid_feed`, `too_many_feeds`, `not_granted` (a channel you
-  may not read), `no_route` (a route the workspace does not hold),
+  may not read), `no_route` (a route the workspace does not hold, or no route of that
+  name exists),
   `unsupported_source` (MCP feeds come later), `feeds_off`.
 
 ## Prepared reactions (`then`)
