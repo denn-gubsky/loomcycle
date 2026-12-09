@@ -1,6 +1,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -421,8 +422,9 @@ func (s *Server) aclGroupList(ctx context.Context, focus string) aclReply {
 	}
 	out := make([]any, 0, len(rows))
 	stored := map[string]bool{}
+	gates := s.managerGatesByGroup()
 	for _, row := range rows {
-		out = append(out, row)
+		out = append(out, aclGroupView{GroupRow: row, ManagerOfGates: gates[row.Name]})
 		stored[row.Name] = true
 	}
 	// Config-declared groups of the tenant, read-only. One the store also
@@ -433,7 +435,8 @@ func (s *Server) aclGroupList(ctx context.Context, focus string) aclReply {
 			if g.Tenant == tenant && !stored[g.Name] {
 				stored[g.Name] = true
 				out = append(out, aclConfigGroup{TenantID: g.Tenant, Name: g.Name, Description: g.Description,
-					ExternalID: g.ExternalID, Members: g.Members, Groups: g.Groups, Source: aclres.SourceConfig})
+					ExternalID: g.ExternalID, Members: g.Members, Groups: g.Groups, Source: aclres.SourceConfig,
+					ManagerOfGates: gates[g.Name]})
 			}
 		}
 	}
@@ -505,7 +508,8 @@ func (s *Server) aclGroupGet(ctx context.Context, focus, name string) aclReply {
 		return aclFail(http.StatusInternalServerError, "group_graph_failed", err.Error())
 	}
 	// contained_in: every group a member of this one is also in.
-	return aclOK(map[string]any{"group": row, "members": members, "contained_in": authz.Closure(graph, []string{name})})
+	view := aclGroupView{GroupRow: row, ManagerOfGates: s.managerGatesByGroup()[row.Name]}
+	return aclOK(map[string]any{"group": view, "members": members, "contained_in": authz.Closure(graph, []string{name})})
 }
 
 // aclGroupEffective lists everyone the group holds: its user members and
@@ -634,7 +638,7 @@ func (s *Server) aclConfigGroupGet(ctx context.Context, tenant, name string) *ac
 		}
 		_, staticGraph := static.GroupsOf(tenant, "")
 		group := aclConfigGroup{TenantID: g.Tenant, Name: g.Name, Description: g.Description, ExternalID: g.ExternalID,
-			Members: g.Members, Groups: g.Groups, Source: aclres.SourceConfig}
+			Members: g.Members, Groups: g.Groups, Source: aclres.SourceConfig, ManagerOfGates: s.managerGatesByGroup()[g.Name]}
 		r := aclOK(map[string]any{"group": group, "members": members, "contained_in": authz.Closure(authz.MergeGraph(graph, staticGraph), []string{name})})
 		return &r
 	}
@@ -1106,6 +1110,38 @@ type aclConfigGroup struct {
 	Members     []string `json:"members,omitempty"`
 	Groups      []string `json:"groups,omitempty"`
 	Source      string   `json:"source"`
+
+	ManagerOfGates []string `json:"manager_of_gates,omitempty"`
+}
+
+// aclGroupView is a stored group as the groups list and get answer it: the
+// row, and the password gates that list it in manager_groups (RFC HT D4),
+// which the store does not hold — they are read from the live gate settings.
+// Non-secret: gate names are on the login page.
+type aclGroupView struct {
+	store.GroupRow
+	ManagerOfGates []string `json:"manager_of_gates,omitempty"`
+}
+
+// MarshalJSON writes the row as store.GroupRow does and appends
+// manager_of_gates when set: the row's own MarshalJSON would otherwise be
+// promoted and drop the field.
+func (v aclGroupView) MarshalJSON() ([]byte, error) {
+	row, err := json.Marshal(v.GroupRow)
+	if err != nil || len(v.ManagerOfGates) == 0 {
+		return row, err
+	}
+	gates, err := json.Marshal(v.ManagerOfGates)
+	if err != nil {
+		return nil, err
+	}
+	row = bytes.TrimRight(row, " \n")
+	if len(row) < 2 || row[len(row)-1] != '}' {
+		return nil, fmt.Errorf("group row is not a JSON object")
+	}
+	out := append(row[:len(row)-1:len(row)-1], `,"manager_of_gates":`...)
+	out = append(out, gates...)
+	return append(out, '}'), nil
 }
 
 type aclConfigBinding struct {
@@ -1125,6 +1161,8 @@ func aclEntryName(v any) string {
 	case store.AclDefRow:
 		return e.Name
 	case store.GroupRow:
+		return e.Name
+	case aclGroupView:
 		return e.Name
 	case aclConfigList:
 		return e.Name

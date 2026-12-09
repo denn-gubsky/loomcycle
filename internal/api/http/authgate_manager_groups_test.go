@@ -379,3 +379,43 @@ func TestAuthgateManagerGroup_ManagerInviteIntoALockedExemptGroupIsNotAskedTheRe
 		t.Fatalf("a tenant operator's invite into the locked exempt group: %d %v, want 403 acl_denied", code, body)
 	}
 }
+
+// The groups list and get name the gates that list a group in
+// manager_groups (RFC HT P3), so the Web UI can say why a binding, nesting
+// or external_id on it is refused before the operator hits the 409. A group
+// no gate lists carries no field.
+func TestGroupList_NamesTheGatesAGroupIsManagerOf(t *testing.T) {
+	f := managerGroupFixture(t)
+	setManagerGroups(f.srv, "cloud", "kb-editors")
+	for _, bearer := range []string{bAdmin, bAcmeOp} {
+		code, body := f.call(t, bearer, "GET", "/v1/_groups?tenant=acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("%s: list: %d %v", bearer, code, body)
+		}
+		got := map[string]any{}
+		for _, g := range body["groups"].([]any) {
+			row := g.(map[string]any)
+			got[row["name"].(string)] = row["manager_of_gates"]
+		}
+		if want := []any{"cloud", "local"}; !reflect.DeepEqual(got["kb-editors"], want) {
+			t.Errorf("%s: kb-editors manager_of_gates = %v, want %v", bearer, got["kb-editors"], want)
+		}
+		if _, ok := got["staff"]; !ok || got["staff"] != nil {
+			t.Errorf("%s: staff listed=%v manager_of_gates = %v, want listed with none", bearer, ok, got["staff"])
+		}
+	}
+	code, body := f.call(t, bAdmin, "GET", "/v1/_groups/kb-editors?tenant=acme", "")
+	if code != http.StatusOK {
+		t.Fatalf("get: %d %v", code, body)
+	}
+	if g := body["group"].(map[string]any); !reflect.DeepEqual(g["manager_of_gates"], []any{"cloud", "local"}) || g["name"] != "kb-editors" {
+		t.Errorf("get: %v, want name kb-editors and manager_of_gates [cloud local]", g)
+	}
+	code, body = f.call(t, bAdmin, "GET", "/v1/_groups/staff?tenant=acme", "")
+	if code != http.StatusOK {
+		t.Fatalf("get staff: %d %v", code, body)
+	}
+	if g := body["group"].(map[string]any); g["manager_of_gates"] != nil || g["name"] != "staff" {
+		t.Errorf("get staff: %v, want name staff and no manager_of_gates", g)
+	}
+}

@@ -10310,6 +10310,11 @@ export interface GroupRow {
   source?: AclSource;
   members?: string[];
   groups?: string[];
+  /** The password gates that list this group in `manager_groups` (RFC HT
+   *  D4), sorted; absent when none does. While listed, binding a list to the
+   *  group, nesting it either way or giving it an `external_id` is refused
+   *  (409 `group_is_manager_group`). */
+  manager_of_gates?: string[];
 }
 
 export type GroupMemberKind = "user" | "group";
@@ -10397,7 +10402,8 @@ export interface CreateAclBindingBody {
   /** Groups the binding does not apply to: a member of one, directly or
    *  through nesting, is exempt (RFC HT). Only on a `tenant` or `group`
    *  binding, at most 16 names, and only of a list with no allow rule
-   *  (else 400 `exemption_on_allow_list`). */
+   *  (else 400 `exemption_on_allow_list`). Each must name a group the
+   *  tenant has (else 400 `except_group_not_found`). */
   except_groups?: string[];
 }
 

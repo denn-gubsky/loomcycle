@@ -75,7 +75,7 @@ const COND = "internal/authz/condition.go";
  *  bodies, the struct the server decodes it into). */
 const PAIRS: Array<[string, Array<[string, string]>]> = [
   // Responses: a stored row and the config entry beside it.
-  ["GroupRow", [[STORE, "GroupRow"], [HTTP, "aclConfigGroup"]]],
+  ["GroupRow", [[STORE, "GroupRow"], [HTTP, "aclConfigGroup"], [HTTP, "aclGroupView"]]],
   ["GroupMember", [[STORE, "GroupMemberRow"]]],
   // aclConfigList is tenant_id + authz.ACL (embedded) + source.
   ["AclDefRow", [[STORE, "AclDefRow"], [HTTP, "aclConfigList"], [RULE, "ACL"]]],
