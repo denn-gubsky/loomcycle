@@ -433,20 +433,36 @@
     form: {
       create: () => { const el = document.createElement("form"); el.className = "fl-form"; el.noValidate = true; return el; },
       update: (el, node, keep) => {
+        // The page's sandbox has no allow-forms, so the browser blocks a
+        // native submission before any submit event fires. The form is
+        // sent from its button's click and from Enter in its fields, never
+        // through the browser's submission: the button is type "button", so
+        // the form has no default button and Enter submits nothing natively.
         const submit = document.createElement("button");
-        submit.type = "submit";
+        submit.type = "button";
         submit.className = "fl-button fl-form-submit";
         submit.textContent = str(node.submit_label) || "Send";
         setChildren(el, [...(node.children || []).map((c) => build(c, keep)), submit]);
-        el.onsubmit = (e) => {
-          e.preventDefault();
-          if (!e.isTrusted) return;
+        const sendForm = () => {
           const h = handler(node, "submit");
           if (!h) return;
           const value = {};
           for (const k of bindsUnder(node)) if (k in local) value[k] = local[k];
           send(node, h, value);
         };
+        submit.onclick = (e) => { if (e.isTrusted) sendForm(); };
+        el.onkeydown = (e) => {
+          // Enter in a single-line text field, as a browser's implicit
+          // submission would; a field that sends its own submit has already
+          // taken the key (defaultPrevented), and an inner form's field is
+          // that form's.
+          if (!e.isTrusted || e.key !== "Enter" || e.defaultPrevented || e.isComposing) return;
+          const t = e.target;
+          if (!t || t.tagName !== "INPUT" || t.type !== "text" || t.closest("form") !== el) return;
+          e.preventDefault();
+          sendForm();
+        };
+        el.onsubmit = (e) => { e.preventDefault(); };
       },
     },
     text: {
