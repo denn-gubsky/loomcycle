@@ -1433,6 +1433,11 @@ func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.Move
 	return m.moveRes, m.moveErr
 }
 
+// OntologySchemeTree has no gRPC twin yet (RFC HU P1, client twins follow); the mock answers nothing.
+func (m *mockConnector) OntologySchemeTree(context.Context, connector.OntologySchemeTreeRequest) (connector.OntologySchemeTreeResult, error) {
+	return connector.OntologySchemeTreeResult{}, nil
+}
+
 // CreateOntologySchemeDocument records the request and answers with the configured result.
 func (m *mockConnector) CreateOntologySchemeDocument(_ context.Context, req connector.CreateOntologySchemeDocumentRequest) (connector.CreateOntologySchemeDocumentResult, error) {
 	m.schemeDocReq = req

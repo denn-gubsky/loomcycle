@@ -54,6 +54,10 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"With run_questions: true the competency questions are run immediately before the rollback writes and again once it applied, each with its own time budget, and the answer adds questions_run: {before, after, stopped_passing: [{chunk_id, question, result}], unavailable, note}, before and after shaped as op=plan's questions block (counting no change); stopped_passing lists the questions that passed before and not after. A refused rollback answers no run; nothing is stored. " +
 	"op=move_scheme moves a scheme's concepts, keeping every chunk id, into a scheme document (to: \"document\", optionally document_id: an existing empty tenant document; without it one is created) or back into the ontology document (to: \"inline\"; the emptied scheme document is left in place, unreferenced). Pass scheme (the scheme entry's chunk id or name) and plan_fingerprint, the fingerprint of the plan of {op: move_scheme, entry, parent?} (op=plan); without it, or with an old one, the answer is plan_required or plan_stale carrying that plan. Tags, placements, statements, annotations and history stay as they are, and no re-tag job runs. " +
 	"Returns {tenant, move: {scheme, to, from_document, to_document, document_created, concepts, chunks, content_version_before, content_version, release, notes, warnings}}. " +
+	"op=tree reads one level of a scheme as a document tree (RFC HU): pass scheme (its name) and node (a concept's chunk id or tag, or \"(unplaced)\"; omit it for the scheme's top). " +
+	"Returns {tenant, scheme: {name, chunk_id, domain, origin, retired, members, unplaced}, node: {chunk_id, tag, name, members, direct_members, has_children, retired} (absent at the top), children: [the node's narrower concepts, or the top concepts, each with the same counts], documents: [{document_id, title, type, path, brief, placement: {status, method, confidence}, also: [the tags of the scheme's other concepts it is placed on]}], next_cursor}. " +
+	"members counts the documents at a node or under it, each once, exactly as describe_ontology with_counts does; documents lists only those placed on the node itself, by document id, limit at a time (default 100, at most 500), continued with after: next_cursor. The (unplaced) node lists the documents of the classes the scheme arranges that no concept of it holds. include_proposed: true also lists documents placed on the node by a proposal, with placement status proposed; counts never include them. " +
+	"Every count and row is over the documents you may read; you must be able to read the ontology document. It writes nothing. " +
 	"op=resume_job gives the unfinished job one slice of work (about 20 seconds) under the ontology rename lease, from the scope and step it is at, as the next class rename or concept move would; a job whose change never reached the ontology is marked abandoned. It needs id (from op=job): the resume is refused unless that job is still the unfinished one. Returns the same shape, as the slice left the job; call again while it is unfinished. " +
 	"For an admin or a tenant operator only, holding write on the subject's document for merge_subjects (both documents) and bind_principal; plan reads the whole tenant. The tenant is your own unless you are an admin and pass another. " +
 	"A refusal is {code, error}. merge_subjects: same_subject, not_a_subject, subject_not_in_scope, already_merged, principal_conflict, forbidden, merge_conflict. " +
@@ -63,6 +67,7 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"releases and release_diff: invalid_request (a from or to that is not a release's number), release_not_found (no such release, or no ontology to compare with), forbidden, unavailable. " +
 	"rollback: plan_required and plan_stale (each with fingerprint, the ontology's current one; nothing was written), rename_job_pending, entry_locked, partially_applied (with applied, the writes made before one was refused), invalid_request (a seq that is not a release's number, or a write refused before anything was written), entry_not_found (no such release, or no ontology), forbidden, unavailable, ontology_write_failed. " +
 	"move_scheme: plan_required and plan_stale (each with fingerprint and plan; nothing was written), scheme_move_refused (a retired scheme, a direction the scheme is already in, a target document that is not empty or may not hold a scheme, an open change proposal of the scheme, chunks under the entry the read skips, or a move inline past the SQL row cap), invalid_request, entry_not_found (no scheme in force by that id or name), forbidden, unavailable, ontology_write_failed. " +
+	"tree: invalid_limit, invalid_request (no scheme), scheme_not_found (no scheme of that name in a confirmed ontology), node_not_found, forbidden (the ontology document is not readable to you, or you hold no tenant scope), ontology_unavailable. " +
 	"job and resume_job: job_not_found (resume: no unfinished job, or not the one id names), job_busy (resume: a class rename or concept move is being checked or carried out right now), invalid_request (resume: no id, or an id that is not a string), forbidden, unavailable. " +
 	"Do NOT use it to rename a subject or change its type — edit the subject's document with the document tool."
 
@@ -71,7 +76,7 @@ const ontologyToolSchema = `{
 	"type": "object",
 	"required": ["op"],
 	"properties": {
-		"op":        {"type": "string", "enum": ["merge_subjects", "bind_principal", "plan", "accept", "rollback", "move_scheme", "releases", "release_diff", "job", "resume_job"], "description": "merge_subjects (needs duplicate and survivor), bind_principal (needs subject and principal), plan (needs changes, or run_questions alone), accept (needs chunk_id), rollback (needs seq and plan_fingerprint), move_scheme (needs scheme, to and plan_fingerprint), releases, release_diff (needs from), job, or resume_job (needs id)."},
+		"op":        {"type": "string", "enum": ["merge_subjects", "bind_principal", "plan", "accept", "rollback", "move_scheme", "tree", "releases", "release_diff", "job", "resume_job"], "description": "merge_subjects (needs duplicate and survivor), bind_principal (needs subject and principal), plan (needs changes, or run_questions alone), accept (needs chunk_id), rollback (needs seq and plan_fingerprint), move_scheme (needs scheme, to and plan_fingerprint), tree (needs scheme), releases, release_diff (needs from), job, or resume_job (needs id)."},
 		"duplicate": {"type": "string", "description": "merge_subjects: the subject that goes: its document id or natural key."},
 		"survivor":  {"type": "string", "description": "merge_subjects: the subject that stays and receives the duplicate's facts and statements: its document id or natural key."},
 		"subject":   {"type": "string", "description": "bind_principal: the subject to bind or clear: its document id, root chunk id or natural key."},
@@ -92,7 +97,11 @@ const ontologyToolSchema = `{
 		}},
 		"from":      {"type": "integer", "minimum": 1, "description": "release_diff (required): the earlier release's sequence number (seq from releases)."},
 		"to":        {"type": ["integer", "string"], "description": "release_diff: the later release's sequence number (an integer of at least 1); omit it to compare with the ontology as it stands now. move_scheme (required): \"document\" or \"inline\"."},
-		"scheme":    {"type": "string", "description": "move_scheme (required): the scheme entry's chunk id or the scheme's name."},
+		"scheme":    {"type": "string", "description": "move_scheme (required): the scheme entry's chunk id or the scheme's name. tree (required): the scheme's name."},
+		"node":      {"type": "string", "description": "tree: the level to list — a concept's chunk id or tag, or \"(unplaced)\"; omit it for the scheme's top."},
+		"after":     {"type": "string", "description": "tree: the next_cursor of the previous page of the node's documents."},
+		"limit":     {"type": "integer", "minimum": 1, "maximum": 500, "description": "tree: the most documents a page lists (default 100)."},
+		"include_proposed": {"type": "boolean", "description": "tree: also list documents placed on the node by a proposal (never counted)."},
 		"document_id": {"type": "string", "description": "move_scheme with to \"document\": an existing empty tenant document to hold the concepts; omitted, the move creates one."},
 		"seq":       {"type": "integer", "minimum": 1, "description": "rollback (required): the release to roll back to."},
 		"chunk_id":  {"type": "string", "description": "accept (required): the open change or retire proposal's chunk id."},
@@ -257,9 +266,11 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 		return toolResultJSON(res), nil
 	case "move_scheme":
 		return handleOntologySchemeMove(ctx, env, args), nil
+	case "tree":
+		return handleOntologySchemeTree(ctx, env, args), nil
 	}
-	return toolErrValidation(`ontology: unknown op "`+p.Op+`" (must be merge_subjects, bind_principal, plan, accept, rollback, move_scheme, releases, release_diff, job or resume_job)`,
-		"pass op merge_subjects, bind_principal, plan, accept, rollback, move_scheme, releases, release_diff, job or resume_job"), nil
+	return toolErrValidation(`ontology: unknown op "`+p.Op+`" (must be merge_subjects, bind_principal, plan, accept, rollback, move_scheme, tree, releases, release_diff, job or resume_job)`,
+		"pass op merge_subjects, bind_principal, plan, accept, rollback, move_scheme, tree, releases, release_diff, job or resume_job"), nil
 }
 
 // ontologyRollbackRefusal renders a rollback that did not complete as HTTP's 409

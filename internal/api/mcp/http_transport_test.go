@@ -855,6 +855,10 @@ func (m *httpMockConnector) MoveOntologyScheme(context.Context, connector.MoveOn
 	return connector.MoveOntologySchemeResult{}, nil
 }
 
+func (m *httpMockConnector) OntologySchemeTree(context.Context, connector.OntologySchemeTreeRequest) (connector.OntologySchemeTreeResult, error) {
+	return connector.OntologySchemeTreeResult{}, nil
+}
+
 func (m *httpMockConnector) CreateOntologySchemeDocument(context.Context, connector.CreateOntologySchemeDocumentRequest) (connector.CreateOntologySchemeDocumentResult, error) {
 	return connector.CreateOntologySchemeDocumentResult{}, nil
 }

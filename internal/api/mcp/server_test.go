@@ -84,6 +84,10 @@ type mockConnector struct {
 	// MoveOntologyScheme's capture and answer.
 	schemeMoveReq connector.MoveOntologySchemeRequest
 	schemeMoveRes connector.MoveOntologySchemeResult
+	// OntologySchemeTree's capture and answer (RFC HU P1).
+	schemeTreeReq connector.OntologySchemeTreeRequest
+	schemeTreeRes connector.OntologySchemeTreeResult
+	schemeTreeErr error
 	schemeMoveErr error
 	acceptReq     connector.AcceptOntologyChangeRequest
 	acceptRes     connector.AcceptOntologyChangeResult
@@ -2197,6 +2201,12 @@ func (m *mockConnector) ApplyOntologyRollback(_ context.Context, req connector.A
 func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.MoveOntologySchemeRequest) (connector.MoveOntologySchemeResult, error) {
 	m.schemeMoveReq = req
 	return m.schemeMoveRes, m.schemeMoveErr
+}
+
+// OntologySchemeTree records the request and answers with the configured result.
+func (m *mockConnector) OntologySchemeTree(_ context.Context, req connector.OntologySchemeTreeRequest) (connector.OntologySchemeTreeResult, error) {
+	m.schemeTreeReq = req
+	return m.schemeTreeRes, m.schemeTreeErr
 }
 
 // CreateOntologySchemeDocument has no MCP twin; the mock answers nothing.

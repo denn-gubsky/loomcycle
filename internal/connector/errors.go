@@ -746,3 +746,28 @@ func StatementReviewCode(err error) string {
 	}
 	return ""
 }
+
+// The codes a refused scheme tree carries (Connector.OntologySchemeTree,
+// OntologySchemeTreeRefusal.Code): HTTP's codes for GET /v1/_ontology/schemes/tree.
+const (
+	// SchemeTreeInvalidLimit — a limit out of 1..500 (HTTP 400).
+	SchemeTreeInvalidLimit = "invalid_limit"
+	// SchemeTreeForbidden — a caller that may not read the ontology document or holds no
+	// tenant scope (HTTP 403).
+	SchemeTreeForbidden = "forbidden"
+	// SchemeTreeSchemeNotFound — no scheme of that name in a confirmed ontology (HTTP 404).
+	SchemeTreeSchemeNotFound = "scheme_not_found"
+	// SchemeTreeNodeNotFound — node names no concept of the scheme (HTTP 404).
+	SchemeTreeNodeNotFound = "node_not_found"
+	// SchemeTreeUnavailable — no SQL Memory, or an ontology that could not be read
+	// completely; retry (HTTP 503).
+	SchemeTreeUnavailable = "ontology_unavailable"
+)
+
+// OntologySchemeTreeRefusal is a scheme tree that could not be read: Code and why.
+type OntologySchemeTreeRefusal struct {
+	Code    string
+	Message string
+}
+
+func (e *OntologySchemeTreeRefusal) Error() string { return e.Message }

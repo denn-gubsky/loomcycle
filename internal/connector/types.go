@@ -2637,3 +2637,88 @@ func ParseReviewInstant(v string) (int64, error) {
 	}
 	return t.UnixNano(), nil
 }
+
+// RFC HU P1 — one level of a taxonomy as a document tree (Connector.OntologySchemeTree,
+// GET /v1/_ontology/schemes/tree).
+
+// OntologySchemeTreeRequest asks for one level of a scheme of the tenant's confirmed
+// ontology. Node is a concept's chunk id or tag, "(unplaced)", or "" for the scheme's
+// top; After is the previous page's NextCursor; Limit is 1 to 500, 0 for 100.
+// IncludeProposed also lists documents placed on the node by a proposal (never counted).
+// Tenant: only an admin may name one.
+type OntologySchemeTreeRequest struct {
+	Tenant          string `json:"tenant,omitempty"`
+	Scheme          string `json:"scheme"`
+	Node            string `json:"node,omitempty"`
+	After           string `json:"after,omitempty"`
+	Limit           int    `json:"limit,omitempty"`
+	IncludeProposed bool   `json:"include_proposed,omitempty"`
+}
+
+// OntologySchemeTreeResult is the level, for the tenant it was read in.
+type OntologySchemeTreeResult struct {
+	Tenant string `json:"tenant"`
+	OntologySchemeTree
+}
+
+// OntologySchemeTree is one level of a scheme.
+type OntologySchemeTree struct {
+	Scheme OntologySchemeTreeScheme `json:"scheme"`
+	// Node is the level listed; absent at the scheme's top.
+	Node *OntologySchemeTreeNode `json:"node,omitempty"`
+	// Children are the node's narrower concepts (the top concepts at the top), in the
+	// scheme's order. Empty for the unplaced node.
+	Children []OntologySchemeTreeNode `json:"children"`
+	// Documents are the node's direct members, by document id. Empty at the top.
+	Documents  []OntologySchemeTreeDocument `json:"documents"`
+	NextCursor string                       `json:"next_cursor,omitempty"`
+}
+
+// OntologySchemeTreeScheme is the scheme's header and totals.
+type OntologySchemeTreeScheme struct {
+	Name    string `json:"name"`
+	ChunkID string `json:"chunk_id,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+	Origin  string `json:"origin,omitempty"`
+	Retired bool   `json:"retired,omitempty"`
+	// Members is the documents under any concept of the scheme, each once.
+	Members int `json:"members"`
+	// Unplaced is the documents of the classes the scheme arranges under none of its
+	// concepts, as describe_ontology with_counts counts them.
+	Unplaced int `json:"unplaced"`
+}
+
+// OntologySchemeTreeNode is a concept (or the unplaced node) with its counts.
+type OntologySchemeTreeNode struct {
+	ChunkID string `json:"chunk_id,omitempty"`
+	Tag     string `json:"tag"`
+	Name    string `json:"name"`
+	// Members is the documents at the node or under it, each once.
+	Members int `json:"members"`
+	// DirectMembers is the documents placed on the node itself.
+	DirectMembers int  `json:"direct_members"`
+	HasChildren   bool `json:"has_children,omitempty"`
+	Retired       bool `json:"retired,omitempty"`
+}
+
+// OntologySchemeTreeDocument is one document of a node.
+type OntologySchemeTreeDocument struct {
+	DocumentID string `json:"document_id"`
+	Title      string `json:"title"`
+	Type       string `json:"type,omitempty"`
+	// Path is the document's first Path-tree name, "" when it has none.
+	Path  string `json:"path,omitempty"`
+	Brief string `json:"brief,omitempty"`
+	// Placement is how the document is placed on the node: the statement that does it
+	// (asserted before proposed, then the most confident). Absent on the unplaced node.
+	Placement *OntologySchemeTreePlacement `json:"placement,omitempty"`
+	// Also is the tags of the scheme's other concepts the document is placed on.
+	Also []string `json:"also,omitempty"`
+}
+
+// OntologySchemeTreePlacement is the statement placing a document on a node.
+type OntologySchemeTreePlacement struct {
+	Status     string   `json:"status"`
+	Method     string   `json:"method"`
+	Confidence *float64 `json:"confidence,omitempty"`
+}
