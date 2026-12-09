@@ -32,6 +32,13 @@ workspace:
     max_feeds: 8           # a surface's feeds (RFC HR P2); default 8, 1 to 64 (0 = the default)
     feed_min_interval_s: 10 # a route or MCP feed's shortest interval (RFC HR P3); default 10, 2 to 86400 (0 = the default)
     max_feed_calls: 16     # route and MCP feed calls in flight per replica (RFC HR P4); default 16, 1 to 256 (0 = the default)
+    map_tiles:             # optional: where maps' tiles come from (RFC HR P7); absent, maps draw on a plain ground
+      route: osm           # an operator route of workspace.egress.routes (never a tenant's)
+      path: "{z}/{x}/{y}.png" # the tile's path under the route, {z} {x} {y} each once; the default
+      attribution: "© OpenStreetMap contributors" # required: shown over the map, as the provider's terms ask
+      max_zoom: 19         # the deepest zoom served; default 19, 1 to 22
+      cache_ttl_s: 86400   # how long the core and the page keep a tile; default a day, at most 30 days
+      cache_max_bytes: 67108864 # tiles kept per replica; default 64 MiB, 1 MiB to 4 GiB
 channel_listen:
   enabled: true            # a top-level run hears the person's events as turns, and is woken by them
 ```
@@ -60,6 +67,7 @@ agents:
 - A feed (see "Feeds") reads a channel through the agent's `Channel` grant: list the channel under the agent's `channels` subscribe grant, as for `Channel op=peek`.
 - A route feed polls a route the workspace was opened with (`egress` on `Workspace op=open`), so it needs no grant beyond the one that let the workspace hold the route.
 - An MCP feed calls only a tool the agent's definition lists in `workspace.feed_tools`, by its full name (`feed_tools: [mcp__flights__status]`). See "MCP feeds".
+- A map needs no grant: its tiles come through the operator's `map_tiles` route for every surface, whatever routes the workspace holds. See "Map".
 
 ## The tool
 
@@ -113,6 +121,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `clock` | `mode` (`time`, `countdown`, `elapsed`), `at` (RFC 3339), `tz` (e.g. `Europe/Kyiv`), `label` | — | — |
 | `chart` | `label`, `kind` (`line`, `area`, `bar`, `sparkline`), `x` (`{key, type, label}`), `y` (`{key, unit, min, max, decimals, label}`), `series` (1 to 8 of `{label, points, tone}`), `window` (see "Chart and table") | — | — |
 | `table` | `label`, `columns` (1 to 24 of `{key, label, align, format}`), `rows`, `row_key`, `sort` (`{key, dir}`), `max_rows` (default 50) | — | — |
+| `map` | `label`, `center` (`{lat, lon}`), `zoom` (0 to 22), `markers` (at most 500 of `{id, lat, lon, label, tone}`), `trail` (see "Map") | — | — |
 | `thinking` | `text`: shown after a waking event until the next revision | — | — |
 | `toast` | `text`: shown briefly | — | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press` | exactly the node's own `value` (compared by meaning: `1` and `1.0` match, key order does not count) |
@@ -205,13 +214,14 @@ An `image` node shows one of:
 
 ## Security model
 
-- **The page is the core's.** Every document and script in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream` and `./_fluid/files/<path>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
+- **The page is the core's.** Every document and script in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>`, and a map's `./_fluid/map` and `./_fluid/tiles/<z>/<x>/<y>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
 - **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
 - **What a workspace program can do:** write files the page may show as pictures (served as images, never documents), publish and read on the workspace's *other* declared channels, as RFC HL allows, and write its own workspace's surface's data model through `_surface` on its egress address (RFC HR P6), with `op=data`'s ops and bounds, at most 10 posts a second. Those values are drawn as text, numbers and shapes like any bound value, and reach the model only fenced as untrusted.
 - **What it cannot do:** publish on `events`, `input` or `state` (`403 surface_owned` while the surface is live; the surface's channels are declared only after its tree is kept, so there is no window), serve the page or any script in its frame, change the tree, write under `_feeds`, write another workspace's surface, or speak as the person.
 - **What the agent can do:** change the tree (checked against the catalog and bounds), and receive only values its tree left room for. It never sees the frame capability or any credential, and no credential of the run, the user or the client enters the tree, an event or the state.
+- **A map's tiles are the core's to fetch** (RFC HR P7). The page loads them from its own origin, so its policy is unchanged and the tile provider sees only the core's address. The core fetches a tile only for a surface whose tree holds a map, only one that exists at a zoom the operator serves, through the operator's route alone (a tenant's route never), with the path the operator wrote: nothing the agent or the page sends reaches the upstream address. A tile must be a PNG, JPEG or WebP picture of at most 1 MiB, and is served under the picture policy with `nosniff`. Tiles are cached by tenant and user, so how fast a tile comes says nothing about where another person looked.
 - **The page is still model-written content in front of a person**, which is why both the operator's switches and the agent's grant are off by default.
 
 ## Worked example: "Who am I?"
@@ -366,7 +376,7 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
  "format": {"unit": "°C", "decimals": 0}}
 ```
 
-- **Only these props bind:** `text`'s, `heading`'s and `badge`'s `text`; `progress`'s `value`; `stat`'s `value`, `delta` and `spark`; `gauge`'s `value`; `clock`'s `at`; `table`'s `rows`. Every prop of an `x-` component binds. A `chart` takes no `from`: each of its series names its points by pointer itself (see "Chart and table"). A `from` on any other prop is refused `invalid_tree`: markdown, a picture's `svg` or `file`, a link, a gesture or an id never come from data. `from` is reserved, so an `x-` component whose prop was named `from` must rename it.
+- **Only these props bind:** `text`'s, `heading`'s and `badge`'s `text`; `progress`'s `value`; `stat`'s `value`, `delta` and `spark`; `gauge`'s `value`; `clock`'s `at`; `table`'s `rows`; `map`'s `markers` and `center`. Every prop of an `x-` component binds. A `chart` takes no `from`: each of its series names its points by pointer itself (see "Chart and table"), and a `map` names its `trail` the same way (see "Map"). A `from` on any other prop is refused `invalid_tree`: markdown, a picture's `svg` or `file`, a link, a gesture or an id never come from data. `from` is reserved, so an `x-` component whose prop was named `from` must rename it.
 - **A missing value keeps the tree's prop.** Write the placeholder in the tree (`"value": "—"`); it shows until the value arrives, and again if the value is removed.
 - **Kinds.** A text prop shows a string, number or boolean as text; an object or array keeps the placeholder. A number prop takes a number, or a string that reads as one, else keeps the placeholder. `spark` takes an array of numbers or of `{v}` objects (other items are skipped). `clock`'s `at` takes a date string the browser reads.
 - **Values are drawn, never run.** The page sets a value only as text, an attribute or SVG geometry, never as markup, a picture or an address: `<img src=x onerror=…>` from a webhook shows as those characters. An `x-` component receives its bound props through the same `postMessage` that brings its other props (its `update(props)`), never the `from` map, and still has no network.
@@ -422,6 +432,29 @@ The chart writes its y axis's ends with the unit, its x axis's two ends (a time 
 - **`max_rows`**: how many rows are shown, 1 to 1000, default 50.
 
 Both count for the feed staleness mark (see "Feeds"): a chart through its series' pointers, a table through `from.rows`.
+
+## Map (RFC HR P7)
+
+A `map` places markers by latitude and longitude, so a vehicle, a runner or a parcel moves across it as a feed brings new positions. Like the chart it is drawn by the shell itself (no map library), takes the theme's colours, sends no events, and moves only when the person has not asked for reduced motion.
+
+```json
+{"id": "fleet", "type": "map", "label": "Buses", "center": {"lat": 50.45, "lon": 30.52}, "zoom": 12,
+ "from": {"markers": "/buses"}, "trail": "/track/bus7"}
+```
+
+- **`markers`**: at most 500 of `{id, lat, lon, label, tone}`, usually bound with `from.markers`. `lat` runs from -85.0511 to 85.0511 (where the map's projection ends) and `lon` from -180 to 180. `id` (letters, digits, `_ . -`) keeps a marker's place from one data frame to the next: a marker whose position changed **glides** there over 600 ms, a new one appears, and one gone from the data is removed. `label` is shown beside the marker as text; `tone` is one of `good`, `warn`, `bad`, `muted`, `accent` (the accent colour without one). A bound marker the page cannot place, or a second marker with an id already shown, is left out; the tree's own markers are checked and refused instead.
+- **`trail`**: a line through places, as a JSON Pointer to an array in the data model (a map names its trail here, never with `from`) or the array itself, at most 1000 places. A place is `{lat, lon}`, or the `{t, v}` a feed's `append` builds when what it picks is a `{lat, lon}`, so `append {"from": "/position", "into": "/track/bus7", "max": 200}` draws where the bus has been.
+- **`center`** (`{lat, lon}`, bindable) and **`zoom`** (0 to 22): the view. Without `center` the map fits its markers and trail in its box. The tree leads the view until the person moves the map: they pan by dragging or with the arrow keys and zoom with the buttons, `+` and `-`, or a double click, all on the page with no event, and from then on a data frame keeps the view they chose.
+- A screen reader hears the map's label, how many markers it shows, and their labels.
+
+**Tiles.** The map's ground is tiles the core serves from the page's own origin, `./_fluid/tiles/<z>/<x>/<y>` (Web Mercator, 256 px), fetched through the operator's route named in `workspace.surface.map_tiles` (see "Turning it on"). The page reads once, from `./_fluid/map`, whether tiles are served, the provider's attribution (shown in the map's corner) and the deepest zoom, which bounds the person's zoom and the tree's. So the page still loads nothing from anyone else (`img-src 'self'`, `connect-src 'self'`), and the tile provider sees the core's address, never the person's.
+
+- The core serves a tile only to a surface whose tree holds a map, only one that exists at a zoom up to `max_zoom`, and fetches it with the operator's `path` template: nothing the page sends reaches the upstream address. The route is the operator's, never a tenant's, and the workspace need not hold it. The request goes through the same egress gate as a workspace's (netguard at dial, the route's credential and audit, the workspace's rate and byte limits for the route).
+- A tile must be a PNG, JPEG or WebP picture of at most 1 MiB; anything else, or an upstream failure, is a `502` and the map shows its ground there.
+- Tiles are kept for `cache_ttl_s` (a day by default) within `cache_max_bytes` per replica, and the person's browser keeps one for the same time, at most a day. The cache is keyed by tenant and user, so how fast a tile comes never tells one person where another looked. At most 8 tile requests are in flight per replica.
+- **No tile source named, no tiles:** loomcycle bundles no provider. The markers and trail then sit on a plain ground drawn in the design's colours. Choose a provider whose terms allow your use, and give its attribution; OpenStreetMap's own tile servers, for one, suit only light use under their tile usage policy.
+
+A map counts for the feed staleness mark (see "Feeds") through `from.markers`, `from.center` and its trail's pointer.
 
 ## Feeds: a channel, a route or an MCP tool keeps the data current (RFC HR P2–P4)
 
