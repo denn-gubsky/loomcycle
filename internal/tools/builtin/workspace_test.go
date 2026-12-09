@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -48,8 +49,21 @@ func newWSFixtureWith(t *testing.T, l lifecycle.Limits, opt worker.Options) *wsF
 	if l.MaxPerRun == 0 {
 		l.MaxPerRun = 4
 	}
+	m := lifecycle.New(h.D, st, l, nil)
+	// The operator's routes the tests' grants name: an open holds its
+	// routes to what they reach (G43). No proxy: nothing is sent out.
+	m.SetEgress(nil, lifecycle.OperatorRoutes(wsFixtureRoutes))
 	return &wsFixture{st: st, h: h, sess: sess.ID,
-		tool: &Workspace{Manager: lifecycle.New(h.D, st, l, nil), ExecDefault: 10 * time.Second, ExecMax: 20 * time.Second}}
+		tool: &Workspace{Manager: m, ExecDefault: 10 * time.Second, ExecMax: 20 * time.Second}}
+}
+
+// wsFixtureRoutes are the operator routes of every workspace fixture.
+var wsFixtureRoutes = map[string]config.EgressRoute{
+	"pypi":       {URL: "https://pypi.org/"},
+	"pypi-files": {URL: "https://files.pythonhosted.org/"},
+	"npm":        {URL: "https://registry.npmjs.org/"},
+	"weather":    {URL: "https://weather.example/"},
+	"crm":        {URL: "https://crm.example/"},
 }
 
 // runCtx is a run of user with the given grant. root is the run tree's root

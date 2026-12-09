@@ -458,6 +458,7 @@ func (s *Server) buildSubRunPrompt(ctx context.Context, def config.AgentDef, nam
 	// bindings the team design is built on did not resolve at all.
 	systemExtra, prompt = s.composeCallerText(ctx, memInject{
 		Tenant: parentIdentity.TenantID, UserID: parentIdentity.UserID, AgentName: name,
+		ACL: parentPolicy.ACL,
 	}, values, dataSlots, systemExtra, prompt, systemAuthored, inputAuthored)
 	// The spawn's untrusted inputs join the segments HERE, after the caller's
 	// text is composed: they are data, so no placeholder in them is expanded,

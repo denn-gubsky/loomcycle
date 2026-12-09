@@ -49,6 +49,10 @@ func (s *Surface) prepareFeeds(ctx context.Context, row store.WorkspaceRow, raw 
 	if err != nil {
 		return nil, dataRefusal(err), false
 	}
+	missing, refusal, ok := s.unresolvedFeedRoutes(ctx, row, feeds)
+	if !ok {
+		return nil, refusal, false
+	}
 	out := make(map[string]fluid.StoredFeed, len(feeds))
 	for name, f := range feeds {
 		if f.MCP != nil {
@@ -62,6 +66,9 @@ func (s *Surface) prepareFeeds(ctx context.Context, row store.WorkspaceRow, raw 
 		if f.Polls() {
 			if !slices.Contains(row.Egress, f.Route) {
 				return nil, workspaceRefusal("no_route", fmt.Sprintf("feed %s: workspace %q holds no route %q; a route feed uses only the routes its workspace was opened with", name, row.Name, f.Route)), false
+			}
+			if reason, ok := missing[f.Route]; ok {
+				return nil, workspaceRefusal("no_route", fmt.Sprintf("feed %s: %s", name, reason)), false
 			}
 			out[name] = fluid.StoredFeed{Feed: f, Source: fluid.FeedSource{Route: f.Route}}
 			continue
@@ -106,6 +113,28 @@ func (s *Surface) prepareMCPFeed(ctx context.Context, name string, f fluid.Feed)
 		src.ACL = &fluid.FeedACLSubject{TenantID: s.TenantID, ID: s.ID, Groups: slices.Clone(s.Groups), TokenDefID: s.TokenDefID, Class: s.Class}
 	}
 	return src, tools.Result{}, true
+}
+
+// unresolvedFeedRoutes is, for the routes feeds poll that row holds, why
+// each that reaches no route now does not (G43): a feed on a name that
+// reaches nothing is refused at declaration, with the reason its every
+// fetch would fail with, rather than stored to fail later. It asks the
+// resolution the feed's requests go through (Manager.UnresolvedRoutes).
+func (s *Surface) unresolvedFeedRoutes(ctx context.Context, row store.WorkspaceRow, feeds map[string]fluid.Feed) (map[string]string, tools.Result, bool) {
+	var names []string
+	for _, f := range feeds {
+		if f.Polls() && slices.Contains(row.Egress, f.Route) && !slices.Contains(names, f.Route) {
+			names = append(names, f.Route)
+		}
+	}
+	if len(names) == 0 || s.Workspace == nil || s.Workspace.Manager == nil {
+		return nil, tools.Result{}, true
+	}
+	missing, err := s.Workspace.Manager.UnresolvedRoutes(ctx, row.TenantID, row.OwnerKind == store.WorkspaceOwnerPrincipal, names)
+	if err != nil {
+		return nil, workspaceRefusal("failed", "the feeds' routes could not be checked: "+err.Error()), false
+	}
+	return missing, tools.Result{}, true
 }
 
 // mergeFeeds is the stored set next makes of cur: a feed declared again as

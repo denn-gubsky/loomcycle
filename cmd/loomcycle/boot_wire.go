@@ -339,6 +339,9 @@ func (b *boot) bindStoreToTools() {
 		b.surfaceTool.Channels = b.channelTool
 		b.surfaceTool.Bus = b.channelBus
 		b.wireWorkspaceEgress()
+		// AgentDef create and fork warn on a workspace.egress name that
+		// reaches no route, resolved as a request out would be (G43).
+		b.agentDefTool.Routes = b.workspaces
 		// File reaches workspaces by reference (RFC GW P2) through the same
 		// bookkeeping, so the same pin and grant hold.
 		b.fileTool.Workspaces = b.workspaces

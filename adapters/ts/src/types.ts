@@ -7093,6 +7093,10 @@ export interface AgentDefRowResponse {
   /** The def_ids a create with `retire_others: true` retired (empty when
    *  there were none). Absent unless `retire_others` was set. */
   retired_others?: string[];
+  /** On `create` / `fork`: advice the definition was stored with, such as a
+   *  `workspace.egress` name that is no route for your tenant yet. Never a
+   *  refusal; absent when there is none. */
+  warnings?: string[];
   /** True on a get/list row of the shared tier (a definition made with no
    *  tenant): a non-admin token may read and fork it but not retire or promote it.
    *  Absent on your own tenant's rows, and for a caller whose own tenant is the

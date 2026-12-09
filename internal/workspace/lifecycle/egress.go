@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -79,42 +80,26 @@ func (m *Manager) SetTenantRoutes(st TenantRouteStore, hosts []string) {
 
 // Egress answers one request a ready workspace's session sent out: the
 // dispatcher's EgressFunc. The grant is the workspace's own: its tenant,
-// user and owner run for the credential, and the routes named on its row.
-// A name is the operator's route when there is one (plan O14: it wins a
-// name a tenant also took), else, with tenant routes on, the workspace's
-// own tenant's route of that name, checked again here as at its creation.
-// A name that is neither is left out, so the proxy refuses it as a route the
-// workspace does not hold. A workspace opened over the MCP server uses only
-// operator routes on workspace.mcp.egress.
+// user and owner run for the credential, and the routes named on its row as
+// routesFor resolves them now. A name on the row that reaches no route is
+// refused with routesFor's reason, which says whether no route of that name
+// exists or the route may not be used (G43); a name not on the row is left
+// to the proxy, which refuses it as a route the workspace does not hold.
 func (m *Manager) Egress(ctx context.Context, row store.WorkspaceRow, req egress.Request) (*egress.Response, error) {
 	if m.proxy == nil {
 		return nil, &egress.Refusal{Status: http.StatusForbidden, Reason: "this runtime sends no workspace request out (no egress is configured)"}
 	}
 	g := egress.Grant{TenantID: row.TenantID, UserID: row.UserID, RunID: row.OwnerRunID, WorkspaceID: row.ID}
 	principal := row.OwnerKind == store.WorkspaceOwnerPrincipal
-	var tenantNames []string
-	for _, name := range row.Egress {
-		// A workspace opened over the MCP server (RFC GW D35) uses only the
-		// routes of workspace.mcp.egress as the operator has it now (P4
-		// plan O28), whatever its row was opened with.
-		if principal && !slices.Contains(m.principalEgress, name) {
-			continue
-		}
-		if rt, ok := m.routes[name]; ok {
-			g.Routes = append(g.Routes, rt)
-		} else if !principal {
-			// Tenant routes are a run's: a session's workspace uses only
-			// the operator's (P4 plan O28).
-			tenantNames = append(tenantNames, name)
-		}
+	routes, missing, err := m.routesFor(ctx, row.TenantID, principal, row.Egress)
+	if err != nil {
+		// A store fault refuses the request: nothing goes out on a guess.
+		return nil, &egress.Refusal{Status: http.StatusForbidden, Reason: "the tenant's egress routes cannot be read; try again"}
 	}
-	if len(tenantNames) > 0 && m.tenantRoutes != nil {
-		routes, ref := m.tenantRoutesFor(ctx, row.TenantID, tenantNames, req.Route)
-		if ref != nil {
-			return nil, ref
-		}
-		g.Routes = append(g.Routes, routes...)
+	if reason, ok := missing[req.Route]; ok {
+		return nil, &egress.Refusal{Status: http.StatusForbidden, Reason: reason}
 	}
+	g.Routes = routes
 	credentialed := false
 	for _, rt := range g.Routes {
 		credentialed = credentialed || rt.Credential != ""
@@ -142,34 +127,79 @@ func (m *Manager) Egress(ctx context.Context, row store.WorkspaceRow, req egress
 	return m.proxy.Do(ctx, g, req)
 }
 
-// tenantRoutesFor reads the tenant's routes named on the row: only that
-// tenant's, never another's of the same name. Each is held again to the
-// rules its creation checked (tenant_hosts as the operator has it now, port
-// 443, a credential reference); a route that fails them is refused when it
-// is the one asked for, and otherwise left out (a redirect to it is then
-// refused too). A store fault refuses the request: nothing goes out on a
-// guess.
-func (m *Manager) tenantRoutesFor(ctx context.Context, tenantID string, names []string, asked string) ([]egress.Route, *egress.Refusal) {
+// UnresolvedRoutes says, for each of names that reaches no route for a
+// workspace of tenantID now, why: the reason a request through it would be
+// refused with (G43). principal is a workspace opened over the MCP server.
+// It is routesFor, the resolution Egress makes at each request, so what an
+// open, a feed declaration or an AgentDef answer is told cannot drift from
+// what a request meets. A store fault is an error: the caller refuses
+// rather than guess.
+func (m *Manager) UnresolvedRoutes(ctx context.Context, tenantID string, principal bool, names []string) (map[string]string, error) {
+	_, missing, err := m.routesFor(ctx, tenantID, principal, names)
+	return missing, err
+}
+
+// errTenantRoutesUnreadable: the store could not list the tenant's routes.
+var errTenantRoutesUnreadable = errors.New("the tenant's egress routes cannot be read; try again")
+
+// routesFor resolves names as a workspace of tenantID holds them now: the
+// routes they reach (the operator's first, in names' order), and for each
+// name that reaches none, why. A name is the operator's route when there is
+// one (plan O14: it wins a name a tenant also took), else, with tenant
+// routes on, the tenant's own route of that name, held again to the rules
+// its creation checked (tenant_hosts as the operator has it now, port 443, a
+// credential reference). Only tenantID's rows are read, so another tenant's
+// route of that name reads exactly as no route at all. A workspace opened
+// over the MCP server (RFC GW D35) uses only the operator's routes on
+// workspace.mcp.egress as the operator has it now (P4 plan O28), never a
+// tenant's.
+func (m *Manager) routesFor(ctx context.Context, tenantID string, principal bool, names []string) ([]egress.Route, map[string]string, error) {
+	var routes []egress.Route
+	missing := map[string]string{}
+	var tenantNames []string
+	for _, name := range names {
+		rt, operator := m.routes[name]
+		switch {
+		case principal && !slices.Contains(m.principalEgress, name):
+			missing[name] = fmt.Sprintf("route %q is not on the operator's workspace.mcp.egress, the only routes a workspace opened over the MCP server may use", name)
+		case operator:
+			routes = append(routes, rt)
+		case principal:
+			missing[name] = fmt.Sprintf("no route named %q exists: it is no operator route (workspace.egress.routes), and a workspace opened over the MCP server uses operator routes only", name)
+		case m.tenantRoutes == nil:
+			missing[name] = fmt.Sprintf("no route named %q exists: it is no operator route (workspace.egress.routes), and tenant routes are off (workspace.egress.tenant_routes); the operator adds the route, or turns tenant routes on so the tenant can create it", name)
+		default:
+			tenantNames = append(tenantNames, name)
+		}
+	}
+	if len(tenantNames) == 0 {
+		return routes, missing, nil
+	}
 	rows, err := m.tenantRoutes.EgressRouteDefList(ctx, tenantID)
 	if err != nil {
 		m.log.Warn("cannot read the tenant's egress routes", "tenant", tenantID, "err", err)
-		return nil, &egress.Refusal{Status: http.StatusForbidden, Reason: "the tenant's egress routes cannot be read; try again"}
+		return nil, nil, errTenantRoutesUnreadable
 	}
-	var out []egress.Route
+	found := map[string]bool{}
 	for _, r := range rows {
-		if r.TenantID != tenantID || !slices.Contains(names, r.Name) {
+		if r.TenantID != tenantID || !slices.Contains(tenantNames, r.Name) {
 			continue
 		}
+		found[r.Name] = true
 		rt, reason := m.tenantRoute(r)
 		if reason != "" {
-			if r.Name == asked {
-				return nil, &egress.Refusal{Status: http.StatusForbidden, Reason: fmt.Sprintf("route %q: %s", r.Name, reason)}
-			}
+			// Left out of the grant, so a redirect to it is refused too.
+			missing[r.Name] = fmt.Sprintf("route %q: %s", r.Name, reason)
 			continue
 		}
-		out = append(out, rt)
+		routes = append(routes, rt)
 	}
-	return out, nil
+	for _, name := range tenantNames {
+		if !found[name] {
+			missing[name] = fmt.Sprintf("no route named %q exists: it is no operator route (workspace.egress.routes), and this tenant has no route of that name; a tenant operator creates it with EgressRouteDef, or the operator adds it", name)
+		}
+	}
+	return routes, missing, nil
 }
 
 // tenantRoute is a stored tenant route as the proxy takes it, or the reason

@@ -62,9 +62,10 @@ reaches you on `@<workspace>/input`, with your next turn.
 At most 8 feeds a surface (the operator's `workspace.surface.max_feeds`); a
 picked value at most 16 KiB. Refusals: `invalid_feed`, `too_many_feeds`,
 `not_granted` (a channel you may not read, or a tool that is not one of
-your feed tools), `no_route` (a route the workspace was not opened with),
-`no_tool` (no such tool on a server your tenant sees), `destructive`,
-`feeds_off`. Nothing is stored when any feed is refused.
+your feed tools), `no_route` (a route the workspace was not opened with,
+or no route of that name exists now), `no_tool` (no such tool on a server
+your tenant sees), `destructive`, `feeds_off`. Nothing is stored when any
+feed is refused.
 
 ## Examples
 

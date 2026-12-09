@@ -438,7 +438,7 @@ A channel feed needs something to publish. A **route feed** needs nothing: the r
 
 **Declaring.** A feed has one source: `channel`, or `route` with `path` and `every_s`. `pick`, `into`, `append` and `stale_after_s` work as for a channel feed.
 
-- **`route`** names a route the workspace was opened with (its `egress`). Any other is refused `no_route`, whatever the operator's route table holds: the workspace's grant is the feed's grant, and a feed adds no way out.
+- **`route`** names a route the workspace was opened with (its `egress`). Any other is refused `no_route`, whatever the operator's route table holds: the workspace's grant is the feed's grant, and a feed adds no way out. A name the workspace holds that is no route now (it was removed after the workspace opened) is refused `no_route` too, saying so, rather than stored to fail at every fetch; a feed whose route goes away later records `no route named "<name>" exists: …` as its status.
 - **`path`** is the rest of the URL under the route, with its query: no leading `/`, no `://`, no spaces or control characters, no `.` or `..` segment, at most 2048 bytes. The request stays under the route's URL, as a session's request does.
 - **`every_s`** is how often, from the operator's floor `workspace.surface.feed_min_interval_s` (default 10) to 86400.
 - **`stale_after_s`** defaults to three intervals.

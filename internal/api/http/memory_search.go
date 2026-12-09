@@ -295,11 +295,12 @@ func (s *Server) handleMemorySearch(w http.ResponseWriter, r *http.Request) {
 		legPlan, sq.Documents = plan, plan.Leg()
 		filterEcho = plan.FilterEcho()
 	}
-	// The access checks below, asked by the backend over its candidate pool
-	// before dedup, the rerank and the trim: a merge dedup copies a dropped row's
-	// key and text into the row it keeps, so a check made only afterwards would
-	// pass a denied document's text inside a readable hit. The checks after the
-	// search stay, for a backend that cannot apply this one.
+	// The access checks below, asked by the backend over each store leg's list
+	// before the fusion, dedup, the rerank and the trim: a merge dedup copies a
+	// dropped row's key and text into the row it keeps, so a check made only
+	// afterwards would pass a denied document's text inside a readable hit, and
+	// a fused score taken over hidden rows would say they ranked above it. The
+	// checks after the search stay, for a backend that cannot apply this one.
 	sq.Withhold = func(_ context.Context, scope store.MemoryScope, scopeID string, keys []string) (map[string]bool, error) {
 		if legPlan != nil && scope == legScope && scopeID == legStoreScopeID {
 			return builtin.UnreadableDocumentKeys(legCtx, docs, scope, scopeID, keys)

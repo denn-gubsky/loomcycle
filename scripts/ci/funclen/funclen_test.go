@@ -56,7 +56,7 @@ var allowlist = map[string]allowed{
 	"internal/tools/builtin/document_editions.go Document.reimportMD": {463, "logic", "P5"},
 	"internal/tools/builtin/document_ontology.go parseOntology":       {337, "logic", "P5"},
 	"internal/tools/builtin/context.go Context.execSelf":              {419, "logic", "P5"},
-	"internal/tools/builtin/memory.go Memory.execRecall":              {344, "logic", "P5"},
+	"internal/tools/builtin/memory.go Memory.execRecall":              {339, "logic", "P5"},
 	"internal/memory/eval/extraction_fixtures.go ExtractionFixture":   {311, "fixture", "D3"},
 }
 

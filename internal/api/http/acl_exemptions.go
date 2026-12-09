@@ -11,6 +11,8 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authgate/identity"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -26,6 +28,12 @@ import (
 //   - D3: joining a group an exemption names lifts that list for the member as
 //     surely as retiring it, so it asks `retire def:acl/<list>` like leaving a
 //     group that carries the list does (aclGroupLock), on the same callers.
+//     An invite names groups too: its issue asks the same, and its redemption,
+//     which no operator stands behind, keeps the user out of such a group when
+//     the list is locked, as an identity provider's sync does.
+//   - An exemption names groups that exist (stored or config-declared), and an
+//     identity provider's sync never provisions a group under a name one
+//     lists: otherwise whoever makes the group first decides who is exempt.
 
 // aclResolveList is the list a binding in tenant to name reaches, read the
 // way the engine reads it (config first, then the tenant's live row, then
@@ -222,7 +230,7 @@ func (l *unattendedLocks) keepsOut(ctx context.Context, names []string) (string,
 // would lift a locked list (auth_join_kept_out_locked).
 func (s *Server) recordJoinKeptOut(ctx context.Context, tenant, subject, by, group, list string) {
 	reason := "membership of group " + group + " not added: an exemption from list " + list + " names it, and the list is locked against retiring"
-	slog.WarnContext(ctx, "auth: a sync left a user out of a group exempt from a locked list", "tenant", tenant, "subject", subject,
+	slog.WarnContext(ctx, "auth: an unattended join left a user out of a group exempt from a locked list", "tenant", tenant, "subject", subject,
 		"group", group, "list", list, "by", by)
 	if s.tokenAudit == nil {
 		return
@@ -240,26 +248,14 @@ func (s *Server) recordJoinKeptOut(ctx context.Context, tenant, subject, by, gro
 // is what an operator who mistyped one would want to learn from explain.
 func (s *Server) aclDanglingExemptions(ctx context.Context, tenant string, bindings []authz.Binding) ([]map[string]any, error) {
 	var out []map[string]any
-	known := map[string]bool{}
-	loaded := false
+	var known map[string]bool
 	for _, b := range bindings {
 		for _, g := range b.ExceptGroups {
-			if !loaded {
-				graph, err := s.store.GroupGraph(ctx, tenant)
-				if err != nil {
+			if known == nil {
+				var err error
+				if known, err = s.aclKnownGroups(ctx, tenant); err != nil {
 					return nil, err
 				}
-				for name := range graph {
-					known[name] = true
-				}
-				if static := s.aclStatic(); static != nil {
-					for _, sg := range static.Groups {
-						if sg.Tenant == tenant {
-							known[sg.Name] = true
-						}
-					}
-				}
-				loaded = true
 			}
 			if !known[g] {
 				out = append(out, map[string]any{"binding_id": b.ID, "acl": b.ACL, "group": g})
@@ -283,7 +279,7 @@ func (s *Server) aclSimulateLists(ctx context.Context, tenant string, in *authz.
 		}
 		a, found, err := s.aclResolveList(ctx, tenant, b.ACL)
 		if err != nil {
-			r := aclFail(http.StatusServiceUnavailable, "authz_subject", "the draft binding's list could not be read")
+			r := aclFail(http.StatusServiceUnavailable, "acl_unavailable", "the draft binding's list could not be read; retry")
 			return &r
 		}
 		if found {
@@ -309,4 +305,209 @@ func (s *Server) explainDanglingExemptions(ctx context.Context, tenant string, e
 	if len(dangling) > 0 {
 		out["dangling_exemptions"] = dangling
 	}
+}
+
+// aclKnownGroups is every group name tenant has, stored or config-declared.
+func (s *Server) aclKnownGroups(ctx context.Context, tenant string) (map[string]bool, error) {
+	graph, err := s.store.GroupGraph(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(graph))
+	for name := range graph {
+		known[name] = true
+	}
+	if static := s.aclStatic(); static != nil {
+		for _, sg := range static.Groups {
+			if sg.Tenant == tenant {
+				known[sg.Name] = true
+			}
+		}
+	}
+	return known, nil
+}
+
+// aclExemptGroupsExist refuses a binding whose except_groups names a group
+// tenant does not have (400 except_group_not_found). Such a name exempts
+// nobody today, and whoever creates the group first would decide who is
+// exempt; the operator creates the group, then the exemption. A group deleted
+// later leaves a dangling name, which explain flags and which an identity
+// provider's sync will not provision (aclDropExemptGroupClaims).
+func (s *Server) aclExemptGroupsExist(ctx context.Context, tenant string, names []string) *aclReply {
+	if len(names) == 0 {
+		return nil
+	}
+	known, err := s.aclKnownGroups(ctx, tenant)
+	if err != nil {
+		slog.ErrorContext(ctx, "authz: the groups an exemption names could not be read", "tenant", tenant, "err", err)
+		r := aclFail(http.StatusServiceUnavailable, "acl_unavailable", "the groups could not be looked up; retry")
+		return &r
+	}
+	var missing []string
+	for _, g := range names {
+		if !known[strings.TrimSpace(g)] {
+			missing = append(missing, g)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	r := aclFail(http.StatusBadRequest, "except_group_not_found", fmt.Sprintf(
+		"except_groups names %s, which no group of the tenant has: create the group first", strings.Join(missing, ", ")))
+	return &r
+}
+
+// aclAuditFloorExemption records a stored binding that exempts a group every
+// new user joins: it then exempts every user a gate provisions, which an
+// operator rarely means. The write stands (a deployment may mean it); this is
+// the stored twin of the load warning (config floorExemptionWarnings).
+func (s *Server) aclAuditFloorExemption(ctx context.Context, tenant string, row store.AclBindingRow) {
+	floor := s.cfg().ResolvedAuth.FloorGroups()
+	for _, g := range row.ExceptGroups {
+		where, ok := floor[g]
+		if !ok {
+			continue
+		}
+		reason := fmt.Sprintf("binding %s exempts %q, a group new users join (%s): every user those provision is exempt from %q",
+			row.BindingID, g, strings.Join(where, ", "), row.ACLName)
+		slog.WarnContext(ctx, "authz: a binding exempts a group every new user joins", "tenant", tenant, "binding", row.BindingID,
+			"acl", row.ACLName, "group", g)
+		if s.tokenAudit == nil {
+			continue
+		}
+		p, _ := auth.PrincipalFromContext(ctx)
+		if err := s.tokenAudit.Record(audit.Event{Action: "binding_exempts_floor_group", ActorTenant: p.TenantID, ActorSubject: p.Subject,
+			ActorTokenSuffix: p.TokenSuffix, TargetTenant: tenant, TargetName: "def:acl/" + row.ACLName, AuthReason: reason}); err != nil {
+			slog.ErrorContext(ctx, "authz: audit write failed", "err", err)
+		}
+	}
+}
+
+// aclInviteJoinLock holds an invite's groups to D3 where the caller is known,
+// at issue: each group outside the gate's floor asks what adding the member
+// on the group route asks (aclGroupJoinLock), and the first refusal is
+// written. A floor group is not asked, as on every other path.
+func (s *Server) aclInviteJoinLock(w http.ResponseWriter, ctx context.Context, g PasswordGateSettings, tenant string, groups []string) bool {
+	floor := floorOf(&g).groups
+	for _, name := range groups {
+		if slices.Contains(floor, name) {
+			continue
+		}
+		if r := s.aclGroupJoinLock(ctx, tenant, name); r != nil {
+			writeACLReply(w, *r)
+			return false
+		}
+	}
+	return true
+}
+
+// inviteJoinKeptOut reports whether a redemption leaves subject out of group
+// (D3). An exemption, or the lock on its list, may have appeared since the
+// invite was issued, and no operator stands behind the redemption: it treats
+// the join as an identity provider's sync does (unattendedLocks.keepsOut,
+// audited). A floor group is not checked. A fault keeps the user out: the
+// redemption then grants less than the invite named, never more.
+func (s *Server) inviteJoinKeptOut(ctx context.Context, g PasswordGateSettings, inv store.AuthInviteRow, subject, group string) bool {
+	if slices.Contains(floorOf(&g).groups, group) {
+		return false
+	}
+	lists, err := s.aclGroupExemptionLists(ctx, inv.TenantID, group)
+	if err == nil && len(lists) == 0 {
+		return false
+	}
+	var locks *unattendedLocks
+	if err == nil {
+		locks, err = s.unattendedLocks(ctx, inv.TenantID, subject)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "auth: an invite's exemption check failed; the user is left out of the group", "tenant", inv.TenantID,
+			"subject", subject, "group", group, "err", err)
+		return true
+	}
+	list, ok := locks.keepsOut(ctx, lists)
+	if ok {
+		s.recordJoinKeptOut(ctx, inv.TenantID, subject, "invite:"+inv.InviteID, group, list)
+	}
+	return ok
+}
+
+// aclExemptGroupNames is every group name a live binding of tenant (stored or
+// config-declared) exempts.
+func (s *Server) aclExemptGroupNames(ctx context.Context, tenant string) (map[string]bool, error) {
+	rows, err := s.store.AclBindingList(ctx, tenant, false)
+	if err != nil {
+		return nil, fmt.Errorf("bindings: %w", err)
+	}
+	names := map[string]bool{}
+	for _, row := range rows {
+		for _, g := range row.ExceptGroups {
+			names[g] = true
+		}
+	}
+	for _, b := range s.aclStatic().BindingsIn(tenant) {
+		for _, g := range b.ExceptGroups {
+			names[g] = true
+		}
+	}
+	return names, nil
+}
+
+// aclDropExemptGroupClaims takes out of a sync plan every group it would
+// provision under a name an exemption lists, and the join to it. The name
+// comes from the provider, which a user may sway: provisioning it would let
+// that user claim a dangling exemption (a mistyped name, one written before
+// its group, or a deleted group's). Whether the list is locked does not
+// matter here: a group no one made is no operator's choice. Audited
+// auth_exempt_group_not_provisioned. Joins to groups that exist are left to
+// the keep-out (unattendedLocks.keepsOut).
+func (s *Server) aclDropExemptGroupClaims(ctx context.Context, gate, tenant, subject string, plan identity.Plan) (identity.Plan, error) {
+	if len(plan.Create) == 0 {
+		return plan, nil
+	}
+	exempt, err := s.aclExemptGroupNames(ctx, tenant)
+	if err != nil {
+		return plan, err
+	}
+	kept := make([]identity.Group, 0, len(plan.Create))
+	for _, c := range plan.Create {
+		if !exempt[c.Name] {
+			kept = append(kept, c)
+			continue
+		}
+		plan.Add = slices.DeleteFunc(plan.Add, func(n string) bool { return n == c.Name })
+		s.recordExemptGroupNotProvisioned(ctx, gate, tenant, subject, c.Name)
+	}
+	plan.Create = kept
+	return plan, nil
+}
+
+func (s *Server) recordExemptGroupNotProvisioned(ctx context.Context, gate, tenant, subject, group string) {
+	reason := "group " + group + " not provisioned and not joined: an exemption names it, and a sync does not make a group under such a name"
+	slog.WarnContext(ctx, "auth: a sync did not provision a group an exemption names", "gate", gate, "tenant", tenant,
+		"subject", subject, "group", group)
+	if s.tokenAudit == nil {
+		return
+	}
+	if err := s.tokenAudit.Record(audit.Event{
+		Action: "auth_exempt_group_not_provisioned", AuthGate: gate, ActorSubject: "gate:" + gate, TargetTenant: tenant,
+		TargetSubject: subject, TargetName: "group:" + group, AuthReason: reason,
+	}); err != nil {
+		slog.ErrorContext(ctx, "auth: audit write failed", "err", err)
+	}
+}
+
+// explainApplied is the applied bindings an explain answer carries. A caller
+// the list-read gate does not admit gets them without except_groups: those
+// name the groups that may pass a deny, which the caller could not otherwise
+// learn (the decision itself is unchanged).
+func explainApplied(applied []authz.Binding, mayReadLists bool) []authz.Binding {
+	if mayReadLists || applied == nil {
+		return applied
+	}
+	out := make([]authz.Binding, len(applied))
+	for i, b := range applied {
+		b.ExceptGroups = nil
+		out[i] = b
+	}
+	return out
 }

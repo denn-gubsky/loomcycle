@@ -63,7 +63,7 @@ var enforcedPairs = map[pairKey][]Site{
 	{"agent", "read"}:  {SiteHTTPRoute, SiteMCPTool},
 	{"agent", "spawn"}: {Proof("TestACLRun_DeniedSpawnIsRefusedAtTheAgentTool")},
 
-	{"volume", "read"}:  {SiteHTTPRoute, Proof("TestNarrowVolumesByACL")},
+	{"volume", "read"}:  {SiteHTTPRoute, SiteGRPCRPC, Proof("TestNarrowVolumesByACL")},
 	{"volume", "write"}: {Proof("TestNarrowVolumesByACL")},
 	// A member's agent definition grants a volume only when the member may
 	// mount it (the member capability ceiling, agentdef_ceiling_member.go).
