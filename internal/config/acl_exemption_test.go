@@ -70,6 +70,11 @@ acls:
   restricted:
     rules:
       - { effect: deny, actions: [read], resources: ["document:tenant:/kb/restricted/**"] }
+groups:
+  everyone:
+    tenant: acme
+  restricted-readers:
+    tenant: acme
 acl_bindings:
   - { acl: restricted, tenant_wide: true, tenant: acme, except_groups: [everyone] }
   - { acl: restricted, tenant_wide: true, tenant: acme, except_groups: [restricted-readers] }
@@ -79,5 +84,31 @@ acl_bindings:
 	}
 	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], `acl_bindings[0]: except_groups names "everyone"`) {
 		t.Errorf("warnings: %q, want one for acl_bindings[0]", c.Warnings)
+	}
+}
+
+// An exemption naming a group no yaml group of the tenant declares exempts
+// nobody unless the store holds the group, which a load cannot see: it warns
+// (a binding create refuses such a name outright).
+func TestResolveACLConfig_WarnsOfAnExemptionNamingAnUndeclaredGroup(t *testing.T) {
+	c, err := loadACL(t, `
+acls:
+  restricted:
+    rules:
+      - { effect: deny, actions: [read], resources: ["document:tenant:/kb/restricted/**"] }
+groups:
+  restricted-readers:
+    tenant: acme
+  elsewhere:
+    tenant: other
+acl_bindings:
+  - { acl: restricted, tenant_wide: true, tenant: acme, except_groups: [restricted-readers] }
+  - { acl: restricted, tenant_wide: true, tenant: acme, except_groups: [elsewhere] }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Warnings) != 1 || !strings.Contains(c.Warnings[0], `acl_bindings[1]: except_groups names "elsewhere", which no yaml group of tenant "acme" declares`) {
+		t.Errorf("warnings: %q, want one for acl_bindings[1]", c.Warnings)
 	}
 }

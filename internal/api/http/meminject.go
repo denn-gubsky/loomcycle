@@ -449,13 +449,72 @@ func truncateAtLineBoundary(s string, maxBytes int) string {
 // agent asked for. A sub-run's ctx here still carries its PARENT's policy, so
 // without this a read-mode parent would stop its child's user root from ever
 // being provisioned.
+//
+// And it stamps the run's access-control set (mi.ACL) as the policy's, the set
+// a document read is checked against. Only an HTTP run has it on ctx already
+// (as its principal's); a trigger-fired run and a resume carry it on mi alone,
+// so without this their reads were checked against no set at all. nil leaves
+// ctx as it is: a sub-agent's ctx already carries its parent's set.
 func (s *Server) docToolCtx(ctx context.Context, mi memInject) context.Context {
 	// Only when there are modes, so every other run's ctx is left exactly as
 	// it was.
 	if len(tools.PolicyOf(ctx).ToolModes) > 0 {
 		ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) { p.ToolModes = nil })
 	}
+	if mi.ACL != nil {
+		ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) { p.ACL = mi.ACL })
+	}
 	return tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: mi.UserID, TenantID: mi.Tenant})
+}
+
+// injectDocs is the Document side the document read check asks which document
+// a memory row belongs to; nil with no SQL Memory, which the check reads as
+// "none can be shown readable" (fail closed) for a caller whose set limits
+// reading.
+func (s *Server) injectDocs() *builtin.Document {
+	if s.sqlMem == nil {
+		return nil
+	}
+	return &builtin.Document{Store: s.store, SqlMem: s.sqlMem}
+}
+
+// withheldDocumentKeys returns the keys among keys, all of the run's user
+// memory scope, that lie in a document the run's set denies it reading — the
+// rule the Memory tool and the off-run memory routes apply (chunk bodies, facts
+// homed in them, derived units; chosen by key). A set that denies no document
+// costs no lookup and withholds nothing.
+//
+// Fails closed without failing the run: when the check cannot be made, every
+// document row is withheld and the rest still renders, as every other fault on
+// this path degrades the prompt rather than refusing the run.
+func (s *Server) withheldDocumentKeys(ctx context.Context, mi memInject, keys []string) map[string]bool {
+	withheld, err := builtin.UnreadableDocumentKeys(s.docToolCtx(ctx, mi), s.injectDocs(), store.MemoryScopeUser, mi.UserID, keys)
+	if err != nil {
+		slog.WarnContext(ctx, "prompt assembly: the document read check failed; document rows withheld",
+			"tenant", mi.Tenant, "agent", mi.AgentName, "err", err)
+		return builtin.DocumentKeys(keys)
+	}
+	return withheld
+}
+
+// dropUnreadableHits is withheldDocumentKeys after a backend search: the
+// backstop for a backend that cannot apply SearchQuery.Withhold. Fails closed
+// the same way.
+func (s *Server) dropUnreadableHits(ctx context.Context, mi memInject, res *meminject.SearchResult) {
+	if err := builtin.DropUnreadableSearchHits(s.docToolCtx(ctx, mi), s.injectDocs(), store.MemoryScopeUser, mi.UserID, res, nil); err != nil {
+		slog.WarnContext(ctx, "prompt assembly: the document read check failed; document rows withheld",
+			"tenant", mi.Tenant, "agent", mi.AgentName, "err", err)
+		builtin.DropDocumentHits(res, nil)
+	}
+}
+
+// searchEntryKeys is the keys of a store search's rows.
+func searchEntryKeys(entries []store.MemorySearchEntry) []string {
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		keys[i] = e.Key
+	}
+	return keys
 }
 
 // ensureUserRootDoc provisions the operator-authored user-root Document from the
@@ -746,11 +805,13 @@ func (s *Server) renderSearchRequest(ctx context.Context, mi memInject) string {
 	if err != nil || len(entries) == 0 {
 		return ""
 	}
+	// The search spans the whole user scope, chunk bodies included.
+	withheld := s.withheldDocumentKeys(ctx, mi, searchEntryKeys(entries))
 	var b strings.Builder
 	for _, e := range entries {
 		// Core blocks are already injected via core_blocks; skip them here so a
 		// query that matches a block isn't rendered twice.
-		if strings.HasPrefix(e.Key, meminject.CoreBlockKeyPrefix) {
+		if strings.HasPrefix(e.Key, meminject.CoreBlockKeyPrefix) || withheld[e.Key] {
 			continue
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", e.Key, renderMemoryValue(e.Value))
@@ -797,6 +858,13 @@ func (s *Server) renderRecalledContext(ctx context.Context, mi memInject) string
 	// tenant's rows into this tenant's prompt.
 	sctx := tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: mi.Tenant})
 	backend := inprocess.New(s.store, s.embedder)
+	// A fact a consolidator homed in a document's chunk is a facts row, so the
+	// document read check applies here as on the Memory tool's recall: asked
+	// over the candidate pool before the ranking and the trim, so a withheld row
+	// takes no top_k slot, and again on what comes back.
+	withhold := func(_ context.Context, _ store.MemoryScope, _ string, keys []string) (map[string]bool, error) {
+		return s.withheldDocumentKeys(ctx, mi, keys), nil
+	}
 
 	var b strings.Builder
 	// FACTS — what is known. Notes ride along with facts here for the same reason
@@ -807,7 +875,9 @@ func (s *Server) renderRecalledContext(ctx context.Context, mi memInject) string
 		QueryText: mi.InitialInput,
 		TopK:      recalledContextFactsTopK,
 		Sources:   []meminject.Source{meminject.SourceFacts, meminject.SourceNotes},
+		Withhold:  withhold,
 	}, meminject.DefaultRankConfig(), meminject.DedupConfig{}); err == nil {
+		s.dropUnreadableHits(ctx, mi, &res)
 		used := 0
 		for _, e := range res.Entries {
 			if strings.HasPrefix(e.Key, meminject.CoreBlockKeyPrefix) {
@@ -830,7 +900,9 @@ func (s *Server) renderRecalledContext(ctx context.Context, mi memInject) string
 		QueryText: mi.InitialInput,
 		TopK:      recalledContextTurnsTopK,
 		Sources:   []meminject.Source{meminject.SourceTraces},
+		Withhold:  withhold,
 	}, meminject.DefaultRankConfig(), meminject.DedupConfig{}); err == nil {
+		s.dropUnreadableHits(ctx, mi, &res)
 		used := 0
 		for _, e := range res.Entries {
 			line := builtin.TraceTurnText(e.Value)
@@ -1071,6 +1143,11 @@ func (s *Server) renderMemoryRefs(ctx context.Context, mi memInject, refs []prom
 	for _, ref := range refs {
 		switch ref.Kind {
 		case promptinject.MemoryKindKey:
+			// A chunk body's key reads as a missing key, as the Memory tool's
+			// get answers it.
+			if s.withheldDocumentKeys(ctx, mi, []string{ref.Arg})[ref.Arg] {
+				continue
+			}
 			entry, err := s.store.MemoryGet(ctx, mi.Tenant, store.MemoryScopeUser, mi.UserID, ref.Arg)
 			if err != nil {
 				continue
@@ -1085,11 +1162,12 @@ func (s *Server) renderMemoryRefs(ctx context.Context, mi memInject, refs []prom
 			if err != nil || len(entries) == 0 {
 				continue
 			}
+			withheld := s.withheldDocumentKeys(ctx, mi, searchEntryKeys(entries))
 			var b strings.Builder
 			for _, e := range entries {
 				// Core blocks already arrive via {{memory:core_blocks}}; a query
 				// that matches one must not render it twice.
-				if strings.HasPrefix(e.Key, meminject.CoreBlockKeyPrefix) {
+				if strings.HasPrefix(e.Key, meminject.CoreBlockKeyPrefix) || withheld[e.Key] {
 					continue
 				}
 				fmt.Fprintf(&b, "- %s: %s\n", e.Key, renderMemoryValue(e.Value))

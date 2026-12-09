@@ -274,6 +274,12 @@ func (m *httpMockConnector) SteerRunContent(context.Context, string, []loop.Prom
 func (m *httpMockConnector) PutInboxFile(context.Context, connector.InboxPutRequest) (connector.InboxPutResult, error) {
 	return connector.InboxPutResult{}, nil
 }
+func (m *httpMockConnector) DownloadRunInboxFile(context.Context, connector.FileDownloadRequest) (*connector.FileDownload, error) {
+	return nil, &connector.FileDownloadError{Kind: connector.FileDownloadNotFound}
+}
+func (m *httpMockConnector) DownloadVolumeFile(context.Context, connector.FileDownloadRequest) (*connector.FileDownload, error) {
+	return nil, &connector.FileDownloadError{Kind: connector.FileDownloadNotFound}
+}
 func (m *httpMockConnector) Calc(context.Context, json.RawMessage) (connector.ToolResult, error) {
 	return connector.ToolResult{}, errors.New("not implemented")
 }

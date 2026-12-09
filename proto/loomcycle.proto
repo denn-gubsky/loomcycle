@@ -164,6 +164,30 @@ service Loomcycle {
   // InvalidArgument (no run_id or name on the first message).
   rpc PutInboxFile(stream PutInboxFileRequest) returns (PutInboxFileResponse);
 
+  // DownloadRunInboxFile streams one file of the inbox of a run the caller
+  // may read (RFC HS P4): the twin of GET /v1/runs/{run_id}/inbox/{path...},
+  // deciding through the same code. Server-streaming: the first message
+  // carries info (what the HTTP headers say) and no data, every later one
+  // a piece of the bytes, in order. Refusals: NotFound (no such run, a run
+  // the caller may not read, or no file at the path), InvalidArgument (the
+  // path is not a plain relative path, or a bad range), OutOfRange (offset
+  // past the end), Unavailable (the file changed while it was read).
+  rpc DownloadRunInboxFile(DownloadRunInboxFileRequest) returns (stream FileDownloadChunk);
+
+  // DownloadVolumeFile streams one file of a named volume after the run
+  // that wrote it has ended (RFC HS S2): the twin of GET /v1/volumes/
+  // {volume}/files/{path...}, deciding through the same code. The volume is
+  // a dynamic volume of the caller's tenant or a static one the operator
+  // opened with downloads: true; only the file's writer and operators may
+  // read it, and everyone else — another user, another tenant, a caller
+  // whose access rules deny read volume:<name> — gets the NotFound a
+  // missing file gets. A token limited to certain agents needs the
+  // volume_files surface. Each download is audited (volume_file_downloaded)
+  // or refused Unavailable (ErrorInfo.reason audit_unavailable).
+  // ResourceExhausted (file_too_large): the file is over
+  // LOOMCYCLE_FILE_MAX_BYTES, the most copied to serve its writer.
+  rpc DownloadVolumeFile(DownloadVolumeFileRequest) returns (stream FileDownloadChunk);
+
   // RetuneRun changes a run's per-run overrides WITHOUT delivering a turn —
   // the gRPC twin of POST /v1/runs/{run_id}/retune.
   //
@@ -1834,6 +1858,57 @@ message PutInboxFileResponse {
   int64 bytes = 3;
   string sha256 = 4;
   string media_type = 5;
+}
+
+// DownloadRunInboxFileRequest names one file of a run's inbox.
+message DownloadRunInboxFileRequest {
+  string run_id = 1;
+  // Relative to the inbox (documents/a.pdf); a volume:inbox: reference is
+  // not taken here — strip the prefix.
+  string path = 2;
+  // A byte range, HTTP Range's counterpart: offset bytes skipped, then at
+  // most length bytes (0 = to the end). The info always describes the
+  // whole file.
+  int64 offset = 3;
+  int64 length = 4;
+}
+
+// DownloadVolumeFileRequest names one file of a named volume.
+message DownloadVolumeFileRequest {
+  string volume = 1;
+  // Relative to the volume's root (board/minutes.pdf).
+  string path = 2;
+  // As DownloadRunInboxFileRequest's.
+  int64 offset = 3;
+  int64 length = 4;
+}
+
+// FileDownloadChunk is one message of a download stream: info on the first
+// only, data on every later one.
+message FileDownloadChunk {
+  FileDownloadInfo info = 1;
+  bytes data = 2;
+}
+
+// FileDownloadInfo is what the HTTP download's headers say of the file.
+message FileDownloadInfo {
+  // The file's base name (Content-Disposition).
+  string name = 1;
+  // The type it is served as: one a browser never runs, else
+  // application/octet-stream (Content-Type).
+  string media_type = 2;
+  // The whole file's size and hex sha256 (X-Loomcycle-SHA256), whatever
+  // range is sent.
+  int64 size = 3;
+  string sha256 = 4;
+  // The producer the runtime recorded for these bytes, or "unknown"
+  // (X-Loomcycle-Origin).
+  string origin = 5;
+  // Unix nanoseconds of the file's last change (Last-Modified).
+  int64 modified_at = 6;
+  // The range the data messages carry: offset, and length in bytes.
+  int64 offset = 7;
+  int64 length = 8;
 }
 
 // CancelTurnRequest stops the current turn of a live interactive run (RFC BH).

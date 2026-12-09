@@ -3484,6 +3484,115 @@ class LoomcycleClient:
             "media_type": resp.media_type,
         }
 
+    async def download_run_inbox_file(
+        self,
+        run_id: str,
+        path: str,
+        *,
+        offset: int = 0,
+        length: int = 0,
+    ) -> Mapping[str, Any]:
+        """Download one file of a run's inbox (RFC HS P4; mirror of
+        ``GET /v1/runs/{run_id}/inbox/{path}``, over the server-streaming
+        ``DownloadRunInboxFile`` RPC). ``path`` is relative to the inbox
+        (``documents/a.pdf``) or the File tool's reference
+        (``volume:inbox:documents/a.pdf``).
+
+        Returns ``{data, name, media_type, size, sha256, origin,
+        modified_at, offset, length}``: ``data`` the bytes, the rest what the
+        HTTP download's headers say (``media_type`` is never a type a
+        browser runs; ``origin`` is ``"unknown"`` when no record vouches for
+        the bytes; ``size`` and ``sha256`` are the whole file's).
+        ``offset``/``length`` ask for a byte range (``length`` 0 = to the
+        end), HTTP Range's counterpart.
+
+        Any caller who may read the run; anyone else, and a missing file,
+        is NotFound. Use :meth:`iter_run_inbox_file` to receive a large file
+        piece by piece."""
+        return await _collect_download(self.iter_run_inbox_file(run_id, path, offset=offset, length=length))
+
+    def iter_run_inbox_file(
+        self,
+        run_id: str,
+        path: str,
+        *,
+        offset: int = 0,
+        length: int = 0,
+    ) -> AsyncIterator[Mapping[str, Any]]:
+        """:meth:`download_run_inbox_file` as it arrives: first one dict
+        with the file's info (no ``data``), then ``{"data": bytes}`` for each
+        piece in order. Consume with ``async for``."""
+        req = pb.DownloadRunInboxFileRequest(
+            run_id=run_id, path=_strip_volume_prefix("inbox", path), offset=offset, length=length
+        )
+        return self._drive_download(self._stub.DownloadRunInboxFile(req, metadata=self._auth_metadata()))
+
+    async def download_volume_file(
+        self,
+        volume: str,
+        path: str,
+        *,
+        offset: int = 0,
+        length: int = 0,
+    ) -> Mapping[str, Any]:
+        """Download one file of a named volume after the run that wrote it
+        has ended (RFC HS; mirror of ``GET /v1/volumes/{volume}/files/{path}``,
+        over the server-streaming ``DownloadVolumeFile`` RPC). ``path`` is
+        relative to the volume's root (``board/minutes.pdf``) or the volume
+        reference the File tool and the ``file_stored`` event name
+        (``volume:docs:board/minutes.pdf``). Returns what
+        :meth:`download_run_inbox_file` returns.
+
+        The volume is a dynamic volume of your tenant, or a static one the
+        operator opened with ``downloads: true``. Only the file's writer (the
+        user whose run kept, copied or rendered it there, or who uploaded
+        it) and operators may download it; for anyone else — another user,
+        another tenant, a volume your access rules deny — it is NotFound,
+        the same as a missing file. Needs ``runs:read``; a token limited to
+        certain agents also needs the ``volume_files`` surface
+        (PermissionDenied otherwise). Each download is audited; when the
+        record cannot be written it is refused Unavailable. A file over
+        ``LOOMCYCLE_FILE_MAX_BYTES`` is ResourceExhausted for its writer
+        (an operator can download it)."""
+        return await _collect_download(self.iter_volume_file(volume, path, offset=offset, length=length))
+
+    def iter_volume_file(
+        self,
+        volume: str,
+        path: str,
+        *,
+        offset: int = 0,
+        length: int = 0,
+    ) -> AsyncIterator[Mapping[str, Any]]:
+        """:meth:`download_volume_file` as it arrives, as
+        :meth:`iter_run_inbox_file` yields."""
+        req = pb.DownloadVolumeFileRequest(
+            volume=volume, path=_strip_volume_prefix(volume, path), offset=offset, length=length
+        )
+        return self._drive_download(self._stub.DownloadVolumeFile(req, metadata=self._auth_metadata()))
+
+    async def _drive_download(self, stream: grpc.aio.UnaryStreamCall) -> AsyncIterator[Mapping[str, Any]]:
+        """Consume a download stream: the info, then the data pieces.
+        Translates gRPC errors to typed exceptions on the way out."""
+        try:
+            async for chunk in stream:
+                if chunk.HasField("info"):
+                    i = chunk.info
+                    yield {
+                        "name": i.name,
+                        "media_type": i.media_type,
+                        "size": i.size,
+                        "sha256": i.sha256,
+                        "origin": i.origin,
+                        "modified_at": i.modified_at,
+                        "offset": i.offset,
+                        "length": i.length,
+                    }
+                else:
+                    yield {"data": chunk.data}
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+
     async def retune_run(
         self,
         run_id: str,
@@ -5047,6 +5156,28 @@ def _resolver_matrix_to_dict(resp: "pb.ResolverMatrixResponse") -> Mapping[str, 
             for pid, p in resp.providers.items()
         },
     }
+
+
+def _strip_volume_prefix(volume: str, path: str) -> str:
+    """A volume reference (``volume:<volume>:<path>``) as the path the
+    download takes; any other path as given."""
+    prefix = f"volume:{volume}:"
+    return path[len(prefix) :] if path.startswith(prefix) else path
+
+
+async def _collect_download(pieces: AsyncIterator[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """A download stream gathered into one dict: the info plus ``data``."""
+    out: dict = {}
+    data = bytearray()
+    async for piece in pieces:
+        if "data" in piece:
+            data.extend(piece["data"])
+        else:
+            out.update(piece)
+    if not out:
+        raise LoomcycleError("download: the stream ended before the file's info")
+    out["data"] = bytes(data)
+    return out
 
 
 def _run_state_event_to_dict(e: "pb.RunStateEvent") -> Mapping[str, Any]:

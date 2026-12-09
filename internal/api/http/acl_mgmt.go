@@ -1345,6 +1345,9 @@ func (s *Server) aclBindingCreate(ctx context.Context, focus string, req binding
 	if r := s.aclExemptionOnAllowList(ctx, tenant, req); r != nil {
 		return *r
 	}
+	if r := s.aclExemptGroupsExist(ctx, tenant, req.ExceptGroups); r != nil {
+		return *r
+	}
 	// The binding's id is the store's to choose: the intent names the list,
 	// whom it binds and whom it exempts (RFC HT D9).
 	target := req.ACL + "@" + req.SubjectKind + ":" + req.SubjectID
@@ -1362,6 +1365,7 @@ func (s *Server) aclBindingCreate(ctx context.Context, focus string, req binding
 		return aclStoreError(err, "acl_binding")
 	}
 	s.aclPublished(ctx, tenant, "binding_written", row.BindingID)
+	s.aclAuditFloorExemption(ctx, tenant, row)
 	return aclCreated(row)
 }
 
@@ -1757,13 +1761,16 @@ func (s *Server) authzExplain(ctx context.Context, focus string, req authzEvalua
 		return authzRequestReply("", err)
 	}
 	ex := eff.Explain(areq)
-	out := map[string]any{"decision": decisionWire(ctx, ex.Decision), "traces": ex.Traces, "missing_acls": ex.Missing, "applied_bindings": ex.Applied, "groups": eff.Subject.Groups}
-	if len(ex.Exempted) > 0 {
+	// The notes name lists and where they are stored, and an exemption names
+	// the groups that may pass a deny, which a member could not otherwise
+	// learn: only a caller the list-read gate admits gets them.
+	mayRead := s.aclCallerMayReadLists(ctx)
+	out := map[string]any{"decision": decisionWire(ctx, ex.Decision), "traces": ex.Traces, "missing_acls": ex.Missing,
+		"applied_bindings": explainApplied(ex.Applied, mayRead), "groups": eff.Subject.Groups}
+	if len(ex.Exempted) > 0 && mayRead {
 		out["exempted_bindings"] = ex.Exempted
 	}
-	// The notes name lists and where they are stored, which a member could
-	// not otherwise learn: only a caller the list-read gate admits gets them.
-	if s.store != nil && s.aclCallerMayReadLists(ctx) {
+	if s.store != nil && mayRead {
 		s.explainLocks(ctx, eff.Subject.TenantID, tenant, ex.Applied, areq.Resource, out)
 		s.explainDanglingExemptions(ctx, eff.Subject.TenantID, ex, out)
 	}
