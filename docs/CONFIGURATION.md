@@ -1724,14 +1724,14 @@ acl_modes:
 
 #### One subtree for one group (`except_groups`, RFC HT)
 
-A `tenant_wide` or `group` binding may name the groups it does not apply to. Bound tenant-wide, a list that only denies then keeps one part of the tree for one group:
+A `tenant_wide` or `group` binding may name the groups it does not apply to. Bound tenant-wide, a list that only denies then keeps one part of the tree for one group. A worked example, from the group to a website that manages it, is in [One subtree for one group: a worked example](RESTRICTED-SUBTREE.md).
 
 ```yaml
 acls:
   restricted:
-    description: Only restricted-readers read /kb/restricted
+    description: Only restricted-readers reach /kb/restricted
     rules:
-      - { effect: deny, actions: [read], resources: ["document:tenant:/kb/restricted/**"] }
+      - { effect: deny, actions: [read, write, delete], resources: ["document:tenant:/kb/restricted/**"] }
 groups:
   restricted-readers:
     tenant: acme
@@ -1741,13 +1741,15 @@ acl_bindings:
 ```
 
 - **It fails closed.** Every member of `acme` outside `restricted-readers` is denied, a user an operator creates by hand or any gate provisions later included, until someone adds them to the group. Membership counts through nesting: a member of a group nested in `restricted-readers` is exempt too.
+- **Deny `write` and `delete` too.** A document is readable only when every Path name it is filed under allows the read, and moving or removing a name asks `write` or `delete` on it, not `read`. With a deny on `read` alone, a member outside the group may move a document's name out of the subtree (Path `mv`, Document `set_path`) and then read it.
 - **The group must exist.** Each `except_groups` name must be a group the tenant has, stored or config-declared, when a binding is written (`400 except_group_not_found`): create the group first. A yaml binding naming a group no yaml group of its tenant declares loads with a warning, since the store may hold that group. A name left dangling (a group deleted since, which takes its members with it, or a row written before this rule) exempts nobody, and `POST /v1/_authz/explain` flags it to a caller who may read lists (`dangling_exemptions`). Recreating a deleted group restores no exemption by itself: adding members to it asks the retire question below.
 - **Only a list that only denies.** An exemption can only lift refusals an operator made liftable, never withhold or hand out a grant. A binding with `except_groups` on a list holding an allow rule is refused (`400 exemption_on_allow_list`; a yaml one fails the load), and a list that such a binding names may not gain an allow rule (`409 list_has_exemptions`, on `create`, `update` and `put`, whether the binding is stored or in yaml; for a shared-tenant list, a binding in any tenant counts). If a list holds an allow anyway (a yaml list edited after a stored binding was written, a restored snapshot), the exemption is void when the rules are evaluated: the binding applies to everyone, and explain marks it `void`.
 - **Where it is allowed.** On a `tenant_wide` or `group` binding only; a `user` or `token` binding is retired instead, and a built-in baseline takes none. At most 16 names, each a valid group name.
 - **Joining the group is lifting the list.** Adding a user or a group to `restricted-readers`, or to a group nested in it, asks `retire def:acl/restricted` of the caller, as removing a member from a group that carries a list does (`403 acl_denied`). Setting `external_id` on such a group asks the same, and so does issuing an invite (`POST /v1/_authgate/{gate}/invites`) whose `groups` name it. The steps no operator stands behind — an identity provider's group sync, SCIM and an invite's redemption — leave the user out of such a group when the list is locked against retiring (audited `auth_join_kept_out_locked`; the rest of the sync or redemption goes on), and add them otherwise. A sync never creates a group under a name an exemption lists, locked or not, and does not join the user to it (audited `auth_exempt_group_not_provisioned`), so a user who can sway the provider cannot claim a name no group holds. A user joining a gate's floor groups (`new_user.groups`) is not asked: the floor is the operator's config, and a load warns, as a stored binding create audits (`binding_exempts_floor_group`), when an exemption names a floor group, which would exempt every new user.
+- **Locking the list.** A tenant operator's baseline allows `retire def:acl/restricted`, so until the list is locked any tenant operator may add members. The lock is a deny on that question; put it in a second list bound tenant-wide with no exemption (`deny retire` on `def:acl/restricted` and on the lock list itself). A lock rule inside `restricted` binds only those the exempting binding applies to, so a tenant operator who is in `restricted-readers` could still add others. An admin is not held by a lock.
 - **Under `shadow` no deny is enforced**, with or without an exemption: the read is admitted and the deny is only recorded as a divergence. Use `compat` or `enforce` where the subtree must stay closed.
-- **The rest of the scope.** A member denied part of the tenant document scope loses the ops that read the scope without naming a document (`graph_recall`, `list_facts`, `query_chunks`, `backlinks`, `related`, …) on the whole scope, as with any partial deny; `search`, `query_documents` and Path `ls` leave the denied documents out instead.
-- **Reading it.** To a caller who may read lists, explain lists the bindings an exemption took off the subject as `exempted_bindings`, each with the group that exempted it, and shows each applied binding's `except_groups`; any other caller (a member explaining themself) gets the same decision without either, since the names say who may pass the deny. `simulate` takes `except_groups` on a draft binding, held to the same rules as a write. The bindings list and a snapshot carry `except_groups`, and the audit record of a binding write (`binding_written`) names them. A binding with none has no `except_groups` key.
+- **The rest of the scope.** A member denied part of the tenant document scope loses the ops that read the scope without naming a document (`graph_recall`, `list_facts`, `query_chunks`, `backlinks`, `related`, …) on the whole scope, as with any partial deny; `search`, `query_documents` and Path `ls` leave the denied documents out instead. `query_chunks` with a `document_id` and no `sql` (a document's chunk list, as the document viewer loads it) names its document, so it is asked about that document as `get_document` is: it opens for a readable document and is refused for a denied one.
+- **Reading it.** To a caller who may read lists, explain lists the bindings an exemption took off the subject as `exempted_bindings`, each with the group that exempted it, and shows each applied binding's `except_groups`; any other caller (a member explaining themself) gets the same decision without either, since the names say who may pass the deny. `simulate` takes `except_groups` on a draft binding and holds it to the allow-rule refusals a write gets (`exemption_on_allow_list`, `list_has_exemptions`); a name no group has is not refused there, and exempts nobody in the answer. The bindings list and a snapshot carry `except_groups`, and the audit record of a binding write (`binding_written`) names them. A binding with none has no `except_groups` key.
 
 ### Audit trail
 
@@ -2353,17 +2355,18 @@ auth:
   gates:
     staff:
       kind: password
+      trusted: true                 # access_mode tenant in new_user needs it
       new_user: { access_mode: tenant, groups: [everyone, new-users] }
       manager_groups: [kb-editors]
 acls:
   kb-closed:
     rules:
-      - { effect: deny, actions: [read], resources: ["document:tenant:/kb/closed/**"] }
+      - { effect: deny, actions: [read, write, delete], resources: ["document:tenant:/kb/closed/**"] }
 acl_bindings:
   - { acl: kb-closed, tenant_wide: true, tenant: acme, except_groups: [kb-editors] }
 ```
 
-Every member of `acme` is denied `/kb/closed/**` except those in `kb-editors`, and the website moves people in and out of `kb-editors` with its manager token. (`kb-editors` itself must exist in the tenant; a manager never creates a group.)
+Every member of `acme` is denied `/kb/closed/**` except those in `kb-editors`, and the website moves people in and out of `kb-editors` with its manager token. (`kb-editors` itself must be a stored group of the tenant, made with `POST /v1/_groups`: a manager never creates a group, and a group declared only in yaml `groups:` is not found by these routes.) [One subtree for one group: a worked example](RESTRICTED-SUBTREE.md) walks through the whole setup, the lock on the list included.
 
 | Route (`/v1/_authgate/{gate}/…`, `?tenant=`) | Does |
 |---|---|
@@ -2371,11 +2374,11 @@ Every member of `acme` is denied `/kb/closed/**` except those in `kb-editors`, a
 | `PUT users/{subject}/groups/{group}` | Adds the user → `{…, group, member: true, changed}`. Idempotent. |
 | `DELETE users/{subject}/groups/{group}` | Removes the user → `{…, member: false, changed}`. Idempotent. |
 
-- **Who.** The gate's `auth:manage` token, a tenant operator in its own tenant, an admin. For every caller the group must be one of **this** gate's `manager_groups` (`403 beyond_floor`), exist (`404 group_not_found`) and be inert (below); the user must exist (`404 user_not_found`) and not be erased (`409 user_erased`). An `auth:manage` caller acts only on a user at the gate's floor (`403 target_beyond_floor`). The user need not have a login at this gate: any user of the tenant at the gate's floor will do, whichever gate provisioned it. The manager token reaches nothing more: `/v1/_groups` stays closed to it.
+- **Who.** The gate's `auth:manage` token, a tenant operator in its own tenant, an admin. For every caller the group must be one of **this** gate's `manager_groups` (`403 beyond_floor`), exist in the store (`404 group_not_found`) and be inert (below); the user must exist (`404 user_not_found`) and not be erased (`409 user_erased`). An `auth:manage` caller acts only on a user at the gate's floor (`403 target_beyond_floor`). The user need not have a login at this gate: any user of the tenant at the gate's floor will do, whichever gate provisioned it. The manager token reaches nothing more: `/v1/_groups` stays closed to it.
 - **A manager group must be inert.** No binding names it (other than in an `except_groups` entry), it is in no group and holds none, and it has no `external_id`. Its only effect is then through an exemption, which only lifts a deny an operator made liftable. A yaml group or binding that breaks this fails the load (`manager_group_not_inert`); a grant of a group that is not inert — through these routes, an invite, or an invite's redemption — is refused (`409 manager_group_not_inert`); and while a group is listed, binding a list to it, nesting it either way or giving it an `external_id` is refused on every transport (`409 group_is_manager_group`), and an identity provider's group sync does not create a group of its name. A stored violation (one written before the group was listed) is logged at boot and refused at every grant.
 - **Not asked as a join.** Adding a member to a group an exemption names ordinarily asks `retire def:acl/<list>` of the caller; these routes do not: the gate's `manager_groups` is the operator's authorization.
-- **The floor tolerates it.** Being in a manager group does not put a user above the floor, so the website can still block, reset, delete or demote a user it gave the group to, and take the group away. On the gate's routes the gate's own `manager_groups` count; on the gate-less `/v1/_users` routes, every password gate's. A binding on a manager group, or a group it nests in, still counts.
-- **Invites.** `POST invites` may name the gate's manager groups beside the floor's groups; any other group is still `403 beyond_floor` on an untrusted gate. A website's invite is checked again when it is redeemed: a group no longer listed, or no longer inert, refuses the redemption as the floor re-check does (the invite is revoked, the link reads as invalid, audited `auth_manage_refused`).
+- **The floor tolerates it.** Being in a manager group does not put a user above the floor, so the website keeps managing a user it gave the group to, and can take the group away. On the gate's routes (these, invites, resets) the gate's own `manager_groups` count; on the gate-less `/v1/_users` routes (disable, delete, change access mode), every password gate's. A binding on a manager group, or a group it nests in, still counts. `/v1/_users` judges the deployment's floor (`auth.lifecycle.new_user`, `isolated` by default), not the gate's: a user with `access_mode: tenant`, as the gate above provisions, is beyond the website there whether or not it holds a manager group (`403 target_beyond_floor`), and an operator disables or deletes such a user.
+- **Invites.** `POST invites` may name the gate's manager groups beside the floor's groups. Any other group in a website's invite is `403 beyond_floor`, on a `trusted` gate too (`trusted` lifts the floor for an operator's invite only). A website's invite is checked again when it is redeemed: a group no longer listed, or no longer inert, refuses the redemption as the floor re-check does (the invite is revoked, the link reads as invalid, audited `auth_manage_refused`).
 - **What it gives the website.** Whoever holds the manager token can invite an account it controls into a manager group and read what the group is exempt for — that is what assigning the role means. It is bounded by the groups an operator listed and the denies an operator made liftable for them; `new_user.status: pending` puts an operator's approval between a website's invite and a working account.
 - **Audit:** `auth_manage_group_added` and `auth_manage_group_removed` (gate, tenant, subject, the group in `target_name`, and the caller with its token suffix), recorded before the change; a no-op writes none.
 - At most 16 names, each a valid group name; only on `kind: password`.
