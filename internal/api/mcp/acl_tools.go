@@ -62,7 +62,7 @@ func aclToolDescriptors() []loommcp.ToolDescriptor {
 				"subject_kind":    {"type": "string", "enum": ["user", "group", "token", "tenant"], "description": "create: what the binding applies to."},
 				"subject_id":      {"type": "string", "description": "create: the user's subject, the group's name or the token's def_id; omit for tenant."},
 				"expires_at":      {"type": "string", "format": "date-time", "description": "create: when the binding stops applying (RFC 3339). Omit for no expiry."},
-				"except_groups":   {"type": "array", "items": {"type": "string"}, "maxItems": 16, "description": "create: groups the binding does not apply to (a member of one, directly or through nesting, is exempt). Only on a tenant or group binding of a list with no allow rule; a name no group has exempts nobody."},
+				"except_groups":   {"type": "array", "items": {"type": "string"}, "maxItems": 16, "description": "create: groups the binding does not apply to (a member of one, directly or through nesting, is exempt). Only on a tenant or group binding of a list with no allow rule (else exemption_on_allow_list); each must name a group the tenant has (else except_group_not_found)."},
 				"id":              {"type": "string", "description": "delete: the binding's id (binding_id from create or list)."},
 				"include_retired": {"type": "boolean", "description": "list: include retired bindings."}`),
 		},

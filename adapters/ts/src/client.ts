@@ -4336,7 +4336,9 @@ export class LoomcycleClient {
   /** Create a group, or update its description and `external_id` if the name
    *  exists (`POST /v1/_groups`). A group with an `external_id` is owned by an
    *  identity provider: a later write to it raises a 409 LoomcycleError with
-   *  code `group_external`. */
+   *  code `group_external`. An `external_id` on a group a password gate
+   *  lists in `manager_groups` (its `manager_of_gates`) is refused with 409
+   *  `group_is_manager_group`. */
   async createGroup(
     body: CreateGroupBody,
     opts?: { tenant?: string; signal?: AbortSignal },
@@ -4361,8 +4363,9 @@ export class LoomcycleClient {
   /** Add a user or a group to a group (`POST /v1/_groups/{name}/members`). A
    *  group member nests: its members are in this group too. The server
    *  refuses an edge that would close a cycle or nest too deep (400), one
-   *  that exists (409 `group_member_exists`), and a delegated writer adding
-   *  itself (403 `acl_self_elevation`). */
+   *  that exists (409 `group_member_exists`), a delegated writer adding
+   *  itself (403 `acl_self_elevation`), and a group edge either end of which
+   *  is a password gate's manager group (409 `group_is_manager_group`). */
   async addGroupMember(
     name: string,
     member: { kind: GroupMemberKind; id: string },
@@ -4424,7 +4427,9 @@ export class LoomcycleClient {
   /** Create or replace a rule list by name (`aclDef` op `put`): bumps its
    *  version and un-retires it. The rules are validated first; a list the
    *  engine could not enforce is refused with 400. A delegated writer may
-   *  not rewrite a list bound to itself (403 `acl_self_elevation`). */
+   *  not rewrite a list bound to itself (403 `acl_self_elevation`). An allow
+   *  rule in a list that a binding with `except_groups` binds is refused
+   *  with 409 `list_has_exemptions` (RFC HT D2). */
   async putAclDef(
     body: { name: string; rules: AclRule[]; description?: string },
     opts?: { tenant?: string; signal?: AbortSignal },
@@ -4480,8 +4485,12 @@ export class LoomcycleClient {
   /** Bind a rule list to a subject (`POST /v1/_aclbinding`). The list must
    *  exist and `expires_at` must be in the future, or InvalidArgumentError
    *  (code `acl_binding_invalid`). A delegated writer may not bind itself, a
-   *  group it is in, its token or its tenant (403 `acl_self_elevation`). An
-   *  empty `subject_id` / `expires_at` / `except_groups` is left out of the
+   *  group it is in, its token or its tenant (403 `acl_self_elevation`).
+   *  `except_groups` on a list with an allow rule is 400
+   *  `exemption_on_allow_list`, and one naming a group the tenant does not
+   *  have is 400 `except_group_not_found`. A group binding to a password
+   *  gate's manager group is 409 `group_is_manager_group`. An empty
+   *  `subject_id` / `expires_at` / `except_groups` is left out of the
    *  request. */
   async createAclBinding(
     body: CreateAclBindingBody,

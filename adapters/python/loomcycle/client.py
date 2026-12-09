@@ -1187,7 +1187,11 @@ class LoomcycleClient:
         ``list`` includes config-declared groups, marked ``"source":
         "config"``; ``effective`` lists every user the group holds through
         nested groups. A write to a group an identity provider owns raises
-        AclRefusedError with reason ``group_external``."""
+        AclRefusedError with reason ``group_external``. A group that a
+        password gate lists in ``manager_groups`` carries
+        ``manager_of_gates`` (the gate names) on ``list`` and ``get``; while
+        it is listed, nesting it either way or giving it an ``external_id``
+        raises AclRefusedError with reason ``group_is_manager_group``."""
         return await self._dispatch_acl("GroupDef", input)
 
     async def acl_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -1202,7 +1206,9 @@ class LoomcycleClient:
         and ``type_level_only`` — the verbs a rule must name every instance
         of, ``<type>:*``); ``names`` (every live list name a binding can
         reach). Rules the engine cannot enforce raise AclRefusedError with
-        reason ``acl_invalid``."""
+        reason ``acl_invalid``; an allow rule in a list that a binding with
+        ``except_groups`` binds raises it with reason
+        ``list_has_exemptions``."""
         return await self._dispatch_acl("AclDef", input)
 
     async def acl_binding(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -1216,7 +1222,10 @@ class LoomcycleClient:
         list no layer has, or with an expiry in the past, raises
         AclRefusedError with reason ``acl_binding_invalid``; ``except_groups``
         on a list with an allow rule raises it with reason
-        ``exemption_on_allow_list``."""
+        ``exemption_on_allow_list``, and naming a group the tenant does not
+        have with reason ``except_group_not_found``. A group binding to a
+        password gate's manager group raises it with reason
+        ``group_is_manager_group``."""
         return await self._dispatch_acl("AclBinding", input)
 
     async def authz(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
