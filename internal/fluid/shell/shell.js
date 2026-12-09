@@ -661,6 +661,20 @@
         if (!clockTimer) clockTimer = setInterval(tickClocks, 1000);
       },
     },
+    chart: {
+      create: () => buildChart(),
+      update: (el, node) => drawChart(el, node),
+    },
+    table: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-table-wrap";
+        const table = document.createElement("table"); table.className = "fl-table";
+        table.append(document.createElement("caption"), document.createElement("thead"), document.createElement("tbody"));
+        el.appendChild(table);
+        return el;
+      },
+      update: (el, node) => drawTable(el, node),
+    },
   };
 
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
@@ -695,16 +709,30 @@
     stat: { value: "number", delta: "number", spark: "series" },
     gauge: { value: "number" },
     clock: { at: "time" },
+    table: { rows: "series" },
   };
   // DISPLAY are the types drawn in the page's locale.
-  const DISPLAY = new Set(["stat", "gauge", "clock"]);
+  const DISPLAY = new Set(["stat", "gauge", "clock", "chart", "table"]);
 
   function applyData(d) {
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
     data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
-    if (tree) redraw(tree, (n) => !!n.from);
+    if (tree) redraw(tree, (n) => readsData(n));
     markStale();
   }
+
+  // pointersOf is every pointer a node reads the data model by: its "from"
+  // and, for a chart, its series' points (RFC HR §5 names a chart's data in
+  // the series, not in "from").
+  function pointersOf(n) {
+    const out = n.from && typeof n.from === "object" ? Object.values(n.from) : [];
+    if (n.type === "chart" && Array.isArray(n.series)) {
+      for (const s of n.series) if (s && typeof s.points === "string") out.push(s.points);
+    }
+    return out;
+  }
+
+  function readsData(n) { return pointersOf(n).length > 0; }
 
   // --- feed staleness (RFC HR §3.2) ----------------------------------------
   // The core writes each feed's status at /_feeds/<name>: when it last
@@ -738,8 +766,8 @@
     const under = (ptr) => typeof ptr === "string" && roots.some((p) => ptr === p || ptr.startsWith(p + "/"));
     (function walk(n) {
       const el = els.get(n.id);
-      if (el && n.from && typeof n.from === "object") {
-        const stale = Object.values(n.from).some(under);
+      if (el && readsData(n)) {
+        const stale = pointersOf(n).some(under);
         if (stale) el.setAttribute("data-fl-stale", "");
         else el.removeAttribute("data-fl-stale");
       }
@@ -751,7 +779,7 @@
   // element. Only leaves bind: a container is never redrawn here, so no
   // child is built again.
   function redraw(n, pick) {
-    if (pick(n) && (BINDS[n.type] || componentType(n.type))) {
+    if (pick(n) && (BINDS[n.type] || n.type === "chart" || componentType(n.type))) {
       const el = els.get(n.id);
       if (el && el.isConnected && el.dataset.flType === n.type) typeOf(n).update(el, bound(withHost(n)), null);
     }
@@ -761,6 +789,7 @@
   // bound is node with each prop it binds read from data, when the value is
   // there and of the prop's kind; node itself when nothing binds.
   function bound(node) {
+    if (node.type === "chart") return boundChart(node);
     if (!node.from || typeof node.from !== "object") return node;
     const custom = !!componentType(node.type);
     const kinds = BINDS[node.type];
@@ -777,6 +806,19 @@
       out[prop] = v;
     }
     return out || node;
+  }
+
+  // boundChart is a chart with each series' points read: the array at its
+  // pointer (none when the data holds no array there), or the array the
+  // tree wrote.
+  function boundChart(node) {
+    if (!Array.isArray(node.series)) return node;
+    const series = node.series.map((s) => {
+      if (!s || typeof s !== "object") return { points: [] };
+      const p = typeof s.points === "string" ? lookup(s.points) : s.points;
+      return Object.assign({}, s, { points: Array.isArray(p) ? p : [] });
+    });
+    return Object.assign({}, node, { series });
   }
 
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -1081,6 +1123,433 @@
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
     const two = (n) => String(n).padStart(2, "0");
     return (d ? d + "d " + two(h) + ":" : h ? h + ":" : "") + two(m) + ":" + two(s % 60);
+  }
+
+  // --- chart (RFC HR §5) ---------------------------------------------------
+  // A chart is drawn in SVG by the page itself (D12): a plot in its own
+  // units, stretched to its box, with the axis labels, the legend and the
+  // readout as text beside it. A series' points are objects ({t, v}, as a
+  // feed's append builds) or numbers. Values only ever become geometry or
+  // text. An append slides the line in from the right rather than redrawing
+  // it; hovering, touching or arrowing through the plot reads a point, on
+  // the page only (no event).
+
+  const CHART_W = 1000, CHART_H = 400, CHART_SERIES = 8, CHART_POINTS = 1000;
+
+  function buildChart() {
+    const el = document.createElement("div"); el.className = "fl-chart";
+    const label = document.createElement("span"); label.className = "fl-chart-label";
+    const body = document.createElement("div"); body.className = "fl-chart-body";
+    const hi = document.createElement("span"); hi.className = "fl-chart-y fl-chart-y-hi";
+    const lo = document.createElement("span"); lo.className = "fl-chart-y fl-chart-y-lo";
+    const plot = svg("svg", { class: "fl-chart-plot", viewBox: `0 0 ${CHART_W} ${CHART_H}`, preserveAspectRatio: "none", role: "img", tabindex: "0" });
+    const grid = svg("g", { class: "fl-chart-grid" });
+    for (const f of [0.02, 0.5, 0.98]) grid.appendChild(svg("line", { x1: 0, x2: CHART_W, y1: f * CHART_H, y2: f * CHART_H }));
+    const lines = svg("g", { class: "fl-chart-lines" });
+    const rule = svg("line", { class: "fl-chart-rule", x1: 0, x2: 0, y1: 0, y2: CHART_H, visibility: "hidden" });
+    plot.append(grid, lines, rule);
+    // The marks and the readout are HTML over the plot, placed by percent:
+    // the plot is stretched to its box, so a circle drawn in it would not
+    // stay round.
+    const canvas = document.createElement("div"); canvas.className = "fl-chart-canvas";
+    const marks = document.createElement("div"); marks.className = "fl-chart-marks";
+    const readout = document.createElement("div"); readout.className = "fl-chart-readout"; readout.hidden = true;
+    canvas.append(plot, marks, readout);
+    body.append(hi, lo, canvas);
+    const xaxis = document.createElement("div"); xaxis.className = "fl-chart-x";
+    const x0 = document.createElement("span"), x1 = document.createElement("span");
+    xaxis.append(x0, x1);
+    const legend = document.createElement("div"); legend.className = "fl-chart-legend";
+    el.append(label, body, xaxis, legend);
+    const st = drawn(el);
+    st.parts = { label, hi, lo, plot, lines, rule, marks, readout, x0, x1, legend };
+    plot.addEventListener("pointermove", (e) => pointChart(el, e));
+    plot.addEventListener("pointerdown", (e) => pointChart(el, e));
+    plot.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideReadout(el); });
+    plot.addEventListener("blur", () => hideReadout(el));
+    plot.addEventListener("keydown", (e) => keyChart(el, e));
+    return el;
+  }
+
+  // chartModel reads a chart node: its series' points as {x, y, xv} (x the
+  // point's place on the x axis: a time in ms, a number, a category's
+  // index, or the point's index; xv what the readout calls it), the x
+  // axis's type and the y axis's settings.
+  function chartModel(node) {
+    const xs = node.x && typeof node.x === "object" ? node.x : {};
+    const ys = node.y && typeof node.y === "object" ? node.y : {};
+    const xkey = typeof xs.key === "string" ? xs.key : "t";
+    const ykey = typeof ys.key === "string" ? ys.key : "v";
+    const win = Number.isInteger(node.window) && node.window >= 2 ? Math.min(node.window, CHART_POINTS) : CHART_POINTS;
+    const series = (Array.isArray(node.series) ? node.series : []).slice(0, CHART_SERIES).map((s) => {
+      const pts = [];
+      (Array.isArray(s.points) ? s.points : []).slice(-win).forEach((p, j) => {
+        const obj = p && typeof p === "object" && !Array.isArray(p);
+        const y = toNumber(obj ? (own(p, ykey) ? p[ykey] : undefined) : p);
+        if (y !== undefined) pts.push({ xv: obj && own(p, xkey) ? p[xkey] : undefined, y, j });
+      });
+      return { label: str(s.label), tone: TONES.includes(s.tone) ? s.tone : null, pts };
+    });
+    let xtype = ["time", "category", "number"].includes(xs.type) ? xs.type : null;
+    if (!xtype) {
+      let first;
+      for (const s of series) for (const p of s.pts) if (first === undefined && p.xv !== undefined && p.xv !== null) first = p.xv;
+      xtype = first === undefined ? "index"
+        : typeof first === "number" ? "number"
+        : typeof first === "string" && /^\d{4}-\d{2}-\d{2}/.test(first) && Number.isFinite(Date.parse(first)) ? "time" : "category";
+    }
+    const cats = [];
+    for (const s of series) {
+      for (const p of s.pts) {
+        if (xtype === "time") p.x = typeof p.xv === "string" ? Date.parse(p.xv) : toNumber(p.xv);
+        else if (xtype === "number") p.x = toNumber(p.xv);
+        else if (xtype === "category") {
+          p.xv = p.xv === undefined || p.xv === null || typeof p.xv === "object" ? "" : String(p.xv);
+          let i = cats.indexOf(p.xv);
+          if (i < 0 && cats.length < CHART_POINTS) { cats.push(p.xv); i = cats.length - 1; }
+          p.x = i < 0 ? NaN : i;
+        } else p.x = p.j;
+      }
+      s.pts = s.pts.filter((p) => Number.isFinite(p.x));
+      if (xtype === "time" || xtype === "number") s.pts.sort((a, b) => a.x - b.x);
+    }
+    return { xtype, cats, series, ys };
+  }
+
+  // drawChart draws a chart node in el: its scales from the points (or the
+  // tree's y.min and y.max), each series by its kind, the axis labels and
+  // legend as text. A redraw whose x axis moved on (an append) slides the
+  // series in from where they were.
+  function drawChart(el, node) {
+    const st = drawn(el), P = st.parts;
+    const kind = ["line", "area", "bar", "sparkline"].includes(node.kind) ? node.kind : "line";
+    el.dataset.kind = kind;
+    P.label.textContent = str(node.label);
+    P.label.hidden = !node.label;
+    const m = chartModel(node);
+    const all = m.series.flatMap((s) => s.pts);
+    const category = m.xtype === "category" || kind === "bar";
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    for (const p of all) { xmin = Math.min(xmin, p.x); xmax = Math.max(xmax, p.x); ymin = Math.min(ymin, p.y); ymax = Math.max(ymax, p.y); }
+    if (kind === "bar" || kind === "area") { ymin = Math.min(ymin, 0); ymax = Math.max(ymax, 0); }
+    if (Number.isFinite(Number(m.ys.min)) && m.ys.min !== null) ymin = Number(m.ys.min);
+    if (Number.isFinite(Number(m.ys.max)) && m.ys.max !== null) ymax = Number(m.ys.max);
+    if (!all.length) { xmin = 0; xmax = 1; if (!Number.isFinite(ymin)) ymin = 0; if (!Number.isFinite(ymax)) ymax = 1; }
+    if (!(ymin < ymax)) { const pad = Math.abs(ymin) * 0.1 || 1; ymin -= pad; ymax += pad; }
+    // Bars and categories take a slot each: the distinct x places, in order.
+    const slots = category ? [...new Set(all.map((p) => p.x))].sort((a, b) => a - b) : null;
+    const X = category
+      ? (x) => ((slots.indexOf(x) + 0.5) * CHART_W) / Math.max(slots.length, 1)
+      : (x) => (xmax > xmin ? ((x - xmin) / (xmax - xmin)) * CHART_W : CHART_W / 2);
+    const Y = (v) => CHART_H * 0.98 - ((Math.min(Math.max(v, ymin), ymax) - ymin) / (ymax - ymin)) * CHART_H * 0.96;
+    const base = Y(Math.min(Math.max(0, ymin), ymax));
+
+    const groups = m.series.map((s, i) => {
+      const g = svg("g", { class: "fl-chart-series" });
+      g.style.setProperty("--fl-c", s.tone ? `var(--fl-${s.tone})` : `var(--fl-series-${i + 1})`);
+      if (kind === "bar") {
+        const slot = CHART_W / Math.max(slots.length, 1), bw = (slot * 0.8) / Math.max(m.series.length, 1);
+        for (const p of s.pts) {
+          const x = X(p.x) - slot * 0.4 + i * bw, y = Y(p.y);
+          g.appendChild(svg("rect", { class: "fl-chart-bar", x: x.toFixed(1), y: Math.min(y, base).toFixed(1), width: Math.max(bw - 2, 1).toFixed(1), height: Math.abs(base - y).toFixed(1) }));
+        }
+        return g;
+      }
+      const d = s.pts.map((p, k) => (k ? "L" : "M") + X(p.x).toFixed(1) + " " + Y(p.y).toFixed(1)).join(" ");
+      if (kind === "area" && s.pts.length > 1) {
+        g.appendChild(svg("path", { class: "fl-chart-area", d: d + ` L ${X(s.pts[s.pts.length - 1].x).toFixed(1)} ${base.toFixed(1)} L ${X(s.pts[0].x).toFixed(1)} ${base.toFixed(1)} Z` }));
+      }
+      if (s.pts.length > 1) g.appendChild(svg("path", { class: "fl-chart-line", d }));
+      // One point: a zero-length stroke, which its round cap draws as a dot
+      // that stays round however the plot is stretched.
+      else if (s.pts.length === 1) g.appendChild(svg("path", { class: "fl-chart-dot", d: `M${X(s.pts[0].x).toFixed(1)} ${Y(s.pts[0].y).toFixed(1)} h0` }));
+      return g;
+    });
+    P.lines.replaceChildren(...groups);
+
+    // An append moved the x axis on: start the series where the points
+    // stood before (shifted right by how far the axis moved) and slide them
+    // to their new places, so the line comes in rather than redrawing.
+    const prev = st.axis;
+    const slides = !category && kind !== "bar" && (m.xtype === "time" || m.xtype === "number") && prev && prev.xtype === m.xtype &&
+      xmax > prev.xmax && prev.xmax >= xmin && xmax > xmin && all.some((p) => p.x === prev.xmax);
+    st.axis = { xtype: m.xtype, xmax };
+    if (slides && !reducedMotion()) {
+      const shift = ((xmax - prev.xmax) / (xmax - xmin)) * CHART_W;
+      st.sliding = true;
+      P.lines.setAttribute("transform", `translate(${shift.toFixed(1)} 0)`);
+      tween(st, 300, (k) => {
+        if (k >= 1) { P.lines.removeAttribute("transform"); st.sliding = false; return; }
+        P.lines.setAttribute("transform", `translate(${((1 - k) * shift).toFixed(1)} 0)`);
+      });
+    } else {
+      st.tween++;
+      P.lines.removeAttribute("transform");
+      st.sliding = false;
+    }
+
+    const fy = (v) => formatNumber(v, { decimals: Number.isInteger(m.ys.decimals) ? m.ys.decimals : undefined, unit: m.ys.unit });
+    const span = xmax - xmin;
+    const fx = (p) => m.xtype === "time" ? chartTime(p.x, span) : m.xtype === "number" ? formatNumber(p.x) : m.xtype === "category" ? p.xv : "";
+    P.hi.textContent = all.length ? fy(ymax) : "";
+    P.lo.textContent = all.length ? fy(ymin) : "";
+    // A category axis names each slot, under it, while they fit; any other
+    // names its two ends.
+    const ends = all.slice().sort((a, b) => a.x - b.x);
+    let names = ends.length ? [fx(ends[0]), ends.length > 1 ? fx(ends[ends.length - 1]) : ""] : ["", ""];
+    let perSlot = false;
+    if (category && slots.length && slots.length <= 12) {
+      names = slots.map((x) => { const p = all.find((q) => q.x === x); return p ? fx(p) : ""; });
+      perSlot = true;
+    }
+    const xaxis = P.x0.parentNode;
+    xaxis.dataset.slots = perSlot ? "" : null;
+    if (perSlot) xaxis.style.gridTemplateColumns = `repeat(${names.length}, minmax(0, 1fr))`;
+    else { delete xaxis.dataset.slots; xaxis.style.removeProperty("grid-template-columns"); }
+    const labels = names.map((n, i) => { const sp = (i === 0 ? P.x0 : i === 1 ? P.x1 : document.createElement("span")); sp.textContent = n; return sp; });
+    xaxis.replaceChildren(...labels);
+
+    const legend = m.series.map((s, i) => [s.label, s.tone ? `var(--fl-${s.tone})` : `var(--fl-series-${i + 1})`]);
+    const lsig = JSON.stringify(legend);
+    if (st.legend !== lsig) {
+      st.legend = lsig;
+      P.legend.replaceChildren(...legend.filter(([l]) => l).map(([l, c]) => {
+        const item = document.createElement("span"); item.className = "fl-chart-key";
+        item.style.setProperty("--fl-c", c);
+        item.textContent = l;
+        return item;
+      }));
+    }
+    P.legend.hidden = !legend.some(([l]) => l);
+
+    // What a screen reader hears: the chart's name and each series' last value.
+    const last = m.series.filter((s) => s.pts.length).map((s) => (s.label ? s.label + " " : "") + fy(s.pts[s.pts.length - 1].y));
+    P.plot.setAttribute("aria-label", [str(node.label), last.join(", ")].filter(Boolean).join(": ") || "chart");
+
+    st.chart = { m, X, Y, fx, fy, xs: [...new Set(all.map((p) => X(p.x)))].sort((a, b) => a - b) };
+    if (st.hover !== undefined) showReadout(el, st.hover);
+  }
+
+  function chartTime(ms, span) {
+    const o = span > 36 * 3600 * 1000 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" };
+    for (const loc of [pageLocale(), undefined]) {
+      try { return new Intl.DateTimeFormat(loc, o).format(ms); } catch (_) { /* an unknown locale: try without */ }
+    }
+    return new Date(ms).toISOString();
+  }
+
+  // pointChart reads the point nearest where the person points.
+  function pointChart(el, e) {
+    const st = drawn(el);
+    if (!st.chart) return;
+    const r = st.parts.plot.getBoundingClientRect();
+    if (!r.width) return;
+    showReadout(el, ((e.clientX - r.left) / r.width) * CHART_W);
+  }
+
+  function keyChart(el, e) {
+    const st = drawn(el);
+    if (!st.chart || !st.chart.xs.length) return;
+    if (e.key === "Escape") { hideReadout(el); return; }
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const xs = st.chart.xs;
+    let i = st.hover === undefined ? (e.key === "ArrowLeft" ? xs.length : -1) : nearestIndex(xs, st.hover);
+    i = Math.min(Math.max(i + ((e.key === "ArrowRight") !== isRTL() ? 1 : -1), 0), xs.length - 1);
+    showReadout(el, xs[i]);
+  }
+
+  function nearestIndex(xs, at) {
+    let best = 0;
+    for (let i = 1; i < xs.length; i++) if (Math.abs(xs[i] - at) < Math.abs(xs[best] - at)) best = i;
+    return best;
+  }
+
+  // showReadout shows, at the x place nearest at, each series' value there:
+  // a rule, a mark on each line, and the values as text.
+  function showReadout(el, at) {
+    const st = drawn(el), P = st.parts, c = st.chart;
+    if (!c || !c.xs.length) { hideReadout(el); return; }
+    const x = c.xs[nearestIndex(c.xs, at)];
+    st.hover = x;
+    P.rule.setAttribute("x1", x.toFixed(1));
+    P.rule.setAttribute("x2", x.toFixed(1));
+    P.rule.setAttribute("visibility", "visible");
+    const rows = [], marks = [];
+    let head = "";
+    c.m.series.forEach((s, i) => {
+      const p = s.pts.find((q) => Math.abs(c.X(q.x) - x) < 0.05);
+      if (!p) return;
+      if (!head) head = c.fx(p);
+      const row = document.createElement("div");
+      row.className = "fl-chart-key";
+      row.style.setProperty("--fl-c", s.tone ? `var(--fl-${s.tone})` : `var(--fl-series-${i + 1})`);
+      row.textContent = (s.label ? s.label + ": " : "") + c.fy(p.y);
+      rows.push(row);
+      const mk = document.createElement("span");
+      mk.className = "fl-chart-mark";
+      mk.style.left = ((x / CHART_W) * 100).toFixed(2) + "%";
+      mk.style.top = ((c.Y(p.y) / CHART_H) * 100).toFixed(2) + "%";
+      mk.style.setProperty("--fl-c", row.style.getPropertyValue("--fl-c"));
+      marks.push(mk);
+    });
+    P.marks.replaceChildren(...marks);
+    if (head) { const h = document.createElement("div"); h.className = "fl-chart-readout-head"; h.textContent = head; rows.unshift(h); }
+    P.readout.replaceChildren(...rows);
+    P.readout.hidden = !rows.length;
+    const pct = (x / CHART_W) * 100;
+    P.readout.style.left = pct.toFixed(1) + "%";
+    P.readout.style.transform = `translateX(-${pct.toFixed(0)}%)`;
+  }
+
+  function hideReadout(el) {
+    const st = drawn(el), P = st.parts;
+    if (!P) return;
+    st.hover = undefined;
+    P.rule.setAttribute("visibility", "hidden");
+    P.marks.replaceChildren();
+    P.readout.hidden = true;
+  }
+
+  // --- table (RFC HR §5) ---------------------------------------------------
+  // A table's rows are objects, drawn by its columns as text. Rows keep
+  // their element by row_key, so a row whose shown values changed flashes
+  // once and a new row slides in (neither under reduced motion, nor on the
+  // first draw). A header sorts the rows on the page only (no event).
+
+  const TABLE_ROWS = 50, TABLE_MAX_ROWS = 1000;
+
+  function drawTable(el, node) {
+    const st = drawn(el);
+    st.node = node;
+    const [caption, thead, tbody] = el.firstChild.children;
+    caption.textContent = str(node.label);
+    caption.hidden = !node.label;
+    const cols = (Array.isArray(node.columns) ? node.columns : []).filter((c) => c && typeof c.key === "string").slice(0, 24);
+    const csig = JSON.stringify(cols);
+    if (st.cols !== csig) {
+      st.cols = csig;
+      st.sort = null;
+      st.rows = new Map();
+      st.first = true;
+      tbody.replaceChildren();
+      const tr = document.createElement("tr");
+      for (const c of cols) {
+        const th = document.createElement("th");
+        th.scope = "col";
+        if (c.align) th.dataset.align = c.align;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = str(c.label !== undefined && c.label !== null ? c.label : c.key);
+        // Sorting is the page's own view: it sends nothing, so any click,
+        // the person's or not, may sort.
+        b.onclick = () => {
+          const cur = st.sort || defaultSort(st.node);
+          st.sort = { key: c.key, dir: cur && cur.key === c.key && cur.dir === "asc" ? "desc" : "asc" };
+          drawTable(el, st.node);
+        };
+        th.appendChild(b);
+        tr.appendChild(th);
+      }
+      thead.replaceChildren(tr);
+    }
+    const sort = st.sort || defaultSort(node);
+    [...thead.querySelectorAll("th")].forEach((th, i) => {
+      const on = sort && cols[i] && sort.key === cols[i].key;
+      th.setAttribute("aria-sort", on ? (sort.dir === "desc" ? "descending" : "ascending") : "none");
+    });
+    let rows = (Array.isArray(node.rows) ? node.rows : []).filter((r) => r && typeof r === "object" && !Array.isArray(r));
+    if (sort) {
+      const dir = sort.dir === "desc" ? -1 : 1;
+      rows = rows.map((r, i) => [r, i])
+        .sort((a, b) => compareCells(own(a[0], sort.key) ? a[0][sort.key] : undefined, own(b[0], sort.key) ? b[0][sort.key] : undefined, dir) || a[1] - b[1])
+        .map((x) => x[0]);
+    }
+    const max = Number.isInteger(node.max_rows) && node.max_rows > 0 ? Math.min(node.max_rows, TABLE_MAX_ROWS) : TABLE_ROWS;
+    rows = rows.slice(0, max);
+    const animate = !st.first && !reducedMotion();
+    const next = new Map(), trs = [];
+    rows.forEach((r, i) => {
+      const k = typeof node.row_key === "string" && own(r, node.row_key) ? r[node.row_key] : undefined;
+      let key = typeof k === "string" || typeof k === "number" ? "k:" + k : "i:" + i;
+      if (next.has(key)) key = "i:" + i + ":" + key;
+      const cells = cols.map((c) => own(r, c.key) ? r[c.key] : undefined);
+      const texts = cells.map((v, j) => cellText(v, cols[j].format));
+      const sig = JSON.stringify(texts);
+      let row = st.rows.get(key);
+      if (!row) {
+        const tr = document.createElement("tr");
+        for (let j = 0; j < cols.length; j++) tr.appendChild(document.createElement("td"));
+        row = { tr, sig: null };
+        if (animate) replay(tr, "fl-tr-enter");
+      } else if (row.sig !== sig && animate) {
+        replay(row.tr, "fl-tr-flash");
+      }
+      if (row.sig !== sig) {
+        texts.forEach((t, j) => {
+          const td = row.tr.children[j];
+          td.textContent = t;
+          const align = cols[j].align || (toNumber(cells[j]) !== undefined && typeof cells[j] !== "boolean" ? "end" : "");
+          if (align) td.dataset.align = align; else delete td.dataset.align;
+        });
+        row.sig = sig;
+      }
+      next.set(key, row);
+      trs.push(row.tr);
+    });
+    st.rows = next;
+    st.first = false;
+    setChildren(tbody, trs);
+  }
+
+  function defaultSort(node) {
+    const s = node && node.sort;
+    return s && typeof s === "object" && typeof s.key === "string" ? { key: s.key, dir: s.dir === "desc" ? "desc" : "asc" } : null;
+  }
+
+  // compareCells orders two cells: numbers by value, other text in the
+  // page's collation; an empty cell goes last whichever way the column
+  // sorts.
+  function compareCells(a, b, dir) {
+    const ea = a === undefined || a === null || a === "", eb = b === undefined || b === null || b === "";
+    if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1;
+    const na = typeof a === "boolean" ? undefined : toNumber(a), nb = typeof b === "boolean" ? undefined : toNumber(b);
+    if (na !== undefined && nb !== undefined) return (na - nb) * dir;
+    let c;
+    try { c = String(a).localeCompare(String(b), pageLocale(), { numeric: true }); } catch (_) { c = String(a).localeCompare(String(b)); }
+    return c * dir;
+  }
+
+  // cellText is a cell as the person reads it: a number by its column's
+  // format, a time or a date in the page's locale, any other scalar as
+  // text; an object or nothing is empty.
+  function cellText(v, format) {
+    if (v === undefined || v === null || typeof v === "object") return "";
+    const f = format && typeof format === "object" ? format : {};
+    if (f.style === "time" || f.style === "date") {
+      const ms = typeof v === "number" ? v : Date.parse(String(v));
+      if (!Number.isFinite(ms)) return String(v);
+      const o = f.style === "time" ? { hour: "2-digit", minute: "2-digit" } : { year: "numeric", month: "short", day: "numeric" };
+      for (const loc of [pageLocale(), undefined]) {
+        try { return new Intl.DateTimeFormat(loc, o).format(ms); } catch (_) { /* an unknown locale: try without */ }
+      }
+      return String(v);
+    }
+    if (typeof v === "number" && Number.isFinite(v)) return formatNumber(v, f);
+    if (typeof v === "string" && (Number.isInteger(f.decimals) || f.unit || f.style)) {
+      const n = toNumber(v);
+      if (n !== undefined) return formatNumber(n, f);
+    }
+    return String(v);
+  }
+
+  // replay starts a one-off animation class on el again, even when it is
+  // still running.
+  function replay(el, cls) {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
   }
 
   // --- custom components (RFC HM §6, Amendment 3) ------------------------
