@@ -488,6 +488,9 @@ func ceilWorkspace(ctx context.Context, def mergedDef, base *mergedDef, held str
 	if err := subsetCeiling("workspace.egress", def.Workspace.Egress, false, held, ceiling.Egress); err != nil {
 		return err
 	}
+	if err := subsetCeiling("workspace.feed_tools", def.Workspace.FeedTools, false, held, ceiling.FeedTools); err != nil {
+		return err
+	}
 	if !def.Workspace.Grants() {
 		return nil
 	}
@@ -539,7 +542,7 @@ func ceilWorkspace(ctx context.Context, def mergedDef, base *mergedDef, held str
 }
 
 // unionWorkspace is the wider of two grants, for a ceiling: the operations,
-// open, share, templates and routes either holds, and the weaker engine requirement — of
+// open, share, templates, routes and feed tools either holds, and the weaker engine requirement — of
 // the sides that grant anything, since a side granting nothing names no
 // requirement. Toolchains are left out: they only narrow where a workspace
 // goes and isolate nothing (RFC HH §4), so ceilWorkspace does not hold them
@@ -559,6 +562,12 @@ func unionWorkspace(a, b tools.WorkspacePolicyValue) tools.WorkspacePolicyValue 
 	for _, r := range b.Egress {
 		if !slices.Contains(out.Egress, r) {
 			out.Egress = append(out.Egress, r)
+		}
+	}
+	out.FeedTools = slices.Clone(a.FeedTools)
+	for _, t := range b.FeedTools {
+		if !slices.Contains(out.FeedTools, t) {
+			out.FeedTools = append(out.FeedTools, t)
 		}
 	}
 	if a.AcceptsEngineRequirement(b.Engine) {

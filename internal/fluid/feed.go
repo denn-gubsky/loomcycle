@@ -15,8 +15,8 @@ import (
 // turn. This file holds what every feed shares: the declaration the agent
 // sends, the form the core stores (with what it resolved and where it has
 // read to), and how one message of a source becomes a data write. The
-// sources themselves are run elsewhere: the channel source (P2) and the
-// route source (P3).
+// sources themselves are run elsewhere: the channel source (P2), the route
+// source (P3) and the mcp source (P4).
 
 // Bounds of the feeds of one surface (RFC HR D9).
 const (
@@ -43,6 +43,10 @@ const (
 	MaxEveryS = 86400
 	// MaxFeedPathBytes bounds a route feed's path.
 	MaxFeedPathBytes = 2048
+	// MaxFeedArgsBytes bounds an mcp feed's args, fixed at declaration.
+	MaxFeedArgsBytes = 16 << 10
+	// MaxFeedMCPNameBytes bounds an mcp feed's server and tool names.
+	MaxFeedMCPNameBytes = 128
 	// staleIntervals is how many intervals a polling feed's values stay
 	// fresh on the page without a success (RFC HR §3.2).
 	staleIntervals = 3
@@ -50,9 +54,8 @@ const (
 
 // Codes a feed refusal carries, beside the data codes.
 const (
-	FeedCodeInvalid     = "invalid_feed"
-	FeedCodeTooMany     = "too_many_feeds"
-	FeedCodeUnsupported = "unsupported_source"
+	FeedCodeInvalid = "invalid_feed"
+	FeedCodeTooMany = "too_many_feeds"
 )
 
 func feedErrorf(code, format string, a ...any) error {
@@ -60,7 +63,7 @@ func feedErrorf(code, format string, a ...any) error {
 }
 
 // Feed is one feed as the agent declares it. It names exactly one source:
-// a channel (§3.4) or a route (§3.3).
+// a channel (§3.4), a route (§3.3) or an MCP tool (§3.5).
 type Feed struct {
 	// Channel is the channel whose messages fill the feed (§3.4), by the
 	// name the agent's Channel tool knows it by.
@@ -71,6 +74,9 @@ type Feed struct {
 	Route  string `json:"route,omitempty"`
 	Path   string `json:"path,omitempty"`
 	EveryS int    `json:"every_s,omitempty"`
+	// MCP is the MCP tool an mcp feed calls every EveryS seconds (§3.5),
+	// with arguments fixed here.
+	MCP *FeedMCP `json:"mcp,omitempty"`
 	// Pick is a pointer, or a map of names to pointers, into what the
 	// source produced. With Into, what it picks is written there.
 	Pick json.RawMessage `json:"pick,omitempty"`
@@ -87,6 +93,14 @@ type Feed struct {
 	Replay *bool `json:"replay,omitempty"`
 }
 
+// FeedMCP is an mcp feed's call: a tool of a registered MCP server, by the
+// server's name and the tool's, and its arguments.
+type FeedMCP struct {
+	Server string          `json:"server"`
+	Tool   string          `json:"tool"`
+	Args   json.RawMessage `json:"args,omitempty"`
+}
+
 // FeedAppend is a feed's append: the value at From added to the array at
 // Into, which keeps its newest Max.
 type FeedAppend struct {
@@ -99,9 +113,9 @@ type FeedAppend struct {
 // declaration.
 func (f Feed) Replays() bool { return f.Replay == nil || *f.Replay }
 
-// Polls reports whether the feed is one the core polls (a route), rather
-// than one pushed to it (a channel).
-func (f Feed) Polls() bool { return f.Route != "" }
+// Polls reports whether the feed is one the core polls (a route or an MCP
+// tool), rather than one pushed to it (a channel).
+func (f Feed) Polls() bool { return f.Route != "" || f.MCP != nil }
 
 // Interval is how often a polling feed is fetched; zero for a channel.
 func (f Feed) Interval() time.Duration { return time.Duration(f.EveryS) * time.Second }
@@ -182,9 +196,6 @@ func parseFeed(name string, raw json.RawMessage, opt FeedOptions) (Feed, error) 
 	if err := json.Unmarshal(raw, &keys); err != nil || keys == nil {
 		return Feed{}, feedErrorf(FeedCodeInvalid, "feed %s must be an object", name)
 	}
-	if _, ok := keys["mcp"]; ok {
-		return Feed{}, feedErrorf(FeedCodeUnsupported, "feed %s: mcp feeds are not available in this release; use a channel or a route", name)
-	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var f Feed
@@ -232,23 +243,74 @@ func parseFeed(name string, raw json.RawMessage, opt FeedOptions) (Feed, error) 
 // checkSource holds a feed to exactly one source, with only that source's
 // keys.
 func checkSource(name string, f Feed, opt FeedOptions) error {
-	hasChannel, hasRoute := strings.TrimSpace(f.Channel) != "", f.Route != ""
+	hasChannel, hasRoute, hasMCP := strings.TrimSpace(f.Channel) != "", f.Route != "", f.MCP != nil
+	n := 0
+	for _, has := range []bool{hasChannel, hasRoute, hasMCP} {
+		if has {
+			n++
+		}
+	}
 	switch {
-	case hasChannel && hasRoute:
-		return feedErrorf(FeedCodeInvalid, "feed %s names two sources: give it a channel or a route, not both", name)
+	case n > 1:
+		return feedErrorf(FeedCodeInvalid, "feed %s names more than one source: give it one of channel, route or mcp", name)
+	case hasMCP:
+		return checkMCPFeed(name, f, opt)
 	case hasChannel:
 		if len(f.Channel) > 256 || strings.ContainsAny(f.Channel, "\x00\n\r") {
 			return feedErrorf(FeedCodeInvalid, "feed %s: %q is not a channel name", name, f.Channel)
 		}
 		if f.Path != "" || f.EveryS != 0 {
-			return feedErrorf(FeedCodeInvalid, "feed %s: path and every_s are a route feed's; a channel feed is pushed to", name)
+			return feedErrorf(FeedCodeInvalid, "feed %s: path and every_s are a polling feed's; a channel feed is pushed to", name)
 		}
 		return nil
 	case hasRoute:
 		return checkRouteFeed(name, f, opt)
 	}
-	return feedErrorf(FeedCodeInvalid, "feed %s names no source: give it a channel or a route", name)
+	return feedErrorf(FeedCodeInvalid, "feed %s names no source: give it a channel, a route or mcp", name)
 }
+
+// checkMCPFeed checks an mcp feed's own keys. Whether the run may call the
+// tool (the definition's feed_tools, a tool the agent holds, a server of
+// its tenant that does not declare it destructive) is the caller's to
+// check.
+func checkMCPFeed(name string, f Feed, opt FeedOptions) error {
+	m := f.MCP
+	if !mcpServerPart(m.Server) || !mcpPart(m.Tool) {
+		return feedErrorf(FeedCodeInvalid, "feed %s: mcp needs server and tool, the registered server's name and its tool's (each 1 to %d characters, no spaces, no __ in the server's)", name, MaxFeedMCPNameBytes)
+	}
+	if !isNull(m.Args) {
+		if len(m.Args) > MaxFeedArgsBytes {
+			return feedErrorf(FeedCodeInvalid, "feed %s: mcp.args is over %d bytes", name, MaxFeedArgsBytes)
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(m.Args, &obj); err != nil || obj == nil {
+			return feedErrorf(FeedCodeInvalid, "feed %s: mcp.args must be an object, the tool's arguments", name)
+		}
+	}
+	if f.Path != "" {
+		return feedErrorf(FeedCodeInvalid, "feed %s: path is a route feed's; an mcp feed takes mcp.args", name)
+	}
+	if f.Replay != nil {
+		return feedErrorf(FeedCodeInvalid, "feed %s: replay is a channel feed's; an mcp feed is called once when declared", name)
+	}
+	if least := opt.minInterval(); f.EveryS < least || f.EveryS > MaxEveryS {
+		return feedErrorf(FeedCodeInvalid, "feed %s: every_s must be %d to %d", name, least, MaxEveryS)
+	}
+	return nil
+}
+
+// mcpPart is a server's or a tool's name as an mcp feed may give it.
+func mcpPart(s string) bool {
+	return s != "" && len(s) <= MaxFeedMCPNameBytes && !strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f })
+}
+
+// mcpServerPart is a server's name as an mcp feed may give it: an mcpPart
+// with no "__". A run knows a tool as mcp__<server>__<tool>, and the first
+// "__" after the prefix ends the server's name wherever that name is read
+// back (the access-control rules among them); a server name holding one
+// would let {server: "a", tool: "b__c"} and {server: "a__b", tool: "c"} name
+// the same feed tool while calling two different tools.
+func mcpServerPart(s string) bool { return mcpPart(s) && !strings.Contains(s, "__") }
 
 // checkRouteFeed checks a route feed's own keys. Whether the workspace holds
 // the route is the caller's to check; the path is held under the route's
@@ -407,12 +469,35 @@ type StoredFeed struct {
 }
 
 // FeedSource is a feed's resolved source: a channel feed's stored channel,
-// scope and scope id, or a route feed's route.
+// scope and scope id, a route feed's route, or an mcp feed's tool (the name
+// the run knows it by) and the agent it is called as.
 type FeedSource struct {
 	Channel string `json:"channel,omitempty"`
 	Scope   string `json:"scope,omitempty"`
 	ScopeID string `json:"scope_id,omitempty"`
 	Route   string `json:"route,omitempty"`
+	// Tool is the mcp feed's tool as the run knows it, mcp__<server>__<tool>,
+	// checked against the definition's feed_tools at declaration.
+	Tool string `json:"tool,omitempty"`
+	// Agent is the agent whose run declared the mcp feed: its stored
+	// credentials ($cred:) resolve for it when the core calls the tool.
+	Agent string `json:"agent,omitempty"`
+	// ACL is the caller whose access-control rules the declaring run was
+	// held to, nil for a run held to none. The core reads that caller's
+	// rules again before each call of an mcp feed, as a run following its
+	// caller's rules live does, so a tool denied since is no longer called.
+	ACL *FeedACLSubject `json:"acl,omitempty"`
+}
+
+// FeedACLSubject is the caller an mcp feed's rules are read for: the
+// subject a run's access-control set was compiled for (authz.Subject),
+// none of it secret.
+type FeedACLSubject struct {
+	TenantID   string   `json:"tenant_id"`
+	ID         string   `json:"id"`
+	Groups     []string `json:"groups,omitempty"`
+	TokenDefID string   `json:"token_def_id,omitempty"`
+	Class      string   `json:"class,omitempty"`
 }
 
 // ParseStoredFeeds reads fluid_feeds; nothing stored is no feeds.

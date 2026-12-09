@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -26,7 +27,7 @@ import (
 //
 // Only the keys built so far exist (P1's, P8's share, P4's egress, P9's
 // expose, P6's templates, P12's durable, P13's roots, RFC HH's toolchains,
-// RFC HL's link and RFC HM's surface). A key a later phase adds is refused as unknown, in yaml and
+// RFC HL's link, RFC HM's surface and RFC HR's feed_tools). A key a later phase adds is refused as unknown, in yaml and
 // in JSON, so no stored grant can name something that does nothing yet.
 type AgentWorkspace struct {
 	// Ops is a subset of read, write and exec.
@@ -83,6 +84,32 @@ type AgentWorkspace struct {
 	// user's own folder. A sub-agent is held to the union of its own and
 	// its parent's. They only narrow placement, so they grant nothing.
 	Toolchains []string `json:"toolchains,omitempty" yaml:"toolchains,omitempty"`
+	// FeedTools names the MCP tools a surface of this agent may poll as a
+	// feed (RFC HR §3.5, D16), each exactly, as mcp__<server>__<tool>. MCP
+	// carries no binding read-only mark, so the author's list is the
+	// authority: a feed calls its tool again and again, and only a tool safe
+	// to repeat belongs here. A tool must also be one the agent holds. A
+	// sub-agent holds only the names both it and its parent list. Alone it
+	// grants nothing.
+	FeedTools []string `json:"feed_tools,omitempty" yaml:"feed_tools,omitempty"`
+}
+
+// MaxFeedTools bounds workspace.feed_tools.
+const MaxFeedTools = 64
+
+// ValidFeedToolName reports whether s names one MCP tool exactly:
+// mcp__<server>__<tool>, with no wildcard, both parts non-empty, at most 256
+// bytes and no space or control character.
+func ValidFeedToolName(s string) bool {
+	rest, ok := strings.CutPrefix(s, "mcp__")
+	if !ok || len(s) > 256 || strings.ContainsAny(s, "*?") {
+		return false
+	}
+	server, tool, ok := strings.Cut(rest, "__")
+	if !ok || server == "" || tool == "" {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f })
 }
 
 // The workspace operations an agent may be granted.
@@ -134,13 +161,17 @@ func (w *AgentWorkspace) Clone() *AgentWorkspace {
 	if w.Toolchains != nil {
 		out.Toolchains = append([]string{}, w.Toolchains...)
 	}
+	if w.FeedTools != nil {
+		out.FeedTools = append([]string{}, w.FeedTools...)
+	}
 	return &out
 }
 
 // ValidateAgentWorkspace refuses a workspace grant holding an unknown or
 // repeated operation, an unknown engine, an egress entry that is not a
 // route name or is repeated, or a toolchain that is malformed, repeated or
-// past toolchainname.Max. Whether a name is a route is not checked: a
+// past toolchainname.Max, or a feed tool that names no one MCP tool exactly
+// or is repeated. Whether a name is a route is not checked: a
 // tenant's routes live in the store and come and go (workspaceEgressWarnings
 // advises on the operator's at load). One function for every place a
 // definition is authored — operator yaml, Markdown agents, the AgentDef
@@ -184,6 +215,19 @@ func ValidateAgentWorkspace(w *AgentWorkspace) error {
 			return fmt.Errorf("workspace.toolchains[%d]: %q is listed twice", i, name)
 		}
 		seenTool[name] = true
+	}
+	if len(w.FeedTools) > MaxFeedTools {
+		return fmt.Errorf("workspace.feed_tools: at most %d", MaxFeedTools)
+	}
+	seenFeed := map[string]bool{}
+	for i, name := range w.FeedTools {
+		if !ValidFeedToolName(name) {
+			return fmt.Errorf("workspace.feed_tools[%d]: %q is not one MCP tool, named exactly as mcp__<server>__<tool> (no wildcard)", i, name)
+		}
+		if seenFeed[name] {
+			return fmt.Errorf("workspace.feed_tools[%d]: %q is listed twice", i, name)
+		}
+		seenFeed[name] = true
 	}
 	switch w.Engine {
 	case "", WorkspaceEngineHost, WorkspaceEngineContainer:

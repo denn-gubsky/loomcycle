@@ -278,3 +278,49 @@ func TestAgentDefTool_WorkspaceLinkRoundTrip(t *testing.T) {
 		t.Errorf("content_sha256 without link %q, with it %q: want the same", shas[0], shas[1])
 	}
 }
+
+// RFC HR §3.5, D16: workspace.feed_tools is held to the author's own, as
+// egress is, and survives the overlay and a fork that does not send it.
+func TestAgentDefCreate_FeedToolsCeilingAndRoundTrip(t *testing.T) {
+	tool, ctx := ceilingFixture(t)
+	reader := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+		rp.Workspace = tools.WorkspacePolicyValue{Read: true, Open: true, Surface: true, Engine: "container"}
+	})
+	wantRefused(t, agentDefOp(t, tool, reader, "create", "sdlc/f1", `{"history_scope":["user"],"workspace":{"ops":["read"],"feed_tools":["mcp__flights__status"],"engine":"container"}}`),
+		"a feed tool by an author with none", "workspace.feed_tools", `"mcp__flights__status"`)
+	feeder := tools.UpdateRunPolicy(reader, func(rp *tools.RunPolicy) { rp.Workspace.FeedTools = []string{"mcp__flights__status"} })
+	if res := agentDefOp(t, tool, feeder, "create", "sdlc/f2", `{"history_scope":["user"],"workspace":{"ops":["read"],"feed_tools":["mcp__flights__status"],"engine":"container"}}`); res.IsError {
+		t.Fatalf("a feed tool within the author's own refused: %s", res.Text)
+	}
+	wantRefused(t, agentDefOp(t, tool, feeder, "create", "sdlc/f3", `{"history_scope":["user"],"workspace":{"ops":["read"],"feed_tools":["mcp__flights__status","mcp__flights__cancel"],"engine":"container"}}`),
+		"a feed tool the author lacks", "workspace.feed_tools", `"mcp__flights__cancel"`)
+
+	tool2, opCtx, cleanup := agentDefFixture(t)
+	defer cleanup()
+	opCtx = operatorPlane(opCtx)
+	plain := &config.AgentWorkspace{Ops: []string{"read"}, Open: true}
+	want := &config.AgentWorkspace{Ops: []string{"read"}, Open: true, FeedTools: []string{"mcp__flights__status"}}
+	// The second create changes only feed_tools: authority outside
+	// content_sha256, so the dedup must still make it a new version.
+	for _, step := range []struct {
+		op, prompt, field string
+		want              *config.AgentWorkspace
+	}{
+		{"create", "dash", `,"workspace":{"ops":["read"],"open":true}`, plain},
+		{"create", "dash", `,"workspace":{"ops":["read"],"open":true,"feed_tools":["mcp__flights__status"]}`, want},
+		{"fork", "dash more", ``, want},
+	} {
+		res, _ := tool2.Execute(opCtx, json.RawMessage(`{"op":"`+step.op+`","name":"ws-ft","promote":true,"overlay":{
+			"system_prompt":"`+step.prompt+`","tools":["Read"]`+step.field+`}}`))
+		if res.IsError {
+			t.Fatalf("%s: %s", step.op, res.Text)
+		}
+		if got := lookupWorkspace(t, tool2, "ws-ft"); !reflect.DeepEqual(got, step.want) {
+			t.Errorf("after %s %s: workspace = %+v, want %+v", step.op, step.field, got, step.want)
+		}
+	}
+	res, _ := tool2.Execute(opCtx, json.RawMessage(`{"op":"create","name":"ws-ftbad","overlay":{"system_prompt":"x","workspace":{"open":true,"feed_tools":["mcp__flights__*"]}}}`))
+	if !res.IsError {
+		t.Errorf("a wildcard feed tool was stored: %s", res.Text)
+	}
+}

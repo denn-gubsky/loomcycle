@@ -164,4 +164,11 @@ func (b *boot) buildMCP() {
 	b.mcpServerDefTool = mcpServerDefTool
 	b.skippedStaticMCP = skippedStaticMCP
 	b.mcpLazyResolver = mcpLazyResolver
+
+	// RFC HR P4: a surface's mcp feeds find their tool as a run does, and
+	// the feed runner calls it as the run.
+	b.mcpFeedTools = &mcp.FeedTools{Pool: mcpPool, Cfg: cfg, Dynamic: dynamicMCPRegistry}
+	if b.surfaceTool != nil {
+		b.surfaceTool.FeedTools = b.mcpFeedTools
+	}
 }

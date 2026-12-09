@@ -212,10 +212,37 @@ never enter your context.
 - **Stale.** Without `stale_after_s`, the page marks the values stale after
   three intervals with no success. `replay` is a channel feed's only.
 
+### MCP feeds
+
+```json
+{"op": "feeds", "workspace": "w", "feeds": {
+  "flight": {"mcp": {"server": "flights", "tool": "status", "args": {"flight": "LH1490"}},
+             "every_s": 60, "pick": {"gate": "/gate", "eta": "/estimated_arrival"}, "into": "/flight"}}}
+```
+
+- **Only a feed tool.** The tool, `mcp__<server>__<tool>`, must be listed in
+  your definition's `workspace.feed_tools` (its author's list: a feed calls
+  the tool again and again, so only tools safe to repeat go there), be one
+  of your tools, and be on a server your tenant sees. Else `not_granted`
+  or `no_tool`. A tool its server marks `destructiveHint: true` is refused
+  `destructive` even when listed.
+- **`args`** are the tool's arguments, fixed when you declare the feed (an
+  object; `{}` when left out).
+- **Called as you.** Your tenant, your user and your agent, so stored
+  credentials (`$cred:`, `$oauth:`) resolve as for your own calls. Your
+  run's own bearer and per-run credentials never go with a feed: a server
+  that needs them fails the feed, with that reason. Your caller's
+  access-control rules are read again before each call: a tool they deny
+  since is no longer called.
+- **Result.** The tool's structured content, else its first text block when
+  it is JSON. An error answer, anything else, or over 1 MiB is a failure.
+- **`every_s`, watching and staleness** as for a route feed. One call at a
+  time to a server for a surface.
+
 - Refusals: `invalid_feed`, `too_many_feeds`, `not_granted` (a channel you
-  may not read), `no_route` (a route the workspace does not hold, or no route of that
-  name exists),
-  `unsupported_source` (MCP feeds come later), `feeds_off`.
+  may not read, or a tool that is not one of your feed tools), `no_route`
+  (a route the workspace does not hold, or no route of that name exists),
+  `no_tool`, `destructive`, `feeds_off`.
 
 ## Prepared reactions (`then`)
 

@@ -41,6 +41,36 @@ func TestParseFeeds_ReadsARouteFeed(t *testing.T) {
 	}
 }
 
+func TestParseFeeds_ReadsAnMCPFeed(t *testing.T) {
+	feeds, err := ParseFeeds(json.RawMessage(`{"flight": {"mcp": {"server": "flights", "tool": "status", "args": {"flight": "LH1490"}},
+		"every_s": 60, "pick": {"gate": "/gate", "eta": "/estimated_arrival"}, "into": "/flight"}}`), FeedOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := feeds["flight"]
+	if f.MCP == nil || f.MCP.Server != "flights" || f.MCP.Tool != "status" || string(f.MCP.Args) != `{"flight": "LH1490"}` {
+		t.Fatalf("mcp = %+v", f.MCP)
+	}
+	if !f.Polls() || f.Interval() != time.Minute {
+		t.Fatalf("polls = %v, interval = %v", f.Polls(), f.Interval())
+	}
+	if got := f.staleAfter(); got != 180 {
+		t.Fatalf("stale after = %d, want three intervals", got)
+	}
+	// args may be left out: the tool is called with {}.
+	if _, err := ParseFeeds(json.RawMessage(`{"a": {"mcp": {"server": "s", "tool": "t"}, "every_s": 10, "pick": "/x", "into": "/y"}}`), FeedOptions{}); err != nil {
+		t.Fatalf("no args: %v", err)
+	}
+}
+
+func TestParseFeeds_RefusesMCPArgsOverTheBound(t *testing.T) {
+	big := `{"k": "` + strings.Repeat("x", MaxFeedArgsBytes) + `"}`
+	_, err := ParseFeeds(json.RawMessage(`{"a": {"mcp": {"server": "s", "tool": "t", "args": `+big+`}, "every_s": 60, "pick": "/x", "into": "/y"}}`), FeedOptions{})
+	if DataErrorCode(err) != FeedCodeInvalid || !strings.Contains(err.Error(), "mcp.args") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestParseFeeds_TheIntervalFloorIsTheOperators(t *testing.T) {
 	raw := json.RawMessage(`{"a": {"route": "r", "every_s": 3, "pick": "/x", "into": "/y"}}`)
 	if _, err := ParseFeeds(raw, FeedOptions{}); DataErrorCode(err) != FeedCodeInvalid {
@@ -102,7 +132,20 @@ func TestParseFeeds_RefusesWhatCannotRun(t *testing.T) {
 		"path url":        {`{"a": {"route": "r", "path": "https://evil.test/", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
 		"path dotdot":     {`{"a": {"route": "r", "path": "v1/../admin", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
 		"path space":      {`{"a": {"route": "r", "path": "v1/a b", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
-		"mcp later":       {`{"a": {"mcp": {}, "pick": "/x", "into": "/y"}}`, FeedCodeUnsupported},
+		"mcp no server":   {`{"a": {"mcp": {"tool": "t"}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp no tool":     {`{"a": {"mcp": {"server": "s"}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp empty":       {`{"a": {"mcp": {}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp space name":  {`{"a": {"mcp": {"server": "s", "tool": "a b"}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp args array":  {`{"a": {"mcp": {"server": "s", "tool": "t", "args": [1]}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp args string": {`{"a": {"mcp": {"server": "s", "tool": "t", "args": "x"}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp unknown key": {`{"a": {"mcp": {"server": "s", "tool": "t", "method": "GET"}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp no every":    {`{"a": {"mcp": {"server": "s", "tool": "t"}, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp too often":   {`{"a": {"mcp": {"server": "s", "tool": "t"}, "every_s": 9, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp path":        {`{"a": {"mcp": {"server": "s", "tool": "t"}, "path": "v1", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp replay":      {`{"a": {"mcp": {"server": "s", "tool": "t"}, "replay": true, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp and route":   {`{"a": {"mcp": {"server": "s", "tool": "t"}, "route": "r", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp server __":   {`{"a": {"mcp": {"server": "a__b", "tool": "c"}, "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
+		"mcp and channel": {`{"a": {"mcp": {"server": "s", "tool": "t"}, "channel": "c", "every_s": 60, "pick": "/x", "into": "/y"}}`, FeedCodeInvalid},
 		"unknown key":     {`{"a": {"channel": "c", "pick": "/x", "into": "/y", "every_s": 5}}`, FeedCodeInvalid},
 		"pick no into":    {`{"a": {"channel": "c", "pick": "/x"}}`, FeedCodeInvalid},
 		"writes nothing":  {`{"a": {"channel": "c"}}`, FeedCodeInvalid},

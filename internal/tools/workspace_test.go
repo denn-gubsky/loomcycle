@@ -159,3 +159,35 @@ func TestWorkspacePolicy_ChildEgressIsTheIntersection(t *testing.T) {
 		})
 	}
 }
+
+// RFC HR §3.5: a child polls only the feed tools both its parent's and its
+// own definition list, and the spawn record keeps them for a resume.
+func TestWorkspacePolicy_ChildFeedToolsAreTheIntersection(t *testing.T) {
+	open := func(feed ...string) WorkspacePolicyValue {
+		return WorkspacePolicyValue{Read: true, Open: true, Surface: true, FeedTools: feed}
+	}
+	for _, c := range []struct {
+		name        string
+		parent, own WorkspacePolicyValue
+		want        []string
+	}{
+		{"both list it", open("mcp__a__x", "mcp__a__y"), open("mcp__a__y"), []string{"mcp__a__y"}},
+		{"only the child lists it", open("mcp__a__x"), open("mcp__a__x", "mcp__b__z"), []string{"mcp__a__x"}},
+		{"only the parent lists it", open("mcp__a__x", "mcp__b__z"), open("mcp__a__x"), []string{"mcp__a__x"}},
+		{"none shared", open("mcp__a__x"), open("mcp__b__z"), nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := NarrowWorkspace(c.parent, c.own).FeedTools
+			if len(got) != len(c.want) || (len(got) > 0 && !reflect.DeepEqual(got, c.want)) {
+				t.Errorf("feed tools = %#v, want %#v", got, c.want)
+			}
+		})
+	}
+	v := open("mcp__a__x")
+	if got := WorkspaceFor(v.Grant()).FeedTools; !reflect.DeepEqual(got, []string{"mcp__a__x"}) {
+		t.Errorf("the spawn record lost the feed tools: %v", got)
+	}
+	if got := v.Report()["feed_tools"]; !reflect.DeepEqual(got, []string{"mcp__a__x"}) {
+		t.Errorf("report feed_tools = %v", got)
+	}
+}

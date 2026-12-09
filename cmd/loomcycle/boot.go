@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	a2aapi "github.com/denn-gubsky/loomcycle/internal/api/a2a"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	webhookapi "github.com/denn-gubsky/loomcycle/internal/api/webhook"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -125,9 +127,17 @@ type boot struct {
 	// buildMCP
 	dynamicMCPRegistry *mcp.DynamicRegistry
 	mcpPool            *mcp.Pool
-	mcpServerDefTool   *builtin.MCPServerDef
-	skippedStaticMCP   map[string]bool
-	mcpLazyResolver    *mcp.LazyResolver
+	// mcpFeedTools finds and calls the MCP tools of FluidUI mcp feeds (RFC
+	// HR §3.5), for the Surface tool's check and the feed runner's calls.
+	mcpFeedTools *mcp.FeedTools
+	// aclResolver and aclMode are the access-control resolver and the
+	// deployment's mode (wireAuth): the feed runner reads an mcp feed's
+	// caller's rules again before each call (RFC HR §3.5).
+	aclResolver      *aclres.Resolver
+	aclMode          authz.Mode
+	mcpServerDefTool *builtin.MCPServerDef
+	skippedStaticMCP map[string]bool
+	mcpLazyResolver  *mcp.LazyResolver
 	// credSubstitute resolves $cred:<name> tokens in an http MCP server's
 	// headers against the tenant credential store, per request from the run
 	// identity (RFC AR). The MCP pool's build callback is handed a pointer to

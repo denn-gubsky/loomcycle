@@ -15,6 +15,12 @@
 // workspace holds, through the gate a session's requests go through, once
 // when the feed is declared and then every interval while someone watches
 // the surface. Nobody watching, no request leaves.
+//
+// P4 has the mcp source (§3.5): the core calls an MCP tool the agent's
+// author listed as a feed tool, as the run (its tenant, its user, its agent,
+// so stored credentials resolve), on the same schedule as a route feed. One
+// call at a time to a server for a surface, and every call holds one of the
+// replica's places for feed requests in flight.
 package fluidfeed
 
 import (
@@ -56,6 +62,12 @@ type Waker interface {
 // credential or the request's query. lifecycle.Manager.FeedFetch is it.
 type Fetcher func(ctx context.Context, exp store.WorkspaceExposure, route, path string) ([]byte, error)
 
+// Caller calls an mcp feed's tool for the surface's run and returns what it
+// produced as JSON: its structured content, else its first text block when
+// that is JSON. Its error is one line, safe to write into the data model; it
+// never holds a credential or the call's arguments.
+type Caller func(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error)
+
 // Noter tells a surface's agent that a feed keeps failing (§3.2): one
 // message on the workspace's input channel, which wakes no one.
 type Noter func(ctx context.Context, exp store.WorkspaceExposure, feed, errLine string) error
@@ -92,12 +104,13 @@ const (
 	// DefaultWatchCheck is how often a surface with route feeds nobody
 	// watches is read again to see whether someone does.
 	DefaultWatchCheck = 5 * time.Second
-	// DefaultMaxCalls bounds the route feed requests in flight on one
-	// replica (RFC HR D9).
+	// DefaultMaxCalls bounds the feed requests in flight on one replica,
+	// route and mcp together (RFC HR D9).
 	DefaultMaxCalls = 16
-	// fetchTimeout bounds one route feed's request, and the wait for a
-	// place among the requests in flight.
-	fetchTimeout = 15 * time.Second
+	// DefaultFetchTimeout bounds one polling feed's request, and the wait
+	// for a place among the requests in flight; and one server's mcp calls
+	// of a surface together.
+	DefaultFetchTimeout = 15 * time.Second
 	// writeAttempts bounds how often a pass re-reads after losing its
 	// compare-and-set to another writer (the agent, op=feeds).
 	writeAttempts = 4
@@ -121,10 +134,15 @@ type Runner struct {
 	// Fetch sends route feeds' requests; nil records each route feed as
 	// failing ("this runtime fetches no route feeds").
 	Fetch Fetcher
-	// MaxCalls bounds route feed requests in flight; zero is
-	// DefaultMaxCalls.
+	// Call makes mcp feeds' calls; nil records each mcp feed as failing
+	// ("this runtime calls no MCP tools for feeds").
+	Call Caller
+	// MaxCalls bounds route and mcp feed requests in flight together
+	// (workspace.surface.max_feed_calls); zero is DefaultMaxCalls.
 	MaxCalls int
-	Logger   *slog.Logger
+	// FetchTimeout: zero is DefaultFetchTimeout.
+	FetchTimeout time.Duration
+	Logger       *slog.Logger
 
 	// Scan, Lease, Renew, MinGap and Poll: zero is the default. MinGap is
 	// the least time between two writes of one surface (two a second,
@@ -567,10 +585,15 @@ type fetchResult struct {
 	err  error
 }
 
-// pollKey names a route feed by what it fetches, so a feed declared again
-// under its name with another route or path is fetched as a new one.
+// pollKey names a polling feed by what it fetches, so a feed declared again
+// under its name with another route, path, tool or arguments is fetched as
+// a new one.
 func pollKey(name string, f fluid.StoredFeed) string {
-	return name + "\x00" + f.Route + "\x00" + f.Path
+	key := name + "\x00" + f.Route + "\x00" + f.Path
+	if m := f.MCP; m != nil {
+		key += "\x00" + f.Source.Tool + "\x00" + f.Source.Agent + "\x00" + m.Server + "\x00" + m.Tool + "\x00" + string(m.Args)
+	}
+	return key
 }
 
 // watched reports whether someone has the surface open: a page used it
@@ -579,9 +602,9 @@ func (r *Runner) watched(exp store.WorkspaceExposure, now time.Time) bool {
 	return !exp.LastUsedAt.IsZero() && now.Sub(exp.LastUsedAt) <= orDefault(r.WatchWindow, DefaultWatchWindow)
 }
 
-// fetchDue fetches every route feed that is due (RFC HR §3.3, D8): one never
-// fetched since it was declared, watched or not, so the first view has
-// data; and, while the surface is watched, one whose interval has passed.
+// fetchDue fetches every polling feed (a route or an mcp feed) that is due
+// (RFC HR §3.3, §3.5, D8): one never fetched since it was declared, watched
+// or not, so the first view has data; and, while the surface is watched, one whose interval has passed.
 // The requests run side by side, each bounded in time. due is when the next
 // route feed is due, or when to look again whether the surface is watched;
 // zero for a surface with no route feeds.
@@ -630,30 +653,75 @@ func (r *Runner) fetchDue(ctx context.Context, exp store.WorkspaceExposure, feed
 	if len(jobs) == 0 {
 		return nil, due
 	}
+	// A route feed's request runs on its own; an mcp feed's calls go one at
+	// a time per server (§3.5, Load), so a surface never has two calls in
+	// flight to one stdio child. A lane has one deadline for all its calls,
+	// so a slow server cannot hold the pass past the surface's lease. A call
+	// it leaves no time for is not made and not counted against its feed:
+	// it is due again at once, and the next pass, which holds only the feeds
+	// still due, makes it first.
+	var lanes [][]job
+	byServer := map[string]int{}
+	for _, j := range jobs {
+		if m := j.f.MCP; m != nil {
+			if i, ok := byServer[m.Server]; ok {
+				lanes[i] = append(lanes[i], j)
+				continue
+			}
+			byServer[m.Server] = len(lanes)
+		}
+		lanes = append(lanes, []job{j})
+	}
 	out := make(map[string]fetchResult, len(jobs))
+	var skipped []string
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, j := range jobs {
+	for _, lane := range lanes {
 		wg.Add(1)
 		safego.Go(ctx, "fluidfeed.fetch", func() {
 			defer wg.Done()
-			body, err := r.fetch(ctx, exp, j.f)
-			mu.Lock()
-			out[j.name] = fetchResult{key: pollKey(j.name, j.f), at: r.now(), body: body, err: err}
-			mu.Unlock()
+			lctx, cancel := context.WithTimeout(ctx, orDefault(r.FetchTimeout, DefaultFetchTimeout))
+			defer cancel()
+			for _, j := range lane {
+				body, err := r.fetch(lctx, exp, j.f)
+				mu.Lock()
+				if errors.Is(err, errNoTime) {
+					skipped = append(skipped, pollKey(j.name, j.f))
+				} else {
+					out[j.name] = fetchResult{key: pollKey(j.name, j.f), at: r.now(), body: body, err: err}
+				}
+				mu.Unlock()
+			}
 		})
 	}
 	wg.Wait()
+	if len(skipped) > 0 {
+		for _, k := range skipped {
+			delete(polled, k)
+		}
+		due = r.now()
+	}
 	return out, due
 }
 
-// fetch sends one route feed's request, holding one of the replica's
-// places for requests in flight.
+// errNoTime is a polling feed's request not made: its lane's time, or the
+// surface's, ran out before its turn. It is never written as the feed's
+// status.
+var errNoTime = errors.New("no time was left for this feed's request")
+
+// fetch sends one polling feed's request, a route's or an MCP tool's,
+// holding one of the replica's places for requests in flight.
 func (r *Runner) fetch(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error) {
-	if r.Fetch == nil {
+	switch {
+	case f.MCP != nil && r.Call == nil:
+		return nil, errors.New("this runtime calls no MCP tools for feeds")
+	case f.MCP == nil && r.Fetch == nil:
 		return nil, errors.New("this runtime fetches no route feeds")
 	}
-	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	if ctx.Err() != nil {
+		return nil, errNoTime
+	}
+	ctx, cancel := context.WithTimeout(ctx, orDefault(r.FetchTimeout, DefaultFetchTimeout))
 	defer cancel()
 	calls := r.callSlots()
 	select {
@@ -661,6 +729,9 @@ func (r *Runner) fetch(ctx context.Context, exp store.WorkspaceExposure, f fluid
 		defer func() { <-calls }()
 	case <-ctx.Done():
 		return nil, errors.New("too many feed requests are in flight on this server; tried again at the next interval")
+	}
+	if f.MCP != nil {
+		return r.Call(ctx, exp, f)
 	}
 	return r.Fetch(ctx, exp, f.Route, f.Path)
 }
