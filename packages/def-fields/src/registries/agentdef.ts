@@ -355,6 +355,8 @@ export const agentDefRegistry: DefRegistry = {
           hint: "The least isolating engine it accepts: host takes either engine, container only a container." },
         { key: "toolchains", label: "Toolchains", group: "capabilities", type: "string-list", placeholder: "python",
           hint: "Toolchains every workspace it opens must have, added to what it asks for." },
+        { key: "feed_tools", label: "Feed tools", group: "capabilities", type: "string-list", placeholder: "mcp__server__tool",
+          hint: "The MCP tools a surface it opens may call as a live data feed, each as mcp__<server>__<tool>. A feed calls its tool again and again, so list only tools safe to repeat, and only tools the agent holds." },
       ] },
     { key: "statement_methods", label: "Statement methods", group: "capabilities", type: "string-list",
       hint: "What the agent's runs may do with document statements: rule (its code found the relation), extractor (a model it drives found it) and judge are for a code-js agent only; link asserts its tenant link_chunks instead of filing them for review; remember lets it call Document remember. A sub-agent holds only its own definition's methods.",

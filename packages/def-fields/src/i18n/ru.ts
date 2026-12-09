@@ -526,6 +526,10 @@ export const registry: Catalog = {
   "agentdef.workspace.toolchains.hint":
     "Наборы инструментов, которые должны быть в каждом открытом им рабочем пространстве, в дополнение к тем, что он запрашивает.",
   "agentdef.workspace.toolchains.placeholder": "python",
+  "agentdef.workspace.feed_tools.label": "Инструменты потоков данных",
+  "agentdef.workspace.feed_tools.hint":
+    "Инструменты MCP, которые открытая им поверхность может вызывать как поток живых данных, каждый в виде mcp__<server>__<tool>. Поток вызывает свой инструмент снова и снова, поэтому указывайте только те, которые безопасно повторять, и только те, которые есть у агента.",
+  "agentdef.workspace.feed_tools.placeholder": "mcp__server__tool",
   "agentdef.statement_methods.label": "Методы утверждений",
   "agentdef.statement_methods.hint":
     "Что запуски агента могут делать с утверждениями документов: rule (связь нашел его код), extractor (ее нашла модель, которой он управляет) и judge — только для агента code-js; link делает его вызовы link_chunks в области тенанта сразу принятыми, а не отправленными на проверку; remember позволяет вызывать Document remember. Субагент имеет только методы собственного определения.",
