@@ -484,10 +484,24 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		return
 	}
 	var re *fluidReaction
+	var sw *fluidThemePick
 	if rest == fluidEventPath {
-		re = s.fluidReactionOf(e, row, tree, body)
+		if sw, err = s.fluidThemePickOf(e, row, tree, body); err != nil {
+			fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
+			return
+		}
+		if sw == nil {
+			re = s.fluidReactionOf(e, row, tree, body)
+		}
 	}
 	var beforeWrite func(context.Context)
+	if sw != nil {
+		// As a reaction's: the theme and the event's write go together.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
+		defer cancel()
+		beforeWrite = sw.apply
+	}
 	if re != nil {
 		// Past the gates the reaction and the event's write go together: a
 		// client that hangs up between them must not leave the tree moved
@@ -508,7 +522,102 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		}
 		a.Body = re.answer(a.Body)
 	}
+	if sw != nil {
+		a.Body = sw.answer(a.Body)
+	}
 	fluidPublishAnswer(w, a)
+}
+
+// fluidDesignWriter stores a surface's design by compare-and-set: the
+// writer of the person's theme switch (RFC HM Amendment 4, §A4.5). The
+// tree writer SetFluidIntake takes is the store, which is one too.
+type fluidDesignWriter interface {
+	WorkspaceExposureSetDesign(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
+}
+
+// fluidThemePick is the person's pick on a theme switch: the design with
+// their theme, to store by compare-and-set once the event has passed the
+// link's every check and gate, as a prepared reaction is.
+type fluidThemePick struct {
+	designs  fluidDesignWriter
+	tenantID string
+	exposure string
+	from, to *string
+	applied  bool
+}
+
+// fluidThemePickOf is the theme pick of the event in body when its node is
+// a theme switch; nil, nil for any other event. The pick is held to the
+// switch's themes and to the stored design (or auto): a surface with no
+// design, or a theme it lacks, is refused, and nothing is published.
+func (s *Server) fluidThemePickOf(e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, body []byte) (*fluidThemePick, error) {
+	var m fluid.Message
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, err
+	}
+	if _, ok := fluid.ThemeSwitchNode(tree, m.Node); !ok {
+		return nil, nil
+	}
+	if e.FluidDesign == nil {
+		return nil, errors.New("the surface has no design to switch the theme of")
+	}
+	cur, err := fluid.ParseDesignState([]byte(*e.FluidDesign))
+	if err != nil {
+		return nil, errors.New("the surface's design is unreadable")
+	}
+	var theme string
+	if err := json.Unmarshal(m.Value, &theme); err != nil {
+		return nil, errors.New("a theme switch sends a theme name")
+	}
+	next, err := fluid.PersonTheme(tree, m.Node, cur, theme)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(next)
+	if err != nil {
+		return nil, err
+	}
+	to := string(b)
+	designs, _ := s.fluidTrees.(fluidDesignWriter)
+	return &fluidThemePick{designs: designs, tenantID: row.TenantID, exposure: e.ID, from: e.FluidDesign, to: &to}, nil
+}
+
+// apply stores the person's theme, just before the event is written. A pick
+// that loses the compare-and-set to the agent's own change of the design is
+// skipped: the agent's later write wins, and the event is still the
+// person's and is written.
+func (p *fluidThemePick) apply(ctx context.Context) {
+	if p.designs == nil {
+		slog.DebugContext(ctx, "fluid surface: no design writer; the theme pick is skipped", "exposure_id", p.exposure)
+		return
+	}
+	ok, err := p.designs.WorkspaceExposureSetDesign(ctx, p.tenantID, p.exposure, p.from, p.to)
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "fluid surface: the person's theme could not be stored; skipped", "exposure_id", p.exposure, "err", err)
+	case !ok:
+		slog.DebugContext(ctx, "fluid surface: the design moved before the person's theme was stored; skipped", "exposure_id", p.exposure)
+	default:
+		p.applied = true
+	}
+}
+
+// answer adds whether the theme was stored, so the page that drew it at
+// once goes back to the stored design when it was not.
+func (p *fluidThemePick) answer(body []byte) []byte {
+	var out map[string]any
+	if json.Unmarshal(body, &out) != nil || out == nil {
+		out = map[string]any{}
+	}
+	out["theme"] = "skipped"
+	if p.applied {
+		out["theme"] = "applied"
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return body
+	}
+	return b
 }
 
 // fluidPublishAnswer writes the link's answer to a publish back to the page.

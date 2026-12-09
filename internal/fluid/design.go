@@ -54,6 +54,9 @@ const (
 	DesignCodeStaleRev      = "stale_design_rev"
 	DesignCodeLowContrast   = "low_contrast"
 	DesignCodeInvalid       = "invalid_design"
+	// DesignCodeNoDesign is a theme change, or a theme switch, on a surface
+	// that has no design to switch.
+	DesignCodeNoDesign = "no_design"
 )
 
 // DesignError is a refused design, with the code that names why. It wraps

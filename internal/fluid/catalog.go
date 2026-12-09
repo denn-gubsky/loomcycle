@@ -154,6 +154,9 @@ var catalog = map[string]typeSpec{
 	"text_input": {gestures: gestures("change", "submit"), check: checkTextInput, value: valueText},
 	"slider":     {gestures: gestures("change"), check: checkSlider, value: valueSlider},
 	"toggle":     {gestures: gestures("change"), value: valueToggle},
+	// The person's theme switch (RFC HM Amendment 4, §A4.5): its one event
+	// is the core's, so it declares no gesture.
+	ThemeSwitchType: {check: checkThemeSwitch, value: valueThemeSwitch},
 }
 
 // The form's value check reads the catalog for its inputs' rules, so it

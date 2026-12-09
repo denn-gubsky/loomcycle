@@ -134,6 +134,14 @@ func (s *Surface) design(ctx context.Context, row store.WorkspaceRow, exp store.
 	if !ok {
 		return refusal
 	}
+	// The page's theme switches must still name themes the new design has.
+	if exp.FluidTree != nil {
+		if t, err := fluid.ParseTree([]byte(*exp.FluidTree)); err == nil {
+			if err := fluid.CheckThemeSwitches(t, &d); err != nil {
+				return designRefusal(err)
+			}
+		}
+	}
 	stored, refusal, ok := s.replaceDesign(ctx, row, exp, d, in.BaseDesignRev)
 	if !ok {
 		return refusal
@@ -149,7 +157,7 @@ func (s *Surface) theme(ctx context.Context, row store.WorkspaceRow, exp store.W
 	}
 	stored, refusal, ok := s.writeDesign(ctx, row, exp, func(cur *fluid.DesignState) (fluid.DesignState, tools.Result, bool) {
 		if cur == nil {
-			return fluid.DesignState{}, workspaceRefusal("no_design", fmt.Sprintf(`workspace %q's surface has no design to switch the theme of: set one with op=design, e.g. {"system": "loom", "theme": %q}`, row.Name, in.Theme)), false
+			return fluid.DesignState{}, workspaceRefusal(fluid.DesignCodeNoDesign, fmt.Sprintf(`workspace %q's surface has no design to switch the theme of: set one with op=design, e.g. {"system": "loom", "theme": %q}`, row.Name, in.Theme)), false
 		}
 		if in.BaseDesignRev != nil && *in.BaseDesignRev != cur.Rev {
 			return fluid.DesignState{}, workspaceRefusal(fluid.DesignCodeStaleRev, fmt.Sprintf("base_design_rev %d is not the design's revision %d: read it again", *in.BaseDesignRev, cur.Rev)), false
