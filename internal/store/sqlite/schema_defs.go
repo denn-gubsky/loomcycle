@@ -90,6 +90,31 @@ func agentDefsSection() schemaPlan {
 			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
+		// RFC HM Amendment 4 §A4.9 — a tenant's stored FluidUI design
+		// systems (DesignSystemDef). Mirrors postgres migration 0160.
+		`CREATE TABLE IF NOT EXISTS design_system_defs (
+			def_id              TEXT    PRIMARY KEY,
+			tenant_id           TEXT    NOT NULL DEFAULT '',
+			name                TEXT    NOT NULL,
+			version             INTEGER NOT NULL,
+			parent_def_id       TEXT    NOT NULL DEFAULT '',
+			definition          TEXT    NOT NULL,
+			description         TEXT    NOT NULL DEFAULT '',
+			content_sha256      TEXT    NOT NULL,
+			created_at          INTEGER NOT NULL,
+			created_by_agent_id TEXT    NOT NULL DEFAULT '',
+			created_by_run_id   TEXT    NOT NULL DEFAULT '',
+			retired             INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(tenant_id, name, version)
+		)`,
+		`CREATE TABLE IF NOT EXISTS design_system_def_active (
+			tenant_id            TEXT    NOT NULL DEFAULT '',
+			name                 TEXT    NOT NULL,
+			def_id               TEXT    NOT NULL,
+			promoted_at          INTEGER NOT NULL,
+			promoted_by_agent_id TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY(tenant_id, name)
+		)`,
 		// TeamDef substrate — mirror of skill_defs with the same
 		// identity / lineage / promotion semantics. The `definition`
 		// column carries an opaque JSON workflow-graph blob (the store

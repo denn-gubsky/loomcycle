@@ -139,8 +139,11 @@ var tableCoverageMap = map[string]tableCoverage{
 	"schedule_run_state": {Kind: coverSection, Section: "schedule_defs", Secrets: "none", Backends: onBoth,
 		Reason: "travels as the run_state of its def's entry"},
 	"skill_def_active": {Kind: coverSection, Section: "skill_def_active", Secrets: "none", Backends: onBoth},
-	"skill_defs":       {Kind: coverSection, Section: "skill_defs", Secrets: "none", Backends: onBoth},
-	"teamdef_active":   {Kind: coverSection, Section: "team_def_active", Secrets: "none", Backends: onBoth},
+	// RFC HM Amendment 4 §A4.9: a tenant's stored design systems.
+	"design_system_defs":       {Kind: coverSection, Section: "design_system_defs", Secrets: "none", Backends: onBoth},
+	"design_system_def_active": {Kind: coverSection, Section: "design_system_def_active", Secrets: "none", Backends: onBoth},
+	"skill_defs":               {Kind: coverSection, Section: "skill_defs", Secrets: "none", Backends: onBoth},
+	"teamdef_active":           {Kind: coverSection, Section: "team_def_active", Secrets: "none", Backends: onBoth},
 	"teamdefs": {Kind: coverSection, Section: "team_defs", Backends: onBoth,
 		Secrets: "reported: a literal header value in an inline hook block (capture_findings)"},
 	// A marker is the only record that an emptied tenant once had an owner,

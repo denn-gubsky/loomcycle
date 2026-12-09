@@ -163,6 +163,9 @@ type RestoreResult struct {
 	AgentDefActiveRestored         int      `json:"agent_def_active_restored"`
 	SkillDefsRestored              int      `json:"skill_defs_restored"`
 	SkillDefActiveRestored         int      `json:"skill_def_active_restored"`
+	DesignSystemDefsRestored       int      `json:"design_system_defs_restored"`
+	DesignSystemDefActiveRestored  int      `json:"design_system_def_active_restored"`
+	DesignSystemDefsRefused        int      `json:"design_system_defs_refused"`
 	TeamDefsRestored               int      `json:"team_defs_restored"`
 	TeamDefActiveRestored          int      `json:"team_def_active_restored"`
 	HookDefsRestored               int      `json:"hook_defs_restored"`
