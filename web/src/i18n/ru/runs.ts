@@ -212,6 +212,16 @@ export const runs: Translations<typeof en> = {
   "runs.terminal.hook.withReason": "{what}: {reason}",
   "runs.terminal.fileKept": "файл сохранен",
   "runs.terminal.fileFrom": "из {origin}",
+  "runs.terminal.fileStored": "сохранено в томе {volume}: {path}",
+  "runs.terminal.fileStored.keep": "взято из {from}",
+  "runs.terminal.fileStored.copy": "скопировано из {from}",
+  "runs.terminal.fileStored.render": "сгенерировано из документа",
+  "runs.terminal.fileStored.more": {
+    one: "…и еще {count} файл скопирован в папку {folder} тома {volume}",
+    few: "…и еще {count} файла скопировано в папку {folder} тома {volume}",
+    many: "…и еще {count} файлов скопировано в папку {folder} тома {volume}",
+    other: "…и еще {count} файла скопировано в папку {folder} тома {volume}",
+  },
   "runs.terminal.transcription": "транскрибирование",
   "runs.terminal.transcription.stt": "речь в текст",
   "runs.terminal.transcription.pages": {
@@ -229,6 +239,9 @@ export const runs: Translations<typeof en> = {
   "runs.inbox.download": "скачать",
   "runs.inbox.downloading": "скачивание…",
   "runs.inbox.download.title": "Скачать этот файл из входящих файлов запуска",
+
+  "runs.volume.download.title": "Скачать этот файл из тома",
+  "runs.volume.notAvailable": "вам недоступно",
 
   "runs.ctxMethod.windowNote": "Автоматические триггеры срабатывают, только когда провайдер сообщает размер контекстного окна.",
   "runs.ctxMethod.auto": "auto",

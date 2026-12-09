@@ -17,6 +17,9 @@ import Breadcrumbs, { type BreadcrumbAncestor } from "./Breadcrumbs";
 import DraftPanel from "./DraftPanel";
 import { fileCapturedLine } from "../lib/fileCaptured";
 import { InboxDownloadButton } from "./InboxDownloadButton";
+import { VolumeDownloadButton } from "./VolumeDownloadButton";
+import { fileStoredLine, volumeDownloadPath } from "../lib/fileStored";
+import { englishRunsT, useRunsT, type RunsT } from "../i18n/runs";
 import { transcriptionLine } from "../lib/transcription";
 import { settledToolIds } from "../lib/toolSettlement";
 import { promptSegments } from "../lib/transcriptPayload";
@@ -661,7 +664,8 @@ function EventCard({ row, t, f }: { row: TranscriptEvent; t: AgentsT; f: Formatt
   const ev = row.event ?? ({ type: row.type } as EventPayload);
   const kind = ev.type ?? row.type;
 
-  const summary = summaryFor(ev, row, t);
+  const rt = useRunsT();
+  const summary = summaryFor(ev, row, t, rt);
   const detail = detailFor(ev, row, t);
 
   const toggle = () => setOpen((v) => !v);
@@ -801,7 +805,12 @@ function labelFor(ev: EventPayload, _row: TranscriptEvent | undefined, t: Agents
 // summaryFor is the one-line preview shown when the card is
 // collapsed. Keeps the transcript scannable; full content opens on
 // click.
-function summaryFor(ev: EventPayload, row: TranscriptEvent | undefined, t: AgentsT): string {
+function summaryFor(
+  ev: EventPayload,
+  row: TranscriptEvent | undefined,
+  t: AgentsT,
+  rt: RunsT = englishRunsT,
+): string {
   switch (ev.type) {
     case "text":
     case "thinking":
@@ -844,6 +853,8 @@ function summaryFor(ev: EventPayload, row: TranscriptEvent | undefined, t: Agent
     }
     case "file_captured":
       return fileCapturedLine(ev.file);
+    case "file_stored":
+      return fileStoredLine(ev.file, rt);
     case "transcription":
       return transcriptionLine(ev.transcription);
     default:
@@ -947,6 +958,15 @@ function detailFor(ev: EventPayload, row: TranscriptEvent | undefined, t: Agents
       return (
         <div>
           {ev.file?.ref && runId && <InboxDownloadButton runId={runId} fileRef={ev.file.ref} />}
+          <pre className="full-text">{JSON.stringify(ev, null, 2)}</pre>
+        </div>
+      );
+    }
+    case "file_stored": {
+      const dl = volumeDownloadPath(ev.file);
+      return (
+        <div>
+          {dl && <VolumeDownloadButton downloadPath={dl} />}
           <pre className="full-text">{JSON.stringify(ev, null, 2)}</pre>
         </div>
       );
