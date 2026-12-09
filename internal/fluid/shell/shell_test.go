@@ -75,10 +75,10 @@ func TestPage_AppliesLiveDataToBoundNodesOnly(t *testing.T) {
 	js, _, _ := Asset("/shell.js")
 	src := string(js)
 	for _, want := range []string{
-		`es.addEventListener("data"`, "bound(withHost(node))", "redraw(tree, (n) => !!n.from)",
+		`es.addEventListener("data"`, "bound(withHost(node))", "redraw(tree, (n) => readsData(n))",
 		"own(cur, t)", `replace(/~1/g, "/").replace(/~0/g, "~")`, `const RESERVED = ["id", "type", "on", "children", "bind", "from"]`,
 		"if (reducedMotion() || typeof requestAnimationFrame", "clockTimer = setInterval(tickClocks, 1000)",
-		"new Intl.NumberFormat(pageLocale()", `stat: {`, `gauge: {`, `clock: {`,
+		"new Intl.NumberFormat(pageLocale()", `stat: {`, `gauge: {`, `clock: {`, `chart: {`, `table: {`, "if (node.type === \"chart\") return boundChart(node)",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("shell.js lacks %s", want)

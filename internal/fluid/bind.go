@@ -52,6 +52,9 @@ func checkFrom(n *Node, spec typeSpec) error {
 	if len(n.From) == 0 || spec.custom {
 		return nil
 	}
+	if len(spec.bindable) == 0 && n.Type == "chart" {
+		return invalidf(`node %q: a chart binds through its series: give each series' points a JSON Pointer, and drop "from"`, n.ID)
+	}
 	if len(spec.bindable) == 0 {
 		return invalidf(`node %q: a %s binds no props: drop "from"`, n.ID, n.Type)
 	}

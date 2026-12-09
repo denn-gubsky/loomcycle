@@ -189,6 +189,69 @@ body.fl-waiting .fl-thinking { display: flex; }
 .fl-clock-time { font-size: 2em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .fl-clock[data-done] .fl-clock-time { color: var(--fl-muted); }
 
+/* Chart and table (RFC HR §5). A series takes its tone, else the next of
+   the series colours; shell.js sets --fl-c on each series, key and mark. */
+:root {
+  --fl-series-1: var(--fl-accent);
+  --fl-series-2: #d9822b;
+  --fl-series-3: #2a9d8f;
+  --fl-series-4: #c2408c;
+  --fl-series-5: #6a4fc9;
+  --fl-series-6: #7a8b1f;
+  --fl-series-7: #1f7fb0;
+  --fl-series-8: #8c6239;
+}
+.fl-chart { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fl-row > .fl-chart, .fl-row > .fl-table-wrap { flex: 1 1 260px; align-self: flex-start; }
+.fl-chart [hidden] { display: none; }
+.fl-chart-label { color: var(--fl-muted); font-size: .9em; }
+.fl-chart-body { position: relative; height: 180px; padding-inline-start: 48px; }
+.fl-chart[data-kind="sparkline"] .fl-chart-body { height: 40px; padding-inline-start: 0; }
+.fl-chart[data-kind="sparkline"] .fl-chart-y,
+.fl-chart[data-kind="sparkline"] .fl-chart-x,
+.fl-chart[data-kind="sparkline"] .fl-chart-grid { display: none; }
+.fl-chart-canvas { position: relative; width: 100%; height: 100%; }
+.fl-chart-plot { display: block; width: 100%; height: 100%; overflow: hidden; outline: none; touch-action: pan-y; }
+.fl-chart-plot:focus-visible { box-shadow: 0 0 0 2px var(--fl-accent); border-radius: 4px; }
+.fl-chart-y { position: absolute; inset-inline-start: 0; width: 44px; text-align: end; font-size: .75em; color: var(--fl-muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-chart-y-hi { top: 0; }
+.fl-chart-y-lo { bottom: 0; }
+.fl-chart-x[data-slots] { display: grid; text-align: center; }
+.fl-chart-x[data-slots] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-chart-x { display: flex; justify-content: space-between; padding-inline-start: 48px; font-size: .75em; color: var(--fl-muted); font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.fl-chart-grid line { stroke: var(--fl-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.fl-chart-line { fill: none; stroke: var(--fl-c, var(--fl-accent)); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.fl-chart-area { fill: var(--fl-c, var(--fl-accent)); opacity: .18; stroke: none; }
+.fl-chart-bar { fill: var(--fl-c, var(--fl-accent)); }
+.fl-chart-dot { fill: none; stroke: var(--fl-c, var(--fl-accent)); stroke-width: 8; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.fl-chart-marks { position: absolute; inset: 0; pointer-events: none; }
+.fl-chart-mark { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--fl-c, var(--fl-accent)); border: 2px solid var(--fl-bg); box-sizing: border-box; }
+.fl-chart-rule { stroke: var(--fl-muted); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.fl-chart-readout { position: absolute; top: 0; pointer-events: none; padding: 4px 8px; background: var(--fl-bg); border: 1px solid var(--fl-border); border-radius: 6px; font-size: .8em; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 2px 8px rgb(0 0 0 / .12); }
+.fl-chart-readout-head { color: var(--fl-muted); }
+.fl-chart-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .85em; }
+.fl-chart-key::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-inline-end: .35em; border-radius: 2px; background: var(--fl-c, var(--fl-accent)); vertical-align: baseline; }
+
+.fl-table-wrap { overflow-x: auto; min-width: 0; }
+.fl-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.fl-table caption { caption-side: top; text-align: start; color: var(--fl-muted); font-size: .9em; padding-bottom: 4px; }
+.fl-table caption[hidden] { display: none; }
+.fl-table th, .fl-table td { padding: 6px 10px; border-bottom: 1px solid var(--fl-border); text-align: start; }
+.fl-table [data-align="center"] { text-align: center; }
+.fl-table [data-align="end"] { text-align: end; }
+.fl-table th button { all: unset; cursor: pointer; font-weight: 600; color: var(--fl-muted); }
+.fl-table th button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; border-radius: 2px; }
+.fl-table th[aria-sort="ascending"] button::after { content: " ▲"; font-size: .75em; }
+.fl-table th[aria-sort="descending"] button::after { content: " ▼"; font-size: .75em; }
+.fl-tr-flash { animation: fl-tr-flash 900ms ease-out; }
+.fl-tr-enter { animation: fl-tr-enter var(--fl-duration) ease-out; }
+@keyframes fl-tr-flash { from { background: color-mix(in srgb, var(--fl-accent) 22%, transparent); } }
+@keyframes fl-tr-enter { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .fl-tr-flash, :root:not([data-motion="full"]) .fl-tr-enter { animation: none; }
+}
+:root[data-motion="reduce"] .fl-tr-flash, :root[data-motion="reduce"] .fl-tr-enter { animation: none; }
+
 /* A value bound under a feed whose last success is too old (RFC HR §3.2). */
 [data-fl-stale] { opacity: .55; filter: grayscale(.6); transition: opacity var(--fl-duration) ease, filter var(--fl-duration) ease; }
 
