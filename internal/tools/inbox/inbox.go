@@ -139,6 +139,24 @@ func NewSessionTree(sessionID string, receivedElsewhere bool) *Tree {
 // the tree's own.
 func (t *Tree) Session() string { return t.session }
 
+// ProvenanceVolume is the file_provenance volume key of the inbox the tree
+// rooted at rootRunID uses: the session's for a chat's inbox, so a run that
+// continues the chat reads the records an earlier run wrote, else the tree's.
+// Every reader and writer of an inbox row takes its key from here.
+func (t *Tree) ProvenanceVolume(rootRunID string) string {
+	if t != nil && t.session != "" {
+		return store.FileProvenanceSessionInboxVolume(t.session)
+	}
+	return store.FileProvenanceInboxVolume(rootRunID)
+}
+
+// ProvenanceVolume is Tree.ProvenanceVolume for the inbox attached to ctx;
+// with none attached, the tree's own key.
+func ProvenanceVolume(ctx context.Context, rootRunID string) string {
+	h, _ := from(ctx)
+	return h.tree.ProvenanceVolume(rootRunID)
+}
+
 // Path is where an inbox lives: a session's when sessionID is set, else the
 // run tree's, <dynamic_root>/_ephemeral/<root_run_id>/inbox. Derived, never
 // read from a row.

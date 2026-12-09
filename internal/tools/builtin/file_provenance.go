@@ -43,9 +43,10 @@ type fileProvenance struct {
 }
 
 // provenanceKey is the table's (volume, path) for the file at rel in r's
-// volume: a named volume by its name, the inbox by its run tree's key. ok is
-// false for anything that has no row (a workspace, a bare volume reference,
-// an inbox outside a run tree).
+// volume: a named volume by its name, the inbox by inbox.ProvenanceVolume (a
+// chat's by its session, else its run tree's). ok is false for anything that
+// has no row (a workspace, a bare volume reference, an inbox outside a run
+// tree).
 func provenanceKey(ctx context.Context, r dataRef, rel string) (volume, p string, ok bool) {
 	if r.kind != refVolume || r.volume == "" {
 		return "", "", false
@@ -71,7 +72,7 @@ func provenanceKey(ctx context.Context, r dataRef, rel string) (volume, p string
 	if root == "" {
 		return "", "", false
 	}
-	return store.FileProvenanceInboxVolume(root), p, true
+	return inbox.ProvenanceVolume(ctx, root), p, true
 }
 
 // provenanceRow returns the live row of the file at rel: one whose sha256 is
@@ -225,7 +226,7 @@ func (f *File) forgetProvenance(ctx context.Context, r dataRef, rel string, unde
 		if root == "" {
 			return
 		}
-		vol, p = store.FileProvenanceInboxVolume(root), ""
+		vol, p = inbox.ProvenanceVolume(ctx, root), ""
 	}
 	if _, err := f.Provenance.FileProvenanceDelete(ctx, tools.RunIdentity(ctx).TenantID, vol, p, under); err != nil {
 		slog.WarnContext(ctx, "file provenance: could not delete a removed file's record")
