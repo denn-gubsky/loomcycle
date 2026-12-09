@@ -122,6 +122,10 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		fluidPicture(x, w, r, row, strings.TrimPrefix(rest, fluidFilesPath))
 	case strings.HasPrefix(rest, fluidComponentPath):
 		fluidComponentScript(x, w, r, e, row, strings.TrimPrefix(rest, fluidComponentPath))
+	case rest == fluidMapPath:
+		s.fluidMapInfo(w)
+	case strings.HasPrefix(rest, fluidTilesPath):
+		s.fluidTile(x, w, r, e, row, strings.TrimPrefix(rest, fluidTilesPath))
 	default:
 		b, ct, ok := shell.Asset(rest)
 		if !ok {
