@@ -111,6 +111,12 @@ func TestDesignSystemDef_CreateForkPromoteRetireFollowSkillDefSemantics(t *testi
 	if ns := names["names"].([]any); len(ns) != 1 || ns[0].(map[string]any)["active_def_id"] != v2["def_id"] {
 		t.Fatalf("list names: %v", names)
 	}
+	if b := mustDesignOp(t, tool, ctx, map[string]any{"op": "get", "name": "paper"}); b["builtin"] != true || b["definition"] == nil {
+		t.Fatalf("get a built-in by name: %v", b)
+	}
+	if a := mustDesignOp(t, tool, ctx, map[string]any{"op": "get", "name": "brand"}); a["def_id"] != v2["def_id"] || a["active"] != true {
+		t.Fatalf("get the active version by name: %v", a)
+	}
 	got := mustDesignOp(t, tool, ctx, map[string]any{"op": "get", "def_id": v1["def_id"]})
 	if def, _ := got["definition"].(map[string]any); def["label"] != "Acme" {
 		t.Fatalf("get: %v", got)
@@ -196,6 +202,7 @@ func TestDesignSystemDef_TenantsNeverReachEachOthersDesigns(t *testing.T) {
 
 	for _, in := range []map[string]any{
 		{"op": "get", "def_id": id},
+		{"op": "get", "name": "brand"},
 		{"op": "promote", "def_id": id},
 		{"op": "retire", "def_id": id, "retired": true},
 		{"op": "fork", "name": "brand", "parent_def_id": id},

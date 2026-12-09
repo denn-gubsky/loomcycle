@@ -10778,7 +10778,8 @@ export interface DesignSystemDefInput {
    *  lowercase letter, then lowercase letters, digits or `-`, at most 32,
    *  never a built-in's (`loom`, `paper`, `slate`, `bloom`, `mono`, `clear`). */
   name?: string;
-  /** get/retire/promote: the version. */
+  /** get/retire/promote: the version. get takes `name` instead to read a
+   *  built-in whole, or the name's active version. */
   def_id?: string;
   /** fork: the version to fork (default: the name's active one). */
   parent_def_id?: string;

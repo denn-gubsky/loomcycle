@@ -42,7 +42,7 @@ example `{"op":"help","topic":"DesignSystemDef/create"}`.
 |---|---|---|
 | `create` | store a version of a design, promoted by default | `name`, `design` |
 | `fork` | store a new version from a parent, not promoted by default | `name` |
-| `get` | one version, with its design | `def_id` |
+| `get` | one version, with its design; by name a built-in or the active version | `def_id` or `name` |
 | `list` | a design's versions, or with no name every design of the tenant | — |
 | `retire` | retire or un-retire one version | `def_id`, `retired` |
 | `promote` | make a version the one surfaces resolve | `def_id` |

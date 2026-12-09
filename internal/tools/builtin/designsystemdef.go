@@ -27,7 +27,8 @@ const DesignSystemDefMaxDescriptionBytes = 8 << 10
 //	create  — a new version of a name, promoted by default.
 //	fork    — a new version from a parent (the active one by default), not
 //	          promoted by default.
-//	get     — one version by def_id, with its design.
+//	get     — one version by def_id, with its design; by name, a built-in
+//	          whole or the name's active version.
 //	list    — a name's versions, or with no name the tenant's names.
 //	retire  — retire or un-retire one version; retiring the active one leaves
 //	          the name with no active version.
@@ -59,7 +60,7 @@ const designSystemDefInputSchema = `{
   "properties": {
     "op":            {"type": "string", "enum": ["create","fork","get","list","retire","promote","check"], "description": "Operation to perform."},
     "name":          {"type": "string", "description": "The design's name (create, fork; list for one name's versions; check, optional): a lower-case letter, then letters, digits and -, at most 32, and not a built-in's."},
-    "def_id":        {"type": "string", "description": "A version (get, retire, promote)."},
+    "def_id":        {"type": "string", "description": "A version (get, retire, promote). get takes name instead to read a built-in whole, or the name's active version."},
     "parent_def_id": {"type": "string", "description": "fork: the version to fork (default: the name's active version)."},
     "design":        {"type": "object", "description": "create, check (required) and fork (optional; default the parent's): the whole design object — type, space, shape, motion, density, components, themes, default_theme, and optionally label and description. Read a built-in whole with Surface op=designs name=<built-in> as a starting point."},
     "description":   {"type": "string", "description": "create, fork: why this version (distinct from the design's own description)."},
@@ -273,8 +274,22 @@ func (d *DesignSystemDef) execFork(ctx context.Context, tenant string, in design
 }
 
 func (d *DesignSystemDef) execGet(ctx context.Context, tenant string, in designSystemDefInput) tools.Result {
+	if in.DefID == "" && in.Name != "" {
+		// By name: a built-in whole (an editor's starting point), else the
+		// tenant's active version.
+		if raw, ok := fluid.BuiltinDesign(in.Name); ok {
+			return okJSONResult(map[string]any{"name": in.Name, "builtin": true, "definition": json.RawMessage(raw)})
+		}
+		row, err := d.Store.DesignSystemDefGetActive(ctx, tenant, in.Name)
+		if err != nil {
+			return notFoundOr("get", "design", in.Name, err)
+		}
+		out := designSystemDefRowMap(row)
+		out["active"] = true
+		return okJSONResult(out)
+	}
 	if in.DefID == "" {
-		return errResult("get: missing required field: def_id")
+		return errResult("get: missing required field: def_id (or name)")
 	}
 	row, err := d.Store.DesignSystemDefGet(ctx, tenant, in.DefID)
 	if err != nil {
