@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -37,7 +38,13 @@ type fluidFixture struct {
 
 func newFluidFixture(t *testing.T) *fluidFixture {
 	t.Helper()
-	f := newWSFixture(t, lifecycle.Limits{})
+	return newFluidFixtureWith(t, worker.Options{Capacity: 10})
+}
+
+// newFluidFixtureWith is newFluidFixture with the worker's options.
+func newFluidFixtureWith(t *testing.T, opt worker.Options) *fluidFixture {
+	t.Helper()
+	f := newWSFixtureWith(t, lifecycle.Limits{}, opt)
 	f.tool.Link = config.WorkspaceLinkConfig{Enabled: true, MaxChannels: 8}
 	f.tool.Manager.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxPerWorkspace: 4, IdleTimeout: 10 * time.Minute})
 	bus := channels.NewBus()

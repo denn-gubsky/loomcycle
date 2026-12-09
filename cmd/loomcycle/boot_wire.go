@@ -339,6 +339,12 @@ func (b *boot) bindStoreToTools() {
 		b.surfaceTool.Channels = b.channelTool
 		b.surfaceTool.Bus = b.channelBus
 		b.wireWorkspaceEgress()
+		// A workspace program posts its surface's data through the egress
+		// address it reaches its routes at (RFC HR §3.6): the core answers
+		// it from the store, only for a surface of the posting workspace.
+		if ws.Surface.Enabled {
+			b.workspace.SetSurfacePost(b.surfaceTool.ProgramPost)
+		}
 		// AgentDef create and fork warn on a workspace.egress name that
 		// reaches no route, resolved as a request out would be (G43).
 		b.agentDefTool.Routes = b.workspaces

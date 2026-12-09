@@ -46,6 +46,10 @@ type Surface struct {
 	// FeedTools reaches the MCP tools an mcp feed calls (RFC HR §3.5); nil
 	// refuses mcp feeds.
 	FeedTools SurfaceFeedTools
+
+	// posts bounds each surface's posts from its workspace's programs
+	// (RFC HR §3.6), on this replica.
+	posts postRate
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
