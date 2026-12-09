@@ -342,3 +342,35 @@ func TestEgressHandler_ACutAnswerBreaksTheSessionsRead(t *testing.T) {
 type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+// A program's post to its surface's data goes up as a route's request does,
+// naming the workspace the session's endpoint serves, never one the request
+// names; the core answers it and nothing reaches an upstream. Any other name
+// that is no route stays refused here (RFC HR §3.6).
+func TestEgressHandler_PassesASurfacePostToTheCore(t *testing.T) {
+	g := newEgressRig(t, nil)
+	var gotRow, gotRoute, gotPath, gotBody atomic.Value
+	g.d.SetSurfacePost(func(_ context.Context, row store.WorkspaceRow, req egress.Request) (*egress.Response, error) {
+		b, _ := io.ReadAll(req.Body)
+		gotRow.Store(row.ID)
+		gotRoute.Store(req.Route)
+		gotPath.Store(req.Path)
+		gotBody.Store(string(b))
+		return &egress.Response{Status: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data_rev":1}`))}, nil
+	})
+	resp, body := rawRequest(t, g.session, http.MethodPost, "/_surface/0123456789abcdef01234567/data", `{"ops":[]}`)
+	if resp.StatusCode != http.StatusOK || body != `{"data_rev":1}` {
+		t.Fatalf("answer = %d %q", resp.StatusCode, body)
+	}
+	if gotRow.Load() != "ws_a" || gotRoute.Load() != workspace.SurfaceRoute || gotPath.Load() != "0123456789abcdef01234567/data" || gotBody.Load() != `{"ops":[]}` {
+		t.Errorf("the core got row %v route %v path %v body %v", gotRow.Load(), gotRoute.Load(), gotPath.Load(), gotBody.Load())
+	}
+	for _, target := range []string{"/_other/x", "/_surfaceX/x", "/_surface"} {
+		if resp, _ := rawRequest(t, g.session, http.MethodPost, target, `{}`); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", target, resp.StatusCode)
+		}
+	}
+	if n := g.upHits.Load(); n != 0 {
+		t.Fatalf("the upstream was reached %d times", n)
+	}
+}

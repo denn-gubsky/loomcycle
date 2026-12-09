@@ -337,3 +337,46 @@ func TestEgress_AStreamThatEndsEndsTheRequestAndTheAnswer(t *testing.T) {
 	cancel()
 	waitFor(t, "the request body to end", func() bool { return ended.Load() == 1 })
 }
+
+// A session's post to http://egress/_surface/... reaches the surface
+// function, with the posting workspace's row as for a route, and never the
+// egress proxy; with no surface function set it is refused as a 403, and a
+// workspace not ready on that worker is refused before either is called
+// (RFC HR §3.6).
+func TestEgress_SurfacePostGoesToTheSurfaceFunctionNotOut(t *testing.T) {
+	st := newMemStore(readyRow("ws_a", "acme", acmeID("w1"), "pypi"),
+		store.WorkspaceRow{ID: "ws_b", TenantID: "acme", UserID: "alice", Name: "ws_b", WorkerID: acmeID("w1"), State: store.WorkspaceOpening})
+	d, target := core(t, st, dispatch.Options{})
+	out := &recordingEgress{}
+	d.SetEgress(out.fn)
+	w := dialFake(t, target, tokAcme)
+	w.attach("w1")
+	w.heartbeat(time.Second)
+
+	post := func(ws string) (egressAnswer, error) {
+		return w.egress(&workspacepb.EgressStart{WorkerId: "w1", WorkspaceId: ws, Route: workspace.SurfaceRoute, Method: http.MethodPost,
+			Path: "0123456789abcdef01234567/data", Headers: []*workspacepb.Header{{Name: "Content-Type", Value: "application/json"}}},
+			[]byte(`{"ops":[]}`))
+	}
+	if a, err := post("ws_a"); err != nil || a.status != http.StatusForbidden || !strings.Contains(string(a.body), "workspace.surface.enabled") {
+		t.Fatalf("with no surface function: %+v (%q), %v; want a 403", a, a.body, err)
+	}
+	surf := &recordingEgress{answer: func(egress.Request) (*egress.Response, error) {
+		return &egress.Response{Status: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data_rev":1}`))}, nil
+	}}
+	d.SetSurfacePost(surf.fn)
+	a, err := post("ws_a")
+	if err != nil || a.status != http.StatusOK || string(a.body) != `{"data_rev":1}` {
+		t.Fatalf("post = %+v (%q), %v", a, a.body, err)
+	}
+	c := surf.last()
+	if c.row.ID != "ws_a" || c.req.Route != workspace.SurfaceRoute || c.req.Path != "0123456789abcdef01234567/data" || string(c.body) != `{"ops":[]}` {
+		t.Errorf("the surface function got row %q route %q path %q body %q", c.row.ID, c.req.Route, c.req.Path, c.body)
+	}
+	if _, err := post("ws_b"); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("a post from a workspace that is not ready: %v, want PermissionDenied", err)
+	}
+	if out.n() != 0 || surf.n() != 1 {
+		t.Errorf("egress calls %d, surface calls %d; want 0 and 1", out.n(), surf.n())
+	}
+}

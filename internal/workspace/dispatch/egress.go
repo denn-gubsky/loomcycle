@@ -29,6 +29,14 @@ type EgressFunc func(ctx context.Context, row store.WorkspaceRow, req egress.Req
 // boot; until then, and when never called, every request is refused.
 func (d *Dispatcher) SetEgress(f EgressFunc) { d.egress.Store(&f) }
 
+// SetSurfacePost sets what answers a session's posts to
+// http://egress/_surface/<exposure_id>/data (RFC HR §3.6): the row is the
+// posting workspace's, read as a route's request reads it, so the function
+// decides only whether that workspace shows the surface. Called once at boot
+// when surfaces are on; until then, and when never called, every post is
+// refused.
+func (d *Dispatcher) SetSurfacePost(f EgressFunc) { d.surface.Store(&f) }
+
 // GitEgressFunc answers one git request a git workspace's supervisor sends
 // (RFC GW §6.1, P11). row is read from the store, never taken from the
 // worker; ticket is the op's, as the stream carried it, and the function
@@ -168,6 +176,12 @@ func (d *Dispatcher) Egress(stream workspacepb.WorkspaceService_EgressServer) (e
 			return sendEgressText(stream, http.StatusForbidden, "this runtime serves no git workspace")
 		}
 		resp, err = (*g)(ctx, row, start.GetTicket(), egress.GitRequest{Shape: shape, Header: req.Header, Body: req.Body, ContentLength: req.ContentLength})
+	} else if start.GetRoute() == workspace.SurfaceRoute {
+		f := d.surface.Load()
+		if f == nil {
+			return sendEgressText(stream, http.StatusForbidden, "this runtime takes no surface data from workspace programs (workspace.surface.enabled is off)")
+		}
+		resp, err = (*f)(ctx, row, req)
 	} else {
 		f := d.egress.Load()
 		if f == nil {

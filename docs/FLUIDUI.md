@@ -209,8 +209,8 @@ An `image` node shows one of:
 - **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
-- **What a workspace program can do:** write files the page may show as pictures (served as images, never documents), and publish and read on the workspace's *other* declared channels, as RFC HL allows.
-- **What it cannot do:** publish on `events`, `input` or `state` (`403 surface_owned` while the surface is live; the surface's channels are declared only after its tree is kept, so there is no window), serve the page or any script in its frame, change the tree, or speak as the person.
+- **What a workspace program can do:** write files the page may show as pictures (served as images, never documents), publish and read on the workspace's *other* declared channels, as RFC HL allows, and write its own workspace's surface's data model through `_surface` on its egress address (RFC HR P6), with `op=data`'s ops and bounds, at most 10 posts a second. Those values are drawn as text, numbers and shapes like any bound value, and reach the model only fenced as untrusted.
+- **What it cannot do:** publish on `events`, `input` or `state` (`403 surface_owned` while the surface is live; the surface's channels are declared only after its tree is kept, so there is no window), serve the page or any script in its frame, change the tree, write under `_feeds`, write another workspace's surface, or speak as the person.
 - **What the agent can do:** change the tree (checked against the catalog and bounds), and receive only values its tree left room for. It never sees the frame capability or any credential, and no credential of the run, the user or the client enters the tree, an event or the state.
 - **The page is still model-written content in front of a person**, which is why both the operator's switches and the agent's grant are off by default.
 
@@ -633,6 +633,26 @@ Each minute the collector answers `{"home":2,"away":1,"minute":37}`, and the hoo
 - **A bad message** (say `{"other": 1}` on `ticker`) sets `/_feeds/ticker` to `ok: false` with the error and leaves the values as they were. After five in a row the agent finds one note on `@hr/input` with its next turn.
 - **The agent never wakes** for any of it. It can read the board with `Surface op=state` `with_data: true`, change the tree, or declare other feeds with `op=feeds`.
 - **Closing** the page, or the run ending, stops the feeds and clears them.
+
+## A workspace program posts data (RFC HR P6)
+
+A feed takes values from one source as they come. When the values have to be worked out first (two sources joined, a change computed, a running simulation's state), a program in the surface's own workspace can write them. It posts the same ops `op=data` takes, through the address it already reaches its routes at:
+
+```sh
+curl -sS -X POST -H 'Content-Type: application/json' \
+  --data '{"ops": [{"op": "set", "path": "/sim/speed", "value": 42.5},
+                   {"op": "append", "path": "/series/speed", "value": {"t": "2026-12-09T10:00:00Z", "v": 42.5}, "max": 300}]}' \
+  "${LOOMCYCLE_EGRESS}_surface/<exposure_id>/data"
+```
+
+- **The address.** `${LOOMCYCLE_EGRESS}_surface/<exposure_id>/data` on both engines: every command of a workspace with an egress address has `LOOMCYCLE_EGRESS`, `http://egress/` in a container session and the workspace's own loopback base (`http://127.0.0.1:<port>/<secret>/`) on the host engine. `<exposure_id>` is what `Surface op=open` answered as `exposure_id`; hand it to the program (an argument, an environment variable, a file in the workspace). `_surface` is no route: no route name can start with `_`, and nothing of the post leaves the runtime.
+- **The body.** `{"ops": [...], "base_rev"?: n}`, `Content-Type: application/json`, with the ops and rules of `op=data`: `set`, `append` (at most 1000 kept) and `remove`, in order, all or none, never under `_feeds`, the model within `workspace.surface.max_data_bytes`. A body more than 16 KiB past that bound is refused unread.
+- **The answer** is JSON. `200 {"data_rev": n}` on a write. A refusal carries the same `{"error", "detail"}` `op=data` answers, under the status that says the same: `409` for `stale_rev` (and a write that kept losing to others, `conflict`), `413` for `too_large`, `400` for the other data errors and a malformed body, `404 not_found`, `405` for a method other than `POST`, `415` for a body that is not JSON, `429 rate_limited` with `Retry-After: 1`, and `403 surface_off` when the operator has surfaces off.
+- **Only its own workspace's surface.** The worker knows the posting workspace by the socket or port the request came in on, never by anything in the request, and the core reads that workspace's row as it does for a route: on that worker, ready, not parked. It then takes the post only for a live surface that workspace shows. An id of another workspace's surface, the same person's or not, a closed surface and an id that names nothing are all `404 not_found`, alike.
+- **Rate.** At most 10 posts a second per surface on each replica the worker is attached to, a burst of 10 refilling over a second. Batch the values of one moment into one post's ops.
+- **Writers share the model.** The agent's `op=data`, the feeds and programs all write by compare-and-set, so none loses another's values; `base_rev` makes a program's write fail `stale_rev` when anyone wrote since it read. To read the model a program keeps its own copy: there is no read path, and the page is the only reader.
+- **The model sees it fenced.** What a program wrote reaches the agent only through `Surface op=state with_data`, inside the `<untrusted>` block every value of the data model comes in.
+- **What it needs.** `workspace.surface.enabled`, and the session's egress address: on the container engine, a worker with `LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR` (every session then has its gateway); on the host engine, a worker with `LOOMCYCLE_WORKSPACE_HOST_EGRESS=1`. The workspace needs no route of its own.
 
 ## Design systems and themes (RFC HM Amendment 4)
 
