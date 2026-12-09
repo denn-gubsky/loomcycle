@@ -43,9 +43,10 @@ type fileProvenance struct {
 }
 
 // provenanceKey is the table's (volume, path) for the file at rel in r's
-// volume: a named volume by its name, the inbox by its run tree's key. ok is
-// false for anything that has no row (a workspace, a bare volume reference,
-// an inbox outside a run tree).
+// volume: a named volume by its name, the inbox by inbox.ProvenanceVolume (a
+// chat's by its session, else its run tree's). ok is false for anything that
+// has no row (a workspace, a bare volume reference, an inbox outside a run
+// tree).
 func provenanceKey(ctx context.Context, r dataRef, rel string) (volume, p string, ok bool) {
 	if r.kind != refVolume || r.volume == "" {
 		return "", "", false
@@ -71,7 +72,7 @@ func provenanceKey(ctx context.Context, r dataRef, rel string) (volume, p string
 	if root == "" {
 		return "", "", false
 	}
-	return store.FileProvenanceInboxVolume(root), p, true
+	return inbox.ProvenanceVolume(ctx, root), p, true
 }
 
 // provenanceRow returns the live row of the file at rel: one whose sha256 is
@@ -140,7 +141,22 @@ func (f *File) recordWritten(ctx context.Context, to dataRef, rel string, w stor
 		return
 	}
 	f.putProvenance(ctx, vol, p, w, from)
-	emitFileStored(ctx, vol, p, w)
+	f.emitFileStored(ctx, vol, p, w)
+}
+
+// recordWrittenQuiet is recordWritten without the event, for a folder copy's
+// files past fileStoredPerCopy: it reports whether the file is one a
+// file_stored event would have named, so the copy's summary counts it.
+func (f *File) recordWrittenQuiet(ctx context.Context, to dataRef, rel string, w storedFile, from *provSource) bool {
+	if to.volume == inbox.Name {
+		return false
+	}
+	vol, p, ok := provenanceKey(ctx, to, rel)
+	if !ok {
+		return false
+	}
+	f.putProvenance(ctx, vol, p, w, from)
+	return true
 }
 
 // putProvenance writes the row of a written file: the digest and media type
@@ -180,13 +196,17 @@ func (f *File) putProvenance(ctx context.Context, vol, p string, w storedFile, f
 // emitFileStored tells the run where the lasting copy went (RFC HS S3): its
 // reference, size and digest and the route a client downloads it from. Never
 // the bytes. The route decides who may read the file, so the event grants
-// nothing.
-func emitFileStored(ctx context.Context, vol, p string, w storedFile) {
-	tools.EventEmitter(ctx)(providers.Event{Type: providers.EventFileStored, File: &providers.FileCapturedInfo{
+// nothing. A static volume the route does not serve gets no download_path:
+// the event still says where the file is, with no link that answers 404.
+func (f *File) emitFileStored(ctx context.Context, vol, p string, w storedFile) {
+	info := &providers.FileCapturedInfo{
 		Ref: "volume:" + vol + ":" + p, MediaType: w.mediaType, Size: w.size, SHA256: w.digest,
 		RunID: tools.RunID(ctx), Volume: vol, Path: p, From: w.fromRef, Op: w.op,
-		DownloadPath: volumeDownloadPath(vol, p),
-	}})
+	}
+	if f.DownloadsClosed == nil || !f.DownloadsClosed(vol) {
+		info.DownloadPath = volumeDownloadPath(vol, p)
+	}
+	tools.EventEmitter(ctx)(providers.Event{Type: providers.EventFileStored, File: info})
 }
 
 // volumeDownloadPath is the volume file route for p in vol (RFC HS S2), each
@@ -225,7 +245,7 @@ func (f *File) forgetProvenance(ctx context.Context, r dataRef, rel string, unde
 		if root == "" {
 			return
 		}
-		vol, p = store.FileProvenanceInboxVolume(root), ""
+		vol, p = inbox.ProvenanceVolume(ctx, root), ""
 	}
 	if _, err := f.Provenance.FileProvenanceDelete(ctx, tools.RunIdentity(ctx).TenantID, vol, p, under); err != nil {
 		slog.WarnContext(ctx, "file provenance: could not delete a removed file's record")

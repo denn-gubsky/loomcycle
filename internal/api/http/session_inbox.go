@@ -113,6 +113,17 @@ func (s *Server) removeSessionInbox(sessionID, who string) bool {
 		var err error
 		if removed, err = builtin.PurgeSessionInbox(dynRoot, sessionID, who); err != nil {
 			slog.Warn("session inbox: removal failed", "who", who, "session_id", sessionID, "err", err)
+			return
+		}
+		// The chat's provenance rows go with its files, not with one run's
+		// end: they are keyed by the session (RFC HE F2). Shared rows, so on a
+		// multi-replica deployment the first replica to remove its copy
+		// clears them; every copy is due by then.
+		if s.store == nil {
+			return
+		}
+		if _, perr := s.store.FileProvenanceDeleteSessionInbox(context.Background(), sessionID); perr != nil {
+			slog.Warn("session inbox: delete the inbox's provenance failed", "who", who, "session_id", sessionID, "err", perr)
 		}
 	})
 	return removed

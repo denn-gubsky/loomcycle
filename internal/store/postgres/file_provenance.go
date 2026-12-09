@@ -22,6 +22,10 @@ func (s *Store) FileProvenanceDelete(ctx context.Context, tenantID, volume, path
 	return sqlshared.FileProvenanceDelete(ctx, s.shared(), tenantID, volume, path, under)
 }
 
+func (s *Store) FileProvenanceDeleteSessionInbox(ctx context.Context, sessionID string) (int, error) {
+	return sqlshared.FileProvenanceDeleteSessionInbox(ctx, s.shared(), sessionID)
+}
+
 func (s *Store) FileProvenanceCountSubject(ctx context.Context, tenantID, subject string) (int, error) {
 	return sqlshared.FileProvenanceCountSubject(ctx, s.shared(), tenantID, subject)
 }

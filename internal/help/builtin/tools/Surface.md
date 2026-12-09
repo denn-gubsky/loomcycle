@@ -69,6 +69,8 @@ The types:
 | `stat` | `label`, `value`, `delta` (an arrow and tone from its sign), `good` (`up`, `down`: which way is good), `spark` (an array of numbers, a small line), `format` | — |
 | `gauge` | `value`, `min` (0), `max` (100), `kind` (`radial`, `linear`), `bands` [{`to`, `tone`}] (tones `good`, `warn`, `bad`, `muted`, `accent`), `format` | — |
 | `clock` | `label`, `mode` (`time`, `countdown`, `elapsed`), `at` (an RFC 3339 time; a countdown or elapsed clock needs it, or `from.at`), `tz` (e.g. `Europe/Kyiv`): ticks on the page by itself | — |
+| `chart` | `label`, `kind` (`line`, `area`, `bar`, `sparkline`), `x` {`key` (`t`), `type` (`time`, `category`, `number`), `label`}, `y` {`key` (`v`), `unit`, `min`, `max`, `decimals`, `label`}, `series` [{`label`, `points`, `tone`}] (1-8; `points` a JSON Pointer to an array in the data model, or the array itself, at most 1000 points), `window` (the last N points shown) | — |
+| `table` | `label`, `columns` [{`key`, `label`, `align` (`start`, `center`, `end`), `format`}] (1-24), `rows` (an array of objects, at most 1000; usually `from.rows`), `row_key`, `sort` {`key`, `dir` (`asc`, `desc`)}, `max_rows` (default 50) | — |
 | `thinking` | `text`: shown after a waking event, until your next change | — |
 | `toast` | `text`: shown briefly | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press`: its `value` |
@@ -84,7 +86,28 @@ A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
 
 `format`, on `stat` and `gauge`, is `{"decimals"?: 0-10, "unit"?: "°C",
-"style"?: "percent"|"compact"}`; numbers are shown in the page's locale.
+"style"?: "percent"|"compact"}`; numbers are shown in the page's locale. A
+table column's `format` takes the same, and also `"style": "time"` or
+`"date"` for a cell holding an RFC 3339 time.
+
+A **chart** draws each series from its `points`: objects (`{"t": ..., "v":
+...}` by default, which is what a feed's `append` builds; `x.key` and
+`y.key` name other fields) or plain numbers. The person can point at, touch
+or arrow through the plot to read the values; an append slides the line in.
+A **table** draws each row's fields by its columns, as text; its header
+sorts on the page, a row whose values change flashes once and a new row
+slides in, kept apart by `row_key`. Neither sends events.
+
+```json
+{"id": "temps", "type": "chart", "kind": "line",
+ "y": {"unit": "°C"}, "window": 96,
+ "series": [{"label": "Kyiv", "points": "/series/kyiv"},
+            {"label": "Lviv", "points": "/series/lviv"}]}
+{"id": "dep", "type": "table", "row_key": "flight", "sort": {"key": "at"},
+ "columns": [{"key": "flight", "label": "Flight"},
+             {"key": "at", "label": "Time", "format": {"style": "time"}}],
+ "from": {"rows": "/departures"}}
+```
 
 ## Live data (`from`, `op=data`)
 
@@ -101,7 +124,8 @@ value changes, with no new tree:
 
 - **What binds.** `text` and `heading`: `text`; `badge`: `text`;
   `progress`: `value`; `stat`: `value`, `delta`, `spark`; `gauge`: `value`;
-  `clock`: `at`; an `x-<name>` component: any prop. Nothing else binds:
+  `clock`: `at`; `table`: `rows`; an `x-<name>` component: any prop. A
+  `chart` names its data in each series' `points`, not with `from`. Nothing else binds:
   never markdown, an image, a link, a gesture or an id. A `from` on any
   other prop is refused `invalid_tree`, naming the props that type binds.
 - **Until the value arrives** the prop shows what the tree wrote, so give it

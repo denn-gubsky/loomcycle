@@ -141,6 +141,9 @@ var catalog = map[string]typeSpec{
 	"stat":  {check: checkStat, bindable: props("value", "delta", "spark")},
 	"gauge": {check: checkGauge, bindable: props("value")},
 	"clock": {check: checkClock, bindable: props("at")},
+	// A chart's series name their points by pointer themselves (§5).
+	"chart": {check: checkChart},
+	"table": {check: checkTable, bindable: props("rows")},
 	// Feedback.
 	"thinking": {},
 	"toast":    {},

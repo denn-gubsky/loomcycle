@@ -244,6 +244,35 @@ def test_file_stored_event_names_the_volume_copy_and_its_route():
     )
 
 
+def test_file_stored_summary_event_carries_more_files():
+    # A folder copy past its per-file events: one frame names the folder and
+    # counts the files it did not report one by one.
+    info = pb.FileCapturedInfo(
+        ref="volume:docs:in/batch/",
+        size=9000,
+        run_id="run-3",
+        volume="docs",
+        path="in/batch",
+        op="copy",
+        more_files=250,
+    )
+    setattr(info, "from", "volume:inbox:batch/")
+    ev = AgentEvent._from_proto(pb.Event(type="file_stored", file=info))
+    assert ev.file == FileCapturedInfo(
+        ref="volume:docs:in/batch/",
+        media_type="",
+        size=9000,
+        sha256="",
+        origin="",
+        run_id="run-3",
+        volume="docs",
+        path="in/batch",
+        from_ref="volume:inbox:batch/",
+        op="copy",
+        more_files=250,
+    )
+
+
 def test_transcription_event_unwraps_the_record():
     # One OCR pass a File tool call made: what it read, what it spent.
     proto = pb.Event(

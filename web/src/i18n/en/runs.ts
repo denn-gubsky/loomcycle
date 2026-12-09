@@ -214,6 +214,15 @@ export const runs = {
   "runs.terminal.hook.withReason": "{what}: {reason}",
   "runs.terminal.fileKept": "file kept",
   "runs.terminal.fileFrom": "from {origin}",
+  // A file_stored event (RFC HS): a file the File tool wrote into a named volume.
+  "runs.terminal.fileStored": "saved to volume {volume}: {path}",
+  "runs.terminal.fileStored.keep": "kept from {from}",
+  "runs.terminal.fileStored.copy": "copied from {from}",
+  "runs.terminal.fileStored.render": "rendered from a document",
+  "runs.terminal.fileStored.more": {
+    one: "…and {count} more file copied to {folder} in volume {volume}",
+    other: "…and {count} more files copied to {folder} in volume {volume}",
+  },
   "runs.terminal.transcription": "transcription",
   "runs.terminal.transcription.stt": "speech-to-text",
   "runs.terminal.transcription.pages": { one: "{count} page", other: "{count} pages" },
@@ -227,6 +236,10 @@ export const runs = {
   "runs.inbox.download": "download",
   "runs.inbox.downloading": "downloading…",
   "runs.inbox.download.title": "Download this file from the run's inbox",
+
+  // VolumeDownloadButton (a file_stored event's file, RFC HS).
+  "runs.volume.download.title": "Download this file from the volume",
+  "runs.volume.notAvailable": "not available to you",
 
   // ContextMethodBadge (lib/compactionMethod).
   "runs.ctxMethod.windowNote": "Automatic triggers fire only when the provider reports a context window.",

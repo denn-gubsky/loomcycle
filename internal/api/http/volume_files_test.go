@@ -307,6 +307,35 @@ func TestVolumeFile_TheDynamicRootIsNeverServedEvenIfFlagged(t *testing.T) {
 	wantNotFound(t, "a volume holding the dynamic root, flagged", f.do(t, "GET", volURL("outer", "acme/docs/a.pdf"), volTokAdmin, "", nil))
 }
 
+// VolumeDownloadsClosed is what the File tool asks before it puts a
+// download_path on a file_stored event: it names closed exactly the static
+// volumes the route answers 404 for even to an operator, and no volume the
+// route serves.
+func TestVolumeDownloadsClosed_AgreesWithWhatTheRouteServes(t *testing.T) {
+	f := newVolumeFileFixture(t)
+	closed, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.cfg().Volumes["closed"] = config.Volume{Path: closed, Mode: "rw"}
+	f.write(t, closed, "closed", "a.pdf", "", "", []byte("%PDF-1.7 a"))
+	f.write(t, f.shared, "shared", "a.pdf", "", "", []byte("%PDF-1.7 a"))
+	f.write(t, f.docs, "docs", "a.pdf", "acme", "alice", []byte("%PDF-1.7 a"))
+	if !f.srv.VolumeDownloadsClosed("closed") {
+		t.Error("a static volume without downloads: true is not closed")
+	}
+	wantNotFound(t, "the closed volume", f.do(t, "GET", volURL("closed", "a.pdf"), volTokAdmin, "", nil))
+	// The dynamic volume is acme's, so its writer asks for it.
+	for name, tok := range map[string]string{"shared": volTokAdmin, "docs": fileTokOwner} {
+		if f.srv.VolumeDownloadsClosed(name) {
+			t.Errorf("%s is served by the route but reported closed", name)
+		}
+		if rec := f.do(t, "GET", volURL(name, "a.pdf"), tok, "", nil); rec.Code != http.StatusOK {
+			t.Errorf("%s: route status %d, want 200", name, rec.Code)
+		}
+	}
+}
+
 // A path is relative, plain and visible: "..", a leading "/", a hidden
 // segment, a backslash or a control character is a 400. A symlink, at the
 // end or in the middle, is not a file the volume serves, even to the admin.

@@ -43,6 +43,41 @@ func TestStaticVolumeFence_OnlyForARootAtOrAboveTheDynamicRoot(t *testing.T) {
 	}
 }
 
+// The route serves a static volume only with downloads: true, and never the
+// dynamic root or a volume holding it; a name no static entry has is not
+// static (the route looks it up as a dynamic volume).
+func TestStaticVolumeDownloads_ServedOnlyWhenOpenAndClearOfTheDynamicRoot(t *testing.T) {
+	top := realDir(t)
+	dyn := filepath.Join(top, "work", "dynamic")
+	sibling := filepath.Join(top, "other")
+	for _, d := range []string{dyn, sibling} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{Volumes: map[string]config.Volume{
+		"pool":   {Path: dyn, DynamicRoot: true, Downloads: true},
+		"outer":  {Path: top, Downloads: true},
+		"open":   {Path: sibling, Downloads: true},
+		"closed": {Path: sibling},
+	}}
+	for name, want := range map[string][2]bool{
+		"pool":    {true, false},
+		"outer":   {true, false},
+		"open":    {true, true},
+		"closed":  {true, false},
+		"dynamic": {false, false},
+	} {
+		static, served := StaticVolumeDownloads(cfg, name)
+		if static != want[0] || served != want[1] {
+			t.Errorf("StaticVolumeDownloads(%q) = (%v, %v), want (%v, %v)", name, static, served, want[0], want[1])
+		}
+	}
+	if static, served := StaticVolumeDownloads(nil, "open"); static || served {
+		t.Errorf("nil config: (%v, %v), want neither", static, served)
+	}
+}
+
 // The fence holds when the volume's root is reached through a symlink (the
 // walk's paths are then not real) and when a symlink inside the volume points
 // into the fence.

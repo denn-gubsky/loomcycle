@@ -1170,11 +1170,18 @@ func enforceScope(ctx context.Context, fullMethod string) error {
 // `acl_denied` text; an enforce-mode request with no compiled set is
 // Unavailable, so the client retries rather than reads it as forbidden.
 func enforceACL(ctx context.Context, p auth.Principal, fullMethod string) error {
-	surface, governed := authz.GRPCSurface(strings.TrimPrefix(fullMethod, grpcMethodPrefix))
+	r, _ := authz.GRPCRoute(strings.TrimPrefix(fullMethod, grpcMethodPrefix))
+	surface, governed := r.Question()
 	if !governed {
 		return nil
 	}
-	return enforceACLSurface(ctx, p, surface)
+	err := enforceACLSurface(ctx, p, surface)
+	if err != nil && r.DeniesAsNotFound() && status.Code(err) == codes.PermissionDenied {
+		// Logged as acl_denied all the same; only the caller is told what a
+		// missing file would tell it, as the twin route's 404 does.
+		return statusWithReason(codes.NotFound, "not_found", authz.OpaqueNotFoundText)
+	}
+	return err
 }
 
 // enforceOp holds a call of an RPC that carries its operation in the request
@@ -2197,6 +2204,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 		out.File = &loomcyclepb.FileCapturedInfo{
 			Ref: f.Ref, MediaType: f.MediaType, Size: f.Size, Sha256: f.SHA256, Origin: f.Origin, RunId: f.RunID,
 			Volume: f.Volume, Path: f.Path, From: f.From, Op: f.Op, DownloadPath: f.DownloadPath,
+			MoreFiles: int32(f.MoreFiles),
 		}
 	}
 	if sf := ev.Surface; sf != nil {

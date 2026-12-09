@@ -41,4 +41,33 @@ describe("file_stored on a run's stream", () => {
     // sees this one.
     expect(seen.some((ev) => ev.type === "file_captured")).toBe(false);
   });
+
+  it("delivers a folder copy's summary with more_files", async () => {
+    const summary: FileCapturedInfo = {
+      ref: "volume:docs:in/batch/",
+      media_type: "",
+      size: 9000,
+      sha256: "",
+      origin: "",
+      run_id: "r_1",
+      volume: "docs",
+      path: "in/batch",
+      from: "volume:inbox:batch/",
+      op: "copy",
+      more_files: 250,
+    };
+    const { client } = makeClient([
+      sseResponse([
+        'event: agent\ndata: {"agent_id":"a_1","run_id":"r_1","session_id":"s1"}\n\n',
+        `event: file_stored\ndata: ${JSON.stringify({ type: "file_stored", file: summary })}\n\n`,
+      ]),
+    ]);
+    const seen: AgentEvent[] = [];
+    for await (const ev of client.streamRunByID("r_1")) {
+      seen.push(ev);
+    }
+    const got = seen.filter((ev) => ev.type === "file_stored").map((ev) => ev.file);
+    expect(got).toEqual([summary]);
+    expect(got[0]?.more_files).toBe(250);
+  });
 });
