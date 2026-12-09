@@ -2,9 +2,12 @@ package http
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -12,13 +15,15 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
 // TileFetch fetches through the fixture's tileFetch in place of the
 // operator's tile route.
-func (x testExposures) TileFetch(_ context.Context, tenantID, workspaceID, route, path string) ([]byte, string, error) {
+func (x testExposures) TileFetch(ctx context.Context, tenantID, workspaceID, route, path string) ([]byte, string, error) {
 	if x.f.tileFetch == nil {
-		return nil, "", errors.New("no tile route")
+		return x.Manager.TileFetch(ctx, tenantID, workspaceID, route, path)
 	}
 	return x.f.tileFetch(tenantID, workspaceID, route, path)
 }
@@ -190,5 +195,55 @@ func TestTileCacheKey_SeparatesTenantsAndUsers(t *testing.T) {
 	}
 	if tileCacheKey(store.WorkspaceRow{TenantID: "acme", UserID: "alice", ID: "ws_9"}, 3, 4, 2) != base {
 		t.Fatal("one person's surfaces do not share their tiles")
+	}
+}
+
+// End to end through the real bookkeeping and egress proxy: the page's tile
+// request becomes one GET to the operator's tile host, at the operator's
+// path, and nothing of the page's request (its query, its credential)
+// reaches the upstream.
+func TestFluidSurface_FetchesATileThroughTheEgressProxy(t *testing.T) {
+	var mu sync.Mutex
+	var got []*http.Request
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got = append(got, r.Clone(context.Background()))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = io.WriteString(w, "\x89PNG real")
+	}))
+	t.Cleanup(up.Close)
+	f := surfaceExposureOf(t, true, mapTree, `{"from": "app", "wake": true}`)
+	proxy, err := egress.New(egress.Options{
+		PrivateHostAllowlist: []string{"127.0.0.1/32"},
+		TLSConfig:            &tls.Config{RootCAs: up.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs, MinVersion: tls.VersionTLS12},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.m.SetEgress(proxy, lifecycle.OperatorRoutes(map[string]config.EgressRoute{"osm": {URL: up.URL + "/osm/"}}))
+	srv := &Server{}
+	srv.SetFluidTiles(testMapTiles)
+	f.fluid = srv.fluidSurface
+	f.rebuild()
+
+	w := f.as(alice, http.MethodGet, surfaceBase+fluidTilesPath+"5/18/10?key=page-secret", nil)
+	if w.Code != http.StatusOK || w.Body.String() != "\x89PNG real" || w.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("tile: %d %q %v", w.Code, w.Body.String(), w.Header())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("the tile host was asked %d times", len(got))
+	}
+	r := got[0]
+	if r.Method != http.MethodGet || r.URL.Path != "/osm/tiles/5/18/10.png" || r.URL.RawQuery != "style=day" {
+		t.Fatalf("upstream got %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+	}
+	if a := r.Header.Get("Authorization"); a != "" {
+		t.Fatalf("the page's credential reached the tile host: %q", a)
+	}
+	if n := f.seenCount(); n != 0 {
+		t.Errorf("the workspace's server was asked %d times", n)
 	}
 }

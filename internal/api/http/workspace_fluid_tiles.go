@@ -32,6 +32,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
 const (
@@ -56,6 +57,10 @@ var fluidTilePathRe = regexp.MustCompile(`^(0|[1-9][0-9]?)/(0|[1-9][0-9]{0,6})/(
 type tileFetcher interface {
 	TileFetch(ctx context.Context, tenantID, workspaceID, route, path string) ([]byte, string, error)
 }
+
+// The workspace bookkeeping is what fetches tiles in a running server; were
+// it to stop satisfying tileFetcher, tiles would quietly 404.
+var _ tileFetcher = (*lifecycle.Manager)(nil)
 
 // fluidTiles is the tile source of the surfaces' maps: the operator's
 // resolved map_tiles, the cache and the bound on requests in flight.
