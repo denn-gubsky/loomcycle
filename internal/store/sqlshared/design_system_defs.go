@@ -104,7 +104,7 @@ func DesignSystemDefListByName(ctx context.Context, q Querier, tenantID, name st
 func DesignSystemDefListNames(ctx context.Context, q Querier, tenantID string) ([]store.DesignSystemDefNameSummary, error) {
 	d := q.Dialect()
 	rows, err := q.Query(ctx, `SELECT d.name, COUNT(*), SUM(CASE WHEN d.retired THEN 0 ELSE 1 END), MAX(d.version),
-		COALESCE(MAX(a.def_id), ''), MAX(d.created_at)
+		COALESCE(MAX(a.def_id), ''), COALESCE(MAX(CASE WHEN d.def_id = a.def_id THEN d.version END), 0), MAX(d.created_at)
 		FROM design_system_defs d
 		LEFT JOIN design_system_def_active a ON a.tenant_id = d.tenant_id AND a.name = d.name
 		WHERE d.tenant_id = ? GROUP BY d.name ORDER BY d.name`, tenantID)
@@ -115,7 +115,7 @@ func DesignSystemDefListNames(ctx context.Context, q Querier, tenantID string) (
 	var out []store.DesignSystemDefNameSummary
 	for rows.Next() {
 		var s store.DesignSystemDefNameSummary
-		if err := rows.Scan(&s.Name, &s.VersionCount, &s.LiveVersionCount, &s.LatestVersion, &s.ActiveDefID, d.TimeDest(&s.LastUpdated)); err != nil {
+		if err := rows.Scan(&s.Name, &s.VersionCount, &s.LiveVersionCount, &s.LatestVersion, &s.ActiveDefID, &s.ActiveVersion, d.TimeDest(&s.LastUpdated)); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

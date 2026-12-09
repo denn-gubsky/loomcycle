@@ -10819,6 +10819,7 @@ export interface DesignSystemDefNameSummary {
   live_version_count: number;
   latest_version: number;
   active_def_id?: string;
+  active_version?: number;
   last_updated: string;
 }
 

@@ -84,6 +84,9 @@ func testDesignSystemDefActivePointer(t *testing.T, s store.Store) {
 	if err := s.DesignSystemDefSetActive(ctx, "t1", "acme", "dsd_1", "a1"); err != nil {
 		t.Fatal(err)
 	}
+	if names, _ := s.DesignSystemDefListNames(ctx, "t1"); len(names) != 1 || names[0].ActiveVersion != 1 || names[0].LatestVersion != 2 {
+		t.Fatalf("an older active version: %+v", names)
+	}
 	if err := s.DesignSystemDefSetActive(ctx, "t1", "acme", "dsd_2", "a1"); err != nil {
 		t.Fatal(err)
 	}

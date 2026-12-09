@@ -76,6 +76,7 @@ type DesignSystemDefNameSummary struct {
 	LiveVersionCount int       `json:"live_version_count"`
 	LatestVersion    int       `json:"latest_version"`
 	ActiveDefID      string    `json:"active_def_id,omitempty"`
+	ActiveVersion    int       `json:"active_version,omitempty"`
 	LastUpdated      time.Time `json:"last_updated"`
 }
 
