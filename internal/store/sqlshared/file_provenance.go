@@ -103,6 +103,20 @@ func FileProvenanceDelete(ctx context.Context, q Querier, tenantID, volume, path
 	return int(n), nil
 }
 
+// FileProvenanceDeleteSessionInbox removes a chat inbox's rows in any tenant.
+// The primary key leads with tenant_id, so this scans the table; it runs
+// once per removed session inbox.
+func FileProvenanceDeleteSessionInbox(ctx context.Context, q Querier, sessionID string) (int, error) {
+	if sessionID == "" {
+		return 0, nil // "inbox:session:" names no chat
+	}
+	n, err := q.Exec(ctx, `DELETE FROM file_provenance WHERE volume = ?`, store.FileProvenanceSessionInboxVolume(sessionID))
+	if err != nil {
+		return 0, fmt.Errorf("file_provenance delete session inbox: %w", err)
+	}
+	return int(n), nil
+}
+
 // FileProvenanceCountSubject counts the tenant's rows naming subject.
 func FileProvenanceCountSubject(ctx context.Context, q Querier, tenantID, subject string) (int, error) {
 	if subject == "" {

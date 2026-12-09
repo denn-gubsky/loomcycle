@@ -197,7 +197,10 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 	// The person's upload, bound to its bytes (RFC HE F4): what a walk's
 	// File op=stat checks, and what a keep of it carries. Recorded or the
 	// file is not kept, as for the audit below.
-	if err := s.recordInboxPutProvenance(ctx, run, root, rec, uploader); err != nil {
+	// A chat's put is keyed by its session, so a later run of the chat finds
+	// it (RFC HE F2).
+	provVolume := tree.ProvenanceVolume(root)
+	if err := s.recordInboxPutProvenance(ctx, run, provVolume, rec, uploader); err != nil {
 		slog.ErrorContext(ctx, "inbox put: refused, the file's provenance could not be written", "run_id", run.ID, "err", err)
 		s.inboxPutUndo(pctx, root, rec.Path)
 		return connector.InboxPutResult{}, inboxPutRefused(connector.InboxPutUnavailable, "unavailable",
@@ -215,7 +218,7 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 			slog.ErrorContext(ctx, "audit: an inbox put was refused because its record could not be written", "run_id", run.ID, "err", aerr)
 			s.inboxPutUndo(pctx, root, rec.Path)
 			if _, perr := s.store.FileProvenanceDelete(context.WithoutCancel(ctx), run.TenantID,
-				store.FileProvenanceInboxVolume(root), rec.Path, false); perr != nil {
+				provVolume, rec.Path, false); perr != nil {
 				slog.WarnContext(ctx, "inbox put: could not delete a refused put's provenance", "run_id", run.ID, "err", perr)
 			}
 			return connector.InboxPutResult{}, inboxPutRefused(connector.InboxPutUnavailable, "audit_unavailable", auditUnavailableMessage)
@@ -234,14 +237,15 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 // recordInboxPutProvenance writes the put file's provenance row: source
 // client, the uploader and when, bound to the kept bytes. Only this path
 // writes an inbox row; the values come from the authenticated principal and
-// the kept record, never from the request beyond its bytes.
-func (s *Server) recordInboxPutProvenance(ctx context.Context, run store.Run, root string, rec inbox.Record, uploader string) error {
+// the kept record, never from the request beyond its bytes. volume is the
+// inbox's key, inbox.Tree.ProvenanceVolume.
+func (s *Server) recordInboxPutProvenance(ctx context.Context, run store.Run, volume string, rec inbox.Record, uploader string) error {
 	at := time.Now().UTC()
 	if rec.UploadedAt != nil {
 		at = rec.UploadedAt.UTC()
 	}
 	return s.store.FileProvenancePut(context.WithoutCancel(ctx), store.FileProvenanceRow{
-		TenantID: run.TenantID, Volume: store.FileProvenanceInboxVolume(root), Path: rec.Path,
+		TenantID: run.TenantID, Volume: volume, Path: rec.Path,
 		SHA256: rec.SHA256, Source: store.FileProvenanceSourceClient, UploadedBy: uploader, UploadedAt: &at,
 		MediaType: rec.MediaType, RunID: run.ID,
 	})
@@ -249,7 +253,8 @@ func (s *Server) recordInboxPutProvenance(ctx context.Context, run store.Run, ro
 
 // forgetInboxProvenance deletes the provenance rows of a purged run tree's
 // inbox. Best effort: a row left behind names bytes no longer on disk, and
-// its key (the tree's root run id) is not used again.
+// its key (the tree's root run id) is not used again. A chat's rows are
+// keyed by its session and go with the session inbox (removeSessionInbox).
 func (s *Server) forgetInboxProvenance(ctx context.Context, rootRunID string) {
 	top, err := s.store.GetRun(ctx, rootRunID)
 	if err != nil {
