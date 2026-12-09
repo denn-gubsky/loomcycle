@@ -138,8 +138,9 @@ func (s *Server) aclGateHTTP(w http.ResponseWriter, r *http.Request, p auth.Prin
 }
 
 // opaqueNotFoundText is the not-found of a route that DeniesAsNotFound: its
-// gate's deny and its handler's every miss answer it alike.
-const opaqueNotFoundText = "not found"
+// gate's deny and its handler's every miss answer it alike. The gRPC gate of
+// a twin RPC answers the same text (authz.OpaqueNotFoundText).
+const opaqueNotFoundText = authz.OpaqueNotFoundText
 
 // applyGate turns a gate result into a response. It is shared by the route
 // gate and the instance checks that can write their own refusal.
