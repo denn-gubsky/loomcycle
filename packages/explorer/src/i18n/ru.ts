@@ -5,5 +5,6 @@
 import { tree } from "./ru/tree";
 import { viewer } from "./ru/viewer";
 import { review } from "./ru/review";
+import { taxonomy } from "./ru/taxonomy";
 
-export const messages = { ...tree, ...viewer, ...review };
+export const messages = { ...tree, ...viewer, ...review, ...taxonomy };
