@@ -1209,6 +1209,104 @@ paths:
           description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read."
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/_ontology/schemes/tree:
+    get:
+      tags: [documents]
+      summary: One level of a scheme as a document tree.
+      description: |
+        RFC HU P1. Lists one level of a scheme of the tenant's confirmed
+        ontology: at the scheme's top, its top concepts; at a concept, its
+        narrower concepts and the documents placed on it; at `(unplaced)`, the
+        documents of the classes the scheme arranges that no concept of it
+        holds. `members` counts the documents at a node or under it, each once,
+        exactly as describe_ontology with_counts does; `documents` lists only
+        those placed on the node itself, by document id, a page at a time.
+        Every count and row is over the documents the caller may read. Reads
+        only; the same callers as GET /v1/_ontology. MCP twin: `ontology
+        op=tree`.
+      operationId: getOntologySchemeTree
+      parameters:
+        - { $ref: "#/components/parameters/OntologyReleaseTenant" }
+        - name: scheme
+          in: query
+          required: true
+          description: The scheme's name.
+          schema: { type: string }
+        - name: node
+          in: query
+          required: false
+          description: A concept's chunk id or tag, or `(unplaced)`. Omit for the scheme's top.
+          schema: { type: string }
+        - name: after
+          in: query
+          required: false
+          description: The `next_cursor` of the page before. Omit for the first page.
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          description: Documents per page.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: include_proposed
+          in: query
+          required: false
+          description: Also list documents placed on the node by a proposal (placement status `proposed`). Counts never include them.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: One level.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, scheme, children, documents]
+                properties:
+                  tenant: { type: string }
+                  scheme:
+                    type: object
+                    required: [name, members, unplaced]
+                    properties:
+                      name: { type: string }
+                      chunk_id: { type: string }
+                      domain: { type: string }
+                      origin: { type: string }
+                      retired: { type: boolean }
+                      members: { type: integer, description: "Documents under any concept of the scheme, each once." }
+                      unplaced: { type: integer, description: "Documents of the classes the scheme arranges under none of its concepts." }
+                  node: { $ref: "#/components/schemas/OntologySchemeTreeNode" }
+                  children: { type: array, items: { $ref: "#/components/schemas/OntologySchemeTreeNode" } }
+                  documents:
+                    type: array
+                    items:
+                      type: object
+                      required: [document_id, title]
+                      properties:
+                        document_id: { type: string }
+                        title: { type: string }
+                        type: { type: string }
+                        path: { type: string, description: "The document's first Path-tree name." }
+                        brief: { type: string }
+                        placement:
+                          type: object
+                          properties:
+                            status: { type: string, enum: [asserted, proposed] }
+                            method: { type: string }
+                            confidence: { type: number }
+                        also: { type: array, items: { type: string }, description: "Tags of the scheme's other concepts the document is placed on." }
+                  next_cursor: { type: string, description: "The after for the next page of documents; absent on the last. children is never paged: it is always the node's whole list." }
+        "400":
+          description: "`invalid_scheme` (no scheme), `invalid_limit` (not a number from 1 to 500) or `invalid_include_proposed`."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: "`forbidden`: the caller may not read the ontology document, or holds no tenant scope."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`scheme_not_found` (no scheme of that name in a confirmed ontology) or `node_not_found`."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read completely."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/_ontology/schemes/document:
     post:
       tags: [documents]
@@ -3521,6 +3619,17 @@ components:
               error: { type: string }
             required: [code, tool, error]
   schemas:
+    OntologySchemeTreeNode:
+      type: object
+      required: [tag, name, members, direct_members]
+      properties:
+        chunk_id: { type: string }
+        tag: { type: string }
+        name: { type: string }
+        members: { type: integer, description: "Documents at the node or under it, each once." }
+        direct_members: { type: integer, description: "Documents placed on the node itself." }
+        has_children: { type: boolean }
+        retired: { type: boolean }
     SqlStatementRequest:
       type: object
       required: [statement]
