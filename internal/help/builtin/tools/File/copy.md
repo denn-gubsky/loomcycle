@@ -59,7 +59,11 @@ same_worker: true}`.
 
 Into a volume, the runtime records each copied file's provenance: this run
 as its writer, and a person's upload carried from the source while the
-source is unchanged. `stat` reports it (see `File/stat`).
+source is unchanged. `stat` reports it (see `File/stat`). The runtime also
+tells the person's client of each copied file (a `file_stored` event naming
+its `ref`, and the download route when the volume serves downloads): the
+first 100 files of a folder one by one, then one event naming the folder and
+how many more files it holds.
 
 ## Errors
 

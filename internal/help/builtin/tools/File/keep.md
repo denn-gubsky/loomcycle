@@ -31,7 +31,8 @@ dynamic volume (or in a static volume the operator opened to downloads) at
 `GET /v1/volumes/<name>/files/<path>`: only that person, as the copy's
 writer, and the operators. Link the person to the `ref`, not to the inbox
 file, which is gone when the run ends. The runtime also tells the person's
-client of the copy (a `file_stored` event naming the `ref` and the route),
+client of the copy (a `file_stored` event naming the `ref`, and the route
+when the volume serves downloads),
 as it does for `copy` and `render` with `to` into a volume.
 
 ## Errors
