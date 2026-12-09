@@ -2,12 +2,15 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -343,5 +346,36 @@ func TestAuthgateManagerGroup_InviteNamesAManagerGroupAndRedemptionRechecks(t *t
 	}
 	if !refused {
 		t.Error("no auth_manage_refused record for the refused redemption")
+	}
+}
+
+// D3 and D8: a website's invite into a manager group is authorized by the
+// gate's config, as its group route is, so neither the issue nor the
+// redemption asks the retire right of a locked list that exempts the group.
+// A tenant operator's invite into the same group still does.
+func TestAuthgateManagerGroup_ManagerInviteIntoALockedExemptGroupIsNotAskedTheRetireRight(t *testing.T) {
+	f := managerGroupFixture(t)
+	f.srv.SetACLResolver(aclres.New(f.st, authz.ModeCompat, 0))
+	ctx := context.Background()
+	if _, err := f.st.AclDefPut(ctx, store.AclDefRow{TenantID: "acme", Name: "admin-deny", Rules: json.RawMessage(adminLockRules)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.AclBindingPut(ctx, store.AclBindingRow{TenantID: "acme", ACLName: "admin-deny",
+		SubjectKind: string(authz.SubjectTenant), ExceptGroups: []string{"kb-editors"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.aclResolver.Invalidate("acme")
+
+	inv := f.inviteCode(t, bSite, "local", `{"tenant":"acme","groups":["kb-editors"]}`)
+	_, subject := f.redeemed(t, "local", "lee@example.com", inv).me()
+	if got := f.groupsOf(t, subject); !slices.Contains(got, "kb-editors") {
+		t.Fatalf("redeemed user's groups: %v, want kb-editors among them", got)
+	}
+	if len(f.auditOf("auth_join_kept_out_locked")) != 0 {
+		t.Error("the redemption kept the user out of the gate's own manager group")
+	}
+
+	if code, body := f.call(t, bAcmeOp, "POST", "/v1/_authgate/local/invites", `{"groups":["kb-editors"]}`); code != http.StatusForbidden || body["code"] != "acl_denied" {
+		t.Fatalf("a tenant operator's invite into the locked exempt group: %d %v, want 403 acl_denied", code, body)
 	}
 }

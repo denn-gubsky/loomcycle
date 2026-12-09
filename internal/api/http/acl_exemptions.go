@@ -386,11 +386,13 @@ func (s *Server) aclAuditFloorExemption(ctx context.Context, tenant string, row 
 // aclInviteJoinLock holds an invite's groups to D3 where the caller is known,
 // at issue: each group outside the gate's floor asks what adding the member
 // on the group route asks (aclGroupJoinLock), and the first refusal is
-// written. A floor group is not asked, as on every other path.
-func (s *Server) aclInviteJoinLock(w http.ResponseWriter, ctx context.Context, g PasswordGateSettings, tenant string, groups []string) bool {
+// written. A floor group is not asked, as on every other path, and neither is
+// one of the gate's manager groups in a website's (auth:manage) invite: that
+// join is authorized by the gate's config, as the manager route's is (D3, D8).
+func (s *Server) aclInviteJoinLock(w http.ResponseWriter, ctx context.Context, g PasswordGateSettings, byManager bool, tenant string, groups []string) bool {
 	floor := floorOf(&g).groups
 	for _, name := range groups {
-		if slices.Contains(floor, name) {
+		if slices.Contains(floor, name) || (byManager && g.managesGroup(name)) {
 			continue
 		}
 		if r := s.aclGroupJoinLock(ctx, tenant, name); r != nil {
@@ -405,10 +407,12 @@ func (s *Server) aclInviteJoinLock(w http.ResponseWriter, ctx context.Context, g
 // (D3). An exemption, or the lock on its list, may have appeared since the
 // invite was issued, and no operator stands behind the redemption: it treats
 // the join as an identity provider's sync does (unattendedLocks.keepsOut,
-// audited). A floor group is not checked. A fault keeps the user out: the
-// redemption then grants less than the invite named, never more.
+// audited). A floor group is not checked, and neither is a manager group in
+// a website's invite, which managerInviteStillAllowed has just re-checked
+// against the gate's config (D8). A fault keeps the user out: the redemption
+// then grants less than the invite named, never more.
 func (s *Server) inviteJoinKeptOut(ctx context.Context, g PasswordGateSettings, inv store.AuthInviteRow, subject, group string) bool {
-	if slices.Contains(floorOf(&g).groups, group) {
+	if slices.Contains(floorOf(&g).groups, group) || (inv.IssuedByManager && g.managesGroup(group)) {
 		return false
 	}
 	lists, err := s.aclGroupExemptionLists(ctx, inv.TenantID, group)
