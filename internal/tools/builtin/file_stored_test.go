@@ -181,6 +181,38 @@ func TestFileStored_RenderToAVolumeEmitsTheRenderedFile(t *testing.T) {
 	}
 }
 
+// RFC HS ruling 2026-12-09: a static volume the route does not serve (no
+// downloads: true) still gets the event, without a download_path that would
+// answer 404; a volume the route serves keeps it.
+func TestFileStored_AVolumeClosedToDownloadsGetsNoDownloadPath(t *testing.T) {
+	_, ctx, _ := fileRun(t, inbox.Service{}, false)
+	kept := inbox.Capture(ctx, inbox.Item{Name: "minutes.pdf", Origin: "render"}, filePDF)
+	f := &File{DownloadsClosed: func(v string) bool { return v == "docs" }}
+	ctx, log := withStoredLog(ctx)
+	if _, res := fileOp(t, f, ctx, map[string]any{"op": "keep", "from": kept.Record.Ref, "to": "volume:docs:minutes.pdf"}); res.IsError {
+		t.Fatal(res.Text)
+	}
+	got := log.stored()
+	if len(got) != 1 {
+		t.Fatalf("file_stored events = %d, want 1: %+v", len(got), got)
+	}
+	want := providers.FileCapturedInfo{Ref: "volume:docs:minutes.pdf", MediaType: "application/pdf",
+		Size: int64(len(filePDF)), SHA256: shaHex(filePDF), RunID: "root-1", Volume: "docs", Path: "minutes.pdf",
+		From: kept.Record.Ref, Op: "keep"}
+	if got[0] != want {
+		t.Errorf("file_stored = %+v\nwant          %+v", got[0], want)
+	}
+
+	open := &File{DownloadsClosed: func(string) bool { return false }}
+	ctx2, log2 := withStoredLog(ctx)
+	if _, res := fileOp(t, open, ctx2, map[string]any{"op": "keep", "from": kept.Record.Ref, "to": "volume:docs:again.pdf"}); res.IsError {
+		t.Fatal(res.Text)
+	}
+	if s := log2.stored(); len(s) != 1 || s[0].DownloadPath != "/v1/volumes/docs/files/again.pdf" {
+		t.Errorf("a served volume's event: %+v, want the download_path", s)
+	}
+}
+
 func TestVolumeDownloadPath_EscapesEachSegmentAndKeepsTheSlashes(t *testing.T) {
 	got := volumeDownloadPath("docs", "board 2026/a#b?c.pdf")
 	if want := "/v1/volumes/docs/files/board%202026/a%23b%3Fc.pdf"; got != want {

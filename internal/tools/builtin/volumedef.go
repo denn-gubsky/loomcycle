@@ -712,6 +712,25 @@ func StaticVolumeFence(cfg *config.Config, root string) string {
 	return dynReal
 }
 
+// StaticVolumeDownloads reports whether name is a static volume (an entry
+// of cfg.Volumes) and, when it is, whether GET /v1/volumes/{volume}/files/
+// serves its files (RFC HS D5): its entry says downloads: true, and it is
+// neither the dynamic root nor a volume holding it (config validation
+// refuses both; asked again against the config given). A name no static
+// entry has is not static: the route looks it up as a dynamic volume. The
+// route and the File tool's file_stored event both ask this, so a link the
+// event hands out is one the route serves.
+func StaticVolumeDownloads(cfg *config.Config, name string) (static, served bool) {
+	if cfg == nil {
+		return false, false
+	}
+	v, ok := cfg.Volumes[name]
+	if !ok {
+		return false, false
+	}
+	return true, v.Downloads && !v.DynamicRoot && StaticVolumeFence(cfg, v.Path) == ""
+}
+
 // realOrClean is p with symlinks evaluated, or cleaned when it cannot be.
 func realOrClean(p string) string {
 	if r, err := filepath.EvalSymlinks(p); err == nil {

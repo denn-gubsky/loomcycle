@@ -140,7 +140,7 @@ func (f *File) recordWritten(ctx context.Context, to dataRef, rel string, w stor
 		return
 	}
 	f.putProvenance(ctx, vol, p, w, from)
-	emitFileStored(ctx, vol, p, w)
+	f.emitFileStored(ctx, vol, p, w)
 }
 
 // putProvenance writes the row of a written file: the digest and media type
@@ -180,13 +180,17 @@ func (f *File) putProvenance(ctx context.Context, vol, p string, w storedFile, f
 // emitFileStored tells the run where the lasting copy went (RFC HS S3): its
 // reference, size and digest and the route a client downloads it from. Never
 // the bytes. The route decides who may read the file, so the event grants
-// nothing.
-func emitFileStored(ctx context.Context, vol, p string, w storedFile) {
-	tools.EventEmitter(ctx)(providers.Event{Type: providers.EventFileStored, File: &providers.FileCapturedInfo{
+// nothing. A static volume the route does not serve gets no download_path:
+// the event still says where the file is, with no link that answers 404.
+func (f *File) emitFileStored(ctx context.Context, vol, p string, w storedFile) {
+	info := &providers.FileCapturedInfo{
 		Ref: "volume:" + vol + ":" + p, MediaType: w.mediaType, Size: w.size, SHA256: w.digest,
 		RunID: tools.RunID(ctx), Volume: vol, Path: p, From: w.fromRef, Op: w.op,
-		DownloadPath: volumeDownloadPath(vol, p),
-	}})
+	}
+	if f.DownloadsClosed == nil || !f.DownloadsClosed(vol) {
+		info.DownloadPath = volumeDownloadPath(vol, p)
+	}
+	tools.EventEmitter(ctx)(providers.Event{Type: providers.EventFileStored, File: info})
 }
 
 // volumeDownloadPath is the volume file route for p in vol (RFC HS S2), each
