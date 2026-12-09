@@ -183,8 +183,8 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	if !s.Config.Enabled {
 		return workspaceRefusal("surface_off", "this runtime does not let agents open surfaces (workspace.surface.enabled is off)"), nil
 	}
-	// The built-in designs are the binary's: listing them needs no
-	// workspace, no surface and no run.
+	// The designs are the binary's and the run tenant's stored ones: listing
+	// them needs no workspace and no surface.
 	if in.Op == "designs" {
 		return s.designs(ctx, in.Name), nil
 	}
