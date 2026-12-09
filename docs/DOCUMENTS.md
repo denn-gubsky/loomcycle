@@ -2108,6 +2108,27 @@ Once documents are placed under concepts, an agent can move through the taxonomy
 
 The knowledge-base bundle's `kb/walker` uses none of these taxonomy moves. A measurement (2026-11-20) found its topic, `place` and baseline moves lowered overview recall while most documents were still unplaced, so they were taken out of its prompt. Its last one, `measure` with `compare` for "what changed in X", went too: in a later measurement (2026-11-26) the walker never called it, and listed the period's documents by date with `query_documents` instead. The ops themselves stay for any agent to call.
 
+### Taxonomy trees — a scheme as a document tree (RFC HU)
+
+A scheme can be read the way a folder is: one level at a time, its narrower concepts with how many documents sit under each, then the documents placed on it. The documents stay where they are filed; a scheme is another tree over the same documents, and a document placed under two concepts appears under both.
+
+**The route.** `GET /v1/_ontology/schemes/tree?scheme=<name>&node=<concept>&after=&limit=&include_proposed=` (MCP `ontology op=tree`, with the same arguments) reads one level of a scheme of the tenant's confirmed ontology:
+
+- `node` omitted: the scheme's top. `children` are its top concepts, `documents` is empty.
+- `node` a concept's chunk id or tag (`topics/money-and-tax`): `children` are its narrower concepts and `documents` the documents placed on it.
+- `node=(unplaced)`: the documents of the classes the scheme arranges (its `@projects` and their subclasses, or every document class) that no concept of it holds. An untyped or operational document, and the ontology document itself, are never listed.
+
+The answer is `{tenant, scheme: {name, chunk_id, domain, origin, retired, members, unplaced}, node: {chunk_id, tag, name, members, direct_members, has_children, retired}, children: [the same, per concept, in the scheme's order], documents: [{document_id, title, type, path, brief, placement: {status, method, confidence}, also}], next_cursor}`.
+
+- `members` counts the documents at a node or under it, each once: exactly what `describe_ontology with_counts` counts and what `search` with `concept` returns. `direct_members` counts those placed on the node itself.
+- `documents` lists only the direct ones, by document id, `limit` at a time (default 100, at most 500); pass `next_cursor` back as `after` for the next page. The cursor pages `documents` only: `children` is always the node's whole list. A document placed on a narrower concept is counted at the broader one and listed only where it is placed.
+- `path` is the document's first Path name, `brief` its document annotation, `placement` the statement placing it on the node (asserted before proposed, then the most confident), and `also` the tags of the scheme's other concepts it is placed on.
+- `include_proposed=true` also lists documents placed on the node by a proposal, with `placement.status: proposed`, so a reviewer sees what an `assign` or `classify` pass would add. Counts never include proposals.
+
+**Who may read it.** The HTTP route is open to the same callers as `GET /v1/_ontology`, members included; the MCP op, like the rest of the `ontology` tool, needs `substrate:tenant`. Every count and row is over the documents the caller may read, and the caller must be able to read the ontology document. An admin may name another tenant with `?tenant=` (MCP `tenant`).
+
+**Refusals.** `400 invalid_scheme` (no scheme), `invalid_limit`, `invalid_include_proposed`; `403 forbidden` (the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology), `node_not_found`; `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry).
+
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 
 A tenant with no topic scheme can have one proposed from its own documents. The knowledge-base bundle's `kb/taxonomist` (code-js) reads the **document briefs** (`list_annotations` level `document`, with each document's title and type from `documents_summary`), never a document's text, so it needs the annotations `kb/annotator` writes. Its one model is `kb/taxonomy-writer` (your `middle` tier, `effort: low`, `max_tokens: 32768`, no tools). It is the only agent of the bundle that proposes concepts, and what it files is one whole-scheme proposal through `propose_entity`: inert until an operator accepts or rejects it on the Ontology page.

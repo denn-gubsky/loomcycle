@@ -509,6 +509,7 @@ var mcpToolTwins = map[string]mcpToolTwin{
 		"plan":           {Method: "POST", Path: "/v1/_ontology/plan"},
 		"rollback":       {Method: "POST", Path: "/v1/_ontology/rollback"},
 		"move_scheme":    {Method: "POST", Path: "/v1/_ontology/schemes/move"},
+		"tree":           {Method: "GET", Path: "/v1/_ontology/schemes/tree"},
 		"accept":         {Method: "POST", Path: "/v1/_ontology/proposals"},
 		"releases":       {Method: "GET", Path: "/v1/_ontology/releases"},
 		"release_diff":   {Method: "GET", Path: "/v1/_ontology/releases/diff"},

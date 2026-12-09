@@ -290,6 +290,14 @@ type Connector interface {
 	// /v1/_ontology/schemes/move.
 	MoveOntologyScheme(ctx context.Context, req MoveOntologySchemeRequest) (MoveOntologySchemeResult, error)
 
+	// OntologySchemeTree reads one level of a scheme of the tenant's confirmed
+	// ontology as a document tree (RFC HU P1): the node's narrower concepts with
+	// their member counts, and its own member documents, paged; or the scheme's
+	// unplaced documents. Every count and row is over the documents the caller may
+	// read. Open to members, as GET /v1/_ontology is. A refused read is an
+	// *OntologySchemeTreeRefusal. Reachable via GET /v1/_ontology/schemes/tree.
+	OntologySchemeTree(ctx context.Context, req OntologySchemeTreeRequest) (OntologySchemeTreeResult, error)
+
 	// CreateOntologySchemeDocument gives an empty scheme of the tenant ontology
 	// a scheme document (RFC GM P1.5, plan question 3): it creates an empty
 	// tenant document and writes `@document <id>` into the scheme's entry

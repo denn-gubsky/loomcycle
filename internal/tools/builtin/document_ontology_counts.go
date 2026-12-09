@@ -212,6 +212,9 @@ type conceptMembership struct {
 	docType map[string]string
 	// docSchemes: member document → the indexes of the schemes it is in.
 	docSchemes map[string]map[int]bool
+	// direct: member document → the concepts it is placed on itself, not only through
+	// a narrower one (RFC HU: a tree node lists its direct members).
+	direct map[string]map[string]bool
 }
 
 // conceptMembership reads who the members of schemes' concepts are in the scope key
@@ -222,7 +225,7 @@ type conceptMembership struct {
 func (d *Document) conceptMembership(ctx context.Context, key sqlmem.ScopeKey,
 	schemes []memrank.OntologyScheme, readable *docReadList) (conceptMembership, error) {
 	out := conceptMembership{members: map[string]map[string]bool{}, docType: map[string]string{},
-		docSchemes: map[string]map[int]bool{}}
+		docSchemes: map[string]map[int]bool{}, direct: map[string]map[string]bool{}}
 	tagOf := map[string]string{}   // concept id → tag
 	schemeOf := map[string]int{}   // concept id → scheme index
 	byTag := map[string][]string{} // tag → concept ids (a tag is unique in a sound ontology)
@@ -243,7 +246,7 @@ func (d *Document) conceptMembership(ctx context.Context, key sqlmem.ScopeKey,
 		return out, nil
 	}
 
-	direct := map[string]map[string]bool{} // document → the concepts it reaches itself
+	direct := out.direct // document → the concepts it reaches itself
 	err := d.eachConceptMember(ctx, key, ids, func(conceptID, docID, typ string) {
 		if !readable.readable(docID) {
 			return
