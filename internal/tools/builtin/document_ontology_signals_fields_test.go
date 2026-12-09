@@ -217,6 +217,30 @@ func TestOntologySignals_ReservedFieldIsNotListed(t *testing.T) {
 	})
 }
 
+// TestOntologySignals_DocumentColorFieldsAreNotListed — color_enabled and
+// color_scheme are a document's display palette (RFC BN): the runtime reads them off
+// the root chunk and returns them, the Web UI and doc/colorizer write them. A class
+// whose documents carry a palette is not asked to declare it; a field beside it
+// still is. The live maintain report on a tenant with colorized documents listed the
+// pair on every class and nothing else.
+func TestOntologySignals_DocumentColorFieldsAreNotListed(t *testing.T) {
+	fieldsOnBothTiers(t, func(t *testing.T, f *signalsFixture) {
+		fields := map[string]any{
+			"currency":      "c",
+			"color_enabled": true,
+			"color_scheme":  map[string]any{"doc.Invoice.draft": "#f5e6a8"},
+		}
+		for _, doc := range []string{f.plainDoc(), f.plainDoc()} {
+			f.typed(doc, "Invoice", 3, fields)
+		}
+		s, _ := f.maintain(signalUndeclaredFields)
+		c := f.fieldClass(s, "Invoice")
+		if c == nil || len(c.Fields) != 1 || c.Fields[0].Name != "currency" || c.Fields[0].Chunks != 6 {
+			t.Errorf("Invoice = %+v, want currency alone on 6 chunks", c)
+		}
+	})
+}
+
 // TestOntologySignals_ImageAssetFieldsAreNotListed — the fields set_asset writes on
 // a chunk (kind, media_type, size, filename) are the runtime's, so a class whose
 // chunks carry them, here through an image re-typed to the class, is not asked to

@@ -81,6 +81,9 @@ const (
 //     reached from import_md). They stay on the chunk when it is re-typed from image
 //     to a class, so that class's scan meets them. filename is the caller's value,
 //     but the runtime picks the key.
+//   - color_enabled, color_scheme — a document's display palette (RFC BN), which the
+//     runtime reads off the root chunk and returns with the document; the Web UI and
+//     doc/colorizer write it.
 //
 // The image's description lives in chunk_assets, not in fields, so it is not here.
 var RuntimeChunkFields = []string{
@@ -99,6 +102,8 @@ var RuntimeChunkFields = []string{
 	"media_type",
 	"size",
 	"filename",
+	"color_enabled",
+	"color_scheme",
 }
 
 // runtimeChunkField reports whether name is a field the runtime keeps, case ignored.
