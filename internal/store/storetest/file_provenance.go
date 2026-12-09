@@ -19,11 +19,12 @@ import (
 func RunFileProvenance(t *testing.T, factory Factory) {
 	t.Helper()
 	for name, fn := range map[string]func(*testing.T, store.Store){
-		"PutReadsBackEveryField":         testFileProvenancePutReadsBackEveryField,
-		"PutReplacesTheRowAtItsKey":      testFileProvenancePutReplacesTheRowAtItsKey,
-		"TenantsAndVolumesAreApart":      testFileProvenanceTenantsAndVolumesAreApart,
-		"DeleteUnderTakesOnlyThatFolder": testFileProvenanceDeleteUnderTakesOnlyThatFolder,
-		"ClearSubjectEmptiesOnlyItsName": testFileProvenanceClearSubjectEmptiesOnlyItsName,
+		"PutReadsBackEveryField":              testFileProvenancePutReadsBackEveryField,
+		"PutReplacesTheRowAtItsKey":           testFileProvenancePutReplacesTheRowAtItsKey,
+		"TenantsAndVolumesAreApart":           testFileProvenanceTenantsAndVolumesAreApart,
+		"DeleteUnderTakesOnlyThatFolder":      testFileProvenanceDeleteUnderTakesOnlyThatFolder,
+		"ClearSubjectEmptiesOnlyItsName":      testFileProvenanceClearSubjectEmptiesOnlyItsName,
+		"DeleteSessionInboxTakesOnlyThatChat": testFileProvenanceDeleteSessionInboxTakesOnlyThatChat,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)
@@ -158,6 +159,41 @@ func testFileProvenanceDeleteUnderTakesOnlyThatFolder(t *testing.T, s store.Stor
 	}
 	if _, err := s.FileProvenanceGet(ctx, "acme", "inbox:root-2", "images/a.png"); err != nil {
 		t.Errorf("another volume's row went with the whole-volume delete: %v", err)
+	}
+}
+
+// testFileProvenanceDeleteSessionInboxTakesOnlyThatChat: a chat inbox's
+// delete takes that session's rows in the tenant that holds them, and never
+// another session's, a run tree's inbox or a named volume.
+func testFileProvenanceDeleteSessionInboxTakesOnlyThatChat(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	chat := store.FileProvenanceSessionInboxVolume("s_1")
+	keep := []store.FileProvenanceRow{
+		mkFileProvenance("acme", store.FileProvenanceSessionInboxVolume("s_2"), "a.pdf", "x"),
+		mkFileProvenance("acme", store.FileProvenanceInboxVolume("s_1"), "a.pdf", "x"),
+		mkFileProvenance("acme", "docs", "a.pdf", "x"),
+	}
+	for _, r := range append([]store.FileProvenanceRow{
+		mkFileProvenance("globex", chat, "a.pdf", "x"),
+		mkFileProvenance("globex", chat, "images/b.png", "x"),
+	}, keep...) {
+		if err := s.FileProvenancePut(ctx, r); err != nil {
+			t.Fatalf("put: %v", err)
+		}
+	}
+	if n, err := s.FileProvenanceDeleteSessionInbox(ctx, "s_1"); err != nil || n != 2 {
+		t.Fatalf("delete session inbox = %d, %v; want 2", n, err)
+	}
+	if _, err := s.FileProvenanceGet(ctx, "globex", chat, "a.pdf"); err == nil {
+		t.Error("the chat's row is still there")
+	}
+	for _, r := range keep {
+		if _, err := s.FileProvenanceGet(ctx, r.TenantID, r.Volume, r.Path); err != nil {
+			t.Errorf("%s/%s went with the chat's delete: %v", r.Volume, r.Path, err)
+		}
+	}
+	if n, err := s.FileProvenanceDeleteSessionInbox(ctx, ""); err != nil || n != 0 {
+		t.Errorf("delete of no session = %d, %v; want 0", n, err)
 	}
 }
 

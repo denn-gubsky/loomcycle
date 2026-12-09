@@ -7553,11 +7553,17 @@ type FileCapturedInfo struct {
 	Origin    string                 `protobuf:"bytes,5,opt,name=origin,proto3" json:"origin,omitempty"`            // file_captured: mcp:<server>/<tool> | http | webfetch | download:<host>
 	RunId     string                 `protobuf:"bytes,6,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"` // the run whose tool call returned (or wrote) it
 	// The fields below are set on file_stored only (RFC HS S3).
-	Volume        string `protobuf:"bytes,7,opt,name=volume,proto3" json:"volume,omitempty"`
-	Path          string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                                      // inside the volume
-	From          string `protobuf:"bytes,9,opt,name=from,proto3" json:"from,omitempty"`                                      // the reference the bytes were read from; empty for a render
-	Op            string `protobuf:"bytes,10,opt,name=op,proto3" json:"op,omitempty"`                                         // keep | copy | render
-	DownloadPath  string `protobuf:"bytes,11,opt,name=download_path,json=downloadPath,proto3" json:"download_path,omitempty"` // GET /v1/volumes/<volume>/files/<path>, segments escaped
+	Volume       string `protobuf:"bytes,7,opt,name=volume,proto3" json:"volume,omitempty"`
+	Path         string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                                      // inside the volume
+	From         string `protobuf:"bytes,9,opt,name=from,proto3" json:"from,omitempty"`                                      // the reference the bytes were read from; empty for a render
+	Op           string `protobuf:"bytes,10,opt,name=op,proto3" json:"op,omitempty"`                                         // keep | copy | render
+	DownloadPath string `protobuf:"bytes,11,opt,name=download_path,json=downloadPath,proto3" json:"download_path,omitempty"` // GET /v1/volumes/<volume>/files/<path>, segments escaped; absent for a static volume without downloads: true
+	// A folder copy's summary event only: the files it placed past the first
+	// 100 it reported one by one. That event's ref and path name the
+	// destination folder (ref ends in "/"), from the source folder, size the
+	// unreported files' total bytes; it has no sha256, media_type or
+	// download_path.
+	MoreFiles     int32 `protobuf:"varint,12,opt,name=more_files,json=moreFiles,proto3" json:"more_files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7667,6 +7673,13 @@ func (x *FileCapturedInfo) GetDownloadPath() string {
 		return x.DownloadPath
 	}
 	return ""
+}
+
+func (x *FileCapturedInfo) GetMoreFiles() int32 {
+	if x != nil {
+		return x.MoreFiles
+	}
+	return 0
 }
 
 // SurfaceInfo is the payload on type=surface and type=surface_closed frames.
@@ -21915,7 +21928,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06window\x18\x04 \x01(\tR\x06window\x12\x12\n" +
 	"\x04used\x18\x05 \x01(\x03R\x04used\x12\x14\n" +
 	"\x05limit\x18\x06 \x01(\x03R\x05limit\x12\x18\n" +
-	"\amessage\x18\a \x01(\tR\amessage\"\x93\x02\n" +
+	"\amessage\x18\a \x01(\tR\amessage\"\xb2\x02\n" +
 	"\x10FileCapturedInfo\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x1d\n" +
 	"\n" +
@@ -21929,7 +21942,9 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x04from\x18\t \x01(\tR\x04from\x12\x0e\n" +
 	"\x02op\x18\n" +
 	" \x01(\tR\x02op\x12#\n" +
-	"\rdownload_path\x18\v \x01(\tR\fdownloadPath\"\xfc\x01\n" +
+	"\rdownload_path\x18\v \x01(\tR\fdownloadPath\x12\x1d\n" +
+	"\n" +
+	"more_files\x18\f \x01(\x05R\tmoreFiles\"\xfc\x01\n" +
 	"\vSurfaceInfo\x12\x1f\n" +
 	"\vexposure_id\x18\x01 \x01(\tR\n" +
 	"exposureId\x12\x1c\n" +

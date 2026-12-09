@@ -212,6 +212,16 @@ export const runs: Translations<typeof en> = {
   "runs.terminal.hook.withReason": "{what}: {reason}",
   "runs.terminal.fileKept": "файл збережено",
   "runs.terminal.fileFrom": "з {origin}",
+  "runs.terminal.fileStored": "збережено у томі {volume}: {path}",
+  "runs.terminal.fileStored.keep": "взято з {from}",
+  "runs.terminal.fileStored.copy": "скопійовано з {from}",
+  "runs.terminal.fileStored.render": "згенеровано з документа",
+  "runs.terminal.fileStored.more": {
+    one: "…і ще {count} файл скопійовано до папки {folder} у томі {volume}",
+    few: "…і ще {count} файли скопійовано до папки {folder} у томі {volume}",
+    many: "…і ще {count} файлів скопійовано до папки {folder} у томі {volume}",
+    other: "…і ще {count} файлу скопійовано до папки {folder} у томі {volume}",
+  },
   "runs.terminal.transcription": "транскрибування",
   "runs.terminal.transcription.stt": "мовлення в текст",
   "runs.terminal.transcription.pages": {
@@ -229,6 +239,9 @@ export const runs: Translations<typeof en> = {
   "runs.inbox.download": "завантажити",
   "runs.inbox.downloading": "завантаження…",
   "runs.inbox.download.title": "Завантажити цей файл із вхідних файлів запуску",
+
+  "runs.volume.download.title": "Завантажити цей файл із тому",
+  "runs.volume.notAvailable": "вам недоступно",
 
   "runs.ctxMethod.windowNote": "Автоматичні тригери спрацьовують, лише коли провайдер повідомляє розмір контекстного вікна.",
   "runs.ctxMethod.auto": "auto",

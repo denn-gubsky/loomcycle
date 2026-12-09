@@ -400,6 +400,17 @@ export interface FileCapturedEventInfo {
   sha256: string;
   origin: string; // mcp:<server>/<tool> | http | webfetch | download:<host> | extract:…
   run_id?: string; // the run whose tool returned it (a sub-agent's, on the tree's stream)
+  // The `file_stored` event (RFC HS) carries the same sidecar for a file the
+  // File tool wrote into a named volume; origin is empty there.
+  volume?: string;
+  path?: string; // inside the volume; a folder on a copy summary
+  from?: string; // the ref the bytes were read from (keep, copy); absent on render
+  op?: "keep" | "copy" | "render" | string;
+  // Absent when the volume is not open to downloads: show the ref only.
+  download_path?: string; // /v1/volumes/<volume>/files/<path>
+  // A folder copy's summary: this many more files were placed under path
+  // without being reported one by one (no sha256, type or download_path).
+  more_files?: number;
 }
 
 // TranscriptionEventInfo mirrors providers.TranscriptionInfo — the sidecar on a

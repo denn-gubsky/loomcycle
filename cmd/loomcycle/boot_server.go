@@ -188,6 +188,9 @@ func (b *boot) buildServer() {
 		// OCR's image re-encoding) run on the worker pool too.
 		srv.SetConverter(b.conversion.Client())
 	}
+	// RFC HS: a file_stored event links only to what the volume file route
+	// serves, asked of the route's own predicate on the live config.
+	b.fileTool.DownloadsClosed = srv.VolumeDownloadsClosed
 	fileOCR, err := srv.FileOCR()
 	if err != nil {
 		fatal("transcription: building the OCR engine failed", "err", err)

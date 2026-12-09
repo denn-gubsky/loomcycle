@@ -11,7 +11,21 @@ type RPC struct {
 	Scope    string
 	RunPlane bool
 	ask      *Surface
+	// opaqueDeny: an ACL deny answers NotFound, as the twin route's does
+	// (DeniesAsNotFound).
+	opaqueDeny bool
 }
+
+// DeniesAsNotFound reports whether the gRPC gate answers an ACL deny on this
+// RPC with the plain not-found its HTTP twin route answers
+// (Route.DeniesAsNotFound), rather than PermissionDenied.
+func (r RPC) DeniesAsNotFound() bool { return r.opaqueDeny }
+
+// OpaqueNotFoundText is the message of the not-found a DeniesAsNotFound
+// route or RPC answers an ACL deny with, and its handler every miss: one
+// text on both transports, so neither tells a denied caller that what it
+// asked for exists.
+const OpaqueNotFoundText = "not found"
 
 // Question is the RPC's ACL question, and false for an RPC no ACL governs.
 func (r RPC) Question() (Surface, bool) {
@@ -23,6 +37,12 @@ func (r RPC) Question() (Surface, bool) {
 
 func rpc(scope string, runPlane bool, q Surface) RPC {
 	return RPC{Scope: scope, RunPlane: runPlane, ask: &q}
+}
+
+// rpcOpaque is rpc for an RPC whose ACL deny must read as the missing
+// resource's not-found (DeniesAsNotFound).
+func rpcOpaque(scope string, runPlane bool, q Surface) RPC {
+	return RPC{Scope: scope, RunPlane: runPlane, ask: &q, opaqueDeny: true}
 }
 
 // rpcOpen is an RPC no ACL governs: Config's report narrows itself to the
@@ -87,9 +107,10 @@ var grpcRPCs = map[string]RPC{
 	// limited to certain agents needs the volume_files surface) and asks
 	// read volume:* here, the request not being read yet; the connector
 	// then asks read volume:<name> of the volume the request names, as the
-	// route's gate does, and answers a deny as the missing file.
+	// route's gate does, and answers a deny as the missing file. A deny of
+	// read volume:* here is the missing file's NotFound too, as on the route.
 	"DownloadRunInboxFile": rpc(ScopeRunsRead, true, typeLevel("read", "run")),
-	"DownloadVolumeFile":   rpc(ScopeRunsRead, false, typeLevel("read", "volume")),
+	"DownloadVolumeFile":   rpcOpaque(ScopeRunsRead, false, typeLevel("read", "volume")),
 	// Deleting a run tree removes stored records: a scope of its own, as on
 	// HTTP, and off the run plane; the connector also requires read access
 	// to the root.

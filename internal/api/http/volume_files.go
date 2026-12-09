@@ -54,13 +54,11 @@ type downloadVolume struct {
 // err a store fault.
 func (s *Server) downloadableVolume(ctx context.Context, tenant, name string) (downloadVolume, bool, error) {
 	cfg := s.cfg()
-	if v, ok := cfg.Volumes[name]; ok {
-		// Config validation refuses downloads on the dynamic root and on a
-		// volume holding it; asked again here against the live config.
-		if !v.Downloads || v.DynamicRoot || builtin.StaticVolumeFence(cfg, v.Path) != "" {
+	if static, served := builtin.StaticVolumeDownloads(cfg, name); static {
+		if !served {
 			return downloadVolume{}, false, nil
 		}
-		return downloadVolume{name: name, root: v.Path, static: true}, true, nil
+		return downloadVolume{name: name, root: cfg.Volumes[name].Path, static: true}, true, nil
 	}
 	dynRoot, ok := builtin.DynamicVolumeRoot(cfg)
 	if !ok || s.store == nil || dynvol.ValidName(name) != nil || dynvol.ValidTenant(tenant) != nil {
@@ -84,6 +82,15 @@ func (s *Server) downloadableVolume(ctx context.Context, tenant, name string) (d
 		return downloadVolume{}, false, nil
 	}
 	return downloadVolume{name: name, root: want}, true, nil
+}
+
+// VolumeDownloadsClosed reports whether name is a static volume this route
+// does not serve from (no downloads: true), on the live config. The File
+// tool asks it to leave a file_stored event without a download_path, so the
+// event never names a link the route answers 404 (RFC HS).
+func (s *Server) VolumeDownloadsClosed(name string) bool {
+	static, served := builtin.StaticVolumeDownloads(s.cfg(), name)
+	return static && !served
 }
 
 // volumeRelPath is inboxRelPath, and no control character either.

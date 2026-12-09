@@ -100,6 +100,12 @@ type File struct {
 	// reports it while the bytes are unchanged, rm and clear drop it. nil
 	// records and reports none. Late-bound with the store.
 	Provenance FileProvenanceStore
+	// DownloadsClosed reports whether a volume is a static one the volume
+	// file route does not serve (no downloads: true): a file_stored event
+	// into it carries no download_path, which would be a dead link. Bound at
+	// boot to the route's own predicate on the live config
+	// (StaticVolumeDownloads). nil (tests, a File built off boot) closes none.
+	DownloadsClosed func(volume string) bool
 	// afterListing, for tests, runs once a folder copy has listed and
 	// judged its files and before anything is copied: where a command
 	// writing into the source would land.

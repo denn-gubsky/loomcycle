@@ -2012,10 +2012,12 @@ type FileCapturedInfo struct {
 	// Ref is the file's reference, volume:inbox:<dir>/<name>.
 	Ref string `json:"ref"`
 	// MediaType is the type the runtime settled on (declared, else sniffed).
+	// Empty only on a folder copy's summary event.
 	MediaType string `json:"media_type"`
 	// Size is the file's length in bytes.
 	Size int64 `json:"size"`
-	// SHA256 is the hex digest of the bytes.
+	// SHA256 is the hex digest of the bytes. Empty only on a folder copy's
+	// summary event, which names no one file.
 	SHA256 string `json:"sha256"`
 	// Origin says which producer returned it: mcp:<server>/<tool>, http,
 	// webfetch or download:<host>.
@@ -2039,6 +2041,12 @@ type FileCapturedInfo struct {
 	// bearer, /v1/volumes/<volume>/files/<path>, each segment escaped. The
 	// route, not this event, decides who may read the file.
 	DownloadPath string `json:"download_path,omitempty"`
+	// MoreFiles is set on a folder copy's summary event only: the files the
+	// copy placed past the ones it reported one by one. That event names the
+	// destination folder (Ref ends in "/"), From the source folder, Size the
+	// unreported files' total bytes; SHA256 and MediaType are empty and
+	// DownloadPath absent.
+	MoreFiles int `json:"more_files,omitempty"`
 }
 
 // SurfaceInfo is the payload on EventSurface and EventSurfaceClosed (RFC GW

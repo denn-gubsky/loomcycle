@@ -40,6 +40,43 @@ type harnessResult struct {
 
 func runHarness(t *testing.T, reduce bool) {
 	t.Helper()
+	res, componentEvents := servePage(t, checkJS, reduce)
+	if res.Checks == 0 {
+		t.Fatal("the harness ran no checks")
+	}
+	for _, f := range res.Failures {
+		t.Error(f)
+	}
+
+	// The x- component's frame got its bound prop by postMessage, as the
+	// last data frame held it, beside its own props and never the "from"
+	// map. (When it mounts is the browser's, so which earlier values it saw
+	// is not asserted.)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got := componentEvents()
+		if strings.Contains(got, `"temp":30`) {
+			if strings.Contains(got, `"from"`) {
+				t.Errorf("the component was handed its from map: %s", got)
+			}
+			if !strings.Contains(got, `"label":"probe"`) {
+				t.Errorf("the component lost its unbound prop: %s", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the component never saw its bound prop:\n%s", got)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// servePage serves the shell with the fake stream and check, a script that
+// drives the page and posts its findings to ./result, opens it in a
+// headless browser and returns the findings, and a reader of the events
+// the page's components posted.
+func servePage(t *testing.T, check string, reduce bool) (harnessResult, func() string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
@@ -74,7 +111,7 @@ func runHarness(t *testing.T, reduce bool) {
 		case "/fake-stream.js":
 			body = []byte(fakeStreamJS)
 		case "/check.js":
-			body = []byte(checkJS)
+			body = []byte(check)
 		case "/_fluid/component/probe.js":
 			body = []byte(probeComponentJS)
 		case "/result":
@@ -152,35 +189,10 @@ func runHarness(t *testing.T, reduce bool) {
 	mu.Lock()
 	res := *result
 	mu.Unlock()
-	if res.Checks == 0 {
-		t.Fatal("the harness ran no checks")
-	}
-	for _, f := range res.Failures {
-		t.Error(f)
-	}
-
-	// The x- component's frame got its bound prop by postMessage, as the
-	// last data frame held it, beside its own props and never the "from"
-	// map. (When it mounts is the browser's, so which earlier values it saw
-	// is not asserted.)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	return res, func() string {
 		mu.Lock()
-		got := strings.Join(componentEvents, "\n")
-		mu.Unlock()
-		if strings.Contains(got, `"temp":30`) {
-			if strings.Contains(got, `"from"`) {
-				t.Errorf("the component was handed its from map: %s", got)
-			}
-			if !strings.Contains(got, `"label":"probe"`) {
-				t.Errorf("the component lost its unbound prop: %s", got)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the component never saw its bound prop:\n%s", got)
-		}
-		time.Sleep(100 * time.Millisecond)
+		defer mu.Unlock()
+		return strings.Join(componentEvents, "\n")
 	}
 }
 

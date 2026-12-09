@@ -66,7 +66,7 @@ func (s *Surface) Description() string {
 		"feeds sets where the core keeps it filled from with no turn of yours (a channel's messages: from webhooks, schedules, other agents; a route of the workspace or an MCP tool your author listed as a feed tool, polled while the page is open), " +
 		"state reads what the person's inputs hold and their device (host: color_scheme, locale, width, height, reduced_motion, visible), and with with_data the data model, close ends it. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
-		"(live-data types stat, gauge and clock; open and render take an initial data object); " +
+		"(live-data types stat, gauge, clock, chart and table; a chart's series name their points by pointer; open and render take an initial data object); " +
 		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
 		"leaves room for get through. Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."

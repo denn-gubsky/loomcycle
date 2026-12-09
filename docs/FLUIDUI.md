@@ -111,6 +111,8 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `stat` | `label`, `value`, `delta`, `good` (`up` or `down`), `spark` (numbers), `format` (see "Live data") | — | — |
 | `gauge` | `value`, `min` (default 0), `max` (default 100), `kind` (`radial` or `linear`), `bands` (`[{to, tone}]`), `format` | — | — |
 | `clock` | `mode` (`time`, `countdown`, `elapsed`), `at` (RFC 3339), `tz` (e.g. `Europe/Kyiv`), `label` | — | — |
+| `chart` | `label`, `kind` (`line`, `area`, `bar`, `sparkline`), `x` (`{key, type, label}`), `y` (`{key, unit, min, max, decimals, label}`), `series` (1 to 8 of `{label, points, tone}`), `window` (see "Chart and table") | — | — |
+| `table` | `label`, `columns` (1 to 24 of `{key, label, align, format}`), `rows`, `row_key`, `sort` (`{key, dir}`), `max_rows` (default 50) | — | — |
 | `thinking` | `text`: shown after a waking event until the next revision | — | — |
 | `toast` | `text`: shown briefly | — | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press` | exactly the node's own `value` (compared by meaning: `1` and `1.0` match, key order does not count) |
@@ -364,7 +366,7 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
  "format": {"unit": "°C", "decimals": 0}}
 ```
 
-- **Only these props bind:** `text`'s, `heading`'s and `badge`'s `text`; `progress`'s `value`; `stat`'s `value`, `delta` and `spark`; `gauge`'s `value`; `clock`'s `at`. Every prop of an `x-` component binds. A `from` on any other prop is refused `invalid_tree`: markdown, a picture's `svg` or `file`, a link, a gesture or an id never come from data. `from` is reserved, so an `x-` component whose prop was named `from` must rename it.
+- **Only these props bind:** `text`'s, `heading`'s and `badge`'s `text`; `progress`'s `value`; `stat`'s `value`, `delta` and `spark`; `gauge`'s `value`; `clock`'s `at`; `table`'s `rows`. Every prop of an `x-` component binds. A `chart` takes no `from`: each of its series names its points by pointer itself (see "Chart and table"). A `from` on any other prop is refused `invalid_tree`: markdown, a picture's `svg` or `file`, a link, a gesture or an id never come from data. `from` is reserved, so an `x-` component whose prop was named `from` must rename it.
 - **A missing value keeps the tree's prop.** Write the placeholder in the tree (`"value": "—"`); it shows until the value arrives, and again if the value is removed.
 - **Kinds.** A text prop shows a string, number or boolean as text; an object or array keeps the placeholder. A number prop takes a number, or a string that reads as one, else keeps the placeholder. `spark` takes an array of numbers or of `{v}` objects (other items are skipped). `clock`'s `at` takes a date string the browser reads.
 - **Values are drawn, never run.** The page sets a value only as text, an attribute or SVG geometry, never as markup, a picture or an address: `<img src=x onerror=…>` from a webhook shows as those characters. An `x-` component receives its bound props through the same `postMessage` that brings its other props (its `update(props)`), never the `from` map, and still has no network.
@@ -378,6 +380,48 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
 - **`stat`**, a KPI tile: `label`, `value` (counts to a new number over 400 ms), optional `delta` (an arrow by its sign; green when it moves the way `good` says, `up` by default, red otherwise, muted at zero) and optional `spark` (a small line scaled to its own range, from two points up).
 - **`gauge`**: `value` between `min` and `max`, `kind` `radial` (an arc and a needle) or `linear` (a bar), optional `bands`, each running from the band before it (or `min`) up to its `to`, coloured by `tone` (`good`, `warn`, `bad`, `muted`, `accent`). The needle or bar eases to a new value; a linear bar takes the tone of the band its value falls in.
 - **`clock`**: `mode` `time` (the time now, in `tz` when given), `countdown` (the time left until `at`, held at zero after it) or `elapsed` (the time since `at`), written `[d] [h:]mm:ss`. It ticks in the browser every second with no update from anyone; every clock on the page shares one timer, which stops when the page has no clock left. A `countdown` or `elapsed` clock needs `at` or `from.at`.
+
+## Chart and table (RFC HR P5)
+
+The other two live-data types. Like `stat`, `gauge` and `clock` they are drawn by the shell itself (SVG and DOM, no chart library), take the theme's colours, send no events, and move only when the person has not asked for reduced motion.
+
+```json
+{"id": "temps", "type": "chart", "kind": "line", "label": "Temperature",
+ "x": {"key": "t", "type": "time"}, "y": {"key": "v", "unit": "°C"},
+ "series": [{"label": "Kyiv", "points": "/series/kyiv", "tone": "accent"},
+            {"label": "Lviv", "points": "/series/lviv"}],
+ "window": 96}
+```
+
+**`chart`.**
+
+- **`kind`**: `line` (the default), `area`, `bar` or `sparkline` (a bare line, no axes or legend).
+- **`series`**: 1 to 8 of `{label, points, tone}`. `points` is a JSON Pointer to an array in the data model (a chart names its data here, never with `from`), or the array itself for a chart that does not change; at most 1000 points. `tone` is one of `good`, `warn`, `bad`, `muted`, `accent`; without one a series takes the next of eight series colours.
+- **Points** are objects or plain numbers. An object's x is its `x.key` field (default `t`) and its y its `y.key` field (default `v`), which is the `{t, v}` a feed's `append` builds. A y that is not a number, or a string that reads as one, is skipped. Plain numbers are placed by their order.
+- **`x`**: `{key, type, label}`. `type` is `time` (an RFC 3339 string, or milliseconds), `number` or `category`. Left out, it is read from the first point: a date string is `time`, a number is `number`, other text is `category`.
+- **`y`**: `{key, unit, min, max, decimals, label}`. Without `min` and `max` the axis fits the points; a `bar` or `area` chart always includes zero.
+- **`window`**: keep only the last N points of each series, 2 to 1000.
+
+The chart writes its y axis's ends with the unit, its x axis's two ends (a time in the page's locale; each category under its bar when there are at most 12) and a legend of the series' labels. An append that moves the x axis on **slides the lines in** from the right rather than redrawing them. The person **reads a point** by pointing at the plot, touching it, or focusing it and pressing the arrow keys: a rule, a mark on each line and a readout of each series' value there, all on the page with no event. A screen reader hears the chart's label and each series' last value.
+
+**`table`.**
+
+```json
+{"id": "dep", "type": "table", "label": "Departures", "row_key": "flight",
+ "sort": {"key": "at"}, "max_rows": 20,
+ "columns": [{"key": "flight", "label": "Flight"},
+             {"key": "at", "label": "Time", "format": {"style": "time"}},
+             {"key": "gate", "label": "Gate", "align": "center"}],
+ "from": {"rows": "/departures"}}
+```
+
+- **`columns`**: 1 to 24 of `{key, label, align, format}`; a key names a row's field (letters, digits, `_ . -`). `align` is `start`, `center` or `end` (a number aligns to the end by default). `format` is the number format of `stat` (`decimals`, `unit`, `style` `percent` or `compact`), or `style` `time` or `date` for a cell holding an RFC 3339 time.
+- **`rows`**: an array of objects, at most 1000, usually bound with `from.rows`. A cell is drawn as text; an object or a missing field is an empty cell.
+- **`row_key`**: the field that tells rows apart. With it, a row keeps its element from one data frame to the next, so a row whose shown values changed **flashes once** and a new row **slides in**. Without it, rows are told apart by their place.
+- **`sort`**: `{key, dir}` (`asc` by default) orders the rows; clicking a column's header sorts by it on the page (again for the other direction), with no event. An empty cell sorts last.
+- **`max_rows`**: how many rows are shown, 1 to 1000, default 50.
+
+Both count for the feed staleness mark (see "Feeds"): a chart through its series' pointers, a table through `from.rows`.
 
 ## Feeds: a channel, a route or an MCP tool keeps the data current (RFC HR P2–P4)
 
