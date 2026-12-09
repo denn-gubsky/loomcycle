@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/fsops"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -56,7 +57,9 @@ func (f *File) copy(ctx context.Context, in fileInput) (tools.Result, error) {
 		return prefixed("copy", res), nil
 	}
 	defer dst.Close()
-	f.recordCopies(ctx, src, dst)
+	// The summary of a folder copy's unreported files goes out once the copy
+	// returns; a copy that placed nothing has none to send.
+	defer f.recordCopies(ctx, src, dst)()
 	if src.Ref() == dst.Ref() {
 		return errValidation("copy: from and to are the same place", "Name another target."), nil
 	}
@@ -77,26 +80,69 @@ func (f *File) copy(ctx context.Context, in fileInput) (tools.Result, error) {
 	return errValidation(fmt.Sprintf("copy: %s is not a regular file or a folder", src.Ref()), ""), nil
 }
 
+// fileStoredPerCopy is the most file_stored events one copy emits file by
+// file. A folder copy may place workspace.copy.max_files files (2000 by
+// default) in one call: an event each would flood the run's stream, its
+// transcript and every client watching for one tool call, and a reader
+// cannot act on thousands of links anyway. Past this many, the rest are
+// counted in one summary event naming the folder (more_files). Every file
+// still gets its provenance row: the cap is on the events only.
+const fileStoredPerCopy = 100
+
 // recordCopies has a copy into a volume record the provenance of each file
 // it writes (RFC HS S1), carrying an upload's columns over from a source in
 // the inbox or a volume (a workspace source has no rows to carry), and
-// report each on the run's stream as file_stored (S3): a folder copy, one
-// event per file it placed, as many as the copy's file cap allows.
-func (f *File) recordCopies(ctx context.Context, src, dst fileLoc) {
+// report on the run's stream as file_stored (S3): one event per file placed,
+// for the first fileStoredPerCopy files. The returned func, called once the
+// copy is done, emits the summary of the files placed past that, if any
+// were; it does nothing for a copy that is not into a volume.
+func (f *File) recordCopies(ctx context.Context, src, dst fileLoc) (finish func()) {
 	l, ok := dst.(*volumeLoc)
 	if !ok || l.inbox {
-		return
+		return func() {}
 	}
 	s, _ := src.(*volumeLoc)
 	srcRef := src.Ref()
+	var placed, unreported int
+	var unreportedBytes int64
 	l.written = func(rel, sub, digest, mediaType string, size int64) {
 		var from *provSource
 		if s != nil {
 			from = &provSource{r: s.r, rel: filepath.Join(s.rel, filepath.FromSlash(sub))}
 		}
 		w := storedFile{op: "copy", digest: digest, mediaType: mediaType, size: size, fromRef: joinRef(srcRef, sub)}
-		f.recordWritten(ctx, l.r, rel, w, from)
+		placed++
+		if placed <= fileStoredPerCopy {
+			f.recordWritten(ctx, l.r, rel, w, from)
+			return
+		}
+		if f.recordWrittenQuiet(ctx, l.r, rel, w, from) {
+			unreported++
+			unreportedBytes += size
+		}
 	}
+	return func() {
+		if unreported == 0 {
+			return
+		}
+		vol, p, ok := provenanceKey(ctx, l.r, l.rel)
+		if !ok {
+			return
+		}
+		tools.EventEmitter(ctx)(providers.Event{Type: providers.EventFileStored, File: &providers.FileCapturedInfo{
+			Ref: folderRef("volume:" + vol + ":" + p), Size: unreportedBytes, RunID: tools.RunID(ctx),
+			Volume: vol, Path: p, From: folderRef(srcRef), Op: "copy", MoreFiles: unreported,
+		}})
+	}
+}
+
+// folderRef is ref written as a folder's: with a trailing "/" (a reference
+// ending in ":" names a root and is one already).
+func folderRef(ref string) string {
+	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ":") {
+		return ref
+	}
+	return ref + "/"
 }
 
 // joinRef is the reference of sub, a file's path under the copied folder ref

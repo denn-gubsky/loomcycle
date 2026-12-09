@@ -45,3 +45,17 @@ func TestEventToProto_FileStoredCarriesTheVolumeCopyAndItsRoute(t *testing.T) {
 		t.Errorf("file = %+v", f)
 	}
 }
+
+// A folder copy's summary frame carries the count of the files it did not
+// report one by one (more_files), as the SSE frame does.
+func TestEventToProto_FileStoredSummaryCarriesMoreFiles(t *testing.T) {
+	out := eventToProto(providers.Event{Type: providers.EventFileStored, File: &providers.FileCapturedInfo{
+		Ref: "volume:docs:in/batch/", Size: 9000, RunID: "run-3", Volume: "docs", Path: "in/batch",
+		From: "volume:inbox:batch/", Op: "copy", MoreFiles: 250,
+	}})
+	f := out.GetFile()
+	if f == nil || f.GetMoreFiles() != 250 || f.GetRef() != "volume:docs:in/batch/" || f.GetSize() != 9000 ||
+		f.GetSha256() != "" || f.GetDownloadPath() != "" {
+		t.Errorf("file = %+v", f)
+	}
+}
