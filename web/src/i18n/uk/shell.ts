@@ -165,4 +165,9 @@ export const shell: Translations<typeof en> = {
   "errors.internal": "На сервері сталася внутрішня помилка",
   "errors.internal_error": "На сервері сталася внутрішня помилка",
   "errors.store_error": "Сховище не змогло виконати запит",
+  "errors.exemption_on_allow_list": "Групи-винятки можливі лише для списку правил, що тільки забороняє",
+  "errors.except_group_not_found": "Групи-винятку немає в цьому тенанті",
+  "errors.list_has_exemptions": "Прив’язка цього списку має групи-винятки, тож список не може дозволяти",
+  "errors.group_is_manager_group": "Ця група — група менеджера способу входу",
+  "errors.manager_group_not_inert": "Ця група менеджера має прив’язку, вкладеність або зовнішній ідентифікатор",
 };

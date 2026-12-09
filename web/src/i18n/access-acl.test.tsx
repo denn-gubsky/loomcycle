@@ -26,7 +26,7 @@ import type { Principal } from "../api";
 // scopes and transports (identifiers the rules are written in), and the data
 // the stub serves (subjects, group and list names, users, the tenant).
 const IDENTIFIERS = [/\b(compat|shadow|enforce)\b/, /\b(run|read|spawn|invoke|write|cancel)\b/, /\b(agent|memory|tool)\b/, /\b(own|user|tenant)\b/, /\b(http|webui)\b/];
-const DATA = [/chat\/support/, /\b(alice|carol|ops|support|temps|interns|family|okta|eng|acme)\b/, /builtin:member/, /yaml-list/, /future_key/];
+const DATA = [/chat\/support/, /\b(alice|carol|ops|support|temps|interns|family|okta|eng|acme|editors|local)\b/, /builtin:member/, /yaml-list/, /future_key/];
 // The format names in the text view's picker (the glossary's "Keep in English").
 const FORMATS = [/\b(YAML|JSON)\b/];
 // Dates: the pseudo-locale formats them as English does.
@@ -93,7 +93,7 @@ function stubServer() {
         return json({
           bindings: [
             { binding_id: "b1", acl: "interns", subject_kind: "group", subject_id: "temps", created_at: "2026-10-01T00:00:00Z", created_by: "ops", expires_at: "2030-01-01T00:00:00Z" },
-            { binding_id: "b2", acl: "interns", subject_kind: "tenant", created_at: "2026-10-01T00:00:00Z" },
+            { binding_id: "b2", acl: "interns", subject_kind: "tenant", created_at: "2026-10-01T00:00:00Z", except_groups: ["support"] },
             { acl: "yaml-list", subject_kind: "user", subject_id: "alice", source: "config" },
           ],
         });
@@ -107,9 +107,10 @@ function stubServer() {
         });
       if (url.startsWith("/v1/_groups/temps"))
         return json({ name: "temps", members: [{ group: "temps", member_kind: "user", member_id: "carol", added_at: "" }] });
+      if (url.startsWith("/v1/_groups/editors")) return json({ name: "editors", manager_of_gates: ["local"], members: [] });
       if (url.startsWith("/v1/_groups/")) return json({ name: "okta-eng", members: [] });
       if (url.startsWith("/v1/_groups"))
-        return json({ groups: [{ name: "support" }, { name: "temps" }, { name: "okta-eng", external_id: "okta:1" }, { name: "family", source: "config", members: ["carol"] }] });
+        return json({ groups: [{ name: "support" }, { name: "temps" }, { name: "okta-eng", external_id: "okta:1" }, { name: "editors", manager_of_gates: ["local"] }, { name: "family", source: "config", members: ["carol"] }] });
       return new Response("404 page not found", { status: 404 });
     }),
   );
@@ -155,8 +156,8 @@ const page = (section: string) => (
   </MemoryRouter>
 );
 
-async function click(el: HTMLElement, selector: string, text?: string) {
-  const target = [...el.querySelectorAll<HTMLElement>(selector)].find((x) => text === undefined || x.textContent?.includes(text));
+async function click(el: HTMLElement, selector: string, text?: string, nth = 0) {
+  const target = [...el.querySelectorAll<HTMLElement>(selector)].filter((x) => text === undefined || x.textContent?.includes(text))[nth];
   expect(target, `${selector} ${text ?? ""}`).toBeDefined();
   await act(async () => target!.click());
   await settle();
@@ -213,8 +214,27 @@ describe("the access-control console has no untranslated text", () => {
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     await click(el, ".etree-row", "yaml-list");
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
+    // A binding with exempt groups (RFC HT).
+    // interns' rows are its group binding, then its tenant-wide one.
+    await click(el, "[role=treeitem]:not([aria-expanded]) > .etree-row", undefined, 1);
+    expect(el.querySelector(".console-meta-grid")?.textContent).toContain("support");
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     await click(el, ".console-toolbar-actions button.console-primary");
-    expect(el.querySelector('select[aria-label]')).not.toBeNull();
+    const kind = el.querySelector<HTMLSelectElement>("select[aria-label]");
+    expect(kind).not.toBeNull();
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
+    // The except-groups picker, and the manager-group hint.
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(kind, "group");
+      kind!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const subject = el.querySelector<HTMLInputElement>('.users-form input[list="acl-binding-groups"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(subject, "editors");
+      subject!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(el.querySelector(".acl-except")).not.toBeNull();
+    expect(el.querySelector('.users-form p[role="status"]')).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
   });
 
@@ -227,6 +247,10 @@ describe("the access-control console has no untranslated text", () => {
     expect(el.querySelector(".acl-members li")).toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     await click(el, ".etree-row", "family");
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
+    // A manager group (RFC HT): its note and mark.
+    await click(el, ".etree-row", "editors");
+    expect(el.querySelector(".console-detail-body .settings-help")).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     await click(el, ".console-toolbar-actions button.console-primary");
     expect(el.querySelector("form.users-form")).not.toBeNull();

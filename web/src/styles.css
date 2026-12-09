@@ -7836,6 +7836,26 @@ button.doc-ref-target.external {
 .acl-form-row input[type="text"] {
   min-width: 180px;
 }
+/* The bind form's except-groups picker (RFC HT): one checkbox per group. */
+.acl-except {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.acl-except legend {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  padding: 0;
+  margin-bottom: 4px;
+}
+.users-form .acl-except label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
 .acl-check,
 .acl-inline-label {
   display: inline-flex;

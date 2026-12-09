@@ -146,6 +146,11 @@ export default function GroupsTab() {
     if (first) setSelection({ kind: "group", name: first.name });
   }, [groups, bySection, selection]);
 
+  const managerOf = useMemo(
+    () => Object.fromEntries((groups ?? []).filter((g) => g.manager_of_gates?.length).map((g) => [g.name, g.manager_of_gates!])),
+    [groups],
+  );
+
   const selectedGroup = selection?.kind === "group" ? (groups ?? []).find((g) => g.name === selection.name) : undefined;
 
   const toggle = (id: GroupSection) =>
@@ -247,11 +252,16 @@ export default function GroupsTab() {
                         .filter(Boolean)
                         .join(" — ")}
                       marks={
-                        c.groups > 0 ? (
+                        c.groups > 0 || g.manager_of_gates?.length ? (
                           <span className="etree-marks">
-                            <span className="console-mark">
-                              {t("access.acl.groups.nested", { count: c.groups })}
-                            </span>
+                            {g.manager_of_gates?.length ? (
+                              <span className="console-mark">{t("access.acl.groups.managerMark")}</span>
+                            ) : null}
+                            {c.groups > 0 && (
+                              <span className="console-mark">
+                                {t("access.acl.groups.nested", { count: c.groups })}
+                              </span>
+                            )}
                           </span>
                         ) : undefined
                       }
@@ -296,6 +306,7 @@ export default function GroupsTab() {
         group={selectedGroup}
         idx={idx}
         allGroups={(groups ?? []).map((g) => g.name)}
+        managerOf={managerOf}
         tenant={tenant}
         onSelectSection={() => setSelection({ kind: "section", id: groupSection(selectedGroup) })}
         onChanged={refresh}
@@ -412,6 +423,7 @@ export function GroupDetail({
   group,
   idx,
   allGroups,
+  managerOf = {},
   tenant,
   onSelectSection,
   onChanged,
@@ -420,6 +432,8 @@ export function GroupDetail({
   group: GroupRow;
   idx: MembersIndex;
   allGroups: string[];
+  // Group name -> the gates that list it in manager_groups (RFC HT D4).
+  managerOf?: Readonly<Record<string, string[]>>;
   tenant?: string;
   onSelectSection: () => void;
   onChanged: () => Promise<void>;
@@ -436,14 +450,20 @@ export function GroupDetail({
   const config = section.id === "config";
   const readOnly = external || config;
   const c = memberCounts(group.name, idx);
+  // A manager group may not hold groups nor be nested (RFC HT D5): the server
+  // refuses either edge with 409 group_is_manager_group, so the form offers
+  // neither and says why.
+  const managerGates = group.manager_of_gates ?? [];
+  const memberKind = managerGates.length > 0 ? "user" : kind;
+  const nestedGates = memberKind === "group" ? (managerOf[id.trim()] ?? []) : [];
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy || !id.trim()) return;
+    if (busy || !id.trim() || nestedGates.length > 0) return;
     setBusy(true);
     setErr(null);
     try {
-      await addGroupMember(group.name, kind, id.trim(), tenant);
+      await addGroupMember(group.name, memberKind, id.trim(), tenant);
       setId("");
       await onChanged();
     } catch (e2) {
@@ -482,6 +502,9 @@ export function GroupDetail({
             {external ? t("access.acl.groups.externalNote") : t("access.acl.groups.configNote")}
           </p>
         )}
+        {managerGates.length > 0 && (
+          <p className="settings-help">{t("access.acl.groups.managerNote", { gates: managerGates.join(", ") })}</p>
+        )}
         <MetaGrid
           rows={[
             [
@@ -490,6 +513,7 @@ export function GroupDetail({
             ],
             [t("access.acl.groups.effectiveUsers"), String(c.effective)],
             [t("access.acl.groups.externalId"), group.external_id ? <code key="x">{group.external_id}</code> : null],
+            [t("access.acl.groups.managerOf"), managerGates.length ? <code key="m">{managerGates.join(", ")}</code> : null],
             [t("access.acl.groups.created"), group.created_at ? <time dateTime={group.created_at}>{group.created_at}</time> : null],
             [t("access.acl.groups.createdBy"), group.created_by ?? null],
           ]}
@@ -517,29 +541,34 @@ export function GroupDetail({
         </ul>
         {!readOnly && (
           <form className="acl-form-row" onSubmit={add}>
-            <select aria-label={t("access.acl.groups.memberKind")} value={kind} onChange={(e) => setKind(e.target.value as "user" | "group")}>
+            <select aria-label={t("access.acl.groups.memberKind")} value={memberKind} onChange={(e) => setKind(e.target.value as "user" | "group")}>
               <option value="user">{kindLabel(t, "user")}</option>
-              <option value="group">{kindLabel(t, "group")}</option>
+              {managerGates.length === 0 && <option value="group">{kindLabel(t, "group")}</option>}
             </select>
             <input
               type="text"
               aria-label={t("access.acl.groups.memberId")}
-              list={kind === "group" ? "acl-group-names" : undefined}
-              placeholder={kind === "user" ? t("access.acl.groups.subject") : t("access.acl.groups.groupName")}
+              list={memberKind === "group" ? "acl-group-names" : undefined}
+              placeholder={memberKind === "user" ? t("access.acl.groups.subject") : t("access.acl.groups.groupName")}
               value={id}
               onChange={(e) => setId(e.target.value)}
             />
             <datalist id="acl-group-names">
               {allGroups
-                .filter((g) => g !== group.name)
+                .filter((g) => g !== group.name && !managerOf[g])
                 .map((g) => (
                   <option key={g} value={g} />
                 ))}
             </datalist>
-            <button type="submit" className="console-btn" disabled={busy || !id.trim()}>
+            <button type="submit" className="console-btn" disabled={busy || !id.trim() || nestedGates.length > 0}>
               {t("access.acl.common.add")}
             </button>
           </form>
+        )}
+        {!readOnly && nestedGates.length > 0 && (
+          <p className="settings-help" role="status">
+            {t("access.acl.groups.managerNoNest", { group: id.trim(), gates: nestedGates.join(", ") })}
+          </p>
         )}
         <ErrorNotice error={err} />
 

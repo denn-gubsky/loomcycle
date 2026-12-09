@@ -161,4 +161,10 @@ export const shell = {
   "errors.internal": "The server hit an internal error",
   "errors.internal_error": "The server hit an internal error",
   "errors.store_error": "The store could not complete the request",
+  // Access-control refusals of RFC HT (exemptions and manager groups).
+  "errors.exemption_on_allow_list": "Exempt groups only fit a rule list that only denies",
+  "errors.except_group_not_found": "An exempt group does not exist in this tenant",
+  "errors.list_has_exemptions": "A binding of this list has exempt groups, so the list may not allow",
+  "errors.group_is_manager_group": "This group is a sign-in gate's manager group",
+  "errors.manager_group_not_inert": "This manager group carries a binding, nesting or an external id",
 } as const satisfies Catalog;

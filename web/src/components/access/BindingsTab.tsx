@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { createAclBinding, listAclBindings, listAclDefs, listGroups, retireAclBinding, type AclBinding } from "../../api";
+import { createAclBinding, listAclBindings, listAclDefs, listGroups, retireAclBinding, type AclBinding, type GroupRow } from "../../api";
 import { bindingState } from "../../lib/aclAccess";
 import ErrorNotice from "../ErrorNotice";
 import Splitter from "../Splitter";
@@ -18,6 +18,13 @@ import { kindLabel } from "./labels";
 
 const KINDS = ["user", "group", "token", "tenant"] as const;
 type Kind = (typeof KINDS)[number];
+
+// RFC HT D1: except_groups is taken on a tenant or group binding only, at most
+// MAX_EXCEPT_GROUPS names (authz.MaxExceptGroups on the server).
+export const MAX_EXCEPT_GROUPS = 16;
+export function takesExceptGroups(kind: string): boolean {
+  return kind === "tenant" || kind === "group";
+}
 
 // bindingKey identifies a binding in a list. A config binding has no
 // binding_id, so it is keyed on what it binds; two config bindings differ in
@@ -61,7 +68,7 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
   const [bindings, setBindings] = useState<AclBinding[] | null>(null);
   const [includeRetired, setIncludeRetired] = useState(false);
   const [lists, setLists] = useState<string[]>([]);
-  const [groups, setGroups] = useState<string[]>([]);
+  const [groups, setGroups] = useState<GroupRow[]>([]);
   const [err, setErr] = useState<unknown>(null);
   const [filter, setFilter] = useState("");
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -91,7 +98,7 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
       .then((r) => setLists((r.acls ?? []).map((a) => a.name)))
       .catch(() => setLists([]));
     listGroups(tenant)
-      .then((r) => setGroups((r.groups ?? []).map((g) => g.name)))
+      .then((r) => setGroups(r.groups ?? []))
       .catch(() => setGroups([]));
   }, [tenant]);
 
@@ -229,6 +236,12 @@ export default function BindingsTab({ tenant, title }: { tenant?: string; title?
             {rows.map((b) => (
               <li key={bindingKey(b)}>
                 <SubjectLabel b={b} /> <span className="settings-muted">— {stateLabel(t, b)}</span>
+                {b.except_groups?.length ? (
+                  <span className="settings-muted">
+                    {" — "}
+                    {t("access.acl.bindings.exceptList", { groups: b.except_groups.join(", ") })}
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -343,6 +356,7 @@ export function BindingTree({
               const state = bindingState(b, now);
               const marks: { text: string; warn?: boolean }[] = [];
               if (b.source === "config") marks.push({ text: t("access.acl.common.config") });
+              if (b.except_groups?.length) marks.push({ text: t("access.acl.bindings.exceptMark", { count: b.except_groups.length }) });
               if (state === "expired") marks.push({ text: t("access.acl.state.expired"), warn: true });
               if (state === "retired") marks.push({ text: t("access.acl.state.removed"), warn: true });
               else if (b.expires_at && state === "active") marks.push({ text: t("access.acl.state.expires") });
@@ -416,6 +430,10 @@ export function BindingDetail({
           rows={[
             [t("access.acl.bindings.ruleList"), <code key="l">{b.acl}</code>],
             [t("access.acl.bindings.subjectLabel"), <SubjectLabel key="s" b={b} />],
+            [
+              t("access.acl.bindings.exceptGroups"),
+              b.except_groups?.length ? <code key="x">{b.except_groups.join(", ")}</code> : null,
+            ],
             [t("access.acl.bindings.expires"), b.expires_at ? fmt.dateTime(b.expires_at) : t("access.acl.common.never")],
             [
               t("access.acl.bindings.state"),
@@ -437,7 +455,7 @@ export function BindingDetail({
   );
 }
 
-function NewBinding({
+export function NewBinding({
   tenant,
   lists,
   groups,
@@ -447,7 +465,7 @@ function NewBinding({
 }: {
   tenant?: string;
   lists: string[];
-  groups: string[];
+  groups: GroupRow[];
   initialAcl?: string;
   onCancel: () => void;
   onCreated: (acl: string) => Promise<void>;
@@ -457,10 +475,21 @@ function NewBinding({
   const [kind, setKind] = useState<Kind>("user");
   const [subject, setSubject] = useState("");
   const [expires, setExpires] = useState("");
+  const [except, setExcept] = useState<string[]>([]);
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const needsSubject = kind !== "tenant";
-  const ready = !!acl.trim() && (!needsSubject || !!subject.trim());
+  const exemptable = takesExceptGroups(kind);
+  // A manager group may carry no binding (RFC HT D5): the server refuses it
+  // with 409 group_is_manager_group, so the form says why before that.
+  const managerGates = useMemo(() => new Map(groups.map((g) => [g.name, g.manager_of_gates ?? []])), [groups]);
+  const subjectGates = kind === "group" ? (managerGates.get(subject.trim()) ?? []) : [];
+  // The bound group itself is no exemption from its own binding.
+  const exemptChoices = groups.filter((g) => !(kind === "group" && g.name === subject.trim()));
+  const chosen = exemptable ? except.filter((g) => exemptChoices.some((c) => c.name === g)) : [];
+  const ready = !!acl.trim() && (!needsSubject || !!subject.trim()) && subjectGates.length === 0;
+  const toggleExcept = (name: string, on: boolean) =>
+    setExcept((cur) => (on ? (cur.includes(name) ? cur : [...cur, name]) : cur.filter((g) => g !== name)));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -475,6 +504,7 @@ function NewBinding({
           subject_id: needsSubject ? subject.trim() : undefined,
           // datetime-local is the browser's local time; the server wants RFC 3339.
           expires_at: expires ? new Date(expires).toISOString() : undefined,
+          except_groups: chosen.length ? chosen : undefined,
         },
         tenant,
       );
@@ -535,11 +565,39 @@ function NewBinding({
               autoFocus={!!initialAcl}
             />
             <datalist id="acl-binding-groups">
-              {groups.map((g) => (
-                <option key={g} value={g} />
-              ))}
+              {groups
+                .filter((g) => !g.manager_of_gates?.length)
+                .map((g) => (
+                  <option key={g.name} value={g.name} />
+                ))}
             </datalist>
           </label>
+        )}
+        {subjectGates.length > 0 && (
+          <p className="settings-help" role="status">
+            {t("access.acl.bindings.managerGroupHint", { group: subject.trim(), gates: subjectGates.join(", ") })}
+          </p>
+        )}
+        {exemptable && (
+          <fieldset className="acl-except">
+            <legend>{t("access.acl.bindings.exceptGroups")}</legend>
+            <span className="settings-muted">{t("access.acl.bindings.exceptHelp", { max: MAX_EXCEPT_GROUPS })}</span>
+            {exemptChoices.length === 0 && <span className="settings-muted">{t("access.acl.bindings.exceptNoGroups")}</span>}
+            {exemptChoices.map((g) => {
+              const on = chosen.includes(g.name);
+              return (
+                <label key={g.name}>
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={!on && chosen.length >= MAX_EXCEPT_GROUPS}
+                    onChange={(e) => toggleExcept(g.name, e.target.checked)}
+                  />
+                  <code>{g.name}</code>
+                </label>
+              );
+            })}
+          </fieldset>
         )}
         <label>
           <span>{t("access.acl.bindings.expiresOptional")}</span>

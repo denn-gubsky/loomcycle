@@ -165,4 +165,9 @@ export const shell: Translations<typeof en> = {
   "errors.internal": "На сервере произошла внутренняя ошибка",
   "errors.internal_error": "На сервере произошла внутренняя ошибка",
   "errors.store_error": "Хранилище не смогло выполнить запрос",
+  "errors.exemption_on_allow_list": "Группы-исключения возможны только для списка правил, который только запрещает",
+  "errors.except_group_not_found": "Группы-исключения нет в этом тенанте",
+  "errors.list_has_exemptions": "Привязка этого списка имеет группы-исключения, поэтому список не может разрешать",
+  "errors.group_is_manager_group": "Эта группа — группа менеджера способа входа",
+  "errors.manager_group_not_inert": "У этой группы менеджера есть привязка, вложенность или внешний идентификатор",
 };
