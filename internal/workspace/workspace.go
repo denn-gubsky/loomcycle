@@ -39,6 +39,13 @@ const ClassProtocolTooOld = "worker_protocol_too_old"
 // ChunkSize bounds one Chunk frame's data, either way (RFC GW §8).
 const ChunkSize = 64 << 10
 
+// SurfaceRoute is the egress address's path a workspace program posts its
+// surface's data to: http://egress/_surface/<exposure_id>/data (RFC HR
+// §3.6, D13). No route can take the name, since a route's starts with a
+// letter, so the worker passes it up as it does a route and the core
+// answers it itself; it never leaves the runtime.
+const SurfaceRoute = "_surface"
+
 // MDAuthorization is the metadata key a worker's bearer travels in.
 const MDAuthorization = "authorization"
 

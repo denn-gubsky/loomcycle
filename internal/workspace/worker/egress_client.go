@@ -78,7 +78,10 @@ func (w *worker) serveEgress(rw http.ResponseWriter, r *http.Request, workspaceI
 		return
 	}
 	route, rest, ok := strings.Cut(raw[1:], "/")
-	if !ok || !egress.ValidName(route) {
+	// _surface is not a route: the core answers it with the surface's data
+	// model (RFC HR §3.6), from the same stream and the same check of the
+	// workspace a route's request meets.
+	if !ok || (!egress.ValidName(route) && route != workspace.SurfaceRoute) {
 		egressText(rw, http.StatusBadRequest, "the egress address is http://egress/<route>/<path>, with a route name of lower-case letters, digits and '-'")
 		return
 	}

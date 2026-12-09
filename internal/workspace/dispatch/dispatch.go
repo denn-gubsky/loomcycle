@@ -179,6 +179,9 @@ type Dispatcher struct {
 	// egress answers the Egress streams (SetEgress); nil refuses them.
 	egress atomic.Pointer[EgressFunc]
 	git    atomic.Pointer[GitEgressFunc]
+	// surface answers a program's posts to its surface's data (SetSurfacePost);
+	// nil refuses them.
+	surface atomic.Pointer[EgressFunc]
 	// link answers the Link streams (SetLink); nil refuses them.
 	link atomic.Pointer[LinkFunc]
 
