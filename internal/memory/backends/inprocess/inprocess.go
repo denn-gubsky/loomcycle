@@ -283,11 +283,11 @@ func (b *Backend) Search(ctx context.Context, scope store.MemoryScope, scopeID s
 		// keyword round-trip.
 		fetch = topK + 1
 	}
-	if fetch > 51 {
-		fetch = 51
+	if fetch > legWindowMax {
+		fetch = legWindowMax
 	}
 
-	lists, lerr := b.legLists(ctx, tenant, scope, scopeID, q, filter, queryVec, fetch, hybrid)
+	lists, docLists, lerr := b.candidateLists(ctx, tenant, scope, scopeID, q, filter, leg, legQ, legFilter, queryVec, fetch, hybrid)
 	if lerr != nil {
 		lcotel.SetSpanError(span, lerr)
 		return memory.SearchResult{}, lerr
@@ -296,11 +296,6 @@ func (b *Backend) Search(ctx context.Context, scope store.MemoryScope, scopeID s
 	// scope's.
 	at := func(string) (store.MemoryScope, string) { return scope, scopeID }
 	if leg != nil {
-		docLists, derr := b.legLists(ctx, tenant, leg.Scope, leg.ScopeID, legQ, legFilter, queryVec, fetch, hybrid)
-		if derr != nil {
-			lcotel.SetSpanError(span, derr)
-			return memory.SearchResult{}, derr
-		}
 		var legChunks map[string]bool
 		docLists, legChunks = separateLeg(lists, docLists)
 		lists = append(lists, docLists...)
@@ -335,18 +330,6 @@ func (b *Backend) Search(ctx context.Context, scope store.MemoryScope, scopeID s
 		}
 		for i := range pool {
 			pool[i].SemanticScore = pool[i].Score
-		}
-	}
-
-	// The caller's withheld rows leave the pool before anything else reads it:
-	// the time report's counts, the ranking, a merge dedup (which copies a
-	// dropped row's text into the row it keeps), the rerank model and the trim.
-	if q.Withhold != nil {
-		var werr error
-		if pool, werr = withholdRows(ctx, q.Withhold, at, pool); werr != nil {
-			werr = fmt.Errorf("withhold: %w", werr)
-			lcotel.SetSpanError(span, werr)
-			return memory.SearchResult{}, werr
 		}
 	}
 
@@ -463,41 +446,100 @@ func (b *Backend) Search(ctx context.Context, scope store.MemoryScope, scopeID s
 	return out, nil
 }
 
-// withholdRows asks withhold once per memory scope the pool holds rows of (at
-// names a row's scope) and returns the pool without the rows it named, in order.
-func withholdRows(ctx context.Context, withhold memory.WithholdFunc, at func(string) (store.MemoryScope, string),
-	pool []store.MemorySearchEntry) ([]store.MemorySearchEntry, error) {
-	type scopeKey struct {
-		scope   store.MemoryScope
-		scopeID string
-	}
-	keys := map[scopeKey][]string{}
-	var order []scopeKey
-	for _, e := range pool {
-		s, id := at(e.Key)
-		k := scopeKey{s, id}
-		if _, seen := keys[k]; !seen {
-			order = append(order, k)
+// legWindowMax is the widest window a store leg answers: MemoryEmbedSearch
+// clamps its limit here (51, so the tool's top_k 50 has its +1 truncation probe).
+const legWindowMax = 51
+
+// candidateLists runs a search's store legs, this scope's and a documents leg's
+// in another scope, each list at most fetch rows best-first.
+//
+// With q.Withhold set, the caller's withheld rows leave EACH LIST before the
+// lists are fused or merged, so every rank, and every score, count and
+// truncation built on ranks, is taken over rows the caller may see: the search
+// answers what it would over the corpus without those rows. Withholding after
+// the fusion is not enough — a row's fused score counts the rows above it on
+// each leg, so a hidden row would still lower a visible one's score.
+//
+// A list that lost rows and filled its window is short of what the smaller
+// corpus would give, so the legs are asked again, ONCE, at the store's widest
+// window, and every list is cut back to fetch. That bounds the cost to one extra
+// round of leg queries of at most legWindowMax rows each, paid only by a search
+// whose window held a withheld row. It also bounds the exactness: a leg with more
+// than legWindowMax-fetch withheld rows among its first legWindowMax comes back
+// shorter than over the smaller corpus (with fetch already legWindowMax, any
+// withheld row in a full window does). A search without Withhold runs the legs
+// once at fetch, as it always has.
+func (b *Backend) candidateLists(ctx context.Context, tenant string, scope store.MemoryScope, scopeID string,
+	q memory.SearchQuery, filter store.MemorySearchFilter, leg *memory.DocumentsLeg, legQ memory.SearchQuery,
+	legFilter store.MemorySearchFilter, queryVec []float32, fetch int, hybrid bool) (lists, docLists [][]store.MemorySearchEntry, err error) {
+	window := fetch
+	for {
+		if lists, err = b.legLists(ctx, tenant, scope, scopeID, q, filter, queryVec, window, hybrid); err != nil {
+			return nil, nil, err
 		}
-		keys[k] = append(keys[k], e.Key)
-	}
-	out := map[scopeKey]map[string]bool{}
-	for _, k := range order {
-		w, err := withhold(ctx, k.scope, k.scopeID, keys[k])
-		if err != nil {
-			return nil, err
+		if leg != nil {
+			if docLists, err = b.legLists(ctx, tenant, leg.Scope, leg.ScopeID, legQ, legFilter, queryVec, window, hybrid); err != nil {
+				return nil, nil, err
+			}
 		}
-		out[k] = w
-	}
-	kept := make([]store.MemorySearchEntry, 0, len(pool))
-	for _, e := range pool {
-		s, id := at(e.Key)
-		if out[scopeKey{s, id}][e.Key] {
-			continue
+		if q.Withhold == nil {
+			return lists, docLists, nil
 		}
-		kept = append(kept, e)
+		var short, legShort bool
+		if lists, short, err = withholdLists(ctx, q.Withhold, scope, scopeID, lists, window, fetch); err != nil {
+			return nil, nil, fmt.Errorf("withhold: %w", err)
+		}
+		if leg != nil {
+			if docLists, legShort, err = withholdLists(ctx, q.Withhold, leg.Scope, leg.ScopeID, docLists, window, fetch); err != nil {
+				return nil, nil, fmt.Errorf("withhold: %w", err)
+			}
+		}
+		if (!short && !legShort) || window >= legWindowMax {
+			return lists, docLists, nil
+		}
+		window = legWindowMax
 	}
-	return kept, nil
+}
+
+// withholdLists asks withhold once over the keys of one scope's lists and returns
+// each list without the rows it named, in order, cut to fetch. short reports a
+// list that came back full (window rows, so the store holds more) but kept fewer
+// than fetch.
+func withholdLists(ctx context.Context, withhold memory.WithholdFunc, scope store.MemoryScope, scopeID string,
+	lists [][]store.MemorySearchEntry, window, fetch int) (out [][]store.MemorySearchEntry, short bool, err error) {
+	seen := map[string]bool{}
+	var keys []string
+	for _, l := range lists {
+		for _, e := range l {
+			if !seen[e.Key] {
+				seen[e.Key] = true
+				keys = append(keys, e.Key)
+			}
+		}
+	}
+	var withheld map[string]bool
+	if len(keys) > 0 {
+		if withheld, err = withhold(ctx, scope, scopeID, keys); err != nil {
+			return nil, false, err
+		}
+	}
+	out = make([][]store.MemorySearchEntry, len(lists))
+	for i, l := range lists {
+		kept := make([]store.MemorySearchEntry, 0, len(l))
+		for _, e := range l {
+			if !withheld[e.Key] {
+				kept = append(kept, e)
+			}
+		}
+		if len(l) >= window && len(kept) < fetch {
+			short = true
+		}
+		if len(kept) > fetch {
+			kept = kept[:fetch]
+		}
+		out[i] = kept
+	}
+	return out, short, nil
 }
 
 // dropDeadLinks is the RFC BL §2.10 read-time dead-link floor for the memory

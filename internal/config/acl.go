@@ -212,6 +212,7 @@ func ResolveACLConfig(c *Config) error {
 	}
 	c.ResolvedACL = out
 	c.Warnings = append(c.Warnings, floorExemptionWarnings(c)...)
+	c.Warnings = append(c.Warnings, undeclaredExemptionWarnings(c)...)
 	return nil
 }
 
@@ -267,21 +268,18 @@ func checkManagerGroupsInert(c *Config, out *authz.Static) error {
 	return nil
 }
 
-// floorExemptionWarnings warns of a yaml binding that exempts a group every
-// new user joins (the deployment's new_user groups or a gate's): the
-// exemption then covers every user a gate provisions, which an operator
-// rarely means — an exempt group should be one somebody is put in. It warns
-// rather than fails: a deployment may mean it, and the store's bindings,
-// which a load cannot see, are not checked.
-func floorExemptionWarnings(c *Config) []string {
+// FloorGroups maps each group every new user joins (the deployment's
+// new_user groups and each gate's) to where it is set: an exemption naming
+// one covers every user a gate provisions (RFC HT).
+func (p AuthPolicy) FloorGroups() map[string][]string {
 	floor := map[string][]string{}
 	add := func(where string, groups []string) {
 		for _, g := range groups {
 			floor[g] = append(floor[g], where)
 		}
 	}
-	add("auth.lifecycle.new_user", c.ResolvedAuth.NewUserFloor().Groups)
-	for _, g := range c.ResolvedAuth.Gates {
+	add("auth.lifecycle.new_user", p.NewUserFloor().Groups)
+	for _, g := range p.Gates {
 		if g.Password != nil && g.Password.NewUserGroups != nil {
 			add("auth.gates."+g.Name, g.Password.NewUserGroups)
 		}
@@ -289,12 +287,42 @@ func floorExemptionWarnings(c *Config) []string {
 			add("auth.gates."+g.Name, g.Identity.NewUser.Groups)
 		}
 	}
+	return floor
+}
+
+// floorExemptionWarnings warns of a yaml binding that exempts a group every
+// new user joins (the deployment's new_user groups or a gate's): the
+// exemption then covers every user a gate provisions, which an operator
+// rarely means — an exempt group should be one somebody is put in. It warns
+// rather than fails: a deployment may mean it, and the store's bindings,
+// which a load cannot see, are not checked.
+func floorExemptionWarnings(c *Config) []string {
+	floor := c.ResolvedAuth.FloorGroups()
 	var out []string
 	for i, b := range c.ACLBindings {
 		for _, e := range b.ExceptGroups {
 			if where, ok := floor[e]; ok {
 				out = append(out, fmt.Sprintf("acl_bindings[%d]: except_groups names %q, a group new users join (%s): every user those provision is exempt from %q",
 					i, e, strings.Join(where, ", "), b.ACL))
+			}
+		}
+	}
+	return out
+}
+
+// undeclaredExemptionWarnings warns of a yaml binding whose except_groups
+// names a group no yaml group of its tenant declares. A stored group of that
+// name would make it real, and a load cannot see the store, so it warns
+// rather than fails; until such a group exists the name exempts nobody, and
+// whoever creates the group decides who is exempt (a binding create through
+// the API refuses the name outright).
+func undeclaredExemptionWarnings(c *Config) []string {
+	var out []string
+	for i, b := range c.ACLBindings {
+		for _, e := range b.ExceptGroups {
+			if g, ok := c.Groups[e]; !ok || g.Tenant != b.Tenant {
+				out = append(out, fmt.Sprintf("acl_bindings[%d]: except_groups names %q, which no yaml group of tenant %q declares: "+
+					"unless the store holds that group it exempts nobody, and whoever creates it decides who is exempt from %q", i, e, b.Tenant, b.ACL))
 			}
 		}
 	}

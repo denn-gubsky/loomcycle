@@ -225,6 +225,10 @@ GET /v1/users/x/agents	runs:read	true	read run:*
 GET /v1/users/x/agents/stream	runs:read	true	read run:*
 GET /v1/users/x/channels/x/peek	channel:read	false	subscribe channel:x
 GET /v1/users/x/interrupts	runs:read	true	read run:*
+GET /v1/volumes/v/files/a.pdf	runs:read	false	read volume:v
+GET /v1/volumes/v/files/a.pdf/x	runs:read	false	read volume:v
+GET /v1/volumes/v/files/a.pdf/x/y	runs:read	false	read volume:v
+GET /v1/volumes/v/files/a.pdf/x/y/z	runs:read	false	read volume:v
 GET /v1/volumes/x/files/x	runs:read	false	read volume:x
 GET /v1/workspaces/exposures	runs:read	false	read run:*
 GET /v1/workspaces/exposures/x	runs:read	false	read run:*
@@ -406,6 +410,10 @@ HEAD /v1/users/x/agents	runs:read	true	read run:*
 HEAD /v1/users/x/agents/stream	runs:read	true	read run:*
 HEAD /v1/users/x/channels/x/peek	channel:read	false	subscribe channel:x
 HEAD /v1/users/x/interrupts	runs:read	true	read run:*
+HEAD /v1/volumes/v/files/a.pdf	runs:read	false	read volume:v
+HEAD /v1/volumes/v/files/a.pdf/x	runs:read	false	read volume:v
+HEAD /v1/volumes/v/files/a.pdf/x/y	runs:read	false	read volume:v
+HEAD /v1/volumes/v/files/a.pdf/x/y/z	runs:read	false	read volume:v
 HEAD /v1/volumes/x/files/x	runs:read	false	read volume:x
 HEAD /v1/workspaces/exposures	runs:read	false	read run:*
 HEAD /v1/workspaces/exposures/x	runs:read	false	read run:*

@@ -48,6 +48,7 @@ func TestACLBinding_CreateRefusesAnExemptionItCannotHonour(t *testing.T) {
 	_, call, _ := exemptionServer(t, nil)
 	mustCall(t, call, operatorBearer, "POST", "/v1/_acldef", `{"op":"create","name":"restricted","rules":`+restrictedRules+`}`)
 	mustCall(t, call, operatorBearer, "POST", "/v1/_acldef", `{"op":"create","name":"mixed","rules":`+mixedRules+`}`)
+	mustCall(t, call, operatorBearer, "POST", "/v1/_groups", `{"name":"readers"}`)
 	many := `["g1","g2","g3","g4","g5","g6","g7","g8","g9","g10","g11","g12","g13","g14","g15","g16","g17"]`
 	for name, c := range map[string]struct{ body, code string }{
 		"a user binding":     {`{"acl":"restricted","subject_kind":"user","subject_id":"alice","except_groups":["readers"]}`, "acl_binding_invalid"},
@@ -60,10 +61,10 @@ func TestACLBinding_CreateRefusesAnExemptionItCannotHonour(t *testing.T) {
 			t.Errorf("%s: %d %s, want 400 %s", name, code, body, c.code)
 		}
 	}
-	// Accepted on a deny-only list, a dangling name included; a binding with
-	// no exemption carries no except_groups on the wire.
-	body := mustCall(t, call, operatorBearer, "POST", "/v1/_aclbinding", `{"acl":"restricted","subject_kind":"tenant","except_groups":["readers","no-such-group"]}`)
-	if !strings.Contains(body, `"except_groups":["readers","no-such-group"]`) {
+	// Accepted on a deny-only list; a binding with no exemption carries no
+	// except_groups on the wire.
+	body := mustCall(t, call, operatorBearer, "POST", "/v1/_aclbinding", `{"acl":"restricted","subject_kind":"tenant","except_groups":["readers"]}`)
+	if !strings.Contains(body, `"except_groups":["readers"]`) {
 		t.Errorf("created: %s", body)
 	}
 	body = mustCall(t, call, operatorBearer, "POST", "/v1/_aclbinding", `{"acl":"mixed","subject_kind":"group","subject_id":"staff"}`)
@@ -93,6 +94,7 @@ func TestACLBinding_AConfigListThatAllowsTakesNoExemption(t *testing.T) {
 func TestACLDef_AListBoundWithAnExemptionGainsNoAllow(t *testing.T) {
 	_, call, _ := exemptionServer(t, nil)
 	mustCall(t, call, operatorBearer, "POST", "/v1/_acldef", `{"op":"create","name":"restricted","rules":`+restrictedRules+`}`)
+	mustCall(t, call, operatorBearer, "POST", "/v1/_groups", `{"name":"readers"}`)
 	created := mustCall(t, call, operatorBearer, "POST", "/v1/_aclbinding", `{"acl":"restricted","subject_kind":"tenant","except_groups":["readers"]}`)
 	for _, op := range []string{"create", "update", "put"} {
 		code, body := call(operatorBearer, "POST", "/v1/_acldef", `{"op":"`+op+`","name":"restricted","rules":`+mixedRules+`}`)
@@ -130,6 +132,7 @@ func TestACLDef_ASharedListBoundWithAnExemptionInATenantGainsNoAllow(t *testing.
 		c.ResolvedPrincipals = []auth.DeclaredPrincipal{{Secret: rootBearer, Principal: auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}}}}
 	})
 	mustCall(t, call, rootBearer, "POST", "/v1/_acldef", `{"op":"create","name":"shared-deny","rules":`+restrictedRules+`}`)
+	mustCall(t, call, operatorBearer, "POST", "/v1/_groups", `{"name":"readers"}`)
 	mustCall(t, call, operatorBearer, "POST", "/v1/_aclbinding", `{"acl":"shared-deny","subject_kind":"tenant","except_groups":["readers"]}`)
 	code, body := call(rootBearer, "POST", "/v1/_acldef", `{"op":"update","name":"shared-deny","rules":`+mixedRules+`}`)
 	if code != 409 || !strings.Contains(body, `"list_has_exemptions"`) {
@@ -234,19 +237,27 @@ func TestAuthGateSync_LeavesAUserOutOfAGroupExemptFromALockedList(t *testing.T) 
 }
 
 func TestAuthzExplain_ShowsTheBindingAnExemptionSkipped(t *testing.T) {
-	_, call, _ := exemptionServer(t, nil)
+	_, call, st := exemptionServer(t, nil)
 	mustCall(t, call, operatorBearer, "POST", "/v1/_acldef", `{"op":"create","name":"restricted","rules":`+restrictedRules+`}`)
 	mustCall(t, call, operatorBearer, "POST", "/v1/_groups", `{"name":"readers"}`)
 	mustCall(t, call, operatorBearer, "POST", "/v1/_groups/readers/members", `{"kind":"user","id":"alice"}`)
-	mustCall(t, call, operatorBearer, "POST", "/v1/_aclbinding", `{"acl":"restricted","subject_kind":"tenant","except_groups":["readers","ghost"]}`)
+	// A dangling name (here ghost) is refused on the route; a binding written
+	// before that rule, or whose group was deleted since, still holds one.
+	if _, err := st.AclBindingPut(context.Background(), store.AclBindingRow{TenantID: "acme", ACLName: "restricted", SubjectKind: "tenant",
+		ExceptGroups: []string{"readers", "ghost"}}); err != nil {
+		t.Fatal(err)
+	}
 	ask := `{"action":{"name":"invoke"},"resource":{"type":"tool","id":"Bash"}`
-	// alice is exempt: the binding is skipped, naming readers.
+	// alice is exempt: not denied, and she, who may not read lists, sees
+	// neither the exemption nor the dangling note.
 	body := mustCall(t, call, aliceBearer, "POST", "/v1/_authz/explain", ask+`}`)
-	if !strings.Contains(body, `"exempted_bindings":[{"binding":{`) || !strings.Contains(body, `"group":"readers"`) || strings.Contains(body, `"outcome":"deny"`) {
+	if strings.Contains(body, `"outcome":"deny"`) || strings.Contains(body, "exempted_bindings") || strings.Contains(body, "dangling_exemptions") {
 		t.Errorf("explain for an exempt member: %s", body)
 	}
-	if strings.Contains(body, "dangling_exemptions") {
-		t.Errorf("a member, who may not read lists, sees the dangling note: %s", body)
+	// The operator explaining alice sees the binding skipped, naming readers.
+	body = mustCall(t, call, operatorBearer, "POST", "/v1/_authz/explain", `{"subject":{"id":"alice"},`+ask[1:]+`}`)
+	if !strings.Contains(body, `"exempted_bindings":[{"binding":{`) || !strings.Contains(body, `"group":"readers"`) || strings.Contains(body, `"outcome":"deny"`) {
+		t.Errorf("explain of alice for the operator: %s", body)
 	}
 	// The operator is not exempt: denied, and the dangling name is flagged.
 	body = mustCall(t, call, operatorBearer, "POST", "/v1/_authz/explain", ask+`}`)
@@ -287,8 +298,9 @@ func TestAuthzSimulate_TakesADraftExemptionHeldToTheWriteRules(t *testing.T) {
 }
 
 // A SCIM group push runs the gate's group sync for each member: a group an
-// exemption from a locked list names is left out the same way, and one whose
-// list nobody locked is joined.
+// exemption from a locked list names is left out the same way, one whose
+// list nobody locked is joined, and a group no one made under a name an
+// exemption lists is never provisioned.
 func TestSCIM_AGroupPushLeavesAUserOutOfAGroupExemptFromALockedList(t *testing.T) {
 	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
 	f.srv.SetACLResolver(aclres.New(f.st, authz.ModeCompat, 0))
@@ -298,21 +310,29 @@ func TestSCIM_AGroupPushLeavesAUserOutOfAGroupExemptFromALockedList(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	for list, group := range map[string]string{"admin-deny": "sales-emea", "restricted": "sales-apac"} {
-		if _, err := f.st.AclBindingPut(ctx, store.AclBindingRow{TenantID: "acme", ACLName: list, SubjectKind: "tenant", ExceptGroups: []string{group}}); err != nil {
+	for _, g := range []string{"sales-emea", "sales-apac"} {
+		if _, err := f.st.GroupPut(ctx, store.GroupRow{TenantID: "acme", Name: g, ExternalID: "okta:" + g}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, b := range []struct{ list, group string }{{"admin-deny", "sales-emea"}, {"restricted", "sales-apac"}, {"restricted", "sales-latam"}} {
+		if _, err := f.st.AclBindingPut(ctx, store.AclBindingRow{TenantID: "acme", ACLName: b.list, SubjectKind: "tenant", ExceptGroups: []string{b.group}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	aliceID, alice := f.scimUser(t, bSCIMAcme, "alice@acme.test")
-	for _, name := range []string{"Sales EMEA", "Sales APAC"} {
+	for _, name := range []string{"Sales EMEA", "Sales APAC", "Sales LATAM"} {
 		if code, body := f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", jsonBody(t, map[string]any{"displayName": name,
 			"members": []map[string]string{{"value": aliceID}}})); code != http.StatusCreated {
 			t.Fatalf("create %s: %d %v", name, code, body)
 		}
 	}
 	groups, _ := f.st.GroupsOfSubject(ctx, "acme", alice)
-	if slices.Contains(groups, "sales-emea") || !slices.Contains(groups, "sales-apac") {
-		t.Errorf("alice's groups after the pushes: %v, want sales-apac and not sales-emea", groups)
+	if slices.Contains(groups, "sales-emea") || !slices.Contains(groups, "sales-apac") || slices.Contains(groups, "sales-latam") {
+		t.Errorf("alice's groups after the pushes: %v, want sales-apac and neither sales-emea nor sales-latam", groups)
+	}
+	if _, err := f.st.GroupGet(ctx, "acme", "sales-latam"); !isNotFound(err) {
+		t.Errorf("the push provisioned sales-latam, a name an exemption lists (err %v)", err)
 	}
 }
 

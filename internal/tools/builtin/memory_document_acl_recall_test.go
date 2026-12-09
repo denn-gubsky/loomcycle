@@ -19,7 +19,11 @@ import (
 // anywhere in a result is the leak, whatever field carried it.
 const restrictedMarker = "zqrestrictedmarker"
 
-type leakDocs struct{ restricted, readable string } // chunk ids
+type leakDocs struct {
+	restricted, readable string // chunk ids
+	restrictedDoc        string // the read-denied document's id
+	docs                 *Document
+}
 
 // realHitStore fills each search hit as the real stores' search legs do: its
 // Origin from the provenance row, and its stored Vector (store.MemorySearchEntry
@@ -62,12 +66,14 @@ func leakCorpus(t *testing.T) (m *Memory, open, limited context.Context, c leakD
 	d, vs, base := mermaidDocFixture(t, "savepoint", "nesting", "gamma")
 	d.Store = &ftsStore{vs}
 	open = tenantDocCtx(base, nil)
+	var docID string
 	mk := func(path, title, body string) string {
 		out, res := docExec(t, d, open, `{"op":"create_document","scope":"tenant","title":"`+title+`","path":"`+path+`"}`)
 		if res.IsError {
 			t.Fatalf("create_document %s: %s", path, res.Text)
 		}
-		out, res = docExec(t, d, open, `{"op":"create_chunk","scope":"tenant","document_id":"`+out["document_id"].(string)+
+		docID = out["document_id"].(string)
+		out, res = docExec(t, d, open, `{"op":"create_chunk","scope":"tenant","document_id":"`+docID+
 			`","title":"`+title+` part","body":"`+body+`"}`)
 		if res.IsError {
 			t.Fatalf("create_chunk %s: %s", path, res.Text)
@@ -76,6 +82,7 @@ func leakCorpus(t *testing.T) (m *Memory, open, limited context.Context, c leakD
 	}
 	c.readable = mk("/kb/open/notes", "Notes", "savepoint nesting gamma readable")
 	c.restricted = mk("/kb/restricted/plan", "Plan", "savepoint nesting "+restrictedMarker)
+	c.restrictedDoc, c.docs = docID, d
 	// A second readable chunk, similar to neither (cosine 0.58 and 0.71), so a
 	// rerank still has two candidates once the restricted one is left out.
 	mk("/kb/open/extra", "Extra", "savepoint readable extra")

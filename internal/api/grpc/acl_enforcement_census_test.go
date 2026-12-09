@@ -104,6 +104,7 @@ var rpcAsksTheInstancePerCall = map[string]string{
 	"ListUserAppSignIns": "the shared operation asks read of the user named (appSignInAccess)",
 	"EndUserAppSignIn":   "the shared operation asks manage of the user named (appSignInAccess)",
 	"Memory":             "the RPC carries every Memory op: it asks read, and the shared operation asks write of a write op (memoryOpQuestion)",
+	"DownloadVolumeFile": "the connector asks read of the volume named (DownloadVolumeFile), a deny answered as the missing file",
 }
 
 // Every RPC with an HTTP twin asks the question its twin asks (RFC GD P1):

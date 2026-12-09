@@ -612,7 +612,7 @@ func (s *Server) handleAuthgateCreateInvite(w http.ResponseWriter, r *http.Reque
 	} else {
 		grant, ok = s.newUserGrant(w, ctx, g, caller, tenant, req, now)
 	}
-	if !ok {
+	if !ok || !s.aclInviteJoinLock(w, ctx, g, tenant, grant.groups) {
 		return
 	}
 	row.Subject, row.AccessMode, row.Groups, row.Bootstrap = grant.subject, grant.accessMode, grant.groups, grant.bootstrap
