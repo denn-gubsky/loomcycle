@@ -66,6 +66,8 @@ func TestRoute_OpensOnlyUncarvedTenantSurfaces(t *testing.T) {
 		{auth.ScopeTenant, http.MethodPost, "/v1/_operatortokendef", false},
 		// RFC GW P4: where a tenant's workspaces may send data is the operator's.
 		{auth.ScopeTenant, http.MethodPost, "/v1/_egressroutedef", false},
+		// RFC HM A4 §A4.9: the tenant's brand is the operator's to write.
+		{auth.ScopeTenant, http.MethodPost, "/v1/_designsystemdef", false},
 		{auth.ScopeRunsCreate, http.MethodPost, "/v1/runs", false},
 	} {
 		if got := Route(c.required, c.method, c.path); got != c.want {

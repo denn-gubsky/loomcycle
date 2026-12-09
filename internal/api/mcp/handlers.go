@@ -166,6 +166,11 @@ var handlersByName = map[string]toolHandler{
 	"egressroutedef": wrapBuiltin("egressroutedef", func(c connector.Connector, ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
 		return c.EgressRouteDef(ctx, in)
 	}),
+	// designsystemdef: RFC HM Amendment 4 — a tenant's stored design systems.
+	// Tenant from ctx (RunIdentity), never the wire; substrate:tenant by name.
+	"designsystemdef": wrapBuiltin("designsystemdef", func(c connector.Connector, ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+		return c.DesignSystemDef(ctx, in)
+	}),
 	// RFC AR — secure per-tenant credential store. Tenant/user identity from the
 	// principal ctx (RFC AG mcpPrincipalCtx), never the wire; get/list metadata
 	// only. ops: create/get/list/delete. RFC CN confines an isolated substrate:user

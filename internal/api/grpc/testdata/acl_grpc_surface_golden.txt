@@ -27,6 +27,7 @@ Decide	runs:create	false	use gateway:decide
 DeleteConfiguredRun	runs:create	true	run agent:*
 DeleteRunTree	runs:delete	false	delete run:*
 DeleteSnapshot	substrate:admin	false	manage runtime:snapshot
+DesignSystemDef	substrate:tenant	false	read def:design/*
 DiffOntologyReleases	substrate:tenant	false	read document:*
 DirectoryInspect	substrate:tenant	false	read principal:user:*
 DirectoryTenants	substrate:admin	false	read runtime:tenants

@@ -1121,6 +1121,14 @@ func (s *Server) EgressRouteDef(ctx context.Context, input json.RawMessage) (con
 	return connector.ToolResult{Text: res.Text, IsError: res.IsError, Count: res.Count, ErrorInfo: res.Error}, nil
 }
 
+// DesignSystemDef dispatches to the RFC HM Amendment 4 §A4.9 stored-design
+// tool. In the per-agent dispatcher (s.tools) like VolumeDef: an agent with
+// design_def_scopes writes designs in-run; this is what POST
+// /v1/_designsystemdef, the gRPC RPC and the MCP meta-tool reach.
+func (s *Server) DesignSystemDef(ctx context.Context, input json.RawMessage) (connector.ToolResult, error) {
+	return s.dispatchBuiltin(ctx, "DesignSystemDef", input)
+}
+
 // CredentialDef dispatches to the RFC AR secure credential store tool. In the
 // per-agent dispatcher (s.tools), so it routes through dispatchBuiltin; what the
 // MCP `credentialdef` meta-tool + in-band calls reach. Tenant/user identity comes

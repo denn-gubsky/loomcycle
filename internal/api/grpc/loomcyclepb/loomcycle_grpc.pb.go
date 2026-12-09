@@ -121,6 +121,7 @@ const (
 	Loomcycle_OperatorTokenDef_FullMethodName             = "/loomcycle.v1.Loomcycle/OperatorTokenDef"
 	Loomcycle_VolumeDef_FullMethodName                    = "/loomcycle.v1.Loomcycle/VolumeDef"
 	Loomcycle_EgressRouteDef_FullMethodName               = "/loomcycle.v1.Loomcycle/EgressRouteDef"
+	Loomcycle_DesignSystemDef_FullMethodName              = "/loomcycle.v1.Loomcycle/DesignSystemDef"
 	Loomcycle_TeamDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/TeamDef"
 	Loomcycle_HookDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/HookDef"
 	Loomcycle_Path_FullMethodName                         = "/loomcycle.v1.Loomcycle/Path"
@@ -882,6 +883,14 @@ type LoomcycleClient interface {
 	// agent may write a route. Same SubstrateRequest/Response body shape
 	// (is_error carries tool refusals).
 	EgressRouteDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error)
+	// DesignSystemDef dispatches to RFC HM Amendment 4's stored design systems:
+	// a tenant's own FluidUI designs, versioned like SkillDef (create / fork /
+	// get / list / retire / promote, plus a read-only check). Mirrors POST
+	// /v1/_designsystemdef. TENANT-CONFINED (ScopeTenant): the tool stamps the
+	// caller's authoritative tenant and reads another tenant's version as not
+	// found. Same SubstrateRequest/Response body shape (is_error carries tool
+	// refusals).
+	DesignSystemDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error)
 	// TeamDef dispatches to the RFC AP team-workflow substrate. Mirrors
 	// POST /v1/_teamdef. TENANT-CONFINED (ScopeTenant, like AgentDef/SkillDef):
 	// the tool stamps the caller's authoritative tenant + opaque-404s
@@ -1926,6 +1935,16 @@ func (c *loomcycleClient) EgressRouteDef(ctx context.Context, in *SubstrateReque
 	return out, nil
 }
 
+func (c *loomcycleClient) DesignSystemDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SubstrateResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_DesignSystemDef_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *loomcycleClient) TeamDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SubstrateResponse)
@@ -2910,6 +2929,14 @@ type LoomcycleServer interface {
 	// agent may write a route. Same SubstrateRequest/Response body shape
 	// (is_error carries tool refusals).
 	EgressRouteDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error)
+	// DesignSystemDef dispatches to RFC HM Amendment 4's stored design systems:
+	// a tenant's own FluidUI designs, versioned like SkillDef (create / fork /
+	// get / list / retire / promote, plus a read-only check). Mirrors POST
+	// /v1/_designsystemdef. TENANT-CONFINED (ScopeTenant): the tool stamps the
+	// caller's authoritative tenant and reads another tenant's version as not
+	// found. Same SubstrateRequest/Response body shape (is_error carries tool
+	// refusals).
+	DesignSystemDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error)
 	// TeamDef dispatches to the RFC AP team-workflow substrate. Mirrors
 	// POST /v1/_teamdef. TENANT-CONFINED (ScopeTenant, like AgentDef/SkillDef):
 	// the tool stamps the caller's authoritative tenant + opaque-404s
@@ -3315,6 +3342,9 @@ func (UnimplementedLoomcycleServer) VolumeDef(context.Context, *SubstrateRequest
 }
 func (UnimplementedLoomcycleServer) EgressRouteDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EgressRouteDef not implemented")
+}
+func (UnimplementedLoomcycleServer) DesignSystemDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DesignSystemDef not implemented")
 }
 func (UnimplementedLoomcycleServer) TeamDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TeamDef not implemented")
@@ -4850,6 +4880,24 @@ func _Loomcycle_EgressRouteDef_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Loomcycle_DesignSystemDef_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubstrateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).DesignSystemDef(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_DesignSystemDef_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).DesignSystemDef(ctx, req.(*SubstrateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Loomcycle_TeamDef_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SubstrateRequest)
 	if err := dec(in); err != nil {
@@ -5585,6 +5633,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EgressRouteDef",
 			Handler:    _Loomcycle_EgressRouteDef_Handler,
+		},
+		{
+			MethodName: "DesignSystemDef",
+			Handler:    _Loomcycle_DesignSystemDef_Handler,
 		},
 		{
 			MethodName: "TeamDef",

@@ -113,6 +113,11 @@ func CarvedOut(method, path string) bool {
 	// data, with which of its credentials — the operator's, never a member's.
 	case path == "/v1/_egressroutedef":
 		return true
+	// RFC HM Amendment 4 §A4.9: a tenant's stored design is its brand for every
+	// agent of the tenant; writing it is the operator's (or a granted run's),
+	// never a member's.
+	case path == "/v1/_designsystemdef":
+		return true
 	// Switching storage back on for a no-trace agent is the operator's call:
 	// a member who could do it could read what its colleagues' runs said.
 	// Reading the list stays operator-only too; it names what is being

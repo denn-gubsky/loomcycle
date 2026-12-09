@@ -133,6 +133,7 @@ var twins = map[string][]Twin{
 	"OperatorTokenDef":  {{Method: http.MethodPost, Path: "/v1/_operatortokendef"}},
 	"VolumeDef":         {{Method: http.MethodPost, Path: "/v1/_volumedef"}},
 	"EgressRouteDef":    {{Method: http.MethodPost, Path: "/v1/_egressroutedef"}},
+	"DesignSystemDef":   {{Method: http.MethodPost, Path: "/v1/_designsystemdef"}},
 	"TeamDef":           {{Method: http.MethodPost, Path: "/v1/_teamdef"}},
 	"HookDef":           {{Method: http.MethodPost, Path: "/v1/_hookdef"}},
 	// The scope-aware tools outside a run.
