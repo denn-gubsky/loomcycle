@@ -194,3 +194,57 @@ func TestWorkspaceExposureFluidFeeds_AnUpgradedSurfaceTakesFeedsAndALease(t *tes
 		t.Fatalf("after reopening = %+v; want tree, data, feeds and r1's lease", got)
 	}
 }
+
+// TestWorkspaceExposureFluidDesign_AnUpgradedSurfaceKeepsItsDataAndTakesADesign
+// — on a database written by RFC HR P2 (tree, data, feeds and their lease,
+// no design), the column pass adds fluid_design: a surface reads back with
+// what it had and no design, takes one by compare-and-set from none, and a
+// second open (the ALTER run again) keeps it.
+func TestWorkspaceExposureFluidDesign_AnUpgradedSurfaceKeepsItsDataAndTakesADesign(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	seed, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixNano()
+	ddl := legacyExposuresDDL[:len(legacyExposuresDDL)-len("\n)")] +
+		",\n\tfluid_tree TEXT,\n\tfluid_data TEXT,\n\tfluid_feeds TEXT,\n\tfeed_lease_holder TEXT,\n\tfeed_lease_expires_at INTEGER\n)"
+	if _, err := seed.Exec(ddl); err != nil {
+		t.Fatalf("RFC HR P2 schema: %v", err)
+	}
+	tree, data := `{"rev":1,"root":{"id":"a","type":"stat"}}`, `{"rev":1,"values":{"t":20}}`
+	if _, err := seed.Exec(`INSERT INTO workspace_exposures (id, tenant_id, user_id, workspace_id, port, created_at, last_used_at, fluid_tree, fluid_data)
+		VALUES ('ex_old', 'acme', 'alice', 'ws1', 8790, ?, ?, ?, ?)`, now, now, tree, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open on an RFC HR P2 DB must migrate it, got: %v", err)
+	}
+	old, err := st.WorkspaceExposureGet(ctx, "acme", "ex_old")
+	if err != nil || old.FluidDesign != nil || old.FluidTree == nil || *old.FluidTree != tree || old.FluidData == nil || *old.FluidData != data {
+		t.Fatalf("the RFC HR P2 row after upgrade = %+v, %v; want its tree and data, no design", old, err)
+	}
+	design := `{"rev":1,"system":"paper","theme":"auto"}`
+	if ok, err := st.WorkspaceExposureSetDesign(ctx, "acme", "ex_old", nil, &design); err != nil || !ok {
+		t.Fatalf("set the design of the upgraded row = %v, %v", ok, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := Open(path)
+	if err != nil {
+		t.Fatalf("a second open of the upgraded DB: %v", err)
+	}
+	defer func() { _ = again.Close() }()
+	got, err := again.WorkspaceExposureGet(ctx, "acme", "ex_old")
+	if err != nil || got.FluidDesign == nil || *got.FluidDesign != design || got.FluidData == nil || *got.FluidData != data {
+		t.Fatalf("after reopening = %+v, %v; want the design and the data", got, err)
+	}
+}

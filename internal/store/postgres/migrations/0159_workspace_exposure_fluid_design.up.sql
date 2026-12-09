@@ -1,0 +1,11 @@
+-- 0159_workspace_exposure_fluid_design.up.sql — RFC HM Amendment 4 (§A4.10):
+-- the design system and theme of a FluidUI surface, kept on the exposure
+-- beside its tree and data.
+--
+-- fluid_design is a JSON object {rev, system, overrides, theme, set_by,
+-- blend_host, resolved}: what the agent asked for, the theme and who set it,
+-- and the checked tokens the page draws, with a revision of its own so a
+-- design or theme change moves neither the tree's nor the data's. NULL is no
+-- design (the page's own look), as is every row before. Mirrors the SQLite
+-- volumes section and column pass.
+ALTER TABLE workspace_exposures ADD COLUMN IF NOT EXISTS fluid_design TEXT;

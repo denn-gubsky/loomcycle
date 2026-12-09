@@ -1,0 +1,149 @@
+{
+ "name": "slate",
+ "label": "Slate",
+ "description": "Dashboards and dense data: compact, tabular figures, zebra tables, a full chart grid",
+ "type": {
+  "body": "sans",
+  "heading": "sans",
+  "numeric": "sans",
+  "mono": "mono",
+  "base_px": 14,
+  "scale": 1.2,
+  "line_height": 1.4,
+  "weight_body": 400,
+  "weight_heading": 600,
+  "heading_tracking": 0
+ },
+ "space": {
+  "unit_px": 4,
+  "gap": 2,
+  "pad": 3,
+  "page_pad": 3,
+  "max_width_px": 1400
+ },
+ "shape": {
+  "radius_px": 6,
+  "control_radius_px": 6,
+  "border_px": 1,
+  "elevation": "soft"
+ },
+ "motion": {
+  "duration_ms": 200,
+  "easing": "standard"
+ },
+ "density": "compact",
+ "components": {
+  "button": {
+   "variant": "solid",
+   "shape": "rounded",
+   "case": "none"
+  },
+  "card": {
+   "style": "filled"
+  },
+  "input": {
+   "style": "outlined"
+  },
+  "badge": {
+   "style": "soft"
+  },
+  "heading": {
+   "rule": false
+  },
+  "table": {
+   "style": "zebra"
+  },
+  "chart": {
+   "line_px": 1.5,
+   "grid": "full",
+   "curve": "linear"
+  },
+  "stat": {
+   "align": "start"
+  },
+  "gauge": {
+   "track": "regular"
+  }
+ },
+ "themes": {
+  "light": {
+   "scheme": "light",
+   "label": "Light",
+   "bg": "#f7f8fa",
+   "surface": "#ffffff",
+   "fg": "#111827",
+   "muted": "#4b5563",
+   "border": "#d1d5db",
+   "accent": "#2563eb",
+   "accent_fg": "#ffffff",
+   "focus": "#2563eb",
+   "good": "#15803d",
+   "warn": "#a16207",
+   "bad": "#b91c1c",
+   "info": "#0369a1",
+   "series": [
+    "#2563eb",
+    "#ea580c",
+    "#0d9488",
+    "#db2777",
+    "#7c3aed",
+    "#65a30d",
+    "#0284c7",
+    "#a16207"
+   ]
+  },
+  "dark": {
+   "scheme": "dark",
+   "label": "Dark",
+   "bg": "#0f172a",
+   "surface": "#1e293b",
+   "fg": "#e2e8f0",
+   "muted": "#94a3b8",
+   "border": "#334155",
+   "accent": "#60a5fa",
+   "accent_fg": "#0f172a",
+   "focus": "#60a5fa",
+   "good": "#4ade80",
+   "warn": "#fbbf24",
+   "bad": "#f87171",
+   "info": "#38bdf8",
+   "series": [
+    "#60a5fa",
+    "#fb923c",
+    "#2dd4bf",
+    "#f472b6",
+    "#a78bfa",
+    "#a3e635",
+    "#38bdf8",
+    "#fbbf24"
+   ]
+  },
+  "midnight": {
+   "scheme": "dark",
+   "label": "Midnight",
+   "bg": "#000000",
+   "surface": "#0b0f17",
+   "fg": "#f1f5f9",
+   "muted": "#a3adbd",
+   "border": "#273244",
+   "accent": "#7aa7ff",
+   "accent_fg": "#000000",
+   "focus": "#7aa7ff",
+   "good": "#22c55e",
+   "warn": "#f59e0b",
+   "bad": "#ef4444",
+   "info": "#22d3ee",
+   "series": [
+    "#60a5fa",
+    "#fb923c",
+    "#2dd4bf",
+    "#f472b6",
+    "#a78bfa",
+    "#a3e635",
+    "#38bdf8",
+    "#fbbf24"
+   ]
+  }
+ },
+ "default_theme": "auto"
+}

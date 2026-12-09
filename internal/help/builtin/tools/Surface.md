@@ -342,6 +342,63 @@ value: `accent`, `accent-fg`, `bg`, `fg`, `muted`, `card`, `border`,
 `radius`, `font-body`, `font-heading`. Other names are set and unused.
 Tokens are not published to the agent.
 
+## The look: design systems and themes (`design`, `theme`, `designs`)
+
+Pick how the page looks, and change it while the person uses it, without
+resending the tree. A **design system** is a set of typed choices (fonts,
+text size and scale, spacing, corners, shadows, motion, density, how each
+component is drawn) with named colour **themes**.
+
+- **See what there is.** `{"op": "designs"}` lists the built-ins and their
+  themes (no workspace needed); `{"op": "designs", "name": "paper"}`
+  returns one whole, to read before you override it.
+
+  | System | For | Themes beyond light and dark |
+  |---|---|---|
+  | `loom` | the default look | (none) |
+  | `paper` | reading, reports, editorial pages | `sepia` |
+  | `slate` | dashboards and dense data | `midnight` |
+  | `bloom` | friendly, playful, children and games | `sunny`, `night` |
+  | `mono` | technical, terminal-like | `amber`, `green` |
+  | `clear` | accessibility: large readable type, strong focus, no motion | `contrast-light`, `contrast-dark` |
+
+- **Pick one.** `open` and `render` take `design`:
+  `{"system": "paper", "theme": "auto", "overrides": {...}, "blend_host": false}`.
+  A `render` without `design` keeps the design. With no design at all the
+  page keeps its own look (and the client's colours).
+- **Override.** `overrides` is a partial design merged over the system:
+  `{"type": {"base_px": 20}, "space": {"gap": 5}, "density": "spacious",
+  "components": {"button": {"variant": "outline"}},
+  "themes": {"light": {"accent": "#0b6e4f"}}}`. A new theme needs a
+  `scheme` (`light` or `dark`) and takes the colours it leaves out from the
+  system's theme of that scheme. Values are typed: numbers in ranges, items
+  of lists, the font roles `sans`, `serif`, `mono`, `rounded`, `display`,
+  `readable` and `system-sans`, `system-serif`, `system-mono`, and colours
+  as `#rrggbb`, `rgb()`, `hsl()` or `oklch()`. Never CSS.
+- **Readable or refused.** Each theme's colours are checked for contrast:
+  text (`fg`, `muted`, `accent` on `bg`, `fg` on `surface`, `accent_fg` on
+  `accent`) at least 4.5:1, a `contrast-` theme 7:1, and `focus` and the
+  tones (`good`, `warn`, `bad`, `info`) 3:1. Below that the design is
+  refused `low_contrast`, naming the theme, the pair and its ratio: pick a
+  darker or lighter colour.
+- **Change it.** `{"op": "design", "workspace": "w", "design": {...}}`
+  replaces it; `{"op": "theme", "workspace": "w", "theme": "dark"}` switches
+  only the theme, the cheapest answer to "darker, please". `auto` follows
+  the person's light or dark setting. Both answer `design_rev` and take
+  `base_design_rev`; neither moves the tree's `rev` or the data's.
+- **Adapt to the person.** `op=state` reports `design`: the `system`, the
+  `theme` set, `theme_resolved` (the theme drawn for their device),
+  `scheme` and `set_by`. "Bigger text" is `type.base_px`; "less cramped" is
+  `density` or `space`; "I can't read it" is `clear`, or a `contrast-`
+  theme.
+- **The client's look.** A design replaces the colours and fonts the client
+  framing the page sends. `blend_host: true` keeps them and applies only the
+  design's sizes, spacing and component styles.
+- **Refusals:** `unknown_system`, `unknown_theme`, `unknown_token`,
+  `out_of_range`, `invalid_color`, `low_contrast`, `too_large` (overrides
+  over 16 KiB), `stale_design_rev`, `no_design` (a theme switch before any
+  design is set).
+
 ## Custom components (`x-<name>`)
 
 When no type of the catalog fits (a dial, a drawing pad, a chart you draw

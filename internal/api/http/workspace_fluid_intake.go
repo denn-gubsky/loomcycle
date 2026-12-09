@@ -191,6 +191,30 @@ func fluidDataFrame(stored *string) ([]byte, bool) {
 	return b, err == nil
 }
 
+// fluidDesignFrame is the design the page draws (RFC HM Amendment 4,
+// §A4.10): the resolved tokens, the theme and who set it, and blend_host.
+// What the agent wrote (its system name and overrides) stays in the store;
+// the page needs only what the core resolved. ok is false when no design is
+// stored or the stored text is unreadable: either way the page keeps the
+// look it has.
+func fluidDesignFrame(stored *string) ([]byte, bool) {
+	if stored == nil {
+		return nil, false
+	}
+	d, err := fluid.ParseDesignState([]byte(*stored))
+	if err != nil {
+		return nil, false
+	}
+	b, err := json.Marshal(struct {
+		Rev       int                  `json:"rev"`
+		Theme     string               `json:"theme"`
+		SetBy     string               `json:"set_by"`
+		BlendHost bool                 `json:"blend_host"`
+		Resolved  fluid.ResolvedDesign `json:"resolved"`
+	}{d.Rev, d.Theme, d.SetBy, d.BlendHost, d.Resolved})
+	return b, err == nil
+}
+
 // storedText is s's text, "" for nil: how the stream compares a stored
 // column from one read to the next.
 func storedText(s *string) string {
@@ -210,7 +234,9 @@ func storedText(s *string) string {
 // without its data) and again whenever the stored model changes. A data
 // change sends no snapshot and a tree change no data frame: the two have
 // revisions of their own, and the page applies a data frame to the bound
-// nodes only.
+// nodes only. The design (RFC HM Amendment 4) travels the same way, as an
+// "event: design" frame after the data when one is stored, and again on
+// every change of it.
 //
 // It is held to what an open socket of the page is (serveSocket): it ends
 // at the credential's own end, and every recheck it resolves the credential
@@ -252,6 +278,17 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		}
 		return writeEvent("data", b)
 	}
+	// design writes the design's frame, when one is stored and readable.
+	design := func(stored *string) bool {
+		b, ok := fluidDesignFrame(stored)
+		if !ok {
+			if stored != nil {
+				slog.WarnContext(r.Context(), "fluid surface: the stored design is unreadable; not sent", "exposure_id", e.ID)
+			}
+			return true
+		}
+		return writeEvent("design", b)
+	}
 	send := func(stored string, closed bool) bool {
 		return snapshot(stored, closed) && rc.Flush() == nil
 	}
@@ -261,8 +298,8 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), life)
 	defer cancel()
-	last, lastData := *e.FluidTree, storedText(e.FluidData)
-	if !snapshot(last, false) || !data(e.FluidData) || rc.Flush() != nil {
+	last, lastData, lastDesign := *e.FluidTree, storedText(e.FluidData), storedText(e.FluidDesign)
+	if !snapshot(last, false) || !data(e.FluidData) || !design(e.FluidDesign) || rc.Flush() != nil {
 		return
 	}
 	var credentialEnd <-chan time.Time
@@ -305,7 +342,8 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			return
 		}
 		treeMoved, dataMoved := *cur.FluidTree != last, storedText(cur.FluidData) != lastData
-		if treeMoved || dataMoved {
+		designMoved := storedText(cur.FluidDesign) != lastDesign
+		if treeMoved || dataMoved || designMoved {
 			if treeMoved {
 				last = *cur.FluidTree
 				if !snapshot(last, false) {
@@ -315,6 +353,12 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			if dataMoved {
 				lastData = storedText(cur.FluidData)
 				if !data(cur.FluidData) {
+					return
+				}
+			}
+			if designMoved {
+				lastDesign = storedText(cur.FluidDesign)
+				if !design(cur.FluidDesign) {
 					return
 				}
 			}
