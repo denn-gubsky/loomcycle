@@ -8,6 +8,8 @@ import type {
 } from "../api";
 import { fileCapturedLine } from "../lib/fileCaptured";
 import { InboxDownloadButton } from "./InboxDownloadButton";
+import { VolumeDownloadButton } from "./VolumeDownloadButton";
+import { fileStoredLine, volumeDownloadPath } from "../lib/fileStored";
 import { transcriptionDetail, transcriptionLine } from "../lib/transcription";
 import { toolResultId } from "../lib/toolSettlement";
 import { promptSegments } from "../lib/transcriptPayload";
@@ -118,6 +120,7 @@ function TerminalRow({ line }: { line: FormattedLine }) {
         // collapse the row.
         <div className="tl-detail" onClick={(e) => e.stopPropagation()}>
           {line.download && <InboxDownloadButton runId={line.download.runId} fileRef={line.download.ref} />}
+          {line.volumeDownload && <VolumeDownloadButton downloadPath={line.volumeDownload} />}
           {line.full ?? line.payload}
         </div>
       )}
@@ -135,6 +138,7 @@ export interface FormattedLine {
   full?: string;         // full (multi-line) detail shown when expanded
   defaultOpen?: boolean; // start expanded (e.g. errors — actionable)
   download?: { runId: string; ref: string }; // a kept file the expanded row offers to save
+  volumeDownload?: string; // a stored file's volume route the expanded row offers to save
 }
 
 // coalesceTextTerminal merges adjacent text + thinking events into
@@ -343,6 +347,20 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
       return {
         key, ts, kind, cls: "tl-tool", collapsible: true, payload: fileCapturedLine(f, t), full: full.join("\n"),
         download: f.ref && runId ? { runId, ref: f.ref } : undefined,
+      };
+    }
+    case "file_stored": {
+      // A file the File tool wrote into a named volume (RFC HS): it outlives
+      // the run. One line; the full record when expanded, with a download
+      // only when the volume is open to downloads.
+      const f = ev.file;
+      if (!f) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
+      const full = Object.entries(f)
+        .filter(([, v]) => v !== undefined && v !== "")
+        .map(([k, v]) => `${k}: ${v}`);
+      return {
+        key, ts, kind, cls: "tl-tool", collapsible: true, payload: fileStoredLine(f, t), full: full.join("\n"),
+        volumeDownload: volumeDownloadPath(f) || undefined,
       };
     }
     case "transcription": {
