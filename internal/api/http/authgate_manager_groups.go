@@ -56,6 +56,29 @@ func (s *Server) managerGroupsOf(g *PasswordGateSettings) map[string]bool {
 	return out
 }
 
+// managerGatesByGroup maps each manager group to the password gates that
+// list it, sorted (RFC HT P3): the groups list and get report it so the Web
+// UI can explain the refusals of aclManagerGroupWrite before an operator
+// meets them. Keyed by name across every tenant, as those refusals are.
+func (s *Server) managerGatesByGroup() map[string][]string {
+	out := map[string][]string{}
+	pg := s.pwGates.p.Load()
+	if pg == nil {
+		return out
+	}
+	for gate, gs := range pg.byName {
+		for _, n := range gs.ManagerGroups {
+			if !slices.Contains(out[n], gate) {
+				out[n] = append(out[n], gate)
+			}
+		}
+	}
+	for _, gates := range out {
+		sort.Strings(gates)
+	}
+	return out
+}
+
 // managerGroupViolation says why group is not inert in tenant ("" when it
 // is), over the stored rows and the config-declared ones: a binding naming
 // it as its subject, a member group, a parent group, or an external_id. A

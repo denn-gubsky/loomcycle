@@ -309,6 +309,11 @@ export const accessAcl: Translations<typeof en> = {
   "access.acl.groups.noEffective": "нет пользователей ни напрямую, ни через вложенные группы.",
   "access.acl.groups.effDirect": "напрямую",
   "access.acl.groups.effVia": "через {chain}",
+  "access.acl.groups.managerMark": "группа менеджера",
+  "access.acl.groups.managerOf": "группа менеджера для",
+  "access.acl.groups.managerNote":
+    "Учетная запись менеджера способа входа {gates} может добавлять пользователей в эту группу и удалять их. Пока способ входа называет ее в manager_groups, группа не может содержать групп, входить в другие группы, иметь привязку списка правил или внешний идентификатор: она лишь снимает запреты, привязки которых называют ее среди групп-исключений.",
+  "access.acl.groups.managerNoNest": "{group} — группа менеджера для {gates}: ее нельзя вкладывать в другую группу.",
 
   "access.acl.bindings.title": "Привязки",
   "access.acl.bindings.wholeTenant": "весь тенант",
@@ -361,6 +366,19 @@ export const accessAcl: Translations<typeof en> = {
   "access.acl.bindings.expiresOptional": "действует до (необязательно)",
   "access.acl.bindings.expiresAt": "срок действия",
   "access.acl.bindings.bind": "Привязать",
+  "access.acl.bindings.exceptGroups": "группы-исключения",
+  "access.acl.bindings.exceptHelp":
+    "Участников отмеченных здесь групп, напрямую или через вложенные группы, эта привязка не касается. Только для списка правил без разрешающих правил; не более {max} групп.",
+  "access.acl.bindings.exceptNoGroups": "В этом тенанте еще нет групп.",
+  "access.acl.bindings.exceptMark": {
+    one: "исключений: {count}",
+    few: "исключений: {count}",
+    many: "исключений: {count}",
+    other: "исключений: {count}",
+  },
+  "access.acl.bindings.exceptList": "кроме {groups}",
+  "access.acl.bindings.managerGroupHint":
+    "{group} — группа менеджера для {gates}: к ней нельзя привязать список правил. Вместо этого назовите ее среди групп-исключений привязки.",
 
   "access.acl.sim.title": "Симулятор",
   "access.acl.sim.loadingCatalog": "загрузка каталога…",

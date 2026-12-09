@@ -309,6 +309,11 @@ export const accessAcl: Translations<typeof en> = {
   "access.acl.groups.noEffective": "немає користувачів ні напряму, ні через вкладені групи.",
   "access.acl.groups.effDirect": "напряму",
   "access.acl.groups.effVia": "через {chain}",
+  "access.acl.groups.managerMark": "група менеджера",
+  "access.acl.groups.managerOf": "група менеджера для",
+  "access.acl.groups.managerNote":
+    "Обліковий запис менеджера способу входу {gates} може додавати користувачів до цієї групи й вилучати їх. Доки спосіб входу називає її в manager_groups, група не може містити груп, входити до інших груп, мати прив’язку списку правил чи зовнішній ідентифікатор: вона лише знімає заборони, прив’язки яких називають її серед груп-винятків.",
+  "access.acl.groups.managerNoNest": "{group} — група менеджера для {gates}: її не можна вкладати в іншу групу.",
 
   "access.acl.bindings.title": "Прив’язки",
   "access.acl.bindings.wholeTenant": "увесь тенант",
@@ -361,6 +366,19 @@ export const accessAcl: Translations<typeof en> = {
   "access.acl.bindings.expiresOptional": "діє до (необов’язково)",
   "access.acl.bindings.expiresAt": "строк дії",
   "access.acl.bindings.bind": "Прив’язати",
+  "access.acl.bindings.exceptGroups": "групи-винятки",
+  "access.acl.bindings.exceptHelp":
+    "Учасників позначених тут груп, напряму чи через вкладені групи, ця прив’язка не стосується. Лише для списку правил без дозвільних правил; не більше ніж {max} груп.",
+  "access.acl.bindings.exceptNoGroups": "У цьому тенанті ще немає груп.",
+  "access.acl.bindings.exceptMark": {
+    one: "винятків: {count}",
+    few: "винятків: {count}",
+    many: "винятків: {count}",
+    other: "винятків: {count}",
+  },
+  "access.acl.bindings.exceptList": "крім {groups}",
+  "access.acl.bindings.managerGroupHint":
+    "{group} — група менеджера для {gates}: до неї не можна прив’язати список правил. Натомість назвіть її серед груп-винятків прив’язки.",
 
   "access.acl.sim.title": "Симулятор",
   "access.acl.sim.loadingCatalog": "завантаження каталогу…",

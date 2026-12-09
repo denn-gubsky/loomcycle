@@ -269,6 +269,11 @@ export const accessAcl = {
   "access.acl.groups.noEffective": "no users, directly or through nested groups.",
   "access.acl.groups.effDirect": "direct",
   "access.acl.groups.effVia": "via {chain}",
+  "access.acl.groups.managerMark": "manager group",
+  "access.acl.groups.managerOf": "manager group of",
+  "access.acl.groups.managerNote":
+    "The manager credential of sign-in gate {gates} may add users to this group and remove them. While the gate lists it in manager_groups, the group may hold no groups, join none, carry no rule-list binding and get no external id: it only lifts the denies whose bindings name it under except groups.",
+  "access.acl.groups.managerNoNest": "{group} is a manager group of {gates}: it may not be nested in another group.",
 
   // Bindings.
   "access.acl.bindings.title": "Bindings",
@@ -315,6 +320,14 @@ export const accessAcl = {
   "access.acl.bindings.expiresOptional": "expires (optional)",
   "access.acl.bindings.expiresAt": "expires at",
   "access.acl.bindings.bind": "Bind",
+  "access.acl.bindings.exceptGroups": "except groups",
+  "access.acl.bindings.exceptHelp":
+    "Members of the groups ticked here, directly or through nesting, are not bound. Only on a rule list that holds no allow rule; at most {max} groups.",
+  "access.acl.bindings.exceptNoGroups": "This tenant has no groups yet.",
+  "access.acl.bindings.exceptMark": { one: "{count} exempt", other: "{count} exempt" },
+  "access.acl.bindings.exceptList": "except {groups}",
+  "access.acl.bindings.managerGroupHint":
+    "{group} is a manager group of {gates}: a rule list may not be bound to it. Name it under except groups on a binding instead.",
 
   // Simulator.
   "access.acl.sim.title": "Simulator",

@@ -5447,6 +5447,10 @@ export interface GroupRow {
   // group's members come from GET /v1/_groups/{name}.
   members?: string[];
   groups?: string[];
+  // The password gates that list the group in manager_groups (RFC HT D4).
+  // While listed, a binding on it, nesting it either way or an external_id
+  // is refused (409 group_is_manager_group).
+  manager_of_gates?: string[];
 }
 
 export interface GroupMember {
@@ -5505,6 +5509,8 @@ export interface AclBinding {
   created_by?: string;
   retired_at?: string;
   source?: AclSource;
+  // The groups the binding does not apply to (RFC HT D1); absent when none.
+  except_groups?: string[];
 }
 
 export interface AuthzReason {
@@ -5626,15 +5632,16 @@ export function listAclBindings(includeRetired: boolean, tenant?: string): Promi
   return jsonFetch(withTenant("/v1/_aclbinding", tenant, includeRetired ? { include_retired: "1" } : undefined));
 }
 
-// createAclBinding omits an empty expires_at (the server reads "" as no
-// expiry too; leaving it out keeps the request minimal).
+// createAclBinding omits an empty expires_at and except_groups (the server
+// reads "" as no expiry too; leaving them out keeps the request minimal).
 export function createAclBinding(
-  body: { acl: string; subject_kind: string; subject_id?: string; expires_at?: string },
+  body: { acl: string; subject_kind: string; subject_id?: string; expires_at?: string; except_groups?: string[] },
   tenant?: string,
 ): Promise<AclBinding> {
-  const out: Record<string, string> = { acl: body.acl, subject_kind: body.subject_kind };
+  const out: Record<string, string | string[]> = { acl: body.acl, subject_kind: body.subject_kind };
   if (body.subject_id) out.subject_id = body.subject_id;
   if (body.expires_at) out.expires_at = body.expires_at;
+  if (body.except_groups?.length) out.except_groups = body.except_groups;
   return postJSONBody("/v1/_aclbinding", out, tenant);
 }
 
