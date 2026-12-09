@@ -12,12 +12,42 @@
 // The module exports (default, or as Component) a class with mount(el,
 // props, api), update(props) and unmount(); api.emit(name, value) sends an
 // event to the page, which posts it to the core as the component's.
+//
+// The page's design (RFC HM Amendment 4) arrives as a theme message: its
+// tokens are set as --fl-<name> on this document's root, so a component's
+// CSS can read var(--fl-bg) as the page's does, and an optional
+// theme({theme, scheme, tokens}) is called on each switch.
 "use strict";
 (function () {
   const root = document.getElementById("fluid-component");
   let started = false;
   let node = "";
   let inst = null;
+  let look = null; // the last theme message
+  let lookVars = [];
+
+  // applyLook sets the page's tokens on this document: only names and
+  // values the page's own rules let through (the core resolved them).
+  function applyLook(m) {
+    const style = document.documentElement.style;
+    for (const n of lookVars) style.removeProperty("--fl-" + n);
+    lookVars = [];
+    const tokens = m.tokens && typeof m.tokens === "object" ? m.tokens : {};
+    for (const [n, v] of Object.entries(tokens)) {
+      if (!/^[a-z0-9-]{1,40}$/.test(n) || typeof v !== "string" || v.length > 300) continue;
+      if (/[;{}<>\\\u0000-\u001f\u007f]/.test(v) || /url\(|expression\(|@import|image-set\(|image\(|src\(|element\(|cross-fade\(/i.test(v)) continue;
+      style.setProperty("--fl-" + n, v);
+      lookVars.push(n);
+    }
+    document.documentElement.style.colorScheme = m.scheme === "dark" ? "dark" : "light";
+    look = { theme: String(m.theme || ""), scheme: m.scheme === "dark" ? "dark" : "light", tokens: Object.assign({}, tokens) };
+    tellLook();
+  }
+
+  function tellLook() {
+    if (!look || !inst || typeof inst.theme !== "function") return;
+    try { inst.theme(Object.assign({}, look, { tokens: Object.assign({}, look.tokens) })); } catch (_) { /* the component's own */ }
+  }
 
   function toParent(msg) {
     msg.fluidComponent = 1;
@@ -43,6 +73,7 @@
         },
       };
       await inst.mount(root, props || {}, api);
+      tellLook();
       size();
     } catch (err) {
       toParent({ type: "error", message: String((err && err.message) || err).slice(0, 500) });
@@ -61,6 +92,8 @@
       load(m.source, m.props);
     } else if (m.type === "update" && inst && typeof inst.update === "function") {
       try { inst.update(m.props || {}); size(); } catch (_) { /* the component's own */ }
+    } else if (m.type === "theme") {
+      applyLook(m);
     } else if (m.type === "unmount" && inst && typeof inst.unmount === "function") {
       try { inst.unmount(); } catch (_) { /* the component's own */ }
       inst = null;

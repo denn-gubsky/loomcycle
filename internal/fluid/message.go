@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -169,7 +170,19 @@ type Host struct {
 	Height        *float64 `json:"height,omitempty"`
 	ReducedMotion *bool    `json:"reduced_motion,omitempty"`
 	Visible       *bool    `json:"visible,omitempty"`
+	// Theme is the theme of the surface's design the page draws (RFC HM
+	// Amendment 4): what auto chose, which only the page knows (it reads
+	// prefers-contrast). "" while the surface has no design.
+	Theme string `json:"theme,omitempty"`
+	// BlendRejected names the colour pairs of the client's tokens the page
+	// would not draw under blend_host, because they fell below the contrast
+	// floor (§A4.6): it drew the design's own colours for them.
+	BlendRejected []string `json:"blend_rejected,omitempty"`
 }
+
+// BlendPairs are the colour pairs a blend may be rejected for, as the page
+// names them.
+var BlendPairs = []string{"fg/bg", "fg/surface", "muted/bg", "accent/bg", "accent_fg/accent"}
 
 // Bounds of the host context. The page holds a client's context to the
 // same rules before it publishes it (shell.js, hostContext).
@@ -196,6 +209,17 @@ func checkHost(h *Host) error {
 	for _, v := range []*float64{h.Width, h.Height} {
 		if v != nil && (*v < 0 || *v > MaxHostSize) {
 			return invalidf("host sizes are between 0 and %d", MaxHostSize)
+		}
+	}
+	if h.Theme != "" && !themeName.MatchString(h.Theme) {
+		return invalidf("host theme is a theme name: a lower-case letter, then letters, digits and -, at most 32")
+	}
+	if len(h.BlendRejected) > len(BlendPairs) {
+		return invalidf("host blend_rejected names at most %d pairs", len(BlendPairs))
+	}
+	for _, p := range h.BlendRejected {
+		if !contains(BlendPairs, p) {
+			return invalidf("host blend_rejected names a pair of %s", strings.Join(BlendPairs, ", "))
 		}
 	}
 	return nil

@@ -77,6 +77,15 @@ func runHarness(t *testing.T, reduce bool) {
 // the page's components posted.
 func servePage(t *testing.T, check string, reduce bool) (harnessResult, func() string) {
 	t.Helper()
+	return serveHarness(t, check, reduce, false)
+}
+
+// serveHarness is servePage, and with framed the page loads inside a parent
+// page of the harness (frame.js), as a client frames it: the page's check
+// asks the parent, by postMessage {harness: "context", context}, to send it
+// a host context, which the page takes only from its parent.
+func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResult, func() string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
@@ -110,6 +119,13 @@ func servePage(t *testing.T, check string, reduce bool) (harnessResult, func() s
 			ct = "text/html; charset=utf-8"
 		case "/fake-stream.js":
 			body = []byte(fakeStreamJS)
+		case "/__frame":
+			body = []byte(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><script src="./__frame.js" defer></script></body></html>`)
+			ct = "text/html; charset=utf-8"
+		case "/__frame.js":
+			body = []byte(frameJS)
+		case "/_fluid/component/look.js":
+			body = []byte(lookComponentJS)
 		case "/check.js":
 			body = []byte(check)
 		case "/_fluid/component/probe.js":
@@ -166,6 +182,9 @@ func servePage(t *testing.T, check string, reduce bool) (harnessResult, func() s
 		}
 	})
 	url := ts.URL + base
+	if framed {
+		url += "__frame"
+	}
 	args := []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 		"--disable-extensions", "--lang=en-US", "--user-data-dir=" + profile}
 	if reduce {
@@ -228,6 +247,29 @@ window.EventSource = class {
 window.__emit = (type, obj) => {
   for (const s of window.__streams) for (const f of s.l[type] || []) f({ data: JSON.stringify(obj) });
 };
+`
+
+// frameJS is the harness's client: it frames the page and relays a host
+// context the page's check asks for, as a client would send it.
+const frameJS = `"use strict";
+const f = document.createElement("iframe");
+f.src = "./" + location.search;
+f.style.cssText = "width:1000px;height:1200px;border:0";
+document.body.appendChild(f);
+window.addEventListener("message", (e) => {
+  if (e.source !== f.contentWindow) return;
+  const d = e.data;
+  if (d && d.harness === "context") f.contentWindow.postMessage(Object.assign({ fluidHost: 1, type: "context" }, d.context), "*");
+});
+`
+
+// lookComponentJS reports the theme it is told of and the page colour its
+// own document reads, on each theme message.
+const lookComponentJS = `
+export default class Look {
+  mount(el, props, api) { this.api = api; el.textContent = "look"; }
+  theme(t) { this.api.emit("look", t.theme + "|" + t.scheme + "|" + getComputedStyle(document.documentElement).getPropertyValue("--fl-bg").trim()); }
+}
 `
 
 // probeComponentJS reports the props it is handed, on mount and on update.

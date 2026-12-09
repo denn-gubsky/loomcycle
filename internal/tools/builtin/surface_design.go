@@ -181,6 +181,14 @@ func designState(d *fluid.DesignState, host *fluid.Host) map[string]any {
 		scheme = host.ColorScheme
 	}
 	drawn := d.ThemeFor(scheme)
+	// The page says which theme it draws: under auto it also reads the
+	// browser's prefers-contrast, which only it knows. Taken only when it
+	// names a theme of this design and agrees with what is set.
+	if host != nil && host.Theme != "" {
+		if _, ok := d.Resolved.Themes[host.Theme]; ok && (d.Theme == fluid.ThemeAuto || d.Theme == host.Theme) {
+			drawn = host.Theme
+		}
+	}
 	out := map[string]any{
 		"rev": d.Rev, "system": d.System, "theme": d.Theme, "theme_resolved": drawn,
 		"set_by": d.SetBy, "themes": d.Resolved.ThemeOrder,
@@ -190,6 +198,9 @@ func designState(d *fluid.DesignState, host *fluid.Host) map[string]any {
 	}
 	if d.BlendHost {
 		out["blend_host"] = true
+		if host != nil && len(host.BlendRejected) > 0 {
+			out["host_blend_rejected"] = host.BlendRejected
+		}
 	}
 	return out
 }

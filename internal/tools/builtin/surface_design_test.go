@@ -181,3 +181,38 @@ func TestSurface_StateReportsTheDesignAndTheThemeDrawn(t *testing.T) {
 		t.Errorf("themes = %s", b)
 	}
 }
+
+// Under auto the page says which theme it draws (it alone reads the
+// browser's prefers-contrast), and under blend_host which of the client's
+// pairs it would not draw: state reports both, and ignores a drawn theme
+// the design has not got or that contradicts the theme set.
+func TestSurface_StateTakesTheThemeThePageDraws(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+statTree+`,"design":{"system":"clear","blend_host":true}}`)
+	row := f.row(t, ctx, "game")
+	page := func(host string) map[string]any {
+		t.Helper()
+		if a := f.link.PublishPerson(context.Background(), row, "state", []byte(`{"fluid":1,"rev":1,"local":{},"host":`+host+`}`), "alice"); a.Status != http.StatusAccepted {
+			t.Fatalf("the page's state: %d %s", a.Status, a.Body)
+		}
+		out := f.surfaceOK(t, ctx, `{"op":"state","workspace":"game"}`)
+		d, _ := out["design"].(map[string]any)
+		return d
+	}
+	d := page(`{"color_scheme":"light","theme":"contrast-light","blend_rejected":["accent/bg"]}`)
+	if d["theme_resolved"] != "contrast-light" || d["scheme"] != "light" {
+		t.Errorf("auto drawn by the page = %v", d)
+	}
+	if b, _ := json.Marshal(d["host_blend_rejected"]); string(b) != `["accent/bg"]` {
+		t.Errorf("host_blend_rejected = %s", b)
+	}
+	if d := page(`{"color_scheme":"dark","theme":"sepia"}`); d["theme_resolved"] != "dark" {
+		t.Errorf("a theme the design lacks was taken: %v", d)
+	}
+	f.surfaceOK(t, ctx, `{"op":"theme","workspace":"game","theme":"light"}`)
+	if d := page(`{"color_scheme":"dark","theme":"contrast-dark"}`); d["theme_resolved"] != "light" {
+		t.Errorf("a drawn theme against the theme set was taken: %v", d)
+	}
+}

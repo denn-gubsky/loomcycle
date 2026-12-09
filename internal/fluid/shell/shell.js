@@ -40,6 +40,16 @@
       try { d = JSON.parse(e.data); } catch (_) { return; }
       applyData(d);
     });
+    // The surface's design (RFC HM Amendment 4): whole on every frame, after
+    // the data; none is sent while the surface has no design.
+    es.addEventListener("design", (e) => {
+      let d;
+      try { d = JSON.parse(e.data); } catch (_) { return; }
+      if (d && typeof d === "object" && d.resolved && typeof d.resolved === "object") {
+        design = d;
+        applyDesign();
+      }
+    });
     // EventSource reconnects by itself; the next snapshot is whole.
   }
 
@@ -1216,6 +1226,24 @@
     return { xtype, cats, series, ys };
   }
 
+  // linePath is a series' line through points [x, y]: straight segments, or
+  // under a design's smooth curve (RFC HM Amendment 4) a Catmull-Rom curve
+  // whose control points are held between each segment's ends, so the line
+  // never passes above or below the values it joins.
+  function linePath(pts, smooth) {
+    const f = (v) => v.toFixed(1);
+    if (!smooth || pts.length < 3) return pts.map((p, k) => (k ? "L" : "M") + f(p[0]) + " " + f(p[1])).join(" ");
+    const clampY = (y, a, b) => Math.min(Math.max(y, Math.min(a, b)), Math.max(a, b));
+    let d = "M" + f(pts[0][0]) + " " + f(pts[0][1]);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(i - 1, 0)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(i + 2, pts.length - 1)];
+      const c1 = [p1[0] + (p2[0] - p0[0]) / 6, clampY(p1[1] + (p2[1] - p0[1]) / 6, p1[1], p2[1])];
+      const c2 = [p2[0] - (p3[0] - p1[0]) / 6, clampY(p2[1] - (p3[1] - p1[1]) / 6, p1[1], p2[1])];
+      d += " C" + f(c1[0]) + " " + f(c1[1]) + " " + f(c2[0]) + " " + f(c2[1]) + " " + f(p2[0]) + " " + f(p2[1]);
+    }
+    return d;
+  }
+
   // drawChart draws a chart node in el: its scales from the points (or the
   // tree's y.min and y.max), each series by its kind, the axis labels and
   // legend as text. A redraw whose x axis moved on (an append) slides the
@@ -1255,7 +1283,7 @@
         }
         return g;
       }
-      const d = s.pts.map((p, k) => (k ? "L" : "M") + X(p.x).toFixed(1) + " " + Y(p.y).toFixed(1)).join(" ");
+      const d = linePath(s.pts.map((p) => [X(p.x), Y(p.y)]), document.documentElement.dataset.flChartCurve === "smooth");
       if (kind === "area" && s.pts.length > 1) {
         g.appendChild(svg("path", { class: "fl-chart-area", d: d + ` L ${X(s.pts[s.pts.length - 1].x).toFixed(1)} ${base.toFixed(1)} L ${X(s.pts[0].x).toFixed(1)} ${base.toFixed(1)} Z` }));
       }
@@ -1616,6 +1644,8 @@
     if (frames.get(id) !== c || !c.frame.contentWindow) return;
     c.ready = true;
     c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "load", node: id, source, props: JSON.parse(c.props || "{}") }, "*");
+    const m = designMessage();
+    if (m) c.frame.contentWindow.postMessage(m, "*");
   }
 
   function dropComponent(id) {
@@ -1888,6 +1918,7 @@
   const LOCALE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}$/; // as the core's check (fluid.hostLocale)
   const MAX_SIZE = 100000;
   let tokenNames = [];
+  let hostTokens = {}; // the client's tokens as applied, for a blend
   let hostAttention = false; // attention sent in this hidden period
   let hostTitle = null;
 
@@ -1954,6 +1985,9 @@
     if (typeof host.reduced_motion === "boolean") docEl.dataset.motion = host.reduced_motion ? "reduce" : "full";
     else delete docEl.dataset.motion;
     applyTokens(cleanTokens(d.tokens));
+    // A design draws its own theme over the client's scheme (§A4.5), and
+    // a blend reads the client's tokens: both follow the new context.
+    if (design) applyDesign();
     hostContextChanged(before);
   }
 
@@ -1964,6 +1998,7 @@
     for (const name of tokenNames) if (!(name in tokens)) style.removeProperty("--lc-" + name);
     for (const [name, value] of Object.entries(tokens)) style.setProperty("--lc-" + name, value);
     tokenNames = Object.keys(tokens);
+    hostTokens = tokens;
   }
 
   function onVisibility(d) {
@@ -1998,7 +2033,205 @@
   function hostForState() {
     const out = {};
     for (const k of HOST_KEYS) if (k in host) out[k] = host[k];
+    if (design && drawnTheme) out.theme = drawnTheme;
+    if (design && blendRejected.length) out.blend_rejected = blendRejected.slice();
     return Object.keys(out).length ? out : null;
+  }
+
+  // --- design systems and themes (RFC HM Amendment 4) ---------------------
+  //
+  // The core sends the surface's design resolved: tokens the page sets as
+  // --fl-<name>, attrs it sets as data-fl-<name>, and themes, each a set of
+  // colour tokens. The core has checked and rewritten every value; the page
+  // holds them to the host channel's rules all the same, so a value that
+  // could load or break out of a declaration is never set. With no design
+  // the page keeps its own look and the client's tokens, as before.
+
+  let design = null; // the last design frame
+  let designVars = []; // custom properties the design set
+  let designAttrs = []; // data attributes the design set
+  let drawnTheme = "";
+  let blendRejected = [];
+  let themingTimer = null;
+  const DESIGN_KEY = /^[a-z0-9-]{1,40}$/;
+  const DESIGN_ENUM = /^[a-z0-9-]{1,32}$/;
+  // The stylesheet's names for a few of the design's tokens.
+  const DESIGN_ALIAS = { surface: "card", "font-body": "font" };
+  // The client's tokens a blend keeps (§A4.6), by the design token each
+  // stands for.
+  const BLEND = { bg: "bg", fg: "fg", muted: "muted", card: "surface", border: "border", accent: "accent", "accent-fg": "accent-fg", "font-body": "font-body", "font-heading": "font-heading", radius: "radius" };
+  // The text pairs held to the contrast floor when the client's colours
+  // are blended in, as the core holds a design's (fluid.checkContrast).
+  const BLEND_PAIRS = [["fg", "bg"], ["fg", "surface"], ["muted", "bg"], ["accent", "bg"], ["accent-fg", "accent"]];
+
+  function safeDesignValue(v) {
+    return typeof v === "string" && v.length <= 300 && !/[;{}<>\\\u0000-\u001f\u007f]/.test(v) &&
+      !/url\(|expression\(|@import|image-set\(|image\(|src\(|element\(|cross-fade\(/i.test(v);
+  }
+
+  function media(q) {
+    return !!(window.matchMedia && window.matchMedia(q).matches);
+  }
+
+  // pickTheme is the theme to draw: the one set, or for auto the first of
+  // the client's scheme (the browser's when the client said none), a
+  // contrast- one first when the browser asks for more contrast.
+  function pickTheme(r) {
+    const themes = r.themes || {};
+    const order = Array.isArray(r.theme_order) ? r.theme_order.filter((t) => themes[t]) : Object.keys(themes);
+    if (design.theme !== "auto" && themes[design.theme]) return design.theme;
+    const scheme = host.color_scheme || (media("(prefers-color-scheme: dark)") ? "dark" : "light");
+    const of = (t) => themes[t] && themes[t].scheme === scheme;
+    if (media("(prefers-contrast: more)")) {
+      const hi = order.find((t) => t.startsWith("contrast-") && of(t));
+      if (hi) return hi;
+    }
+    return order.find(of) || order[0] || "";
+  }
+
+  // rgbOf reads a colour as the browser draws it, over an opaque base: a 1x1
+  // canvas, filled with base and then the colour. null when the canvas
+  // cannot say.
+  let probe = null;
+  function rgbOf(colour, base) {
+    try {
+      if (!probe) probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      if (!probe) return null;
+      probe.globalCompositeOperation = "copy";
+      probe.fillStyle = "#000";
+      probe.fillStyle = base || "#fff";
+      probe.fillRect(0, 0, 1, 1);
+      probe.globalCompositeOperation = "source-over";
+      probe.fillStyle = "#000";
+      probe.fillStyle = colour;
+      probe.fillRect(0, 0, 1, 1);
+      const d = probe.getImageData(0, 0, 1, 1).data;
+      return [d[0] / 255, d[1] / 255, d[2] / 255];
+    } catch (_) { return null; }
+  }
+
+  function contrastOf(a, b) {
+    const lum = (c) => {
+      const l = c.map((v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+      return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+    };
+    const x = lum(a), y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  }
+
+  // blend lays the client's tokens over the theme's colours and fonts, and
+  // takes back both colours of any text pair that falls below the floor,
+  // until none does: the design's own pairs pass, so it ends.
+  function blend(colours, floor) {
+    const mine = Object.assign({}, colours);
+    const out = Object.assign({}, colours);
+    const fromHost = new Set();
+    for (const [lc, role] of Object.entries(BLEND)) {
+      if (role in out && hostTokens[lc] && safeDesignValue(hostTokens[lc])) { out[role] = hostTokens[lc]; fromHost.add(role); }
+    }
+    const rejected = [];
+    for (let i = 0; i < BLEND_PAIRS.length + 1; i++) {
+      const bg = rgbOf(out.bg, "#fff");
+      let bad = null;
+      for (const [fg, on] of BLEND_PAIRS) {
+        if (!fromHost.has(fg) && !fromHost.has(on)) continue;
+        const base = on === "bg" ? bg : rgbOf(out[on], out.bg);
+        const front = rgbOf(out[fg], on === "bg" ? out.bg : out[on]);
+        if (!bg || !base || !front || contrastOf(front, base) < floor) { bad = [fg, on]; break; }
+      }
+      if (!bad) break;
+      for (const role of bad) { out[role] = mine[role]; fromHost.delete(role); }
+      rejected.push(bad[0].replace("-", "_") + "/" + bad[1]);
+    }
+    return { colours: out, rejected };
+  }
+
+  function applyDesign() {
+    const docEl = document.documentElement;
+    const style = docEl.style;
+    for (const name of designVars) style.removeProperty("--fl-" + name);
+    for (const name of designAttrs) docEl.removeAttribute("data-fl-" + name);
+    designVars = [];
+    designAttrs = [];
+    if (!design) {
+      delete docEl.dataset.flDesign;
+      drawnTheme = "";
+      blendRejected = [];
+      return;
+    }
+    const r = design.resolved;
+    const theme = pickTheme(r);
+    const t = (r.themes || {})[theme];
+    if (!t || typeof t !== "object") return;
+    const vars = {};
+    const set = (k, v) => {
+      if (!DESIGN_KEY.test(k) || !safeDesignValue(v)) return;
+      vars[DESIGN_ALIAS[k] || k] = v;
+    };
+    for (const [k, v] of Object.entries(r.tokens || {})) set(k, v);
+    let colours = Object.assign({}, t.tokens || {});
+    blendRejected = [];
+    if (design.blend_host) {
+      colours["font-body"] = (r.tokens || {})["font-body"];
+      colours["font-heading"] = (r.tokens || {})["font-heading"];
+      colours.radius = (r.tokens || {}).radius;
+      const b = blend(colours, theme.startsWith("contrast-") ? 7 : 4.5);
+      colours = b.colours;
+      blendRejected = b.rejected;
+    }
+    for (const [k, v] of Object.entries(colours)) set(k, v);
+    for (const [k, v] of Object.entries(vars)) style.setProperty("--fl-" + k, v);
+    designVars = Object.keys(vars);
+    for (const [k, v] of Object.entries(r.attrs || {})) {
+      if (!DESIGN_KEY.test(k) || typeof v !== "string" || !DESIGN_ENUM.test(v)) continue;
+      docEl.setAttribute("data-fl-" + k, v);
+      designAttrs.push(k);
+    }
+    docEl.dataset.flDesign = "on";
+    const scheme = t.scheme === "dark" ? "dark" : "light";
+    docEl.dataset.theme = scheme;
+    style.colorScheme = scheme;
+    // A switch of theme cross-fades the colours, unless the person asked
+    // for less motion; the first draw does not.
+    if (drawnTheme && drawnTheme !== theme && !reducedMotion()) {
+      const ms = Math.min(Math.max(parseFloat(vars.duration) || DEFAULT_MS, 0), 800);
+      docEl.dataset.flTheming = "on";
+      clearTimeout(themingTimer);
+      themingTimer = setTimeout(() => { delete docEl.dataset.flTheming; }, ms + 50);
+    }
+    const changed = drawnTheme !== theme;
+    drawnTheme = theme;
+    themeComponents();
+    if (changed) scheduleState();
+    if (tree) redraw(tree, (n) => n.type === "chart");
+  }
+
+  // designMessage is what a custom component is told of the look: the theme
+  // drawn, its scheme, and the tokens set, so its own CSS can read
+  // var(--fl-bg) as the page's does. It never carries the client's tokens.
+  function designMessage() {
+    if (!design || !drawnTheme) return null;
+    const tokens = {};
+    for (const name of designVars) tokens[name] = document.documentElement.style.getPropertyValue("--fl-" + name);
+    if (design.blend_host) for (const role of Object.values(BLEND)) delete tokens[DESIGN_ALIAS[role] || role];
+    const t = (design.resolved.themes || {})[drawnTheme] || {};
+    return { fluidComponent: 1, type: "theme", theme: drawnTheme, scheme: t.scheme === "dark" ? "dark" : "light", tokens };
+  }
+
+  function themeComponents() {
+    const m = designMessage();
+    if (!m) return;
+    for (const c of frames.values()) if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage(m, "*");
+  }
+
+  // auto follows the browser's scheme and contrast as they change.
+  function watchDesignMedia() {
+    if (!window.matchMedia) return;
+    for (const q of ["(prefers-color-scheme: dark)", "(prefers-contrast: more)"]) {
+      const mq = window.matchMedia(q);
+      const on = () => { if (design && design.theme === "auto") applyDesign(); };
+      if (mq.addEventListener) mq.addEventListener("change", on);
+    }
   }
 
   // --- $host in the tree's text --------------------------------------------
@@ -2074,6 +2307,7 @@
   }
 
   hostListen();
+  watchDesignMedia();
   connect();
   setInterval(markStale, 5000);
 })();
