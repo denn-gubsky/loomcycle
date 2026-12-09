@@ -530,6 +530,14 @@ Per-tenant, ro/rw filesystem roots an agent can be bound to. `volumeDef` provisi
 | `listVolumes()` | `Promise<PersistentVolumesResponse>` | Static (read-only floor) + the tenant's dynamic volumes. `GET /v1/_volumes`. |
 | `listEphemeralVolumes()` | `Promise<EphemeralVolumesResponse>` | Live, run-scoped volumes (auto-purged at run completion). `GET /v1/_volumes/ephemeral`. |
 
+#### Stored design systems (RFC HM Amendment 4)
+
+A tenant's own FluidUI design systems, which every agent of the tenant names as a surface's `design.system`. Tenant operators only (`ScopeTenant`).
+
+| Method | Returns | Notes |
+|---|---|---|
+| `designSystemDef(input)` | `Promise<SubstrateToolResponse>` | Op-discriminated, versioned like SkillDef: `create` / `fork` / `get` / `list` / `retire` / `promote`, plus `check` (validate and resolve a design, storing nothing). A body is a whole design object, held to the checks a built-in is (contrast included). Mirrors `POST /v1/_designsystemdef`. |
+
 A Volume is **flat** — a pointer to mutable on-disk state, not a versioned definition — so the op set is `create` / `get` / `list` / `delete` / `purge` (no retire/promote/fork). The runtime DERIVES the path inside an operator-blessed `dynamic_root` (`<root>/<tenant>/<name>`), so you pass `{name, mode}` and never a host path:
 
 ```ts
