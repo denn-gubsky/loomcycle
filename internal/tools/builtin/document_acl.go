@@ -51,6 +51,12 @@ const (
 	docACLListing                      // no single target; the answer is filtered
 	docACLStatement                    // id is a statement: both endpoint documents
 	docACLMaintain                     // id and survivor_id are statements, chunk_id a chunk
+	// docACLChunkList: query_chunks. With document_id and no sql it is that
+	// document's chunk list — every other filter is ANDed onto document_id, and
+	// with_summary adds only each row's own annotation — so it asks about that
+	// document, as get_document does. Raw sql ignores document_id and anything
+	// else lists the scope, so those ask about the whole scope.
+	docACLChunkList
 )
 
 // docACLFilter names where a listing's answer carries document ids.
@@ -181,7 +187,7 @@ var docACLOps = map[string]docACLRule{
 	"get_annotation":    {verb: "read", target: docACLListing, filter: docListAnnotations},
 	"annotation_inputs": {verb: "read", target: docACLChunkOrDocument},
 	"list_annotations":  {verb: "read", target: docACLListing, filter: docListAnnotations},
-	"query_chunks":      {verb: "read", target: docACLScope},
+	"query_chunks":      {verb: "read", target: docACLChunkList},
 	"add_tags":          {verb: "write", target: docACLChunkOrDocument},
 	"remove_tags":       {verb: "write", target: docACLChunkOrDocument},
 	"list_tags":         {verb: "read", target: docACLChunkOrDocument},
@@ -665,6 +671,14 @@ func (d *Document) guardDocumentACL(ctx context.Context, key sqlmem.ScopeKey, in
 		}
 	case docACLScope:
 		check(wholeScope)
+	case docACLChunkList:
+		// queryChunks takes its raw-sql path on exactly in.SQL != "", so the check
+		// and the op cannot disagree about which one runs.
+		if in.SQL == "" && in.DocumentID != "" {
+			check(doc(in.DocumentID))
+		} else {
+			check(wholeScope)
+		}
 	case docACLTenantScope:
 		check(func() (*tools.Result, error) { return a.scope(ctx, op, verb, "tenant"), nil })
 	}
