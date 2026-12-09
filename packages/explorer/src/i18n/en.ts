@@ -2,6 +2,7 @@ import type { Catalog } from "@loomcycle/i18n/catalog";
 import { tree } from "./en/tree";
 import { viewer } from "./en/viewer";
 import { review } from "./en/review";
+import { taxonomy } from "./en/taxonomy";
 
 // The package's own English (RFC HQ), kept in one file per area of the UI so
 // each stays readable. Each area prefixes its keys with its own names, and a
@@ -10,9 +11,9 @@ import { review } from "./en/review";
 // Namespace: "explorer", so a full key reads "explorer.tree.newFolder".
 export const NAMESPACE = "explorer";
 
-export const sections = { tree, viewer, review } as const;
+export const sections = { tree, viewer, review, taxonomy } as const;
 
-export const en = { ...tree, ...viewer, ...review } as const satisfies Catalog;
+export const en = { ...tree, ...viewer, ...review, ...taxonomy } as const satisfies Catalog;
 
 export type EnKey = keyof typeof en;
 

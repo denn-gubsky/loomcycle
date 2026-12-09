@@ -4,6 +4,18 @@ Releases before 0.20.0 have no entry here: their notes are in the release
 commits (`git log -- packages/explorer/package.json`) and in the runtime's
 `REVISIONS.md`.
 
+## 0.22.0
+
+- A `taxonomy` navigator (RFC HU), opt in with `<PathExplorer taxonomy />`:
+  browse the tenant scope's documents by a concept scheme of the tenant
+  ontology, with per-concept counts, an `(unplaced)` entry, paged documents,
+  proposed placements marked, and the same document viewer as the tree. It
+  needs a runtime with `GET /v1/_ontology/schemes/tree`.
+- `NavigatorMode` gains `"taxonomy"`; the `navigator` prop now also asks for it.
+- `ExplorerDataLayer` gains optional `ontologySchemes` and `ontologySchemeTree`;
+  the connection data layer implements both.
+- New text in the en, ru and uk catalogs.
+
 ## 0.20.2
 
 - Security: a Markdown image in a chunk body loads only when it is on the page's

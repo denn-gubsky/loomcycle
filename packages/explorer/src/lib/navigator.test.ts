@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NAVIGATOR_KEY, readNavigatorMode, writeNavigatorMode } from "./navigator";
+import { NAVIGATOR_KEY, availableMode, readNavigatorMode, writeNavigatorMode } from "./navigator";
 
 function memory(): Storage {
   const m = new Map<string, string>();
@@ -26,6 +26,25 @@ describe("navigator mode", () => {
     writeNavigatorMode(s, "stars");
     expect(s.getItem(NAVIGATOR_KEY)).toBe("stars");
     expect(readNavigatorMode(s)).toBe("stars");
+  });
+
+  it("TestNavigatorMode_RemembersTaxonomy", () => {
+    const s = memory();
+    writeNavigatorMode(s, "taxonomy");
+    expect(readNavigatorMode(s)).toBe("taxonomy");
+  });
+
+  it("TestNavigatorMode_UnknownValueReadsAsTheTree", () => {
+    const s = memory();
+    s.setItem(NAVIGATOR_KEY, "graph");
+    expect(readNavigatorMode(s)).toBe("tree");
+  });
+
+  it("TestAvailableMode_FallsBackToTheTreeWhenTheHostDoesNotOfferIt", () => {
+    expect(availableMode("stars", { stars: false, taxonomy: true })).toBe("tree");
+    expect(availableMode("taxonomy", { stars: true, taxonomy: false })).toBe("tree");
+    expect(availableMode("taxonomy", { stars: false, taxonomy: true })).toBe("taxonomy");
+    expect(availableMode("stars", { stars: true, taxonomy: false })).toBe("stars");
   });
 
   it("TestNavigatorMode_BlockedStorageFallsBackToTheTree", () => {

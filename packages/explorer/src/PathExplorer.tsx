@@ -18,7 +18,9 @@ import type {
   PathScope,
   Principal,
 } from "./types";
-import { readNavigatorMode, writeNavigatorMode, type NavigatorMode } from "./lib/navigator";
+import { availableMode, readNavigatorMode, writeNavigatorMode, type NavigatorMode } from "./lib/navigator";
+import type { SchemeTreeDocument } from "./lib/taxonomy";
+import TaxonomyNavigator from "./components/TaxonomyNavigator";
 import { useExplorerData, type ExplorerDataLayer } from "./lib/dataLayer";
 import type { DocSummary } from "./lib/colorScheme";
 import {
@@ -175,8 +177,14 @@ export interface PathExplorerProps extends ExplorerDataSource, ExplorerLocale {
   renderNavigator?: (ctx: NavigatorContext) => ReactNode;
   // Ask for a navigator: when set, and whenever it changes, the explorer
   // switches to it and remembers the choice as the toggle does. A host opening
-  // a saved star-map view passes "stars". Ignored without renderNavigator.
+  // a saved star-map view passes "stars". Ignored when the host does not offer
+  // that navigator.
   navigator?: NavigatorMode;
+  // ---- Optional `taxonomy` navigator (RFC HU): browse the tenant scope's
+  // documents by the concept schemes of the tenant ontology. Needs a runtime
+  // with GET /v1/_ontology/schemes/tree and a data layer with ontologySchemes
+  // and ontologySchemeTree (the connection path has both). Default false.
+  taxonomy?: boolean;
 
   // ---- Errors. Called on a tree-load failure (in addition to the inline
   // banner). The component NEVER redirects on 401 — the host owns the auth flow.
@@ -194,6 +202,7 @@ export default function PathExplorer(props: PathExplorerProps) {
     renderAssistant,
     renderNavigator,
     navigator,
+    taxonomy,
     onError,
     onRegenerateAnnotation,
     canEditAnnotations,
@@ -210,6 +219,7 @@ export default function PathExplorer(props: PathExplorerProps) {
         renderAssistant={renderAssistant}
         renderNavigator={renderNavigator}
         navigator={navigator}
+        taxonomy={taxonomy}
         onError={onError}
         onRegenerateAnnotation={onRegenerateAnnotation}
         canEditAnnotations={canEditAnnotations}
@@ -244,6 +254,7 @@ function PathExplorerBody({
   renderAssistant,
   renderNavigator,
   navigator: navigatorProp,
+  taxonomy,
   onError,
   onRegenerateAnnotation,
   canEditAnnotations,
@@ -251,7 +262,19 @@ function PathExplorerBody({
   const data: ExplorerDataLayer = useExplorerData();
   const t = useExT();
 
-  const [scope, setScope] = useState<PathScope>(defaultScope ?? "user");
+  // The navigators this host offers beside the tree, and the one shown. Read
+  // before the scope: the taxonomy view browses the tenant scope only, so a
+  // console that opens on it starts there.
+  const offers = {
+    stars: !!renderNavigator,
+    taxonomy: !!taxonomy && !!data.ontologySchemes && !!data.ontologySchemeTree,
+  };
+  const [navMode, setNavModeState] = useState<NavigatorMode>(() =>
+    availableMode(readNavigatorMode(globalThis.localStorage), offers),
+  );
+  const [scope, setScope] = useState<PathScope>(() =>
+    navMode === "taxonomy" ? "tenant" : (defaultScope ?? "user"),
+  );
   const [internalSelected, setInternalSelected] = useState<string | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalState | null>(null);
@@ -417,14 +440,15 @@ function PathExplorerBody({
   // The navigator slot (renderNavigator): which navigator shows, whether it has
   // the whole explorer, and what it is told. navReload bumps on every change the
   // explorer makes to the tree, so the star map reloads with it.
-  const [navMode, setNavModeState] = useState<NavigatorMode>(() =>
-    renderNavigator ? readNavigatorMode(globalThis.localStorage) : "tree",
-  );
-  const starsOn = !!renderNavigator && navMode === "stars";
+  const starsOn = offers.stars && navMode === "stars";
+  const taxonomyOn = offers.taxonomy && navMode === "taxonomy";
+  const treeOn = !starsOn && !taxonomyOn;
   const setNavMode = useCallback((m: NavigatorMode) => {
     setNavModeState(m);
     writeNavigatorMode(globalThis.localStorage, m);
-    if (m === "tree") setMaximized(false);
+    if (m !== "stars") setMaximized(false);
+    // The taxonomies are the tenant ontology's, over tenant documents.
+    if (m === "taxonomy") setScope("tenant");
   }, []);
   const [maximized, setMaximized] = useState(false);
   const [navReload, setNavReload] = useState(0);
@@ -442,7 +466,7 @@ function PathExplorerBody({
     [narrow, setTreeCollapsed],
   );
   useEffect(() => {
-    if (renderNavigator && navigatorProp) setNavMode(navigatorProp);
+    if (navigatorProp && availableMode(navigatorProp, offers) === navigatorProp) setNavMode(navigatorProp);
     // Only a change of the request switches; a reader's later toggle stands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navigatorProp]);
@@ -937,6 +961,19 @@ function PathExplorerBody({
     [view?.documentId, setSelected, applySelection],
   );
 
+  // A document picked in the taxonomy opens at once by id, as a fresh
+  // navigation; its Path name, when it has one, selects it in the tree too, so
+  // the breadcrumb and the document's actions follow.
+  const openFromTaxonomy = useCallback(
+    (d: SchemeTreeDocument) => {
+      navSeq.current++;
+      setTrail([{ documentId: d.document_id, path: d.path, title: d.title }]);
+      applySelection(d.path);
+      if (narrow) setNarrowTree(false);
+    },
+    [applySelection, narrow],
+  );
+
   const navigatorCtx = useMemo<NavigatorContext>(
     () => ({
       scope,
@@ -990,7 +1027,7 @@ function PathExplorerBody({
       // Open the folder too, so it is listed and shows what it holds.
       setExpanded((prev) => (prev.has(folder) ? prev : new Set(prev).add(folder)));
       setTreeHidden(false);
-      if (navMode === "stars") setNavMode("tree");
+      if (navMode !== "tree") setNavMode("tree");
     },
     [setSelected, setTreeHidden, navMode, setNavMode],
   );
@@ -1022,7 +1059,7 @@ function PathExplorerBody({
   keysRef.current = (e: KeyboardEvent) => {
     if (!shortcutApplies(e, consoleRef.current)) return;
     if (e.key === "[" && !starsOn) setTreeHidden(!treeHidden);
-    else if (e.key === "/" && !starsOn) {
+    else if (e.key === "/" && treeOn) {
       setTreeHidden(false);
       openFind();
     } else return;
@@ -1055,7 +1092,7 @@ function PathExplorerBody({
           leftRail={
             <PaneRail
               side="left"
-              label={t("tree.pathTree")}
+              label={taxonomyOn ? t("taxonomy.label") : t("tree.pathTree")}
               icon="tree"
               shortcut="["
               onExpand={() => setTreeHidden(false)}
@@ -1076,36 +1113,50 @@ function PathExplorerBody({
                     aria-pressed={scope === s}
                     className={scope === s ? "active" : undefined}
                     onClick={() => setScope(s)}
-                    title={t(`scope.browse.${s}`)}
+                    disabled={taxonomyOn && s !== "tenant"}
+                    title={taxonomyOn && s !== "tenant" ? t("taxonomy.tenantOnly") : t(`scope.browse.${s}`)}
                   >
                     {t(`scope.${s}`)}
                   </button>
                 ))}
               </div>
-              {renderNavigator && (
+              {(offers.stars || offers.taxonomy) && (
                 <div className="paths-nav-switch" role="group" aria-label={t("nav.label")}>
                   <button
                     type="button"
-                    aria-pressed={!starsOn}
-                    className={!starsOn ? "active" : undefined}
+                    aria-pressed={treeOn}
+                    className={treeOn ? "active" : undefined}
                     onClick={() => setNavMode("tree")}
                     title={t("nav.treeTitle")}
                   >
                     {t("nav.tree")}
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={starsOn}
-                    className={starsOn ? "active" : undefined}
-                    onClick={() => setNavMode("stars")}
-                    title={t("nav.starsTitle")}
-                  >
-                    {t("nav.stars")}
-                  </button>
+                  {offers.stars && (
+                    <button
+                      type="button"
+                      aria-pressed={starsOn}
+                      className={starsOn ? "active" : undefined}
+                      onClick={() => setNavMode("stars")}
+                      title={t("nav.starsTitle")}
+                    >
+                      {t("nav.stars")}
+                    </button>
+                  )}
+                  {offers.taxonomy && (
+                    <button
+                      type="button"
+                      aria-pressed={taxonomyOn}
+                      className={taxonomyOn ? "active" : undefined}
+                      onClick={() => setNavMode("taxonomy")}
+                      title={t("taxonomy.navTitle")}
+                    >
+                      {t("taxonomy.nav")}
+                    </button>
+                  )}
                 </div>
               )}
               <div className="paths-toolbar-actions">
-                {!starsOn && (
+                {treeOn && (
                   <button
                     type="button"
                     className="paths-find-toggle"
@@ -1119,16 +1170,21 @@ function PathExplorerBody({
                     <PaneIcon kind="search" />
                   </button>
                 )}
-                {!starsOn && <CreateMenu dir={currentDirLabel} onNewFolder={newFolder} onNewDocument={newDocument} />}
+                {treeOn && <CreateMenu dir={currentDirLabel} onNewFolder={newFolder} onNewDocument={newDocument} />}
                 <button type="button" onClick={() => void refresh()} title={t("tree.reload")} aria-label={t("tree.reload")}>
                   ↻
                 </button>
                 {!starsOn && (
-                  <CollapseButton label={t("tree.pathTree")} side="left" shortcut="[" onClick={() => setTreeHidden(true)} />
+                  <CollapseButton
+                    label={taxonomyOn ? t("taxonomy.label") : t("tree.pathTree")}
+                    side="left"
+                    shortcut="["
+                    onClick={() => setTreeHidden(true)}
+                  />
                 )}
               </div>
             </div>
-            {findOpen && !starsOn && (
+            {findOpen && treeOn && (
               <div className="paths-find" id="paths-find" role="search">
                 <div className="paths-find-mode" role="group" aria-label={t("find.modeLabel")}>
                   {(["search", "filter"] as const).map((m) => (
@@ -1244,6 +1300,15 @@ function PathExplorerBody({
             {(err || rootErr) && <div className="paths-err">{err || rootErr}</div>}
             {starsOn && renderNavigator ? (
               <div className="paths-navigator">{renderNavigator(navigatorCtx)}</div>
+            ) : taxonomyOn ? (
+              <div className="paths-navigator">
+                <TaxonomyNavigator
+                  browse={browse}
+                  selectedDocumentId={view?.documentId}
+                  reloadToken={navReload}
+                  onOpen={openFromTaxonomy}
+                />
+              </div>
             ) : (
               <div className="paths-tree-box" ref={treeBox}>
                 <PathTree

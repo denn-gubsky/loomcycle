@@ -27,6 +27,15 @@ import { entityTypeNames } from "./subjectType";
 import { transferInput, type TransferRequest, type TransferResult } from "./transfer";
 import { setAnnotationInput } from "./annotation";
 import {
+  jsonGetFrom,
+  ontologyPath,
+  schemeTreePath,
+  schemesFromOntology,
+  type SchemeTreePage,
+  type SchemeTreeRequest,
+  type TaxonomySchemes,
+} from "./taxonomy";
+import {
   errorMessageFromBody,
   filenameFromContentDisposition,
   type DocumentExportOptions,
@@ -334,6 +343,13 @@ export interface ExplorerDataLayer {
   // describe_ontology), for re-typing a subject. Optional: without it the viewer
   // offers no change-type action.
   documentEntityTypes?(scope: DocScope, browse?: BrowseScope): Promise<string[]>;
+  // RFC HU taxonomy navigator. Optional: without both, the explorer offers no
+  // taxonomy view. ontologySchemes reads the tenant ontology's live concept
+  // schemes (none while it is unconfirmed); ontologySchemeTree reads one level
+  // of a scheme's concept tree and the documents placed directly on the node.
+  // A refusal rejects with a RequestError carrying the server's code.
+  ontologySchemes?(browse?: BrowseScope): Promise<TaxonomySchemes>;
+  ontologySchemeTree?(req: SchemeTreeRequest, browse?: BrowseScope): Promise<SchemeTreePage>;
   // Annotation ops. Optional, like the rulings: without documentGetAnnotation
   // the viewer shows no annotations, and without documentSetAnnotation it offers
   // no Edit. Annotations exist only in the tenant scope; the viewer never calls
@@ -801,6 +817,9 @@ export function dataLayerFromClient(
     // Present only when an AssetFetch was supplied (the connection path); a bare
     // client can't do the raw binary GET, so the op is omitted and the viewer
     // shows a placeholder.
+    // The taxonomy routes are plain GETs the pinned client has no method for:
+    // read over the connection's raw GET, like the image assets.
+    ...(assetFetch ? taxonomyOps(assetFetch) : {}),
     ...(assetFetch
       ? {
           documentAssetObjectUrl: async (chunkId, scope, browse) => {
@@ -827,6 +846,14 @@ export function dataLayerFromClient(
           },
         }
       : {}),
+  };
+}
+
+function taxonomyOps(get: AssetFetch): Pick<ExplorerDataLayer, "ontologySchemes" | "ontologySchemeTree"> {
+  const getJSON = jsonGetFrom(get);
+  return {
+    ontologySchemes: (browse) => getJSON(ontologyPath(browse)).then(schemesFromOntology),
+    ontologySchemeTree: (req, browse) => getJSON(schemeTreePath(req, browse)) as Promise<SchemeTreePage>,
   };
 }
 

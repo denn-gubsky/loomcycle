@@ -122,6 +122,18 @@ export {
 // typing their own wrappers.
 export type { ExplorerDataSource } from "./components/ExplorerRoot";
 export type { NavigatorMode } from "./lib/navigator";
+// RFC HU — the taxonomy navigator's wire shapes, for a host writing its own
+// data layer's ontologySchemes / ontologySchemeTree.
+export { UNPLACED, schemesFromOntology, schemeTreePath } from "./lib/taxonomy";
+export type {
+  TaxonomyScheme,
+  TaxonomySchemes,
+  SchemeTreeRequest,
+  SchemeTreePage,
+  SchemeTreeConcept,
+  SchemeTreeDocument,
+  SchemeTreePlacement,
+} from "./lib/taxonomy";
 
 // Localization (RFC HQ). The bundles are subpath exports —
 // `@loomcycle/explorer/locales/uk`, `…/ru` — and both roots take `locale`,

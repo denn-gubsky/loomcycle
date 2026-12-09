@@ -84,6 +84,10 @@ export default function PathTreeView() {
           onStopped={() => ctx.onChanged?.()}
         />
       )}
+      // The `taxonomy` navigator (RFC HU): the tenant scope's documents by the
+      // concept schemes of the tenant ontology, read over the same cookie
+      // transport (GET /v1/_ontology, /v1/_ontology/schemes/tree).
+      taxonomy
       renderNavigator={(ctx) => (
         <Suspense fallback={<div className="empty">{t("knowledge.paths.loadingStars")}</div>}>
           <UniverseNavigatorPane ctx={ctx} fetchFn={cookieFetch} />

@@ -382,6 +382,144 @@
   display: flex;
   flex-direction: column;
 }
+.loomcycle-explorer .paths-scope button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* RFC HU — the taxonomy navigator: the scheme line, the concept tree, and
+   the chosen concept's documents under it. Kept in step with web's
+   styles.css. */
+.loomcycle-explorer .paths-taxonomy {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.loomcycle-explorer .paths-taxonomy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.loomcycle-explorer .paths-taxonomy-scheme {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 26px;
+}
+.loomcycle-explorer .paths-taxonomy-proposed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-soft);
+  font-size: var(--ex-text-meta);
+  white-space: nowrap;
+}
+.loomcycle-explorer .paths-taxonomy-tree {
+  flex: 1 1 50%;
+  min-height: 80px;
+  overflow: auto;
+  padding: 8px 10px;
+}
+.loomcycle-explorer .paths-taxonomy-unplaced .etree-name {
+  color: var(--fg-soft);
+}
+.loomcycle-explorer .etree-row.paths-taxonomy-retired .etree-name {
+  color: var(--fg-soft);
+  text-decoration: line-through;
+}
+.loomcycle-explorer .paths-taxonomy-docs {
+  flex: 1 1 50%;
+  min-height: 80px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+.loomcycle-explorer .paths-taxonomy-docs-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: var(--lc-text-sm);
+}
+.loomcycle-explorer .paths-taxonomy-docs-counts {
+  color: var(--fg-soft);
+  font-size: var(--ex-text-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.loomcycle-explorer .paths-taxonomy-doclist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.loomcycle-explorer .paths-taxonomy-doc {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.loomcycle-explorer .paths-taxonomy-doc:hover {
+  background-color: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.loomcycle-explorer .paths-taxonomy-doc.current {
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.loomcycle-explorer .paths-taxonomy-doc-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.loomcycle-explorer .paths-taxonomy-doc-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+/* A placement no one has accepted yet: the running color, like a proposal. */
+.loomcycle-explorer .paths-taxonomy-doc-proposed {
+  padding: 0 5px;
+  border: 1px dashed var(--running);
+  border-radius: 3px;
+  color: var(--running);
+  font-size: var(--ex-text-meta);
+  white-space: nowrap;
+}
+.loomcycle-explorer .paths-taxonomy-doc-path,
+.loomcycle-explorer .paths-taxonomy-doc-brief,
+.loomcycle-explorer .paths-taxonomy-doc-also {
+  display: block;
+  margin: 2px 0 0 22px;
+  color: var(--fg-soft);
+  font-size: var(--ex-text-meta);
+  overflow-wrap: anywhere;
+}
+.loomcycle-explorer .paths-taxonomy-doc-also code + code {
+  margin-left: 4px;
+}
+.loomcycle-explorer .paths-taxonomy-note {
+  margin: 4px 0;
+  color: var(--fg-soft);
+  font-size: var(--ex-text-meta);
+}
+.loomcycle-explorer .paths-taxonomy-err {
+  margin: 4px 0;
+  color: var(--failed);
+  font-size: var(--lc-text-sm);
+}
+.loomcycle-explorer .paths-taxonomy-more,
+.loomcycle-explorer .paths-taxonomy-retry {
+  margin: 4px 0;
+}
 .loomcycle-explorer .paths-err {
   margin: 0;
   padding: 8px 12px;
