@@ -202,6 +202,8 @@ import type {
   CreatedPasswordReset,
   GateIdentitiesResponse,
   GateTenantStatus,
+  GateUserGroupsResponse,
+  GateUserGroupChange,
   RunnableAgentsResponse,
   LLMChatOptions,
   LLMChatResponse,
@@ -2817,6 +2819,68 @@ export class LoomcycleClient {
       this.ctx,
       this.aclPath(`/v1/_authgate/${encodeURIComponent(gate)}/tenant-status`, opts?.tenant),
       opts,
+    );
+  }
+
+  /** A user's memberships among the gate's `manager_groups`
+   *  (`GET /v1/_authgate/{gate}/users/{subject}/groups`, RFC HT D6) — for a
+   *  website reconciling its roles. Names no other group. */
+  async listGateUserGroups(
+    gate: string,
+    subject: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<GateUserGroupsResponse> {
+    return jsonFetch<GateUserGroupsResponse>(
+      this.ctx,
+      this.aclPath(
+        `/v1/_authgate/${encodeURIComponent(gate)}/users/${encodeURIComponent(subject)}/groups`,
+        opts?.tenant,
+      ),
+      opts,
+    );
+  }
+
+  /** Add a user to one of the gate's `manager_groups`
+   *  (`PUT /v1/_authgate/{gate}/users/{subject}/groups/{group}`, RFC HT D6).
+   *  Idempotent: `changed` is false when it was already a member. 403
+   *  `beyond_floor` for a group the gate does not list, 409
+   *  `manager_group_not_inert`, and for an `auth:manage` caller 403
+   *  `target_beyond_floor` for a user above the gate's floor. */
+  async addGateUserGroup(
+    gate: string,
+    subject: string,
+    group: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<GateUserGroupChange> {
+    return putJSON<GateUserGroupChange>(
+      this.ctx,
+      this.gateUserGroupPath(gate, subject, group, opts?.tenant),
+      undefined,
+      { signal: opts?.signal },
+    );
+  }
+
+  /** Remove a user from one of the gate's `manager_groups`
+   *  (`DELETE /v1/_authgate/{gate}/users/{subject}/groups/{group}`, RFC HT
+   *  D6). Idempotent: `changed` is false when it was not a member. Refused as
+   *  {@link addGateUserGroup} is. */
+  async removeGateUserGroup(
+    gate: string,
+    subject: string,
+    group: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<GateUserGroupChange> {
+    return deleteJSON<GateUserGroupChange>(
+      this.ctx,
+      this.gateUserGroupPath(gate, subject, group, opts?.tenant),
+      { signal: opts?.signal },
+    );
+  }
+
+  private gateUserGroupPath(gate: string, subject: string, group: string, tenant?: string): string {
+    return this.aclPath(
+      `/v1/_authgate/${encodeURIComponent(gate)}/users/${encodeURIComponent(subject)}/groups/${encodeURIComponent(group)}`,
+      tenant,
     );
   }
 

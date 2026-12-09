@@ -428,7 +428,15 @@ func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, 
 		}
 	}()
 	made := map[string]bool{}
+	managed := s.managerGroupsOf(nil)
 	for _, c := range plan.Create {
+		if managed[c.Name] {
+			// RFC HT D5: a group the provider made would carry an
+			// external_id, which a manager group may not; its members are
+			// then not added below either (groupStillGates).
+			slog.WarnContext(ctx, "auth: a group sync did not create a group named like a manager group", "gate", g.Name, "tenant", tenant, "group", c.Name)
+			continue
+		}
 		row := store.GroupRow{TenantID: c.TenantID, Name: c.Name, ExternalID: c.ExternalID, Description: c.Description, CreatedBy: c.CreatedBy}
 		ok, err := s.store.GroupCreate(ctx, row)
 		if err != nil {

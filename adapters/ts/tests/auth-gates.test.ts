@@ -211,3 +211,38 @@ describe("getGateTenantStatus", () => {
     expect(init.method).toBe("GET");
   });
 });
+
+describe("manager groups (RFC HT D6)", () => {
+  const change = { tenant_id: "acme", subject: "bob", gate: "staff", group: "kb-editors", member: true, changed: true };
+
+  it("GETs a user's manager-group memberships", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ tenant_id: "acme", subject: "bob", gate: "staff", groups: ["kb-editors"] }),
+    ]);
+    const resp = await client.listGateUserGroups("staff", "bob", { tenant: "acme" });
+    expect(resp.groups).toEqual(["kb-editors"]);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(`${BASE}/v1/_authgate/staff/users/bob/groups?tenant=acme`);
+    expect(init.method).toBe("GET");
+  });
+
+  it("PUTs an add with no body", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse(change)]);
+    const resp = await client.addGateUserGroup("staff", "bob", "kb-editors", { tenant: "acme" });
+    expect(resp.changed).toBe(true);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(`${BASE}/v1/_authgate/staff/users/bob/groups/kb-editors?tenant=acme`);
+    expect(init.method).toBe("PUT");
+    expect(init.body).toBeUndefined();
+  });
+
+  it("DELETEs a removal and returns the change", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ ...change, member: false, changed: false })]);
+    const resp = await client.removeGateUserGroup("staff", "a/b", "kb-editors");
+    expect(resp.member).toBe(false);
+    expect(resp.changed).toBe(false);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(`${BASE}/v1/_authgate/staff/users/a%2Fb/groups/kb-editors`);
+    expect(init.method).toBe("DELETE");
+  });
+});

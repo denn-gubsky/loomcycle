@@ -3940,6 +3940,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("PATCH /v1/_authgate/{gate}/logins/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthgateRenameLogin))))
 	mux.Handle("GET /v1/_authgate/{gate}/identities", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthgateListIdentities))))
 	mux.Handle("GET /v1/_authgate/{gate}/tenant-status", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthgateTenantStatus))))
+	// RFC HT P2: manager_groups memberships (authgate_manager_groups.go).
+	mux.Handle("GET /v1/_authgate/{gate}/users/{subject}/groups", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthgateUserGroupsList))))
+	mux.Handle("PUT /v1/_authgate/{gate}/users/{subject}/groups/{group}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthgateUserGroupAdd))))
+	mux.Handle("DELETE /v1/_authgate/{gate}/users/{subject}/groups/{group}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthgateUserGroupRemove))))
 	// RFC FA P6: inbound SCIM 2.0 (scim.go) through the kind: scim gate.
 	// Reserved to a scim:provision token (scopeGate), which acts in its own
 	// token's tenant only.

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // RFC FA: how people sign in to the Web UI.
@@ -134,7 +136,13 @@ type AuthGateConfig struct {
 	// accounts (loomcycle.cloud). Default false.
 	ManagerMayRecoverOwners bool                  `yaml:"manager_may_recover_owners,omitempty"`
 	Invites                 AuthGateInvitesConfig `yaml:"invites,omitempty"`
-	Resets                  AuthGateResetsConfig  `yaml:"resets,omitempty"`
+	// ManagerGroups are the groups the gate's auth:manage credential may add
+	// a floor user to and remove one from (RFC HT D4). Each must be inert —
+	// no binding names it, no nesting, no external_id (D5) — so being in one
+	// matters only through an except_groups entry naming it. Empty (the
+	// default) is today's behaviour.
+	ManagerGroups []string             `yaml:"manager_groups,omitempty"`
+	Resets        AuthGateResetsConfig `yaml:"resets,omitempty"`
 	// AllowedReturnTo are the absolute URLs (https, or http on loopback) a
 	// redemption may send the browser to besides this server's own paths.
 	AllowedReturnTo []string               `yaml:"allowed_return_to,omitempty"`
@@ -255,6 +263,9 @@ type AuthPasswordGate struct {
 	// NewUserStatus is the status a website's invite creates a user with:
 	// "active" or "pending" (never "").
 	NewUserStatus string
+	// ManagerGroups are the validated manager_groups (RFC HT D4): trimmed,
+	// de-duplicated, nil when none.
+	ManagerGroups []string
 }
 
 // AuthPolicy is the resolved `auth:` block. Its zero value is token mode with
@@ -600,7 +611,7 @@ func resolveAuth(c *Config) error {
 		if kind == AuthGateKindOAuth {
 			if hasPasswordOnlyKeys(g) {
 				return fmt.Errorf("auth.gates.%s: the password gate's keys (require_mfa, invites, resets, password, "+
-					"new_user, manager_may_recover_owners) do not apply to kind: oauth; use identity_map.new_user", name)
+					"new_user, manager_may_recover_owners, manager_groups) do not apply to kind: oauth; use identity_map.new_user", name)
 			}
 			if oauth, err = resolveOAuthGate(c, name, g); err != nil {
 				return err
@@ -612,7 +623,7 @@ func resolveAuth(c *Config) error {
 		if kind == AuthGateKindOIDC {
 			if hasPasswordOnlyKeys(g) {
 				return fmt.Errorf("auth.gates.%s: the password gate's keys (require_mfa, invites, resets, password, "+
-					"new_user, manager_may_recover_owners) do not apply to kind: oidc; use identity_map.new_user", name)
+					"new_user, manager_may_recover_owners, manager_groups) do not apply to kind: oidc; use identity_map.new_user", name)
 			}
 			if oidc, err = resolveOIDCGate(c, name, g); err != nil {
 				return err
@@ -639,7 +650,7 @@ func resolveAuth(c *Config) error {
 		if kind == AuthGateKindExternal {
 			if hasPasswordOnlyKeys(g) {
 				return fmt.Errorf("auth.gates.%s: the password gate's keys (require_mfa, invites, resets, password, "+
-					"new_user, manager_may_recover_owners) do not apply to kind: external; use identity_map.new_user", name)
+					"new_user, manager_may_recover_owners, manager_groups) do not apply to kind: external; use identity_map.new_user", name)
 			}
 			if idm, err = resolveIdentityMap(name, g.IdentityMap, p.NewUserFloor(), g.Trusted); err != nil {
 				return err
@@ -669,7 +680,7 @@ func resolveAuth(c *Config) error {
 			}
 		case kind != AuthGateKindOIDC && kind != AuthGateKindOAuth && kind != AuthGateKindExternal && kind != AuthGateKindSCIM && hasPasswordKeys(g):
 			return fmt.Errorf("auth.gates.%s: the password gate's keys (trusted, require_mfa, invites, resets, "+
-				"allowed_return_to, password, new_user, manager_may_recover_owners) apply only to kind: password", name)
+				"allowed_return_to, password, new_user, manager_may_recover_owners, manager_groups) apply only to kind: password", name)
 		}
 		var scim *AuthSCIMGate
 		if kind == AuthGateKindSCIM {
@@ -755,13 +766,13 @@ func resolveAuth(c *Config) error {
 func hasPasswordOnlyKeys(g AuthGateConfig) bool {
 	return g.RequireMFA != nil || g.ManagerMayRecoverOwners || g.Invites != (AuthGateInvitesConfig{}) ||
 		g.Resets != (AuthGateResetsConfig{}) || g.Password != (AuthGatePasswordConfig{}) ||
-		g.NewUser != (AuthGateNewUserConfig{})
+		g.NewUser != (AuthGateNewUserConfig{}) || len(g.ManagerGroups) > 0
 }
 
 func hasPasswordKeys(g AuthGateConfig) bool {
 	return g.Trusted || g.RequireMFA != nil || g.ManagerMayRecoverOwners || g.Invites != (AuthGateInvitesConfig{}) ||
 		g.Resets != (AuthGateResetsConfig{}) || len(g.AllowedReturnTo) > 0 || g.Password != (AuthGatePasswordConfig{}) ||
-		g.NewUser != (AuthGateNewUserConfig{})
+		g.NewUser != (AuthGateNewUserConfig{}) || len(g.ManagerGroups) > 0
 }
 
 // resolvePasswordGate validates one kind: password gate. A password gate
@@ -854,7 +865,29 @@ func resolvePasswordGate(c *Config, name string, g AuthGateConfig, strict bool) 
 			}
 		}
 	}
+	if pw.ManagerGroups, err = resolveManagerGroups(where, g.ManagerGroups); err != nil {
+		return nil, err
+	}
 	return pw, nil
+}
+
+// resolveManagerGroups validates a password gate's manager_groups (RFC HT
+// D4): at most authz.MaxExceptGroups valid group names, de-duplicated.
+func resolveManagerGroups(where string, names []string) ([]string, error) {
+	var out []string
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if !authz.ValidName(n) {
+			return nil, fmt.Errorf("%s.manager_groups: %q is not a valid group name", where, n)
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	if len(out) > authz.MaxExceptGroups {
+		return nil, fmt.Errorf("%s.manager_groups: at most %d groups, got %d", where, authz.MaxExceptGroups, len(out))
+	}
+	return out, nil
 }
 
 // proxyPrefixes validates a list of proxy CIDRs or bare addresses

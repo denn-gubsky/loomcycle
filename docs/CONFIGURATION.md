@@ -2282,6 +2282,7 @@ auth:
       password: { denylist_file: /etc/loomcycle/denylist.txt, max_failures: 10, lockout_minutes: 15 }
       new_user: { access_mode: isolated, groups: [everyone, new-users], status: active }   # the provisioning floor (these are the defaults)
       manager_may_recover_owners: false
+      manager_groups: []            # groups the website may give a user (RFC HT, below)
 ```
 
 A password gate needs **`LOOMCYCLE_SECRET_KEY`** (the password pepper and the key that seals authenticator secrets derive from it) and **`LOOMCYCLE_PUBLIC_URL`** (invite and reset links are built from it); without either the config fails to load, so `loomcycle validate` reports it. A password gate is an interactive gate, so strict mode may list it alone.
@@ -2317,10 +2318,11 @@ A password gate needs **`LOOMCYCLE_SECRET_KEY`** (the password pepper and the ke
 | `PATCH logins/{subject} {login}` | Renames the login. |
 | `GET identities?subject=` | The user's logins at every gate, and whether it has a password and an authenticator. |
 | `GET tenant-status?tenant=` | `has_users`, `bootstrapped` (ever had a user) and `bootstrap_invite_live` — what a website needs for an owner bootstrap. |
+| `GET users/{subject}/groups`, `PUT`/`DELETE users/{subject}/groups/{group}` | The user's memberships among the gate's `manager_groups`; add or remove one. See [Groups a website may give](#groups-a-website-may-give--manager_groups-rfc-ht). |
 
-**Who may call.** A `substrate:tenant` operator for its own tenant (`tenant` defaults to it; another is `403 tenant_mismatch`); an admin for any tenant; and an **`auth:manage`** token — a website's user-management credential, minted alone (`scopes: ["auth:manage"]`), which reaches only these routes and the `/v1/_users` list, create, update and delete, in any tenant it names with `tenant` / `?tenant=` (it must name one), and nothing else: no runs, no data, no whoami, no token minting, no groups or ACLs, no gRPC.
+**Who may call.** A `substrate:tenant` operator for its own tenant (`tenant` defaults to it; another is `403 tenant_mismatch`); an admin for any tenant; and an **`auth:manage`** token — a website's user-management credential, minted alone (`scopes: ["auth:manage"]`), which reaches only these routes and the `/v1/_users` list, create, update and delete, in any tenant it names with `tenant` / `?tenant=` (it must name one), and nothing else: no runs, no data, no whoami, no token minting, no groups or ACLs (beyond the gate's `manager_groups`), no gRPC.
 
-**The floor.** What a user the gate provisions gets unasked is `new_user` (default `isolated` in `[everyone, new-users]`). On a gate that is not `trusted`, an invite may grant no more. A user is **above the floor** when its access mode is higher, it is in any other group (stored or config-declared, directly or through nesting), an access-control binding applies to it other than tenant-wide ones and those on the floor groups, or it holds a token with a scope the floor does not grant; a store error counts as above. What an `auth:manage` token may do:
+**The floor.** What a user the gate provisions gets unasked is `new_user` (default `isolated` in `[everyone, new-users]`). On a gate that is not `trusted`, an invite may grant no more, besides the gate's `manager_groups`. A user is **above the floor** when its access mode is higher, it is in any other group (stored or config-declared, directly or through nesting; a gate's `manager_groups` excepted), an access-control binding applies to it other than tenant-wide ones and those on the floor groups, or it holds a token with a scope the floor does not grant; a store error counts as above. What an `auth:manage` token may do:
 
 | Action | Floor user | Above the floor | Above, with `manager_may_recover_owners: true` |
 |---|---|---|---|
@@ -2329,17 +2331,55 @@ A password gate needs **`LOOMCYCLE_SECRET_KEY`** (the password pepper and the ke
 | Attach a password (invite with `subject`) | yes | refused | yes, if the user has no login or password at the gate yet (audited `auth_recovery`) |
 | Reset link | yes | refused | yes (audited `auth_recovery`) |
 | Delete, disable, re-enable, change `access_mode`, remove the password, rename the login | yes (`access_mode` never raised) | refused | refused |
+| Add to or remove from a manager group | yes | refused | refused |
 | Change `display_name` | yes | yes | yes |
 
 Refusals are `403 target_beyond_floor`, audited `auth_manage_refused`. A link an `auth:manage` token issued is checked against the floor **again when it is used**, and any write that raises the user's authority (a group membership, a binding on it or its token, `access_mode: tenant`, a new token) revokes it at once. **`manager_may_recover_owners` makes the website's credential able to take over any owner's account** — the website then owns the accounts, which is loomcycle.cloud's trust model; keep it `false` everywhere else. Deleting every user of a tenant does not re-open its bootstrap: a tenant that ever had a user stays marked, and the marker travels in snapshots.
 
 **Person-facing routes** (loomcycle's own pages call them; each is same-origin with `X-Loomcycle-UI: 1`): `POST /v1/_auth/complete/{gate}` (sign in: `login`, `password`, `otp`), `POST /v1/_auth/invite/info` and `POST /v1/_auth/invite`, `POST /v1/_auth/reset/info` and `POST /v1/_auth/reset`, and on a password session `GET /v1/_auth/account`, `POST /v1/_auth/password`, `POST /v1/_auth/totp/begin`, `POST /v1/_auth/totp/confirm`, `DELETE /v1/_auth/totp` — each change re-asks the current password (and code). The pages are `/ui/login`, `/ui/invite`, `/ui/reset` and `/ui/account`.
 
-**Audit** (with `LOOMCYCLE_AUDIT_LOG_PATH`): `auth_invite_created`, `auth_invite_revoked`, `auth_invite_redeemed`, `auth_reset_issued`, `auth_password_set`, `auth_credential_removed`, `auth_login_renamed`, `auth_totp_enrolled`, `auth_totp_removed`, `auth_login_locked`, `auth_manage_refused`, `auth_manage_recovery`, `auth_owner_bound`, besides the sign-in events above — with the gate, tenant, subject and caller, never a code, link or password. Dead invites and resets are deleted a week after they stop working; idle throttle counters hourly.
+**Audit** (with `LOOMCYCLE_AUDIT_LOG_PATH`): `auth_invite_created`, `auth_invite_revoked`, `auth_invite_redeemed`, `auth_reset_issued`, `auth_password_set`, `auth_credential_removed`, `auth_login_renamed`, `auth_totp_enrolled`, `auth_totp_removed`, `auth_login_locked`, `auth_manage_refused`, `auth_manage_recovery`, `auth_owner_bound`, `auth_manage_group_added`, `auth_manage_group_removed`, besides the sign-in events above — with the gate, tenant, subject and caller, never a code, link or password. Dead invites and resets are deleted a week after they stop working; idle throttle counters hourly.
 
 #### Invite and reset links for an app — `app`
 
 `POST invites` and `POST resets` take an optional **`app`**: the id of an app client (`auth.clients` or a ClientDef) that serves the link's tenant. The link then names it in its query — `/ui/invite?app=<id>#lci_…`, `/ui/reset?app=<id>#lcr_…`, the code still in the fragment — and the page shows that app's name, and for a config client with `branding` its logo and accent (see **Branding** under App sign-in). An unknown id and a client of another tenant are the same `400 invalid_app`. Nothing is stored: the page reads `app` from its own address and sends it with `POST /v1/_auth/invite/info` or `/v1/_auth/reset/info`, which answer the app's public `app` block (`label`, `logo_url`, `accent`) when the client serves the link's tenant, and nothing otherwise — never a refusal, so an edited link only loses its branding. Where the person lands after an invite is still `return_to`; a reset has no `return_to` and lands on the Web UI. The TypeScript client sends it as `CreateInviteBody.app` and `createPasswordReset(gate, subject, { app })`.
+
+#### Groups a website may give — `manager_groups` (RFC HT)
+
+A password gate may list groups its `auth:manage` credential (a website) may add a user to and remove one from, so the website can keep a loomcycle group in step with a role of its own:
+
+```yaml
+auth:
+  gates:
+    staff:
+      kind: password
+      new_user: { access_mode: tenant, groups: [everyone, new-users] }
+      manager_groups: [kb-editors]
+acls:
+  kb-closed:
+    rules:
+      - { effect: deny, actions: [read], resources: ["document:tenant:/kb/closed/**"] }
+acl_bindings:
+  - { acl: kb-closed, tenant_wide: true, tenant: acme, except_groups: [kb-editors] }
+```
+
+Every member of `acme` is denied `/kb/closed/**` except those in `kb-editors`, and the website moves people in and out of `kb-editors` with its manager token. (`kb-editors` itself must exist in the tenant; a manager never creates a group.)
+
+| Route (`/v1/_authgate/{gate}/…`, `?tenant=`) | Does |
+|---|---|
+| `GET users/{subject}/groups` | The user's memberships among the gate's `manager_groups` → `{tenant_id, subject, gate, groups}`; no other group. |
+| `PUT users/{subject}/groups/{group}` | Adds the user → `{…, group, member: true, changed}`. Idempotent. |
+| `DELETE users/{subject}/groups/{group}` | Removes the user → `{…, member: false, changed}`. Idempotent. |
+
+- **Who.** The gate's `auth:manage` token, a tenant operator in its own tenant, an admin. For every caller the group must be one of **this** gate's `manager_groups` (`403 beyond_floor`), exist (`404 group_not_found`) and be inert (below); the user must exist (`404 user_not_found`) and not be erased (`409 user_erased`). An `auth:manage` caller acts only on a user at the gate's floor (`403 target_beyond_floor`). The user need not have a login at this gate: any user of the tenant at the gate's floor will do, whichever gate provisioned it. The manager token reaches nothing more: `/v1/_groups` stays closed to it.
+- **A manager group must be inert.** No binding names it (other than in an `except_groups` entry), it is in no group and holds none, and it has no `external_id`. Its only effect is then through an exemption, which only lifts a deny an operator made liftable. A yaml group or binding that breaks this fails the load (`manager_group_not_inert`); a grant of a group that is not inert — through these routes, an invite, or an invite's redemption — is refused (`409 manager_group_not_inert`); and while a group is listed, binding a list to it, nesting it either way or giving it an `external_id` is refused on every transport (`409 group_is_manager_group`), and an identity provider's group sync does not create a group of its name. A stored violation (one written before the group was listed) is logged at boot and refused at every grant.
+- **Not asked as a join.** Adding a member to a group an exemption names ordinarily asks `retire def:acl/<list>` of the caller; these routes do not: the gate's `manager_groups` is the operator's authorization.
+- **The floor tolerates it.** Being in a manager group does not put a user above the floor, so the website can still block, reset, delete or demote a user it gave the group to, and take the group away. On the gate's routes the gate's own `manager_groups` count; on the gate-less `/v1/_users` routes, every password gate's. A binding on a manager group, or a group it nests in, still counts.
+- **Invites.** `POST invites` may name the gate's manager groups beside the floor's groups; any other group is still `403 beyond_floor` on an untrusted gate. A website's invite is checked again when it is redeemed: a group no longer listed, or no longer inert, refuses the redemption as the floor re-check does (the invite is revoked, the link reads as invalid, audited `auth_manage_refused`).
+- **What it gives the website.** Whoever holds the manager token can invite an account it controls into a manager group and read what the group is exempt for — that is what assigning the role means. It is bounded by the groups an operator listed and the denies an operator made liftable for them; `new_user.status: pending` puts an operator's approval between a website's invite and a working account.
+- **Audit:** `auth_manage_group_added` and `auth_manage_group_removed` (gate, tenant, subject, the group in `target_name`, and the caller with its token suffix), recorded before the change; a no-op writes none.
+- At most 16 names, each a valid group name; only on `kind: password`.
+- The TypeScript client has `listGateUserGroups`, `addGateUserGroup` and `removeGateUserGroup`.
 
 ### OAuth gate — `kind: oauth` (RFC FA P5)
 

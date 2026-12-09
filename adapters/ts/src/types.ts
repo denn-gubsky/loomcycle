@@ -3790,6 +3790,27 @@ export interface GateTenantStatus {
   bootstrap_invite_live: boolean;
 }
 
+/** GET /v1/_authgate/{gate}/users/{subject}/groups (RFC HT D6): the user's
+ *  memberships among the gate's `manager_groups`, sorted. */
+export interface GateUserGroupsResponse {
+  tenant_id: string;
+  subject: string;
+  gate: string;
+  groups: string[];
+}
+
+/** PUT / DELETE /v1/_authgate/{gate}/users/{subject}/groups/{group} (RFC HT
+ *  D6). `member` is the membership after the call; `changed` is false when
+ *  it already was (both routes are idempotent). */
+export interface GateUserGroupChange {
+  tenant_id: string;
+  subject: string;
+  gate: string;
+  group: string;
+  member: boolean;
+  changed: boolean;
+}
+
 // ---- RFC BY: runnable-agent discovery (v1.51.0+) ----
 
 /** One entry in the runnable-agent catalog — the name to run + its tier.

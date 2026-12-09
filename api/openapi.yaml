@@ -3079,6 +3079,65 @@ paths:
                   has_users: { type: boolean }
                   bootstrapped: { type: boolean, description: The tenant has ever had a user; an owner bootstrap needs false. }
                   bootstrap_invite_live: { type: boolean }
+  /v1/_authgate/{gate}/users/{subject}/groups:
+    parameters:
+      - { $ref: "#/components/parameters/Gate" }
+      - { name: subject, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [authgate]
+      summary: The user's memberships among the gate's manager_groups (RFC HT D6).
+      operationId: listAuthgateUserGroups
+      parameters:
+        - { $ref: "#/components/parameters/TenantQuery" }
+      responses:
+        "200":
+          description: The manager groups the user is in, sorted; no other group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthgateUserGroups" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/_authgate/{gate}/users/{subject}/groups/{group}:
+    parameters:
+      - { $ref: "#/components/parameters/Gate" }
+      - { name: subject, in: path, required: true, schema: { type: string } }
+      - { name: group, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [authgate]
+      summary: Add the user to one of the gate's manager_groups (RFC HT D6). Idempotent.
+      description: |
+        The group must be in the gate's `manager_groups` (403 `beyond_floor`),
+        exist (404 `group_not_found`) and be inert — no binding on it, no
+        nesting, no external_id (409 `manager_group_not_inert`). An
+        `auth:manage` caller acts only on a user at the gate's floor (403
+        `target_beyond_floor`). Audited as `auth_manage_group_added`.
+      operationId: addAuthgateUserGroup
+      parameters:
+        - { $ref: "#/components/parameters/TenantQuery" }
+      responses:
+        "200":
+          description: The membership; `changed` is false when it already held.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthgateUserGroupChange" }
+        "403": { description: "`beyond_floor` or `target_beyond_floor`." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`manager_group_not_inert` or `user_erased`." }
+    delete:
+      tags: [authgate]
+      summary: Remove the user from one of the gate's manager_groups (RFC HT D6). Idempotent.
+      description: Refused as the add is. Audited as `auth_manage_group_removed`.
+      operationId: removeAuthgateUserGroup
+      parameters:
+        - { $ref: "#/components/parameters/TenantQuery" }
+      responses:
+        "200":
+          description: The membership; `changed` is false when it did not hold.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthgateUserGroupChange" }
+        "403": { description: "`beyond_floor` or `target_beyond_floor`." }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "`manager_group_not_inert` or `user_erased`." }
   /v1/_auth/login/{gate}:
     get:
       tags: [auth]
@@ -3780,6 +3839,24 @@ components:
         reset_id: { type: string }
         url: { type: string, format: uri }
         expires_at: { type: string, format: date-time }
+    AuthgateUserGroups:
+      description: A user's memberships among a password gate's manager_groups (RFC HT D6).
+      type: object
+      properties:
+        tenant_id: { type: string }
+        subject: { type: string }
+        gate: { type: string }
+        groups: { type: array, items: { type: string } }
+    AuthgateUserGroupChange:
+      description: The outcome of adding or removing a manager-group membership (RFC HT D6).
+      type: object
+      properties:
+        tenant_id: { type: string }
+        subject: { type: string }
+        gate: { type: string }
+        group: { type: string }
+        member: { type: boolean, description: The membership after the call. }
+        changed: { type: boolean, description: False when the call changed nothing. }
       required: [url, expires_at]
     ForbiddenError:
       description: A 403. `required_scope` is present when `code` is `insufficient_scope`.

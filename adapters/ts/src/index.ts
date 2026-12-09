@@ -45,6 +45,9 @@
  *     renameGateLogin(gate, subject, login, opts?): Promise<{subject, login}>
  *     listGateIdentities(gate, subject, opts?): Promise<GateIdentitiesResponse>
  *     getGateTenantStatus(gate, opts?): Promise<GateTenantStatus>
+ *     listGateUserGroups(gate, subject, opts?): Promise<GateUserGroupsResponse>   // RFC HT manager groups
+ *     addGateUserGroup(gate, subject, group, opts?): Promise<GateUserGroupChange>
+ *     removeGateUserGroup(gate, subject, group, opts?): Promise<GateUserGroupChange>
  *     runnableAgents(opts?): Promise<RunnableAgentsResponse>    // RFC BY (v1.51.0) — agents I can run
  *     whoami(): Promise<WhoamiResponse>               // RFC L principal (v0.17.0)
  *
@@ -391,6 +394,8 @@ export type {
   GateIdentity,
   GateIdentitiesResponse,
   GateTenantStatus,
+  GateUserGroupsResponse,
+  GateUserGroupChange,
   // RFC BY: runnable-agent discovery (v1.51.0+)
   RunnableAgent,
   RunnableAgentsResponse,
