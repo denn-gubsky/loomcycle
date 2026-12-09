@@ -2,6 +2,21 @@
 
 The loomcycle Document and Path explorer as a React component set.
 
+## Taxonomy view
+
+`<PathExplorer taxonomy />` adds a `taxonomy` navigator beside `tree` (and
+`stars`, when a host fills `renderNavigator`): the tenant scope's documents by
+the concept schemes of the tenant ontology. Pick a scheme, open its concepts one
+level at a time, each with the number of documents below it, and pick a concept
+to list the documents placed directly on it. `(unplaced)` lists the documents
+the scheme places under no concept, and "show proposed" adds placements nobody
+has accepted yet. A document opens in the same viewer as the tree.
+
+It reads `GET /v1/_ontology` and `GET /v1/_ontology/schemes/tree`, so it needs a
+runtime that serves the second route, and a `connection` (a custom data layer
+supplies `ontologySchemes` and `ontologySchemeTree` itself). It is off unless
+the prop is set.
+
 ## Images in Markdown
 
 Chunk bodies are written by whoever can write a document, so the explorer does
