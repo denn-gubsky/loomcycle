@@ -2617,6 +2617,12 @@ func (s *Server) volumeDefPolicyForAgent(agentDef config.AgentDef) tools.VolumeD
 	return tools.VolumeDefPolicyValue{Scopes: agentDef.VolumeDefScopes}
 }
 
+// designDefPolicyForAgent is the agent's DesignSystemDef write grant (RFC HM
+// Amendment 4 §A4.9). Default-deny: empty DesignDefScopes → no writes.
+func (s *Server) designDefPolicyForAgent(agentDef config.AgentDef) tools.DesignDefPolicyValue {
+	return tools.DesignDefPolicyValue{Scopes: agentDef.DesignDefScopes}
+}
+
 // runPromptProvenance captures the per-run metadata that fed into
 // the resolved system prompt. Used as the payload sidecar on the
 // v0.9.x `system_prompt` event so an operator inspecting the run

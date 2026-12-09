@@ -484,6 +484,10 @@ type SubstrateAgentDef struct {
 	// F40 closure, so a runtime-authored ensemble launcher's volume
 	// authority survives the round-trip instead of defaulting to deny.
 	VolumeDefScopes []string `json:"volume_def_scopes,omitempty"`
+	// DesignDefScopes (RFC HM Amendment 4 §A4.9) — the stored-design slice
+	// of the F40 closure: a runtime-authored agent's design authority
+	// survives the round-trip instead of defaulting to deny.
+	DesignDefScopes []string `json:"design_def_scopes,omitempty"`
 	// AllowOverrides mirrors config.AgentDef.AllowOverrides. Kept in sync with
 	// builtin.mergedDef: a lock that did not survive the read would come back
 	// open.
@@ -585,6 +589,7 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		A2AServerCardDefScopes: def.A2AServerCardDefScopes,
 		A2AAgentDefScopes:      def.A2AAgentDefScopes,
 		VolumeDefScopes:        def.VolumeDefScopes,
+		DesignDefScopes:        def.DesignDefScopes,
 		AllowOverrides:         copyBoolPtr(def.AllowOverrides),
 		EphemeralVolumes:       def.EphemeralVolumes,
 		Retention:              def.Retention,
@@ -663,6 +668,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		A2AServerCardDefScopes: s.A2AServerCardDefScopes,
 		A2AAgentDefScopes:      s.A2AAgentDefScopes,
 		VolumeDefScopes:        s.VolumeDefScopes,
+		DesignDefScopes:        s.DesignDefScopes,
 		AllowOverrides:         copyBoolPtr(s.AllowOverrides),
 		EphemeralVolumes:       s.EphemeralVolumes,
 		Retention:              s.Retention,

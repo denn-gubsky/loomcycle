@@ -7720,6 +7720,10 @@ export interface AgentDefOverlay {
   /** Which volumes this agent may create / delete / purge: `named:<volume>`
    *  or `any`. Default-deny. */
   volume_def_scopes?: string[];
+  /** Which stored FluidUI design systems of its tenant this agent may create /
+   *  fork / retire / promote: `named:<design>` or `any`. Default-deny; reading
+   *  and using a stored design need no grant. */
+  design_def_scopes?: string[];
   [extra: string]: unknown;
 }
 
