@@ -76,3 +76,7 @@ func (s *Store) OutboundDeliveryPurgeFinished(ctx context.Context, before time.T
 func (s *Store) OutboundDeliveryDeleteForUser(ctx context.Context, tenantID, userID string) (int, error) {
 	return sqlshared.OutboundDeliveryDeleteForUser(ctx, s.shared(), tenantID, userID)
 }
+
+func (s *Store) OutboundDeliveryCountForUser(ctx context.Context, tenantID, userID string) (int, error) {
+	return sqlshared.OutboundDeliveryCountForUser(ctx, s.shared(), tenantID, userID)
+}

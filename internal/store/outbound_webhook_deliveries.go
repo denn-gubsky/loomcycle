@@ -147,4 +147,8 @@ type OutboundDeliveryStore interface {
 	// userID), any state, for subject erasure; returns how many. An empty
 	// userID is refused: it would name every run that had no user.
 	OutboundDeliveryDeleteForUser(ctx context.Context, tenantID, userID string) (int, error)
+	// OutboundDeliveryCountForUser is how many rows DeleteForUser would
+	// delete: (tenantID, userID)'s deliveries in any state. An erasure's dry
+	// run and report count with it. An empty userID is refused, as there.
+	OutboundDeliveryCountForUser(ctx context.Context, tenantID, userID string) (int, error)
 }

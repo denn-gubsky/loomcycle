@@ -517,6 +517,16 @@ func testOutboundDeliveryDeleteForUser(t *testing.T, s store.Store) {
 	mk("t1", "od_4", "")
 	mk("t2", "od_5", "alice")
 	settleAs(t, s, odBase.Add(time.Hour), "od_2", store.OutboundDeliveryDelivered, time.Time{})
+	// The count is DeleteForUser's predicate: every state, one tenant.
+	if n, err := s.OutboundDeliveryCountForUser(ctx, "t1", "alice"); err != nil || n != 2 {
+		t.Fatalf("count alice in t1: %d %v, want 2", n, err)
+	}
+	if n, err := s.OutboundDeliveryCountForUser(ctx, "t1", "carol"); err != nil || n != 0 {
+		t.Errorf("count a user with none: %d %v, want 0", n, err)
+	}
+	if _, err := s.OutboundDeliveryCountForUser(ctx, "t1", ""); err == nil {
+		t.Error("an empty user id was counted")
+	}
 	if n, err := s.OutboundDeliveryDeleteForUser(ctx, "t1", "alice"); err != nil || n != 2 {
 		t.Fatalf("delete alice in t1: %d %v", n, err)
 	}
@@ -528,6 +538,9 @@ func testOutboundDeliveryDeleteForUser(t *testing.T, s store.Store) {
 		t.Errorf("t1 left: %v", deliveryIDs(left))
 	}
 	mustGetDelivery(t, s, "t2", "od_5")
+	if n, _ := s.OutboundDeliveryCountForUser(ctx, "t1", "alice"); n != 0 {
+		t.Errorf("count after the delete: %d, want 0", n)
+	}
 }
 
 func testOutboundDeliveryBytes(t *testing.T, s store.Store) {
