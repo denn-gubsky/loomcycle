@@ -2085,6 +2085,10 @@ export interface RunSpec {
      *  the child's own `git_remote` was narrowed to, and is narrowed to again
      *  on resume. Absent: the parent had none. */
     git_remote?: Array<'fetch' | 'push'>;
+    /** The parent run's outbound webhook grant at spawn (RFC HX): the names
+     *  the child's own `webhooks` was narrowed to, and is narrowed to again
+     *  on resume. Absent: the parent had none. */
+    webhooks?: string[];
     /** The parent run's workspace grant at spawn (RFC GW): what the child's
      *  own `workspace` was narrowed to, and is narrowed to again on resume.
      *  Absent: the parent had none. */
@@ -7672,6 +7676,9 @@ export interface AgentDefOverlay {
    *  Held to the author's own grant; a sub-agent may perform an operation
    *  only when its parent run also may. */
   git_remote?: Array<'fetch' | 'push'>;
+  /** The outbound webhooks the agent's runs may call through the `Webhook`
+   *  tool (RFC HX): exact names, no patterns. Absent or empty: none. */
+  webhooks?: string[];
   /** The agent's workspace grant (RFC GW): which operations it may perform
    *  in a workspace, whether it may open workspaces of its own, and the least
    *  isolating engine it accepts. Unset = no workspace access. Held to the
