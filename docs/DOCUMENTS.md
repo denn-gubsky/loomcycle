@@ -2004,13 +2004,35 @@ The fields the runtime writes itself (`RuntimeChunkFields`) are never counted as
 
 A run files at most 10 open proposals, entry and change proposals counted together.
 
-**Merging two classes.** Accepting a retire with `merge_into` merges the class into its survivor; it never just retires it. The plan shows it as `{"op": "merge", "entry": B, "into": A}` with a `class_merge` job block: the rows per step and the identity collisions in every scope. A merge is never risk `none`. Plan it directly on any transport (`into` on HTTP and MCP changes, gRPC `OntologyChange.into`, TS `OntologyMergeChange`, a Python change dict). A relation or instance merge is refused `listed_only`; merge two subjects with `merge_subjects` instead.
+**Merging two classes.** Accepting a retire with `merge_into` merges the class into its survivor; it never just retires it. The plan shows it as `{"op": "merge", "entry": B, "into": A}` with a `class_merge` job block: the rows per step and the identity collisions in every scope. A merge is never risk `none`. Plan it directly on any transport (`into` on HTTP and MCP changes, gRPC `OntologyChange.into`, TS `OntologyMergeChange`, a Python change dict). A relation or instance merge is refused `listed_only`; merge two subjects with `merge_subjects` instead. Two concepts of one scheme merge too, with a `concept_merge` job (see "Merging two concepts of a scheme" below).
 
 The accept, under the plan's fingerprint:
 1. plans the merge again, and refuses it on any collision or an incomplete count (`rename_job_pending`). Merge the colliding subjects first.
 2. retires B. From then on no new row may be typed B, in any scope (`entry_retired`).
 3. runs the job, which moves every stored row from B (and B's former name) to A exactly as a class rename does: types, identity and subject keys (with aliases), ontology mentions, annotations, statistics and classification records. It runs in slices under the `ontology-rename` lease and is resumed like a rename (`GET /v1/_ontology/job`, `POST /v1/_ontology/job/resume`).
 4. finishes. If A has no `@renamed_from`, B's entry is deleted and `@renamed_from B` is written on A, so writes under B resolve to A (`alias: written` on the job). Otherwise B stays as a retired tombstone (`alias: not_written`). Either way the job takes an `apply` release.
+
+#### Merging two concepts of a scheme (RFC HU P3)
+
+Two concepts of one scheme that mean the same thing can be merged: A folds into B. The plan op is the class merge's, `{"op": "merge", "entry": A, "into": B}`, with two concepts' chunk ids. It is planned on any transport, like any other change.
+
+**What a merge does.**
+- A's own placements (its `subject` statements, asserted or proposed) move to B. Each is copied to B, with `attributes.revision_of` naming the original, and the original is expired with reason `merged`. The copy keeps the status, method and ruling. A document already placed on B gets no copy: its statement to A is only expired.
+- A's narrower concepts move under B. They keep their own placements.
+- Every tag at A or under it becomes B's, with the same rest, in the tenant scope and in every user and agent scope (`topics/risk/credit-risk` becomes `topics/reporting/credit-risk`). Classification records' proposed tags move too.
+- A is retired, with `@merged_into <B's chunk id>`. It is never deleted.
+
+A placement whose copy would take a key an expired or rejected statement already holds stays on A. The merge does not overrule a ruling. The plan counts these as `placements_left`.
+
+**What is checked,** when it is planned and again when it is applied. Both are concepts in force of the same scheme, and they differ. B is not under A. Neither A, anything under A, nor B carries `@locked`, and the scheme is neither `@locked` nor `@origin adopted` (refused `entry_locked`). No narrower concept of A has the name of one already under B. A retired concept is refused `entry_retired`.
+
+**The plan.** Besides the usual counts, a concept merge counts `placements` (by status), `placements_already_on_into` (those only expired), `placements_left` and `narrower_concepts`. Its `job` block has kind `concept_merge`, the tag move, and the rows per step: `narrower`, `placements`, then the tag steps per scope. A merge is never risk `none`, so applying one always needs the plan's fingerprint. Run with `run_questions`, the plan treats A as going out of force, as a retire does.
+
+**Applying it.** The operator sends `update_chunk` on A with `merge_into` (B's chunk id) and `plan_fingerprint`, and nothing else to write: `POST /v1/_document`, or the MCP `document` tool. A missing fingerprint is refused `plan_required`, an old one `plan_stale`. It is the operator's only: an agent cannot merge concepts. The answer carries `merge_job`, the job's state.
+
+**The job.** It runs like a class merge's: one ontology job at a time per tenant, resumable, and reported by the job status route. It retires A first, then moves the narrower concepts, re-points the placements, and moves the tags. When it is done it takes an `apply` release. The audit log records `ontology_change_applied` with op `merge`.
+
+**Finding what a merge did.** The job row (kind `concept_merge`, entry A), A's `@merged_into`, the statements expired with `judge_reason` `merged` and `judged_by` the job's id, and the copies, each naming its original in `attributes.revision_of`.
 
 ### Maintain signals on the Health tab (RFC GQ P7.13)
 
