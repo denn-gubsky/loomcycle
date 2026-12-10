@@ -104,6 +104,8 @@ import type {
   MoveOntologySchemeResult,
   CreateOntologySchemeDocumentResult,
   OntologySchemeTreeResult,
+  OntologyPlacementChange,
+  OntologyPlacementsResult,
   AcceptOntologyChangeResult,
   Agent,
   AgentEvent,
@@ -1558,6 +1560,41 @@ export class LoomcycleClient {
     return jsonFetch<OntologySchemeTreeResult>(
       this.ctx,
       `/v1/_ontology/schemes/tree?${q.toString()}`,
+      opts,
+    );
+  }
+
+  /**
+   * Add, remove and move documents' placements under the concepts of one
+   * scheme of the tenant ontology, in bulk (RFC HU P3). `changes` holds 1 to
+   * 500 changes, each `{document_id, add?, remove?}` with a concept's chunk id
+   * or tag; both `add` and `remove` is a move. A placement is a `subject`
+   * statement from the document's root to the concept: an add asserts one
+   * (method manual) or accepts the document's proposed one; a remove expires
+   * a live one (reason `removed`) or rejects a proposed one. Each change is
+   * made or refused on its own, its `outcome` in `results`; `dryRun` answers
+   * the same outcomes and writes nothing. Never a title. Mirrors POST
+   * /v1/_ontology/placements, and the gRPC OntologyPlacements RPC.
+   *
+   * For an admin or a tenant operator only; `tenant` is honored only for an
+   * admin token. A refused call throws with the server's code:
+   * `invalid_body`, `invalid_request` (400), `forbidden` (403),
+   * `scheme_not_found` (404), `ontology_unavailable` (503).
+   */
+  async ontologyPlacements(
+    scheme: string,
+    changes: OntologyPlacementChange[],
+    opts?: { dryRun?: boolean; tenant?: string; signal?: AbortSignal },
+  ): Promise<OntologyPlacementsResult> {
+    const q = opts?.tenant !== undefined
+      ? `?tenant=${encodeURIComponent(opts.tenant)}`
+      : "";
+    const body: Record<string, unknown> = { scheme, changes };
+    if (opts?.dryRun) body.dry_run = true;
+    return postJSON<OntologyPlacementsResult>(
+      this.ctx,
+      `/v1/_ontology/placements${q}`,
+      body,
       opts,
     );
   }
