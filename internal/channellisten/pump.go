@@ -105,6 +105,13 @@ type Options struct {
 	MaxPerRun int
 	// MaxWakesPerMinute bounds the parks a waking channel ends a minute.
 	MaxWakesPerMinute int
+	// MaxWakesPerOwnerTurn bounds the parks waking channels end between two
+	// turns of the run's operator (H-N1): over it, waking messages wait in
+	// their channels until OwnerTurn. 0 = no bound.
+	MaxWakesPerOwnerTurn int
+	// OnWakeCeiling is told once, the first time MaxWakesPerOwnerTurn holds
+	// a wake back after an operator turn. Nil = not told.
+	OnWakeCeiling func()
 	// WakeAllowed reports whether a wake may cost a model call now (the run's
 	// hard token budget, RFC AW). Nil allows.
 	WakeAllowed func() error
@@ -148,6 +155,11 @@ type Pump struct {
 	// hold their place in the bound until settled, so offers made before
 	// any of them is taken cannot pass it together.
 	pendingWakes int
+	// ownerWakes are the wakes the run took since its operator's last turn
+	// (MaxWakesPerOwnerTurn); ceilingTold, whether OnWakeCeiling was told
+	// since then.
+	ownerWakes  int
+	ceilingTold bool
 }
 
 // New returns a pump; Run starts it.
@@ -272,6 +284,22 @@ func (p *Pump) Listening() []Channel {
 		out = append(out, l.Channel)
 	}
 	return out
+}
+
+// OwnerTurn tells the pump the run's operator took a turn: the wakes counted
+// against MaxWakesPerOwnerTurn start again from none, and a channel the
+// ceiling held back is offered again at once.
+func (p *Pump) OwnerTurn() {
+	p.mu.Lock()
+	held := p.ceilingTold
+	p.ownerWakes, p.ceilingTold = 0, false
+	if held {
+		for _, l := range p.chans {
+			l.notBefore = time.Time{}
+		}
+	}
+	p.mu.Unlock()
+	p.Kick()
 }
 
 // Kick makes the pump look again now: the run stopped waiting, or a channel
@@ -435,6 +463,21 @@ func (p *Pump) reserveWake(now time.Time) (time.Time, bool) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if max := p.o.MaxWakesPerOwnerTurn; max > 0 && p.ownerWakes+p.pendingWakes >= max {
+		if p.ownerWakes < max {
+			// The last places are held by offers not yet settled.
+			return now.Add(p.o.Retry), false
+		}
+		if !p.ceilingTold {
+			p.ceilingTold = true
+			if p.o.OnWakeCeiling != nil {
+				// Told off the lock: it may log or write.
+				go p.o.OnWakeCeiling()
+			}
+		}
+		// Looked at again each minute; OwnerTurn lifts it at once.
+		return now.Add(time.Minute), false
+	}
 	cut := now.Add(-time.Minute)
 	kept := p.wakes[:0]
 	for _, w := range p.wakes {
@@ -466,6 +509,7 @@ func (p *Pump) settleWake(now time.Time, taken bool) {
 	p.pendingWakes--
 	if taken {
 		p.wakes = append(p.wakes, now)
+		p.ownerWakes++
 	}
 	p.mu.Unlock()
 }
