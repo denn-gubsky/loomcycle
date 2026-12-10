@@ -375,6 +375,45 @@ func TestOntologyPlacements_WholeCallRefusals(t *testing.T) {
 	}
 }
 
+// TestOntologyPlacements_RetiredConceptRefusesAddsButLetsPlacementsOff — no new placement
+// may use a retired concept, but taking documents off one is cleanup: a remove expires
+// the asserted placement, rejects a proposed one, and a move off it lands on the new
+// concept.
+func TestOntologyPlacements_RetiredConceptRefusesAddsButLetsPlacementsOff(t *testing.T) {
+	onBothTiers(t, func(t *testing.T, f *memberFixture) {
+		asserted := f.doc("/kb/asserted", "Report")
+		f.place(asserted, "topics/reporting", "link_chunks")
+		proposed := f.doc("/kb/proposed", "Report")
+		f.place(proposed, "topics/reporting", "propose_statement")
+		moved := f.doc("/kb/moved", "Report")
+		f.place(moved, "topics/reporting", "link_chunks")
+		fresh := f.doc("/kb/fresh", "Report")
+		retireConcept(t, f.d, f.op, f.concepts["topics/reporting"])
+
+		out := f.placements(f.op, false,
+			PlacementChange{DocumentID: asserted, Remove: "topics/reporting"},
+			PlacementChange{DocumentID: proposed, Remove: "topics/reporting"},
+			PlacementChange{DocumentID: moved, Add: "topics/risk", Remove: "topics/reporting"},
+			PlacementChange{DocumentID: fresh, Add: "topics/reporting"})
+		want := []string{PlacementRemoved, PlacementRejected, PlacementMoved, "refused:" + PlacementReasonRetired}
+		if got := outcomes(out); !reflect.DeepEqual(got, want) {
+			t.Fatalf("outcomes = %v, want %v", got, want)
+		}
+		if r := f.rows(asserted, "topics/reporting"); len(r) != 1 || !r[0].expired || r[0].reason != placementRemovedReason {
+			t.Errorf("asserted on the retired concept = %+v, want expired with reason removed", r)
+		}
+		if r := f.rows(proposed, "topics/reporting"); len(r) != 1 || r[0].status != edgeStatusRejected {
+			t.Errorf("proposed on the retired concept = %+v, want rejected", r)
+		}
+		if r := f.rows(moved, "topics/risk"); len(r) != 1 || r[0].expired || r[0].status != edgeStatusAsserted {
+			t.Errorf("moved document on its new concept = %+v, want one live asserted", r)
+		}
+		if r := f.rows(fresh, "topics/reporting"); len(r) != 0 {
+			t.Errorf("an add to the retired concept wrote %+v", r)
+		}
+	})
+}
+
 // TestOntologyPlacements_SchemeWithoutProjectsTakesAnyDocument — a scheme that names no
 // @projects refuses no document for its class, an untyped one included, as membership
 // counts any document placed on it.
