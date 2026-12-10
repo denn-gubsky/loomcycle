@@ -27,10 +27,15 @@ func newGCKeepFixture(t *testing.T, m *Manager) gcKeepFixture {
 		tenant:   ScopeKey{Tenant: "t1", Scope: "tenant", ScopeID: "t1"},
 		sqlOnly:  userKey("t1", "bob"),
 	}
+	// Statements both tiers take: no bind parameters, no BLOB.
 	for _, k := range []ScopeKey{f.withDocs, f.tenant, f.sqlOnly} {
-		fillScope(t, m, k, 200)
+		for _, stmt := range []string{`CREATE TABLE t (x TEXT)`, `INSERT INTO t VALUES ('row')`} {
+			if _, err := m.Exec(ctx, k, stmt, nil, 0); err != nil {
+				t.Fatalf("%s/%s: %s: %v", k.Scope, k.ScopeID, stmt, err)
+			}
+		}
 	}
-	if _, err := m.DocPlane().Exec(ctx, f.withDocs, docTableDDL, nil, 0); err != nil {
+	if _, err := m.DocPlane().Exec(ctx, f.withDocs, `CREATE TABLE chunks (id TEXT PRIMARY KEY, title TEXT)`, nil, 0); err != nil {
 		t.Fatalf("doc plane create: %v", err)
 	}
 	if _, err := m.DocPlane().Exec(ctx, f.withDocs, `INSERT INTO chunks (id, title) VALUES ('c1', 'kept')`, nil, 0); err != nil {
