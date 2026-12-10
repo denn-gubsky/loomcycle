@@ -33,8 +33,16 @@
 //
 // Usage:
 //
-//	affected [-base REV] [-head REV] [-within PATTERNS] [-exclude PATTERNS] [-explain] [-no-walkers]
+//	affected [-base REV] [-head REV] [-within PATTERNS] [-exclude PATTERNS] [-explain] [-no-walkers] [-direct]
 //	affected -all [-within PATTERNS] [-exclude PATTERNS]
+//
+// -direct selects only the packages the change itself is in, and those whose
+// tests read a changed path: not the importers of a changed package, and not
+// the tests that walk the whole repository (as -no-walkers). CI runs
+// the race detector on that set and the rest of the selection without it
+// (scripts/ci/select-packages.sh), because the importers of a busy package are
+// most of the tree and -race made them the bulk of a pull request's CI time.
+// The changes that reach everything still select every package.
 //
 // -no-walkers ignores tests that walk the whole repository (a root read). Those
 // census tests look at every file, so every change selects them; CI uses this
@@ -110,6 +118,7 @@ func main() {
 	exclude := flag.String("exclude", "", "space-separated go list patterns removed from the output")
 	explain := flag.Bool("explain", false, "write to stderr why each package was selected")
 	noWalkers := flag.Bool("no-walkers", false, "ignore tests that walk the whole repository")
+	direct := flag.Bool("direct", false, "select only changed packages and the tests reading a changed path, not importers")
 	all := flag.Bool("all", false, "print every package the patterns name, with no diff")
 	flag.Parse()
 
@@ -121,7 +130,7 @@ func main() {
 	if *all {
 		err = runAll(*within, *exclude, os.Stdout)
 	} else {
-		err = run(*base, *head, *within, *exclude, *noWalkers, os.Stdout, why)
+		err = run(*base, *head, *within, *exclude, *noWalkers, *direct, os.Stdout, why)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "affected:", err)
@@ -139,7 +148,7 @@ func repoModules() (string, []gomodules.Module, error) {
 	return root, mods, err
 }
 
-func run(base, head, within, exclude string, noWalkers bool, out, why io.Writer) error {
+func run(base, head, within, exclude string, noWalkers, direct bool, out, why io.Writer) error {
 	if err := checkArgs(base, head, within, exclude); err != nil {
 		return err
 	}
@@ -162,7 +171,7 @@ func run(base, head, within, exclude string, noWalkers bool, out, why io.Writer)
 		}
 		pkgs = append(pkgs, ps...)
 	}
-	if noWalkers {
+	if noWalkers || direct {
 		pkgs = withoutWalkers(pkgs)
 	}
 	scope, err := inScope(pkgs, within, exclude)
@@ -170,7 +179,7 @@ func run(base, head, within, exclude string, noWalkers bool, out, why io.Writer)
 		return err
 	}
 
-	for _, s := range selectPackages(mods, pkgs, changed) {
+	for _, s := range selectPackages(mods, pkgs, changed, direct) {
 		if !scope[s.importPath] {
 			continue
 		}
@@ -208,8 +217,9 @@ func checkArgs(base, head, within, exclude string) error {
 
 // selectPackages returns, sorted by import path, the packages with tests that
 // the changed files (repo-relative, slash-separated) can reach. mods are the
-// in-tree modules pkgs come from.
-func selectPackages(mods []gomodules.Module, pkgs []pkg, changed []string) []selection {
+// in-tree modules pkgs come from. direct leaves out the packages reached only
+// by importing a changed one.
+func selectPackages(mods []gomodules.Module, pkgs []pkg, changed []string, direct bool) []selection {
 	full := fullRunFiles(mods)
 	fullBy := ""
 	for _, f := range changed {
@@ -243,7 +253,7 @@ func selectPackages(mods []gomodules.Module, pkgs []pkg, changed []string) []sel
 		if fullBy != "" {
 			reason = fullBy + " changes every package"
 		} else {
-			reason = reaches(p, owners, changed)
+			reason = reaches(p, owners, changed, direct)
 		}
 		if reason != "" {
 			sel = append(sel, selection{p.importPath, reason})
@@ -268,19 +278,22 @@ func isFullRunFile(full []string, f string) bool {
 }
 
 // reaches says why p's tests can see the change, or "" when they cannot.
-func reaches(p pkg, owners map[string]bool, changed []string) string {
+// direct skips the import rule.
+func reaches(p pkg, owners map[string]bool, changed []string, direct bool) string {
 	if _, ok := owners[p.importPath]; ok {
 		return "changed"
 	}
-	deps := make([]string, 0, len(p.testDeps))
-	for dep := range p.testDeps {
-		if owners[dep] {
-			deps = append(deps, dep)
+	if !direct {
+		deps := make([]string, 0, len(p.testDeps))
+		for dep := range p.testDeps {
+			if owners[dep] {
+				deps = append(deps, dep)
+			}
 		}
-	}
-	if len(deps) > 0 {
-		sort.Strings(deps)
-		return "imports " + deps[0]
+		if len(deps) > 0 {
+			sort.Strings(deps)
+			return "imports " + deps[0]
+		}
 	}
 	for _, r := range p.reads {
 		for _, f := range changed {
