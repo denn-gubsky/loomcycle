@@ -320,6 +320,7 @@ func TestSkillTool_ResolvesDBActiveOverStatic(t *testing.T) {
 	// RFC BA: an empty allowlist = allow all (create-anywhere), the old ["any"].
 	dctx := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
 	dctx = tools.WithRunIdentity(dctx, tools.RunIdentityValue{AgentID: "a_seed"})
+	dctx = tools.WithCallerTier(dctx, tools.TierOperatorPlane) // the operator seeds off-run
 	res, _ := skillDefTool.Execute(dctx, json.RawMessage(`{"op":"fork","name":"shared-skill","overlay":{"body":"DB BODY"},"promote":true}`))
 	if res.IsError {
 		t.Fatalf("seed fork+promote: %s", res.Text)
@@ -609,6 +610,7 @@ func TestSkillTool_RetiredActiveSkillDefIsNotServed(t *testing.T) {
 		tools.RunIdentityValue{AgentID: "a_seed", TenantID: "acme"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
 	authoring := &SkillDef{Store: st, Set: set}
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane) // the operator seeds off-run
 	defIDs := map[string]string{}
 	for _, seed := range []string{
 		`{"op":"fork","name":"with-static","overlay":{"body":"DB BODY"},"promote":true}`,
