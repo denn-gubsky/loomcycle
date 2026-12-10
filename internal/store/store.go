@@ -6646,12 +6646,17 @@ type TeamDefNameSummary struct {
 
 // DefPromoter class values (RFC HP §2): which plane made a version active.
 // DefPromoterNobody is a promote with no subject on ctx at all (open mode, a
-// server-internal write, a run nobody's set binds). It is its own state, never
-// folded into operator: nothing may read "no principal" as operator authority.
+// server-internal write). It is its own state, never folded into operator:
+// nothing may read "no principal" as operator authority. DefPromoterRun is a
+// promote made inside a run, whoever started it (RFC HP addendum 2026-12-10):
+// the one class a later run may promote over, so it is never folded into
+// operator or member either. Its Subject is the run's subject, or nil for a
+// run no subject reaches.
 const (
 	DefPromoterOperator = "operator"
 	DefPromoterMember   = "member"
 	DefPromoterNobody   = "nobody"
+	DefPromoterRun      = "run"
 )
 
 // DefPromoter is who made a definition's active version active — the
@@ -6663,7 +6668,8 @@ const (
 // Three states, which must never collapse into each other:
 //
 //   - recorded: Class DefPromoterOperator or DefPromoterMember, Subject the
-//     promoter (tools.AuthorACLOwner).
+//     promoter (tools.AuthorACLOwner); or Class DefPromoterRun, Subject the
+//     run's subject when one reaches it.
 //   - recorded as nobody: Class DefPromoterNobody, Subject nil — a promote
 //     with no subject on ctx (open mode, a server-internal write, a run no
 //     set binds). Not an operator promote; the guard reads it as held.
