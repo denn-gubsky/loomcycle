@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/webui"
 )
 
 const throttleTestLegacy = "legacy-secret-for-the-throttle-test-0123456789"
@@ -58,5 +60,62 @@ func TestUILogin_FailedPastesFromOneSourceAreThrottled(t *testing.T) {
 	}
 	if rec := doLogin(t, s, loginReq(throttleTestLegacy, from)); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("a right token from the throttled source: status %d, want 429", rec.Code)
+	}
+}
+
+// TestAuthMiddleware_EveryBearerRouteIsThrottled: the bearer secret reaches
+// authenticateRequest by three routes (the Authorization header, the
+// WebSocket bearer subprotocol, the legacy bearer cookie); wrong values by
+// each are counted and a throttled source is refused by each.
+func TestAuthMiddleware_EveryBearerRouteIsThrottled(t *testing.T) {
+	routes := map[string]func(r *http.Request, secret string){
+		"authorization header": func(r *http.Request, secret string) {
+			r.Header.Set("Authorization", "Bearer "+secret)
+		},
+		"websocket subprotocol": func(r *http.Request, secret string) {
+			r.URL.Path = "/v1/client-tools"
+			r.Header.Set("Connection", "Upgrade")
+			r.Header.Set("Upgrade", "websocket")
+			r.Header.Set("Sec-WebSocket-Protocol", "loomcycle.client-tools.v1, bearer."+secret)
+		},
+		"legacy bearer cookie": func(r *http.Request, secret string) {
+			r.AddCookie(&http.Cookie{Name: webui.LegacyBearerCookie, Value: secret})
+		},
+	}
+	for name, present := range routes {
+		t.Run(name, func(t *testing.T) {
+			s, _ := tokenAuthServer(t, throttleTestLegacy)
+			req := func(secret string) *http.Request {
+				r := bearerReq("203.0.113.9", "")
+				present(r, secret)
+				return r
+			}
+			for i := 0; i < bearerFailureLimit; i++ {
+				if code, _ := through(s, req("wrong-guess")); code != http.StatusUnauthorized {
+					t.Fatalf("guess %d: status %d, want 401", i+1, code)
+				}
+			}
+			if code, reached := through(s, req(throttleTestLegacy)); code != http.StatusTooManyRequests || reached {
+				t.Fatalf("a right secret from the throttled source: status %d reached=%v, want 429 unreached", code, reached)
+			}
+		})
+	}
+}
+
+// TestAuthMiddleware_ASessionCookieIsNotThrottled: the throttle paces guesses
+// of the bearer secret only. A browser signed in with a session keeps working
+// from a source that is throttled for bearers.
+func TestAuthMiddleware_ASessionCookieIsNotThrottled(t *testing.T) {
+	s, _, _ := sessionTestServer(t, throttleTestLegacy)
+	from := func(r *http.Request) { r.RemoteAddr = "203.0.113.10:40000" }
+	c := mustSession(t, s, throttleTestLegacy, from)
+	for i := 0; i < bearerFailureLimit; i++ {
+		through(s, bearerReq("203.0.113.10", "wrong-guess"))
+	}
+	if code, _ := through(s, bearerReq("203.0.113.10", throttleTestLegacy)); code != http.StatusTooManyRequests {
+		t.Fatalf("precondition: the source is not throttled (status %d)", code)
+	}
+	if code, reached := through(s, sessionReq(http.MethodGet, "/v1/_routing", c, from)); code != http.StatusOK || !reached {
+		t.Fatalf("the signed-in session from the throttled source: status %d reached=%v, want 200", code, reached)
 	}
 }

@@ -61,7 +61,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 		// A source that sent too many wrong bearers is refused before its
 		// bearer is compared, a right one included (bearer_throttle.go).
-		presented := bearerPresented(r, s.cfg().ResolvedAuth.Strict())
+		presented := s.bearerSecretPresented(r, s.cfg().ResolvedAuth.Strict())
 		var src string
 		if presented {
 			src = s.clientSource(r)

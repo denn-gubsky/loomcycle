@@ -118,14 +118,34 @@ func (s *Server) RecordBearerFailure(ctx context.Context, src string) {
 	}
 }
 
-// bearerPresented reports whether r carries a bearer (an Authorization header
-// or a WebSocket bearer subprotocol): only those are guesses worth counting.
-// A browser with no credential or an expired cookie is not.
-func bearerPresented(r *http.Request, strict bool) bool {
+// bearerSecretPresented reports whether authenticateRequest will judge r by
+// a bearer secret: the Authorization header, the WebSocket bearer
+// subprotocol, or the legacy bearer cookie. It follows authenticateRequest's
+// order, so a request is counted by the credential that is actually tried.
+// The other credentials are values the server minted at random (an exposure
+// frame capability, a one-time ticket, a session id), never the hand-set
+// secret, so they are not paced here, and a browser signed in with a session
+// keeps working from a throttled address.
+func (s *Server) bearerSecretPresented(r *http.Request, strict bool) bool {
+	if _, _, framed := exposureFrameOf(r); framed {
+		return false
+	}
 	if r.Header.Get("Authorization") != "" {
 		return true
 	}
-	_, ok := extractBearer(r, strict)
+	if _, ok := clientToolsTicketOf(r); ok {
+		return false
+	}
+	if _, _, ok := exposureTicketOf(r); ok {
+		return false
+	}
+	if _, ok := extractBearer(r, strict); ok {
+		return true
+	}
+	if _, ok := s.sessionIDFromCookie(r); ok {
+		return false
+	}
+	_, ok := legacyBearerCookie(r, strict)
 	return ok
 }
 
