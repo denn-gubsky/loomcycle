@@ -461,23 +461,14 @@ func (p *Pump) reserveWake(now time.Time) (time.Time, bool) {
 			return now.Add(time.Minute), false
 		}
 	}
+	if hold, held, tell := p.ownerCeiling(now); held {
+		if tell && p.o.OnWakeCeiling != nil {
+			p.o.OnWakeCeiling() // off the lock: it may log or write
+		}
+		return hold, false
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if max := p.o.MaxWakesPerOwnerTurn; max > 0 && p.ownerWakes+p.pendingWakes >= max {
-		if p.ownerWakes < max {
-			// The last places are held by offers not yet settled.
-			return now.Add(p.o.Retry), false
-		}
-		if !p.ceilingTold {
-			p.ceilingTold = true
-			if p.o.OnWakeCeiling != nil {
-				// Told off the lock: it may log or write.
-				go p.o.OnWakeCeiling()
-			}
-		}
-		// Looked at again each minute; OwnerTurn lifts it at once.
-		return now.Add(time.Minute), false
-	}
 	cut := now.Add(-time.Minute)
 	kept := p.wakes[:0]
 	for _, w := range p.wakes {
@@ -495,6 +486,26 @@ func (p *Pump) reserveWake(now time.Time) (time.Time, bool) {
 		return now.Add(p.o.Retry), false
 	}
 	return p.wakes[0].Add(time.Minute), false
+}
+
+// ownerCeiling reports whether MaxWakesPerOwnerTurn holds a wake back now,
+// until when, and whether this is the first hold since the operator's last
+// turn (OnWakeCeiling is told once).
+func (p *Pump) ownerCeiling(now time.Time) (until time.Time, held, tell bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	max := p.o.MaxWakesPerOwnerTurn
+	if max <= 0 || p.ownerWakes+p.pendingWakes < max {
+		return time.Time{}, false, false
+	}
+	if p.ownerWakes < max {
+		// The last places are held by offers not yet settled.
+		return now.Add(p.o.Retry), true, false
+	}
+	tell = !p.ceilingTold
+	p.ceilingTold = true
+	// Looked at again each minute; OwnerTurn lifts it at once.
+	return now.Add(time.Minute), true, tell
 }
 
 func (p *Pump) unreserveWake() {
