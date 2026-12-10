@@ -27,7 +27,7 @@ Do these in order.
 **1. Write the config and the secrets file.**
 
 ```sh
-loomcycle init --with-token
+loomcycle init
 ```
 
 This writes two files to `~/.config/loomcycle/`: `loomcycle.yaml`, and the secrets file `auth.env` (mode `0600`) with a generated `LOOMCYCLE_AUTH_TOKEN`. loomcycle finds both without a flag. The yaml has one active line, and that line is the whole minimum yaml:
@@ -47,7 +47,7 @@ With both, local models are tried first and the cloud is the fallback. The minim
 
 ```sh
 # ~/.config/loomcycle/auth.env
-LOOMCYCLE_AUTH_TOKEN=          # written by init --with-token
+LOOMCYCLE_AUTH_TOKEN=          # written by init
 ANTHROPIC_API_KEY=             # or another provider's key; no key line at all with Ollama
 ```
 
@@ -64,7 +64,7 @@ loomcycle            # starts on 127.0.0.1:8787
 
 **5. Open the Web UI** at <http://127.0.0.1:8787/ui>, paste the token from the secrets file, and start a chat with `chat/medium`.
 
-Without `--with-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address.
+With `loomcycle init --no-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address.
 
 The profile turns on nothing that reaches outside the runtime. Each of these is something you add yourself:
 
@@ -235,7 +235,7 @@ The file has a different name in each install path, for historical reasons. The 
 
 | Install path | The secrets file | Who reads it | Non-secret environment file beside it |
 |---|---|---|---|
-| `loomcycle init --with-token` (a Homebrew or downloaded binary) | `auth.env`, beside `loomcycle.yaml` | loomcycle itself. The server and the commands that load the config read it at start, and set only the variables the environment does not already set | none; use your shell profile |
+| `loomcycle init` with the personal profile, or `init --with-token` (a Homebrew or downloaded binary) | `auth.env`, beside `loomcycle.yaml` | loomcycle itself. The server and the commands that load the config read it at start, and set only the variables the environment does not already set | none; use your shell profile |
 | [`examples/profiles/personal/`](../examples/profiles/personal/) | `env.local` | Your shell, before you start loomcycle: `set -a; . ./env.local; set +a` | `env.insecure` |
 | [`examples/profiles/server/`](../examples/profiles/server/) | `env.local` | Docker Compose, with `--env-file env.local` on every command; the compose file passes each secret to the container by name | `env.insecure` |
 | A source checkout, started with `loomcycle.sh` or `loomcycle-mcp.sh` | `.env.local` | The launcher script, which sources it after `.env.insecure` | `.env.insecure` |
