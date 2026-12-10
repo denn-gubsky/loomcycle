@@ -2,6 +2,9 @@ package shell
 
 import (
 	"encoding/base64"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -27,7 +30,12 @@ func TestShell_ReducedMotionMovesMarkersAtOnce(t *testing.T) {
 
 func runMapHarness(t *testing.T, reduce bool) {
 	t.Helper()
-	res, _ := servePage(t, mapCheckJS, reduce)
+	// The glide is checked by sampling a marker mid-move, a wall-clock bound a
+	// loaded runner can miss: under LOOMCYCLE_TEST_SKIP_TIMING=1 (pull-request
+	// CI) only where it lands is checked, and the nightly run checks the glide.
+	skip := os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1"
+	js := strings.Replace(mapCheckJS, "const reduce =", "const skipTiming = "+strconv.FormatBool(skip)+";\n  const reduce =", 1)
+	res, _ := servePage(t, js, reduce)
 	if res.Checks == 0 {
 		t.Fatal("the harness ran no checks")
 	}
@@ -109,7 +117,7 @@ const mapCheckJS = `"use strict";
   check(!marker("m", "b2"), "a marker gone from the data is removed");
   check(end && (end[0] !== p1[0] || end[1] !== p1[1]), "the marker moved to its new place");
   if (reduce) check(sync && end && sync[0] === end[0] && sync[1] === end[1], "under reduced motion the marker lands at once, got " + JSON.stringify([sync, end]));
-  else check(mid && end && (mid[0] !== end[0] || mid[1] !== end[1]) && (mid[0] !== p1[0] || mid[1] !== p1[1]), "the marker glides, got " + JSON.stringify([p1, mid, end]));
+  else if (!skipTiming) check(mid && end && (mid[0] !== end[0] || mid[1] !== end[1]) && (mid[0] !== p1[0] || mid[1] !== p1[1]), "the marker glides, got " + JSON.stringify([p1, mid, end]));
   for (const [id, el] of before) check(q(id) === el, "node " + id + " was built again by a data frame");
 
   // The person zooms and pans, on the page only; the operator's max_zoom
