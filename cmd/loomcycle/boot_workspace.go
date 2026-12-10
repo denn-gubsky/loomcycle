@@ -13,8 +13,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workerlink"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	wsdispatch "github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
-	wsworker "github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 )
 
 // localWorkspaceID is the local workspace worker's --id. It is the same on
@@ -42,7 +42,7 @@ func (b *boot) startLocalWorkspace(d *wsdispatch.Dispatcher, token, tenant, why 
 	// The child runs on the host engine, which refuses root; refused there,
 	// it would only be restarted with backoff, so the boot stops here with
 	// the reason.
-	if err := wsworker.HostEngineUserError(os.Geteuid()); err != nil {
+	if err := workspace.HostEngineUserError(os.Geteuid()); err != nil {
 		fatal("workspace: refusing to start the local worker", "err", err)
 	}
 	bin, err := os.Executable()

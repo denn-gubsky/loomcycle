@@ -173,10 +173,10 @@ func TestNewEngine_HostEngineRefusesToStartAsRoot(t *testing.T) {
 	if _, err := newEngine(context.Background(), &opt, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))); err != nil {
 		t.Fatalf("host engine as uid 1000: %v", err)
 	}
-	if err := HostEngineUserError(0); err == nil {
+	if err := workspace.HostEngineUserError(0); err == nil {
 		t.Fatal("HostEngineUserError(0) = nil, want the refusal the local worker's boot reports")
 	}
-	if err := HostEngineUserError(1000); err != nil {
+	if err := workspace.HostEngineUserError(1000); err != nil {
 		t.Fatalf("HostEngineUserError(1000) = %v", err)
 	}
 }
