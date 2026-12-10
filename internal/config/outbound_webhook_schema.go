@@ -178,10 +178,9 @@ func CheckBodyUnambiguous(body json.RawMessage) error {
 	if !utf8.Valid(body) {
 		return errors.New("body: not valid UTF-8")
 	}
-	// Go decodes an unpaired \uD800..\uDFFF escape to U+FFFD. If no
-	// replacement character was written literally, one in a decoded string
-	// can only have come from such an escape.
-	literalReplacement := bytes.ContainsRune(body, utf8.RuneError)
+	if hasLoneSurrogateEscape(body) {
+		return errors.New("body: a string has an escaped surrogate that is not half of a pair")
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	// One set of keys per open object; nil marks an open array.
@@ -211,9 +210,6 @@ func CheckBodyUnambiguous(body json.RawMessage) error {
 				n--
 			}
 		case string:
-			if !literalReplacement && strings.ContainsRune(t, utf8.RuneError) {
-				return errors.New("body: a string has an escaped surrogate that is not half of a pair")
-			}
 			if n > 0 && open[n-1] != nil && inKey[n-1] {
 				// Upper then lower folds the letters whose two cases do not
 				// map back to each other (the long s, the Kelvin sign) onto
@@ -380,4 +376,51 @@ func article(typ string) string {
 		return "null"
 	}
 	return "a " + typ
+}
+
+// hasLoneSurrogateEscape reports whether the raw JSON holds a \uD800..\uDBFF
+// escape not followed at once by a \uDC00..\uDFFF escape, or a low half
+// with no high half before it. It reads the escapes as written: the decoded
+// text cannot tell a replacement character an escape produced from one the
+// caller wrote. A backslash occurs in valid JSON only inside a string, and
+// the decoder refuses a body where one occurs anywhere else.
+func hasLoneSurrogateEscape(raw []byte) bool {
+	surrogate := func(i int) (code int, ok bool) {
+		if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+			return 0, false
+		}
+		for _, c := range raw[i+2 : i+6] {
+			code <<= 4
+			switch {
+			case c >= '0' && c <= '9':
+				code |= int(c - '0')
+			case c >= 'a' && c <= 'f':
+				code |= int(c-'a') + 10
+			case c >= 'A' && c <= 'F':
+				code |= int(c-'A') + 10
+			default:
+				return 0, false
+			}
+		}
+		return code, code >= 0xD800 && code <= 0xDFFF
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		code, ok := surrogate(i)
+		if !ok {
+			i++ // skip the escaped character, a second backslash included
+			continue
+		}
+		if code >= 0xDC00 {
+			return true // a low half with no high half before it
+		}
+		low, ok := surrogate(i + 6)
+		if !ok || low < 0xDC00 {
+			return true
+		}
+		i += 11
+	}
+	return false
 }

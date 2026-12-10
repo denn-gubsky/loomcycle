@@ -257,6 +257,11 @@ func TestValidateBody_RefusesABodyTwoParsersWouldReadDifferently(t *testing.T) {
 		"kelvin sign key":      "{\"to\":\"ops\",\"k\":1,\"\u212a\":2}",
 		"lone surrogate value": `{"to":"ops","x":"\ud800"}`,
 		"lone surrogate key":   `{"to":"ops","\udc00":1}`,
+		// A replacement character written elsewhere must not excuse one.
+		"lone surrogate beside a literal U+FFFD": "{\"to\":\"ops\",\"r\":\"" + "\ufffd" + "\",\"x\":\"\\ud800\"}",
+		"high then high":                         `{"to":"ops","x":"\ud83d\ud83d"}`,
+		"high then text":                         `{"to":"ops","x":"\ud83dab"}`,
+		"low first":                              `{"to":"ops","x":"\ude00\ud83d"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := ValidateBody(schema, json.RawMessage(b)); err == nil {
@@ -272,6 +277,8 @@ func TestValidateBody_RefusesABodyTwoParsersWouldReadDifferently(t *testing.T) {
 		`[]`, `"s"`, `1`,
 		// A surrogate pair, and a replacement character written as itself.
 		`{"emoji":"\ud83d\ude00"}`, "{\"r\":\"\ufffd\"}",
+		// An escaped backslash followed by text that looks like an escape.
+		`{"p":"C:\\ud800"}`, `{"p":"\\\\\ud83d\ude00"}`,
 	} {
 		if err := CheckBodyUnambiguous(json.RawMessage(b)); err != nil {
 			t.Errorf("%s refused: %v", b, err)
