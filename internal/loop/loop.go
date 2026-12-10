@@ -2096,7 +2096,13 @@ func summarizeWith(ctx context.Context, provider providers.Provider, model strin
 			case "tool_use":
 				fmt.Fprintf(&convo, "%s [tool_use %s]: %s\n\n", m.Role, c.ToolName, string(c.ToolInput))
 			case "tool_result":
-				fmt.Fprintf(&convo, "%s [tool_result]: %s\n\n", m.Role, c.Text)
+				// The summarizer is a model too: stored or fetched content
+				// reaches it fenced, as it reached the run.
+				text := c.Text
+				if c.Untrusted != "" && !c.IsError {
+					text = FencedToolResult(c.Untrusted, text)
+				}
+				fmt.Fprintf(&convo, "%s [tool_result]: %s\n\n", m.Role, text)
 			}
 		}
 	}
@@ -5643,6 +5649,14 @@ func executePendingTools(
 		if r.res.IsError {
 			ev.ErrorInfo = r.res.Error
 		}
+		// Stored or fetched content (F-7): the event and the history keep the
+		// raw text with its label beside it; transformOutbound fences it in
+		// the copy a model is sent.
+		untrusted := ""
+		if !r.res.IsError {
+			untrusted = r.res.Untrusted
+		}
+		ev.UntrustedResult = untrusted
 		emit(ev)
 		// Place by index so the message we hand back to the model
 		// stays in tool_call order regardless of finish order.
@@ -5661,6 +5675,7 @@ func executePendingTools(
 
 			NotRetained: r.notRetained,
 			NotCaptured: r.notCaptured,
+			Untrusted:   untrusted,
 		}
 	}
 	return results
