@@ -1588,15 +1588,18 @@ func (c *Context) gitAuthorReport(ctx context.Context, ident tools.RunIdentityVa
 }
 
 // reportReachGrants adds to op=self the grants that reach beyond the runtime:
-// the Git network operations the run may perform (RFC FB) and what it may do
-// with workspaces (RFC GW), so an agent can tell a refused call from a broken
-// remote or worker. Always present: an empty git_remote is the answer "local
-// repository work only", and workspace ops [] with open false is "no
-// workspace access".
+// the Git network operations the run may perform (RFC FB), what it may do
+// with workspaces (RFC GW) and the outbound webhooks it may call (RFC HX),
+// so an agent can tell a refused call from a broken remote, worker or
+// endpoint. Always present: an empty git_remote is the answer "local
+// repository work only", workspace ops [] with open false is "no workspace
+// access", and webhooks [] is "no outbound webhook". Webhooks are names only:
+// the Webhook tool's list op describes each one the run may call.
 func reportReachGrants(out map[string]any, p tools.RunPolicy) {
 	out["git_remote"] = p.GitRemote.Ops()
 	// The directions Document set_remote, sync, diff_remote and unbind may act in (RFC
 	// IC); empty means none from this run.
 	out["document_sync"] = p.DocumentSync.Directions()
 	out["workspace"] = p.Workspace.Report()
+	out["webhooks"] = nonNilStrings(p.Webhooks.Names)
 }
