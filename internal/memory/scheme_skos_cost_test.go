@@ -2,6 +2,7 @@ package memory
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +17,17 @@ const skosCostLimit = 200 * time.Millisecond
 // checks the growth instead: 32 times the input may cost at most 100 times the time
 // (linear is about 32, the quadratic parse about a thousand). The wide margin is for a
 // shared CI machine, where one of the timings can stall.
+//
+// LOOMCYCLE_TEST_SKIP_TIMING=1 (set by CI on pull requests, where a shared runner's
+// load decides a wall-clock verdict more than the code does) parses the file without
+// timing it; the nightly run, which does not set it, checks the bound.
 func assertLinearParse(t *testing.T, what string, build func(size int) []byte, scheme string) {
 	t.Helper()
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		timeParse(t, build(2<<20), scheme)
+		t.Log("parse time not checked: LOOMCYCLE_TEST_SKIP_TIMING is set")
+		return
+	}
 	if !raceEnabled {
 		if d := timeParse(t, build(2<<20), scheme); d > skosCostLimit {
 			t.Fatalf("a 2 MiB file %s took %v, want < %v", what, d, skosCostLimit)
