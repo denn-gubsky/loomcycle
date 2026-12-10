@@ -215,6 +215,10 @@ export function OutboundDetail({
   const [err, setErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Bumped after an action: retiring or restoring a version that is not the
+  // active one changes nothing the name's summary carries, so the versions
+  // are read again on this rather than on the summary.
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -230,7 +234,7 @@ export function OutboundDetail({
     return () => {
       cancelled = true;
     };
-  }, [level, entry.name, entry.version_count, entry.active_def_id]);
+  }, [level, entry.name, entry.version_count, entry.active_def_id, reload]);
 
   const sorted = useMemo(() => [...versions].sort((a, b) => b.version - a.version), [versions]);
   const shownRow =
@@ -261,6 +265,7 @@ export function OutboundDetail({
     setActionErr(null);
     try {
       await fn();
+      setReload((r) => r + 1);
       onChanged();
     } catch (e) {
       setActionErr(t("integrations.outbound.detail.failed", { error: e instanceof Error ? e.message : String(e) }));

@@ -243,7 +243,7 @@ export default function IntegrationsView() {
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {t("integrations.count", { count: all.length })}
+          {t("integrations.count", { count: all.length + outEntries.length })}
         </span>
         <div className="console-toolbar-actions">
           <button
