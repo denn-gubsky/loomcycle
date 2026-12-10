@@ -69,11 +69,12 @@ func TestUpdateChunk_EmbedRunsAfterTheUpdateLeaseIsReleased(t *testing.T) {
 		t.Fatal("the first update never reached the embedder")
 	}
 
-	// The first update's embed is held. A second update must not wait for it.
-	sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
+	// The first update's embed is held, and stays held until this update
+	// returns. With the embed under the lease, this update waited out the lease
+	// wait and failed busy; with the embed after the release it goes through.
+	// No wall-clock bound is asserted.
 	b, _ := json.Marshal(map[string]any{"op": "update_chunk", "id": id, "revision": rev + 1, "body": "beta newest body"})
-	r, err := d.Execute(sctx, b)
+	r, err := d.Execute(ctx, b)
 	if err != nil || r.IsError {
 		t.Fatalf("second update while the first's embed is held = %v %s; want it to go through", err, r.Text)
 	}

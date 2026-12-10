@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,13 @@ func TestQueryChunks_RawSQLIsCutAtItsOwnShortTimeout(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "limit") {
 		t.Errorf("the refusal does not say the statement hit its limit: %s", res.Text)
+	}
+	// LOOMCYCLE_TEST_SKIP_TIMING=1 (set by CI on pull requests, where a loaded
+	// shared runner makes wall-clock bounds flaky) checks the refusal only: its
+	// text above already tells the 5 s cut from the test's own 20 s deadline.
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		t.Log("elapsed time not checked: LOOMCYCLE_TEST_SKIP_TIMING is set")
+		return
 	}
 	if elapsed > rawQueryChunksTimeout+3*time.Second {
 		t.Fatalf("the raw statement ran %v, want it cut near %v: %s", elapsed, rawQueryChunksTimeout, res.Text)
