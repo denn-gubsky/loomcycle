@@ -97,7 +97,9 @@ With `result: "object"` the call returns
   `provider`.
 - `status` is `completed`, `failed`, `cancelled` or `rejected`; `timeout` when
   the child's `timeout_ms` stopped it; `max_iterations` when it stopped at its
-  iteration limit (its last answer is in `final_text` and may be incomplete).
+  iteration limit (its last answer is in `final_text` and may be incomplete);
+  `cancelled` with `stop_reason` `max_tokens` when the model's output limit
+  cut its answer (what it wrote before the cut is in `final_text`).
 - **A child that ran does not fail the call in this mode.** Anything but
   `completed` comes with `error` saying why and without an answer to use, so
   check `status` first. A child that never started — an unknown agent, a
@@ -140,6 +142,13 @@ comes back from `poll`.
   child used every iteration its `max_iterations` allows. Its answer follows
   the message; check whether it is enough before relying on it. If not, split
   the task into smaller ones, or give it to an agent with a higher limit.
+- `sub-agent "X" was cancelled: its answer was cut at the model's output
+  limit (stop_reason=max_tokens), so it is incomplete or empty (run r_...).
+  ...` — the provider stopped the child's answer at its output limit. Its
+  run is recorded completed, but you get no answer to rely on. What it wrote
+  before the cut follows the message, or it says it wrote none. Ask it for a
+  shorter answer, split the task into parts, or use an agent with a larger
+  `max_tokens`.
 - `timeout_ms=N is above this runtime's ceiling of M ms` — pass at most M.
 - `this run has N children alive and may have at most M at once ...` — wait
   for children you started to finish, or close resident ones, then retry.
