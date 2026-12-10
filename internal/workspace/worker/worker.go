@@ -100,6 +100,8 @@ type Options struct {
 	// hostEgress is the handler a host workspace's port serves, set by
 	// wireEgress.
 	hostEgress func(workspace string) http.Handler
+	// euid is this process's effective uid; nil is os.Geteuid. Tests set it.
+	euid func() int
 	// Capacity is the workspaces held at most; default DefaultCapacity.
 	Capacity int
 	// IdleStreams is the idle Op streams kept open; default 16, at most 32.
@@ -302,6 +304,20 @@ func Run(ctx context.Context, opt Options) error {
 	}, w.session)
 }
 
+// HostEngineUserError refuses the host engine to a process running as root
+// (euid 0): its commands run as this process's user with no isolation, so as
+// root every agent command would own the machine. There is no opt-in (review
+// G-N4, ruling R7(a)); the container engine refuses root the same way. The
+// boot calls it too before it starts the local worker, which runs on this
+// engine, so a refused child fails the boot instead of restarting forever.
+func HostEngineUserError(euid int) error {
+	if euid != 0 {
+		return nil
+	}
+	return errors.New("the host engine would run every agent command as root, with no isolation; run as a user that is not root, " +
+		"or run commands on a worker on the container engine (workspace.mode remote)")
+}
+
 // newEngine makes the engine opt names and fills opt.Toolchains when it is
 // nil: on host, what the machine's PATH has; on container, what the session
 // image has, found by starting one session under the same confinement. The
@@ -313,6 +329,13 @@ func newEngine(ctx context.Context, opt *Options, log *slog.Logger) (engine.Engi
 		probes = DefaultToolchains()
 	}
 	if opt.Engine == workspace.EngineHost {
+		euid := os.Geteuid
+		if opt.euid != nil {
+			euid = opt.euid
+		}
+		if err := HostEngineUserError(euid()); err != nil {
+			return nil, fmt.Errorf("workspace worker: %w", err)
+		}
 		log.Warn("the host engine runs commands as this process's user, with no isolation; use it only on a trusted machine", "root", opt.Root)
 		if opt.Toolchains == nil {
 			opt.Toolchains = DetectToolchains(probes)
