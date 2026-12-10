@@ -2149,7 +2149,7 @@ The answer is `{tenant, scheme, dry_run, results: [{index, document_id, add, rem
 - `not_found`: no such tenant document, or no concept of that scheme by that id or tag.
 - `forbidden`: the caller's access-control rules do not let it read the document, or write the statement (`link` on the document and on the concept's document; `propose` for a run).
 - `not_projected`: the scheme names the classes it arranges (`@projects`), and the document is not of one of them or their subclasses. A scheme with no `@projects` takes any document.
-- `retired`: the concept, or its scheme, is retired.
+- `retired`: an `add` to a concept that is retired, or whose scheme is. A remove, and the remove half of a move, are made there: taking documents off a retired concept is cleanup.
 - `run_plane`: a remove or a move from inside a run (below).
 - `statement_rejected`: a run proposing a placement an operator rejected.
 - `write_refused`: the statement write refused it for another reason, named in `detail`.
