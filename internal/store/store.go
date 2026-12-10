@@ -1836,6 +1836,7 @@ type Store interface {
 	AgentDefStore
 	SkillDefStore
 	OutboundWebhookDefStore
+	OutboundDeliveryStore
 	TeamDefStore
 	WebhookDeliveryStore
 	HookDefStore

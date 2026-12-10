@@ -345,6 +345,11 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "derived change log"},
 	"memory_cursors": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "consolidation watermarks and a lease owned by a source replica"},
+	// RFC HX §6: deliveries waiting in the outbox are not captured. Their
+	// bodies are agent data in flight, and a restore on another deployment
+	// would send them a second time from there.
+	"outbound_webhook_deliveries": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC HX §6: queued sends are agent data in flight; a restore elsewhere would re-send them"},
 	"auth_login_states": {Kind: coverNever, Backends: onBoth,
 		Reason: "not carried: ten-minute half-finished redirect logins bound to one browser on THIS deployment"},
 	"auth_throttle": {Kind: coverOmitted, Backends: onBoth,
