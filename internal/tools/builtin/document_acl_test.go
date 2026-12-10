@@ -213,6 +213,35 @@ func TestPathACL_MvAndRmAskTheDocumentVerbOnBothNames(t *testing.T) {
 	}
 }
 
+// A document is readable only while every name it is filed under allows the
+// read, so under a deny on read alone each way of taking the hidden name away
+// (move it, remove it, or name the document elsewhere first) must be refused.
+func TestPathACL_ReadDenyRefusesTakingAHiddenNameAway(t *testing.T) {
+	d, base, st := documentFixture(t)
+	s := seedACLDocs(t, d, tenantDocCtx(base, nil))
+	p := &Path{Store: st}
+	ctx := tenantDocCtx(base, aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"read"}, Resources: []string{"document:tenant:/kb/secret/**"}}))
+
+	refusedByACL(t, "mv out of /kb/secret", pathACLExec(t, p, ctx, `{"op":"mv","scope":"tenant","path":"/kb/secret/plan","to":"/kb/public/plan"}`))
+	refusedByACL(t, "mv of the directory /kb/secret", pathACLExec(t, p, ctx, `{"op":"mv","scope":"tenant","path":"/kb/secret","to":"/kb/open"}`))
+	refusedByACL(t, "mv of a directory holding /kb/secret", pathACLExec(t, p, ctx, `{"op":"mv","scope":"tenant","path":"/kb","to":"/kb2"}`))
+	refusedByACL(t, "rm of the hidden name", pathACLExec(t, p, ctx, `{"op":"rm","scope":"tenant","path":"/kb/secret/plan"}`))
+	refusedByACL(t, "recursive rm of a directory holding it", pathACLExec(t, p, ctx, `{"op":"rm","scope":"tenant","path":"/kb","recursive":true}`))
+	_, res := docExec(t, d, ctx, `{"op":"set_path","scope":"tenant","id":"`+s.secretDoc+`","path":"/kb/public/plan"}`)
+	refusedByACL(t, "set_path of the hidden document", res)
+	// A name that is not there is refused the same way: the answer does not say
+	// whether a hidden name exists.
+	refusedByACL(t, "mv of a missing name under /kb/secret", pathACLExec(t, p, ctx, `{"op":"mv","scope":"tenant","path":"/kb/secret/none","to":"/kb/public/none"}`))
+
+	_, res = docExec(t, d, ctx, `{"op":"get_chunk","scope":"tenant","id":"`+s.secretChunk+`"}`)
+	refusedByACL(t, "get_chunk after the refused moves", res)
+	if res := pathACLExec(t, p, tenantDocCtx(base, nil), `{"op":"resolve","scope":"tenant","path":"/kb/secret/plan"}`); res.IsError {
+		t.Errorf("a refused mv/rm moved or removed /kb/secret/plan: %s", res.Text)
+	}
+	allowed(t, "mv within /kb/public", pathACLExec(t, p, ctx, `{"op":"mv","scope":"tenant","path":"/kb/public/notes","to":"/kb/public/notes2"}`))
+	allowed(t, "rm under /kb/public", pathACLExec(t, p, ctx, `{"op":"rm","scope":"tenant","path":"/kb/public/notes2"}`))
+}
+
 func TestPathACL_ReadDenyHidesFromLsAndRefusesResolve(t *testing.T) {
 	d, base, st := documentFixture(t)
 	seedACLDocs(t, d, tenantDocCtx(base, nil))
