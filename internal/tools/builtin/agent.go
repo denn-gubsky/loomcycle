@@ -841,9 +841,16 @@ func (a *AgentTool) runName(ctx context.Context, name string) (string, error) {
 // Name implements tools.Tool.
 func (a *AgentTool) Name() string { return "Agent" }
 
-// UsageHint implements tools.HintedTool — surfaced by Context op=guide.
+// UsageHint implements tools.HintedTool — surfaced by Context op=guide. It
+// states what RunPolicy.Inherit does: a child runs on its own definition's
+// grants, which may be wider than the caller's, and takes only a few fields
+// from the caller as a narrowing. The only bound on which agent a run may
+// spawn is an access rule (`spawn agent:<name>`), see SECURITY.md.
 func (a *AgentTool) UsageHint() string {
-	return "Spawn only REGISTERED agent names; use op=parallel_spawn for a fan-out. A sub-agent can never widen your own tool ceiling."
+	return "Spawn only REGISTERED agent names; use op=parallel_spawn for a fan-out. " +
+		"A sub-agent runs with its own definition's tools, memory, skills and definition rights, which may be wider than yours. " +
+		"It takes from you, as a narrowing, only your host list, crypto scopes, git remote, workspace, tool modes, fan-out limit and access rules, " +
+		"and your volumes when you have any."
 }
 
 // Description implements tools.Tool.
