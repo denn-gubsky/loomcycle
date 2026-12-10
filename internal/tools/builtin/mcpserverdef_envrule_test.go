@@ -105,6 +105,9 @@ func TestMCPServerDefAuthoring_NonOperatorMayUseRunAndCredRefs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tool, done := mcpEnvRuleFixture(t)
 			defer done()
+			// $cred:x needs a tenant credential restricted to the url
+			// (mcpserverdef_stdio_cred_test.go).
+			tool.Credentials = fakeRouteCreds{"acme/tenant//x": restrictedTo("https://n8n.example.com")}
 			if res := execDef(t, tool, mcpTenantOperatorCtx("acme"), `{"op":"create","name":"peer","overlay":`+overlay+`}`); res.IsError {
 				t.Fatalf("create refused: %s", res.Text)
 			}
