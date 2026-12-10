@@ -3659,8 +3659,11 @@ func (s *Server) RunSessionLockGC(ctx context.Context, interval, maxIdle time.Du
 func (s *Server) Mux() http.Handler {
 	// The header gates' filter runs before every route (RFC FA P3): it
 	// strips smuggled aliases of a gate's identity header before any
-	// handler can read one.
-	return s.securityHeaders(s.edgeHeaderFilter(s.routes()))
+	// handler can read one. The open-mode guard runs before it: with no
+	// credential, a request a web page sent is refused before anything else
+	// reads it (openmode_guard.go).
+	routes := s.routes()
+	return s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))
 }
 
 // routes is the route table Mux serves.
