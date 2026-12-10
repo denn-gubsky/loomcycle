@@ -38,14 +38,19 @@
 # exists only in the environment, so no preset can set it. It stays a line in
 # your environment file, a deliberate opt-in. The file tools also need a
 # volume, which names a directory on your machine: add a `volumes:` entry to
-# your own loomcycle.yaml. To run commands, set `workspace.mode: local` in
-# your loomcycle.yaml, and the chat agents use their Workspace tool (Bash and
-# Bashbox were removed in v1.172.0; docs/MIGRATING-FROM-BASH.md). Local mode
-# runs every command as the runtime's own user, with its keys and store in
-# reach, so it is for one person: once more than one principal can sign in
-# (a sign-in gate, or a second token), the runtime refuses it unless you set
-# `workspace.local_shared: true`. File conversions already run in child
-# processes (conversion.mode: local is the default on every OS).
+# your own loomcycle.yaml. To run commands, set `workspace.mode: remote` and
+# run one workspace worker on the container engine behind the Docker filter
+# (`loomcycle worker --role docker-filter`): each workspace then runs in a
+# confined container with no network but the runtime's egress routes.
+# examples/profiles/personal/docker-compose.workspace.yaml is a copyable
+# compose for it, and docs/WORKERS.md the guide. The chat agents use their
+# Workspace tool (Bash and Bashbox were removed in v1.172.0;
+# docs/MIGRATING-FROM-BASH.md). `workspace.mode: local` also works, but it is
+# a shell as your own user: commands run as you, with your keys and store in
+# reach, so any prompt injection that reaches a chat agent can read them.
+# The runtime refuses it once more than one principal can sign in, unless
+# you set `workspace.local_shared: true`. File conversions already run in
+# child processes (conversion.mode: local is the default on every OS).
 #
 # No agent here drains the memory queue: add the `memory` bundle
 # (`presets: [personal, memory]`) and enable its schedule if the chat
