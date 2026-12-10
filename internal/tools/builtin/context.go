@@ -820,7 +820,7 @@ func sideEffectClassFor(name string) string {
 	// Pure reads (no state mutation, no network beyond reading a URL).
 	case "Read":
 		return "filesystem"
-	case "WebFetch", "WebSearch", "HTTP":
+	case "WebFetch", "WebSearch", "HTTP", "Webhook":
 		return "network"
 	// State mutations.
 	case "Write", "Edit":

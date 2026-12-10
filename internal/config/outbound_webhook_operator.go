@@ -5,6 +5,8 @@ import (
 	"reflect"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/denn-gubsky/loomcycle/internal/netguard"
 )
 
 // OutboundWebhooksConfig is `outbound_webhooks`: the operator's bounds on the
@@ -15,6 +17,12 @@ type OutboundWebhooksConfig struct {
 	// host; a private or metadata address is refused when a request is made,
 	// whatever this list holds. Bare host names.
 	Hosts []string `yaml:"hosts,omitempty"`
+	// PrivateHostAllowlist names hosts (suffix-matched, or CIDR ranges, like
+	// http_private_host_allowlist) an outbound webhook may reach although
+	// they resolve to a private, loopback or link-local address. Every
+	// outbound webhook request dials through the private-address guard,
+	// whoever wrote the definition; this is the operator's exception list.
+	PrivateHostAllowlist []string `yaml:"private_host_allowlist,omitempty"`
 }
 
 func (o *OutboundWebhooksConfig) UnmarshalYAML(n *yaml.Node) error {
@@ -35,6 +43,9 @@ func validateOutboundWebhooks(o OutboundWebhooksConfig) error {
 			return fmt.Errorf("outbound_webhooks.hosts[%d]: %q is listed twice", i, h)
 		}
 		seen[h] = true
+	}
+	if err := netguard.ValidatePrivateHostAllowlist(o.PrivateHostAllowlist); err != nil {
+		return fmt.Errorf("outbound_webhooks.private_host_allowlist: %w", err)
 	}
 	return nil
 }

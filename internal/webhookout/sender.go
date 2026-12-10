@@ -65,7 +65,7 @@ type Sender struct {
 	Hosts func() []string
 	// Register is told each resolved secret, so the run's redactor masks it
 	// in transcripts and logs. Nil registers nothing.
-	Register func(tenantID, value string)
+	Register func(ctx context.Context, tenantID, value string)
 	// Now is the clock a signature is stamped with. Nil: time.Now.
 	Now func() time.Time
 
@@ -81,6 +81,14 @@ func New(creds Credentials, hosts func() []string, privateHostAllowlist []string
 		Hosts:       hosts,
 		transport:   &http.Transport{DialContext: netguard.GuardedDialContext(false, privateHostAllowlist)},
 	}
+}
+
+// NewWithTransport is New with the caller's transport in place of the guarded
+// dialer: for a test, which answers requests itself, and for an embedder that
+// applies its own network policy. Everything else an attempt checks still
+// applies.
+func NewWithTransport(creds Credentials, hosts func() []string, rt http.RoundTripper) *Sender {
+	return &Sender{Credentials: creds, Hosts: hosts, transport: rt}
 }
 
 // Request is one attempt.
@@ -362,7 +370,7 @@ func (c *secrets) resolve(ctx context.Context, name, target string) (credential.
 	c.seen[name] = res
 	c.add(res.Value)
 	if c.s.Register != nil {
-		c.s.Register(c.row.TenantID, res.Value)
+		c.s.Register(ctx, c.row.TenantID, res.Value)
 	}
 	return res, nil
 }

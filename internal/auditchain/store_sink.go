@@ -95,7 +95,10 @@ func classify(action string) eventClass {
 		// One per request a workspace's script sends through a credentialed
 		// or tenant route (RFC GW P4): per request, so queued like a fetch,
 		// and never held against the answer being passed back.
-		"workspace_egress":
+		"workspace_egress",
+		// One per attempt at an outbound webhook (RFC HX): per request too,
+		// and never held against the answer going back to the run.
+		"webhook_out":
 		return classObserved
 	}
 	return classSync

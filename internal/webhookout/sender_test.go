@@ -357,7 +357,7 @@ func TestAttempt_ATransportErrorNamesTheHostAndNothingElse(t *testing.T) {
 func TestAttempt_RegistersEachSecretOnce(t *testing.T) {
 	s, _ := sender(crmCreds(), nil)
 	var registered []string
-	s.Register = func(tenant, v string) { registered = append(registered, tenant+":"+v) }
+	s.Register = func(_ context.Context, tenant, v string) { registered = append(registered, tenant+":"+v) }
 	if _, err := s.Attempt(context.Background(), Request{Row: row(crm), Params: params(t, `{"topic":"a"}`), Body: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
