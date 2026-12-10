@@ -34,9 +34,14 @@ type toolThenEndProvider struct {
 	reqs     []providers.Request
 }
 
-func (p *toolThenEndProvider) ID() string                                   { return "llm" }
-func (p *toolThenEndProvider) Probe(context.Context) error                  { return nil }
-func (p *toolThenEndProvider) ListModels(context.Context) ([]string, error) { return []string{"m"}, nil }
+func (p *toolThenEndProvider) ID() string { return "llm" }
+
+func (p *toolThenEndProvider) Probe(context.Context) error { return nil }
+
+func (p *toolThenEndProvider) ListModels(context.Context) ([]string, error) {
+	return []string{"m"}, nil
+}
+
 func (p *toolThenEndProvider) Capabilities() providers.Capabilities {
 	return providers.Capabilities{Streaming: true}
 }
