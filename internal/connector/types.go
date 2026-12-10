@@ -521,8 +521,9 @@ type RegisterAgentRequest struct {
 	// CryptoScopes is the Crypto tool's key-scope grant (config.AgentDef.
 	// CryptoScopes): agent / user / tenant / run, or ["-*"]. Unset = none.
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
-	// ToolModes narrows a granted tool to its read operations
-	// (config.AgentDef.ToolModes, RFC GL): {Document: read, Path: read}.
+	// ToolModes narrows a granted tool to its read operations, or to every
+	// operation but its deletes (config.AgentDef.ToolModes, RFC GL, WP-5):
+	// {Document: read, Path: read}, {Document: no_delete, Memory: no_delete}.
 	// Absent = every tool whole.
 	ToolModes map[string]string `json:"tool_modes,omitempty"`
 	// GitRemote is the Git tool's network grant (config.AgentDef.GitRemote,

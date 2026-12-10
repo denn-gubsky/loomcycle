@@ -7660,12 +7660,14 @@ export interface AgentDefOverlay {
    *  only. Held to the author's own grant; a sub-agent holds only what its
    *  parent run also holds. */
   crypto_scopes?: string[];
-  /** Narrows a granted tool to its read operations, e.g.
-   *  `{ Document: "read", Path: "read" }`: a write op is refused before it
-   *  runs. Only `Document` and `Path` take a mode, and each must be in
-   *  `tools`. Unset = every tool whole. A fork may add a read mode and may not
-   *  remove one. */
-  tool_modes?: Record<string, "read">;
+  /** Narrows a granted tool before its calls run. `read`: only its read
+   *  operations, e.g. `{ Document: "read", Path: "read" }`. `no_delete`: every
+   *  operation except the ones that delete stored data, e.g.
+   *  `{ Document: "no_delete", Memory: "no_delete" }`. `Document` takes either,
+   *  `Path` takes `read`, `Memory` takes `no_delete`; each must be in `tools`.
+   *  Unset = every tool whole. A fork may add or tighten a mode and may not
+   *  remove or widen one. */
+  tool_modes?: Record<string, "read" | "no_delete">;
   /** Which network operations the agent's `Git` tool may perform (RFC FB):
    *  `['fetch']` (clone, fetch, pull, ls_remote) or `['fetch', 'push']`.
    *  Unset or `[]` = none, local repositories only; `push` needs `fetch`.
