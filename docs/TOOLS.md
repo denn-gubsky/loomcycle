@@ -109,6 +109,12 @@ Charset (network tools):
 - `HTTP` adds a last head line `X-Loomcycle-Decoded-From: <charset>` when it decoded the body. An XML prolog is left as it was, so a parser in the agent must ignore its declared `encoding` (it is reading a string).
 - A body that is a file is never decoded; the inbox keeps its bytes.
 
+User-Agent (network tools):
+- `HTTP`, `WebFetch` (and its `assets`), `File op=download` / `op=upload` and the `WebSearch` providers send `User-Agent: loomcycle/<version> (+https://github.com/denn-gubsky/loomcycle)` when the request names none. Some sites refuse Go's default `Go-http-client/1.1`.
+- `LOOMCYCLE_HTTP_USER_AGENT` replaces that value whole. The default tells every fetched site which loomcycle version runs; set this to hide it.
+- A `User-Agent` in an `HTTP` call's `headers` wins, in any letter case. `WebFetch` has no header input, so the model cannot change it.
+- A page built by JavaScript may come back as only a "requires JavaScript" notice. The tool does not run scripts; the address is not at fault.
+
 Status (`WebFetch`):
 - A page whose status is not 2xx is still returned, after a first line `[status N]`, so a 403 bot-protection page does not read as the article. A 2xx result has no such line.
 - `fail_on_status: true` turns a 4xx or 5xx into an error result, `status N from <host>` (a catchable throw in a code-js agent).
