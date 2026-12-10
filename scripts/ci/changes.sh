@@ -20,7 +20,7 @@ set -euo pipefail
 base="${CI_DIFF_BASE:-HEAD^1}"
 head="${CI_DIFF_HEAD:-HEAD}"
 
-keys=(go runtime web hosts ts python bridges landing proto)
+keys=(go runtime kb workspace render web hosts ts python bridges landing proto)
 
 all() {
   for k in "${keys[@]}"; do echo "$k=true"; done
@@ -63,6 +63,17 @@ if [ "$(has '^test/runtime/')" = true ]; then runtime=true; fi
 
 echo "go=$go"
 echo "runtime=$runtime"
+# The heavy suites a pull request runs only when it changes their own area;
+# reached through an import alone, they wait for the nightly run, which sets
+# every key. kb: the SQL Memory / knowledge-base Postgres tier (the documents,
+# ontology and statements tests in internal/tools/builtin). workspace: the
+# container engine job. render: the LibreOffice, epubcheck and PDF job.
+deps='^(go\.mod|go\.sum)$'
+kb=false
+if [ "$go" = true ] && grep -qE "$deps|^internal/(sqlmem|memory|projection|search|recall)/|^internal/tools/builtin/(document|memory|path|dirent|recall)[^/]*$" <<<"$changed"; then kb=true; fi
+echo "kb=$kb"
+echo "workspace=$(has "$deps|^internal/(workspace|wsspec|workspacelink|workerlink|toolchainname|procgroup|netguard)/|^test/runtime/workspace/|^Dockerfile\.workspace$")"
+echo "render=$(has "$deps|^internal/(files|convert|conversion)/|^internal/tools/builtin/(file|render)[^/]*$|^Dockerfile\.(worker|workspace)$")"
 echo "web=$(has '^(web|packages/(i18n|library|explorer|memory-view|def-fields|universe|code-editor|fluid-host))/')"
 # The published React packages, as a Next.js host app builds them.
 echo "hosts=$(has '^packages/(library|explorer|memory-view|def-fields|universe|code-editor|loomboard|fluid-host)/')"
