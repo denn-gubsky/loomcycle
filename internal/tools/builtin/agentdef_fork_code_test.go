@@ -43,11 +43,31 @@ func forkCodeFixture(t *testing.T) (*AgentDef, context.Context) {
 	return tool, ctx
 }
 
+// forkPromote forks name in the author's run and, when the fork is stored,
+// has the operator promote it off-run: a run may not promote over the static
+// agent itself (RFC HP addendum 2026-12-10), and these tests are about what
+// the fork may carry, not who makes it active.
 func forkPromote(t *testing.T, tool *AgentDef, ctx context.Context, name, overlay string) tools.Result {
 	t.Helper()
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"`+name+`","promote":true,"overlay":`+overlay+`}`))
+	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"`+name+`","promote":false,"overlay":`+overlay+`}`))
 	if err != nil {
 		t.Fatalf("fork %q: %v", name, err)
+	}
+	if res.IsError {
+		return res
+	}
+	defID, _ := decodeResult(t, res.Text)["def_id"].(string)
+	// A fresh off-run ctx with the author's grants: a run id once on ctx
+	// cannot be taken off it.
+	policy := tools.PolicyOf(ctx)
+	operator := tools.WithCallerTier(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentity(ctx)), tools.TierOperatorPlane)
+	operator = tools.UpdateRunPolicy(operator, func(rp *tools.RunPolicy) { *rp = policy })
+	promoted, err := tool.Execute(operator, json.RawMessage(`{"op":"promote","def_id":"`+defID+`"}`))
+	if err != nil {
+		t.Fatalf("promote %q: %v", name, err)
+	}
+	if promoted.IsError {
+		return promoted
 	}
 	return res
 }

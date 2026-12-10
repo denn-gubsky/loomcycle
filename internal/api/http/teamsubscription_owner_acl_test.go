@@ -252,7 +252,13 @@ func TestTeamSubscription_APointerPromotedBeforeTheOwnerWasRecordedWalksAsBefore
 		t.Errorf("the legacy subscription's member is not as it was before the owner existed: acl %+v tools %v", legacy.ACL, legacy.Tools)
 	}
 
-	e.promoteAsDev(t)
+	// Re-promoting a pointer whose holder was never recorded is the
+	// operator's (RFC HP D1; a member and a run are refused). The test is
+	// about whose rules bind the next walk, so dev re-promotes on the
+	// operator plane and the record names dev.
+	if res, err := e.srv.TeamDef(tools.WithCallerTier(e.authorCtx(t), tools.TierOperatorPlane), json.RawMessage(`{"op":"promote","def_id":"`+e.defID+`"}`)); err != nil || res.IsError {
+		t.Fatalf("re-promote as dev: %v %s", err, res.Text)
+	}
 	e.publish(t)
 	if n := e.sweep(t); n != 1 {
 		t.Fatalf("the re-promoted subscription started %d walk(s), want 1", n)

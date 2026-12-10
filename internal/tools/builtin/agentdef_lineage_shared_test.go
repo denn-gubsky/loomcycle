@@ -53,7 +53,9 @@ func TestAgentDefTool_ATenantVersionOfASharedNoTraceAgentKeepsTheMode(t *testing
 	}
 	// Keeping the mode is fine, and acme's operator may drop it in acme.
 	execOK(t, tool, member, `{"op":"fork","name":"quiet","parent_def_id":"`+v1+`","promote":false,"overlay":{"system_prompt":"acme","retention":"none"}}`)
-	operator := acmeAs(base, auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	// acme's operator, off-run: a run may not promote over the shared tier's
+	// name (RFC HP addendum 2026-12-10).
+	operator := tools.WithCallerTier(acmeAs(base, auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}), tools.TierOperatorPlane)
 	execOK(t, tool, operator, `{"op":"fork","name":"quiet","parent_def_id":"`+v1+`","promote":true,"overlay":{"system_prompt":"acme open"}}`)
 	if got := retentionIn("acme"); got != "" {
 		t.Errorf("after acme's operator dropped the mode: retention %q", got)
