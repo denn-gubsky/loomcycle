@@ -374,3 +374,21 @@ func TestOntologyPlacements_WholeCallRefusals(t *testing.T) {
 		}
 	}
 }
+
+// TestOntologyPlacements_SchemeWithoutProjectsTakesAnyDocument — a scheme that names no
+// @projects refuses no document for its class, an untyped one included, as membership
+// counts any document placed on it.
+func TestOntologyPlacements_SchemeWithoutProjectsTakesAnyDocument(t *testing.T) {
+	onBothTiers(t, func(t *testing.T, f *memberFixture) {
+		drawing := f.doc("/kb/drawing", "Drawing")
+		untyped := f.doc("/kb/untyped", "")
+		out, err := f.d.OntologyPlacements(f.op, PlacementsRequest{Scheme: "systems", Changes: []PlacementChange{
+			{DocumentID: drawing, Add: "systems/hydraulics"}, {DocumentID: untyped, Add: "systems/hydraulics/pumps"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := outcomes(out); !reflect.DeepEqual(got, []string{PlacementAdded, PlacementAdded}) {
+			t.Errorf("systems outcomes = %v, want both added", got)
+		}
+	})
+}

@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -34,7 +35,7 @@ import (
 )
 
 // PlacementsMaxChanges bounds one call.
-const PlacementsMaxChanges = 500
+const PlacementsMaxChanges = connector.OntologyPlacementsMaxChanges
 
 // placementsOp names the op in access-control refusals and the change feed.
 const placementsOp = "placements"
@@ -46,32 +47,27 @@ const placementsMethod = "rule:placements"
 // judge_reason, or a rejected proposal's.
 const placementRemovedReason = "removed"
 
-// The outcomes of one change.
+// The outcomes and refusal reasons are the connector's, so every transport names them
+// alike.
 const (
-	PlacementAdded    = "added"
-	PlacementAccepted = "accepted"
-	PlacementProposed = "proposed"
-	PlacementMoved    = "moved"
-	PlacementRemoved  = "removed"
-	PlacementRejected = "rejected"
-	PlacementExists   = "exists"
-	PlacementAbsent   = "absent"
-	PlacementRefused  = "refused"
-)
+	PlacementAdded    = connector.PlacementAdded
+	PlacementAccepted = connector.PlacementAccepted
+	PlacementProposed = connector.PlacementProposed
+	PlacementMoved    = connector.PlacementMoved
+	PlacementRemoved  = connector.PlacementRemoved
+	PlacementRejected = connector.PlacementRejected
+	PlacementExists   = connector.PlacementExists
+	PlacementAbsent   = connector.PlacementAbsent
+	PlacementRefused  = connector.PlacementRefused
 
-// Why a change was refused.
-const (
-	PlacementReasonInvalid      = "invalid"
-	PlacementReasonNotFound     = "not_found"
-	PlacementReasonForbidden    = "forbidden"
-	PlacementReasonNotProjected = "not_projected"
-	PlacementReasonRetired      = "retired"
-	PlacementReasonRunPlane     = "run_plane"
-	// PlacementReasonRejected: a run proposing a placement an operator rejected.
-	PlacementReasonRejected = "statement_rejected"
-	// PlacementReasonWriteRefused: the statement write refused it for a reason none of
-	// the above names; Detail says which.
-	PlacementReasonWriteRefused = "write_refused"
+	PlacementReasonInvalid      = connector.PlacementReasonInvalid
+	PlacementReasonNotFound     = connector.PlacementReasonNotFound
+	PlacementReasonForbidden    = connector.PlacementReasonForbidden
+	PlacementReasonNotProjected = connector.PlacementReasonNotProjected
+	PlacementReasonRetired      = connector.PlacementReasonRetired
+	PlacementReasonRunPlane     = connector.PlacementReasonRunPlane
+	PlacementReasonRejected     = connector.PlacementReasonRejected
+	PlacementReasonWriteRefused = connector.PlacementReasonWriteRefused
 )
 
 // OntologyPlacements' whole-call refusals beyond the scheme page's
@@ -81,14 +77,6 @@ var (
 	ErrPlacementsForbidden = errors.New("permission")
 )
 
-// PlacementChange is one change: add, remove, or both (a move). A concept is named by
-// its chunk id or its tag.
-type PlacementChange struct {
-	DocumentID string
-	Add        string
-	Remove     string
-}
-
 // PlacementsRequest asks for changes to the placements of scheme Scheme.
 type PlacementsRequest struct {
 	Scheme  string
@@ -96,44 +84,12 @@ type PlacementsRequest struct {
 	DryRun  bool
 }
 
-// PlacementOutcome is what came of one change, in the request's order.
-type PlacementOutcome struct {
-	Index      int    `json:"index"`
-	DocumentID string `json:"document_id"`
-	// Add and Remove are the concepts as the change named them.
-	Add     string `json:"add,omitempty"`
-	Remove  string `json:"remove,omitempty"`
-	Outcome string `json:"outcome"`
-	Reason  string `json:"reason,omitempty"`
-	// Detail says why a write refused it (reason write_refused only).
-	Detail string `json:"detail,omitempty"`
-	// AddOutcome and RemoveOutcome are a move's two halves.
-	AddOutcome    string `json:"add_outcome,omitempty"`
-	RemoveOutcome string `json:"remove_outcome,omitempty"`
-	// StatementID is the placement the add made, accepted, filed or found.
-	StatementID string `json:"statement_id,omitempty"`
-}
-
-// Placements is the answer: each change's outcome and the counts by outcome.
-type Placements struct {
-	Scheme  string             `json:"scheme"`
-	DryRun  bool               `json:"dry_run"`
-	Results []PlacementOutcome `json:"results"`
-	Counts  map[string]int     `json:"counts"`
-}
-
-// Wrote reports whether any change wrote (never on a dry run).
-func (p Placements) Wrote() bool {
-	if p.DryRun {
-		return false
-	}
-	for _, o := range []string{PlacementAdded, PlacementAccepted, PlacementProposed, PlacementMoved, PlacementRemoved, PlacementRejected} {
-		if p.Counts[o] > 0 {
-			return true
-		}
-	}
-	return false
-}
+// The change and the answer are the connector's wire shapes.
+type (
+	PlacementChange  = connector.OntologyPlacementChange
+	PlacementOutcome = connector.OntologyPlacementOutcome
+	Placements       = connector.OntologyPlacements
+)
 
 // placementsCall is one call's resolved state, shared by its changes.
 type placementsCall struct {
@@ -307,7 +263,9 @@ func (c *placementsCall) apply(ctx context.Context, ch PlacementChange) (Placeme
 			}
 		}
 	}
-	if !c.projected[typ] && !c.projected[c.aliases.Resolve(typ)] {
+	// Only a scheme that names the classes it arranges (@projects) refuses another
+	// class's document; one that names none takes any document, as membership does.
+	if len(c.scheme.Projects) > 0 && !c.projected[typ] && !c.projected[c.aliases.Resolve(typ)] {
 		return refusedPlacement(PlacementReasonNotProjected), nil
 	}
 
