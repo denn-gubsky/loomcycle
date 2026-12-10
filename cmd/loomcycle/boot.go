@@ -103,8 +103,11 @@ type boot struct {
 	// background workers. webhookOutAudit is the audit sink's recorder for
 	// outbound webhook attempts, nil when there is no sink; the outbox reads
 	// it at each attempt because the sink is wired after the outbox is built.
+	// webhookSender is the sender they share, which the channel feed checks
+	// each delivery with before queuing it (RFC HX P4).
 	webhookOutbox   *webhookout.Outbox
 	webhookOutAudit func(webhookout.Line)
+	webhookSender   *webhookout.Sender
 	pathTool        *builtin.Path
 	documentTool    *builtin.Document
 	fileTool        *builtin.File

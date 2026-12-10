@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/usage"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
@@ -379,6 +380,23 @@ func (b *boot) startRunSweepers() {
 	// queued it only polls.
 	if b.webhookOutbox != nil && storeIface != nil {
 		goSupervised(bgCtx, "webhookout.outbox", b.webhookOutbox.Run)
+		// The channel feed (RFC HX P4): queues each message of a channel
+		// bound to outbound webhooks for the outbox. Every replica runs one;
+		// a message's delivery id is its own, so two replicas queue it once.
+		// With no channel bound it reads the channel definitions and stops.
+		if srv != nil {
+			feed := webhookout.NewChannelFeed(webhookout.ChannelFeedConfig{
+				Store: storeIface, Sender: b.webhookSender, Static: srv.StaticChannels,
+				MaxPending: func() int { return cfg.OutboundWebhooks.Resolved().MaxPendingPerTenant },
+				Kick:       b.webhookOutbox.Kick,
+				Audit: func(l webhookout.Line) {
+					if b.webhookOutAudit != nil {
+						b.webhookOutAudit(l)
+					}
+				},
+			})
+			goSupervised(bgCtx, "webhookout.channelfeed", feed.Run)
+		}
 	}
 
 	// RFC DI D5: discard configured runs (drafts) older than their TTL. Each
