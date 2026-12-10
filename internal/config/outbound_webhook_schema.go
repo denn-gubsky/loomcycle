@@ -163,14 +163,25 @@ func ValidateBody(schema, body json.RawMessage) error {
 }
 
 // CheckBodyUnambiguous reports whether body is one JSON value that every
-// parser reads the same way: valid UTF-8, and no object with a key written
-// twice. Go's decoder keeps the last of two equal keys and others keep the
-// first, so a body with both would pass a check on one value and deliver the
-// other.
+// parser reads the same way:
+//
+//   - valid UTF-8;
+//   - no object with a key written twice: Go's decoder keeps the last of two
+//     equal keys and others keep the first, so a body with both would pass a
+//     check on one value and deliver the other;
+//   - no object with two keys that differ only by letter case: a receiver
+//     that binds fields case-insensitively (Go's own struct decoding does)
+//     would take "To" for "to";
+//   - no escaped surrogate that is not half of a pair: parsers replace,
+//     keep or refuse one, each differently.
 func CheckBodyUnambiguous(body json.RawMessage) error {
 	if !utf8.Valid(body) {
 		return errors.New("body: not valid UTF-8")
 	}
+	// Go decodes an unpaired \uD800..\uDFFF escape to U+FFFD. If no
+	// replacement character was written literally, one in a decoded string
+	// can only have come from such an escape.
+	literalReplacement := bytes.ContainsRune(body, utf8.RuneError)
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	// One set of keys per open object; nil marks an open array.
@@ -200,12 +211,19 @@ func CheckBodyUnambiguous(body json.RawMessage) error {
 				n--
 			}
 		case string:
+			if !literalReplacement && strings.ContainsRune(t, utf8.RuneError) {
+				return errors.New("body: a string has an escaped surrogate that is not half of a pair")
+			}
 			if n > 0 && open[n-1] != nil && inKey[n-1] {
-				if open[n-1][t] {
+				// Upper then lower folds the letters whose two cases do not
+				// map back to each other (the long s, the Kelvin sign) onto
+				// the plain letter, which a single ToLower would leave apart.
+				folded := strings.ToLower(strings.ToUpper(t))
+				if open[n-1][folded] {
 					// The key is the caller's text: not quoted.
-					return errors.New("body: an object has the same key twice")
+					return errors.New("body: an object has the same key twice, or two keys that differ only by case")
 				}
-				open[n-1][t] = true
+				open[n-1][folded] = true
 				inKey[n-1] = false
 				continue
 			}
