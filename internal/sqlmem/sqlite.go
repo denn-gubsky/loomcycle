@@ -669,7 +669,15 @@ type durableScope struct {
 	files  []string
 	newest time.Time
 	size   int64
+	// keep marks a scope GC never drops (F-8): the tenant scope, which every
+	// user and agent of the tenant shares, and any scope with a document file.
+	// A scope is dropped whole, so dropping one with documents removed them.
+	keep bool
 }
+
+// gcKeepScopeDir is the scope directory of the tenant scope:
+// <root>/<tenant>/tenant/<id>.db.
+const gcKeepScopeDir = "tenant"
 
 // durableScopes walks the durable scope tree (everything EXCEPT <root>/run) and
 // groups the scope files by scope, in a stable order.
@@ -687,7 +695,7 @@ func (b *sqliteBackend) durableScopes() ([]*durableScope, error) {
 			}
 			return nil
 		}
-		base, _, ok := scopeFileBase(path)
+		base, doc, ok := scopeFileBase(path)
 		if !ok {
 			return nil // skip -wal/-shm + anything else
 		}
@@ -702,6 +710,9 @@ func (b *sqliteBackend) durableScopes() ([]*durableScope, error) {
 			order = append(order, base)
 		}
 		sc.files = append(sc.files, path)
+		if doc || filepath.Base(filepath.Dir(path)) == gcKeepScopeDir {
+			sc.keep = true
+		}
 		if info.ModTime().After(sc.newest) {
 			sc.newest = info.ModTime()
 		}
@@ -766,12 +777,18 @@ func (b *sqliteBackend) removeIfIdle(files []string) (idle, removed bool, err er
 }
 
 // sweepStale fenced-removes each durable scope whose files were last used before
-// cutoff. The run subtree is skipped — run scopes drop at run-end, never via GC.
+// cutoff. The run subtree is skipped — run scopes drop at run-end, never via GC —
+// and so are the tenant scope and every scope with documents (durableScope.keep).
 func (b *sqliteBackend) sweepStale(cutoff time.Time) (int, error) {
 	scopes, err := b.durableScopes()
-	var dropped int
+	var dropped, kept int
+	defer func() { logGCKept("ttl", kept) }()
 	for _, sc := range scopes {
 		if !sc.newest.Before(cutoff) {
+			continue
+		}
+		if sc.keep {
+			kept++
 			continue
 		}
 		// An in-use scope is skipped; the next sweep catches it once idle.
@@ -786,16 +803,24 @@ func (b *sqliteBackend) sweepStale(cutoff time.Time) (int, error) {
 // footprint is at or under budget (Phase 3f size-based GC). A scope's size is the
 // true on-disk footprint of both its files with their sidecars. In-use scopes are
 // skipped — the next sweep catches them once idle — and the run subtree is never
-// counted or dropped.
+// counted or dropped. The scopes GC keeps (durableScope.keep) are neither
+// dropped nor counted: the budget bounds what GC may drop, so a large document
+// store cannot push every SQL-only scope out.
 func (b *sqliteBackend) sweepBudget(budget int64) (int, error) {
-	scopes, err := b.durableScopes()
+	all, err := b.durableScopes()
 	if err != nil {
 		return 0, err
 	}
 	var total int64
-	for _, sc := range scopes {
+	var scopes []*durableScope
+	for _, sc := range all {
+		if sc.keep {
+			continue
+		}
+		scopes = append(scopes, sc)
 		total += sc.size
 	}
+	logGCKept("size", len(all)-len(scopes))
 	if total <= budget {
 		return 0, nil
 	}
