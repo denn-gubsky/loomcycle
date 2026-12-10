@@ -21,7 +21,8 @@ name: Release (goreleaser)
 # v0.11.2 Docker publish (OPTIONAL — leave unset to skip Docker):
 #   3. Create a Docker Hub access token at
 #      https://hub.docker.com/settings/security scoped to
-#      docker.io/denngubsky/loomcycle with `Read, Write, Delete` perms.
+#      docker.io/denngubsky/loomcycle with `Read & Write` perms (no Delete:
+#      a publish never deletes, and a leaked token then cannot either).
 #   4. Add secrets DOCKER_USERNAME (= "denngubsky") + DOCKER_PASSWORD
 #      (= the access token) under Settings -> Secrets.
 #   5. Add a repository VARIABLE (not secret) named
@@ -34,6 +35,21 @@ name: Release (goreleaser)
 # logs and conditionals can't easily distinguish "secret unset"
 # from "secret empty"; vars are visible and the gate is operator-
 # explicit. Docker credentials themselves remain secrets.
+#
+# The `release` environment. Every publishing job in this repository (the
+# ones here, the npm, PyPI and bridge publish workflows) runs in it, and
+# scripts/ci/workflowcheck fails a job that reads a publish secret or asks for
+# id-token: write without it. The owner configures it once: Settings ->
+# Environments -> `release`, the owner as required reviewer, deployment tags
+# limited to this repository's release tag patterns (v*, python-v*,
+# bridge-*-v*, and each package's <name>-v*), and DOCKER_USERNAME,
+# DOCKER_PASSWORD and HOMEBREW_TAP_TOKEN as environment secrets, deleted from
+# the repository secrets. Until then GitHub creates the environment on first
+# use with no rules, and the repository secrets still reach it. With a
+# reviewer, a write account's tag or a workflow on a new branch can publish
+# nothing and read no publish secret without the owner's approval. Every job
+# also runs after scripts/ci/tag-on-main.sh, which refuses a tag whose commit
+# is not on main.
 on:
   push:
     tags:
@@ -76,6 +92,13 @@ jobs:
       full: ${{ steps.c.outputs.full }}
       version: ${{ steps.c.outputs.version }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Every build job needs this one, so a tag on a commit that is not on
+      # main builds and publishes nothing.
+      - name: The tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/tag-on-main.sh
       - id: c
         env:
           REF_NAME: ${{ github.ref_name }}
@@ -138,6 +161,10 @@ jobs:
     needs: classify
     if: needs.classify.outputs.full == 'true'
     runs-on: ubuntu-latest
+    # The protected environment that holds the publish secrets; the owner
+    # approves each run (see the header). scripts/ci/workflowcheck holds every
+    # publishing job to it.
+    environment: release
     permissions:
       contents: write      # create the release and upload its assets
       packages: write      # push the GHCR mirror with the built-in GITHUB_TOKEN
@@ -392,6 +419,7 @@ jobs:
     needs: goreleaser
     if: ${{ !cancelled() && vars.DOCKER_PUBLISH_ENABLED == 'true' && needs.goreleaser.outputs.images != '' }}
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
       packages: write      # push the attestation to the GHCR image
@@ -429,6 +457,7 @@ jobs:
     needs: classify
     if: needs.classify.outputs.full == 'false'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       # A job-level block REPLACES the workflow-level one, so packages:write
       # has to be restated here — otherwise the GHCR push 403s on a patch tag.
