@@ -241,6 +241,9 @@ var grpcRPCs = map[string]RPC{
 	// A scheme as a document tree (RFC HU P1) is a read open to members, as GET
 	// /v1/_ontology/schemes/tree: read documents.
 	"OntologySchemeTree": rpc(ScopeTenant, false, typeLevel("read", "document")),
+	// Placing documents under a scheme's concepts in bulk (RFC HU P3) writes
+	// statements, as POST /v1/_ontology/placements: write documents.
+	"OntologyPlacements": rpc(ScopeTenant, false, typeLevel("write", "document")),
 	// Releases keep the ontology's text after an edit or an erasure removed
 	// it: operator-only, read documents, as GET /v1/_ontology/releases*. The
 	// rename and re-tag job's status and resume (RFC GQ P5.6) are operator-only
