@@ -26,6 +26,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -270,6 +271,14 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	case errors.Is(err, providers.ErrAuthUnavailable):
 		return business(
 			"The model provider authenticates with this server's AWS credentials, and none could be obtained. Retrying will not help; an operator must configure AWS credentials for this server.",
+		), true
+
+	// A deployment fault, not the caller's: another deployment on the same
+	// Postgres cluster created this scope's role first, and nothing the caller
+	// sends or waits for changes that.
+	case errors.Is(err, sqlmem.ErrScopeRoleNotOwned):
+		return business(
+			"This scope's SQL Memory database role belongs to another deployment on the same Postgres cluster, so its SQL Memory and documents cannot be used here. Retrying will not help; an operator must give this deployment its own Postgres cluster.",
 		), true
 
 	// --- permission: caller lacks authority it could be granted ---
