@@ -1117,7 +1117,11 @@ type ChannelDefEntry struct {
 	Hold        bool   `json:"hold,omitempty"`
 	// Hooks is the channel's hooks as stored ({"channel_publish": [...]});
 	// omitted for none. The HookDefs they name travel in hook_defs.
-	Hooks     json.RawMessage `json:"hooks,omitempty"`
+	Hooks json.RawMessage `json:"hooks,omitempty"`
+	// Webhooks are the outbound webhooks the channel delivers to (RFC HX
+	// §5A), as stored ([{"name", "params"}]); omitted for none. The
+	// definitions they name travel in outbound_webhook_defs, restored first.
+	Webhooks  json.RawMessage `json:"webhooks,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
 }
 

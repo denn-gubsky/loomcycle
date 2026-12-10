@@ -679,6 +679,9 @@ func captureChannelDefs(ctx context.Context, s store.Store, out *ChannelDefsSect
 		if !store.NoChannelHooks(r.Hooks) {
 			entry.Hooks = r.Hooks
 		}
+		if !store.NoChannelWebhooks(r.Webhooks) {
+			entry.Webhooks = r.Webhooks
+		}
 		out.Entries = append(out.Entries, entry)
 	}
 	return nil

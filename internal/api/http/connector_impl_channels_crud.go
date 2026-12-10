@@ -20,6 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
@@ -102,6 +103,58 @@ func (s *Server) checkChannelHooks(ctx context.Context, name, publisher, tenant 
 	return raw, nil
 }
 
+// checkChannelWebhooks validates the outbound webhooks a runtime channel is
+// being given (RFC HX §5A) and returns them as stored (nil for none).
+//
+// Never from inside a run: a binding sends every message of the channel to
+// an endpoint carrying a stored credential, so a model that could write one
+// could route the channel's data wherever a webhook of its tenant points.
+// The connector is reached from the operator surfaces (HTTP, MCP), which
+// carry no run; the refusal is the floor should a run ever reach it.
+//
+// Each name must resolve now, at tenant level in the channel's tenant (the
+// level every message of a tenant- or global-scope stream resolves at), to a
+// definition that allows send and takes the binding's params. The forwarder
+// checks again on every message, so a definition changed since is caught
+// there.
+func (s *Server) checkChannelWebhooks(ctx context.Context, name, scope, tenant string, ws []config.ChannelWebhook) (json.RawMessage, error) {
+	if len(ws) == 0 {
+		return nil, nil
+	}
+	if tools.RunID(ctx) != "" {
+		return nil, fmt.Errorf("webhooks: a channel's webhooks are written by an operator outside a run, never from inside one")
+	}
+	if err := config.ValidateChannelWebhooks(name, scope, ws, false); err != nil {
+		return nil, err
+	}
+	// A global channel's forwarder delivers its operator layer, which only
+	// the operator's own definition governs: a tenant's runtime row of that
+	// name would bind messages it does not own.
+	if store.MemoryScope(scope) == store.MemoryScopeGlobal && tenant != store.ChannelOperatorTenant {
+		return nil, fmt.Errorf("webhooks: a global channel delivers its operator layer, so only the operator's own global channel may be bound; use a tenant-scope channel")
+	}
+	if s.store == nil {
+		return nil, fmt.Errorf("webhooks: no store to resolve them in")
+	}
+	for i, w := range ws {
+		row, err := s.store.OutboundWebhookDefResolve(ctx, tenant, "", w.Name)
+		if isNotFound(err) {
+			return nil, fmt.Errorf("webhooks[%d]: outbound webhook %q is not defined at tenant level (or is retired); define it with OutboundWebhookDef first", i, w.Name)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("webhooks[%d]: outbound webhook %q could not be read: %w", i, w.Name, err)
+		}
+		var def config.OutboundWebhook
+		if err := json.Unmarshal(row.Definition, &def); err != nil {
+			return nil, fmt.Errorf("webhooks[%d]: the definition of %q cannot be read", i, w.Name)
+		}
+		if err := config.CheckChannelWebhookDef(w, def); err != nil {
+			return nil, fmt.Errorf("webhooks[%d]: %w", i, err)
+		}
+	}
+	return json.Marshal(ws)
+}
+
 // attachStats folds one ChannelStat into a descriptor in place. Cheap;
 // avoids the N+1 aggregation query the v0.11.5 first cut had.
 func attachStats(desc *connector.ChannelDescriptor, st store.ChannelStats) {
@@ -161,10 +214,15 @@ func (s *Server) CreateChannel(ctx context.Context, req connector.ChannelCreateR
 	if err != nil {
 		return connector.ChannelDescriptor{}, fmt.Errorf("create channel: %w", err)
 	}
+	webhooksRaw, err := s.checkChannelWebhooks(ctx, name, scope, tenantFromCtx(ctx), req.Webhooks)
+	if err != nil {
+		return connector.ChannelDescriptor{}, fmt.Errorf("create channel: %w", err)
+	}
 	row := store.ChannelRow{
 		Name:        name,
 		TenantID:    tenantFromCtx(ctx), // RFC N: authoritative principal tenant
 		Hooks:       hooksRaw,
+		Webhooks:    webhooksRaw,
 		Description: req.Description,
 		Scope:       scope,
 		Semantic:    semantic,
@@ -233,6 +291,27 @@ func (s *Server) UpdateChannel(ctx context.Context, name string, req connector.C
 			return connector.ChannelDescriptor{}, fmt.Errorf("update channel: %w", err)
 		}
 		patch.Hooks = &raw
+	}
+	if req.Webhooks != nil {
+		// Clearing them is changing them too: refused in a run before
+		// anything else, as checkChannelWebhooks refuses a binding.
+		if tools.RunID(ctx) != "" {
+			return connector.ChannelDescriptor{}, fmt.Errorf("update channel: webhooks: a channel's webhooks are written by an operator outside a run, never from inside one")
+		}
+		// Checked against the stored row's scope: an update cannot change
+		// it, and the binding's rules depend on it.
+		row, err := s.store.ChannelGet(ctx, tenantFromCtx(ctx), name)
+		if isNotFound(err) {
+			return connector.ChannelDescriptor{}, fmt.Errorf("%w: %q", connector.ErrChannelNotFound, name)
+		}
+		if err != nil {
+			return connector.ChannelDescriptor{}, fmt.Errorf("update channel: %w", err)
+		}
+		raw, err := s.checkChannelWebhooks(ctx, name, row.Scope, tenantFromCtx(ctx), *req.Webhooks)
+		if err != nil {
+			return connector.ChannelDescriptor{}, fmt.Errorf("update channel: %w", err)
+		}
+		patch.Webhooks = &raw
 	}
 	if err := s.store.ChannelsUpdate(ctx, tenantFromCtx(ctx), name, patch); err != nil {
 		var notFound *store.ErrNotFound

@@ -58,6 +58,7 @@ func restoreChannelDefsSection(ctx context.Context, rs *restoreRun) error {
 				Period:      e.Period,
 				Hold:        e.Hold,
 				Hooks:       e.Hooks,
+				Webhooks:    e.Webhooks,
 				CreatedAt:   e.CreatedAt,
 			})
 			var conflict *store.ErrConflict
