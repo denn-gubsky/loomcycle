@@ -2,10 +2,12 @@ package webhookout
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -320,7 +322,9 @@ func TestAttempt_BoundsAndCleansTheResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !resp.Truncated || resp.Body != "ab�cde" {
+	// The limit is on the text returned: the replacement character is three
+	// of its six bytes.
+	if !resp.Truncated || resp.Body != "ab\uFFFDc" {
 		t.Fatalf("body %q truncated=%v", resp.Body, resp.Truncated)
 	}
 	if _, has := resp.Headers["Set-Cookie"]; has || resp.Headers["Retry-After"] != "7" {
@@ -367,5 +371,51 @@ func TestRetryableStatus_IsTheServersSideOnly(t *testing.T) {
 		if RetryableStatus(status) != want {
 			t.Errorf("RetryableStatus(%d) = %v", status, !want)
 		}
+	}
+}
+
+func TestAttempt_MasksASecretInTheFormsAnEndpointEchoesItIn(t *testing.T) {
+	const secret = `p@ss w/"q"<1>&+SECRET`
+	creds := &fakeCreds{rows: map[string]credential.Resolved{"tenant//t": cred(secret, "https://crm.example.com")}}
+	jsonForm, _ := json.Marshal(secret)
+	echo := strings.Join([]string{
+		secret, url.QueryEscape(secret), url.PathEscape(secret), string(jsonForm),
+		base64.StdEncoding.EncodeToString([]byte(secret)), base64.RawURLEncoding.EncodeToString([]byte(secret)),
+	}, "\n")
+	s, _ := sender(creds, func(*http.Request) (*http.Response, error) { return reply(400, echo), nil })
+	resp, err := s.Attempt(context.Background(), Request{Row: row(`{"url":"https://crm.example.com/in","auth":{"credential":"$cred:t"}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, form := range strings.Split(echo, "\n") {
+		if strings.Contains(resp.Body, strings.Trim(form, `"`)) {
+			t.Errorf("the response still holds the secret as %q", form)
+		}
+	}
+	if !strings.Contains(resp.Body, Redacted) {
+		t.Fatalf("nothing was masked: %q", resp.Body)
+	}
+}
+
+func TestAttempt_ASecretAcrossTheResponseLimitIsMaskedNotSplit(t *testing.T) {
+	const secret = "tok-0123456789-SECRET"
+	creds := &fakeCreds{rows: map[string]credential.Resolved{"tenant//t": cred(secret, "https://crm.example.com")}}
+	def := `{"url":"https://crm.example.com/in","auth":{"credential":"$cred:t"},"max_response_bytes":20}`
+	for name, body := range map[string]string{
+		// The secret starts before the limit and ends after it.
+		"straddles the cut": "0123456789abc" + secret + " and more text",
+		// The response itself ends inside the secret, at the read limit.
+		"cut by the endpoint": "0123456789abc" + secret[:9],
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := sender(creds, func(*http.Request) (*http.Response, error) { return reply(200, body), nil })
+			resp, err := s.Attempt(context.Background(), Request{Row: row(def)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(resp.Body, "tok-") {
+				t.Fatalf("a part of the secret is returned: %q", resp.Body)
+			}
+		})
 	}
 }

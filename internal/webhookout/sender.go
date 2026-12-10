@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -209,7 +211,7 @@ func (s *Sender) Attempt(ctx context.Context, req Request) (Response, error) {
 			hreq.Header.Set("Authorization", "Bearer "+res.Value)
 		case config.OutboundAuthBasic:
 			hreq.SetBasicAuth(res.Username, res.Value)
-			secrets.add(base64.StdEncoding.EncodeToString([]byte(res.Username + ":" + res.Value)))
+			secrets.add(res.Username + ":" + res.Value)
 		case config.OutboundAuthHeader:
 			hreq.Header.Set(def.Auth.Header, res.Value)
 		}
@@ -248,17 +250,16 @@ func (s *Sender) Attempt(ctx context.Context, req Request) (Response, error) {
 		return Response{}, transportError(host, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(def.MaxResponseBytes)+1))
+	// Read past the limit by the longest masked form, so a secret that
+	// straddles the cut is seen whole and replaced before anything is cut.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(def.MaxResponseBytes)+int64(secrets.longest())+1))
 	if err != nil {
 		return Response{}, transportError(host, err)
 	}
 	out := Response{Status: resp.StatusCode, Host: host, DurationMS: time.Since(start).Milliseconds()}
-	if len(raw) > def.MaxResponseBytes {
-		raw, out.Truncated = raw[:def.MaxResponseBytes], true
-	}
-	// Invalid UTF-8 is replaced: the text goes to a model and through
-	// transports that refuse it.
-	out.Body = secrets.mask(strings.ToValidUTF8(string(raw), "�"))
+	// Masked first, cut second. Invalid UTF-8 is replaced: the text goes to
+	// a model and through transports that refuse it.
+	out.Body, out.Truncated = secrets.maskAndCut(strings.ToValidUTF8(string(raw), "\uFFFD"), def.MaxResponseBytes)
 	for _, name := range []string{"Content-Type", "Retry-After", "Location"} {
 		if v := resp.Header.Get(name); v != "" {
 			if out.Headers == nil {
@@ -366,19 +367,84 @@ func (c *secrets) resolve(ctx context.Context, name, target string) (credential.
 	return res, nil
 }
 
+// add remembers a value and the forms an endpoint is likely to echo it in:
+// percent-encoded, JSON-escaped, and base64. An endpoint that set out to
+// smuggle a credential back could still transform it some other way; no list
+// of forms closes that, which is why a credential is only ever sent to a URL
+// it was stored for.
 func (c *secrets) add(v string) {
-	if v != "" {
-		c.values = append(c.values, v)
+	if v == "" {
+		return
+	}
+	forms := []string{
+		v,
+		url.QueryEscape(v),
+		url.PathEscape(v),
+		base64.StdEncoding.EncodeToString([]byte(v)),
+		base64.RawStdEncoding.EncodeToString([]byte(v)),
+		base64.URLEncoding.EncodeToString([]byte(v)),
+		base64.RawURLEncoding.EncodeToString([]byte(v)),
+	}
+	for _, escapeHTML := range []bool{true, false} {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(escapeHTML)
+		if enc.Encode(v) == nil {
+			forms = append(forms, strings.Trim(strings.TrimSpace(b.String()), `"`))
+		}
+	}
+	for _, f := range forms {
+		if f != "" && !slices.Contains(c.values, f) {
+			c.values = append(c.values, f)
+		}
 	}
 }
 
-// mask replaces every resolved value in s. Longest first, so a value that
+// longest is the length of the longest form to mask.
+func (c *secrets) longest() int {
+	n := 0
+	for _, v := range c.values {
+		n = max(n, len(v))
+	}
+	return n
+}
+
+// mask replaces every remembered form in s. Longest first, so a form that
 // contains another is not left half-replaced.
 func (c *secrets) mask(s string) string {
 	vals := append([]string(nil), c.values...)
 	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
 	for _, v := range vals {
 		s = strings.ReplaceAll(s, v, Redacted)
+	}
+	return s
+}
+
+// minMaskedPrefix is the shortest start of a secret that is replaced at the
+// cut: shorter, and ordinary text ending in the same few characters would be
+// replaced for nothing.
+const minMaskedPrefix = 4
+
+// maskAndCut masks s, then cuts it to limit bytes. Masking first matters: a
+// cut made first could split a secret, leaving a part of it that no longer
+// matches. If the cut text still ends in the start of a secret (the text read
+// ended inside one), that tail is replaced too.
+func (c *secrets) maskAndCut(s string, limit int) (string, bool) {
+	s = c.mask(s)
+	if len(s) <= limit {
+		return c.maskTail(s), false
+	}
+	s = strings.ToValidUTF8(s[:limit], "")
+	return c.maskTail(s), true
+}
+
+func (c *secrets) maskTail(s string) string {
+	for _, v := range c.values {
+		for n := min(len(v)-1, len(s)); n >= minMaskedPrefix; n-- {
+			if strings.HasSuffix(s, v[:n]) {
+				return s[:len(s)-n] + Redacted
+			}
+		}
 	}
 	return s
 }
