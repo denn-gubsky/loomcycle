@@ -73,8 +73,12 @@ func (b *boot) startListeners() {
 			PrincipalResolver: srv.ResolvePrincipal,
 			ClientIP:          srv.GRPCClientIP,
 			AuthConfigured:    srv.AuthConfigured,
-			BuildCommit:       buildCommit,
-			BuildTime:         buildTime,
+			// The failed-bearer throttle is the HTTP server's, so wrong
+			// bearers count across both transports.
+			BearerThrottled:     srv.BearerThrottled,
+			RecordBearerFailure: srv.RecordBearerFailure,
+			BuildCommit:         buildCommit,
+			BuildTime:           buildTime,
 			// GetRun's `live` must see a team walk, which only the HTTP
 			// server's walk table knows about.
 			RunLive: srv.RunLive,
