@@ -36,6 +36,9 @@ var inertGateForTool = []struct {
 	{"VolumeDef", "volume_def_scopes", "e.g. [any] or [named:<volume>]", false},
 	{"A2AServerCardDef", "a2a_server_card_def_scopes", "", true},
 	{"A2AAgentDef", "a2a_agent_def_scopes", "", true},
+	// The Webhook tool calls only the outbound webhooks its agent lists (RFC
+	// HX D7): with none listed, every call is refused.
+	{WebhookToolName, "webhooks", "e.g. [<webhook-name>]", false},
 }
 
 // OperatorOnlyToolMessage is the advisory for an agent that lists a tool only
@@ -71,6 +74,8 @@ func InertToolGrants(a AgentDef) []InertToolGrant {
 			return a.A2AServerCardDefScopes
 		case "a2a_agent_def_scopes":
 			return a.A2AAgentDefScopes
+		case "webhooks":
+			return a.Webhooks
 		}
 		return nil
 	}
@@ -155,6 +160,24 @@ func cryptoGateWarnings(name string, a AgentDef, hasTool bool) []string {
 		return []string{fmt.Sprintf("agent %q: tools includes %s but crypto_scopes is empty — only the keyless %s ops will work and every key-backed op will default-deny; set crypto_scopes (e.g. [agent] or [user]), or [\"-*\"] to say keyless-only is intended", name, CryptoToolName, CryptoToolName)}
 	case !hasTool && granted:
 		return []string{fmt.Sprintf("agent %q: crypto_scopes is set but %s is not in tools — the grant reaches nothing; add %s to tools, or drop crypto_scopes", name, CryptoToolName, CryptoToolName)}
+	}
+	return nil
+}
+
+// WebhookToolName is the name the Webhook tool registers under (RFC HX).
+// Declared here for the same reason as CryptoToolName.
+const WebhookToolName = "Webhook"
+
+// webhookGateWarnings returns the boot advisories for the `webhooks:` grant
+// (RFC HX D7), in both directions, since each half is useless without the
+// other: the Webhook tool listed with no webhooks refuses every call, and
+// webhooks set with the tool not listed reach nothing.
+func webhookGateWarnings(name string, a AgentDef, hasTool bool) []string {
+	switch {
+	case hasTool && len(a.Webhooks) == 0:
+		return []string{fmt.Sprintf("agent %q: tools includes %s but webhooks is empty — every %s call will default-deny; list the outbound webhooks it may call (e.g. webhooks: [<webhook-name>]), or drop the tool", name, WebhookToolName, WebhookToolName)}
+	case !hasTool && len(a.Webhooks) > 0:
+		return []string{fmt.Sprintf("agent %q: webhooks is set but %s is not in tools — the grant reaches nothing; add %s to tools, or drop webhooks", name, WebhookToolName, WebhookToolName)}
 	}
 	return nil
 }

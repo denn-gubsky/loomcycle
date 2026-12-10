@@ -153,6 +153,33 @@ var outboundWebhookNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 // ValidOutboundWebhookName reports whether name may name an outbound webhook.
 func ValidOutboundWebhookName(name string) bool { return outboundWebhookNameRe.MatchString(name) }
 
+// MaxAgentWebhooks is the most outbound webhooks one agent definition may
+// name in `webhooks:`.
+const MaxAgentWebhooks = 64
+
+// ValidateAgentWebhooks refuses an agent's `webhooks:` grant (RFC HX D7) that
+// names something no webhook could be called, lists a name twice, or names
+// more than MaxAgentWebhooks. No wildcard: "*" is not a webhook name. One
+// function for every place a definition is authored — operator yaml, the
+// agent MD loader, the AgentDef overlay — so a grant refused at boot is not
+// quietly kept by a runtime write.
+func ValidateAgentWebhooks(names []string) error {
+	if len(names) > MaxAgentWebhooks {
+		return fmt.Errorf("webhooks: %d names, at most %d", len(names), MaxAgentWebhooks)
+	}
+	seen := make(map[string]bool, len(names))
+	for i, n := range names {
+		if !ValidOutboundWebhookName(n) {
+			return fmt.Errorf("webhooks[%d]: %q is not a webhook name (lowercase letters, digits and '-', starting with a letter, at most 63; exact names only, no patterns)", i, n)
+		}
+		if seen[n] {
+			return fmt.Errorf("webhooks[%d]: %q is listed twice", i, n)
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
 // outboundParamNameRe is a parameter name, as it is written in "{name}" and
 // as a query key.
 var outboundParamNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)

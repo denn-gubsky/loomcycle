@@ -15,12 +15,13 @@ import (
 // ZERO MEANS DENY. A run whose entry point built no policy reads the zero
 // RunPolicy, and every grant in it is withheld: no tools ceiling, no volume,
 // no memory, SQL, history, channel, interruption, def-family, skill,
-// evaluation or key scope, no ephemeral write, no Git network operation, not
-// operator-authored. The fields that NARROW something the operator configured
-// rather than grant it — Hosts, Decision, CoreBlocks, FanoutCap, Overrides,
-// Compaction, Context — fall back to that floor when zero: the operator's host
-// list and decision models, no core blocks to guard, the definition's fan-out
-// width, no inherited override, no compaction or context setting.
+// evaluation or key scope, no ephemeral write, no Git network operation, no
+// outbound webhook, not operator-authored. The fields that NARROW something
+// the operator configured rather than grant it — Hosts, Decision,
+// CoreBlocks, FanoutCap, Overrides, Compaction, Context — fall back to that
+// floor when zero: the operator's host list and decision models, no core
+// blocks to guard, the definition's fan-out width, no inherited override, no
+// compaction or context setting.
 //
 // Before RunPolicy each of these rode its own ctx key with its own setter, and
 // a child inherited whatever its spawn path forgot to restamp: a per-spawn
@@ -90,6 +91,9 @@ type RunPolicy struct {
 	// Workspace is what the run may do with workspaces (RFC GW). Zero:
 	// nothing.
 	Workspace WorkspacePolicyValue
+	// Webhooks is the outbound webhooks the run may call through the
+	// Webhook tool (RFC HX D7). Zero: none.
+	Webhooks WebhookGrant
 	// StatementMethods is which statement methods the run may stamp on the
 	// relations it writes: "rule" and/or "extractor". Only a code-js agent
 	// is ever given any, because a rule-stamped relation claims code made
@@ -250,6 +254,7 @@ var inheritRules = map[string]inheritRule{
 	"Crypto":             ruleNarrow,  // the child's own scopes its parent also holds
 	"GitRemote":          ruleNarrow,  // each network op only when both the parent and the child allow it (RFC FB)
 	"Workspace":          ruleNarrow,  // ops and open only when both allow them, the stricter engine (RFC GW)
+	"Webhooks":           ruleNarrow,  // the names the child lists that its parent also holds (RFC HX D7)
 	"StatementMethods":   ruleOwn,     // each agent's own: a child is code itself or stamps nothing
 	"OperatorAuthored":   ruleOwn,     //
 	"ACL":                ruleInherit, // the originating principal's set binds the whole tree (RFC EY)
@@ -309,6 +314,7 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		Crypto:            CryptoPolicyValue{Scopes: NarrowCryptoScopes(p.Crypto.Scopes, own.Crypto.Scopes)},
 		GitRemote:         NarrowGitRemote(p.GitRemote, own.GitRemote),
 		Workspace:         NarrowWorkspace(p.Workspace, own.Workspace),
+		Webhooks:          NarrowWebhookGrant(p.Webhooks, own.Webhooks),
 		StatementMethods:  own.StatementMethods,
 		OperatorAuthored:  own.OperatorAuthored,
 		ACL:               p.ACL,

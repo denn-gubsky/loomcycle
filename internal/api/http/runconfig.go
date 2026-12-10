@@ -659,6 +659,12 @@ type spawnRecord struct {
 	// record written before the field means, since no run had a workspace
 	// grant before it existed.
 	Workspace *config.AgentWorkspace `json:"workspace,omitempty"`
+	// Webhooks is the parent run's outbound webhook grant at spawn (RFC HX):
+	// the names the child's own webhooks were narrowed to. A resume narrows
+	// again against it. Absent means the parent held none, which is also what
+	// a record written before the field means, since no run held a webhook
+	// grant before it existed.
+	Webhooks []string `json:"webhooks,omitempty"`
 	// OfferedOverrides is the override offer the child holds for its own
 	// children: its parent's, passed down unchanged (tools.RunPolicy.Inherit),
 	// so a grandchild of the offering run's definition takes that run's

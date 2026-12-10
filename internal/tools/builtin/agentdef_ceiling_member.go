@@ -51,6 +51,7 @@ import (
 //	ceilInterruption         unset only: no plane stamps a member's policy
 //	ceilGitRemote            operator-grade: unset only
 //	ceilWorkspace            operator-grade: unset only (no workspace rule yet)
+//	ceilWebhooks             operator-grade: unset only (no webhook rule yet)
 //	ceilStatementMethods     operator-grade: unset only
 //	ceilDefScopes            operator-grade: unset only (every *_def_scopes)
 //	decisionAuthorityIssues  rules: use gateway:decide
@@ -79,6 +80,7 @@ var memberCeilingClass = map[string]string{
 	"ceilInterruption":        "unset only",
 	"ceilGitRemote":           "operator-grade",
 	"ceilWorkspace":           "operator-grade",
+	"ceilWebhooks":            "operator-grade",
 	"ceilStatementMethods":    "operator-grade",
 	"ceilDefScopes":           "operator-grade",
 	"decisionAuthorityIssues": "rules: use gateway:decide",
@@ -151,6 +153,7 @@ func (a *AgentDef) memberCeilingCtx(ctx context.Context, def mergedDef) context.
 		rp.StatementMethods = nil
 		rp.GitRemote = tools.GitRemotePolicyValue{}
 		rp.Workspace = tools.WorkspacePolicyValue{}
+		rp.Webhooks = tools.WebhookGrant{}
 		rp.AgentDef = tools.AgentDefPolicyValue{}
 		rp.VolumeDef = tools.VolumeDefPolicyValue{}
 	})

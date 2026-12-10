@@ -181,6 +181,12 @@ func ceilingCases() []ceilingCase {
 				return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Crypto = tools.CryptoPolicyValue{Scopes: []string{"agent", "user"}} })
 			},
 			wider: `{"crypto_scopes":["user","tenant"]}`, within: `{"crypto_scopes":["user"]}`},
+		// RFC HX D7: an author grants only the outbound webhooks it may call.
+		{field: "webhooks",
+			policy: func(ctx context.Context) context.Context {
+				return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Webhooks = tools.WebhookGrant{Names: []string{"deploy", "notify"}} })
+			},
+			wider: `{"webhooks":["notify","billing"]}`, within: `{"webhooks":["notify"]}`},
 		{field: "agent_def_scopes",
 			policy: func(ctx context.Context) context.Context { return ctx }, // the fixture's [named:sdlc/**]
 			// "self" is the new agent's own name, sdlc/new, inside sdlc/**.
