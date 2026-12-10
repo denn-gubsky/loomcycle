@@ -84,8 +84,9 @@ func newWebhookFixture(t *testing.T) *webhookFixture {
 	f.defs.Audit = func(l webhookout.Line) { f.lines = append(f.lines, l) }
 	f.tool = &Webhook{
 		Store: f.defs.Store, Sender: sender,
-		Audit: func(l webhookout.Line) { f.lines = append(f.lines, l) },
-		Sleep: func(context.Context, time.Duration) error { return nil },
+		Audit:   func(l webhookout.Line) { f.lines = append(f.lines, l) },
+		Sleep:   func(context.Context, time.Duration) error { return nil },
+		Limiter: &webhookout.Limiter{},
 	}
 	return f
 }
@@ -379,4 +380,162 @@ func TestOutboundWebhookDef_TestSendsOneRealRequestAndMasksTheAnswer(t *testing.
 	if len(f.sent) != 1 {
 		t.Fatalf("%d requests were sent", len(f.sent))
 	}
+}
+
+// drainOutbox attempts every queued delivery of the fixture's store once.
+func (f *webhookFixture) drainOutbox(t *testing.T, now time.Time) {
+	t.Helper()
+	box := webhookout.NewOutbox(webhookout.OutboxConfig{
+		Store: f.defs.Store, Sender: f.tool.Sender, Now: func() time.Time { return now },
+		Audit: func(l webhookout.Line) { f.lines = append(f.lines, l) },
+	})
+	rows, err := f.defs.Store.OutboundDeliveryClaim(context.Background(), now, now.Add(time.Minute), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range rows {
+		box.Process(context.Background(), d)
+	}
+}
+
+func TestWebhook_SendQueuesADeliveryTheOutboxThenMakes(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.define(t, alertsDef)
+	kicked := 0
+	f.tool.Kick = func() { kicked++ }
+	ctx := runCtx("u1", "crm-alerts")
+	out, text, isErr := f.run(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
+	if isErr {
+		t.Fatal(text)
+	}
+	id := out["delivery_id"].(string)
+	if out["state"] != "queued" || out["queued_now"] != true || out["attempts"].(float64) != 0 || !strings.HasPrefix(id, "whd_") || kicked != 1 {
+		t.Fatalf("send: %s (kicked %d)", text, kicked)
+	}
+	if len(f.sent) != 0 {
+		t.Fatal("send made the request itself")
+	}
+	// What is stored never holds a credential, and is not shown back.
+	d, err := f.defs.Store.OutboundDeliveryGet(context.Background(), "acme", id)
+	if err != nil || d.UserID != "u1" || d.RunID != "run_1" || d.RootRunID != "run_1" || string(d.Body) != `{"title":"hi"}` || d.MaxAttempts != 8 {
+		t.Fatalf("stored: %+v, %v", d, err)
+	}
+	if strings.Contains(string(d.Body)+string(d.Params)+text, "SECRET") || strings.Contains(text, "title") {
+		t.Fatalf("stored or returned more than it should: %s", text)
+	}
+
+	f.drainOutbox(t, time.Now().Add(time.Second))
+	if len(f.sent) != 1 || f.sent[0].URL.Path != "/hooks/mentions" || f.sent[0].Header.Get("Authorization") != "Bearer tok-SECRET" ||
+		f.sent[0].Header.Get(webhookout.HeaderDelivery) != id {
+		t.Fatalf("the outbox sent: %v", f.sent)
+	}
+	st, text, isErr := f.run(t, ctx, `{"op":"status","delivery_id":"`+id+`"}`)
+	if isErr || st["state"] != "delivered" || st["attempts"].(float64) != 1 || st["last_status"].(float64) != 200 || st["finished_at"] == nil {
+		t.Fatalf("status: %s", text)
+	}
+}
+
+func TestWebhook_SendRefusesNowWhatAnAttemptWouldRefuse(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.define(t, alertsDef)
+	f.define(t, `{"op":"create","name":"call-only","definition":{"url":"https://crm.example.com/c","modes":["call"]}}`)
+	ctx := runCtx("u1", "crm-alerts", "call-only")
+	f.wantRefused(t, ctx, `{"op":"send","name":"crm-alerts","body":{"title":"hi"}}`, "params.topic: required")
+	f.wantRefused(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"x":1}}`, "$.title is required")
+	f.wantRefused(t, ctx, `{"op":"send","name":"call-only","body":{}}`, "does not allow send")
+	f.wantRefused(t, ctx, `{"op":"send","name":"other","body":{}}`, "not one this agent may call")
+	f.wantRefused(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"},"idempotency_key":"`+strings.Repeat("k", 129)+`"}`, "longer than")
+	if n, _ := f.defs.Store.OutboundDeliveryCountPending(context.Background(), "acme"); n != 0 {
+		t.Fatalf("%d deliveries were queued", n)
+	}
+}
+
+func TestWebhook_SendWithTheSameKeyQueuesOnce(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.define(t, alertsDef)
+	send := `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"},"idempotency_key":"k1"}`
+	first, _, _ := f.run(t, runCtx("u1", "crm-alerts"), send)
+	// The same run tree: a sub-run whose root is run_1.
+	child := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(),
+		tools.RunIdentityValue{TenantID: "acme", UserID: "u1", RootRunID: "run_1"}), "run_child"),
+		tools.RunPolicy{Webhooks: tools.WebhookGrant{Names: []string{"crm-alerts"}}})
+	again, text, isErr := f.run(t, child, send)
+	if isErr || again["delivery_id"] != first["delivery_id"] || again["queued_now"] != false {
+		t.Fatalf("second send: %s", text)
+	}
+	// Another run tree with the same key is another delivery.
+	other := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(),
+		tools.RunIdentityValue{TenantID: "acme", UserID: "u1"}), "run_other"),
+		tools.RunPolicy{Webhooks: tools.WebhookGrant{Names: []string{"crm-alerts"}}})
+	third, _, _ := f.run(t, other, send)
+	if third["delivery_id"] == first["delivery_id"] || third["queued_now"] != true {
+		t.Fatalf("another tree's send: %v", third)
+	}
+	if n, _ := f.defs.Store.OutboundDeliveryCountPending(context.Background(), "acme"); n != 2 {
+		t.Fatalf("%d deliveries are queued, want 2", n)
+	}
+}
+
+func TestWebhook_SendIsRefusedAtTheTenantsCap(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.define(t, alertsDef)
+	f.tool.MaxPending = func() int { return 2 }
+	ctx := runCtx("u1", "crm-alerts")
+	send := `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`
+	for i := 0; i < 2; i++ {
+		if _, text, isErr := f.run(t, ctx, send); isErr {
+			t.Fatalf("send %d: %s", i+1, text)
+		}
+	}
+	f.wantRefused(t, ctx, send, "too many deliveries waiting")
+}
+
+func TestWebhook_StatusReadsOnlyThisRunTreesDeliveries(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.define(t, alertsDef)
+	out, _, _ := f.run(t, runCtx("u1", "crm-alerts"), `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
+	q := `{"op":"status","delivery_id":"` + out["delivery_id"].(string) + `"}`
+	// Another run tree of the same tenant and user, granted the same webhook.
+	other := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(),
+		tools.RunIdentityValue{TenantID: "acme", UserID: "u1"}), "run_other"),
+		tools.RunPolicy{Webhooks: tools.WebhookGrant{Names: []string{"crm-alerts"}}})
+	f.wantRefused(t, other, q, "not found")
+	// Another tenant.
+	globex := tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "globex"}), "run_1")
+	f.wantRefused(t, globex, q, "not found")
+	f.wantRefused(t, runCtx("u1", "crm-alerts"), `{"op":"status"}`, "delivery_id")
+	if st, text, isErr := f.run(t, runCtx("u1", "crm-alerts"), q); isErr || st["state"] != "queued" || st["gives_up_at"] == nil {
+		t.Fatalf("own status: %s", text)
+	}
+}
+
+func TestOutboundWebhookDef_DeliveriesListsAWebhooksSendsWithoutTheirBodies(t *testing.T) {
+	f := newWebhookFixture(t)
+	f.define(t, alertsDef)
+	ctx := runCtx("u1", "crm-alerts")
+	for _, title := range []string{"one-PRIVATE", "two-PRIVATE", "three-PRIVATE"} {
+		if _, text, isErr := f.run(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"`+title+`"}}`); isErr {
+			t.Fatal(text)
+		}
+	}
+	op := routeOperatorCtx("acme")
+	res, err := f.defs.Execute(op, json.RawMessage(`{"op":"deliveries","name":"crm-alerts","limit":2}`))
+	if err != nil || res.IsError {
+		t.Fatalf("deliveries: %v %s", err, res.Text)
+	}
+	page := decodeResult(t, res.Text)
+	if len(page["deliveries"].([]any)) != 2 || page["next_before"] == nil || strings.Contains(res.Text, "PRIVATE") || strings.Contains(res.Text, "mentions") {
+		t.Fatalf("page 1: %s", res.Text)
+	}
+	rest := mustOutbound(t, f.defs, op, `{"op":"deliveries","name":"crm-alerts","limit":2,"before":"`+page["next_before"].(string)+`"}`)
+	if len(rest["deliveries"].([]any)) != 1 || rest["next_before"] != nil {
+		t.Fatalf("page 2: %v", rest)
+	}
+	// Another tenant's operator sees none of them.
+	none := mustOutbound(t, f.defs, routeOperatorCtx("globex"), `{"op":"deliveries","name":"crm-alerts"}`)
+	if len(none["deliveries"].([]any)) != 0 {
+		t.Fatalf("another tenant lists them: %v", none)
+	}
+	wantOutboundRefused(t, f.defs, op, `{"op":"deliveries","name":"crm-alerts","before":"junk"}`, "next_before")
+	wantOutboundRefused(t, f.defs, op, `{"op":"deliveries"}`, "name")
 }

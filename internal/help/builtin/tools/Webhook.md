@@ -36,6 +36,9 @@ call blindly, because the endpoint may have acted on it.
 
 - `list` — the webhooks you may call.
 - `call` — send now and get the response.
+- `send` — queue for delivery in the background; retried, and it outlives
+  your run.
+- `status` — how a queued delivery is doing.
 
 ## What you cannot see
 

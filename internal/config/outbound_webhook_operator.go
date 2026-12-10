@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -23,6 +24,29 @@ type OutboundWebhooksConfig struct {
 	// outbound webhook request dials through the private-address guard,
 	// whoever wrote the definition; this is the operator's exception list.
 	PrivateHostAllowlist []string `yaml:"private_host_allowlist,omitempty"`
+	// MaxPendingPerTenant is the most queued deliveries a tenant may have
+	// waiting; a send past it is refused. Default 10000.
+	MaxPendingPerTenant int `yaml:"max_pending_per_tenant,omitempty"`
+	// DeliveredRetentionDays is how long a finished delivery's row is kept
+	// (delivered, failed or dead). Default 30.
+	DeliveredRetentionDays int `yaml:"delivered_retention_days,omitempty"`
+}
+
+// Defaults of outbound_webhooks.
+const (
+	DefaultOutboundMaxPendingPerTenant = 10_000
+	DefaultOutboundRetentionDays       = 30
+)
+
+// Resolved is the block with its defaults filled in.
+func (o OutboundWebhooksConfig) Resolved() OutboundWebhooksConfig {
+	if o.MaxPendingPerTenant == 0 {
+		o.MaxPendingPerTenant = DefaultOutboundMaxPendingPerTenant
+	}
+	if o.DeliveredRetentionDays == 0 {
+		o.DeliveredRetentionDays = DefaultOutboundRetentionDays
+	}
+	return o
 }
 
 func (o *OutboundWebhooksConfig) UnmarshalYAML(n *yaml.Node) error {
@@ -43,6 +67,9 @@ func validateOutboundWebhooks(o OutboundWebhooksConfig) error {
 			return fmt.Errorf("outbound_webhooks.hosts[%d]: %q is listed twice", i, h)
 		}
 		seen[h] = true
+	}
+	if o.MaxPendingPerTenant < 0 || o.DeliveredRetentionDays < 0 {
+		return errors.New("outbound_webhooks: max_pending_per_tenant and delivered_retention_days may not be negative")
 	}
 	if err := netguard.ValidatePrivateHostAllowlist(o.PrivateHostAllowlist); err != nil {
 		return fmt.Errorf("outbound_webhooks.private_host_allowlist: %w", err)

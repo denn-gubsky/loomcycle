@@ -36,6 +36,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	wsdispatch "github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 
@@ -98,9 +99,15 @@ type boot struct {
 	calcTool               *builtin.Calc
 	webhookTool            *builtin.Webhook
 	outboundWebhookDefTool *builtin.OutboundWebhookDef
-	pathTool               *builtin.Path
-	documentTool           *builtin.Document
-	fileTool               *builtin.File
+	// webhookOutbox delivers queued sends (RFC HX P3); started with the
+	// background workers. webhookOutAudit is the audit sink's recorder for
+	// outbound webhook attempts, nil when there is no sink; the outbox reads
+	// it at each attempt because the sink is wired after the outbox is built.
+	webhookOutbox   *webhookout.Outbox
+	webhookOutAudit func(webhookout.Line)
+	pathTool        *builtin.Path
+	documentTool    *builtin.Document
+	fileTool        *builtin.File
 	// conversion is the conversion worker pool (RFC GO); nil in mode
 	// inprocess, where none is started.
 	conversion *dispatch.Dispatcher
