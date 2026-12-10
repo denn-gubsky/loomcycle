@@ -98,6 +98,14 @@ agents:
     # interactive operator agent having a queryable per-user database is plausibly
     # wanted; drop it if you would rather chat could not run raw SQL.
     sql_scopes: [user, tenant]
+    # No deletes (F-6): a page this agent reads can ask it to delete, and a
+    # deleted document, Memory key or SQL table cannot be brought back. In
+    # no_delete mode Document delete_document / delete_chunk / move_documents
+    # with dangling: drop, Memory delete and a sql_exec DROP / ALTER / TRUNCATE
+    # are refused before the tool runs; writes and edits still run (an edited
+    # chunk keeps its revisions). Sticky down the spawn tree. To let a chat
+    # agent delete, set `tool_modes: null` on it in an operator overlay.
+    tool_modes: {Document: no_delete, Memory: no_delete}
     sampling:
       temperature: 0.7
     context:
@@ -230,6 +238,7 @@ agents:
     workspace: {ops: [read, write, exec], open: true, expose: true, link: true}
     memory_scopes: [user, tenant]
     sql_scopes: [user, tenant]
+    tool_modes: {Document: no_delete, Memory: no_delete}   # no deletes, see chat/medium
     sampling:
       temperature: 0.7
     context:
@@ -375,6 +384,7 @@ agents:
     workspace: {ops: [read, write, exec], open: true, expose: true, link: true}
     memory_scopes: [user, tenant]
     sql_scopes: [user, tenant]
+    tool_modes: {Document: no_delete, Memory: no_delete}   # no deletes, see chat/medium
     sampling:
       temperature: 0.7
     context:
