@@ -31,8 +31,11 @@ func TestValidateOutboundWebhook_AcceptsTheRFCExample(t *testing.T) {
 	if r.Method != "POST" || r.Auth.Kind != OutboundAuthBearer || len(r.Modes) != 2 || r.TimeoutMS != DefaultOutboundTimeoutMS {
 		t.Fatalf("defaults not filled: %+v", r)
 	}
-	if got := strings.Join(w.CredentialRefs(), ","); got != "crm-token,extra" {
-		t.Fatalf("CredentialRefs = %q; the signing secret is not sent and must not be listed", got)
+	// The signing secret is listed with the credentials that are sent: it
+	// is held to the same URL rule, or a definition could collect MACs
+	// under a key stored for another destination.
+	if got := strings.Join(w.CredentialRefs(), ","); got != "crm-signing,crm-token,extra" {
+		t.Fatalf("CredentialRefs = %q", got)
 	}
 }
 
@@ -238,6 +241,34 @@ func TestCheckBodySchema_RefusesWhatItWouldNotEnforce(t *testing.T) {
 	} {
 		if err := CheckBodySchema(json.RawMessage(s)); err == nil {
 			t.Errorf("%s accepted", s)
+		}
+	}
+}
+
+func TestValidateBody_RefusesABodyTwoParsersWouldReadDifferently(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"to":{"enum":["ops"]},"n":{"type":"object"}}}`)
+	for name, b := range map[string]string{
+		"duplicate key":        `{"to":"attacker","to":"ops"}`,
+		"nested duplicate key": `{"to":"ops","n":{"a":1,"a":2}}`,
+		"duplicate in array":   `{"to":"ops","n":{"l":[{"k":1,"k":2}]}}`,
+		"invalid utf-8":        "{\"to\":\"ops\",\"x\":\"\xff\"}",
+		"two values":           `{"to":"ops"} {"to":"attacker"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateBody(schema, json.RawMessage(b)); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+	// The same key in two different objects, and a key equal to a value, are
+	// not duplicates.
+	for _, b := range []string{
+		`{"to":"ops","n":{"to":"x","l":[{"to":1},{"to":2}],"k":"to"}}`,
+		`{"to":"ops","n":{"a":{"a":{"a":[]}},"b":"a"}}`,
+		`[]`, `"s"`, `1`,
+	} {
+		if err := CheckBodyUnambiguous(json.RawMessage(b)); err != nil {
+			t.Errorf("%s refused: %v", b, err)
 		}
 	}
 }

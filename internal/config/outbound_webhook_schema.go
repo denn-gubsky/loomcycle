@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"sort"
@@ -145,16 +146,82 @@ func ValidateBody(schema, body json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("the definition's body_schema is not valid: %w", err)
 	}
+	// The body is sent as the caller wrote it, so it must read one way
+	// only: a receiver that takes the first of two equal keys, or repairs
+	// invalid UTF-8 differently, would otherwise act on a value this check
+	// never saw.
+	if err := CheckBodyUnambiguous(body); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
 		return errors.New("body: not valid JSON")
 	}
-	if dec.More() {
-		return errors.New("body: more than one JSON value")
-	}
 	return s.validate("$", v)
+}
+
+// CheckBodyUnambiguous reports whether body is one JSON value that every
+// parser reads the same way: valid UTF-8, and no object with a key written
+// twice. Go's decoder keeps the last of two equal keys and others keep the
+// first, so a body with both would pass a check on one value and deliver the
+// other.
+func CheckBodyUnambiguous(body json.RawMessage) error {
+	if !utf8.Valid(body) {
+		return errors.New("body: not valid UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	// One set of keys per open object; nil marks an open array.
+	var open []map[string]bool
+	// inKey: the next string token in the innermost object is a key.
+	var inKey []bool
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return errors.New("body: not valid JSON")
+		}
+		n := len(open)
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				open, inKey = append(open, map[string]bool{}), append(inKey, true)
+				continue
+			case '[':
+				open, inKey = append(open, nil), append(inKey, false)
+				continue
+			default:
+				open, inKey = open[:n-1], inKey[:n-1]
+				n--
+			}
+		case string:
+			if n > 0 && open[n-1] != nil && inKey[n-1] {
+				if open[n-1][t] {
+					// The key is the caller's text: not quoted.
+					return errors.New("body: an object has the same key twice")
+				}
+				open[n-1][t] = true
+				inKey[n-1] = false
+				continue
+			}
+		}
+		// A value just ended (a scalar, or a closed object or array): in an
+		// object, a key comes next.
+		if n > 0 && open[n-1] != nil {
+			inKey[n-1] = true
+		}
+		if n == 0 {
+			if dec.More() {
+				return errors.New("body: more than one JSON value")
+			}
+		}
+	}
+	return nil
 }
 
 func (s *bodySchema) validate(place string, v any) error {

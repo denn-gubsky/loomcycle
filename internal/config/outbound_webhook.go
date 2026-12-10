@@ -42,7 +42,8 @@ type OutboundWebhook struct {
 	// "$cred:<name>" reference.
 	Headers map[string]string `json:"headers,omitempty"`
 	// SigningSecret, "$cred:<name>", signs each request's body
-	// (X-Loomcycle-Signature). It is never sent.
+	// (X-Loomcycle-Signature). It is never sent, and must still be a
+	// credential stored for this URL (see CredentialRefs).
 	SigningSecret string `json:"signing_secret,omitempty"`
 	// Params are the only parts of the URL a caller fills.
 	Params map[string]OutboundWebhookParam `json:"params,omitempty"`
@@ -215,13 +216,19 @@ func (p OutboundWebhookParam) IsRequired() bool {
 	return p.In == "path" || p.Required == nil || *p.Required
 }
 
-// CredentialRefs are the names of the stored credentials the request SENDS
-// (auth and header values), sorted and without duplicates. The signing
-// secret is not among them: it is compared with, never sent, so it needs no
-// URL to be allowed for.
+// CredentialRefs are the names of the stored credentials the request uses:
+// the ones it sends (auth and header values) and the signing secret, sorted
+// and without duplicates. The signing secret is never sent, but it is held to
+// the same rule as one that is (restricted to URLs covering the webhook's):
+// a signature is a MAC under the key over a body the receiver knows, so a
+// definition free to name any credential as its signing secret could collect
+// MACs under a key stored for another destination.
 func (w OutboundWebhook) CredentialRefs() []string {
 	seen := map[string]bool{}
 	if name, ok := credential.ParseRef(w.Auth.Credential); ok {
+		seen[name] = true
+	}
+	if name, ok := credential.ParseRef(w.SigningSecret); ok {
 		seen[name] = true
 	}
 	for _, v := range w.Headers {
