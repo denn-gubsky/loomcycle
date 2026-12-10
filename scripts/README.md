@@ -83,14 +83,16 @@ in that layer or below.
 
 ## `ci/select-packages.sh` and `ci/affected` — which Go tests a pull request runs
 
-A pull request runs only the Go tests that can see its change. `main` runs
-everything, so a test the selection misses still fails there.
+A pull request runs only the Go tests that can see its change. The nightly
+run on `main` runs everything, so a test the selection misses still fails
+there.
 
 ```sh
 scripts/ci/select-packages.sh ./...                 # what CI would run (all, outside a PR)
 scripts/ci/select-packages.sh ./... "./internal/api/http/"   # less what a pattern names
 GITHUB_EVENT_NAME=pull_request scripts/ci/select-packages.sh ./...
 go run ./scripts/ci/affected -base "$(git merge-base origin/main HEAD)" -explain  # your commits, with reasons
+go run ./scripts/ci/affected -base "$(git merge-base origin/main HEAD)" -direct    # the part that runs under -race
 ```
 
 `affected` selects a package with tests when a changed file is in the package
@@ -101,6 +103,12 @@ Those paths are read from the test files, so there is no list to keep up to
 date. A change confined to `_test.go` files selects only its own package.
 Any in-tree module's `go.mod` or `go.sum`, `.github/workflows/ci.yml` and the
 selector itself (with `scripts/ci/gomodules`) select every package.
+
+`-direct` (and `CI_SELECT_DIRECT=1` for `select-packages.sh`) keeps only the
+packages the change is in and those whose tests read a changed path, leaving
+out importers and the repository walkers. The race shards run `-race` on
+that part and the rest of the selection without it; the nightly run tests
+every package under `-race`.
 
 The graph spans every in-tree module, each listed from its own directory; a
 change to a nested module selects its own tests and the root packages that
@@ -153,10 +161,15 @@ of the tree is untouched: `web` for the Web UI and the packages it compiles
 from source, `ts` and `python` for the adapters, `bridges` for the bridge
 packages and their image, `landing` for the cloud landing server and the
 site it serves, `proto` for the proto and its generated stubs,
-`runtime` for the code-js runtime suites. `go` is true when
+`runtime` for the code-js runtime suites, and three heavy suites a pull
+request runs only for a change in their own area: `kb` (the SQL Memory and
+knowledge-base Postgres tier), `workspace` (the container engine job) and
+`render` (the LibreOffice job). `go` is true when
 `scripts/ci/affected` finds any Go test that can see the change, which
 includes non-Go files that Go tests read (the TS adapter, the proto, `web/`).
-A docs-only pull request runs nothing but this job. On `main` every job runs.
+A docs-only pull request runs nothing but this job. The nightly run sets every
+key; a failed nightly run opens or updates a `nightly-ci` issue
+(`.github/workflows/nightly-report.yml`).
 
 ```sh
 GITHUB_EVENT_NAME=pull_request CI_DIFF_BASE=abc123^ CI_DIFF_HEAD=abc123 scripts/ci/changes.sh

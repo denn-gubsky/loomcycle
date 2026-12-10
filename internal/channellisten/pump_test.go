@@ -454,3 +454,46 @@ func TestPump_ListenAgainWithABatchInFlightDoesNotOfferItTwice(t *testing.T) {
 		t.Fatalf("after the first batch settled, payloads = %v, want only the next message", got)
 	}
 }
+
+// H-N1: a program cannot drive a parked run without end. After
+// MaxWakesPerOwnerTurn wakes since the operator's last turn, waking messages
+// wait in their channel (they come with the next turn), the run is told once,
+// and the operator's turn starts the count again.
+func TestPump_TheOwnerTurnCeilingHoldsWakesUntilTheOperatorsTurn(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	const ceiling = 100
+	var told atomic.Int32
+	loud := appEvents
+	loud.Wake = true
+	p := h.pump("r1", func(o *Options) {
+		o.MaxWakesPerMinute = 0 // only the ceiling bounds this test
+		o.MaxWakesPerOwnerTurn = ceiling
+		o.OnWakeCeiling = func() { told.Add(1) }
+	})
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	// Each of the first ceiling wakes is offered (mustOffer waits up to 2 s,
+	// so a slow runner does not end the count early); the next 50 are not.
+	for i := 0; i < ceiling; i++ {
+		h.publish(loud, `{"n":1}`)
+		h.mustOffer().SettleChannel(true)
+	}
+	for i := 0; i < 50; i++ {
+		h.publish(loud, `{"n":1}`)
+	}
+	h.mustNotOffer(300 * time.Millisecond)
+	if n := told.Load(); n != 1 {
+		t.Errorf("the run was told %d times, want once", n)
+	}
+	// The operator's turn takes what waited, as its backlog.
+	got := p.Backlog(context.Background())
+	if len(got) != 1 {
+		t.Fatalf("backlog = %d deliveries, want the held messages to wait in the channel", len(got))
+	}
+	got[0].SettleChannel(true)
+	p.OwnerTurn()
+	h.publish(loud, `{"n":2}`)
+	h.mustOffer().SettleChannel(true)
+}
