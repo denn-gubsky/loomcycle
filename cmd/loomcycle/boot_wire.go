@@ -301,6 +301,9 @@ func (b *boot) bindStoreToTools() {
 	contextTool.Embedder = embedder
 	interruptionTool.Store = storeIface
 	mcpServerDefTool.Store = storeIface
+	// A non-operator definition's $cred: references are checked against the
+	// credential's URL restriction at create and fork (metadata only).
+	mcpServerDefTool.Credentials = b.credEngine
 	// RFC HE F4 / RFC HS S1: keep, copy and render with to record who wrote
 	// a volume file; stat reports it.
 	if storeIface != nil {
