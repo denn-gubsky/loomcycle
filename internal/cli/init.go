@@ -181,6 +181,11 @@ func runInitWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			if err := os.WriteFile(authEnvPath, []byte(body), 0o600); err != nil {
 				return fail(stderr, "init: write %s: %v", authEnvPath, err)
 			}
+			// WriteFile sets the mode only when it creates the file; --force
+			// over an auth.env left 0644 would keep the new token readable.
+			if err := os.Chmod(authEnvPath, 0o600); err != nil {
+				return fail(stderr, "init: chmod %s: %v", authEnvPath, err)
+			}
 			authEnvPersisted = authEnvPath
 			fmt.Fprintf(stdout, "Wrote %s (mode 0600 — minted LOOMCYCLE_AUTH_TOKEN)\n", authEnvPath)
 		}

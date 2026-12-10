@@ -454,3 +454,30 @@ func TestDoctor_NoPresetSelectedSaysWhereToNameOne(t *testing.T) {
 		}
 	}
 }
+
+// TestInit_WithTokenForce_LeavesAuthEnvAt0600: os.WriteFile sets the mode only
+// when it creates the file, so --force over an auth.env someone left 0644 kept
+// the new token readable to other local users (E-6).
+func TestInit_WithTokenForce_LeavesAuthEnvAt0600(t *testing.T) {
+	dir := t.TempDir()
+	authEnv := filepath.Join(dir, "auth.env")
+	if err := os.WriteFile(authEnv, []byte("# old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(authEnv, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := runInitWithStdin([]string{"--path", dir, "--no-interactive", "--with-token", "--force"},
+		&bytes.Buffer{}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("init --with-token --force exit=%d stderr=%s", code, stderr.String())
+	}
+	info, err := os.Stat(authEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("auth.env mode after --force = %o, want 600", perm)
+	}
+}

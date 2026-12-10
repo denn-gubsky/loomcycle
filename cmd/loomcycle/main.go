@@ -39,6 +39,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/denn-gubsky/loomcycle/internal/agents"
+	"github.com/denn-gubsky/loomcycle/internal/cli"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
@@ -527,11 +528,18 @@ func openStore(cfg *config.Config, server bool) (store.Store, func(), error) {
 		if err := os.MkdirAll(cfg.Env.DataDir, 0o700); err != nil {
 			return nil, nil, fmt.Errorf("data dir: %w", err)
 		}
+		// MkdirAll leaves an existing directory's mode alone. Warn, do not
+		// change it: it may be a volume another service shares (E-6).
+		if perm, open, err := cli.OpenToOthers(cfg.Env.DataDir); err == nil && open {
+			slog.Warn("store: the data directory is open to other users; they can read transcripts and token hashes. chmod 700 it unless another service must share it",
+				"path", cfg.Env.DataDir, "mode", fmt.Sprintf("%04o", perm))
+		}
 		dbPath := filepath.Join(cfg.Env.DataDir, "loomcycle.db")
 		st, err := storesqlite.Open(dbPath)
 		if err != nil {
 			return nil, nil, fmt.Errorf("sqlite open: %w", err)
 		}
+		restrictSQLiteFiles(dbPath)
 		slog.Info("store: sqlite", "path", dbPath)
 		warnLegacyTenantMemory(st)
 		sweepTenantDocumentRows(st)
@@ -563,6 +571,22 @@ func openStore(cfg *config.Config, server bool) (store.Store, func(), error) {
 
 	default:
 		return nil, nil, fmt.Errorf("unknown storage.backend %q (want \"sqlite\" or \"postgres\")", cfg.Storage.Backend)
+	}
+}
+
+// restrictSQLiteFiles makes the store file and its WAL and shared-memory files
+// 0600: the driver creates them with its default mode (0644 under the usual
+// umask). SQLite gives a WAL or shm file it creates later the database file's
+// mode, so this holds after a checkpoint too. A failure is logged, not fatal:
+// the store works, and doctor reports the directory's mode.
+func restrictSQLiteFiles(dbPath string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !os.IsNotExist(err) {
+			slog.Warn("store: could not make the SQLite file 0600", "path", p, "err", err)
+		}
 	}
 }
 

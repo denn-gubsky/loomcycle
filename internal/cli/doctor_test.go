@@ -151,6 +151,10 @@ func TestDoctor_ConfigNotFound_ReportsFAIL_AndSuggestsInit(t *testing.T) {
 // TestDoctor_AllPass — happy path with everything green.
 func TestDoctor_AllPass(t *testing.T) {
 	tmp := t.TempDir()
+	// A data directory open to others is a WARN; all-pass means closed.
+	if err := os.Chmod(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	withTempHome(t)
 	withStubLoader(t, &stubConfig{
 		providers: []string{"anthropic"},
