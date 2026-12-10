@@ -8,6 +8,7 @@ import {
   asEventHooks,
   asToolHooks,
   entryProblem,
+  type DefRegistry,
   type DefValue,
 } from "@loomcycle/def-fields";
 import type { DefRow, LibraryEntry, SubstrateKind } from "../types";
@@ -259,6 +260,19 @@ export default function LibraryEditModal({
     );
     return () => { cancelled = true; };
   }, [kind, data]);
+  // Outbound webhook names, offered in the List surface's `webhooks` grant.
+  // Best effort, like the hook names: a name may still be typed.
+  const [webhookNames, setWebhookNames] = useState<string[]>([]);
+  useEffect(() => {
+    if (kind !== "agent" || !data.listOutboundWebhookNames) return;
+    let cancelled = false;
+    data.listOutboundWebhookNames().then(
+      (names) => { if (!cancelled) setWebhookNames(names); },
+      () => {},
+    );
+    return () => { cancelled = true; };
+  }, [kind, data]);
+  const agentRegistry = useMemo(() => withOptions(agentDefRegistry, "webhooks", webhookNames), [webhookNames]);
   const [listOverlay, setListOverlay] = useState<DefValue>(() =>
     sourceOverlay(forkSource?.definition),
   );
@@ -838,7 +852,7 @@ export default function LibraryEditModal({
         {kind === "agent" && surface === "list" && (
           <div className="library-form-row">
             <FoldedFieldList
-              registry={agentDefRegistry}
+              registry={agentRegistry}
               value={listOverlay}
               onChange={setListOverlay}
               disabled={submitting}
@@ -2131,4 +2145,14 @@ export function explainServerErrorOf(e: unknown): EditMessage {
   }
   // Fallback — surface the raw inner text from the substrate tool.
   return { text: innerText || raw };
+}
+
+// withOptions is a registry whose top-level string-list `key` offers `names`
+// as suggestions (FieldSpec.options); the registry itself when there are none.
+export function withOptions(reg: DefRegistry, key: string, names: readonly string[]): DefRegistry {
+  if (names.length === 0) return reg;
+  return {
+    ...reg,
+    fields: reg.fields.map((f) => (f.key === key && f.type === "string-list" ? { ...f, options: names } : f)),
+  };
 }

@@ -42,6 +42,11 @@ export interface LibraryDataLayer {
    *  them, so only a data layer that can reach the runtime directly (the
    *  connection path) offers it — and the Hooks tab shows only when it does. */
   listHooks?(): Promise<LibraryListResponse>;
+  /** The tenant's outbound webhook names (RFC HX), offered where an agent's
+   *  `webhooks` grant is edited. Optional, like listHooks: only a data layer
+   *  that reaches the runtime directly offers it, and a caller who may not
+   *  list them is simply offered none. */
+  listOutboundWebhookNames?(): Promise<string[]>;
 }
 
 // dispatchFor picks the client's op-discriminated substrate method for a kind.
@@ -171,7 +176,33 @@ export function dataLayerFromConnection(conn: Connection, client: LoomcycleClien
       const body = (await r.json()) as { names?: HookDefNameSummary[] | null };
       return { entries: hookEntriesFromNames(body.names) };
     },
+    listOutboundWebhookNames: async () => {
+      const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/json" };
+      if (conn.token) headers.Authorization = `Bearer ${conn.token}`;
+      const doFetch = conn.fetch ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init));
+      // The tenant level's names: what an agent of the tenant resolves a
+      // grant against first. A user-level webhook is named the same way.
+      const r = await doFetch(`${conn.baseUrl}/v1/_outboundwebhookdef`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ op: "list" }),
+      });
+      if (!r.ok) {
+        const bodyText = (await r.text().catch(() => "")).slice(0, 1024);
+        throw Object.assign(new Error(`POST /v1/_outboundwebhookdef: HTTP ${r.status}`), { status: r.status, bodyText });
+      }
+      const body = (await r.json()) as { names?: { name?: unknown }[] | null };
+      return outboundWebhookNames(body.names);
+    },
   };
+}
+
+// outboundWebhookNames is the sorted, distinct names of an OutboundWebhookDef
+// list, skipping anything that is not a name.
+export function outboundWebhookNames(rows: { name?: unknown }[] | null | undefined): string[] {
+  const names = new Set<string>();
+  for (const r of rows ?? []) if (typeof r?.name === "string" && r.name) names.add(r.name);
+  return [...names].sort();
 }
 
 // The data layer reaches the components through context — no module-global
