@@ -116,7 +116,12 @@ func (s *Server) checkChannelHooks(ctx context.Context, name, publisher, tenant 
 //
 // Each name must resolve now, at tenant level in the channel's tenant (the
 // level every message of a tenant- or global-scope stream resolves at), to a
-// definition that allows send and takes the binding's params. The forwarder
+// definition that allows send and takes the binding's params. On a
+// user-scope channel each user's stream resolves the name at that user's
+// level first (RFC HX P4b), so a name with no tenant-level definition is
+// accepted there — a user's own webhook may be the only one — and a user
+// whose name resolves nowhere is recorded per message by the forwarder; a
+// tenant-level definition that does exist is still checked. The forwarder
 // checks again on every message, so a definition changed since is caught
 // there.
 func (s *Server) checkChannelWebhooks(ctx context.Context, name, scope, tenant string, ws []config.ChannelWebhook) (json.RawMessage, error) {
@@ -140,6 +145,9 @@ func (s *Server) checkChannelWebhooks(ctx context.Context, name, scope, tenant s
 	}
 	for i, w := range ws {
 		row, err := s.store.OutboundWebhookDefResolve(ctx, tenant, "", w.Name)
+		if isNotFound(err) && store.MemoryScope(scope) == store.MemoryScopeUser {
+			continue
+		}
 		if isNotFound(err) {
 			return nil, fmt.Errorf("webhooks[%d]: outbound webhook %q is not defined at tenant level (or is retired); define it with OutboundWebhookDef first", i, w.Name)
 		}
