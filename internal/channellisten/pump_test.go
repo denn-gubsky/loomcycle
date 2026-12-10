@@ -474,20 +474,16 @@ func TestPump_TheOwnerTurnCeilingHoldsWakesUntilTheOperatorsTurn(t *testing.T) {
 	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
 		t.Fatal(err)
 	}
-	taken := 0
-	for i := 0; i < 150; i++ {
+	// Each of the first ceiling wakes is offered (mustOffer waits up to 2 s,
+	// so a slow runner does not end the count early); the next 50 are not.
+	for i := 0; i < ceiling; i++ {
 		h.publish(loud, `{"n":1}`)
-		m, ok := h.next(300 * time.Millisecond)
-		if !ok {
-			break
-		}
-		m.SettleChannel(true)
-		taken++
+		h.mustOffer().SettleChannel(true)
 	}
-	if taken != ceiling {
-		t.Fatalf("wakes taken = %d, want exactly %d", taken, ceiling)
+	for i := 0; i < 50; i++ {
+		h.publish(loud, `{"n":1}`)
 	}
-	h.mustNotOffer(200 * time.Millisecond)
+	h.mustNotOffer(300 * time.Millisecond)
 	if n := told.Load(); n != 1 {
 		t.Errorf("the run was told %d times, want once", n)
 	}

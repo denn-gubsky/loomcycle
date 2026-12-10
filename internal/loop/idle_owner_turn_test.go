@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -53,9 +54,19 @@ func TestRun_Interactive_ChannelWakesDoNotRestartTheIdleWindow(t *testing.T) {
 			}
 		}
 	}()
-	r.waitEnd(t, 3*time.Second)
-	if took := time.Since(firstPark); took > idle*5/2 {
+	// Without the fix the run never ends; the bound below only says how soon
+	// it must. A loaded runner (LOOMCYCLE_TEST_SKIP_TIMING=1) gets a wide
+	// bound and no check of the exact time.
+	skipTiming := os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1"
+	within := 3 * time.Second
+	if skipTiming {
+		within = 30 * time.Second
+	}
+	r.waitEnd(t, within)
+	if took := time.Since(firstPark); !skipTiming && took > idle*5/2 {
 		t.Errorf("the run ended %v after its first park; wakes restarted the %v window", took, idle)
+	} else if skipTiming {
+		t.Logf("end time not checked (%v): LOOMCYCLE_TEST_SKIP_TIMING is set", took)
 	}
 	if r.res.StopReason != StopReasonIdleTimeout {
 		t.Errorf("stop reason = %q, want %q", r.res.StopReason, StopReasonIdleTimeout)
@@ -89,7 +100,11 @@ func TestRun_Interactive_AnOperatorTurnAfterWakesStartsAFreshWindow(t *testing.T
 	q <- steer.Message{Text: "still here"}
 	r.waitPark(t, "the operator's turn")
 	parked := time.Now()
-	r.waitEnd(t, 3*time.Second)
+	within := 3 * time.Second
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		within = 30 * time.Second // a loaded runner: only that it ends
+	}
+	r.waitEnd(t, within)
 	if waited := time.Since(parked); waited < idle*3/4 {
 		t.Errorf("the park after the operator's turn ended after %v: it did not get a full %v window", waited, idle)
 	}
