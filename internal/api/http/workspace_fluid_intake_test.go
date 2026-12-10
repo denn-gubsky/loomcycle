@@ -137,6 +137,32 @@ func TestFluidSurface_ServesThePageAndTheTreeItself(t *testing.T) {
 	}
 }
 
+// The bundled fonts are served on the surface's own path (RFC HM Amendment
+// 4, §A4.4): the binary's bytes as font/woff2, cached for a year because the
+// name carries the hash, and the licences beside them. Any other name under
+// ./_fluid/fonts/ is 404, and the workspace is asked for nothing.
+func TestFluidSurface_ServesTheBundledFonts(t *testing.T) {
+	f := surfaceExposure(t, true)
+	for name, ct := range map[string]string{"inter.129128c3830a.woff2": "font/woff2", "inter-OFL.txt": "text/plain"} {
+		w := f.as(alice, http.MethodGet, surfaceBase+fluidFontsPath+name, nil)
+		want, _, _ := shell.Font(name)
+		if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), ct) || w.Body.String() != string(want) {
+			t.Errorf("%s: %d %q", name, w.Code, w.Header().Get("Content-Type"))
+		}
+		if got := w.Header().Get("Cache-Control"); got != shell.FontCacheControl {
+			t.Errorf("%s: Cache-Control %q", name, got)
+		}
+	}
+	for _, name := range []string{"x.woff2", "inter.woff2", "README.md", "", "..%2fshell.js"} {
+		if w := f.as(alice, http.MethodGet, surfaceBase+fluidFontsPath+name, nil); w.Code != http.StatusNotFound {
+			t.Errorf("%q: %d, want 404", name, w.Code)
+		}
+	}
+	if n := f.seenCount(); n != 0 {
+		t.Errorf("the workspace was asked %d times for a font", n)
+	}
+}
+
 // The stream sends the tree at once and again when it changes, and says
 // the surface closed when it does, which ends it.
 func TestFluidSurface_StreamsTheStoredTree(t *testing.T) {

@@ -51,6 +51,7 @@ const (
 	fluidTreePath   = "/_fluid/tree"
 	fluidStreamPath = "/_fluid/stream"
 	fluidFilesPath  = "/_fluid/files/"
+	fluidFontsPath  = "/_fluid/fonts/"
 )
 
 // The bounds of a surface's stream and pictures.
@@ -126,6 +127,8 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		s.fluidMapInfo(w)
 	case strings.HasPrefix(rest, fluidTilesPath):
 		s.fluidTile(x, w, r, e, row, strings.TrimPrefix(rest, fluidTilesPath))
+	case strings.HasPrefix(rest, fluidFontsPath):
+		fluidFont(w, r, strings.TrimPrefix(rest, fluidFontsPath))
 	default:
 		b, ct, ok := shell.Asset(rest)
 		if !ok {
@@ -144,6 +147,27 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		}
 	}
 	return true
+}
+
+// fluidFont serves a bundled font file or its licence (RFC HM Amendment 4,
+// §A4.4): the binary's own bytes, the same for every surface, cached long
+// because each font file's name carries its hash.
+func fluidFont(w http.ResponseWriter, r *http.Request, name string) {
+	b, ct, ok := shell.Font(name)
+	if !ok {
+		http.Error(w, "no such font", http.StatusNotFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", ct)
+	h.Set("Content-Security-Policy", shell.Policy)
+	h.Set("Cache-Control", shell.FontCacheControl)
+	h.Set("Content-Length", strconv.Itoa(len(b)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		// #nosec G705 -- a font or licence embedded in the binary (the name only picks among them), with its fixed content type
+		_, _ = w.Write(b)
+	}
 }
 
 // fluidSnapshot is what the page reads: the tree and its revision, and

@@ -84,6 +84,7 @@ const (
 	Loomcycle_AcceptOntologyChange_FullMethodName         = "/loomcycle.v1.Loomcycle/AcceptOntologyChange"
 	Loomcycle_MoveOntologyScheme_FullMethodName           = "/loomcycle.v1.Loomcycle/MoveOntologyScheme"
 	Loomcycle_CreateOntologySchemeDocument_FullMethodName = "/loomcycle.v1.Loomcycle/CreateOntologySchemeDocument"
+	Loomcycle_OntologySchemeTree_FullMethodName           = "/loomcycle.v1.Loomcycle/OntologySchemeTree"
 	Loomcycle_ListOntologyReleases_FullMethodName         = "/loomcycle.v1.Loomcycle/ListOntologyReleases"
 	Loomcycle_DiffOntologyReleases_FullMethodName         = "/loomcycle.v1.Loomcycle/DiffOntologyReleases"
 	Loomcycle_GetOntologyJob_FullMethodName               = "/loomcycle.v1.Loomcycle/GetOntologyJob"
@@ -566,6 +567,23 @@ type LoomcycleClient interface {
 	//
 	// Mirrors POST /v1/_ontology/schemes/document.
 	CreateOntologySchemeDocument(ctx context.Context, in *CreateOntologySchemeDocumentRequest, opts ...grpc.CallOption) (*CreateOntologySchemeDocumentResponse, error)
+	// OntologySchemeTree lists one level of a scheme of the tenant ontology as a
+	// document tree (RFC HU P1): the node's narrower concepts with their member
+	// counts (the counts describe_ontology with_counts gives), and the documents
+	// placed on the node itself. A document is placed by a `subject` statement
+	// to a concept; under the reserved node "(unplaced)" are the documents of
+	// the classes the scheme arranges placed under none of its concepts. Only
+	// the documents the caller may read are listed or counted. next_cursor
+	// pages the documents only; children are always the whole level.
+	//
+	// A read open to members, as the Document RPC: read document. A refusal
+	// carries a google.rpc.ErrorInfo whose reason is the code HTTP returns:
+	// invalid_scheme and invalid_limit (INVALID_ARGUMENT), forbidden
+	// (PERMISSION_DENIED), scheme_not_found and node_not_found (NOT_FOUND),
+	// ontology_unavailable (UNAVAILABLE), ontology_read_failed (INTERNAL).
+	//
+	// Mirrors GET /v1/_ontology/schemes/tree.
+	OntologySchemeTree(ctx context.Context, in *OntologySchemeTreeRequest, opts ...grpc.CallOption) (*OntologySchemeTreeResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -1550,6 +1568,16 @@ func (c *loomcycleClient) CreateOntologySchemeDocument(ctx context.Context, in *
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateOntologySchemeDocumentResponse)
 	err := c.cc.Invoke(ctx, Loomcycle_CreateOntologySchemeDocument_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *loomcycleClient) OntologySchemeTree(ctx context.Context, in *OntologySchemeTreeRequest, opts ...grpc.CallOption) (*OntologySchemeTreeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologySchemeTreeResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_OntologySchemeTree_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2594,6 +2622,23 @@ type LoomcycleServer interface {
 	//
 	// Mirrors POST /v1/_ontology/schemes/document.
 	CreateOntologySchemeDocument(context.Context, *CreateOntologySchemeDocumentRequest) (*CreateOntologySchemeDocumentResponse, error)
+	// OntologySchemeTree lists one level of a scheme of the tenant ontology as a
+	// document tree (RFC HU P1): the node's narrower concepts with their member
+	// counts (the counts describe_ontology with_counts gives), and the documents
+	// placed on the node itself. A document is placed by a `subject` statement
+	// to a concept; under the reserved node "(unplaced)" are the documents of
+	// the classes the scheme arranges placed under none of its concepts. Only
+	// the documents the caller may read are listed or counted. next_cursor
+	// pages the documents only; children are always the whole level.
+	//
+	// A read open to members, as the Document RPC: read document. A refusal
+	// carries a google.rpc.ErrorInfo whose reason is the code HTTP returns:
+	// invalid_scheme and invalid_limit (INVALID_ARGUMENT), forbidden
+	// (PERMISSION_DENIED), scheme_not_found and node_not_found (NOT_FOUND),
+	// ontology_unavailable (UNAVAILABLE), ontology_read_failed (INTERNAL).
+	//
+	// Mirrors GET /v1/_ontology/schemes/tree.
+	OntologySchemeTree(context.Context, *OntologySchemeTreeRequest) (*OntologySchemeTreeResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -3204,6 +3249,9 @@ func (UnimplementedLoomcycleServer) MoveOntologyScheme(context.Context, *MoveOnt
 }
 func (UnimplementedLoomcycleServer) CreateOntologySchemeDocument(context.Context, *CreateOntologySchemeDocumentRequest) (*CreateOntologySchemeDocumentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateOntologySchemeDocument not implemented")
+}
+func (UnimplementedLoomcycleServer) OntologySchemeTree(context.Context, *OntologySchemeTreeRequest) (*OntologySchemeTreeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OntologySchemeTree not implemented")
 }
 func (UnimplementedLoomcycleServer) ListOntologyReleases(context.Context, *ListOntologyReleasesRequest) (*ListOntologyReleasesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOntologyReleases not implemented")
@@ -4180,6 +4228,24 @@ func _Loomcycle_CreateOntologySchemeDocument_Handler(srv interface{}, ctx contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).CreateOntologySchemeDocument(ctx, req.(*CreateOntologySchemeDocumentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_OntologySchemeTree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OntologySchemeTreeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).OntologySchemeTree(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_OntologySchemeTree_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).OntologySchemeTree(ctx, req.(*OntologySchemeTreeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5437,6 +5503,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateOntologySchemeDocument",
 			Handler:    _Loomcycle_CreateOntologySchemeDocument_Handler,
+		},
+		{
+			MethodName: "OntologySchemeTree",
+			Handler:    _Loomcycle_OntologySchemeTree_Handler,
 		},
 		{
 			MethodName: "ListOntologyReleases",
