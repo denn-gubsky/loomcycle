@@ -15,9 +15,11 @@ package http
 //   - Each yes holds for linkHoldStep, never past the park's start plus
 //     max_hold_s; the next deadline asks again. A failure to answer holds
 //     nothing.
-//   - The bound counts from the start of the CURRENT park (the loop's
-//     idleSince). A resumed run (restart, snapshot restore) parks anew and
-//     so gets a fresh max_hold_s. The park's start is not persisted, so a
+//   - The bound counts from the first park after the operator's last turn
+//     (the loop's idleSince, H-N1): a turn the application woke parks again
+//     on the same bound, so a running application cannot keep the run past
+//     max_hold_s of the operator's absence. A resumed run (restart,
+//     snapshot restore) parks anew and so gets a fresh max_hold_s. The park's start is not persisted, so a
 //     resume cannot know how long the run had already been held; a restart
 //     is rare and operator-driven, and each window is still bounded.
 
