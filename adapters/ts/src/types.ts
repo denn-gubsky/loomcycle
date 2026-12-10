@@ -2765,6 +2765,61 @@ export interface OntologySchemeTreeResult {
   next_cursor?: string;
 }
 
+/** One change to a document's placements in a scheme (RFC HU P3): `add`,
+ * `remove`, or both (a move). A concept is its chunk id or its tag. */
+export interface OntologyPlacementChange {
+  document_id: string;
+  add?: string;
+  remove?: string;
+}
+
+/** What came of one placements change. */
+export interface OntologyPlacementOutcome {
+  /** The change's position in the request. */
+  index: number;
+  document_id: string;
+  /** The concepts as the change named them. */
+  add?: string;
+  remove?: string;
+  outcome:
+    | "added"
+    | "accepted"
+    | "proposed"
+    | "moved"
+    | "removed"
+    | "rejected"
+    | "exists"
+    | "absent"
+    | "refused";
+  /** With `refused`: why. */
+  reason?:
+    | "invalid"
+    | "not_found"
+    | "forbidden"
+    | "not_projected"
+    | "retired"
+    | "run_plane"
+    | "statement_rejected"
+    | "write_refused";
+  /** Why a write refused it (reason `write_refused` only). */
+  detail?: string;
+  /** A move's two halves. */
+  add_outcome?: string;
+  remove_outcome?: string;
+  /** The placement the add made, accepted, filed or found. */
+  statement_id?: string;
+}
+
+/** The answer of POST /v1/_ontology/placements: each change's outcome in the
+ * request's order and the counts by outcome. Never a title. */
+export interface OntologyPlacementsResult {
+  tenant: string;
+  scheme: string;
+  dry_run: boolean;
+  results: OntologyPlacementOutcome[];
+  counts: Record<string, number>;
+}
+
 /** Result of {@link LoomcycleClient.rollbackOntology}. */
 export interface ApplyOntologyRollbackResult {
   tenant: string;

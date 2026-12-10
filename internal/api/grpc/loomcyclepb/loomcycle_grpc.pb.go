@@ -85,6 +85,7 @@ const (
 	Loomcycle_MoveOntologyScheme_FullMethodName           = "/loomcycle.v1.Loomcycle/MoveOntologyScheme"
 	Loomcycle_CreateOntologySchemeDocument_FullMethodName = "/loomcycle.v1.Loomcycle/CreateOntologySchemeDocument"
 	Loomcycle_OntologySchemeTree_FullMethodName           = "/loomcycle.v1.Loomcycle/OntologySchemeTree"
+	Loomcycle_OntologyPlacements_FullMethodName           = "/loomcycle.v1.Loomcycle/OntologyPlacements"
 	Loomcycle_ListOntologyReleases_FullMethodName         = "/loomcycle.v1.Loomcycle/ListOntologyReleases"
 	Loomcycle_DiffOntologyReleases_FullMethodName         = "/loomcycle.v1.Loomcycle/DiffOntologyReleases"
 	Loomcycle_GetOntologyJob_FullMethodName               = "/loomcycle.v1.Loomcycle/GetOntologyJob"
@@ -585,6 +586,23 @@ type LoomcycleClient interface {
 	//
 	// Mirrors GET /v1/_ontology/schemes/tree.
 	OntologySchemeTree(ctx context.Context, in *OntologySchemeTreeRequest, opts ...grpc.CallOption) (*OntologySchemeTreeResponse, error)
+	// OntologyPlacements adds, removes and moves documents' placements under
+	// the concepts of one scheme of the tenant ontology, in bulk (RFC HU P3).
+	// A placement is a `subject` statement from a document's root to a
+	// concept: an add asserts one (method manual) or accepts the document's
+	// proposed one, a remove expires a live one (reason removed) or rejects a
+	// proposed one. Each change is made or refused on its own, its outcome in
+	// results; dry_run answers the same outcomes and writes nothing. Never a
+	// title.
+	//
+	// An operator's write: an admin or a tenant operator, write document. A
+	// refused call carries a google.rpc.ErrorInfo whose reason is the code
+	// HTTP returns: invalid_request (INVALID_ARGUMENT), forbidden
+	// (PERMISSION_DENIED), scheme_not_found (NOT_FOUND), ontology_unavailable
+	// (UNAVAILABLE), ontology_write_failed (INTERNAL).
+	//
+	// Mirrors POST /v1/_ontology/placements.
+	OntologyPlacements(ctx context.Context, in *OntologyPlacementsRequest, opts ...grpc.CallOption) (*OntologyPlacementsResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -1587,6 +1605,16 @@ func (c *loomcycleClient) OntologySchemeTree(ctx context.Context, in *OntologySc
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OntologySchemeTreeResponse)
 	err := c.cc.Invoke(ctx, Loomcycle_OntologySchemeTree_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *loomcycleClient) OntologyPlacements(ctx context.Context, in *OntologyPlacementsRequest, opts ...grpc.CallOption) (*OntologyPlacementsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OntologyPlacementsResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_OntologyPlacements_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2658,6 +2686,23 @@ type LoomcycleServer interface {
 	//
 	// Mirrors GET /v1/_ontology/schemes/tree.
 	OntologySchemeTree(context.Context, *OntologySchemeTreeRequest) (*OntologySchemeTreeResponse, error)
+	// OntologyPlacements adds, removes and moves documents' placements under
+	// the concepts of one scheme of the tenant ontology, in bulk (RFC HU P3).
+	// A placement is a `subject` statement from a document's root to a
+	// concept: an add asserts one (method manual) or accepts the document's
+	// proposed one, a remove expires a live one (reason removed) or rejects a
+	// proposed one. Each change is made or refused on its own, its outcome in
+	// results; dry_run answers the same outcomes and writes nothing. Never a
+	// title.
+	//
+	// An operator's write: an admin or a tenant operator, write document. A
+	// refused call carries a google.rpc.ErrorInfo whose reason is the code
+	// HTTP returns: invalid_request (INVALID_ARGUMENT), forbidden
+	// (PERMISSION_DENIED), scheme_not_found (NOT_FOUND), ontology_unavailable
+	// (UNAVAILABLE), ontology_write_failed (INTERNAL).
+	//
+	// Mirrors POST /v1/_ontology/placements.
+	OntologyPlacements(context.Context, *OntologyPlacementsRequest) (*OntologyPlacementsResponse, error)
 	// ListOntologyReleases lists the tenant ontology's releases — the copies
 	// taken when it was confirmed and on each applied or rolled-back change,
 	// the newest 50 kept — newest first. It writes nothing.
@@ -3279,6 +3324,9 @@ func (UnimplementedLoomcycleServer) CreateOntologySchemeDocument(context.Context
 }
 func (UnimplementedLoomcycleServer) OntologySchemeTree(context.Context, *OntologySchemeTreeRequest) (*OntologySchemeTreeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OntologySchemeTree not implemented")
+}
+func (UnimplementedLoomcycleServer) OntologyPlacements(context.Context, *OntologyPlacementsRequest) (*OntologyPlacementsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OntologyPlacements not implemented")
 }
 func (UnimplementedLoomcycleServer) ListOntologyReleases(context.Context, *ListOntologyReleasesRequest) (*ListOntologyReleasesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOntologyReleases not implemented")
@@ -4276,6 +4324,24 @@ func _Loomcycle_OntologySchemeTree_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).OntologySchemeTree(ctx, req.(*OntologySchemeTreeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_OntologyPlacements_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OntologyPlacementsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).OntologyPlacements(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_OntologyPlacements_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).OntologyPlacements(ctx, req.(*OntologyPlacementsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5555,6 +5621,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OntologySchemeTree",
 			Handler:    _Loomcycle_OntologySchemeTree_Handler,
+		},
+		{
+			MethodName: "OntologyPlacements",
+			Handler:    _Loomcycle_OntologyPlacements_Handler,
 		},
 		{
 			MethodName: "ListOntologyReleases",

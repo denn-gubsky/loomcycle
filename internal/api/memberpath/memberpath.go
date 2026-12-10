@@ -95,6 +95,10 @@ func CarvedOut(method, path string) bool {
 	// structural write, as a rollback is.
 	case path == "/v1/_ontology/schemes/move":
 		return true
+	// Placing documents under a scheme's concepts, or taking them off (RFC HU P3), is the
+	// operator's ruling on the tenant's documents, as accepting a proposal is.
+	case path == "/v1/_ontology/placements":
+		return true
 	// The rename and re-tag job rewrites stored rows in every scope of the tenant (RFC
 	// GQ P5.6): reading where it is and giving it a slice are the operator's.
 	case path == "/v1/_ontology/job" || strings.HasPrefix(path, "/v1/_ontology/job/"):

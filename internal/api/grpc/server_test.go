@@ -805,8 +805,12 @@ type mockConnector struct {
 	treeReq      connector.OntologySchemeTreeRequest
 	treeRes      connector.OntologySchemeTreeResult
 	treeErr      error
-	schemeDocRes connector.CreateOntologySchemeDocumentResult
-	schemeDocErr error
+	// OntologyPlacements' capture and answer (RFC HU P3).
+	placementsReq connector.OntologyPlacementsRequest
+	placementsRes connector.OntologyPlacementsResult
+	placementsErr error
+	schemeDocRes  connector.CreateOntologySchemeDocumentResult
+	schemeDocErr  error
 
 	dirTenant      atomic.Value
 	erasureTenant  atomic.Value
@@ -1444,6 +1448,12 @@ func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.Move
 func (m *mockConnector) OntologySchemeTree(_ context.Context, req connector.OntologySchemeTreeRequest) (connector.OntologySchemeTreeResult, error) {
 	m.treeReq = req
 	return m.treeRes, m.treeErr
+}
+
+// OntologyPlacements records the request and answers with the configured result.
+func (m *mockConnector) OntologyPlacements(_ context.Context, req connector.OntologyPlacementsRequest) (connector.OntologyPlacementsResult, error) {
+	m.placementsReq = req
+	return m.placementsRes, m.placementsErr
 }
 
 // CreateOntologySchemeDocument records the request and answers with the configured result.

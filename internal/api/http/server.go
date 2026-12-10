@@ -3786,6 +3786,10 @@ func (s *Server) ontologyPlanRoutes(mux *http.ServeMux) *http.ServeMux {
 	// of the tenant's vocabulary: gated as the rollback is and carved out of the member
 	// path; the connector checks the caller again.
 	mux.Handle("POST /v1/_ontology/schemes/move", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologySchemeMove))))
+	// RFC HU P3: add, remove and move documents' placements under a scheme's concepts in
+	// bulk. The operator's ruling on the tenant's documents: gated as a write and carved
+	// out of the member path; the connector checks the caller again.
+	mux.Handle("POST /v1/_ontology/placements", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologyPlacements))))
 	return mux
 }
 
