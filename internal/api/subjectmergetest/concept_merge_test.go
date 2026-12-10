@@ -1,13 +1,10 @@
 package subjectmergetest
 
 // Concept merge (RFC HU P3): {op: merge, entry, into} for two concepts of one scheme,
-// planned over HTTP and MCP of one server, then applied by the operator with
-// POST /v1/_document update_chunk merge_into and the plan's fingerprint.
+// planned over HTTP and MCP of one server.
 
 import (
 	"encoding/json"
-	"fmt"
-	"net/http"
 	"reflect"
 	"testing"
 
@@ -16,8 +13,8 @@ import (
 
 // TestPlanOntology_ConceptMergeIsTheSameOverHTTPAndMCP: the plan of merging Risk into
 // Reporting carries the concept_merge job block, with Risk's tag moving to Reporting's,
-// and HTTP and MCP give the same plan, every field. Applied over HTTP without the
-// fingerprint it is refused plan_required; with it, the job runs to done.
+// and HTTP and MCP give the same plan, every field. (Applying it is the Document tool's
+// update_chunk, which this server does not register; the builtin tests apply it.)
 func TestPlanOntology_ConceptMergeIsTheSameOverHTTPAndMCP(t *testing.T) {
 	e := newEnv(t)
 	risk, reporting := e.seedRetagPlan()
@@ -43,26 +40,5 @@ func TestPlanOntology_ConceptMergeIsTheSameOverHTTPAndMCP(t *testing.T) {
 			b, _ := json.Marshal(first)
 			t.Errorf("%s answered\n%s\nhttp answered\n%s", s.name, a, b)
 		}
-	}
-
-	apply := func(fp string) (int, map[string]any) {
-		rev := e.docCall(fmt.Sprintf(`{"op":"get_chunk","scope":"tenant","id":%q}`, risk))["revision"]
-		body := fmt.Sprintf(`{"op":"update_chunk","scope":"tenant","id":%q,"revision":%v,"merge_into":%q,"plan_fingerprint":%q}`, risk, rev, reporting, fp)
-		resp, raw := e.do(http.MethodPost, "/v1/_document", operator, body, nil)
-		var out map[string]any
-		_ = json.Unmarshal(raw, &out)
-		return resp.StatusCode, out
-	}
-	if code, out := apply(""); code != http.StatusConflict || out["code"] != "plan_required" {
-		t.Fatalf("merge without a fingerprint = %d %v, want 409 plan_required", code, out)
-	}
-	code, out := apply(first.Fingerprint)
-	job, _ := out["merge_job"].(map[string]any)
-	if code != http.StatusOK || job == nil || job["kind"] != "concept_merge" || job["state"] != "done" {
-		t.Fatalf("merge with the fingerprint = %d %v, want 200 and a concept_merge done", code, out)
-	}
-	tags := e.docCall(`{"op":"query_documents","scope":"tenant","tag":"topics/reporting/credit-risk"}`)
-	if docs, _ := tags["documents"].([]any); len(docs) != 1 {
-		t.Errorf("documents tagged topics/reporting/credit-risk after the merge = %v, want the credit memo", tags)
 	}
 }

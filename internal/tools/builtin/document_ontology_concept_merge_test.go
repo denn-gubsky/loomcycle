@@ -191,8 +191,8 @@ func assertConceptMergeApplied(t *testing.T, f *conceptMergeFixture) {
 	if got, want := f.liveOn(f.risk), []string{"Ruled off reporting→asserted"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("live on Risk = %v, want only %v (its copy's key is held by a rejected statement)", got, want)
 	}
-	if got, want := f.liveOn(f.reporting), []string{"On both→asserted", "Only on risk→asserted", "Proposed on risk→proposed"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("live on Reporting = %v, want %v", got, want)
+	if got, want := f.liveOn(f.reporting), []string{"On both→asserted", "Only on risk→asserted", "Proposed on risk→proposed", "Ruled off reporting→rejected"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("live on Reporting = %v, want %v (the rejection kept as it was)", got, want)
 	}
 	if got := f.liveOn(f.credit); !reflect.DeepEqual(got, []string{"On credit risk→asserted"}) {
 		t.Errorf("live on Credit risk = %v, want its own placement kept", got)
