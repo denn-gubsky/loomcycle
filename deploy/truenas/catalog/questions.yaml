@@ -52,12 +52,13 @@ questions:
   # ── Secrets (private: UI-masked; written to container env, never a yaml layer) ─
   - variable: auth_token
     label: Auth token (LOOMCYCLE_AUTH_TOKEN)
-    description: The bearer for every /v1/* endpoint + the Web UI login. Generate with `openssl rand -hex 32`.
+    description: The bearer for every /v1/* endpoint + the Web UI login. At least 32 characters; generate with `openssl rand -hex 32`.
     group: Secrets
     schema:
       type: string
       required: true
       private: true
+      min_length: 32
   - variable: token_pepper
     label: Operator-token pepper
     description: Legacy (LOOMCYCLE_OPERATOR_TOKEN_PEPPER) — leave empty on a new install; the pepper is derived from the secret key. An existing install keeps its value until the boot log reports no token row left under it, then clears it.
