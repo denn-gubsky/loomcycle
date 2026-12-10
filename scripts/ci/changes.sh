@@ -63,9 +63,9 @@ if [ "$(has '^test/runtime/')" = true ]; then runtime=true; fi
 
 echo "go=$go"
 echo "runtime=$runtime"
-echo "web=$(has '^(web|packages/(i18n|library|explorer|memory-view|def-fields|universe|code-editor))/')"
+echo "web=$(has '^(web|packages/(i18n|library|explorer|memory-view|def-fields|universe|code-editor|fluid-host))/')"
 # The published React packages, as a Next.js host app builds them.
-echo "hosts=$(has '^packages/(library|explorer|memory-view|def-fields|universe|code-editor|loomboard)/')"
+echo "hosts=$(has '^packages/(library|explorer|memory-view|def-fields|universe|code-editor|loomboard|fluid-host)/')"
 echo "ts=$(has '^adapters/ts/')"
 echo "python=$(has '^adapters/python/')"
 echo "bridges=$(has '^(packages/bridge-[^/]+|deploy/bridges)/')"

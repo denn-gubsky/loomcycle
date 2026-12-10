@@ -1331,6 +1331,16 @@ jobs:
       - name: Test @loomcycle/universe
         working-directory: packages/universe
         run: npm run typecheck && npm test
+      # @loomcycle/fluid-host (the client half of the FluidUI surface protocol)
+      # is not part of the web build: a third-party host embeds it. Its tests
+      # pin the frame's sandbox attribute, the checks on a page's messages and
+      # the lease held while mounted, so they run here with the other packages.
+      - name: Install @loomcycle/fluid-host deps
+        working-directory: packages/fluid-host
+        run: npm ci
+      - name: Test @loomcycle/fluid-host
+        working-directory: packages/fluid-host
+        run: npm run typecheck && npm test && npm run build:lib
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test
