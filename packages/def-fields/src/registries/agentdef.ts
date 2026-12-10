@@ -359,6 +359,12 @@ export const agentDefRegistry: DefRegistry = {
     { key: "document_sync", label: "Document sync", group: "capabilities", type: "string-list",
       hint: "Which directions (pull, push) the agent may bind a document to an outside copy and sync it in (Document set_remote, sync, diff_remote and unbind). A binding of both needs both. A sub-agent holds only what its parent also holds.",
       placeholder: "pull", unsetMeans: "none — the agent binds and syncs no document" },
+    // Exact names, like volumes. A host that can list the tenant's outbound
+    // webhooks offers them by giving this field `options` in its copy of the
+    // registry; the server refuses a name that is not a webhook name.
+    { key: "webhooks", label: "Outbound webhooks", group: "capabilities", type: "string-list",
+      hint: "The outbound webhooks the agent's Webhook tool may call, by exact name. A sub-agent may call only those its parent also may.",
+      placeholder: "notify-crm", unsetMeans: "none — the Webhook tool calls nothing" },
     // The grant's keys, one control each, so a single switch (link, expose)
     // can be turned on without writing JSON. Any key the server does not know
     // is refused there; a drift test pins these to config.AgentWorkspace.
