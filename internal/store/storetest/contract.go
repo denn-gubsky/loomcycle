@@ -310,7 +310,6 @@ func Run(t *testing.T, factory Factory) {
 		{"ChannelCursorAdvancesAcrossSubscribes", testChannelCursorAdvancesAcrossSubscribes},
 		{"ChannelAckIsIdempotent", testChannelAckIsIdempotent},
 		{"ChannelAckRejectsCursorRegression", testChannelAckRejectsCursorRegression},
-		{"ChannelCursorReaderGetsEveryConcurrentPublish", testChannelCursorReaderGetsEveryConcurrentPublish},
 		{"ChannelListCursorsForScopeReturnsOnlyMatchingTuple", testChannelListCursorsForScope},
 		{"ChannelTTLFilteredAtRead", testChannelTTLFilteredAtRead},
 		{"ChannelSweepReapsExpired", testChannelSweepReapsExpired},

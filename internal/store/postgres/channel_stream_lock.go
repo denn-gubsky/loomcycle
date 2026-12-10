@@ -3,6 +3,7 @@ package postgres
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -52,19 +53,19 @@ import (
 // single-bigint form — TestAdvisoryLocks_OnlyChannelStreamUsesTheTwoKeyForm
 // keeps it so — so a stream lock can never be another subsystem's lock.
 //
-// Both halves are the first 8 bytes of SHA-256 over the stream's fields,
+// Both halves are the first 8 bytes of HMAC-SHA-256 over the stream's fields,
 // each length-prefixed so no two different (tenant, channel, scope, scope_id)
-// encode alike. A tenant names its own channels and scope ids, so a weak or
-// short hash would let it search offline for a name whose lock is another
-// tenant's stream and then hold that stream back with its own reads (a read
-// takes the lock exclusive). Hitting a chosen stream's 64-bit key is a second
-// preimage of truncated SHA-256: about 2^64 hashes. Two streams colliding by
-// chance is about n^2 / 2^65 for n streams; it costs contention, never
-// correctness. It cannot be a per-process random key: every replica has to
-// agree on it.
+// encode alike. The HMAC key is a fixed public label, there to keep this use
+// of the hash apart from any other; nothing here is secret. A tenant names
+// its own channels and scope ids, so a weak or short hash would let it search
+// offline for a name whose lock is another tenant's stream and then hold that
+// stream back with its own reads (a read takes the lock exclusive). Hitting a
+// chosen stream's 64-bit key is a second preimage of the truncated MAC under
+// a known key: about 2^64 hashes. Two streams colliding by chance is about
+// n^2 / 2^65 for n streams; it costs contention, never correctness. It cannot
+// be a per-process random key: every replica has to agree on it.
 func channelStreamLockKey(tenantID, channel string, scope store.MemoryScope, scopeID string) [2]int32 {
-	h := sha256.New()
-	_, _ = h.Write([]byte("loomcycle/channel-stream/v1"))
+	h := hmac.New(sha256.New, []byte("loomcycle/channel-stream/v1"))
 	var n [8]byte
 	for _, part := range []string{tenantID, channel, string(scope), scopeID} {
 		binary.BigEndian.PutUint64(n[:], uint64(len(part)))
