@@ -215,3 +215,35 @@ func TestRuntimeChannel_UnbindingDeletesTheForwardingCursor(t *testing.T) {
 		t.Errorf("the kept webhook's cursor = %q, want %q", got, cursor)
 	}
 }
+
+// Unbinding a user-scope channel's webhook clears every user's forwarding
+// cursor and the binding's start (its anchor, scope_id ""), so binding it
+// again starts afresh for every user.
+func TestRuntimeChannel_UnbindingAUserChannelClearsEveryUsersCursor(t *testing.T) {
+	srv, st := channelHooksFixture(t)
+	putOutboundDef(t, st, "acme", "crm", crmWebhook)
+	ctx := tenantCtx("acme")
+	ws := []config.ChannelWebhook{chBind("crm", map[string]any{"topic": "inbox"})}
+	if _, err := srv.CreateChannel(ctx, connector.ChannelCreateRequest{Name: "inbox", Scope: "user", Webhooks: ws}); err != nil {
+		t.Fatal(err)
+	}
+	cursor := store.EncodeChannelCursor(time.Unix(1_800_000_000, 0), "msg_"+strings.Repeat("a", 24))
+	sub := webhookout.ChannelSubscriber("acme", "inbox", "crm")
+	keys := []store.ChannelCursorKey{}
+	for _, user := range []string{"", "u1", "u2"} { // "" is the binding's anchor
+		k := store.ChannelCursorKey{TenantID: "acme", Channel: "inbox", Scope: store.MemoryScopeUser, ScopeID: user, Subscriber: sub}
+		if err := st.ChannelAckAs(context.Background(), k, cursor); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, k)
+	}
+	none := []config.ChannelWebhook{}
+	if _, err := srv.UpdateChannel(ctx, "inbox", connector.ChannelUpdateRequest{Webhooks: &none}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if got, _ := st.ChannelCommittedCursorAs(context.Background(), k); got != "" {
+			t.Errorf("cursor for %q survived the unbind: %q", k.ScopeID, got)
+		}
+	}
+}
