@@ -105,7 +105,10 @@ jobs:
           python-version: "3.11"
       # The docs' "current version" test (scripts/ci/docversion) skips here:
       # the checkout is shallow, so it has no tags to compare with. It runs in
-      # release.yml, against the tag that fires a release.
+      # release.yml, against the tag that fires a release. The compose drift
+      # tests beside it do run here, on every pull request: they compare the
+      # shipped compose files with README's "currently vX.Y" and the bridge
+      # packages' versions, which need no tags.
       - name: Retired tracing variables
         run: scripts/ci/retired-otel-env.sh
       - name: Go census and drift tests
