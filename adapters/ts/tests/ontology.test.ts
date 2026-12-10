@@ -772,3 +772,53 @@ describe("ontology scheme document", () => {
     expect((err as LoomcycleError).code).toBe(code);
   });
 });
+
+describe("ontologySchemeTree", () => {
+  const level = {
+    tenant: "acme",
+    scheme: { name: "topics", members: 3, unplaced: 1 },
+    node: { chunk_id: "c1", tag: "topics/risk", name: "Risk", members: 3, direct_members: 1, has_children: true },
+    children: [{ chunk_id: "c2", tag: "topics/risk/market", name: "Market", members: 2, direct_members: 2 }],
+    documents: [{
+      document_id: "d1", title: "Note", path: "/kb/n",
+      placement: { status: "proposed", method: "classify", confidence: 0.75 }, also: ["topics/other"],
+    }],
+    next_cursor: "d1",
+  };
+
+  it("GETs the scheme with every option and returns the level typed", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse(level)]);
+    const res = await client.ontologySchemeTree("topics", {
+      node: "topics/risk", after: "d0", limit: 5, includeProposed: true, tenant: "globex",
+    });
+    expect(res.node?.tag).toBe("topics/risk");
+    expect(res.children[0]!.direct_members).toBe(2);
+    expect(res.documents[0]!.placement?.confidence).toBe(0.75);
+    expect(res.next_cursor).toBe("d1");
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe(
+      "http://test-loomcycle:8787/v1/_ontology/schemes/tree?scheme=topics&node=topics%2Frisk&after=d0&limit=5&include_proposed=true&tenant=globex",
+    );
+    expect(call[1]?.method ?? "GET").toBe("GET");
+  });
+
+  it("sends only the scheme when nothing else is given", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ ...level, node: undefined })]);
+    await client.ontologySchemeTree("topics");
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://test-loomcycle:8787/v1/_ontology/schemes/tree?scheme=topics");
+  });
+
+  it.each([
+    [400, "invalid_limit"],
+    [403, "forbidden"],
+    [404, "scheme_not_found"],
+    [404, "node_not_found"],
+    [503, "ontology_unavailable"],
+  ])("throws %i %s", async (status, code) => {
+    const { client } = makeClient([jsonResponse({ code, error: "refused" }, status)]);
+    const err = await client.ontologySchemeTree("topics").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LoomcycleError);
+    expect((err as LoomcycleError).status).toBe(status);
+    expect((err as LoomcycleError).code).toBe(code);
+  });
+});

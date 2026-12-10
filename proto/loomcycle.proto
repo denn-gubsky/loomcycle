@@ -482,6 +482,24 @@ service Loomcycle {
   // Mirrors POST /v1/_ontology/schemes/document.
   rpc CreateOntologySchemeDocument(CreateOntologySchemeDocumentRequest) returns (CreateOntologySchemeDocumentResponse);
 
+  // OntologySchemeTree lists one level of a scheme of the tenant ontology as a
+  // document tree (RFC HU P1): the node's narrower concepts with their member
+  // counts (the counts describe_ontology with_counts gives), and the documents
+  // placed on the node itself. A document is placed by a `subject` statement
+  // to a concept; under the reserved node "(unplaced)" are the documents of
+  // the classes the scheme arranges placed under none of its concepts. Only
+  // the documents the caller may read are listed or counted. next_cursor
+  // pages the documents only; children are always the whole level.
+  //
+  // A read open to members, as the Document RPC: read document. A refusal
+  // carries a google.rpc.ErrorInfo whose reason is the code HTTP returns:
+  // invalid_scheme and invalid_limit (INVALID_ARGUMENT), forbidden
+  // (PERMISSION_DENIED), scheme_not_found and node_not_found (NOT_FOUND),
+  // ontology_unavailable (UNAVAILABLE), ontology_read_failed (INTERNAL).
+  //
+  // Mirrors GET /v1/_ontology/schemes/tree.
+  rpc OntologySchemeTree(OntologySchemeTreeRequest) returns (OntologySchemeTreeResponse);
+
   // ListOntologyReleases lists the tenant ontology's releases — the copies
   // taken when it was confirmed and on each applied or rolled-back change,
   // the newest 50 kept — newest first. It writes nothing.
@@ -3227,6 +3245,87 @@ message CreateOntologySchemeDocumentResponse {
   string path = 4;
   // The ontology's content version after the reference was written.
   string content_version = 5;
+}
+
+message OntologySchemeTreeRequest {
+  // Whose ontology. Only an admin may name a tenant; for anyone else it is
+  // the caller's own.
+  string tenant = 1;
+  // The scheme's name.
+  string scheme = 2;
+  // The level: a concept's chunk id or tag, or "(unplaced)"; empty, the
+  // scheme's top.
+  string node = 3;
+  // The cursor of the documents: a previous response's next_cursor.
+  string after = 4;
+  // Documents per page, 1..500; 0 is the default (100).
+  int32 limit = 5;
+  // Count and list proposed placements too, beside asserted ones.
+  bool include_proposed = 6;
+}
+
+// OntologySchemeTreeScheme is the scheme's header and totals.
+message OntologySchemeTreeScheme {
+  string name = 1;
+  string chunk_id = 2;
+  string domain = 3;
+  string origin = 4;
+  bool retired = 5;
+  // The documents under any concept of the scheme, each once.
+  int32 members = 6;
+  // The documents of the classes the scheme arranges under none of its
+  // concepts.
+  int32 unplaced = 7;
+}
+
+// OntologySchemeTreeNode is a concept, or the unplaced node, with its counts.
+message OntologySchemeTreeNode {
+  string chunk_id = 1;
+  string tag = 2;
+  string name = 3;
+  // The documents at the node or under it, each once.
+  int32 members = 4;
+  // The documents placed on the node itself.
+  int32 direct_members = 5;
+  bool has_children = 6;
+  bool retired = 7;
+}
+
+// OntologySchemeTreePlacement is the statement placing a document on a node.
+message OntologySchemeTreePlacement {
+  // asserted | proposed
+  string status = 1;
+  string method = 2;
+  // Absent when the statement carries none.
+  optional double confidence = 3;
+}
+
+// OntologySchemeTreeDocument is one document placed on a node.
+message OntologySchemeTreeDocument {
+  string document_id = 1;
+  string title = 2;
+  string type = 3;
+  // The document's first Path-tree name; empty when it has none.
+  string path = 4;
+  string brief = 5;
+  // Absent on the unplaced node.
+  OntologySchemeTreePlacement placement = 6;
+  // The tags of the scheme's other concepts the document is placed on.
+  repeated string also = 7;
+}
+
+message OntologySchemeTreeResponse {
+  // Whose ontology was read.
+  string tenant = 1;
+  OntologySchemeTreeScheme scheme = 2;
+  // The level listed; absent at the scheme's top.
+  OntologySchemeTreeNode node = 3;
+  // The node's narrower concepts, in the scheme's order.
+  repeated OntologySchemeTreeNode children = 4;
+  // The documents placed on the node itself, by document id.
+  repeated OntologySchemeTreeDocument documents = 5;
+  // Empty on the last page.
+  string next_cursor = 6;
 }
 
 // OntologyQuestionsRun is a run of the tenant ontology's competency questions
