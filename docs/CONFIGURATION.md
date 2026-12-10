@@ -64,7 +64,7 @@ loomcycle            # starts on 127.0.0.1:8787
 
 **5. Open the Web UI** at <http://127.0.0.1:8787/ui>, paste the token from the secrets file, and start a chat with `chat/medium`.
 
-Without `--with-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address.
+Without `--with-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address. It still refuses a request a web page sends from another site, a request for a host name that is not this server's, and a write that is not `application/json` ([`SECURITY.md`](../SECURITY.md)).
 
 The profile turns on nothing that reaches outside the runtime. Each of these is something you add yourself:
 
