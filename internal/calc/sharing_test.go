@@ -2,6 +2,7 @@ package calc
 
 import (
 	"context"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ func doubling(depth int, tail string) string {
 // every nested element, shared references expanded, so no later walk
 // (exactness, shape, rendering, the Assigned map) can be exponential.
 func TestSharing_DoublingListsAreRefusedAtConstruction(t *testing.T) {
+	skipTiming := os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1"
 	for name, expr := range map[string]string{
 		"literal result":     doubling(60, "l60"),
 		"assigned only":      doubling(60, "0"),
@@ -39,7 +41,9 @@ func TestSharing_DoublingListsAreRefusedAtConstruction(t *testing.T) {
 	} {
 		start := time.Now()
 		_, err := Eval(context.Background(), Request{Expr: expr})
-		if d := time.Since(start); d > 100*time.Millisecond {
+		// The wall-clock bound flakes on a loaded -race runner; pull requests
+		// set LOOMCYCLE_TEST_SKIP_TIMING=1 and the nightly run checks it.
+		if d := time.Since(start); d > 100*time.Millisecond && !skipTiming {
 			t.Errorf("%s: took %v", name, d)
 		}
 		if err == nil || err.Code != string(codeListTooLong) {
