@@ -5,6 +5,33 @@
    accent-fg, bg, fg, muted, card, border, radius, font-body, font-heading.
    The client's color_scheme sets data-theme; its reduced_motion sets
    data-motion (reduce or full) over the media query. */
+
+/* The bundled fonts (RFC HM Amendment 4, §A4.4, D21), served by the core
+   from ./_fluid/fonts/ under font-src 'self'. A browser fetches a face only
+   when text on the page is drawn in its family, so a page loads only the
+   files its design names, and a page with no design (system stacks) loads
+   none. Each file's name carries its content's hash, so it is cached long.
+   unicode-range is what each file holds: Fraunces and Atkinson Hyperlegible
+   Next have no Cyrillic, and the stack after them draws it. */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("./_fluid/fonts/inter.129128c3830a.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+0259, U+02B0-036F, U+0400-045F, U+0490-0491, U+04B0-04B1, U+1E00-1EFF, U+2000-206F, U+20A0-20C0, U+2100-2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Source Serif 4"; font-style: normal; font-weight: 200 900; font-display: swap;
+  src: url("./_fluid/fonts/sourceserif4.dc0fc61401f1.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+0259, U+02B0-036F, U+0400-045F, U+0490-0491, U+04B0-04B1, U+1E00-1EFF, U+2000-206F, U+20A0-20C0, U+2100-2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("./_fluid/fonts/jetbrainsmono.c33fb5b2812e.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+0259, U+02B0-036F, U+0400-045F, U+0490-0491, U+04B0-04B1, U+1E00-1EFF, U+2000-206F, U+20A0-20C0, U+2100-2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Nunito"; font-style: normal; font-weight: 200 1000; font-display: swap;
+  src: url("./_fluid/fonts/nunito.b7e1adb6e016.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+0259, U+02B0-036F, U+0400-045F, U+0490-0491, U+04B0-04B1, U+1E00-1EFF, U+2000-206F, U+20A0-20C0, U+2100-2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Fraunces"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("./_fluid/fonts/fraunces.d478ab1192e8.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+0259, U+02B0-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20C0, U+2100-2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Atkinson Hyperlegible Next"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("./_fluid/fonts/atkinsonhyperlegiblenext.485df5326fcc.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+0259, U+02B0-036F, U+1E00-1EFF, U+2000-206F, U+20A0-20C0, U+2100-2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 :root {
   --fl-bg: var(--lc-bg, #ffffff);
   --fl-fg: var(--lc-fg, #1d2330);

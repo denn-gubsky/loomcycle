@@ -999,3 +999,100 @@ async def test_create_ontology_scheme_document_refusal_carries_the_code_and_fing
         await _client(_Refusing()).create_ontology_scheme_document("topics")
     assert ei.value.reason == reason
     assert ei.value.fingerprint == fingerprint
+
+
+class _SchemeTreeStub:
+    def __init__(self, resp=None):
+        self.req = None
+        self.resp = resp
+
+    async def OntologySchemeTree(self, req, metadata=None):
+        self.req = req
+        return self.resp or pb.OntologySchemeTreeResponse(
+            tenant="acme",
+            scheme=pb.OntologySchemeTreeScheme(name="topics", chunk_id="s1", domain="Report", origin="native", members=3, unplaced=1),
+            node=pb.OntologySchemeTreeNode(chunk_id="c1", tag="topics/risk", name="Risk", members=3, direct_members=1, has_children=True),
+            children=[pb.OntologySchemeTreeNode(chunk_id="c2", tag="topics/risk/market", name="Market", members=2, direct_members=2)],
+            documents=[
+                pb.OntologySchemeTreeDocument(
+                    document_id="d1", title="Note", type="Report", path="/kb/n", brief="b",
+                    placement=pb.OntologySchemeTreePlacement(status="proposed", method="classify", confidence=0.75),
+                    also=["topics/other"],
+                ),
+                pb.OntologySchemeTreeDocument(
+                    document_id="d2", title="Bare",
+                    placement=pb.OntologySchemeTreePlacement(status="asserted", method="manual"),
+                ),
+                pb.OntologySchemeTreeDocument(document_id="d3", title="Unplaced"),
+            ],
+            next_cursor="d3",
+        )
+
+
+@pytest.mark.asyncio
+async def test_ontology_scheme_tree_sends_the_request_and_returns_the_level():
+    stub = _SchemeTreeStub()
+    got = await _client(stub).ontology_scheme_tree(
+        "topics", node="topics/risk", after="d0", limit=5, include_proposed=True, tenant="globex"
+    )
+    r = stub.req
+    assert (r.scheme, r.node, r.after, r.limit, r.include_proposed, r.tenant) == (
+        "topics", "topics/risk", "d0", 5, True, "globex",
+    )
+    assert got == {
+        "tenant": "acme",
+        "scheme": {"name": "topics", "chunk_id": "s1", "domain": "Report", "origin": "native", "retired": False,
+                   "members": 3, "unplaced": 1},
+        "node": {"chunk_id": "c1", "tag": "topics/risk", "name": "Risk", "members": 3, "direct_members": 1,
+                 "has_children": True, "retired": False},
+        "children": [{"chunk_id": "c2", "tag": "topics/risk/market", "name": "Market", "members": 2,
+                      "direct_members": 2, "has_children": False, "retired": False}],
+        "documents": [
+            {"document_id": "d1", "title": "Note", "type": "Report", "path": "/kb/n", "brief": "b",
+             "placement": {"status": "proposed", "method": "classify", "confidence": 0.75}, "also": ["topics/other"]},
+            {"document_id": "d2", "title": "Bare", "type": "", "path": "", "brief": "",
+             "placement": {"status": "asserted", "method": "manual", "confidence": None}, "also": []},
+            {"document_id": "d3", "title": "Unplaced", "type": "", "path": "", "brief": "", "placement": None, "also": []},
+        ],
+        "next_cursor": "d3",
+    }
+
+
+@pytest.mark.asyncio
+async def test_ontology_scheme_tree_top_has_no_node():
+    stub = _SchemeTreeStub(pb.OntologySchemeTreeResponse(tenant="acme", scheme=pb.OntologySchemeTreeScheme(name="topics")))
+    got = await _client(stub).ontology_scheme_tree("topics")
+    assert (stub.req.node, stub.req.limit, stub.req.include_proposed, stub.req.tenant) == ("", 0, False, "")
+    assert got["node"] is None and got["children"] == [] and got["documents"] == [] and got["next_cursor"] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "status", "reason"),
+    [
+        (grpc.StatusCode.INVALID_ARGUMENT, 3, "invalid_scheme"),
+        (grpc.StatusCode.INVALID_ARGUMENT, 3, "invalid_limit"),
+        (grpc.StatusCode.PERMISSION_DENIED, 7, "forbidden"),
+        (grpc.StatusCode.NOT_FOUND, 5, "scheme_not_found"),
+        (grpc.StatusCode.NOT_FOUND, 5, "node_not_found"),
+        (grpc.StatusCode.UNAVAILABLE, 14, "ontology_unavailable"),
+    ],
+)
+async def test_ontology_scheme_tree_refusal_carries_the_code_as_reason(code, status, reason):
+    trailing = grpc.aio.Metadata()
+    trailing.add("grpc-status-details-bin", _status_details(status, "refused", reason))
+    err = grpc.aio.AioRpcError(
+        code=code,
+        initial_metadata=grpc.aio.Metadata(),
+        trailing_metadata=trailing,
+        details="refused",
+        debug_error_string="",
+    )
+
+    class _Refusing:
+        async def OntologySchemeTree(self, req, metadata=None):
+            raise err
+
+    with pytest.raises(LoomcycleError) as ei:
+        await _client(_Refusing()).ontology_scheme_tree("topics")
+    assert ei.value.reason == reason

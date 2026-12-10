@@ -105,10 +105,11 @@ func TestPage_StylesheetReadsTheHostTokens(t *testing.T) {
 
 // The host channel needs no source beyond the page's own: postMessage is no
 // fetch, and tokens are set through the CSSOM. The one frame source is the
-// core's own component host (RFC HM Amendment 3).
+// core's own component host (RFC HM Amendment 3), and the one font source
+// the core's bundled fonts (Amendment 4, §A4.4).
 func TestPolicy_StaysTheOwnSourcesOnly(t *testing.T) {
 	want := "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-		"img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+		"img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
 	if Policy != want {
 		t.Errorf("Policy = %q", Policy)
 	}

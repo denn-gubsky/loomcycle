@@ -646,6 +646,13 @@ func (d *Document) guardDocumentACL(ctx context.Context, key sqlmem.ScopeKey, in
 		check(statementEnds(in.SurvivorID))
 		check(chunk(in.ChunkID))
 	case docACLSetPath:
+		// Read as well as write: a name is what the rules judge a document by,
+		// so naming one is not for a caller who may not read it (see aclSubtree).
+		for _, id := range []string{in.ID, in.DocumentID} {
+			if id != "" {
+				check(func() (*tools.Result, error) { return a.document(ctx, op, "read", id) })
+			}
+		}
 		check(doc(in.ID))
 		check(doc(in.DocumentID))
 		if canonical, perr := normalizePath(in.Path); perr == nil {

@@ -94,6 +94,8 @@ var twins = map[string][]Twin{
 	"MoveOntologyScheme": {{Method: http.MethodPost, Path: "/v1/_ontology/schemes/move"}},
 	// Giving an empty scheme a scheme document.
 	"CreateOntologySchemeDocument": {{Method: http.MethodPost, Path: "/v1/_ontology/schemes/document"}},
+	// One level of a scheme as a document tree, open to members.
+	"OntologySchemeTree": {{Method: http.MethodGet, Path: "/v1/_ontology/schemes/tree"}},
 	// Its releases and its rename job.
 	"ListOntologyReleases": {{Method: http.MethodGet, Path: "/v1/_ontology/releases"}},
 	"DiffOntologyReleases": {{Method: http.MethodGet, Path: "/v1/_ontology/releases/diff"}},

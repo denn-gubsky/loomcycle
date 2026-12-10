@@ -268,6 +268,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.CreateOntologySchemeDocumentRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.CreateOntologySchemeDocumentResponse.FromString,
                 _registered_method=True)
+        self.OntologySchemeTree = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/OntologySchemeTree',
+                request_serializer=loomcycle__pb2.OntologySchemeTreeRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.OntologySchemeTreeResponse.FromString,
+                _registered_method=True)
         self.ListOntologyReleases = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/ListOntologyReleases',
                 request_serializer=loomcycle__pb2.ListOntologyReleasesRequest.SerializeToString,
@@ -1227,6 +1232,28 @@ class LoomcycleServicer:
         (UNAVAILABLE); ontology_write_failed (INTERNAL).
 
         Mirrors POST /v1/_ontology/schemes/document.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def OntologySchemeTree(self, request, context):
+        """OntologySchemeTree lists one level of a scheme of the tenant ontology as a
+        document tree (RFC HU P1): the node's narrower concepts with their member
+        counts (the counts describe_ontology with_counts gives), and the documents
+        placed on the node itself. A document is placed by a `subject` statement
+        to a concept; under the reserved node "(unplaced)" are the documents of
+        the classes the scheme arranges placed under none of its concepts. Only
+        the documents the caller may read are listed or counted. next_cursor
+        pages the documents only; children are always the whole level.
+
+        A read open to members, as the Document RPC: read document. A refusal
+        carries a google.rpc.ErrorInfo whose reason is the code HTTP returns:
+        invalid_scheme and invalid_limit (INVALID_ARGUMENT), forbidden
+        (PERMISSION_DENIED), scheme_not_found and node_not_found (NOT_FOUND),
+        ontology_unavailable (UNAVAILABLE), ontology_read_failed (INTERNAL).
+
+        Mirrors GET /v1/_ontology/schemes/tree.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2271,6 +2298,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.CreateOntologySchemeDocument,
                     request_deserializer=loomcycle__pb2.CreateOntologySchemeDocumentRequest.FromString,
                     response_serializer=loomcycle__pb2.CreateOntologySchemeDocumentResponse.SerializeToString,
+            ),
+            'OntologySchemeTree': grpc.unary_unary_rpc_method_handler(
+                    servicer.OntologySchemeTree,
+                    request_deserializer=loomcycle__pb2.OntologySchemeTreeRequest.FromString,
+                    response_serializer=loomcycle__pb2.OntologySchemeTreeResponse.SerializeToString,
             ),
             'ListOntologyReleases': grpc.unary_unary_rpc_method_handler(
                     servicer.ListOntologyReleases,
@@ -3829,6 +3861,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/CreateOntologySchemeDocument',
             loomcycle__pb2.CreateOntologySchemeDocumentRequest.SerializeToString,
             loomcycle__pb2.CreateOntologySchemeDocumentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def OntologySchemeTree(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/OntologySchemeTree',
+            loomcycle__pb2.OntologySchemeTreeRequest.SerializeToString,
+            loomcycle__pb2.OntologySchemeTreeResponse.FromString,
             options,
             channel_credentials,
             insecure,

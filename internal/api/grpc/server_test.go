@@ -802,6 +802,9 @@ type mockConnector struct {
 	moveErr     error
 
 	schemeDocReq connector.CreateOntologySchemeDocumentRequest
+	treeReq      connector.OntologySchemeTreeRequest
+	treeRes      connector.OntologySchemeTreeResult
+	treeErr      error
 	schemeDocRes connector.CreateOntologySchemeDocumentResult
 	schemeDocErr error
 
@@ -1437,9 +1440,10 @@ func (m *mockConnector) MoveOntologyScheme(_ context.Context, req connector.Move
 	return m.moveRes, m.moveErr
 }
 
-// OntologySchemeTree has no gRPC twin yet (RFC HU P1, client twins follow); the mock answers nothing.
-func (m *mockConnector) OntologySchemeTree(context.Context, connector.OntologySchemeTreeRequest) (connector.OntologySchemeTreeResult, error) {
-	return connector.OntologySchemeTreeResult{}, nil
+// OntologySchemeTree records the request and answers with the configured result.
+func (m *mockConnector) OntologySchemeTree(_ context.Context, req connector.OntologySchemeTreeRequest) (connector.OntologySchemeTreeResult, error) {
+	m.treeReq = req
+	return m.treeRes, m.treeErr
 }
 
 // CreateOntologySchemeDocument records the request and answers with the configured result.
