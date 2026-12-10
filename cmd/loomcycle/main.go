@@ -320,6 +320,13 @@ func main() {
 		printVersion()
 		return
 	}
+	// The server and the MCP thin client hold secrets in their environment;
+	// the subcommands above (a worker among them, which writes its own
+	// /proc/self/oom_score_adj) return before this. Not fatal: the process
+	// works without it, it is a hardening step.
+	if err := markNonDumpable(); err != nil {
+		slog.Warn("could not mark the process non-dumpable; same-user processes can read its environment", "err", err)
+	}
 
 	// Identify ourselves first thing so an operator running a stale
 	// binary spots it immediately — before any "but my code says X"
