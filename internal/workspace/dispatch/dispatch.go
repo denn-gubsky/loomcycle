@@ -239,6 +239,8 @@ type worker struct {
 	requested int  // streams asked for with OpenStreams, not yet arrived
 	// egressLive is the Egress streams being served.
 	egressLive int
+	// linkLive is the Link calls being served.
+	linkLive int
 	// pending are the releasing rows a Remove named, awaiting Removed.
 	pending map[string]store.WorkspaceRow
 	// streams are every Op stream of the worker, idle or busy, so a detach
