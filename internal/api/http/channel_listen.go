@@ -13,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/channellisten"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -130,8 +131,15 @@ func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID 
 		Paused:            s.runtimePaused,
 		MaxPerRun:         cl.MaxPerRun,
 		MaxWakesPerMinute: cl.MaxWakesPerMinute,
-		WakeAllowed:       s.wakeBudgetCheck(tenantID, userID),
-		OnWake:            func(ch channellisten.Channel, n int) { s.recordChannelWake(runID, tenantID, ch.Name, n) },
+		// H-N1: a program cannot drive the run past this many turns while
+		// its operator is away. A constant (R8(a)), not a config key.
+		MaxWakesPerOwnerTurn: config.ChannelListenMaxWakesPerOwnerTurn,
+		OnWakeCeiling: func() {
+			slog.Warn("channel listen: the run took its wake ceiling since its operator's last turn; waking messages wait in their channels until the operator's next turn",
+				"run_id", runID, "tenant", tenantID, "max_wakes", config.ChannelListenMaxWakesPerOwnerTurn)
+		},
+		WakeAllowed: s.wakeBudgetCheck(tenantID, userID),
+		OnWake:      func(ch channellisten.Channel, n int) { s.recordChannelWake(runID, tenantID, ch.Name, n) },
 	})
 	l.pumpDone = make(chan struct{})
 	safego.Go(runCtx, "channellisten.pump", func() {
@@ -448,6 +456,22 @@ func (l *runListener) onChannel(m steer.Message) error {
 // onChannelOrNil and backlogOrNil are the loop hooks of a run that may have
 // no listener (a resumed sub-run): nil then, so the loop refuses a delivery
 // it could not record.
+// withOwnerTurn is onSteer, which the loop calls at each operator turn, with
+// the pump told of the turn first: it lifts the wake ceiling (H-N1). onSteer
+// itself when the run has no pump.
+func (l *runListener) withOwnerTurn(onSteer func(steer.Message)) func(steer.Message) {
+	if l == nil || l.pump == nil {
+		return onSteer
+	}
+	pump := l.pump
+	return func(m steer.Message) {
+		pump.OwnerTurn()
+		if onSteer != nil {
+			onSteer(m)
+		}
+	}
+}
+
 func (l *runListener) onChannelOrNil() func(steer.Message) error {
 	if l == nil {
 		return nil

@@ -2129,6 +2129,37 @@ The answer is `{tenant, scheme: {name, chunk_id, domain, origin, retired, member
 
 **Refusals.** `400 invalid_scheme` (no scheme), `invalid_limit`, `invalid_include_proposed`; `403 forbidden` (the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology), `node_not_found`; `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry). Over gRPC each is the ErrorInfo reason, with INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND and UNAVAILABLE for those statuses; there `limit` 0 is the default, as proto3 cannot tell it from an unset one.
 
+### Placing documents in bulk (RFC HU)
+
+The tree shows where documents are placed; the placements route changes it, many documents at once. A placement is a `subject` statement from a document to a concept, the statement the tree, the counts and `search` with `concept` all read. The route writes the same statements `link_chunks`, the expiry and the review rulings write, so nothing new is stored and the review queue sees what it always saw.
+
+**The route.** `POST /v1/_ontology/placements` with `{scheme, changes: [{document_id, add?, remove?}], dry_run?}` (MCP `ontology op=placements`, with the change list as `placements`; the gRPC `OntologyPlacements` RPC; the TS client's `ontologyPlacements` and the Python client's `ontology_placements`) changes the placements of one scheme of the tenant's confirmed ontology:
+
+- `changes` holds 1 to 500 changes. Each names a tenant document and a concept to `add` it under, one to `remove` it from, or both, which is a move. A concept is its chunk id or its tag (`topics/money-and-tax`).
+- **add.** An asserted `subject` statement from the document's root to the concept, method `manual`. If the document already holds a proposed placement on that concept, that proposal is accepted instead, by the ordinary ruling, and no second row is written. If it already holds an asserted one, the outcome is `exists` and nothing is written. A placement removed earlier comes back as the same statement.
+- **remove.** A live asserted placement is expired with reason `removed`, judged by the caller. A proposed one is rejected. If there is none, the outcome is `absent`.
+- **move.** The add is made first, then the remove. The outcome is `moved` when the remove took a placement away, and the two halves are reported in `add_outcome` and `remove_outcome`.
+- `dry_run: true` reads the same state and answers the same outcomes, writing nothing.
+
+The answer is `{tenant, scheme, dry_run, results: [{index, document_id, add, remove, outcome, reason, detail, add_outcome, remove_outcome, statement_id}], counts}`, one result per change in the request's order, and `counts` by outcome. It carries ids, tags and outcomes, never a title or a body.
+
+**Each change stands alone.** A change that cannot be made is `refused` with a `reason`, and the others go on:
+
+- `invalid`: no `document_id`, neither `add` nor `remove`, or the same concept for both.
+- `not_found`: no such tenant document, or no concept of that scheme by that id or tag.
+- `forbidden`: the caller's access-control rules do not let it read the document, or write the statement (`link` on the document and on the concept's document; `propose` for a run).
+- `not_projected`: the scheme names the classes it arranges (`@projects`), and the document is not of one of them or their subclasses. A scheme with no `@projects` takes any document.
+- `retired`: the concept, or its scheme, is retired.
+- `run_plane`: a remove or a move from inside a run (below).
+- `statement_rejected`: a run proposing a placement an operator rejected.
+- `write_refused`: the statement write refused it for another reason, named in `detail`.
+
+**Who may call it.** An admin or a tenant operator (`substrate:tenant`), off the run plane. The HTTP route asks `write` on documents and is not on the member path, and the MCP op and the gRPC RPC are gated the same way. A member is refused the whole call. An admin may name another tenant with `?tenant=` (MCP and gRPC `tenant`). A token held to the run plane is refused too. The shared code also holds the rule for a call made inside a run, though no transport carries one there today: only an agent granted `statement_methods: [rule]` may place documents, and only by proposal. Each add is filed as a proposed placement with method `rule:placements`, for an operator to rule on, and a remove or a move is refused `run_plane`. Any other run is refused the whole call.
+
+**Audit.** A call that wrote leaves one `placement_changed` record: the scheme and the counts by outcome, never a title or a document id. Each removal also names the caller in its statement's `judged_by`.
+
+**Refusals of the whole call.** `400 invalid_body`, or `invalid_request` (no scheme, or not 1 to 500 changes); `403 forbidden` (not an operator, the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology); `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry); `500 ontology_write_failed`. Over gRPC each is the ErrorInfo reason, with INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND, UNAVAILABLE and INTERNAL. A store fault partway through leaves the changes before it made: read the tree again before retrying.
+
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 
 A tenant with no topic scheme can have one proposed from its own documents. The knowledge-base bundle's `kb/taxonomist` (code-js) reads the **document briefs** (`list_annotations` level `document`, with each document's title and type from `documents_summary`), never a document's text, so it needs the annotations `kb/annotator` writes. Its one model is `kb/taxonomy-writer` (your `middle` tier, `effort: low`, `max_tokens: 32768`, no tools). It is the only agent of the bundle that proposes concepts, and what it files is one whole-scheme proposal through `propose_entity`: inert until an operator accepts or rejects it on the Ontology page.
