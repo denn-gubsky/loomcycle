@@ -375,6 +375,11 @@ func (d *Document) planCopy(ctx context.Context, p *copyPlan, op string, ids []s
 				ok = false
 				break
 			}
+			if taxonomyMountWriteErr(p.dst.Scope, canonical) != nil {
+				p.refuse(id, copyReservedName, "the target name "+canonical+" is in the read-only taxonomy mount (read_only_mount)")
+				ok = false
+				break
+			}
 			if other, taken := claimed[canonical]; taken {
 				p.refuse(id, copyPathCollision, "target name "+canonical+" is also the target of document "+other)
 				ok = false

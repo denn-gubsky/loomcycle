@@ -1410,6 +1410,9 @@ func (m *Memory) execSet(ctx context.Context, scope store.MemoryScope, scopeID s
 		if r := reservedNameRefusal(ctx, "set", string(scope), canonical); r != nil {
 			return *r, nil
 		}
+		if r := taxonomyMountRefusal("set", string(scope), canonical); r != nil {
+			return *r, nil
+		}
 	}
 	if m.MaxValueBytes > 0 && len(in.Value) > m.MaxValueBytes {
 		return errBusiness(fmt.Sprintf("set: value (%d bytes) exceeds max %d bytes", len(in.Value), m.MaxValueBytes), memoryCapNext), nil

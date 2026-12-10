@@ -222,6 +222,9 @@ func (d *Document) reservedTargetRefusal(ctx context.Context, key sqlmem.ScopeKe
 			r := errPermission(in.Op+": "+err.Error()+".", "Use another path.")
 			return &r
 		}
+		if r := taxonomyMountRefusal(in.Op, key.Scope, canonical); r != nil {
+			return r
+		}
 		return reservedNameRefusal(ctx, in.Op, key.Scope, canonical)
 	case "delete_document":
 		return d.reservedHeldRefusal(ctx, key, in)
