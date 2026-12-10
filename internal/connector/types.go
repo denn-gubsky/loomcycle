@@ -597,6 +597,9 @@ type RegisterAgentRequest struct {
 	// [rule], [extractor] or both. Refused on any other provider. Absent or
 	// [] = none.
 	StatementMethods []string `json:"statement_methods,omitempty"`
+	// Webhooks names the outbound webhooks the agent's Webhook tool may call
+	// (config.AgentDef.Webhooks, RFC HX): exact names. Absent or [] = none.
+	Webhooks []string `json:"webhooks,omitempty"`
 
 	// TTLSeconds is how long this dynamic agent should live. When
 	// 0, the agent lives 24h. A value of -1 means "no expiry" (operator

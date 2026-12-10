@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -232,6 +235,50 @@ func TestResumedWebhooks_SubRunIsNarrowedAgainstItsRecordedParent(t *testing.T) 
 		}
 		if !reflect.DeepEqual(out.Webhooks, in) {
 			t.Errorf("%v round-tripped as %v (%s)", in, out.Webhooks, raw)
+		}
+	}
+}
+
+// An agent registered over MCP (register_agent) keeps its webhooks grant, as
+// an AgentDef does, and a list config.ValidateAgentWebhooks refuses is
+// refused here too.
+func TestRegisterAgent_WebhooksRoundTrip(t *testing.T) {
+	cfg := &config.Config{
+		Defaults:    config.Defaults{Provider: "stub", Model: "stub-model"},
+		Agents:      map[string]config.AgentDef{},
+		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
+	}
+	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "dyn.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	srv := New(cfg, &stubResolver{p: &stubProvider{}}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	for name, declared := range map[string][]string{"dyn-two": {"deploy", "notify"}, "dyn-none": nil} {
+		if _, err := srv.RegisterAgent(ctx, connector.RegisterAgentRequest{
+			Name: name, SystemPrompt: "send", Tools: []string{"Webhook"}, Provider: "stub", Model: "stub-model",
+			Webhooks: declared, TTLSeconds: 600,
+		}); err != nil {
+			t.Fatalf("RegisterAgent %s: %v", name, err)
+		}
+		def, ok := lookup.Agent(ctx, st, cfg, "", name)
+		if !ok {
+			t.Fatalf("%s not found after RegisterAgent", name)
+		}
+		if got, want := strings.Join(def.Webhooks, ","), strings.Join(declared, ","); got != want {
+			t.Errorf("%s: Webhooks = %q, want %q", name, got, want)
+		}
+	}
+
+	for _, bad := range [][]string{{"Deploy"}, {"deploy", "deploy"}, {"dep*"}} {
+		if _, err := srv.RegisterAgent(ctx, connector.RegisterAgentRequest{
+			Name: "dyn-bad", SystemPrompt: "send", Tools: []string{"Webhook"}, Provider: "stub", Model: "stub-model",
+			Webhooks: bad,
+		}); err == nil || !strings.Contains(err.Error(), "webhooks") {
+			t.Errorf("RegisterAgent with webhooks %v: err = %v, want a webhooks refusal", bad, err)
 		}
 	}
 }
