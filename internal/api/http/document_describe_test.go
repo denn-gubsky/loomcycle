@@ -146,7 +146,7 @@ func describeFixture(t *testing.T, prov *visionProvider) (*Server, *builtin.Docu
 
 func postDescribe(t *testing.T, srv *Server, query string) (int, map[string]any) {
 	t.Helper()
-	req := httptest.NewRequest("POST", "/v1/_document/describe_images?scope=user&scope_id=u1"+query, nil)
+	req := newLocalRequest("POST", "/v1/_document/describe_images?scope=user&scope_id=u1"+query, nil)
 	rec := httptest.NewRecorder()
 	srv.Mux().ServeHTTP(rec, req)
 	var out map[string]any
