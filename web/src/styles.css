@@ -6083,6 +6083,33 @@ h6.doc-chunk-title {
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
 }
+/* RFC HU P3: a scheme's Tree tab, the taxonomy tree editor. */
+.onto-scheme-tree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lc-space-2);
+}
+.onto-scheme-tree .etree-row[draggable="true"] {
+  cursor: grab;
+}
+.onto-tree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.onto-tree-docs ul,
+.onto-split-docs {
+  margin: 0;
+  padding-left: 18px;
+}
+.onto-tree-docs .console-mark {
+  margin-left: 6px;
+}
+.onto-split-docs label {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
 .console-section-label {
   color: var(--fg-soft);
   font-size: 11px;
