@@ -285,3 +285,16 @@ func TestValidateBody_RefusesABodyTwoParsersWouldReadDifferently(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateOutboundWebhooks_HostsAreBareNamesListedOnce(t *testing.T) {
+	if err := validateOutboundWebhooks(OutboundWebhooksConfig{Hosts: []string{"example.com", "hooks.slack.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, hosts := range [][]string{
+		{"https://example.com"}, {"example.com:443"}, {"example.com/path"}, {"Example.com"}, {"example.com", "example.com"}, {""},
+	} {
+		if err := validateOutboundWebhooks(OutboundWebhooksConfig{Hosts: hosts}); err == nil {
+			t.Errorf("%v accepted", hosts)
+		}
+	}
+}

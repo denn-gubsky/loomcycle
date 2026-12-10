@@ -113,6 +113,10 @@ func CarvedOut(method, path string) bool {
 	// data, with which of its credentials — the operator's, never a member's.
 	case path == "/v1/_egressroutedef":
 		return true
+	// RFC HX D3: an outbound webhook says where a stored credential is
+	// sent — the operator's call, never a member's.
+	case path == "/v1/_outboundwebhookdef":
+		return true
 	// Switching storage back on for a no-trace agent is the operator's call:
 	// a member who could do it could read what its colleagues' runs said.
 	// Reading the list stays operator-only too; it names what is being

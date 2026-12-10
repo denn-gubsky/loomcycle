@@ -681,6 +681,12 @@ type Server struct {
 	// those surfaces return "not configured". Set via SetEgressRouteDefTool.
 	egressRouteDefTool tools.Tool
 
+	// outboundWebhookDefTool is the OutboundWebhookDef tool (RFC HX P1, the
+	// outbound webhooks a tenant's agents may call). Dedicated slot, NOT in
+	// s.tools: no agent may write where a credential is sent. Nil = its
+	// surfaces return "not configured". Set via SetOutboundWebhookDefTool.
+	outboundWebhookDefTool tools.Tool
+
 	// a2aServerCardDefTool + a2aAgentDefTool are the v1.x RFC G A2A
 	// substrate tools. Same operator-admin-only posture as
 	// scheduleDefTool — NOT in s.tools, reached via Connector +
@@ -1424,6 +1430,13 @@ func (s *Server) SetHookDefTool(t tools.Tool) {
 // meta-tool all refuse with "not configured".
 func (s *Server) SetEgressRouteDefTool(t tools.Tool) {
 	s.egressRouteDefTool = t
+}
+
+// SetOutboundWebhookDefTool wires the OutboundWebhookDef tool. Without this
+// call, Connector.OutboundWebhookDef + POST /v1/_outboundwebhookdef + the gRPC
+// RPC + the MCP meta-tool all refuse with "not configured".
+func (s *Server) SetOutboundWebhookDefTool(t tools.Tool) {
+	s.outboundWebhookDefTool = t
 }
 
 // SetTeamDefTool wires the RFC AP TeamDef substrate tool. Without this call,
@@ -3736,6 +3749,9 @@ func (s *Server) exposureRoutes(mux *http.ServeMux) *http.ServeMux {
 // tenant. Here, beside routes, so the route censuses that read this file see it.
 func (s *Server) egressRouteDefRoutes(mux *http.ServeMux) *http.ServeMux {
 	mux.Handle("POST /v1/_egressroutedef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateEgressRouteDef))))
+	// RFC HX P1: outbound webhook definitions, on the same terms (tenant
+	// operators only, carved out of the member path).
+	mux.Handle("POST /v1/_outboundwebhookdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateOutboundWebhookDef))))
 	return mux
 }
 

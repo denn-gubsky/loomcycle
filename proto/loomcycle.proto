@@ -880,6 +880,16 @@ service Loomcycle {
   // (is_error carries tool refusals).
   rpc EgressRouteDef(SubstrateRequest) returns (SubstrateResponse);
 
+  // OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
+  // the remote endpoints a tenant's agents may call through the Webhook tool,
+  // owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.
+  // TENANT-CONFINED (ScopeTenant): the tool stamps the caller's authoritative
+  // tenant + opaque-404s cross-tenant reads. Versioned: create / fork / get /
+  // list / promote / retire / delete. Not an in-run tool: a definition says
+  // where a stored credential is sent. Same SubstrateRequest/Response body
+  // shape (is_error carries tool refusals).
+  rpc OutboundWebhookDef(SubstrateRequest) returns (SubstrateResponse);
+
   // TeamDef dispatches to the RFC AP team-workflow substrate. Mirrors
   // POST /v1/_teamdef. TENANT-CONFINED (ScopeTenant, like AgentDef/SkillDef):
   // the tool stamps the caller's authoritative tenant + opaque-404s

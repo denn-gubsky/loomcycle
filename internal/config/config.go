@@ -233,6 +233,10 @@ type Config struct {
 	// memory_backends (base_url + api_key_env + tenancy). Empty / nil = none.
 	DocumentSources map[string]DocumentSource `yaml:"document_sources"`
 
+	// OutboundWebhooks bounds the outbound webhooks a tenant writes (RFC HX
+	// §7). The definitions themselves are runtime data, not yaml.
+	OutboundWebhooks OutboundWebhooksConfig `yaml:"outbound_webhooks,omitempty"`
+
 	// Volumes is the RFC AH registry of named filesystem volumes — the
 	// universe of ro/rw roots an AgentDef may bind to (the filesystem
 	// analog of "registered tools" for tools). Each entry's `path`
@@ -8175,6 +8179,9 @@ func validate(c *Config) error {
 		return err
 	}
 	if err := validateConversion(c); err != nil {
+		return err
+	}
+	if err := validateOutboundWebhooks(c.OutboundWebhooks); err != nil {
 		return err
 	}
 	if err := validateWorkspace(c); err != nil {

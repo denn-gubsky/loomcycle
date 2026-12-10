@@ -122,6 +122,7 @@ const (
 	Loomcycle_OperatorTokenDef_FullMethodName             = "/loomcycle.v1.Loomcycle/OperatorTokenDef"
 	Loomcycle_VolumeDef_FullMethodName                    = "/loomcycle.v1.Loomcycle/VolumeDef"
 	Loomcycle_EgressRouteDef_FullMethodName               = "/loomcycle.v1.Loomcycle/EgressRouteDef"
+	Loomcycle_OutboundWebhookDef_FullMethodName           = "/loomcycle.v1.Loomcycle/OutboundWebhookDef"
 	Loomcycle_TeamDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/TeamDef"
 	Loomcycle_HookDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/HookDef"
 	Loomcycle_Path_FullMethodName                         = "/loomcycle.v1.Loomcycle/Path"
@@ -900,6 +901,15 @@ type LoomcycleClient interface {
 	// agent may write a route. Same SubstrateRequest/Response body shape
 	// (is_error carries tool refusals).
 	EgressRouteDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error)
+	// OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
+	// the remote endpoints a tenant's agents may call through the Webhook tool,
+	// owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.
+	// TENANT-CONFINED (ScopeTenant): the tool stamps the caller's authoritative
+	// tenant + opaque-404s cross-tenant reads. Versioned: create / fork / get /
+	// list / promote / retire / delete. Not an in-run tool: a definition says
+	// where a stored credential is sent. Same SubstrateRequest/Response body
+	// shape (is_error carries tool refusals).
+	OutboundWebhookDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error)
 	// TeamDef dispatches to the RFC AP team-workflow substrate. Mirrors
 	// POST /v1/_teamdef. TENANT-CONFINED (ScopeTenant, like AgentDef/SkillDef):
 	// the tool stamps the caller's authoritative tenant + opaque-404s
@@ -1954,6 +1964,16 @@ func (c *loomcycleClient) EgressRouteDef(ctx context.Context, in *SubstrateReque
 	return out, nil
 }
 
+func (c *loomcycleClient) OutboundWebhookDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SubstrateResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_OutboundWebhookDef_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *loomcycleClient) TeamDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SubstrateResponse)
@@ -2955,6 +2975,15 @@ type LoomcycleServer interface {
 	// agent may write a route. Same SubstrateRequest/Response body shape
 	// (is_error carries tool refusals).
 	EgressRouteDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error)
+	// OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
+	// the remote endpoints a tenant's agents may call through the Webhook tool,
+	// owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.
+	// TENANT-CONFINED (ScopeTenant): the tool stamps the caller's authoritative
+	// tenant + opaque-404s cross-tenant reads. Versioned: create / fork / get /
+	// list / promote / retire / delete. Not an in-run tool: a definition says
+	// where a stored credential is sent. Same SubstrateRequest/Response body
+	// shape (is_error carries tool refusals).
+	OutboundWebhookDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error)
 	// TeamDef dispatches to the RFC AP team-workflow substrate. Mirrors
 	// POST /v1/_teamdef. TENANT-CONFINED (ScopeTenant, like AgentDef/SkillDef):
 	// the tool stamps the caller's authoritative tenant + opaque-404s
@@ -3363,6 +3392,9 @@ func (UnimplementedLoomcycleServer) VolumeDef(context.Context, *SubstrateRequest
 }
 func (UnimplementedLoomcycleServer) EgressRouteDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EgressRouteDef not implemented")
+}
+func (UnimplementedLoomcycleServer) OutboundWebhookDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OutboundWebhookDef not implemented")
 }
 func (UnimplementedLoomcycleServer) TeamDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TeamDef not implemented")
@@ -4916,6 +4948,24 @@ func _Loomcycle_EgressRouteDef_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Loomcycle_OutboundWebhookDef_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubstrateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).OutboundWebhookDef(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_OutboundWebhookDef_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).OutboundWebhookDef(ctx, req.(*SubstrateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Loomcycle_TeamDef_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SubstrateRequest)
 	if err := dec(in); err != nil {
@@ -5655,6 +5705,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EgressRouteDef",
 			Handler:    _Loomcycle_EgressRouteDef_Handler,
+		},
+		{
+			MethodName: "OutboundWebhookDef",
+			Handler:    _Loomcycle_OutboundWebhookDef_Handler,
 		},
 		{
 			MethodName: "TeamDef",

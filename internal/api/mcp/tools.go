@@ -107,7 +107,7 @@ func filterProps(fragment string, keep []string) string {
 // builtin wrappers (memory, channel, agentdef, skilldef, evaluation, context)
 // whose inner `op` field already discriminates the operation.
 func toolDescriptors() []loommcp.ToolDescriptor {
-	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), telemetryToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor())
+	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), telemetryToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor())
 }
 
 func baseToolDescriptors() []loommcp.ToolDescriptor {
