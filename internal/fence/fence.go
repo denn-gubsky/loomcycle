@@ -128,11 +128,20 @@ func codeBlock(text string, sum func([]byte) [sha256.Size]byte) string {
 	if len(shown)-len(text) > len(text)/4+codeMaxGrowth {
 		return escapedBlock(text)
 	}
-	folded := strings.ToLower(shown)
+	if b, ok := boundaryFor(shown, sum); ok {
+		return fmt.Sprintf("<%s b=%q>\n%s\n</%s b=%q>", codeTag, b, shown, codeTag, b)
+	}
+	return escapedBlock(text)
+}
+
+// boundaryFor derives a block's boundary from its text: the text's hash, or a
+// salted one when the text holds it. ok is false when every try is taken.
+func boundaryFor(text string, sum func([]byte) [sha256.Size]byte) (string, bool) {
+	folded := strings.ToLower(text)
 	for i := 0; i < codeBoundaryTries; i++ {
-		in := shown
+		in := text
 		if i > 0 {
-			in = strconv.Itoa(i) + "\n" + shown
+			in = strconv.Itoa(i) + "\n" + text
 		}
 		h := sum([]byte(in))
 		b := hex.EncodeToString(h[:])[:codeBoundaryHexLen]
@@ -140,8 +149,40 @@ func codeBlock(text string, sum func([]byte) [sha256.Size]byte) string {
 		// not only inside a closing tag: then no spelling of the closing tag
 		// a model might accept can be written without knowing it.
 		if !strings.Contains(folded, b) {
-			return fmt.Sprintf("<%s b=%q>\n%s\n</%s b=%q>", codeTag, b, shown, codeTag, b)
+			return b, true
 		}
+	}
+	return "", false
+}
+
+// dataTag is the tag DataBlock fences stored or fetched content in.
+const dataTag = "untrusted-data"
+
+// DataBlock fences stored or fetched content (a memory value, a document
+// chunk, a fetched page) without changing a byte of it:
+//
+//	<untrusted-data b="H">
+//	…the text…
+//	</untrusted-data b="H">
+//
+// It is CodeBlock's boundary with nothing rewritten: no invisible character
+// is shown and the fence's own tag is left as written. A model reads such
+// text and often writes it back (a chunk it edits, a value it updates); a
+// fence that changed it would store the change. The text cannot hold the
+// closing tag of its own boundary, so the block still ends only where the
+// runtime closed it; a forged closing tag names another boundary.
+//
+// When every boundary is taken (a hash fixed point, which nobody finds) the
+// text is escaped instead, as the "untrusted" kind is: the one case where the
+// bytes change.
+func DataBlock(text string) string {
+	return dataBlock(text, sha256.Sum256)
+}
+
+// dataBlock is DataBlock with the hash passed in, for the fallback's test.
+func dataBlock(text string, sum func([]byte) [sha256.Size]byte) string {
+	if b, ok := boundaryFor(text, sum); ok {
+		return fmt.Sprintf("<%s b=%q>\n%s\n</%s b=%q>", dataTag, b, text, dataTag, b)
 	}
 	return escapedBlock(text)
 }
