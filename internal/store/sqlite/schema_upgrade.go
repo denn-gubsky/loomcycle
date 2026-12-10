@@ -747,5 +747,9 @@ func indexesSection() schemaPlan {
 		// RFC IH P4a: a user's persistent surfaces, listed and counted.
 		// Mirrors postgres 0173.
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_user_owner_state ON workspace_exposures (tenant_id, user_id, owner_state)`,
+		// RFC HX P4b: the streams of a user-scope channel with a message newer
+		// than a watermark (ChannelActiveScopeIDs), a range scan over the new
+		// messages only. Mirrors postgres 0189.
+		`CREATE INDEX IF NOT EXISTS channel_messages_by_scope_visible ON channel_messages(tenant_id, channel, scope, visible_at, scope_id)`,
 	}}
 }

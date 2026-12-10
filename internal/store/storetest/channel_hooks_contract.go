@@ -741,3 +741,63 @@ func testChannelsWebhooksRoundTrip(t *testing.T, s store.Store) {
 		}
 	}
 }
+
+// ChannelActiveScopeIDs names the streams of one tenant's user-scope channel
+// with a message visible after a watermark, in scope_id order and pageable;
+// a held, hook-held or expired message names no stream, and neither does
+// another tenant's message or another scope's.
+func testChannelActiveScopeIDsListsStreamsWithNewMessages(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const ch = "active-ids"
+	pub := func(tenant, user string, scope store.MemoryScope, mut func(*store.ChannelMessage)) {
+		t.Helper()
+		m := store.ChannelMessage{Channel: ch, TenantID: tenant, Scope: scope, ScopeID: user, Payload: json.RawMessage(`{}`)}
+		if mut != nil {
+			mut(&m)
+		}
+		if _, _, err := s.ChannelPublish(ctx, m, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick := func() time.Time {
+		time.Sleep(5 * time.Millisecond)
+		at := time.Now()
+		time.Sleep(5 * time.Millisecond)
+		return at
+	}
+	start := tick()
+	pub("t1", "u1", store.MemoryScopeUser, nil)
+	pub("t1", "u2", store.MemoryScopeUser, nil)
+	mid := tick()
+	pub("t1", "u3", store.MemoryScopeUser, nil)
+	pub("t1", "u3", store.MemoryScopeUser, nil)
+	pub("t1", "u4", store.MemoryScopeUser, func(m *store.ChannelMessage) { m.VisibleAt = store.ChannelHeldVisibleAt() })
+	pub("t1", "u5", store.MemoryScopeUser, func(m *store.ChannelMessage) { m.VisibleAt = store.ChannelHookHeldVisibleAt() })
+	pub("t1", "u6", store.MemoryScopeUser, func(m *store.ChannelMessage) { m.ExpiresAt = time.Now().Add(-time.Minute) })
+	pub("t2", "u7", store.MemoryScopeUser, nil)
+	pub("t1", "a1", store.MemoryScopeAgent, nil)
+
+	list := func(after time.Time, afterID string, limit int) []string {
+		t.Helper()
+		got, err := s.ChannelActiveScopeIDs(ctx, "t1", ch, store.MemoryScopeUser, after, afterID, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := list(start, "", 10); fmt.Sprint(got) != "[u1 u2 u3]" {
+		t.Errorf("since start = %v, want [u1 u2 u3]", got)
+	}
+	if got := list(mid, "", 10); fmt.Sprint(got) != "[u3]" {
+		t.Errorf("since mid = %v, want [u3]", got)
+	}
+	if got := list(start, "", 2); fmt.Sprint(got) != "[u1 u2]" {
+		t.Errorf("first page = %v, want [u1 u2]", got)
+	}
+	if got := list(start, "u2", 2); fmt.Sprint(got) != "[u3]" {
+		t.Errorf("second page = %v, want [u3]", got)
+	}
+	if got := list(tick(), "", 10); len(got) != 0 {
+		t.Errorf("since now = %v, want none", got)
+	}
+}
