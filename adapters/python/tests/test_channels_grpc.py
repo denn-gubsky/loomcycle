@@ -8,6 +8,7 @@ internal/api/grpc/server_test.go + n8n.go tests.
 
 from __future__ import annotations
 
+import json
 from typing import Any, List
 
 import grpc.aio
@@ -60,8 +61,22 @@ async def test_list_channels_decodes_descriptors():
             "hooks_json": b"",
             "held_count": 0,
             "awaiting_hooks_count": 0,
+            "webhooks_json": b"",
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_list_channels_carries_the_webhook_bindings():
+    client = _make_client()
+    bound = b'[{"name":"tickets","params":{"queue":"support"}}]'
+    resp = pb.ListChannelsResponse(
+        channels=[pb.ChannelDescriptor(name="alarms", scope="tenant", webhooks_json=bound)]
+    )
+    fake, _ = _async_returning(resp)
+    client._stub.ListChannels = fake  # type: ignore[attr-defined]
+    out = await client.list_channels()
+    assert json.loads(out[0]["webhooks_json"]) == [{"name": "tickets", "params": {"queue": "support"}}]
 
 
 @pytest.mark.asyncio

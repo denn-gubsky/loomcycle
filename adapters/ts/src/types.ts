@@ -7966,6 +7966,10 @@ export interface ChannelDescriptor {
   hold?: boolean;
   /** Hooks that decide each message before any reader sees it. */
   hooks?: EventHooks;
+  /** The outbound webhooks each message is delivered to (RFC HX). On an
+   *  operator yaml channel listed to a tenant operator, names only: the
+   *  bound params are the operator's. */
+  webhooks?: ChannelWebhook[];
   message_count: number;
   /** Messages held for a release, and waiting for the channel's hooks —
    *  both counted in `message_count`. */
@@ -7982,6 +7986,18 @@ export interface ChannelDescriptor {
    *  workspace declared it, and how. Such a channel is read and written only
    *  by the run that opened the workspace and the workspace's application. */
   workspace?: ChannelWorkspace;
+}
+
+/** A channel's binding to an outbound webhook (RFC HX): every message
+ *  published to the channel is queued for delivery to the webhook, with the
+ *  body `{channel, message_id, published_at, payload}`. */
+export interface ChannelWebhook {
+  /** An outbound webhook defined at tenant level (OutboundWebhookDef) that
+   *  allows `send`. */
+  name: string;
+  /** Literal values for the parameters the webhook declares; a message
+   *  never supplies one. */
+  params?: Record<string, string | number | boolean>;
 }
 
 /** A workspace's own channel in a channel listing. The agent names it
@@ -8357,6 +8373,11 @@ export interface CreateChannelOptions {
    *  Skipped while the server runs no channel hooks; an unknown HookDef is
    *  refused (400 `channel_hooks_invalid`). */
   hooks?: EventHooks;
+  /** Outbound webhooks each message is delivered to, at most 8. Tenant-scope
+   *  channels, or the operator's own global channel; written outside a run
+   *  only. Each name must resolve, at tenant level, to a definition that
+   *  allows `send` and takes these params. */
+  webhooks?: ChannelWebhook[];
   signal?: AbortSignal;
 }
 
@@ -8373,6 +8394,8 @@ export interface UpdateChannelOptions {
   hold?: boolean;
   /** Replace the channel's hooks; `{}` removes them. */
   hooks?: EventHooks;
+  /** Replace the channel's webhooks; `[]` removes them. */
+  webhooks?: ChannelWebhook[];
   signal?: AbortSignal;
 }
 

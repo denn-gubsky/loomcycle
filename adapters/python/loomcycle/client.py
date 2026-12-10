@@ -5973,6 +5973,9 @@ def _channel_descriptor_to_dict(c: "pb.ChannelDescriptor") -> Mapping[str, Any]:
         "hooks_json": c.hooks_json,
         "held_count": c.held_count,
         "awaiting_hooks_count": c.awaiting_hooks_count,
+        # The outbound webhooks each message is delivered to (RFC HX), JSON
+        # bytes ([{"name", "params"}]; b"" when none); decode with json.loads.
+        "webhooks_json": c.webhooks_json,
     }
 
 

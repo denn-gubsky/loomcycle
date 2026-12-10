@@ -692,6 +692,7 @@ export type {
   // n8n RFC Phase 0 (v0.9.x)
   ChannelDescriptor,
   ChannelWorkspace,
+  ChannelWebhook,
   PeekWorkspaceChannelOptions,
   WorkspaceChannelMessage,
   WorkspaceChannelPeekResult,

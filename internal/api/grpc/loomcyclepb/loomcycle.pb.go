@@ -21168,8 +21168,11 @@ type ChannelDescriptor struct {
 	HooksJson          []byte `protobuf:"bytes,14,opt,name=hooks_json,json=hooksJson,proto3" json:"hooks_json,omitempty"`                               // the channel's hooks, JSON ({"channel_publish": [...]}); empty when none
 	HeldCount          int64  `protobuf:"varint,15,opt,name=held_count,json=heldCount,proto3" json:"held_count,omitempty"`                              // messages held for a release (in message_count)
 	AwaitingHooksCount int64  `protobuf:"varint,16,opt,name=awaiting_hooks_count,json=awaitingHooksCount,proto3" json:"awaiting_hooks_count,omitempty"` // messages waiting for the channel's hooks (in message_count)
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The outbound webhooks each message is delivered to (RFC HX §5A), JSON
+	// ([{"name": ..., "params": {...}}]); empty when none.
+	WebhooksJson  []byte `protobuf:"bytes,17,opt,name=webhooks_json,json=webhooksJson,proto3" json:"webhooks_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChannelDescriptor) Reset() {
@@ -21312,6 +21315,13 @@ func (x *ChannelDescriptor) GetAwaitingHooksCount() int64 {
 		return x.AwaitingHooksCount
 	}
 	return 0
+}
+
+func (x *ChannelDescriptor) GetWebhooksJson() []byte {
+	if x != nil {
+		return x.WebhooksJson
+	}
+	return nil
 }
 
 type StreamUserRunStatesRequest struct {
@@ -26232,7 +26242,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"error_info\x18\x03 \x01(\v2\x17.loomcycle.v1.ErrorInfoR\terrorInfo\"\x15\n" +
 	"\x13ListChannelsRequest\"S\n" +
 	"\x14ListChannelsResponse\x12;\n" +
-	"\bchannels\x18\x01 \x03(\v2\x1f.loomcycle.v1.ChannelDescriptorR\bchannels\"\x8e\x04\n" +
+	"\bchannels\x18\x01 \x03(\v2\x1f.loomcycle.v1.ChannelDescriptorR\bchannels\"\xb3\x04\n" +
 	"\x11ChannelDescriptor\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x1a\n" +
@@ -26253,7 +26263,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"hooks_json\x18\x0e \x01(\fR\thooksJson\x12\x1d\n" +
 	"\n" +
 	"held_count\x18\x0f \x01(\x03R\theldCount\x120\n" +
-	"\x14awaiting_hooks_count\x18\x10 \x01(\x03R\x12awaitingHooksCount\"\xad\x02\n" +
+	"\x14awaiting_hooks_count\x18\x10 \x01(\x03R\x12awaitingHooksCount\x12#\n" +
+	"\rwebhooks_json\x18\x11 \x01(\fR\fwebhooksJson\"\xad\x02\n" +
 	"\x1aStreamUserRunStatesRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1a\n" +
 	"\bstatuses\x18\x02 \x03(\tR\bstatuses\x12\x14\n" +

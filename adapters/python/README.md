@@ -191,7 +191,7 @@ All methods are coroutine methods on `LoomcycleClient`.
 | `get_previous_memory(scope=, key=)` / `restore_memory(scope=, key=)` | `dict` | A Memory key's one previous value (RFC HW), over `memory()`: read it (`value` None when there is none), or swap it back. `restore_memory` answers `{restored, key, expires_at}`, without the value. |
 | `run_input(run_id, text)` | `dict` | v1.1.1 — RFC AI; steer a live interactive run. `{run_id, delivered}`. NotFound (`AgentNotFoundError`) / ResourceExhausted (`BackpressureError`) on a gone run / full queue. |
 | `stream_run(run_id, from_seq=0)` | `AsyncIterator[AgentEvent]` | v1.1.1 — RFC AI; re-attach to a run's events (replay-then-tail). Operator turns replay as `steer` events (`user_input.source=="replay"`). Pair with `interactive=True` on `run_streaming` / `continue_session`. |
-| `list_channels()` | `list[dict]` | v0.8.0 — declared + runtime channels with aggregate stats. |
+| `list_channels()` | `list[dict]` | v0.8.0 — declared + runtime channels with aggregate stats. `hooks_json` and `webhooks_json` (RFC HX: the outbound webhooks each message is delivered to, `[{name, params}]`; names only on an operator yaml channel listed to a tenant operator) are JSON bytes, `b""` when none. |
 | `publish_channel(channel, payload, scope="global", scope_id="", deliver_at="")` | `dict` | v0.8.0 — publish raw-JSON `payload` (bytes); `deliver_at` defers. |
 | `subscribe_channel(channel, ...)` / `peek_channel(channel, ...)` | `dict` | v0.8.0 — long-poll / non-destructive read; `{messages, next_cursor?}`. |
 | `ack_channel(channel, cursor, ...)` | `bool` | v0.8.0 — commit a channel cursor. |
