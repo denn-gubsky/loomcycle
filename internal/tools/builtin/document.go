@@ -6072,6 +6072,11 @@ func (d *Document) reconcileNameLinks(ctx context.Context, key sqlmem.ScopeKey, 
 
 // --- ops: query ---
 
+// rawQueryChunksTimeout bounds a raw query_chunks statement (sql=), below the
+// runtime's own statement timeout: on SQLite a scope has one connection, so a
+// runaway statement stalls every Document op of the scope while it runs (F-10).
+const rawQueryChunksTimeout = 5 * time.Second
+
 func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docInput) (tools.Result, error) {
 	// Raw escape hatch: route the model's SELECT straight to SQL Memory (the
 	// validator gates it — read-only, no ATTACH/etc.).
@@ -6088,8 +6093,14 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 		if err != nil {
 			return errFrom("query_chunks: shadow the ontology's withheld chunks: "+err.Error(), err), nil
 		}
-		res, err := d.docSQL().QueryCappedShadowed(ctx, key, in.SQL, views)
+		qctx, cancel := context.WithTimeout(ctx, rawQueryChunksTimeout)
+		defer cancel()
+		res, err := d.docSQL().QueryCappedShadowed(qctx, key, in.SQL, views)
 		if err != nil {
+			if qctx.Err() != nil && ctx.Err() == nil {
+				return errValidation(fmt.Sprintf("query_chunks: the raw sql statement ran past its %s limit and was stopped", rawQueryChunksTimeout),
+					"Narrow the statement (a WHERE, a LIMIT, no unbounded recursion), or use query_chunks without sql."), nil
+			}
 			return docRawSQLFail("query_chunks: "+err.Error(), err), nil
 		}
 		return jsonResult(map[string]any{"columns": res.Columns, "rows": rawSQLRows(ctx, res.Rows), "truncated": res.Truncated})
