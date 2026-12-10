@@ -17,6 +17,12 @@
 # → Dependabot security updates), open as soon as an alert fires, and are never
 # folded into these groups (`applies-to: version-updates`).
 #
+# Cooldown: a version update proposes a release only once it is 7 days old.
+# Each version-update PR runs the new dependency's code in CI, on the
+# self-hosted runners for a same-repo PR; a week lets the registry or the
+# ecosystem pull a hostile release first. It applies to version updates only,
+# not to security updates, and it does not lift the pause above.
+#
 # Deliberate exclusions:
 # - @loomcycle/* packages and denngubsky/* images are this repo's own; a
 #   consumer or compose file moves to a new release by hand, in step with the
@@ -62,6 +68,9 @@ updates:
       interval: monthly
     # Paused 2026-12-03 to 2026-12-17: restore 10.
     open-pull-requests-limit: 0
+    # A release must be a week old before a version update proposes it (header).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
     ignore:
@@ -106,6 +115,9 @@ updates:
       interval: monthly
     # Paused 2026-12-03 to 2026-12-17: restore 10.
     open-pull-requests-limit: 0
+    # A release must be a week old before a version update proposes it (header).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
     ignore:
@@ -147,6 +159,9 @@ updates:
       interval: monthly
     # Paused 2026-12-03 to 2026-12-17: restore 3.
     open-pull-requests-limit: 0
+    # A release must be a week old before a version update proposes it (header).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -163,6 +178,9 @@ updates:
       interval: monthly
     # Paused 2026-12-03 to 2026-12-17: restore 5.
     open-pull-requests-limit: 0
+    # A release must be a week old before a version update proposes it (header).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -183,6 +201,9 @@ updates:
       interval: monthly
     # Paused 2026-12-03 to 2026-12-17: restore 5.
     open-pull-requests-limit: 0
+    # A release must be a week old before a version update proposes it (header).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
     ignore:
@@ -204,6 +225,9 @@ updates:
       interval: monthly
     # Paused 2026-12-03 to 2026-12-17: restore 5.
     open-pull-requests-limit: 0
+    # A release must be a week old before a version update proposes it (header).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
     ignore:
