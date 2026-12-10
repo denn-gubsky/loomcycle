@@ -260,7 +260,7 @@ func TestErasureExecute_ReportsEveryPlaneItConsidered(t *testing.T) {
 
 	for _, plane := range []string{
 		"chats", "memory_rows", "path_entries",
-		"credentials", "token_limits", "usage_carry", "interrupts",
+		"credentials", "token_limits", "usage_carry", "interrupts", "outbound_webhook_deliveries",
 	} {
 		if _, ok := res.Deleted[plane]; !ok {
 			t.Errorf("plane %q missing from deleted for an empty subject — "+

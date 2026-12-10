@@ -362,6 +362,20 @@ func OutboundDeliveryPurgeFinished(ctx context.Context, q Querier, before time.T
 	return int(n), nil
 }
 
+// OutboundDeliveryCountForUser counts every delivery of (tenantID, userID),
+// with DeleteForUser's predicate, so an erasure's preview is what it deletes.
+func OutboundDeliveryCountForUser(ctx context.Context, q Querier, tenantID, userID string) (int, error) {
+	if userID == "" {
+		return 0, errors.New("outbound_delivery: count for user needs a user id")
+	}
+	var n int
+	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM outbound_webhook_deliveries WHERE tenant_id = ? AND user_id = ?`,
+		tenantID, userID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("outbound_delivery count for user: %w", err)
+	}
+	return n, nil
+}
+
 // OutboundDeliveryDeleteForUser deletes every delivery of (tenantID, userID).
 func OutboundDeliveryDeleteForUser(ctx context.Context, q Querier, tenantID, userID string) (int, error) {
 	if userID == "" {
