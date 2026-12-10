@@ -126,6 +126,10 @@ type Store struct {
 	// replace it.
 	nowFn func() time.Time
 
+	// channelReadLockTimeout overrides the package's channelReadLockTimeout
+	// (see channel_stream_lock.go); zero means the default. Only tests set it.
+	channelReadLockTimeout time.Duration
+
 	// closeOnce guards the Close() idempotency contract.
 	closeOnce sync.Once
 }

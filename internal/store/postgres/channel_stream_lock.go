@@ -1,11 +1,18 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
-	"hash/fnv"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -39,29 +46,56 @@ import (
 // grants waiters in order) wait for that read. Streams are independent: the
 // lock is per (tenant, channel, scope, scope_id).
 
-// channelStreamLockClass is the first key of the two-key advisory lock form,
-// which keeps these locks out of the single-bigint keyspace the coordination
-// and session locks use. The value only has to be unique among two-key users.
-const channelStreamLockClass int32 = 0x63686e6c // "chnl"
-
-// channelStreamLockKey is a stream's second advisory key. Two streams that
-// hash alike only share a lock, which costs contention, never correctness.
-func channelStreamLockKey(tenantID, channel string, scope store.MemoryScope, scopeID string) int32 {
-	h := fnv.New32a()
+// channelStreamLockKey is a stream's advisory lock, in Postgres's two-int4
+// form. That form is a keyspace of its own (its lock tag is distinct from the
+// single-bigint form's), and every other advisory lock in the tree uses the
+// single-bigint form — TestAdvisoryLocks_OnlyChannelStreamUsesTheTwoKeyForm
+// keeps it so — so a stream lock can never be another subsystem's lock.
+//
+// Both halves are the first 8 bytes of SHA-256 over the stream's fields,
+// each length-prefixed so no two different (tenant, channel, scope, scope_id)
+// encode alike. A tenant names its own channels and scope ids, so a weak or
+// short hash would let it search offline for a name whose lock is another
+// tenant's stream and then hold that stream back with its own reads (a read
+// takes the lock exclusive). Hitting a chosen stream's 64-bit key is a second
+// preimage of truncated SHA-256: about 2^64 hashes. Two streams colliding by
+// chance is about n^2 / 2^65 for n streams; it costs contention, never
+// correctness. It cannot be a per-process random key: every replica has to
+// agree on it.
+func channelStreamLockKey(tenantID, channel string, scope store.MemoryScope, scopeID string) [2]int32 {
+	h := sha256.New()
+	_, _ = h.Write([]byte("loomcycle/channel-stream/v1"))
+	var n [8]byte
 	for _, part := range []string{tenantID, channel, string(scope), scopeID} {
+		binary.BigEndian.PutUint64(n[:], uint64(len(part)))
+		_, _ = h.Write(n[:])
 		_, _ = h.Write([]byte(part))
-		_, _ = h.Write([]byte{0})
 	}
-	return int32(h.Sum32()) // #nosec G115 -- a hash; any bit pattern is a valid key
+	sum := h.Sum(nil)
+	return [2]int32{
+		int32(binary.BigEndian.Uint32(sum[0:4])), // #nosec G115 -- a hash; any bit pattern is a valid key
+		int32(binary.BigEndian.Uint32(sum[4:8])), // #nosec G115 -- a hash; any bit pattern is a valid key
+	}
 }
+
+// channelReadLockTimeout bounds how long a read waits for its streams'
+// exclusive locks. While a read waits, Postgres queues every later writer on
+// the stream behind it, so one slow writer transaction plus one waiting read
+// would otherwise stall every publish to the stream for as long as that
+// writer takes. The bound is far above a normal commit (milliseconds), so it
+// trips only behind a writer that is itself stuck; the read then gives up its
+// place, the queued writers go on, and the caller reads again later
+// (store.ErrChannelBusy). A writer waits for the shared lock only behind a
+// read, so its wait is bounded by this plus one indexed query.
+const channelReadLockTimeout = 2 * time.Second
 
 // lockChannelStreamForWrite takes one stream's lock in shared mode for the
 // rest of tx. Call it before the statement that stamps visible_at, and stamp
 // from clock_timestamp(): NOW() is the transaction's start, which may precede
 // the wait for this lock.
 func lockChannelStreamForWrite(ctx context.Context, tx pgx.Tx, tenantID, channel string, scope store.MemoryScope, scopeID string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1, $2)`,
-		channelStreamLockClass, channelStreamLockKey(tenantID, channel, scope, scopeID))
+	k := channelStreamLockKey(tenantID, channel, scope, scopeID)
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1, $2)`, k[0], k[1])
 	return err
 }
 
@@ -71,23 +105,36 @@ func lockChannelStreamForWrite(ctx context.Context, tx pgx.Tx, tenantID, channel
 // be a separate statement from the locks: in READ COMMITTED its snapshot is
 // then taken after the locks are granted, so it sees the writers it waited
 // for. Locks go in key order so two readers of the same pair of layers cannot
-// deadlock. The caller closes the rows, then calls done.
+// deadlock. The lock waits are bounded by the store's read lock timeout
+// (set_config(..., true), not SET LOCAL, because SET LOCAL is a no-op outside
+// an explicit transaction block); running out returns store.ErrChannelBusy.
+// The caller closes the rows, then calls done.
 func (s *Store) queryChannelStreamsLocked(ctx context.Context, tenants []string, channel string, scope store.MemoryScope, scopeID string, sql string, args ...any) (rows pgx.Rows, done func() error, err error) {
-	keys := make([]int32, 0, len(tenants))
+	keys := make([][2]int32, 0, len(tenants))
 	for _, t := range tenants {
 		keys = append(keys, channelStreamLockKey(t, channel, scope, scopeID))
 	}
-	slices.Sort(keys)
+	slices.SortFunc(keys, func(a, b [2]int32) int {
+		if c := cmp.Compare(a[0], b[0]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a[1], b[1])
+	})
 	keys = slices.Compact(keys)
 
+	timeout := s.channelReadLockTimeout
+	if timeout <= 0 {
+		timeout = channelReadLockTimeout
+	}
 	err = retryOnTransientConn(ctx, func() error {
 		b := &pgx.Batch{}
+		b.Queue(`SELECT set_config('lock_timeout', $1, true)`, strconv.FormatInt(timeout.Milliseconds(), 10))
 		for _, k := range keys {
-			b.Queue(`SELECT pg_advisory_xact_lock($1, $2)`, channelStreamLockClass, k)
+			b.Queue(`SELECT pg_advisory_xact_lock($1, $2)`, k[0], k[1])
 		}
 		b.Queue(sql, args...)
 		br := s.pool.SendBatch(ctx, b)
-		for range keys {
+		for range len(keys) + 1 {
 			if _, lockErr := br.Exec(); lockErr != nil {
 				_ = br.Close()
 				return lockErr
@@ -101,5 +148,9 @@ func (s *Store) queryChannelStreamsLocked(ctx context.Context, tenants []string,
 		rows, done = r, br.Close
 		return nil
 	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" /* lock_not_available */ {
+		err = fmt.Errorf("%w: %w", store.ErrChannelBusy, err)
+	}
 	return rows, done, err
 }
