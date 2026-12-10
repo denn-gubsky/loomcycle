@@ -12721,6 +12721,251 @@ export interface FontDefNameSummary {
   last_updated: string;
 }
 
+/** How an outbound webhook's request authenticates (RFC HX). */
+export type OutboundWebhookAuth = {
+  /** `"none"`, `"bearer"` (the default with a credential), `"basic"` or
+   *  `"header"`. */
+  kind?: "none" | "bearer" | "basic" | "header";
+  /** A stored credential, `"$cred:<name>"`, restricted (allowed_urls) to
+   *  URLs covering the definition's URL. Never a literal secret. */
+  credential?: string;
+  /** With `kind: "header"`: the header the credential is sent in. */
+  header?: string;
+};
+
+/** One value a caller of an outbound webhook supplies (RFC HX). */
+export type OutboundWebhookParam = {
+  /** `"path"` fills the `{name}` segment of the URL; `"query"` adds a query
+   *  parameter. */
+  in: "path" | "query";
+  /** Default `"string"`. */
+  type?: "string" | "integer" | "number" | "boolean";
+  /** The only values allowed, as written. */
+  enum?: string[];
+  /** An RE2 expression the written value must match. */
+  pattern?: string;
+  /** Bounds the written value. Default and ceiling 128 for a path
+   *  parameter, 1024 for a query parameter. */
+  max_length?: number;
+  /** `false` makes a query parameter optional; a path parameter is always
+   *  required. Default true. */
+  required?: boolean;
+  /** Shown to the caller. */
+  description?: string;
+};
+
+/** Bounds on a queued (`send`) delivery. */
+export type OutboundWebhookSend = {
+  /** Default 8, at most 20. */
+  max_attempts?: number;
+  /** Default 86400 (a day), at most 604800 (a week). */
+  max_age_seconds?: number;
+};
+
+/** A request-rate bound on one outbound webhook. */
+export type OutboundWebhookRateLimit = {
+  requests_per_minute?: number;
+  burst?: number;
+};
+
+/** An outbound webhook's whole definition (RFC HX): the `definition` of an
+ *  `outboundWebhookDef` create or fork.
+ *
+ *  CLOSED on purpose (no index signature): the server decodes it strictly and
+ *  refuses a key it does not know, so a misspelt key is a compile error
+ *  rather than a refusal. A type alias rather than an interface so it stays
+ *  assignable to the loose `SubstrateToolInput`. */
+export type OutboundWebhookDefinition = {
+  /** What the endpoint is for: what an agent reads in the Webhook tool's
+   *  list to choose a webhook. */
+  description?: string;
+  /** https on the default port, with no user, query or fragment. A path
+   *  segment may be a placeholder, `{name}`, naming a path parameter. */
+  url: string;
+  /** Default `"POST"`. */
+  method?: "POST" | "PUT" | "PATCH" | "GET" | "DELETE";
+  auth?: OutboundWebhookAuth;
+  /** Fixed request headers. A value is a literal or one whole
+   *  `"$cred:<name>"` reference. */
+  headers?: Record<string, string>;
+  /** `"$cred:<name>"`: signs each request's body (X-Loomcycle-Signature).
+   *  Never sent. */
+  signing_secret?: string;
+  /** The only parts of the URL a caller fills. */
+  params?: Record<string, OutboundWebhookParam>;
+  /** A subset of JSON Schema a caller's JSON body must meet. */
+  body_schema?: Record<string, unknown>;
+  /** `"call"` (send now, return the response) and `"send"` (queue for
+   *  delivery). Default both. */
+  modes?: ("call" | "send")[];
+  /** One attempt's bound. Default 10 s, at most 60 s. */
+  timeout_ms?: number;
+  /** Default 256 KiB, at most 1 MiB. */
+  max_request_bytes?: number;
+  /** The part of the response kept. Default 256 KiB, at most 1 MiB. */
+  max_response_bytes?: number;
+  /** More attempts a call makes after a network error, 429, 502, 503 or 504,
+   *  inside its timeout. Default 0, at most 5. */
+  retries?: number;
+  send?: OutboundWebhookSend;
+  rate_limit?: OutboundWebhookRateLimit;
+  /** `false` keeps the definition and refuses every use. Default true. */
+  enabled?: boolean;
+};
+
+/** The level an outbound webhook definition is owned at: the tenant's (the
+ *  default), or one user's (with `user_id`). */
+export type OutboundWebhookLevel = "tenant" | "user";
+
+/** The state of a queued outbound webhook delivery. */
+export type OutboundWebhookDeliveryState = "queued" | "delivered" | "failed" | "dead";
+
+/** Typed input for {@link LoomcycleClient.outboundWebhookDef}, one shape per
+ *  op. `level` / `user_id` pick whose definitions a name-keyed op reads or
+ *  writes; the tenant is always the caller's. */
+export type OutboundWebhookDefInput =
+  | {
+      op: "create";
+      name: string;
+      level?: OutboundWebhookLevel;
+      user_id?: string;
+      definition: OutboundWebhookDefinition;
+      /** A note on this version (distinct from `definition.description`). */
+      description?: string;
+      /** Default true. */
+      promote?: boolean;
+    }
+  | {
+      op: "fork";
+      name: string;
+      level?: OutboundWebhookLevel;
+      user_id?: string;
+      /** Default: the name's active version. */
+      parent_def_id?: string;
+      /** The whole new definition; omitted, the parent's is kept. */
+      definition?: OutboundWebhookDefinition;
+      description?: string;
+      /** Default true. */
+      promote?: boolean;
+    }
+  | { op: "get"; def_id: string }
+  /** Without `name`: the level's names. With it: that name's versions. */
+  | { op: "list"; name?: string; level?: OutboundWebhookLevel; user_id?: string }
+  | { op: "promote"; def_id: string }
+  | { op: "retire"; def_id: string; retired: boolean }
+  | { op: "delete"; def_id: string }
+  /** Send one real request through a version: `def_id`, or the active
+   *  version of `name`. The definition's rate limit is not applied. */
+  | {
+      op: "test";
+      name?: string;
+      def_id?: string;
+      level?: OutboundWebhookLevel;
+      user_id?: string;
+      /** A value for each parameter the definition declares. */
+      params?: Record<string, string | number | boolean>;
+      /** The JSON body to send. */
+      body?: unknown;
+    }
+  | {
+      op: "deliveries";
+      name: string;
+      level?: OutboundWebhookLevel;
+      user_id?: string;
+      state?: OutboundWebhookDeliveryState;
+      /** Newest first. Default 50, at most 200. */
+      limit?: number;
+      /** The previous page's `next_before`. */
+      before?: string;
+    };
+
+/** One outbound webhook version, as create / fork / get return it. `list`
+ *  with a name returns them without `definition`. */
+export interface OutboundWebhookDefRow {
+  def_id: string;
+  name: string;
+  level: OutboundWebhookLevel;
+  /** The owning user at `level: "user"`; "" at tenant level. */
+  user_id: string;
+  version: number;
+  parent_def_id: string;
+  description: string;
+  content_sha256: string;
+  created_at: string;
+  created_by: string;
+  retired: boolean;
+  /** Absent from a `list` of versions. */
+  definition?: OutboundWebhookDefinition;
+  /** On create / fork: whether the new version was made active. */
+  promoted?: boolean;
+}
+
+/** One name in an `outboundWebhookDef({op: "list"})` without a name. */
+export interface OutboundWebhookDefNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  last_updated: string;
+}
+
+/** What `outboundWebhookDef({op: "test"})` returns: the response of the one
+ *  request it sent, masked as a call's is. */
+export interface OutboundWebhookTestResult {
+  def_id: string;
+  name: string;
+  version: number;
+  delivery_id: string;
+  status: number;
+  /** True for a 2xx status. */
+  ok: boolean;
+  body: string;
+  duration_ms: number;
+  headers?: Record<string, string>;
+  /** The body was cut at the definition's `max_response_bytes`. */
+  truncated?: boolean;
+}
+
+/** One queued send, as `outboundWebhookDef({op: "deliveries"})` lists it:
+ *  how it is doing, never its body or parameters. */
+export interface OutboundWebhookDelivery {
+  delivery_id: string;
+  name: string;
+  state: OutboundWebhookDeliveryState;
+  attempts: number;
+  queued_at: string;
+  last_status?: number;
+  last_error?: string;
+  /** While queued. */
+  next_attempt_at?: string;
+  gives_up_at?: string;
+  /** Once delivered, failed or dead. */
+  finished_at?: string;
+  mode: string;
+  def_id: string;
+  run_id: string;
+}
+
+/** What `outboundWebhookDef({op: "deliveries"})` returns. */
+export interface OutboundWebhookDeliveriesResponse {
+  name: string;
+  level: OutboundWebhookLevel;
+  user_id: string;
+  deliveries: OutboundWebhookDelivery[];
+  /** Present when the page was full: pass it as `before` for the next. */
+  next_before?: string;
+}
+
+/** Options for {@link LoomcycleClient.createOutboundWebhookDef} and
+ *  {@link LoomcycleClient.forkOutboundWebhookDef}. */
+export interface OutboundWebhookDefWriteOptions extends ForkDefOptions {
+  /** Default `"tenant"`. */
+  level?: OutboundWebhookLevel;
+  /** With `level: "user"`: the user the definition belongs to. */
+  userId?: string;
+}
+
 /** The body of `POST /v1/_clientdef`. */
 export interface ClientDefInput {
   op: "create" | "update" | "get" | "list" | "retire" | "verify" | "rotate_secret";

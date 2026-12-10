@@ -163,6 +163,9 @@
  *     designSystemDef(input): Promise<SubstrateToolResponse>      // create/fork/get/list/retire/promote/check
  *     // Tenant WOFF2 fonts (RFC HM Amendment 5; tenant operators only)
  *     fontDef(input): Promise<SubstrateToolResponse>              // create/fork/get/list/retire/promote/face
+ *     // Outbound webhooks (RFC HX; tenant operators only)
+ *     outboundWebhookDef(input): Promise<SubstrateToolResponse>   // create/fork/get/list/promote/retire/delete/test/deliveries
+ *     createOutboundWebhookDef(name, definition, opts?) / forkOutboundWebhookDef(name, definition?, opts?): Promise<OutboundWebhookDefRow>
  *
  *     // App clients (RFC FL ClientDef; tenant operator or admin)
  *     clientDef(input): Promise<unknown>                          // POST /v1/_clientdef
@@ -1076,6 +1079,20 @@ export type {
   FontDefFace,
   FontDefRecord,
   FontDefNameSummary,
+  OutboundWebhookAuth,
+  OutboundWebhookParam,
+  OutboundWebhookSend,
+  OutboundWebhookRateLimit,
+  OutboundWebhookDefinition,
+  OutboundWebhookLevel,
+  OutboundWebhookDeliveryState,
+  OutboundWebhookDefInput,
+  OutboundWebhookDefRow,
+  OutboundWebhookDefNameSummary,
+  OutboundWebhookTestResult,
+  OutboundWebhookDelivery,
+  OutboundWebhookDeliveriesResponse,
+  OutboundWebhookDefWriteOptions,
   ConfigAppClient,
   AppClientEntry,
   ClientDefListResponse,

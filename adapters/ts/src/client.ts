@@ -385,6 +385,10 @@ import type {
   EgressRouteDefInput,
   DesignSystemDefInput,
   FontDefInput,
+  OutboundWebhookDefInput,
+  OutboundWebhookDefinition,
+  OutboundWebhookDefRow,
+  OutboundWebhookDefWriteOptions,
   ClientDefListResponse,
   ClientDefNamesResponse,
   ClientDefRecord,
@@ -4713,6 +4717,65 @@ export class LoomcycleClient {
     return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_fontdef", input, opts);
   }
 
+  // ---- Outbound webhooks (RFC HX) ----
+
+  /** Invoke the OutboundWebhookDef tool over HTTP: the outbound webhooks this
+   *  tenant's agents may call (an agent's `webhooks` grant names them) and its
+   *  channels may deliver to. Tenant operators only (`substrate:tenant`); the
+   *  runtime stamps the caller's tenant and answers another tenant's version
+   *  as not found. Versioned: a definition is owned at `level` `"tenant"`
+   *  (default) or `"user"` (with `user_id`).
+   *
+   *  - `create` / `fork` — `definition` is the WHOLE definition, decoded
+   *    strictly; a fork without one keeps the parent's. Promoted unless
+   *    `promote: false`. A credential is a `"$cred:<name>"` reference to a
+   *    tenant credential whose `allowed_urls` cover the URL.
+   *  - `get` (`def_id`) / `list` (names, or one name's versions) /
+   *    `promote` / `retire` / `delete` — by version.
+   *  - `test` — sends one real request through a version and returns its
+   *    response as an {@link OutboundWebhookTestResult}.
+   *  - `deliveries` — one webhook's queued sends, newest first, as
+   *    {@link OutboundWebhookDeliveriesResponse}; never a body.
+   *
+   *  Raises {@link SubstrateToolRefusedError} on a refusal (unknown key,
+   *  host not allowed, credential not covering, name already defined). */
+  async outboundWebhookDef(
+    input: OutboundWebhookDefInput | SubstrateToolInput,
+    opts?: { signal?: AbortSignal },
+  ): Promise<SubstrateToolResponse> {
+    return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_outboundwebhookdef", input, opts);
+  }
+
+  /** `outboundWebhookDef({op: "create"})` with the CLOSED
+   *  {@link OutboundWebhookDefinition}, so a key the server would refuse is a
+   *  compile error even in a bare literal. Promoted unless `promote: false`. */
+  async createOutboundWebhookDef(
+    name: string,
+    definition: OutboundWebhookDefinition,
+    opts?: OutboundWebhookDefWriteOptions,
+  ): Promise<OutboundWebhookDefRow> {
+    return (await this.outboundWebhookDef(
+      outboundWebhookWriteInput("create", name, definition, opts),
+      signalOpts(opts),
+    )) as OutboundWebhookDefRow;
+  }
+
+  /** `outboundWebhookDef({op: "fork"})`, closed like
+   *  {@link LoomcycleClient.createOutboundWebhookDef}. `definition` replaces
+   *  the parent's whole; omitted, the parent's is kept (a new version with a
+   *  new `description`). Forks the active version of `name` unless
+   *  `parentDefId` is given; promoted unless `promote: false`. */
+  async forkOutboundWebhookDef(
+    name: string,
+    definition?: OutboundWebhookDefinition,
+    opts?: OutboundWebhookDefWriteOptions,
+  ): Promise<OutboundWebhookDefRow> {
+    return (await this.outboundWebhookDef(
+      outboundWebhookWriteInput("fork", name, definition, opts),
+      signalOpts(opts),
+    )) as OutboundWebhookDefRow;
+  }
+
   // ---- App clients (RFC FL ClientDef) ----
   //
   // The apps that sign people in through this server's gates, registered at
@@ -7556,6 +7619,25 @@ function defWriteInput(
   opts?: ForkDefOptions,
 ): SubstrateToolInput {
   const input: SubstrateToolInput = { op, name, overlay };
+  if (opts?.parentDefId) input.parent_def_id = opts.parentDefId;
+  if (opts?.description) input.description = opts.description;
+  if (opts?.promote !== undefined) input.promote = opts.promote;
+  return input;
+}
+
+/** The body of an OutboundWebhookDef create or fork. Unlike defWriteInput's
+ *  `overlay`, the tool takes the whole definition as `definition`, and a
+ *  name-keyed write carries the level it is owned at. */
+function outboundWebhookWriteInput(
+  op: "create" | "fork",
+  name: string,
+  definition: OutboundWebhookDefinition | undefined,
+  opts?: OutboundWebhookDefWriteOptions,
+): SubstrateToolInput {
+  const input: SubstrateToolInput = { op, name };
+  if (definition !== undefined) input.definition = definition;
+  if (opts?.level) input.level = opts.level;
+  if (opts?.userId) input.user_id = opts.userId;
   if (opts?.parentDefId) input.parent_def_id = opts.parentDefId;
   if (opts?.description) input.description = opts.description;
   if (opts?.promote !== undefined) input.promote = opts.promote;
