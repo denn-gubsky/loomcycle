@@ -601,6 +601,10 @@ type providerResolver struct {
 // is read at each use, never captured.
 type secretSink struct {
 	f atomic.Pointer[func() *redact.Redactor]
+	// logs is the log redactor (setupLogging). Every value registered here is
+	// registered there too, so an error that carries one is masked in the log
+	// line as well as in what is persisted. nil skips it.
+	logs *redact.Redactor
 }
 
 func (s *secretSink) set(f func() *redact.Redactor) { s.f.Store(&f) }
@@ -614,19 +618,26 @@ func (s *secretSink) redactor() *redact.Redactor {
 
 // register takes a secret the operator plane obtained (a provider's minted
 // cloud credentials): no tenant's registrations can evict it.
-func (s *secretSink) register(v string) { s.redactor().RegisterOperator(v) }
+func (s *secretSink) register(v string) {
+	s.redactor().RegisterOperator(v)
+	s.logs.RegisterOperator(v)
+}
 
 // registerCredential takes a secret resolved for tenantID by the run on ctx;
 // it stays masked while that run (or its tree's root) is live.
 func (s *secretSink) registerCredential(ctx context.Context, tenantID, v string) {
-	s.redactor().RegisterCredential(secretHolder(ctx, tenantID), v)
+	h := secretHolder(ctx, tenantID)
+	s.redactor().RegisterCredential(h, v)
+	s.logs.RegisterCredential(h, v)
 }
 
 // registerObserved takes a value the run on ctx received whose content a
 // model may influence (the credential part of a URL a tool fetched).
 func (s *secretSink) registerObserved(ctx context.Context, v string) {
 	ri := tools.RunIdentity(ctx)
-	s.redactor().RegisterObserved(secretHolder(ctx, ri.TenantID), v)
+	h := secretHolder(ctx, ri.TenantID)
+	s.redactor().RegisterObserved(h, v)
+	s.logs.RegisterObserved(h, v)
 }
 
 // secretHolder names who holds a registered value: the tenant and the run ids
