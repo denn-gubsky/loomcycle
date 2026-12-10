@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -155,6 +157,29 @@ func (s *Server) checkChannelWebhooks(ctx context.Context, name, scope, tenant s
 	return json.Marshal(ws)
 }
 
+// removedChannelWebhooks names the webhooks stored on a channel that next
+// no longer lists.
+func removedChannelWebhooks(stored json.RawMessage, next []config.ChannelWebhook) []string {
+	if store.NoChannelWebhooks(stored) {
+		return nil
+	}
+	var old []config.ChannelWebhook
+	if json.Unmarshal(stored, &old) != nil {
+		return nil
+	}
+	keep := make(map[string]bool, len(next))
+	for _, w := range next {
+		keep[w.Name] = true
+	}
+	var out []string
+	for _, w := range old {
+		if !keep[w.Name] {
+			out = append(out, w.Name)
+		}
+	}
+	return out
+}
+
 // attachStats folds one ChannelStat into a descriptor in place. Cheap;
 // avoids the N+1 aggregation query the v0.11.5 first cut had.
 func attachStats(desc *connector.ChannelDescriptor, st store.ChannelStats) {
@@ -272,6 +297,10 @@ func (s *Server) UpdateChannel(ctx context.Context, name string, req connector.C
 		return connector.ChannelDescriptor{}, fmt.Errorf("update channel: max_messages must be >= 0")
 	}
 
+	// unbound are the webhooks this update removes: their forwarding
+	// cursors are deleted once it is stored, so binding one again later
+	// starts at new messages, not where the old binding stopped.
+	var unbound []string
 	patch := store.ChannelPatch{
 		Description: req.Description,
 		DefaultTTL:  req.DefaultTTL,
@@ -312,6 +341,7 @@ func (s *Server) UpdateChannel(ctx context.Context, name string, req connector.C
 			return connector.ChannelDescriptor{}, fmt.Errorf("update channel: %w", err)
 		}
 		patch.Webhooks = &raw
+		unbound = removedChannelWebhooks(row.Webhooks, *req.Webhooks)
 	}
 	if err := s.store.ChannelsUpdate(ctx, tenantFromCtx(ctx), name, patch); err != nil {
 		var notFound *store.ErrNotFound
@@ -319,6 +349,13 @@ func (s *Server) UpdateChannel(ctx context.Context, name string, req connector.C
 			return connector.ChannelDescriptor{}, fmt.Errorf("%w: %q", connector.ErrChannelNotFound, name)
 		}
 		return connector.ChannelDescriptor{}, fmt.Errorf("update channel: %w", err)
+	}
+	for _, w := range unbound {
+		if _, err := s.store.ChannelDeleteSubscriber(ctx, webhookout.ChannelSubscriber(tenantFromCtx(ctx), name, w)); err != nil {
+			// The binding is gone either way; a cursor left behind only
+			// means a later re-binding resumes where this one stopped.
+			slog.WarnContext(ctx, "update channel: removing an unbound webhook's cursor failed", "channel", name, "webhook", w, "err", err)
+		}
 	}
 
 	// Re-read so the descriptor reflects the post-patch state. We

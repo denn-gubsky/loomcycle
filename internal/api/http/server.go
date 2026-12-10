@@ -3233,6 +3233,15 @@ func (s *Server) ChannelHookDef(ctx context.Context, tenant, channel string) (ch
 	}
 }
 
+// StaticChannels returns the operator's config channels as they are now, a
+// reload included: what the channel-webhook feed reads each pass.
+func (s *Server) StaticChannels() map[string]config.Channel {
+	if c := s.cfg(); c != nil {
+		return c.Channels
+	}
+	return nil
+}
+
 // fallbackForRun builds the v0.8.2 PR-2 runtime-fallback policy +
 // re-resolve closure for one run. Returns zero/nil when the
 // operator has no user_tiers configured OR the resolved tier has

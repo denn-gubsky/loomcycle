@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 )
 
 // crmWebhook is an outbound webhook a channel can deliver to: a required path
@@ -167,5 +169,38 @@ func TestRestoredChannelDefValidator_ChecksWebhooksAsACreateDoes(t *testing.T) {
 		if err := validate(raw); err == nil {
 			t.Errorf("%s: restored", what)
 		}
+	}
+}
+
+// Removing a binding deletes its forwarding cursor, so binding the webhook
+// again later starts at new messages instead of replaying what the channel
+// received in between. A binding the update keeps keeps its cursor.
+func TestRuntimeChannel_UnbindingDeletesTheForwardingCursor(t *testing.T) {
+	srv, st := channelHooksFixture(t)
+	putOutboundDef(t, st, "acme", "crm", crmWebhook)
+	putOutboundDef(t, st, "acme", "audit", `{"url":"https://audit.example.com/in"}`)
+	ctx := tenantCtx("acme")
+	both := []config.ChannelWebhook{chBind("crm", map[string]any{"topic": "orders"}), chBind("audit", nil)}
+	if _, err := srv.CreateChannel(ctx, connector.ChannelCreateRequest{Name: "orders", Scope: "tenant", Webhooks: both}); err != nil {
+		t.Fatal(err)
+	}
+	cursor := store.EncodeChannelCursor(time.Unix(1_800_000_000, 0), "msg_"+strings.Repeat("a", 24))
+	keyOf := func(w string) store.ChannelCursorKey {
+		return store.ChannelCursorKey{TenantID: "acme", Channel: "orders", Scope: store.MemoryScopeTenant, Subscriber: webhookout.ChannelSubscriber("acme", "orders", w)}
+	}
+	for _, w := range []string{"crm", "audit"} {
+		if err := st.ChannelAckAs(context.Background(), keyOf(w), cursor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := both[1:]
+	if _, err := srv.UpdateChannel(ctx, "orders", connector.ChannelUpdateRequest{Webhooks: &keep}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.ChannelCommittedCursorAs(context.Background(), keyOf("crm")); got != "" {
+		t.Errorf("the unbound webhook's cursor survived: %q", got)
+	}
+	if got, _ := st.ChannelCommittedCursorAs(context.Background(), keyOf("audit")); got != cursor {
+		t.Errorf("the kept webhook's cursor = %q, want %q", got, cursor)
 	}
 }
