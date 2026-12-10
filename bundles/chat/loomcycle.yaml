@@ -70,6 +70,14 @@
 #
 # The operator overlay can override any field by re-declaring the key (last layer
 # wins per field). It cannot WIDEN tools (the AgentDef ceiling is unchanged).
+#
+# SPAWN REACH. Each agent here holds `Agent`, so it may spawn ANY registered
+# agent, and the child runs with its own definition's tools, memory, skills and
+# definition rights, which may be wider than these. A page that injects a chat
+# turn can reach every stronger agent you register. To bound it, bind an access
+# rule: `deny spawn agent:*` with `when: {agent: "chat/*"}` (or a narrower
+# resource, e.g. `agent:agent/**`). See "Which agents a run may spawn" in
+# docs/CONFIGURATION.md. Open mode applies no rule.
 
 agents:
   chat/medium:
