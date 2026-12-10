@@ -139,7 +139,7 @@ References: `internal/archtest/layers.go` (the map, its rules and their reasons)
 
 ## How CI chooses what to run
 
-A pull request runs the jobs and the Go tests its change can reach; `main` runs everything. On `main` the CI wall time is about 6 minutes, set by the slowest race shard. Before RFC EX Phase 1 it was about 20.
+A pull request runs the jobs and the Go tests its change can reach, with the costliest of them narrowed further to the change's own area (see "What only the nightly run tests"). A push to `main` that lands one squash-merged pull request is selected the same way. The nightly run (02:17 UTC) and a manual dispatch run everything. On `main` the CI wall time is about 6 minutes, set by the slowest race shard. Before RFC EX Phase 1 it was about 20.
 
 **Which jobs run.** A first `changes` job (`scripts/ci/changes.sh`) classifies the pull request, and every other job waits for it and is skipped when its part of the tree is untouched:
 
@@ -147,6 +147,9 @@ A pull request runs the jobs and the Go tests its change can reach; `main` runs 
 |---|---|
 | `go` | Go checks, the race shards, the Postgres legs |
 | `runtime` | the code-js runtime suites |
+| `kb` | the SQL Memory and knowledge-base Postgres tier: a change to `internal/{sqlmem,memory,projection,search,recall}/` or the document, memory and path files of `internal/tools/builtin` |
+| `workspace` | the workspace container engine job: a change to `internal/workspace/`, its link and spec packages, `test/runtime/workspace/` or `Dockerfile.workspace` |
+| `render` | the LibreOffice, epubcheck and PDF job: a change to `internal/{files,convert,conversion}/`, the file and render tools, or the worker and workspace images |
 | `web` | the Web UI build |
 | `ts` | the TypeScript adapter |
 | `python` | the Python adapter |
@@ -154,7 +157,7 @@ A pull request runs the jobs and the Go tests its change can reach; `main` runs 
 | `landing` | the loomcycle.cloud landing server (`cloud-deployment/landing`, `cloud-web/`) |
 | `proto` | the generated-stubs check |
 
-`go` is not decided by file extension. Go tests read the TS adapter, the proto, `web/` and the bundles, so a change to one of those concerns Go too.
+`go` is not decided by file extension. Go tests read the TS adapter, the proto, `web/` and the bundles, so a change to one of those concerns Go too. `kb`, `workspace` and `render` are decided by path, and `go.mod`/`go.sum` set all three.
 
 **Every in-tree module.** The repository has several Go modules (see "Package layering"), and a Go command run from the root sees only the root module. So:
 - the Go checks job runs tidy (failing on any diff or new file), `go mod verify`, vet and build in every module;
@@ -171,12 +174,21 @@ Further rules:
 - A change confined to `_test.go` files selects only its own package.
 - Every module's `go.mod` and `go.sum`, `ci.yml` and the selector itself select everything.
 - **The blind spot:** a test that builds a path into another directory at run time from anything other than literals. Write such paths as literals, or accept that `main`, not the pull request, catches that test failing.
-- `go run ./scripts/ci/affected -base "$(git merge-base origin/main HEAD)" -explain` shows what your commits select, and why.
+- `go run ./scripts/ci/affected -base "$(git merge-base origin/main HEAD)" -explain` shows what your commits select, and why; add `-direct` for what runs under `-race`.
+
+**What only the nightly run tests.** Pull-request CI failed mostly on tests the pull request had not touched: a timing bound missed on a loaded shared runner, or a heavy suite reached through an import timing out. So a pull request leaves out three things, and the nightly run is the only run of them:
+- **`-race` on importers.** The race shards run `-race` only on the packages the change is in and those whose tests read a changed path (`affected -direct`, which also leaves out the repository walkers). The rest of the selection, the importers of a changed package, runs the same tests without `-race`.
+- **Heavy suites outside the change's area.** The Postgres suites run only when the change is in their own packages, the SQL Memory and knowledge-base tier only on `kb`, the container engine only on `workspace`, the LibreOffice job only on `render`.
+- **Wall-clock bounds.** `LOOMCYCLE_TEST_SKIP_TIMING=1` on a pull request or a push makes a test whose verdict is a time limit run without checking it (the SKOS linear-time parses, the git walk deadlines, the kernel's gibibyte test).
+
+A failed nightly run opens an issue labelled `nightly-ci`, or comments on the open one, with the failed jobs and the commits since the last green nightly run (`.github/workflows/nightly-report.yml`).
 
 **How the race suite is spread.** The `go-race` job runs seven shards:
 - `internal/api/http` in thirds and `internal/tools/builtin` in halves. Each package is about 2,100 tests that run one after another, so only splitting them shortens them. `scripts/ci/split-tests.sh` deals the sorted `go test -list` names round-robin into a `-run` regexp, so every test lands in exactly one part.
 - `cmd`, the store and snapshot in one shard.
 - everything else, in every module, in the last.
+
+On a pull request each shard runs `-race` on its part of the `-direct` selection, then the rest of its selection without `-race`.
 
 The race step compiles `modernc.org/...` without race instrumentation: the SQLite engine's instrumented migrations were most of the suite's cost. Run the whole suite locally the way CI does, across every module:
 `scripts/ci/in-modules.sh go test -race -gcflags='modernc.org/...=-race=false' ./...`
@@ -190,7 +202,7 @@ The race step compiles `modernc.org/...` without race instrumentation: the SQLit
 
 The store contract's subtests borrow migrated schemas from a small pool and give them back emptied (TRUNCATE plus the rows the migrations seed), and up to six run at once. Migrating a fresh schema for each of about 1,000 subtests had been most of that job's length.
 
-References: `.github/workflows/ci.yml`, `scripts/README.md`, `scripts/ci/`, `internal/store/postgres/schema_pool_test.go`.
+References: `.github/workflows/ci.yml`, `.github/workflows/nightly-report.yml`, `scripts/README.md`, `scripts/ci/`, `internal/store/postgres/schema_pool_test.go`.
 
 ## Request flow (POST /v1/runs)
 
