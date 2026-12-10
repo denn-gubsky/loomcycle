@@ -2129,6 +2129,22 @@ The answer is `{tenant, scheme: {name, chunk_id, domain, origin, retired, member
 
 **Refusals.** `400 invalid_scheme` (no scheme), `invalid_limit`, `invalid_include_proposed`; `403 forbidden` (the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology), `node_not_found`; `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry). Over gRPC each is the ErrorInfo reason, with INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND and UNAVAILABLE for those statuses; there `limit` 0 is the default, as proto3 cannot tell it from an unset one.
 
+**The Path mount.** In the tenant Path tree, `/taxonomies` shows every scheme of the confirmed ontology as folders, so an agent walks a taxonomy with `path op=ls` and `resolve` as it walks folders, on every transport the Path tool has:
+
+```
+/taxonomies/<scheme>/                      top concepts, and _unplaced
+/taxonomies/<scheme>/<concept>/…/          narrower concepts, then the documents placed on it
+/taxonomies/<scheme>/_unplaced/            the documents the scheme arranges that no concept holds
+```
+
+- A folder is named from its concept's tag segment, cut to the characters a Path segment takes (lower-case letters, digits, `-`, `_`). When two siblings come out alike, or a name comes out empty (a name in another alphabet), both carry `_` and their chunk id's first eight characters.
+- A document entry names the real document (`resource_ref.document_id`, never a copy). Its name is its own Path name's last segment, or its title cut the same way, then `.` and its id's first twelve characters (`/taxonomies/topics/risk/note.3f9a2c1b7d4e`). A document placed on two concepts is listed in both folders, under one id.
+- Each entry carries `taxonomy`: a folder its scheme, chunk id, tag, name, `members` and `direct_members` (as the tree route counts them); a document its title, type, own `path`, `placement` and `also`. `with_counts` puts `members` in `documents`; `with_summary` adds documents' briefs.
+- A folder lists its concept folders by name on the first page, then its documents in id order, `limit` at a time (at most 500); `next_cursor` carries on with the documents. `ls` is one level at a time: `recursive` is refused under `/taxonomies`, and a recursive listing elsewhere does not descend into the mount. The listing filters (`name_contains`, `type`, `status`) are not taken there.
+- Nothing is stored: every answer is computed from the ontology and the live placements, with the tree route's rules on what the caller may read. A caller that may not read the ontology document sees no `/taxonomies`.
+- **Read-only.** `mkdir`, `mv`, `rm`, and naming a document there (`create_document`, `import_md` or `set_path` with a `path`, `copy_documents` / `move_documents` into it, Memory `set` with a `path`) are refused with `read_only_mount`. To change what is under a concept, change the placements or the scheme. A name directly under `/taxonomies` starting with a dot is ordinary: the taxonomy studio keeps its drafts at `/taxonomies/.drafts/`.
+- The mount is the tenant scope's only: in a user's or an agent's own tree `/taxonomies` is an ordinary name.
+
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 
 A tenant with no topic scheme can have one proposed from its own documents. The knowledge-base bundle's `kb/taxonomist` (code-js) reads the **document briefs** (`list_annotations` level `document`, with each document's title and type from `documents_summary`), never a document's text, so it needs the annotations `kb/annotator` writes. Its one model is `kb/taxonomy-writer` (your `middle` tier, `effort: low`, `max_tokens: 32768`, no tools). It is the only agent of the bundle that proposes concepts, and what it files is one whole-scheme proposal through `propose_entity`: inert until an operator accepts or rejects it on the Ontology page.
