@@ -34,6 +34,7 @@ const CHANNELS = [
     hold: true,
     held_count: 2,
     hooks: { on_publish: ["redact"] },
+    webhooks: [{ name: "crm", params: { topic: "orders" } }],
     awaiting_hooks_count: 1,
     message_count: 3,
     oldest_visible_at: NOW,
@@ -167,6 +168,9 @@ const ALLOWED: (string | RegExp)[] = [
   // own JSON parse error quoted in ours.
   "inbox",
   "work items",
+  // An outbound webhook binding: its name and literal param.
+  /\bcrm\b/,
+  /\b(topic|orders)\b/,
   "events",
   "stray",
   /_ws\/\S+/,
@@ -304,6 +308,10 @@ describe("the Channels page leaves no English in the pseudo-locale", () => {
     // The edit modal, then the create modal.
     await click(el.querySelector(".console-detail-header button:not(.danger):not(.console-primary)"));
     expect(el.querySelector(".modal")).not.toBeNull();
+    // The channel's webhook binding, read back into the form, and one more row.
+    expect(el.querySelectorAll(".channel-webhook-row").length).toBe(1);
+    await click(el.querySelector(".channel-webhooks > .library-schema-hint-toggle"));
+    expect(el.querySelectorAll(".channel-webhook-row").length).toBe(2);
     for (const s of untranslated(el)) found.add(s);
     await click(el.querySelector(".modal-buttons button"));
     await click(el.querySelector(".console-toolbar .console-primary"));

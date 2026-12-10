@@ -2684,6 +2684,17 @@ button.primary:disabled {
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* A channel's outbound webhook bindings in its edit form (RFC HX): a row per
+   webhook, its parameters indented under it. */
+.channel-webhooks,
+.channel-webhook-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lc-space-1);
+}
+.channel-webhook-param {
+  margin-left: var(--lc-space-3);
+}
 .channel-description {
   margin: 0;
   line-height: 1.5;

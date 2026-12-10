@@ -2215,6 +2215,9 @@ export interface ChannelDescriptor {
   hold?: boolean;
   // Hooks that decide each message before any reader sees it.
   hooks?: Record<string, unknown[]>;
+  // The outbound webhooks each message is delivered to (RFC HX). On an
+  // operator yaml channel shown to a tenant operator, names only.
+  webhooks?: ChannelWebhookBinding[];
   message_count: number;
   // Held for a release, and waiting for the channel's hooks (both in message_count).
   held_count?: number;
@@ -2229,6 +2232,14 @@ export interface ChannelDescriptor {
   // and read-only here; `workspace` says which and how.
   source?: "yaml" | "runtime" | "orphan" | "document" | "workspace" | string;
   workspace?: ChannelWorkspace;
+}
+
+// ChannelWebhookBinding binds a channel to an outbound webhook (RFC HX): every
+// message published is queued for it. params are literal values for the
+// webhook's parameters; a message never supplies one.
+export interface ChannelWebhookBinding {
+  name: string;
+  params?: Record<string, string | number | boolean>;
 }
 
 // ChannelWorkspace is a workspace's own channel's declaration in the listing.
@@ -3575,6 +3586,7 @@ export interface ChannelCreateRequest {
   period?: string;
   hold?: boolean;
   hooks?: Record<string, unknown[]>;
+  webhooks?: ChannelWebhookBinding[];
 }
 
 export interface ChannelUpdateRequest {
@@ -3585,6 +3597,8 @@ export interface ChannelUpdateRequest {
   hold?: boolean;
   // Replaces the channel's hooks; {} removes them.
   hooks?: Record<string, unknown[]>;
+  // Replaces the channel's webhooks; [] removes them, absent leaves them.
+  webhooks?: ChannelWebhookBinding[];
 }
 
 export interface ChannelReleaseResult {
