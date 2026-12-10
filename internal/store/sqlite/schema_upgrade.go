@@ -422,6 +422,9 @@ func columnsSection2() schemaPlan {
 		// A FluidUI surface's design system and theme (RFC HM Amendment 4);
 		// NULL, no design, for every row before. Mirrors postgres 0159.
 		`ALTER TABLE workspace_exposures ADD COLUMN fluid_design TEXT`,
+		// A channel's outbound webhooks (RFC HX §5A), a JSON array; NULL, no
+		// webhook, for every row before. Mirrors postgres 0163.
+		`ALTER TABLE channels ADD COLUMN webhooks TEXT`,
 	}}
 }
 

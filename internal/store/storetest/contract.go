@@ -351,6 +351,7 @@ func Run(t *testing.T, factory Factory) {
 		{"ChannelHookGCRemovesOrphans", testChannelHookGCRemovesOrphans},
 		{"ChannelTrimTakesDeliveredBeforeAwaiting", testChannelTrimTakesDeliveredBeforeAwaiting},
 		{"ChannelsHooksRoundTrip", testChannelsHooksRoundTrip},
+		{"ChannelsWebhooksRoundTrip", testChannelsWebhooksRoundTrip},
 		{"ChannelSettleNeedsTheLease", testChannelSettleNeedsTheLease},
 		{"ChannelHookReclaimBySameOwnerSupersedesTheLease", testChannelHookReclaimBySameOwnerSupersedesTheLease},
 		{"ChannelStatsCountHeldAndAwaitingSeparately", testChannelStatsCountHeldAndAwaitingSeparately},
