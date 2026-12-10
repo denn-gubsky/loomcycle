@@ -864,7 +864,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		MaxIterations:       agentDef.MaxIterations,
 		UnboundedIterations: agentDef.UnboundedIterations,
 		SteerQueue:          steerQ,
-		OnSteer:             onSteer,
+		OnSteer:             r.listener.withOwnerTurn(onSteer),
 		CloseSteerIfEmpty:   closeSteer,
 		OnChannel:           r.listener.onChannelOrNil(),
 		ChannelBacklog:      r.listener.backlogOrNil(),
