@@ -862,6 +862,10 @@ func (m *httpMockConnector) OntologySchemeTree(context.Context, connector.Ontolo
 	return connector.OntologySchemeTreeResult{}, nil
 }
 
+func (m *httpMockConnector) OntologyPlacements(context.Context, connector.OntologyPlacementsRequest) (connector.OntologyPlacementsResult, error) {
+	return connector.OntologyPlacementsResult{}, nil
+}
+
 func (m *httpMockConnector) CreateOntologySchemeDocument(context.Context, connector.CreateOntologySchemeDocumentRequest) (connector.CreateOntologySchemeDocumentResult, error) {
 	return connector.CreateOntologySchemeDocumentResult{}, nil
 }
