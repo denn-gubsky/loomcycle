@@ -283,6 +283,8 @@ func (b *boot) bindStoreToTools() {
 	pathTool.Annotations = documentTool
 	// ls with_counts and the listing filters read the documents' metadata (RFC HA).
 	pathTool.Documents = documentTool
+	// The read-only taxonomy mount /taxonomies of the tenant tree (RFC HU P2).
+	pathTool.Taxonomies = documentTool
 	documentTool.Store = storeIface
 	// Document op=search runs the SAME backend instance as the Memory tool, so a
 	// document search and a memory search over the same chunks rank them alike.

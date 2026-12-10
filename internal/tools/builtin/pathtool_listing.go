@@ -412,6 +412,15 @@ func (s *listingScan) prefetchSelves(ctx context.Context, entries []pathEntry) e
 // entry: with an Entry, part way through the folder below it; without one,
 // before the entry began.
 func (s *listingScan) decide(ctx context.Context, e *pathEntry, under []store.DirentRow, resume *listingPartial) (keep bool, partial *listingPartial, err error) {
+	if e.Taxonomy != nil {
+		// A folder of the taxonomy mount holds no names to count or match: it carries
+		// its scheme's members where they were read, and a filter leaves it out.
+		if s.in.WithCounts && e.Taxonomy.Members != nil {
+			n := *e.Taxonomy.Members
+			e.Documents = &n
+		}
+		return !s.filtering, nil, nil
+	}
 	self := ""
 	if e.Kind == "document" {
 		self = direntDocumentID(store.DirentRow{Kind: e.Kind, ResourceRef: e.ResourceRef})

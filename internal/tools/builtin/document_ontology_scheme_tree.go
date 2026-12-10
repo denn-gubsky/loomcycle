@@ -64,6 +64,10 @@ type SchemeTreeRequest struct {
 	Node string
 	// After is the next_cursor of the previous page of the node's documents.
 	After string
+	// From starts the page at the first document whose id is not before it, where
+	// After starts past it. The Path mount resolves a document's name by the id prefix
+	// the name ends in. Set at most one of the two.
+	From string
 	// Limit is the most documents a page lists: 1 to 500, 0 for the default 100.
 	Limit int
 	// IncludeProposed also lists documents placed on the node by a proposal, marked by
@@ -91,25 +95,9 @@ func (d *Document) SchemeTree(ctx context.Context, req SchemeTreeRequest) (Schem
 	if limit < 1 || limit > schemeTreeMaxLimit {
 		return SchemeTree{}, ErrSchemeTreeLimit
 	}
-	key, _, err := d.ontologyTenantKey(ctx)
+	key, read, acl, err := d.schemeTreeAccess(ctx)
 	if err != nil {
 		return SchemeTree{}, err
-	}
-	read, ok := d.tenantOntologyRead(ctx)
-	if !ok {
-		return SchemeTree{}, ErrSchemeReadPartial
-	}
-	acl := d.newDocACL(ctx, key)
-	if read.DocumentID != "" && acl != nil {
-		if r, err := acl.document(ctx, "scheme_tree", "read", read.DocumentID); err != nil {
-			return SchemeTree{}, err
-		} else if r != nil {
-			return SchemeTree{}, fmt.Errorf("%w: %s", ErrSchemeTreeForbidden, r.Text)
-		}
-	}
-	// The members are tenant data, as with_counts' are.
-	if _, _, err := d.resolveScope(ctx, "tenant"); err != nil {
-		return SchemeTree{}, fmt.Errorf("%w: the tree lists the tenant's documents, and this caller is not granted the tenant scope", ErrSchemeTreeForbidden)
 	}
 
 	var scheme *memrank.OntologyScheme
@@ -174,7 +162,7 @@ func (d *Document) SchemeTree(ctx context.Context, req SchemeTreeRequest) (Schem
 	case unplaced:
 		out.Node = &SchemeTreeNode{Tag: SchemeTreeUnplaced, Name: SchemeTreeUnplaced,
 			Members: out.Scheme.Unplaced, DirectMembers: out.Scheme.Unplaced}
-		ids, next, err := d.schemeUnplacedPage(ctx, key, list, read, projected, aliases, m, req.After, limit)
+		ids, next, err := d.schemeUnplacedPage(ctx, key, list, read, projected, aliases, m, req.After, req.From, limit)
 		if err != nil {
 			return SchemeTree{}, err
 		}
@@ -210,7 +198,7 @@ func (d *Document) SchemeTree(ctx context.Context, req SchemeTreeRequest) (Schem
 	if err != nil {
 		return SchemeTree{}, err
 	}
-	page, next := pageAfter(ids, req.After, limit)
+	page, next := pageAfter(ids, req.After, req.From, limit)
 	tagOf := map[string]string{}
 	for _, c := range scheme.Concepts {
 		tagOf[c.ChunkID] = c.Tag
@@ -229,6 +217,32 @@ func (d *Document) SchemeTree(ctx context.Context, req SchemeTreeRequest) (Schem
 	}
 	out.NextCursor = next
 	return out, nil
+}
+
+// schemeTreeAccess reads the tenant ontology for a tree read and holds the caller to
+// what such a read needs: the read verb on the ontology document, as describe_ontology
+// asks, and the tenant scope, since the members are tenant data as with_counts' are.
+func (d *Document) schemeTreeAccess(ctx context.Context) (sqlmem.ScopeKey, OntologyRead, *docACL, error) {
+	key, _, err := d.ontologyTenantKey(ctx)
+	if err != nil {
+		return sqlmem.ScopeKey{}, OntologyRead{}, nil, err
+	}
+	read, ok := d.tenantOntologyRead(ctx)
+	if !ok {
+		return sqlmem.ScopeKey{}, OntologyRead{}, nil, ErrSchemeReadPartial
+	}
+	acl := d.newDocACL(ctx, key)
+	if read.DocumentID != "" && acl != nil {
+		if r, err := acl.document(ctx, "scheme_tree", "read", read.DocumentID); err != nil {
+			return sqlmem.ScopeKey{}, OntologyRead{}, nil, err
+		} else if r != nil {
+			return sqlmem.ScopeKey{}, OntologyRead{}, nil, fmt.Errorf("%w: %s", ErrSchemeTreeForbidden, r.Text)
+		}
+	}
+	if _, _, err := d.resolveScope(ctx, "tenant"); err != nil {
+		return sqlmem.ScopeKey{}, OntologyRead{}, nil, fmt.Errorf("%w: the tree lists the tenant's documents, and this caller is not granted the tenant scope", ErrSchemeTreeForbidden)
+	}
+	return key, read, acl, nil
 }
 
 // pathUnder reports whether path lies under (or at) prefix, name by name.
@@ -254,12 +268,15 @@ func hasNarrower(concepts []memrank.OntologyConcept, c *memrank.OntologyConcept)
 	return false
 }
 
-// pageAfter cuts the sorted ids after cursor after into a page of limit, with the
-// cursor of the next page ("" on the last).
-func pageAfter(ids []string, after string, limit int) ([]string, string) {
+// pageAfter cuts the sorted ids after cursor after, or from id from on, into a page of
+// limit, with the cursor of the next page ("" on the last).
+func pageAfter(ids []string, after, from string, limit int) ([]string, string) {
 	start := sort.SearchStrings(ids, after)
 	if after != "" && start < len(ids) && ids[start] == after {
 		start++
+	}
+	if from != "" {
+		start = sort.SearchStrings(ids, from)
 	}
 	end := min(start+limit, len(ids))
 	if end < len(ids) {
@@ -316,10 +333,11 @@ func (d *Document) schemeUnplacedCount(ctx context.Context, key sqlmem.ScopeKey,
 	return max(n, 0), nil
 }
 
-// schemeUnplacedPage lists, by document id after after, up to limit readable documents
-// of the projected types under no concept of the scheme, and the next page's cursor.
+// schemeUnplacedPage lists, by document id after after (or from from on), up to limit
+// readable documents of the projected types under no concept of the scheme, and the
+// next page's cursor.
 func (d *Document) schemeUnplacedPage(ctx context.Context, key sqlmem.ScopeKey, list *docReadList, read OntologyRead,
-	projected map[string]bool, aliases memrank.ClassAliases, m conceptMembership, after string, limit int) ([]string, string, error) {
+	projected map[string]bool, aliases memrank.ClassAliases, m conceptMembership, after, from string, limit int) ([]string, string, error) {
 	names := make([]string, 0, len(projected))
 	for name := range projected {
 		names = append(names, name)
@@ -330,16 +348,19 @@ func (d *Document) schemeUnplacedPage(ctx context.Context, key sqlmem.ScopeKey, 
 	sort.Strings(names)
 	ph, targs := inPlaceholders(names)
 	var ids []string
-	cursor := after
+	cursor, cmp := after, ">"
+	if from != "" {
+		cursor, cmp = from, ">="
+	}
 	for len(ids) <= limit {
 		args := append(append([]any{}, targs...), cursor, schemeTreeUnplacedBatch)
-		res, err := d.query(ctx, key, `SELECT id, type FROM documents WHERE type IN (`+ph+`) AND id > ? ORDER BY id LIMIT ?`, args...)
+		res, err := d.query(ctx, key, `SELECT id, type FROM documents WHERE type IN (`+ph+`) AND id `+cmp+` ? ORDER BY id LIMIT ?`, args...)
 		if err != nil {
 			return nil, "", err
 		}
 		for _, r := range res.Rows {
 			id := asStr(r[0])
-			cursor = id
+			cursor, cmp = id, ">"
 			if id == read.DocumentID || !list.readable(id) || len(m.docSchemes[id]) > 0 {
 				continue
 			}
