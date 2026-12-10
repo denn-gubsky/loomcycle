@@ -274,3 +274,14 @@ func TestOutboundWebhookDef_PromoteAppliesTodaysHostList(t *testing.T) {
 		t.Fatalf("the refused version resolves: %v, %v", row.DefID, err)
 	}
 }
+
+func TestOutboundWebhookDef_StoresOnlyWhatWasWritten(t *testing.T) {
+	tool := outboundFixture(t, nil)
+	out := mustOutbound(t, tool, routeOperatorCtx("acme"), `{"op":"create","name":"a","definition":{"url":"https://crm.example.com/in"}}`)
+	got, _ := json.Marshal(out["definition"])
+	// No empty auth or send object: the stored body is what a reader sees
+	// and what the content hash covers.
+	if string(got) != `{"url":"https://crm.example.com/in"}` {
+		t.Fatalf("stored definition = %s", got)
+	}
+}

@@ -37,7 +37,7 @@ type OutboundWebhook struct {
 	// Method is POST (the default), PUT, PATCH, GET or DELETE.
 	Method string `json:"method,omitempty"`
 	// Auth is the credential the request carries, if any.
-	Auth OutboundWebhookAuth `json:"auth,omitempty"`
+	Auth OutboundWebhookAuth `json:"auth,omitzero"`
 	// Headers are fixed request headers. A value is a literal, or one whole
 	// "$cred:<name>" reference.
 	Headers map[string]string `json:"headers,omitempty"`
@@ -63,7 +63,7 @@ type OutboundWebhook struct {
 	// error, 429, 502, 503 or 504, inside its timeout. Default 0, at most 5.
 	Retries int `json:"retries,omitempty"`
 	// Send bounds a queued delivery.
-	Send OutboundWebhookSend `json:"send,omitempty"`
+	Send OutboundWebhookSend `json:"send,omitzero"`
 	// RateLimit bounds requests to this webhook. Unset, no limit of its own.
 	RateLimit *WebhookRateLimit `json:"rate_limit,omitempty"`
 	// Enabled false keeps the definition and refuses every use. Default true.
