@@ -1010,6 +1010,7 @@ func (b *postgresBackend) sweepStale(cutoff time.Time) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	rows, err := b.admin.QueryContext(ctx,
+		// #nosec G202 -- pgGCKeepExpr takes a column name written in this file, no input
 		`SELECT a.schema_name, `+pgGCKeepExpr("a.schema_name")+`
 		   FROM sqlmem_meta.scope_access a
 		   LEFT JOIN sqlmem_meta.scope_registry r ON r.schema_name = a.schema_name
@@ -1072,6 +1073,7 @@ func (b *postgresBackend) sweepBudget(budget int64) (int, error) {
 	// budget bounds what GC may drop, so a large document store cannot push
 	// every SQL-only scope out.
 	rows, err := b.admin.QueryContext(ctx,
+		// #nosec G202 -- pgGCKeepExpr takes a column name written in this file, no input
 		`SELECT r.schema_name, COALESCE(SUM(pg_total_relation_size(c.oid)), 0), `+pgGCKeepExpr("r.schema_name")+`
 		   FROM sqlmem_meta.scope_registry r
 		   JOIN pg_catalog.pg_namespace n
