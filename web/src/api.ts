@@ -3135,6 +3135,174 @@ export function getFontFace(sha256: string): Promise<{ sha256: string; size: num
   return fontDef({ op: "face", sha256 });
 }
 
+// ---- RFC HX outbound webhooks (POST /v1/_outboundwebhookdef) ----
+//
+// The endpoints a tenant's agents may call (an agent's `webhooks` grant names
+// them) and its channels may deliver to. Versioned like the other defs, but
+// owned at a LEVEL: the tenant's (the default) or one user's. The tool takes
+// the whole definition as `definition` (not an overlay), and its refusals name
+// the field, so they are shown as the server wrote them (substratePost).
+
+export type OutboundWebhookLevel = "tenant" | "user";
+
+// OutboundLevel is whose definitions a name-keyed op reads or writes. The
+// tenant is always the caller's, stamped by the server.
+export interface OutboundLevel {
+  level: OutboundWebhookLevel;
+  userId?: string;
+}
+
+export type OutboundDeliveryState = "queued" | "delivered" | "failed" | "dead";
+
+export interface OutboundWebhookNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  last_updated: string;
+}
+
+export interface OutboundWebhookDefRow {
+  def_id: string;
+  name: string;
+  level: OutboundWebhookLevel;
+  user_id: string;
+  version: number;
+  parent_def_id: string;
+  description: string;
+  content_sha256: string;
+  created_at: string;
+  created_by: string;
+  retired: boolean;
+  // Absent from a list of versions; get returns it.
+  definition?: Record<string, unknown>;
+  promoted?: boolean;
+}
+
+export interface OutboundWebhookTestResult {
+  def_id: string;
+  name: string;
+  version: number;
+  delivery_id: string;
+  status: number;
+  ok: boolean;
+  // Masked as a call's response is; cut at max_response_bytes.
+  body: string;
+  duration_ms: number;
+  headers?: Record<string, string>;
+  truncated?: boolean;
+}
+
+// One queued send: how it is doing, never its body or parameters.
+export interface OutboundWebhookDelivery {
+  delivery_id: string;
+  name: string;
+  state: OutboundDeliveryState;
+  attempts: number;
+  queued_at: string;
+  last_status?: number;
+  last_error?: string;
+  next_attempt_at?: string;
+  gives_up_at?: string;
+  finished_at?: string;
+  mode: string;
+  def_id: string;
+  run_id: string;
+}
+
+export interface OutboundWebhookDeliveries {
+  name: string;
+  deliveries: OutboundWebhookDelivery[];
+  // Present when the page was full: the `before` of the next page.
+  next_before?: string;
+}
+
+function outboundWebhookDef<T>(body: Record<string, unknown>): Promise<T> {
+  return substratePost<T>("/v1/_outboundwebhookdef", body);
+}
+
+function levelArgs(l: OutboundLevel): Record<string, unknown> {
+  return l.level === "user" ? { level: "user", user_id: l.userId ?? "" } : {};
+}
+
+export async function listOutboundWebhookNames(l: OutboundLevel): Promise<OutboundWebhookNameSummary[]> {
+  const r = await outboundWebhookDef<{ names?: OutboundWebhookNameSummary[] | null }>({ op: "list", ...levelArgs(l) });
+  return r.names ?? [];
+}
+
+export async function listOutboundWebhookVersions(l: OutboundLevel, name: string): Promise<OutboundWebhookDefRow[]> {
+  const r = await outboundWebhookDef<{ versions?: OutboundWebhookDefRow[] | null }>({ op: "list", name, ...levelArgs(l) });
+  return r.versions ?? [];
+}
+
+export function getOutboundWebhookDef(defID: string): Promise<OutboundWebhookDefRow> {
+  return outboundWebhookDef<OutboundWebhookDefRow>({ op: "get", def_id: defID });
+}
+
+export interface OutboundWebhookWrite {
+  level: OutboundLevel;
+  name: string;
+  definition: Record<string, unknown>;
+  description?: string;
+  promote: boolean;
+  // fork only: the version to fork (default the name's active one).
+  parentDefID?: string;
+}
+
+export function createOutboundWebhookDef(w: OutboundWebhookWrite): Promise<OutboundWebhookDefRow> {
+  return outboundWebhookDef<OutboundWebhookDefRow>(writeBody("create", w));
+}
+
+export function forkOutboundWebhookDef(w: OutboundWebhookWrite): Promise<OutboundWebhookDefRow> {
+  return outboundWebhookDef<OutboundWebhookDefRow>(writeBody("fork", w));
+}
+
+function writeBody(op: "create" | "fork", w: OutboundWebhookWrite): Record<string, unknown> {
+  const body: Record<string, unknown> = { op, name: w.name, definition: w.definition, promote: w.promote, ...levelArgs(w.level) };
+  if (w.description) body.description = w.description;
+  if (op === "fork" && w.parentDefID) body.parent_def_id = w.parentDefID;
+  return body;
+}
+
+export function promoteOutboundWebhookDef(defID: string): Promise<unknown> {
+  return outboundWebhookDef<unknown>({ op: "promote", def_id: defID });
+}
+
+// retired false brings a retired version back (it is not made active again:
+// that is a promote).
+export function retireOutboundWebhookDef(defID: string, retired: boolean): Promise<unknown> {
+  return outboundWebhookDef<unknown>({ op: "retire", def_id: defID, retired });
+}
+
+export function deleteOutboundWebhookDef(defID: string): Promise<unknown> {
+  return outboundWebhookDef<unknown>({ op: "delete", def_id: defID });
+}
+
+// testOutboundWebhookDef sends ONE REAL request through a version.
+export function testOutboundWebhookDef(
+  defID: string,
+  params: Record<string, string>,
+  body: unknown,
+): Promise<OutboundWebhookTestResult> {
+  const req: Record<string, unknown> = { op: "test", def_id: defID };
+  if (Object.keys(params).length > 0) req.params = params;
+  if (body !== undefined) req.body = body;
+  return outboundWebhookDef<OutboundWebhookTestResult>(req);
+}
+
+export function listOutboundWebhookDeliveries(
+  l: OutboundLevel,
+  name: string,
+  opts: { state?: OutboundDeliveryState | ""; before?: string; limit?: number } = {},
+): Promise<OutboundWebhookDeliveries> {
+  const req: Record<string, unknown> = { op: "deliveries", name, ...levelArgs(l) };
+  if (opts.state) req.state = opts.state;
+  if (opts.before) req.before = opts.before;
+  if (opts.limit) req.limit = opts.limit;
+  return outboundWebhookDef<OutboundWebhookDeliveries>(req);
+}
+
 // ---- RFC AH Phase 4 Volumes (Web UI volume management) ----
 //
 // Reads come from two ADDITIVE, tenant-scoped endpoints; CRUD reuses the

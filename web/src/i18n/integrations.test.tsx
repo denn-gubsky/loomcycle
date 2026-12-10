@@ -27,6 +27,7 @@ const NOW = "2026-12-01T10:00:00Z";
 const ALWAYS_ALLOWED: (string | RegExp)[] = [
   // A field key with its format (JSON is kept in English by the glossary).
   "event_shapes (JSON)",
+  "body_schema (JSON)",
   // A name field's example and the integrations' names: definition names are
   // ASCII identifiers by rule, so the examples stay English.
   /\b(github-push|my-card|peer-researcher|team-memory|peer-docs)(-old)?\b/,
@@ -141,6 +142,60 @@ const DEFS: Record<string, { name: string; def: Record<string, unknown> }> = {
   },
 };
 
+// An outbound webhook (RFC HX) using most fields, and what its tool answers.
+const OUTBOUND = {
+  description: "tickets for the support desk",
+  url: "https://tickets.example.invalid/v1/queues/{queue}/tickets",
+  method: "PUT",
+  auth: { kind: "header", credential: "$cred:tickets", header: "X-Api-Key" },
+  headers: { "X-Source": "loomcycle" },
+  signing_secret: "$cred:tickets-signing",
+  params: { queue: { in: "path", enum: ["support"] }, urgency: { in: "query", type: "integer", required: false } },
+  body_schema: { type: "object" },
+  modes: ["call", "send"],
+  timeout_ms: 5000,
+  send: { max_attempts: 5 },
+  rate_limit: { requests_per_minute: 60 },
+  enabled: false,
+};
+const OW_ROW = (version: number, over: Record<string, unknown> = {}) => ({
+  def_id: `owd_v${version}`,
+  name: "notify-crm",
+  level: "tenant",
+  user_id: "",
+  version,
+  parent_def_id: version > 1 ? `owd_v${version - 1}` : "",
+  description: "",
+  content_sha256: "ab",
+  created_at: NOW,
+  created_by: "builder",
+  retired: false,
+  ...over,
+});
+
+function outboundAnswer(body: { op: string; name?: string }): unknown {
+  switch (body.op) {
+    case "list":
+      return body.name
+        ? { versions: [OW_ROW(2), OW_ROW(1, { retired: true })] }
+        : { names: [{ name: "notify-crm", version_count: 2, live_version_count: 1, latest_version: 2, active_def_id: "owd_v2", last_updated: NOW }] };
+    case "get":
+      return { ...OW_ROW(2), definition: OUTBOUND };
+    case "test":
+      return { def_id: "owd_v2", name: "notify-crm", version: 2, delivery_id: "whd_1", status: 503, ok: false, body: "{}", duration_ms: 12, headers: { "Retry-After": "5" }, truncated: true };
+    case "deliveries":
+      return {
+        name: "notify-crm",
+        deliveries: [
+          { delivery_id: "whd_2", name: "notify-crm", state: "queued", attempts: 1, queued_at: NOW, last_status: 503, last_error: "HTTP 503", next_attempt_at: NOW, gives_up_at: NOW, mode: "send", def_id: "owd_v2", run_id: "run_1" },
+          { delivery_id: "whd_3", name: "notify-crm", state: "dead", attempts: 8, queued_at: NOW, finished_at: NOW, mode: "send", def_id: "owd_v2", run_id: "" },
+        ],
+        next_before: "1.whd_3",
+      };
+  }
+  return {};
+}
+
 // Data the stubbed server holds: names, ids, descriptions, values.
 const DATA: (string | RegExp)[] = [
   "acme",
@@ -158,6 +213,24 @@ const DATA: (string | RegExp)[] = [
   "bad_signature",
   "pushes from the forge",
   "public card",
+  // The outbound webhook's data: its name, description, host, values and ids.
+  "notify-crm",
+  "tickets for the support desk",
+  "tickets.example.invalid",
+  /\b(PUT|POST|PATCH|GET|DELETE|call|send|path|query|string|integer|number|boolean|basic|header|support|loomcycle|false)\b/,
+  /\b(owd|whd|run)_v?\d+\b/,
+  "HTTP 503",
+  "503",
+  "Retry-After: 5",
+  "{}",
+  "X-Api-Key",
+  "X-Source",
+  "1.whd_3",
+  // Its parameters' names (data), and the field keys the form shows as
+  // labels: two single words, and a placeholder token.
+  /\b(queue|urgency)\b/,
+  /\b(url|retries)\b/,
+  "{name}",
   /_v\d\b/,
   /\d{4}-\d\d-\d\dT[\d:]+Z/,
   /\d{4}-\d\d-\d\d/,
@@ -177,8 +250,11 @@ function stubServer() {
             { name: `${d.name}-old`, version_count: 1, latest_version: 1, last_updated: NOW, tenant_id: "beta" }],
         });
       }
+      if (url === "/v1/_outboundwebhookdef" && init?.method === "POST") {
+        return json(outboundAnswer(JSON.parse(String(init.body)) as { op: string; name?: string }));
+      }
       const dispatch = /^\/v1\/_(\w+)$/.exec(url);
-      if (dispatch && init?.method === "POST") {
+      if (dispatch && init?.method === "POST" && DEFS[dispatch[1]!]) {
         const d = DEFS[dispatch[1]!]!;
         const body = JSON.parse(String(init.body)) as { op: string; name?: string };
         if (body.op === "list") {
@@ -271,8 +347,9 @@ describe("the Integrations page leaves no English in the pseudo-locale", () => {
   it("TestIntegrationsView_PseudoLocaleLeavesNoEnglish", async () => {
     const el = await render(<IntegrationsView />);
     const rows = () => el.querySelectorAll<HTMLElement>("[role=tree] .etree-row");
-    // Five families, two integrations each.
-    expect(rows().length).toBe(15);
+    // Five families, two integrations each, and the outbound webhooks' section
+    // with its one webhook.
+    expect(rows().length).toBe(17);
     const found = new Set(untranslated(el));
     for (let i = 0; i < rows().length; i++) {
       await click(rows()[i]);
@@ -281,6 +358,18 @@ describe("the Integrations page leaves no English in the pseudo-locale", () => {
     // An integration's other versions open too.
     await click(el.querySelectorAll<HTMLButtonElement>(".integ-version")[1]);
     untranslated(el).forEach((s) => found.add(s));
+    // The outbound webhook: its pane, a test request's answer, its deliveries,
+    // and the section's overview with one user's level picked.
+    const outboundRow = [...rows()].find((r) => r.textContent?.includes("notify-crm"));
+    await click(outboundRow);
+    expect(el.querySelectorAll(".integ-outbound-deliveries tbody tr").length).toBe(2);
+    await click(el.querySelector<HTMLButtonElement>(".integ-outbound-test button.danger"));
+    expect(el.querySelector(".integ-outbound-test [role=status]")).not.toBeNull();
+    untranslated(el).forEach((s) => found.add(s));
+    await click(el.querySelectorAll<HTMLElement>("[role=tree] > li > .etree-row")[1]);
+    expect(el.querySelectorAll(".settings-table tbody tr").length).toBe(1);
+    await click(el.querySelectorAll<HTMLInputElement>("input[name=outbound-level]")[1]);
+    untranslated(el).forEach((s) => found.add(s));
     expect([...found]).toEqual([]);
   });
 
@@ -288,8 +377,9 @@ describe("the Integrations page leaves no English in the pseudo-locale", () => {
     const el = await render(<IntegrationsView />);
     const found = new Set<string>();
     const families = () => [...el.querySelectorAll<HTMLElement>("[role=tree] > li > .etree-row")];
-    expect(families().length).toBe(5);
-    for (let i = 0; i < 5; i++) {
+    // The five families and, second, the outbound webhooks (exercised below).
+    expect(families().length).toBe(6);
+    for (const i of [0, 2, 3, 4, 5]) {
       // The family's overview, its "+ New" button, the create form.
       await click(families()[i]);
       await click(el.querySelector<HTMLButtonElement>(".console-primary"));
@@ -312,6 +402,27 @@ describe("the Integrations page leaves no English in the pseudo-locale", () => {
     // The header's last plain button is Edit (the crumbs come first, Retire after).
     await click([...el.querySelectorAll<HTMLButtonElement>(".console-detail-header button:not(.danger)")].at(-1));
     expect(el.querySelector<HTMLInputElement>("#int-name")!.value).toBe("github-push");
+    await exerciseModal(el, found);
+    await click(el.querySelector<HTMLButtonElement>(".modal-buttons button:not(.primary)"));
+    // The outbound webhook's create form: empty, then named, so its own checks
+    // speak; then a new version of the one there, filled from its definition.
+    await click(families()[1]);
+    await click(el.querySelector<HTMLButtonElement>(".console-primary"));
+    await exerciseModal(el, found);
+    const owName = el.querySelector<HTMLInputElement>("#ow-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(owName, "fresh");
+      owName.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(el.querySelector<HTMLButtonElement>(".modal-buttons .primary"));
+    expect(el.querySelector(".modal-err")).not.toBeNull();
+    untranslated(el).forEach((s) => found.add(s));
+    await click(el.querySelector<HTMLButtonElement>(".modal-buttons button:not(.primary)"));
+    await click([...el.querySelectorAll<HTMLElement>("[role=tree] .etree-row")].find((r) => r.textContent?.includes("notify-crm")));
+    // The header's last plain button is New version (the crumb comes first).
+    await click([...el.querySelectorAll<HTMLButtonElement>(".console-detail-header button:not(.danger)")].at(-1));
+    expect(el.querySelector<HTMLInputElement>("#ow-name")!.value).toBe("notify-crm");
+    expect(el.querySelector<HTMLInputElement>("#ow-url")!.value).toBe(OUTBOUND.url);
     await exerciseModal(el, found);
     expect([...found]).toEqual([]);
   }, 30_000); // five create forms and a fork form, every control clicked: slower than the 5 s default on a CI runner
