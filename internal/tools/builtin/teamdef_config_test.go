@@ -278,6 +278,9 @@ func TestConfigTeamGuard_EveryEditOfAConfiguredSharedTeamIsRefused(t *testing.T)
 	reconcile(t, tool, configTeams("review", validTeamGraph))
 	defID := sharedActive(t, tool, "review").DefID
 
+	// The operator's own surface: a run would be refused earlier, by the
+	// holder rule (RFC HP addendum 2026-12-10), with no pointer to the yaml.
+	shared = tools.WithCallerTier(shared, tools.TierOperatorPlane)
 	for _, call := range []string{
 		`{"op":"create","name":"review","overlay":` + cappedTeamGraph + `}`,
 		`{"op":"fork","name":"review","overlay":{"max_iterations":4}}`,
@@ -313,7 +316,8 @@ func TestConfigTeamGuard_ATenantForksAConfiguredTeamAndEditsItsFork(t *testing.T
 	tool, _, done := teamDefFixture(t)
 	defer done()
 	reconcile(t, tool, configTeams("review", validTeamGraph))
-	acme := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"})
+	// acme's operator, off-run (a run may not delete a name it did not promote).
+	acme := tools.WithCallerTier(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_acme", TenantID: "acme"}), tools.TierOperatorPlane)
 
 	res, _ := tool.Execute(acme, json.RawMessage(`{"op":"fork","name":"review","overlay":{"max_iterations":4}}`))
 	if res.IsError {
@@ -338,6 +342,8 @@ func TestConfigTeamGuard_ATeamThatLeftTheYAMLIsEditableAgain(t *testing.T) {
 	defer done()
 	reconcile(t, tool, configTeams("review", validTeamGraph))
 	reconcile(t, tool, nil)
+	// The operator, off-run: the config's pointer has no recorded holder.
+	shared = tools.WithCallerTier(shared, tools.TierOperatorPlane)
 	if res, _ := tool.Execute(shared, json.RawMessage(`{"op":"create","name":"review","overlay":`+cappedTeamGraph+`}`)); res.IsError {
 		t.Errorf("create over a name the yaml dropped: %s", res.Text)
 	}

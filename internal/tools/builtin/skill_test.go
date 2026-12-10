@@ -692,6 +692,9 @@ func TestSkillTool_EveryListedSkillCanBeInvoked(t *testing.T) {
 		t.Helper()
 		ctx := tools.UpdateRunPolicy(tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} }), func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
 		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_seed", TenantID: tenant})
+		// The operator seeds off-run: a run may not promote over a static
+		// skill (RFC HP addendum 2026-12-10).
+		ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 		res, _ := authoring.Execute(ctx, json.RawMessage(op))
 		if res.IsError {
 			t.Fatalf("seed %q %s: %s", tenant, op, res.Text)
