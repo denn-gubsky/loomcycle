@@ -1561,7 +1561,10 @@ const (
 	OntologyPlanRelease = "release"
 	// OntologyPlanMerge plans merging the class Entry into the class Into (RFC GQ
 	// P7.10): the class_merge job moves Entry's rows to Into's name, then Entry's
-	// entry goes, or stays retired when Into already records a former name.
+	// entry goes, or stays retired when Into already records a former name. Two
+	// concepts of one scheme merge too (RFC HU P3): the concept_merge job moves
+	// Entry's narrower concepts under Into, re-points Entry's placements and tags to
+	// Into, and Entry stays retired with @merged_into.
 	OntologyPlanMerge = "merge"
 	// OntologyPlanMoveScheme plans moving a scheme's concepts, in place and
 	// keeping every chunk id, into a scheme document or back into the ontology
@@ -1616,7 +1619,8 @@ type OntologyChange struct {
 	Body   string `json:"body,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Seq    int64  `json:"seq,omitempty"`
-	// Into is, for op merge only, the surviving class's chunk id (RFC GQ P7.10).
+	// Into is, for op merge only, the survivor's chunk id: a class (RFC GQ P7.10) or
+	// a concept of the same scheme (RFC HU P3).
 	Into string `json:"into,omitempty"`
 }
 

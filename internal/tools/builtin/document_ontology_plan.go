@@ -103,8 +103,12 @@ type plannedChange struct {
 	proposal string
 	// release is the release a rollback plans toward (op release), 0 for none.
 	release int64
-	// into is a merge's surviving class (op merge, RFC GQ P7.10).
+	// into is a merge's survivor: a class (op merge, RFC GQ P7.10) or a concept of the
+	// same scheme (RFC HU P3).
 	into planEntry
+	// narrower is a concept merge's narrower concepts of the merged one, which move
+	// under into (RFC HU P3, ruling Q1).
+	narrower []string
 }
 
 // planRows is the ontology's chunk tree, every status included: the main document's
@@ -292,12 +296,12 @@ func (d *Document) planChangesAt(ctx context.Context, key sqlmem.ScopeKey, mscop
 			}
 		}
 		if p.in.Op == connector.OntologyPlanMerge {
-			// What the class_merge job would do: the rename's steps, to the survivor's name.
+			// What the merge job would do: a class_merge's rename steps to the survivor's
+			// name, or a concept_merge's (RFC HU P3), which carries its own tag move.
 			if ch, err = d.mergeJobBlock(ctx, key, before, p, ch, out.Complete, out.ScopesSkipped); err != nil {
 				return out, planReadErr(err)
 			}
-		}
-		if len(p.retagMoves) > 0 {
+		} else if len(p.retagMoves) > 0 {
 			// The write moves concept tags: say what the concept re-tag job would do (P5.5).
 			if ch.Job, err = d.retagJobPlan(ctx, key, p, out.ScopesSkipped); err != nil {
 				return out, planReadErr(err)
@@ -411,7 +415,7 @@ func validatePlanChanges(changes []connector.OntologyChange) error {
 			}
 		case connector.OntologyPlanMerge:
 			if strings.TrimSpace(ch.Into) == "" || ch.Name != "" || ch.Parent != "" || ch.Body != "" || ch.Seq != 0 {
-				return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": merge needs into (the surviving class's chunk id) and nothing else")
+				return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": merge needs into (the survivor's chunk id: a class, or a concept of the same scheme) and nothing else")
 			}
 		case connector.OntologyPlanEdit:
 			if strings.TrimSpace(ch.Body) == "" || len(ch.Body) > ontologyPlanMaxBody {
@@ -937,6 +941,11 @@ var planEffects = map[string]map[string]string{
 	// Rows keyed by a relation kind.
 	"statements_of_kind": {connector.OntologyPlanDelete: connector.OntologyEffectOrphaned, connector.OntologyPlanRetire: connector.OntologyEffectStale, connector.OntologyPlanRename: connector.OntologyEffectStale, connector.OntologyPlanMove: connector.OntologyEffectStale},
 	"review_rules":       {connector.OntologyPlanDelete: connector.OntologyEffectOrphaned, connector.OntologyPlanRetire: connector.OntologyEffectStale, connector.OntologyPlanRename: connector.OntologyEffectStale},
+	// A concept merge's own (RFC HU P3): the merged concept's placements, re-pointed or
+	// expired, and its narrower concepts, moved. planEffect reads a merge as a retire.
+	"placements":                 {connector.OntologyPlanRetire: connector.OntologyEffectStale},
+	"placements_already_on_into": {connector.OntologyPlanRetire: connector.OntologyEffectStale},
+	"narrower_concepts":          {connector.OntologyPlanRetire: connector.OntologyEffectStale},
 	// Rows keyed by a concept's tag path.
 	"concept_tags":   {connector.OntologyPlanDelete: connector.OntologyEffectOrphaned, connector.OntologyPlanRetire: connector.OntologyEffectStale, connector.OntologyPlanRename: connector.OntologyEffectStale, connector.OntologyPlanMove: connector.OntologyEffectStale},
 	"policy_changes": {connector.OntologyPlanMove: connector.OntologyEffectStale},

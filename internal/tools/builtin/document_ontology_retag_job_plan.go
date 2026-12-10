@@ -30,6 +30,13 @@ func (d *Document) planRetagMoves(ctx context.Context, key sqlmem.ScopeKey, msco
 	ov *ontologyOverlay, p *plannedChange, alone bool) ([]tagMove, error) {
 	switch p.in.Op {
 	case connector.OntologyPlanRename, connector.OntologyPlanMove, connector.OntologyPlanEdit:
+	case connector.OntologyPlanMerge:
+		if p.entry.Kind == planKindConcept {
+			// A concept merge's job carries the tag move itself (RFC HU P3); its other
+			// scopes are counted by the plan's walk like a re-tag's.
+			return conceptMergeTagMove(p), nil
+		}
+		return nil, nil
 	default:
 		return nil, nil
 	}
