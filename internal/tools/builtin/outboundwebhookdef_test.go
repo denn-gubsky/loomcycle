@@ -256,3 +256,21 @@ func TestOutboundWebhookDefBodyValidator_HoldsARestoredBodyToThisHostsRules(t *t
 		}
 	}
 }
+
+func TestOutboundWebhookDef_PromoteAppliesTodaysHostList(t *testing.T) {
+	tool := outboundFixture(t, nil)
+	ctx := routeOperatorCtx("acme")
+	v1 := mustOutbound(t, tool, ctx, `{"op":"create","name":"a","definition":{"url":"https://old.example.org/in"}}`)
+	mustOutbound(t, tool, ctx, `{"op":"fork","name":"a","definition":{"url":"https://crm.example.com/in"}}`)
+	// The operator narrows the list after v1 was written. v1 may not be
+	// made active again, by promote or by retiring and bringing it back.
+	tool.Hosts = []string{"example.com"}
+	id := v1["def_id"].(string)
+	wantOutboundRefused(t, tool, ctx, `{"op":"promote","def_id":"`+id+`"}`, "outbound_webhooks.hosts")
+	mustOutbound(t, tool, ctx, `{"op":"retire","def_id":"`+id+`","retired":true}`)
+	mustOutbound(t, tool, ctx, `{"op":"retire","def_id":"`+id+`","retired":false}`)
+	row, err := tool.Store.OutboundWebhookDefResolve(ctx, "acme", "", "a")
+	if err != nil || row.DefID == id {
+		t.Fatalf("the refused version resolves: %v, %v", row.DefID, err)
+	}
+}

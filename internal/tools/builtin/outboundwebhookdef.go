@@ -459,15 +459,17 @@ func (o *OutboundWebhookDef) execPromote(ctx context.Context, tenant string, in 
 	if err != nil {
 		return outboundWebhookNotFound("promote", "def_id", in.DefID, err)
 	}
-	// A version written when its credential covered the URL may be promoted
-	// after the credential changed. Checked again here, so the active
-	// version is never one whose first call is certain to be refused.
-	var def config.OutboundWebhook
-	if err := json.Unmarshal(row.Definition, &def); err != nil {
-		return errResult("promote: the stored definition cannot be read")
-	}
-	if msg := o.credentialRefusal(ctx, row.Key(), def); msg != "" {
-		return errResult("promote: " + msg)
+	// A version is promoted under today's rules, not the ones it was
+	// written under: the operator's host list may have been narrowed since,
+	// a ceiling lowered, or its credential restricted away. The whole
+	// authoring check runs again, so the active version is never one a
+	// create here would refuse. (Bringing a version back with retire
+	// retired=false needs no such check: retiring cleared its pointer, and
+	// only a promote makes it usable again.) A version already active when
+	// a rule changed stays active; the sender applies the host list and the
+	// credential check at every attempt.
+	if _, err := o.checkDefinition(ctx, "promote", row.Key(), row.Definition); err != nil {
+		return errResult(err.Error())
 	}
 	if err := o.Store.OutboundWebhookDefSetActive(ctx, row.Key(), row.DefID, outboundWebhookAuthor(ctx)); err != nil {
 		return errResult(fmt.Sprintf("promote: %s", err))
