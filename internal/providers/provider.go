@@ -465,6 +465,10 @@ type ContentBlock struct {
 	// no-trace run's content, or the answer of a run whose agent never
 	// captures content. Stored as it is; never sent.
 	NotCaptured bool `json:"-"`
+	// Untrusted labels a tool_result whose text is stored or fetched content
+	// (tools.Result.Untrusted): the loop fences Text in the copy it sends a
+	// model, and Text itself stays the tool's raw output. Never sent.
+	Untrusted string `json:"-"`
 
 	// Dialogue marks a text block that is something said in the conversation:
 	// the caller's trusted text, an operator's turn, or the model's reply. It
@@ -1242,6 +1246,12 @@ type Event struct {
 	// stored event, so a run rebuilt from its transcript still records a
 	// marker for it. Never on the wire.
 	ContentNotCaptured bool `json:"-"`
+	// UntrustedResult is set on an EventToolResult whose text is stored or
+	// fetched content (ContentBlock.Untrusted), to the label its fence names.
+	// Text is the raw result. The recorder keeps the label beside the stored
+	// event, so a run rebuilt from its transcript fences it again the same
+	// way. Never on the wire.
+	UntrustedResult string `json:"-"`
 }
 
 // RetryInfo accompanies an EventRetry. Each field is set every time.

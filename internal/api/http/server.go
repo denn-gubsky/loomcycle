@@ -5613,6 +5613,7 @@ func replayTranscript(events []store.Event) []providers.Message {
 					IsError:     pe.IsError,
 					Images:      storedToolImages(ev.Payload),
 					NotCaptured: storedNotCaptured(ev.Payload),
+					Untrusted:   storedUntrusted(ev.Payload),
 				})
 			}
 			// Don't flush pendingToolResults yet — multiple tools at the
@@ -6226,6 +6227,11 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		// no-trace run's marker above keeps nothing, pictures included.
 		if err == nil && !ev.ContentNotRetained && len(ev.ToolImages) > 0 {
 			payload = withToolImages(payload, ev.ToolImages)
+		}
+		// Stored or fetched content keeps its label beside the raw text, so
+		// a rebuilt conversation fences it for the model as the live run did.
+		if err == nil && !ev.ContentNotRetained && ev.UntrustedResult != "" {
+			payload = withUntrustedMark(payload, ev.UntrustedResult)
 		}
 		if err == nil {
 			if err := s.store.AppendEvent(ctx, runID, string(ev.Type), payload); err != nil {

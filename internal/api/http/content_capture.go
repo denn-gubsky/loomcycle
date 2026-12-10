@@ -109,6 +109,41 @@ func storedNotCaptured(payload []byte) bool {
 	return json.Unmarshal(payload, &m) == nil && m.NotCaptured
 }
 
+// untrustedMarkKey is the key a stored tool_result carries the label of its
+// stored or fetched content under (providers.Event.UntrustedResult, which is
+// never serialised on the live wire). The text beside it is the raw result.
+const untrustedMarkKey = "untrusted_result"
+
+// withUntrustedMark is payload, a stored event's JSON object, with the label
+// set. A payload that is not an object is returned as it is.
+func withUntrustedMark(payload []byte, label string) []byte {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(payload, &obj) != nil || obj == nil {
+		return payload
+	}
+	b, err := json.Marshal(label)
+	if err != nil {
+		return payload
+	}
+	obj[untrustedMarkKey] = b
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return payload
+	}
+	return out
+}
+
+// storedUntrusted is the label a stored event carries, or "".
+func storedUntrusted(payload []byte) string {
+	var m struct {
+		Label string `json:"untrusted_result"`
+	}
+	if json.Unmarshal(payload, &m) != nil {
+		return ""
+	}
+	return m.Label
+}
+
 // toolImagesKey is the key a stored tool_result carries its pictures under
 // (providers.Event.ToolImages, which is never serialised on the live wire).
 const toolImagesKey = "tool_images"
