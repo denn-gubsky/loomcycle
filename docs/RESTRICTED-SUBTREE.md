@@ -53,22 +53,17 @@ POST /v1/_acldef
  "rules": [{"effect": "deny", "actions": ["read", "write", "delete"], "resources": ["document:tenant:/kb/restricted/**"]}]}
 ```
 
-**Deny `write` and `delete`, not only `read`.** A document is governed by its Path names: it is readable only when every name it is filed under allows the read. Moving a name asks `write` on it, not `read`, so with a deny on `read` alone a member outside the group can move the name out of the subtree and then read the document:
-
-```http
-POST /v1/_path  {"op": "mv", "scope": "tenant", "path": "/kb/ro/notes", "to": "/public/notes2"}
-→ 200 {"from": "/kb/ro/notes", "ok": true, "to": "/public/notes2"}
-POST /v1/_document  {"op": "get_document", "scope": "tenant", "id": "615135bf…"}
-→ 200 {"document_id": "615135bf…", "title": "Read-only notes", …}
-```
-
-With `write` denied, the same move is refused, and so are `set_path`, `create_document` under the subtree and the chunk writes:
+**Deny `write` and `delete` as well as `read`.** The deny on `read` is what hides the documents, and it holds on its own. A document is governed by its Path names: it is readable only when every name it is filed under allows the read. So every way of taking a name away asks `read` on that name first, and a member outside the group cannot lift the deny by moving the name out of the subtree, removing it, or naming the document somewhere else:
 
 ```text
-Path mv: the caller's access-control rules do not allow write on document:tenant:/kb/restricted/plan
+Path mv: the caller's access-control rules do not allow read on document:tenant:/kb/restricted/plan
+Path rm: the caller's access-control rules do not allow read on document:tenant:/kb/restricted/plan
+Document set_path: the caller's access-control rules do not allow read on document:tenant:/kb/restricted/plan
 ```
 
-With `delete` denied, no one outside the group can remove the last name either, which would leave the document governed by the bare scope (`document:tenant`) and readable by everyone.
+A name that does not exist under the subtree is refused the same way, so these answers do not say whether a hidden name exists.
+
+`write` and `delete` are denied for a different reason: without them a member outside the group can still change or delete what it cannot read, by a document or chunk id it learned earlier, and can file new documents under the subtree. With both in the list, `create_document` under the subtree, the chunk writes and `delete_document` are refused too.
 
 **Hold no allow rule in this list.** An exemption only lifts refusals an operator made liftable; it never hands out a grant. So a binding with `except_groups` is accepted only on a list with no allow rule, and such a list may not gain one:
 
@@ -279,7 +274,7 @@ For a subject the binding applies to:
 | Surface | Result |
 |---|---|
 | Document ops naming a document under the subtree, by id or by path (`get_document`, `export_md`, `query_chunks` with `document_id`, the chunk ops, history, render and export) | Refused: `Document get_document: the caller's access-control rules do not allow read on document:tenant:/kb/restricted/plan`. |
-| Writes under the subtree (`create_document`, chunk writes, `set_path`, Path `mv`, `rm`) | Refused, with `write` and `delete` in the list. |
+| Writes under the subtree (`create_document`, chunk writes, `set_path`, Path `mv`, `rm`) | Refused. Path `mv`, `rm` and `set_path` of a hidden name are refused by the `read` deny alone; the rest need `write` and `delete` in the list. |
 | Listings: `query_documents`, `search`, `documents_summary`, Path `ls` | Filtered: the documents are absent. |
 | Path `resolve` and `stat` of a name in the subtree | Refused. A name that does not exist answers `no such path`, so a guessed exact name is confirmed (never a title or text). |
 | Memory search and recall, the Recall tool | Rows of unreadable documents (chunk bodies, facts homed in them, derived units) are withheld before ranking, deduplication and the rerank, so they leave no trace in scores or pages. |

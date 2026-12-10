@@ -109,8 +109,11 @@ func tokEnumOf(v ...string) tokenSpec        { return tokenSpec{kind: tokEnum, e
 var fontSpec = tokenSpec{kind: tokFont}
 
 // fontStacks are the font roles a design names and the stacks the page draws
-// them with. The named families are bundled in P2 (§A4.4, D21); until then
-// each stack falls through to the device's own fonts.
+// them with. The first family of each named role is bundled in the binary
+// and declared by the shell's stylesheet (§A4.4, D21; shell/fonts); the rest
+// of the stack draws what that family lacks (Cyrillic, for Fraunces and
+// Atkinson Hyperlegible Next) and, in a custom component's frame, which
+// loads no font, everything.
 var fontStacks = map[string]string{
 	"sans":         `Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`,
 	"serif":        `"Source Serif 4", Georgia, "Times New Roman", serif`,

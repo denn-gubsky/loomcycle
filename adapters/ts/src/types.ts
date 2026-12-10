@@ -2701,6 +2701,70 @@ export interface OntologySchemeDocumentPlanRefusal {
   fingerprint: string;
 }
 
+/** The scheme a {@link LoomcycleClient.ontologySchemeTree} level belongs to,
+ *  with its totals (RFC HU P1). */
+export interface OntologySchemeTreeScheme {
+  name: string;
+  chunk_id?: string;
+  domain?: string;
+  origin?: string;
+  retired?: boolean;
+  /** The documents under any concept of the scheme, each once. */
+  members: number;
+  /** The documents of the classes the scheme arranges under none of its
+   *  concepts, as describe_ontology with_counts counts them. */
+  unplaced: number;
+}
+
+/** A concept of a scheme tree, or its unplaced node, with its counts. */
+export interface OntologySchemeTreeNode {
+  chunk_id?: string;
+  tag: string;
+  name: string;
+  /** The documents at the node or under it, each once. */
+  members: number;
+  /** The documents placed on the node itself. */
+  direct_members: number;
+  has_children?: boolean;
+  retired?: boolean;
+}
+
+/** The statement placing a document on a scheme tree node. */
+export interface OntologySchemeTreePlacement {
+  status: string;
+  method: string;
+  confidence?: number;
+}
+
+/** A document placed on a scheme tree node. */
+export interface OntologySchemeTreeDocument {
+  document_id: string;
+  title: string;
+  type?: string;
+  /** The document's first Path-tree name; absent when it has none. */
+  path?: string;
+  brief?: string;
+  /** Absent on the unplaced node. */
+  placement?: OntologySchemeTreePlacement;
+  /** The tags of the scheme's other concepts the document is placed on. */
+  also?: string[];
+}
+
+/** Result of {@link LoomcycleClient.ontologySchemeTree}: one level of a scheme
+ *  as a document tree. */
+export interface OntologySchemeTreeResult {
+  tenant: string;
+  scheme: OntologySchemeTreeScheme;
+  /** The level listed; absent at the scheme's top. */
+  node?: OntologySchemeTreeNode;
+  /** The node's narrower concepts, in the scheme's order: the whole level. */
+  children: OntologySchemeTreeNode[];
+  /** The documents placed on the node itself, one page of them. */
+  documents: OntologySchemeTreeDocument[];
+  /** Pass back as `after` for the next page of documents; absent on the last. */
+  next_cursor?: string;
+}
+
 /** Result of {@link LoomcycleClient.rollbackOntology}. */
 export interface ApplyOntologyRollbackResult {
   tenant: string;

@@ -2619,6 +2619,96 @@ class LoomcycleClient:
             "content_version": resp.content_version,
         }
 
+    async def ontology_scheme_tree(
+        self,
+        scheme: str,
+        *,
+        node: str = "",
+        after: str = "",
+        limit: int = 0,
+        include_proposed: bool = False,
+        tenant: str = "",
+    ) -> Mapping[str, Any]:
+        """List one level of a scheme of the tenant ontology as a document
+        tree. *node* is a concept's chunk id or tag, or ``"(unplaced)"`` for
+        the documents of the classes the scheme arranges placed under none of
+        its concepts; omitted, the scheme's top. A document is placed by a
+        ``subject`` statement to a concept; *include_proposed* counts and lists
+        proposed placements too. Only the documents the caller may read are
+        listed or counted. Writes nothing. Mirrors ``GET
+        /v1/_ontology/schemes/tree`` over the ``OntologySchemeTree`` RPC.
+
+        Returns ``{tenant, scheme, node, children, documents, next_cursor}``:
+        ``scheme`` ``{name, chunk_id, domain, origin, retired, members,
+        unplaced}``; ``node`` (``None`` at the top) and each child ``{chunk_id,
+        tag, name, members, direct_members, has_children, retired}``; each
+        document ``{document_id, title, type, path, brief, placement, also}``,
+        ``placement`` ``{status, method, confidence}`` (``None`` on the
+        unplaced node; ``confidence`` ``None`` when the statement has none).
+        ``next_cursor`` (``""`` on the last page) pages the documents only,
+        passed back as *after*; *limit* is 1..500, 0 the default (100).
+
+        Open to members as to operators; *tenant* is honored only for an admin
+        token. A refusal raises with the code on ``.reason``:
+        ``invalid_scheme``, ``invalid_limit``, ``forbidden``,
+        ``scheme_not_found``, ``node_not_found``, ``ontology_unavailable``,
+        ``ontology_read_failed``."""
+        req = pb.OntologySchemeTreeRequest(
+            tenant=tenant, scheme=scheme, node=node, after=after, limit=limit, include_proposed=include_proposed
+        )
+        try:
+            resp = await self._stub.OntologySchemeTree(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+
+        def tree_node(n: Any) -> dict:
+            return {
+                "chunk_id": n.chunk_id,
+                "tag": n.tag,
+                "name": n.name,
+                "members": n.members,
+                "direct_members": n.direct_members,
+                "has_children": n.has_children,
+                "retired": n.retired,
+            }
+
+        def tree_document(d: Any) -> dict:
+            placement = None
+            if d.HasField("placement"):
+                p = d.placement
+                placement = {
+                    "status": p.status,
+                    "method": p.method,
+                    "confidence": p.confidence if p.HasField("confidence") else None,
+                }
+            return {
+                "document_id": d.document_id,
+                "title": d.title,
+                "type": d.type,
+                "path": d.path,
+                "brief": d.brief,
+                "placement": placement,
+                "also": list(d.also),
+            }
+
+        sc = resp.scheme
+        return {
+            "tenant": resp.tenant,
+            "scheme": {
+                "name": sc.name,
+                "chunk_id": sc.chunk_id,
+                "domain": sc.domain,
+                "origin": sc.origin,
+                "retired": sc.retired,
+                "members": sc.members,
+                "unplaced": sc.unplaced,
+            },
+            "node": tree_node(resp.node) if resp.HasField("node") else None,
+            "children": [tree_node(c) for c in resp.children],
+            "documents": [tree_document(d) for d in resp.documents],
+            "next_cursor": resp.next_cursor,
+        }
+
     async def list_ontology_releases(self, *, tenant: str = "") -> Mapping[str, Any]:
         """List the tenant ontology's releases — the copies taken when it
         was confirmed and on each applied or rolled-back change, the newest

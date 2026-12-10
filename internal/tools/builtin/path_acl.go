@@ -130,6 +130,11 @@ func (a *pathACL) anyReadable(ctx context.Context, rows []store.DirentRow) bool 
 // aclSubtree asks verb about the entry at from and every entry under it — a
 // move or a recursive remove reaches all of them — and, for a move (to set),
 // about the name each one would get under to.
+//
+// It asks read on each of them first. A document is readable only while every
+// name it is filed under allows the read, so taking a name away, by a move or a
+// remove, is what makes a hidden document readable: under a deny on read alone,
+// write and delete would otherwise be enough to lift it.
 func (p *Path) aclSubtree(ctx context.Context, a *pathACL, op, verb, tenantID, scope, scopeID, from, to string) (*tools.Result, error) {
 	kind, ref := "directory", json.RawMessage(nil) // implied by descendants, or missing
 	parent, name, _ := splitPath(from)
@@ -142,6 +147,9 @@ func (p *Path) aclSubtree(ctx context.Context, a *pathACL, op, verb, tenantID, s
 		return nil, err
 	}
 	ask := func(k, path string, rf json.RawMessage) *tools.Result {
+		if r := a.allows(ctx, op, k, path, rf, "read"); r != nil {
+			return r
+		}
 		if r := a.allows(ctx, op, k, path, rf, verb); r != nil {
 			return r
 		}

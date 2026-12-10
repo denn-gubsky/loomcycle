@@ -400,6 +400,11 @@ component is drawn) with named colour **themes**.
   of lists, the font roles `sans`, `serif`, `mono`, `rounded`, `display`,
   `readable` and `system-sans`, `system-serif`, `system-mono`, and colours
   as `#rrggbb`, `rgb()`, `hsl()` or `oklch()`. Never CSS.
+- **Fonts.** The named roles are fonts bundled in the binary: `sans` Inter,
+  `serif` Source Serif 4, `mono` JetBrains Mono, `rounded` Nunito,
+  `display` Fraunces (no Cyrillic), `readable` Atkinson Hyperlegible Next
+  (no Cyrillic); `system-*` are the device's own. The page loads only the
+  fonts its design draws, from the core; nothing else can be loaded.
 - **Readable or refused.** Each theme's colours are checked for contrast:
   text (`fg`, `muted`, `accent` on `bg`, `fg` on `surface`, `accent_fg` on
   `accent`) at least 4.5:1, a `contrast-` theme 7:1, and `focus` and the

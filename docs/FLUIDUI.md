@@ -206,7 +206,7 @@ An `image` node shows one of:
 
 ## Security model
 
-- **The page is the core's.** Every document and script in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream` and `./_fluid/files/<path>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
+- **The page is the core's.** Every document, script and font in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, its own bundled fonts, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; font-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>` and the bundled fonts under `./_fluid/fonts/` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
 - **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
@@ -689,13 +689,30 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 
 **What a design holds.** Every value is a number in a range, an item of a list, a font role or a colour; none is CSS.
 
-- **`type`:** font roles for `body`, `heading`, `numeric` (stat, gauge, table and chart figures) and `mono`, one of `sans`, `serif`, `mono`, `rounded`, `display`, `readable`, `system-sans`, `system-serif`, `system-mono`; `base_px` 12–24, `scale` 1.1–1.5 (the step between heading sizes), `line_height` 1.1–2, `weight_body` and `weight_heading` 300–800, `heading_tracking` −0.05–0.1 em. The named families are bundled into the binary in a later phase; until then each role falls through to the device's own fonts.
+- **`type`:** font roles for `body`, `heading`, `numeric` (stat, gauge, table and chart figures) and `mono`, one of `sans`, `serif`, `mono`, `rounded`, `display`, `readable`, `system-sans`, `system-serif`, `system-mono`; `base_px` 12–24, `scale` 1.1–1.5 (the step between heading sizes), `line_height` 1.1–2, `weight_body` and `weight_heading` 300–800, `heading_tracking` −0.05–0.1 em.
 - **`space`:** `unit_px` 2–8, and `gap`, `pad` and `page_pad` as counts of units (0–12); `max_width_px` 480–1600.
 - **`shape`:** `radius_px` and `control_radius_px` 0–32 (or 999, a pill), `border_px` 0–3, `elevation` `none`, `soft` or `raised`.
 - **`motion`:** `duration_ms` 0–800, `easing` `standard`, `emphasized` or `linear`. The person's reduced-motion setting always wins.
 - **`density`:** `compact`, `comfortable` or `spacious`: control height, row height and padding. No tap target is under 32 px.
 - **`components`:** button `variant` (`solid`, `outline`, `soft`, `ghost`; the look of the main action), `shape` (`rounded`, `pill`, `square`) and `case` (`none`, `upper`); card `style` (`flat`, `outlined`, `raised`, `filled`); input `style` (`outlined`, `filled`, `underline`); badge `style` (`soft`, `outline`, `solid`); heading `rule`; table `style` (`lines`, `zebra`, `plain`); chart `line_px`, `grid` (`none`, `light`, `full`) and `curve` (`linear`, `smooth`); stat `align`; gauge `track` (`thin`, `regular`, `thick`).
 - **`themes`:** each a `scheme` (`light` or `dark`), an optional `label`, the colours `bg`, `surface`, `fg`, `muted`, `border`, `accent`, `accent_fg`, `focus`, `good`, `warn`, `bad`, `info`, and 8 `series` colours for charts. A colour is `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()` or `oklch()`; the core parses it and keeps only the colour it names.
+
+**Fonts.** The named roles are drawn in fonts bundled in the binary, all under the SIL Open Font License:
+
+| Role | Family |
+|---|---|
+| `sans` | Inter |
+| `serif` | Source Serif 4 |
+| `mono` | JetBrains Mono |
+| `rounded` | Nunito |
+| `display` | Fraunces |
+| `readable` | Atkinson Hyperlegible Next |
+| `system-sans`, `system-serif`, `system-mono` | the device's own fonts |
+
+- **What ships:** each family as one variable woff2, upright only, covering Latin, Latin Extended and Cyrillic. Fraunces and Atkinson Hyperlegible Next have no Cyrillic; those letters are drawn in the device's fonts. Together with their licences they stay under 2 MiB.
+- **Where they come from:** the core serves them on the surface's own path, `./_fluid/fonts/<file>`, under the page's `font-src 'self'`. Nothing is fetched from another site, and a design can name only a role, never a font file or a URL.
+- **What a page loads:** only the files of the roles its design draws, with `font-display: swap`, so text shows at once in the fallback and changes face when the file arrives. A page with no design loads none. A file's name carries its content's hash, so the browser keeps it for a year.
+- **Custom components:** an `x-` component's frame loads no font; it draws each role in the device's fonts.
 
 **Readable or refused.** The core checks each theme's contrast (WCAG 2.x): text pairs (`fg` on `bg` and on `surface`, `muted` and `accent` on `bg`, `accent_fg` on `accent`) at least 4.5:1, a `contrast-` theme 7:1, and `focus` and the tones on `bg` at least 3:1. Borders are decoration and are not checked. A design below the floor is refused `low_contrast`, naming the theme, the pair and its ratio.
 

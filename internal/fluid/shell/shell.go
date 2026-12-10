@@ -10,6 +10,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"path"
+	"strings"
 )
 
 //go:embed index.html shell.js shell.css
@@ -37,12 +38,47 @@ func Asset(p string) ([]byte, string, bool) {
 	return b, a.contentType, true
 }
 
+// fonts are the bundled font files and their licences (RFC HM Amendment 4,
+// §A4.4, D21): six SIL OFL families as variable woff2, subset to Latin,
+// Latin Extended and Cyrillic. fonts/README.md says where each came from.
+//
+//go:embed fonts/*.woff2 fonts/*-OFL.txt
+var fonts embed.FS
+
+// FontCacheControl is how long a browser may keep a font file: a year, never
+// in a shared cache. A file's name carries its content's hash, so a new font
+// is a new name; private because the frame path's address is a capability.
+const FontCacheControl = "private, max-age=31536000, immutable"
+
+// Font is the bundled font file or licence called name (a file name of
+// ./_fluid/fonts/, no directory), with its content type; false for any other
+// name.
+func Font(name string) ([]byte, string, bool) {
+	if name == "" || strings.ContainsAny(name, "/\\") {
+		return nil, "", false
+	}
+	var ct string
+	switch {
+	case strings.HasSuffix(name, ".woff2"):
+		ct = "font/woff2"
+	case strings.HasSuffix(name, "-OFL.txt"):
+		ct = "text/plain; charset=utf-8"
+	default:
+		return nil, "", false
+	}
+	b, err := fonts.ReadFile("fonts/" + name)
+	if err != nil {
+		return nil, "", false
+	}
+	return b, ct, true
+}
+
 // Policy is the page's content security policy, on top of the exposure
 // route's sandbox: its own scripts and styles only, pictures from itself or
-// inline, connections to itself, and frames of the core's own (a custom
-// component's host).
+// inline, fonts from itself (the bundled ones), connections to itself, and
+// frames of the core's own (a custom component's host).
 const Policy = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+	"img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
 
 // componentJS is the custom component host's script (RFC HM §6, Amendment
 // 3), inlined into its document so the policy can name it by hash.
