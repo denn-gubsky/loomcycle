@@ -973,7 +973,7 @@ jobs:
           LOOMCYCLE_TEST_PG_VECTOR: "1"
         # Package before -run, so the SQL Memory step stays the one filter
         # TestCIFilter_CoversEveryPostgresTierTest reads.
-        run: go test -count=1 -timeout 600s ./internal/tools/builtin/ -run 'TestDocumentSearch_TenantResultsUnchangedByTheMigration|TestMemorySearch_DocumentsScopeOnPostgres'
+        run: go test -count=1 -timeout 600s ./internal/tools/builtin/ -run 'TestDocumentSearch_TenantResultsUnchangedByTheMigration|TestMemorySearch_DocumentsScopeOnPostgres|TestMemorySearch_DeletedChunksAreNeverReturnedOnPostgres'
 
       # SHUTDOWN PAUSE ACROSS REPLICAS (RFC ES F1). Boots two replicas on one
       # database, parks a run on the first by SIGTERM, and requires the second —
