@@ -190,7 +190,7 @@ func (d *Document) existingDocuments(ctx context.Context, key sqlmem.ScopeKey, i
 		for i, id := range batch {
 			args[i] = id
 		}
-		res, err := d.query(ctx, key, `SELECT id FROM documents WHERE id IN (`+placeholders(len(batch))+`)`, args...)
+		res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+placeholders(len(batch))+`)`, args...)
 		if err != nil {
 			return nil, err
 		}

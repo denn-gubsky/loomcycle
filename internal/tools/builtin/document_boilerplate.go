@@ -36,8 +36,8 @@ func (d *Document) boilerplateSpans(ctx context.Context, key sqlmem.ScopeKey, ro
 	if len(patterns) == 0 {
 		return nil, nil
 	}
-	res, err := d.query(ctx, key, `SELECT c.type FROM documents doc JOIN chunks c ON c.id = doc.root_chunk_id
-		WHERE doc.id = ?`, row.DocumentID)
+	res, err := d.query(ctx, key, `SELECT c.type FROM documents doc JOIN chunks c ON c.deleted_at IS NULL AND c.id = doc.root_chunk_id
+		WHERE doc.deleted_at IS NULL AND doc.id = ?`, row.DocumentID)
 	if err != nil {
 		return nil, err
 	}

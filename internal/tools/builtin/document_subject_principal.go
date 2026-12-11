@@ -256,9 +256,9 @@ func (d *Document) keepStoredPrincipal(ctx context.Context, key sqlmem.ScopeKey,
 // carrying a natural key. Point lookups only, since every body write asks.
 func (d *Document) isSubjectRootChunk(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (bool, error) {
 	res, err := d.query(ctx, key, `SELECT 1 FROM chunks c
-		  JOIN documents doc ON doc.id = c.document_id AND doc.root_chunk_id = c.id
+		  JOIN documents doc ON doc.deleted_at IS NULL AND doc.id = c.document_id AND doc.root_chunk_id = c.id
 		  JOIN chunk_memory_meta m ON m.chunk_id = c.id
-		 WHERE c.id = ? AND coalesce(m.natural_key, '') <> '' LIMIT 1`, chunkID)
+		 WHERE c.deleted_at IS NULL AND c.id = ? AND coalesce(m.natural_key, '') <> '' LIMIT 1`, chunkID)
 	if err != nil {
 		return false, err
 	}
@@ -325,8 +325,8 @@ func (d *Document) resolveSubjectRef(ctx context.Context, key sqlmem.ScopeKey, r
 	}
 	// A plain document (no key on its root), or a chunk below a root, is named but is
 	// not a subject.
-	if res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE id = ?
-		UNION ALL SELECT 1 FROM chunks WHERE id = ? LIMIT 1`, ref, ref); err != nil {
+	if res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ?
+		UNION ALL SELECT 1 FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, ref, ref); err != nil {
 		return subjectRoot{}, err
 	} else if len(res.Rows) > 0 {
 		return subjectRoot{}, ErrNotASubject
@@ -482,7 +482,7 @@ func (d *Document) SubjectsBoundTo(ctx context.Context, key sqlmem.ScopeKey, msc
 	res, err := d.query(ctx, key,
 		`SELECT m.natural_key, doc.id, doc.root_chunk_id FROM documents doc
 		   JOIN chunk_memory_meta m ON m.chunk_id = doc.root_chunk_id
-		  WHERE coalesce(m.natural_key, '') <> ''
+		  WHERE doc.deleted_at IS NULL AND coalesce(m.natural_key, '') <> ''
 		  ORDER BY m.natural_key`)
 	if err != nil {
 		return nil, err
