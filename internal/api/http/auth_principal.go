@@ -59,8 +59,22 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(authz.WithMode(r.Context(), authz.ModeCompat)))
 			return
 		}
+		// A source that sent too many wrong bearers is refused before its
+		// bearer is compared, a right one included (bearer_throttle.go).
+		presented := s.bearerSecretPresented(r, s.cfg().ResolvedAuth.Strict())
+		var src string
+		if presented {
+			src = s.clientSource(r)
+		}
+		if presented && s.BearerThrottled(src) {
+			writeBearerThrottled(w)
+			return
+		}
 		p, ui, ok := s.authenticateRequest(r)
 		if !ok {
+			if presented {
+				s.RecordBearerFailure(r.Context(), src)
+			}
 			// Opaque — never distinguish "unknown" from "expired" from
 			// "wrong" (no oracle). The server-side line is debug-level: one
 			// per rejected request is noise at info.

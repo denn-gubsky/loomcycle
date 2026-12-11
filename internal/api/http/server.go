@@ -94,6 +94,9 @@ type ProviderResolver interface {
 
 // Server holds dependencies and serves HTTP requests.
 type Server struct {
+	// bearerBlocks caches the sources the failed-bearer throttle blocked
+	// (bearer_throttle.go).
+	bearerBlocks bearerBlocks
 	// cfgHolder holds the current *Config behind an atomic pointer (RFC CK): every
 	// read goes through the s.cfg() accessor, so a runtime reload (POST
 	// /v1/_config/reload) can swap the whole config in one atomic Store and every
