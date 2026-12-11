@@ -199,6 +199,9 @@ func age(d *HumanDuration) time.Duration {
 // "any age" deletes everything eligible on the first sweep, and has to be
 // asked for with an explicit zero.
 func applyRetention(cfg *Config) error {
+	if err := validateDeletedRetention(cfg.Storage); err != nil {
+		return err
+	}
 	r := &cfg.Retention
 	for _, f := range r.families() {
 		switch f.mode {
@@ -245,6 +248,27 @@ func applyRetention(cfg *Config) error {
 	e.UsageDetailRetention = r.UsageDetail.MaxAge.Duration()
 	e.MemoryTraceMaxAge = r.Trace.MaxAge.Duration()
 	e.RetentionEnabled = r.Enabled
+	return nil
+}
+
+// DefaultDeletedRetentionDays is storage.deleted_retention_days when unset.
+const DefaultDeletedRetentionDays = 30
+
+// DeletedRetention is how long a deleted document or chunk stays restorable:
+// storage.deleted_retention_days, or 30 days when it is unset.
+func (s StorageConfig) DeletedRetention() time.Duration {
+	days := DefaultDeletedRetentionDays
+	if s.DeletedRetentionDays != nil {
+		days = *s.DeletedRetentionDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
+// validateDeletedRetention refuses a window outside 1 to 365 days at load.
+func validateDeletedRetention(s StorageConfig) error {
+	if d := s.DeletedRetentionDays; d != nil && (*d < 1 || *d > 365) {
+		return fmt.Errorf("storage.deleted_retention_days: %d is outside 1 to 365 (days a deleted document stays restorable; unset means %d)", *d, DefaultDeletedRetentionDays)
+	}
 	return nil
 }
 

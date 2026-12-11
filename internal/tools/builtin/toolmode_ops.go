@@ -60,6 +60,8 @@ var documentOpModes = map[string]opRead{
 	"query_documents":       readOp,
 	"graph_snapshot":        readOp,
 	"delete_document":       writeOp,
+	"restore_document":      writeOp,
+	"list_deleted":          readOp,
 	"set_path":              writeOp,
 	"copy_documents":        writeOp,
 	"move_documents":        writeOp,

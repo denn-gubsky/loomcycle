@@ -4240,6 +4240,8 @@ components:
             - query_documents
             - graph_snapshot
             - delete_document
+            - restore_document
+            - list_deleted
             - set_path
             - copy_documents
             - move_documents

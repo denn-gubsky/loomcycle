@@ -2618,6 +2618,12 @@ func cryptoPolicyForAgent(def config.AgentDef) tools.CryptoPolicyValue {
 	return tools.CryptoPolicyValue{Scopes: tools.EffectiveCryptoScopes(def.CryptoScopes)}
 }
 
+// restorePolicyForAgent is the restore grant of a run with no parent: its
+// agent's own restore_scopes, resolved (no default — unset grants no restore).
+func restorePolicyForAgent(def config.AgentDef) tools.RestorePolicyValue {
+	return tools.RestorePolicyValue{Scopes: tools.EffectiveRestoreScopes(def.RestoreScopes)}
+}
+
 // subAgentCryptoPolicy is a spawned child's Crypto grant: its own definition's
 // scopes narrowed to those its parent's run holds. Never wider than either.
 func subAgentCryptoPolicy(parent tools.CryptoPolicyValue, def config.AgentDef) tools.CryptoPolicyValue {

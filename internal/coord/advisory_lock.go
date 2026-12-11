@@ -209,6 +209,10 @@ var (
 	// directory. Its own key, apart from LockKeyEphemeralVolumeSweeper: the
 	// two sweeps share nothing, and a shared key lets one starve the other.
 	LockKeyWorkspaceSweeper int64
+	// LockKeyDeletedSweeper gates the removal of deleted documents and chunks past
+	// their retention window (RFC HW §3.4), so one replica per tick removes them.
+	// Its own key: it runs whether or not the opt-in retention sweeper does.
+	LockKeyDeletedSweeper int64
 )
 
 // TeamSubscriptionLockKey derives a team's subscription-sweep key from its
@@ -278,6 +282,7 @@ func init() {
 	LockKeyProjectionSweeper = fnvKey("projection_sweeper")
 	LockKeyNodeStatsSweeper = fnvKey("node_stats_sweeper")
 	LockKeyWorkspaceSweeper = fnvKey("workspace_sweeper")
+	LockKeyDeletedSweeper = fnvKey("deleted_sweeper")
 	LockKeyOntologyIdentityPass = fnvKey("ontology_identity_pass")
 }
 

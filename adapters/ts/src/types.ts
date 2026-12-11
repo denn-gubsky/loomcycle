@@ -2077,6 +2077,10 @@ export interface RunSpec {
      *  own `crypto_scopes` were narrowed to, and are narrowed to again on
      *  resume. Absent: the parent held none. */
     crypto_scopes?: string[];
+    /** The parent run's restore grant at spawn (RFC HW) — the ceiling the
+     *  child's own `restore_scopes` were narrowed to, and are narrowed to again
+     *  on resume. Absent: the parent held none. */
+    restore_scopes?: string[];
     /** The parent run's tool modes at spawn (e.g. `{ Document: "read" }`):
      *  read modes the child holds on top of its own `tool_modes`, and holds
      *  again on resume. Absent: the parent held none. */
@@ -5368,6 +5372,8 @@ export type DocumentToolInput = {
     | "query_documents"
     | "graph_snapshot"
     | "delete_document"
+    | "restore_document"
+    | "list_deleted"
     | "set_path"
     | "copy_documents"
     | "move_documents"
@@ -5537,7 +5543,8 @@ export type DocumentToolInput = {
   /** maintain_statement stale_evidence / relocate_evidence: the evidence row
    *  (its id from get_edge). */
   evidence_id?: string;
-  /** maintain_statement relocate_evidence: the chunk the row's quote is in now. */
+  /** maintain_statement relocate_evidence: the chunk the row's quote is in now.
+   *  restore_document: the top of a deleted chunk subtree to restore. */
   chunk_id?: string;
   /** link_chunks / propose_statement: the text the relation rests on. Each row
    *  names ONE source (chunk_id; session_id + event_seq; or scope + natural_key)
@@ -5656,6 +5663,9 @@ export type DocumentToolInput = {
   /** copy_documents / move_documents: true (the default) reports without
    *  writing. */
   dry_run?: boolean;
+  /** delete_document: remove at once instead of keeping the document
+   *  restorable for the retention window. The operator's, off-run only. */
+  purge?: boolean;
   /** move_documents: relations leaving the set refuse the move (`refuse`, the
    *  default) or are deleted with the source (`drop`). */
   dangling?: "refuse" | "drop";
@@ -7720,6 +7730,11 @@ export interface AgentDefOverlay {
    *  only. Held to the author's own grant; a sub-agent holds only what its
    *  parent run also holds. */
   crypto_scopes?: string[];
+  /** Document scopes a run of this agent may restore a deleted document in
+   *  (RFC HW): `agent` | `user` | `tenant`. Unset (or `["-*"]`) grants none.
+   *  Held to the author's own grant; a sub-agent holds only what its parent
+   *  run also holds. */
+  restore_scopes?: string[];
   /** Narrows a granted tool before its calls run. `read`: only its read
    *  operations, e.g. `{ Document: "read", Path: "read" }`. `no_delete`: every
    *  operation except the ones that delete stored data, e.g.

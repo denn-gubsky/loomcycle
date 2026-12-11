@@ -377,7 +377,7 @@ func (d *Document) resolveAnchor(ctx context.Context, key sqlmem.ScopeKey, mscop
 			// A concurrent resolver filed it first: drop ours through the normal
 			// delete (it has a Path name and a body) and answer with theirs — under
 			// the same read rule as any other holder.
-			_, _ = d.deleteDocument(ctx, key, mscope, docInput{ID: docID})
+			_, _ = d.deleteDocument(withHardRemoval(ctx), key, mscope, docInput{ID: docID})
 			if docID, rootID, status, err = d.documentByWorkKey(ctx, key, wk); err != nil || docID == "" {
 				return *r, nil
 			}
@@ -634,7 +634,7 @@ func (d *Document) reimportMD(ctx context.Context, key sqlmem.ScopeKey, mscope s
 			// The key could not be claimed — another process won it (the lock is per
 			// process), or a fault: drop the keyless copy rather than leave it beside
 			// the work.
-			_, _ = d.deleteDocument(ctx, key, mscope, docInput{ID: docID})
+			_, _ = d.deleteDocument(withHardRemoval(ctx), key, mscope, docInput{ID: docID})
 			return *r, nil
 		}
 		if err := d.assignAnchors(ctx, key, mscope, docID, rootID); err != nil {

@@ -112,6 +112,9 @@ var agentDefOverridability = map[string]overridability{
 	// following evaluation_scopes; a sub-agent's narrowing is the spawn
 	// invariant, not an override.
 	"CryptoScopes": notOverridable,
+	// The restore grant (RFC HW): authority to undo an owner's delete, so a run
+	// cannot set it, as for crypto_scopes.
+	"RestoreScopes": notOverridable,
 	// A read-only tool grant (RFC GL). A per-run override could only matter by
 	// removing a read mode, which widens what the run may change, so a caller
 	// may neither set nor clear it per run. The run's dispatcher is built from

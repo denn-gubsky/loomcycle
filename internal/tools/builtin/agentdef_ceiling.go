@@ -96,6 +96,7 @@ func (a *AgentDef) checkCapabilityCeiling(ctx context.Context, name string, def 
 		func() error { return ceilInterruption(ctx, def, base, held) },
 		func() error { return ceilEvaluation(ctx, def, base, held) },
 		func() error { return ceilCrypto(ctx, def, base, held) },
+		func() error { return ceilRestore(ctx, def, base, held) },
 		func() error { return ceilToolModes(ctx, def, base, held) },
 		func() error { return ceilGitRemote(ctx, def, base, held) },
 		func() error { return ceilWorkspace(ctx, def, base, held) },
@@ -442,6 +443,24 @@ func ceilCrypto(ctx context.Context, def mergedDef, base *mergedDef, held string
 		ceiling = scopeUnion(ceiling, tools.EffectiveCryptoScopes(base.CryptoScopes))
 	}
 	return subsetCeiling("crypto_scopes", eff, false, held, ceiling)
+}
+
+// ---- restore ----
+
+// ceilRestore holds restore_scopes to the author's own restore grant (RFC HW
+// §3.3). No default, as for crypto: unset or deny-all is within every ceiling,
+// and any scope named must be one the author's run holds (or the forked version
+// already had). A team's own agents pass through here too (gateNewDef).
+func ceilRestore(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	eff := tools.EffectiveRestoreScopes(def.RestoreScopes)
+	if len(eff) == 0 {
+		return nil
+	}
+	ceiling := tools.PolicyOf(ctx).Restore.Scopes
+	if base != nil {
+		ceiling = scopeUnion(ceiling, tools.EffectiveRestoreScopes(base.RestoreScopes))
+	}
+	return subsetCeiling("restore_scopes", eff, false, held, ceiling)
 }
 
 // ---- git remote ----

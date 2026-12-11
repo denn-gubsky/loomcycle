@@ -31,6 +31,8 @@ type runPolicySource struct {
 	CoreBlocks []config.CoreBlock
 	// Crypto is the run's key-scope grant.
 	Crypto tools.CryptoPolicyValue
+	// Restore is the run's restore grant (RFC HW).
+	Restore tools.RestorePolicyValue
 	// GitRemote, when set, is the run's Git network grant from outside its
 	// definition (a resumed sub-run's, narrowed again against its recorded
 	// parent). nil: its definition's git_remote (RFC FB).
@@ -132,6 +134,7 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		Skill:            tools.NarrowSkillsByACL(ctx, acl, s.skillPolicyForAgent(def)),
 		Evaluation:       evPolicy,
 		Crypto:           src.Crypto,
+		Restore:          src.Restore,
 		GitRemote:        gitRemoteOf(def, src.GitRemote),
 		Workspace:        workspaceOf(def, src.Workspace),
 		Webhooks:         webhooksOf(def, src.Webhooks),

@@ -494,6 +494,24 @@ func (b *boot) startRunSweepers() {
 	} else {
 		slog.Info("retention: sweeper disabled (retention.enabled is not true in the yaml, or no Store)")
 	}
+
+	// RFC HW: deleted documents and chunks past storage.deleted_retention_days
+	// are removed for good. On whenever documents are, apart from the opt-in
+	// sweeper above: it removes only what a caller already deleted, and keeping
+	// deleted data forever is its own risk. Same typed-nil discipline.
+	if documentTool != nil && sqlMemMgr != nil {
+		dCfg := retention.DeletedConfig{
+			Interval: cfg.Env.RetentionInterval,
+			Window:   cfg.Storage.DeletedRetention(),
+			Purger:   documentTool,
+			Scopes:   sqlMemMgr.DocPlane(),
+		}
+		if advisoryLock != nil {
+			dCfg.AdvisoryLock = advisoryLock
+			dCfg.AdvisoryLockKey = coord.LockKeyDeletedSweeper
+		}
+		goSupervised(bgCtx, "retention.deleted_sweeper", retention.NewDeletedSweeper(dCfg).Run)
+	}
 }
 
 // seedServerState seeds the token-budget tracker and the throughput

@@ -212,6 +212,20 @@ func (d *Document) guardTargets(ctx context.Context, key sqlmem.ScopeKey, op str
 			addOwn(id)
 		}
 	}
+	// restore_document names deleted rows, which the lookups above skip: its
+	// chunk's document, and the document a deleted name belonged to (RFC HW).
+	if op == "restore_document" {
+		if c := strings.TrimSpace(in.ChunkID); c != "" {
+			if res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE id = ? LIMIT 1`, c); err == nil && len(res.Rows) > 0 {
+				addOwn(asStr(res.Rows[0][0]))
+			}
+		}
+		if in.ID == "" && in.Path != "" {
+			if id, err := d.deletedDocByPath(ctx, key, in.Path); err == nil {
+				addOwn(id)
+			}
+		}
+	}
 	if nk := strings.TrimSpace(in.NaturalKey); nk != "" {
 		if res, err := d.query(ctx, key, `SELECT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id
 			  WHERE m.natural_key = ? LIMIT 1`, nk); err == nil && len(res.Rows) > 0 && len(res.Rows[0]) > 0 {
@@ -249,7 +263,7 @@ func ontologyWriteOp(op string) bool {
 	case "create_chunk", "upsert_chunk",
 		"update_chunk", "delete_chunk", "move_chunk", "reorder_chunk",
 		"supersede_chunk", "import_md", "import_canvas", "delete_document", "set_path",
-		"set_remote", "sync", "add_tags", "remove_tags", "define_type", "set_asset",
+		"set_remote", "sync", "add_tags", "remove_tags", "define_type", "set_asset", "restore_document",
 		"judge_fact", "classify", "mark_source":
 		return true
 	}
@@ -264,7 +278,7 @@ func documentReadOp(op string) bool {
 		"get_edges", "get_edge", "list_statements", "describe_ontology", ontologySignalsOp, "measure", "effective_policy", "memberships", "place", "query_chunks",
 		"list_tags", "list_types", "get_asset", "export_md", "export_canvas", "history",
 		"get_version", "diff", "backlinks", "search", "related", "unlinked_mentions",
-		"diff_remote", "get_annotation", "annotation_inputs", "list_annotations":
+		"diff_remote", "get_annotation", "annotation_inputs", "list_annotations", "list_deleted":
 		return true
 	}
 	return false

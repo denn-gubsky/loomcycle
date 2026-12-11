@@ -91,7 +91,9 @@ and examples, as `Document/<op>` — for example
 | `documents_summary` | title/type/status/colour for many documents in one call | `document_ids` or `under_path` |
 | `query_documents` | list documents filtered by path, type, status, tag, words in the title or creation time | — |
 | `graph_snapshot` | a whole scope's documents, chunk trees, relations and Path names as columns, paged by whole documents | — |
-| `delete_document` | delete a document, every chunk in it, and its path | `id` or `path` |
+| `delete_document` | delete a document, every chunk in it, and its path; recoverable until the operator's window ends (`purge: true`, operator only, removes it now) | `id` or `path` |
+| `restore_document` | bring back a deleted document, or one deleted chunk with its subtree, under the agent's `restore_scopes` | `id`, `path` or `chunk_id` |
+| `list_deleted` | what is deleted and still restorable, and until when, under the agent's `restore_scopes` | — |
 | `set_path` | give an existing document a (further) Path-tree name | `id`, `path` |
 | `find_duplicates` | the copies in a set of documents (same text, or same title without copy markers), each pointed at its original; `propose: true` files them for review | `document_ids` or `under_path` |
 | `mark_source` | say an imported document's source is `present`, `removed` or `trashed` (tags a gone one `source/removed`); an operator or a run granted statement methods | `id` or `path`, `status` |

@@ -24,6 +24,9 @@ import (
 var documentDeleteOps = map[string]bool{
 	"delete_document": true,
 	"delete_chunk":    true,
+	// Not a delete, but refused with them (RFC HW Q1): a run held to no_delete
+	// may not undo an owner's delete either, whatever its restore_scopes say.
+	"restore_document": true,
 }
 
 // documentInputDeletes classifies a decoded Document call. An op the tool does

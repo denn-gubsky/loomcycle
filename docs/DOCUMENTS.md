@@ -36,7 +36,7 @@ One tool, `Document`, gated by per-agent `tools: [Document]`. 15 ops:
 
 | group | ops |
 |-------|-----|
-| Document lifecycle | `create_document` (optional `path:` → a Path dirent), `get_document` (by `id` or `path`), `delete_document`, `copy_documents` (into another scope), `move_documents` (into another scope, ids kept) |
+| Document lifecycle | `create_document` (optional `path:` → a Path dirent), `get_document` (by `id` or `path`), `delete_document` (restorable for a window; see Deleting and restoring), `restore_document`, `list_deleted`, `copy_documents` (into another scope), `move_documents` (into another scope, ids kept) |
 | Chunk lifecycle | `create_chunk`, `get_chunk`, `update_chunk`, `delete_chunk`, `move_chunk` |
 | Edges | `link_chunks`, `unlink_chunks` |
 | Query | `query_chunks` |
@@ -108,6 +108,9 @@ the Memory tool keeps them behind the Document tool's checks:
   exactly as a missing key, and `list`, `search` and `recall` leave those rows
   out. This holds in a run, over MCP and gRPC, and on the off-run key routes and
   search. A caller whose set cannot deny anything sees no change.
+- Deleted chunks: `search` and `recall` leave out every hit on a deleted chunk,
+  for every caller, with one lookup per search that returns document hits (RFC
+  HW). The body row stays until the retention sweep, for a restore.
 
 ### Concurrency, hierarchy, querying
 
@@ -329,6 +332,38 @@ The delete paths were hardened so a cascade can't leave orphans (PR #540):
   transaction, so they're deleted **after** a successful commit (best-effort —
   an orphaned body is invisible dead K/V, an orphaned *row* would be visible,
   so SQL-first is the least-bad ordering).
+
+### Deleting and restoring (RFC HW)
+
+A delete can be undone for a while (RFC HW). `delete_document` and `delete_chunk` from a caller mark the rows deleted instead of removing them. Every read skips a deleted row. The rows stay restorable for `storage.deleted_retention_days` (default 30), and then a sweep removes them for good.
+
+What a delete does:
+
+- It marks the document and its chunks, or a chunk and the chunks under it. A chunk deleted earlier on its own keeps its own time.
+- It removes the document's Path names and records them on the document row, so another document may take a name meanwhile.
+- It moves the unique keys of the deleted chunks aside (`natural_key`, `identity_key`, `work_key`), so a new chunk may take a key meanwhile.
+- It drops the chunks' embeddings and derived search units, and takes their annotations out of the annotation index.
+- A fact derived from the deleted text keeps its quote and is marked source-gone. A relation that no live fact states any more ends. The delete records its time on both, so a restore can undo exactly those.
+- Bodies, revisions, tags, side rows and relations stay.
+
+`delete_document` with `purge: true` removes the document at once, as before. Only the operator may purge, and only off-run. The runtime's own removals (a move's source, ontology jobs, the annotation pass) also remove at once.
+
+`list_deleted` lists the deleted documents and the deleted chunk subtrees of live documents, each with `deleted_at`, `deleted_by` and `restorable_until`. `under_path` narrows it to documents that were named under a path.
+
+`restore_document` brings one delete back:
+
+- by `id`, or by the `path` the document had (with `id`, `path` is a new name to restore under);
+- or a chunk subtree by `chunk_id`, when its document is live and its parent is not deleted.
+
+It brings back only the rows that delete marked, and puts the names and keys back. If another document took a name, or another chunk took a key, the restore is refused and the refusal names it. Pass `path` to restore under another name. The bodies are re-embedded and the annotations re-indexed. Derived search units come back on the next `derive_units` pass. The relations the delete ended and the facts it marked source-gone come back, unless something else changed them since.
+
+Who may restore:
+
+- off-run: the scope's owner (the user, for the user scope), the tenant's operator, or the admin;
+- in a run: only an agent that holds the scope in `restore_scopes` (an AgentDef field: `agent`, `user`, `tenant`; unset grants none);
+- a run that holds `Document` in `read` or `no_delete` mode is refused, whatever its grant.
+
+Subject erasure is not affected: it drops the subject's whole SQL Memory database and user Memory, deleted rows included.
 
 ### Copying documents between scopes (`copy_documents`)
 
@@ -1450,7 +1485,7 @@ A tenant subject can stand for a user of the tenant: `person:ada-lovelace` is th
 - **Only an operator binds**: an admin (any tenant, with `?tenant=`) or a tenant operator in its own tenant, holding `write` on the subject's document (`forbidden` otherwise). A member token is refused on every transport. An agent cannot set, change or clear the field on any chunk through the Document or Memory tools (`principal_binding_operator_only`); a write that leaves the field out keeps the stored binding.
 - Other refusals: `subject_not_found`, `not_a_subject` (a document whose root carries no natural key), `invalid_request` (no subject), `unavailable` (no SQL Memory, or another binding in the scope is being written; retry).
 
-**What an erasure does with it.** `GET /v1/_erasure?subject=<user>` (and its gRPC and MCP twins) lists the tenant subjects bound to that user in `bound_subjects`, each `{document_id, natural_key, path}`, and counts them in `tier2_uncovered` as `subject_bindings`. A subject whose document the operator's access-control rules hide from reading is counted in `bound_subjects_withheld` and never named. A live `POST /v1/_erasure` clears each binding, so no row keeps the erased id, and keeps the subjects: deleting one would delete every statement and fact the tenant holds about that entity, which is the operator's call (`delete_document`, which announces `removed`). `retained.bound_subjects` says so, counting and never naming them, because the retained entries are copied into the audit record. After every other plane, `erased` goes to the tenant's `memory/subjects` channel for each subject; it names the subject and never the user. It is withheld, with the reason in `not_announced`, when the operator's rules hide part of the tenant's documents from reading.
+**What an erasure does with it.** `GET /v1/_erasure?subject=<user>` (and its gRPC and MCP twins) lists the tenant subjects bound to that user in `bound_subjects`, each `{document_id, natural_key, path}`, and counts them in `tier2_uncovered` as `subject_bindings`. A subject whose document the operator's access-control rules hide from reading is counted in `bound_subjects_withheld` and never named. A live `POST /v1/_erasure` clears each binding, so no row keeps the erased id, and keeps the subjects: deleting one would delete every statement and fact the tenant holds about that entity, which is the operator's call (`delete_document` with `purge: true`, which removes it at once and announces `removed`; without `purge` it stays restorable for the retention window). `retained.bound_subjects` says so, counting and never naming them, because the retained entries are copied into the audit record. After every other plane, `erased` goes to the tenant's `memory/subjects` channel for each subject; it names the subject and never the user. It is withheld, with the reason in `not_announced`, when the operator's rules hide part of the tenant's documents from reading.
 
 **Ontology releases.** Before it clears the bindings, the erasure redacts the person from the tenant's [ontology releases](#releases-rename-jobs-and-rollback-rfc-gq). Every release entry of a bound subject's ontology instance (matched by the registry key the instance recorded, or its chunk id) loses its name, text and fields. A release plan summary that names the person has each name replaced with `[erased]`. Both are counted in the report and the dry run as tier 2 `ontology_release_entries` and `ontology_release_summaries`. If the copies cannot be read or redacted, the bindings stay and the report says to run the erasure again. The instance entry in the ontology in force is not edited: `retained.ontology_releases` names what is left (that entry, and other entries that name the subject), so an operator retires or deletes it with a plan; otherwise the next release copies it again.
 
