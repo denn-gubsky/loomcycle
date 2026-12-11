@@ -12,7 +12,9 @@ import (
 // sweeper drops durable (agent/user) scopes idle longer than ScopeTTLMS. OFF by
 // default (ScopeTTLMS=0) because GC discards data — a scope that comes back
 // after the TTL has lost its tables. Run scopes are never GC'd (they drop at
-// run-end). The sweep reuses the per-tier fenced/owned drop, so it adds no new
+// run-end). Neither are the tenant scope and any scope with documents (F-8): a
+// scope is dropped whole, its document plane with it, and documents are not a
+// cache. The sweep reuses the per-tier fenced/owned drop, so it adds no new
 // trust surface; concurrent sweeps across replicas are safe (idempotent drops).
 
 const gcDefaultIntervalMS = 3600_000 // 1 hour
@@ -95,6 +97,14 @@ func (m *Manager) stopGC() {
 	if m.gcDone != nil {
 		<-m.gcDone
 		m.gcDone = nil
+	}
+}
+
+// logGCKept records how many idle scopes a sweep left alone because GC keeps
+// them (the tenant scope and every scope with documents, F-8).
+func logGCKept(sweep string, kept int) {
+	if kept > 0 {
+		slog.Info("sqlmem: GC kept the tenant scope and the scopes with documents", "sweep", sweep, "scopes", kept)
 	}
 }
 

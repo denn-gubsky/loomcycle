@@ -117,6 +117,10 @@ type Server struct {
 	aclModeFor func(tenant string) authz.Mode
 	// authConfigured reports whether auth is active (open-mode decision).
 	authConfigured func(context.Context) bool
+	// bearerThrottled / recordBearerFailure: the failed-bearer throttle
+	// (Config.BearerThrottled).
+	bearerThrottled     func(src string) bool
+	recordBearerFailure func(ctx context.Context, src string)
 
 	// Build identifiers (set at link time in main.go). Surfaced via
 	// Health(). Empty fallbacks are fine — adapters don't depend on
@@ -178,8 +182,15 @@ type Config struct {
 	// PrincipalResolver so gRPC shares HTTP's open-mode decision: when it
 	// returns false the interceptors pass through (dev). Nil → fall back to AuthToken != "".
 	AuthConfigured func(context.Context) bool
-	BuildCommit    string
-	BuildTime      string
+	// BearerThrottled and RecordBearerFailure are the failed-bearer throttle
+	// (ruling R10 of the 2026-12-06 re-grade, A-7), the HTTP server's own, so a
+	// source's wrong bearers count across both transports. BearerThrottled is
+	// asked before a bearer is resolved; RecordBearerFailure counts a wrong
+	// one. Both take the caller's address. Nil turns the throttle off.
+	BearerThrottled     func(src string) bool
+	RecordBearerFailure func(ctx context.Context, src string)
+	BuildCommit         string
+	BuildTime           string
 	// RunLive reports whether a run is in flight on this replica — HTTP's
 	// RunLive, which also sees team walks (they are not in the cancel
 	// registry). Used by GetRun. Nil → the cancel registry alone.
@@ -196,23 +207,25 @@ type Config struct {
 // (in cmd/loomcycle/main.go) and starts the listener.
 func New(cfg Config) *Server {
 	return &Server{
-		store:             cfg.Store,
-		cancelReg:         cfg.CancelReg,
-		connector:         cfg.Connector,
-		runner:            cfg.Runner,
-		limits:            cfg.Limits,
-		usageDetailSince:  cfg.UsageDetailSince,
-		liveRun:           cfg.RunLive,
-		queuePosition:     cfg.QueuePosition,
-		authToken:         cfg.AuthToken,
-		principalResolver: cfg.PrincipalResolver,
-		clientIP:          cfg.ClientIP,
-		aclMode:           cfg.ACLMode,
-		aclModeFor:        cfg.ACLModeFor,
-		authConfigured:    cfg.AuthConfigured,
-		buildCommit:       cfg.BuildCommit,
-		buildTime:         cfg.BuildTime,
-		startedAt:         time.Now(),
+		store:               cfg.Store,
+		cancelReg:           cfg.CancelReg,
+		connector:           cfg.Connector,
+		runner:              cfg.Runner,
+		limits:              cfg.Limits,
+		usageDetailSince:    cfg.UsageDetailSince,
+		liveRun:             cfg.RunLive,
+		queuePosition:       cfg.QueuePosition,
+		authToken:           cfg.AuthToken,
+		principalResolver:   cfg.PrincipalResolver,
+		clientIP:            cfg.ClientIP,
+		aclMode:             cfg.ACLMode,
+		aclModeFor:          cfg.ACLModeFor,
+		authConfigured:      cfg.AuthConfigured,
+		bearerThrottled:     cfg.BearerThrottled,
+		recordBearerFailure: cfg.RecordBearerFailure,
+		buildCommit:         cfg.BuildCommit,
+		buildTime:           cfg.BuildTime,
+		startedAt:           time.Now(),
 	}
 }
 
@@ -991,9 +1004,19 @@ func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "missing authorization header")
 	}
+	// A source that sent too many wrong bearers is refused before its bearer
+	// is resolved, a right one included (the HTTP server's throttle).
+	var src string
+	if ip := s.callerIP(ctx); ip != nil {
+		src = ip.String()
+	}
+	if s.bearerThrottled != nil && s.bearerThrottled(src) {
+		return nil, status.Error(codes.ResourceExhausted, "too many failed sign-ins from this address; try again later")
+	}
 	if s.principalResolver != nil {
 		p, ok := s.principalResolver(ctx, bearer)
 		if !ok {
+			s.countBearerFailure(ctx, src)
 			return nil, status.Error(codes.Unauthenticated, "invalid bearer token")
 		}
 		ctx = authz.WithTransport(authz.WithMode(ctx, s.modeFor(p.TenantID)), "grpc")
@@ -1004,9 +1027,18 @@ func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 	}
 	// Legacy-only fallback (no resolver wired — e.g. test harnesses).
 	if !auth.CompareBearer(bearer, s.authToken) {
+		s.countBearerFailure(ctx, src)
 		return nil, status.Error(codes.Unauthenticated, "invalid bearer token")
 	}
 	return withInboundTrace(authz.WithMode(ctx, authz.ModeCompat)), nil
+}
+
+// countBearerFailure counts one wrong bearer from src, when the throttle is
+// wired.
+func (s *Server) countBearerFailure(ctx context.Context, src string) {
+	if s.recordBearerFailure != nil {
+		s.recordBearerFailure(ctx, src)
+	}
 }
 
 // withInboundTrace reads the caller's traceparent/tracestate metadata into

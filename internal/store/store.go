@@ -1835,6 +1835,7 @@ type Store interface {
 	ChannelStore
 	AgentDefStore
 	SkillDefStore
+	OutboundWebhookDefStore
 	TeamDefStore
 	WebhookDeliveryStore
 	HookDefStore
@@ -6144,6 +6145,13 @@ type ChannelStats struct {
 // Protects against buggy agents accidentally rewinding delivery —
 // the cursor is monotonic by design.
 var ErrChannelCursorRegression = &ChannelError{Code: "cursor_regression", Msg: "channel: ack cursor older than committed"}
+
+// ErrChannelBusy is returned by a channel read that could not take its
+// place in the stream's order in time: a writer on the stream has been
+// committing for longer than the read may wait. Nothing was read and no
+// cursor moved; the same read can be made again later and loses nothing.
+// Postgres only (see internal/store/postgres/channel_stream_lock.go).
+var ErrChannelBusy = errors.New("channel: busy, a write on this channel is still committing; read again")
 
 // ErrChannelValueTooLarge is returned by ChannelPublish when a
 // payload exceeds the per-write byte cap (64 KB). Mirrors

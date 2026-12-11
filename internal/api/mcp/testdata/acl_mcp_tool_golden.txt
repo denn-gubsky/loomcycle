@@ -45,6 +45,7 @@ memorybackenddef	-	false
 no_such_tool	-	false
 ontology	substrate:tenant	false
 operatortokendef	substrate:tenant	false
+outboundwebhookdef	substrate:tenant	false
 path	-	false
 pause_runtime	-	false
 peek_channel	channel:read	false

@@ -2042,8 +2042,9 @@ func (d *Dispatcher) execute(ctx context.Context, name string, input json.RawMes
 		d.noteResult(name, input, r)
 		return r, nil
 	}
-	// tool_modes (RFC GL): a write to a tool this run holds in read mode is
-	// refused here, before the tool or the fallback runs, so nothing changes.
+	// tool_modes (RFC GL): a write to a tool this run holds in read mode, or a
+	// delete to one it holds in no_delete mode, is refused here, before the
+	// tool or the fallback runs, so nothing changes.
 	// Here and not in the loop, so it holds for every caller of the run's
 	// dispatcher: the model, a code-js agent's calls, a hook's, a tool's.
 	if r, refused := d.refuseToolMode(name, input); refused {

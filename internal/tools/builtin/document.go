@@ -4496,9 +4496,12 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 		return errFrom("update_chunk: "+err.Error(), err), nil
 	}
 	// The body is written last, still under the lease, so no later claim can come
-	// between the revision this update holds and the body it writes.
+	// between the revision this update holds and the body it writes. It is written
+	// without its embedding: the embed runs after the lease is released, below. An
+	// embed can outlast the lease (a cold local embedder), and a lapsed lease let a
+	// second update claim the next revision under this one (F-9).
 	if hasBody || hasFields {
-		if err := d.writeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields); err != nil {
+		if err := d.storeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields, "", nil, false); err != nil {
 			if uerr := d.undoChunkClaim(context.WithoutCancel(ctx), key, row, *in.Revision, hasTitle || hasType || hasStatus, prior); uerr != nil {
 				// No error text: it can carry SQL detail, and the body write's error
 				// is what the caller gets.
@@ -4532,15 +4535,20 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 			}
 		}
 	}
-	// The re-indexing below can take a while (a root rename re-embeds the whole
-	// document) and writes no revision-bound state, so it runs without the lease.
+	// The embedding and the re-indexing below can take a while (a cold embedder; a
+	// root rename re-embeds the whole document) and write no revision-bound state, so
+	// they run without the lease.
 	release()
-	if hasType && in.Type != row.Type && !hasBody && !hasFields && d.Embedder != nil {
+	if (hasBody || hasFields) && d.Embedder != nil {
+		// The body written above. reindexChunk reads the chunk's current body and
+		// re-derives after storing, so an update that landed meanwhile is not
+		// overwritten by this one's older vector: the last write wins.
+		d.reindexChunk(ctx, direntTenant(ctx), key, mscope, in.ID, effType)
+	} else if hasType && in.Type != row.Type && d.Embedder != nil {
 		// The type decides the content half of the chunk's index text (a mermaid chunk is
 		// indexed under its labels, an image under its description), so a type change
 		// with no body write re-indexes the chunk. Only the chunk: descendants' headers
-		// carry titles, never a type. A body write above already embedded under the new
-		// type.
+		// carry titles, never a type.
 		d.reindexChunk(ctx, direntTenant(ctx), key, mscope, in.ID, in.Type)
 	}
 	if _, has := present["title"]; has && in.Title != row.Title {
@@ -6064,6 +6072,11 @@ func (d *Document) reconcileNameLinks(ctx context.Context, key sqlmem.ScopeKey, 
 
 // --- ops: query ---
 
+// rawQueryChunksTimeout bounds a raw query_chunks statement (sql=), below the
+// runtime's own statement timeout: on SQLite a scope has one connection, so a
+// runaway statement stalls every Document op of the scope while it runs (F-10).
+const rawQueryChunksTimeout = 5 * time.Second
+
 func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docInput) (tools.Result, error) {
 	// Raw escape hatch: route the model's SELECT straight to SQL Memory (the
 	// validator gates it — read-only, no ATTACH/etc.).
@@ -6080,8 +6093,14 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 		if err != nil {
 			return errFrom("query_chunks: shadow the ontology's withheld chunks: "+err.Error(), err), nil
 		}
-		res, err := d.docSQL().QueryCappedShadowed(ctx, key, in.SQL, views)
+		qctx, cancel := context.WithTimeout(ctx, rawQueryChunksTimeout)
+		defer cancel()
+		res, err := d.docSQL().QueryCappedShadowed(qctx, key, in.SQL, views)
 		if err != nil {
+			if qctx.Err() != nil && ctx.Err() == nil {
+				return errValidation(fmt.Sprintf("query_chunks: the raw sql statement ran past its %s limit and was stopped", rawQueryChunksTimeout),
+					"Narrow the statement (a WHERE, a LIMIT, no unbounded recursion), or use query_chunks without sql."), nil
+			}
 			return docRawSQLFail("query_chunks: "+err.Error(), err), nil
 		}
 		return jsonResult(map[string]any{"columns": res.Columns, "rows": rawSQLRows(ctx, res.Rows), "truncated": res.Truncated})
