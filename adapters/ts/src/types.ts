@@ -2089,6 +2089,10 @@ export interface RunSpec {
      *  the child's own `git_remote` was narrowed to, and is narrowed to again
      *  on resume. Absent: the parent had none. */
     git_remote?: Array<'fetch' | 'push'>;
+    /** The parent run's outbound webhook grant at spawn (RFC HX): the names
+     *  the child's own `webhooks` was narrowed to, and is narrowed to again
+     *  on resume. Absent: the parent had none. */
+    webhooks?: string[];
     /** The parent run's workspace grant at spawn (RFC GW): what the child's
      *  own `workspace` was narrowed to, and is narrowed to again on resume.
      *  Absent: the parent had none. */
@@ -3029,7 +3033,7 @@ export interface OntologyRenameJobPlan {
   running?: OntologyJobStatus;
   notes?: string[];
   /** The job's kind. */
-  kind?: "class_rename" | "concept_retag" | "class_merge";
+  kind?: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** `concept_retag`: the tags the change moves, the topmost only; every tag
    *  equal to `from`, or under it, becomes `to` with the same rest. */
   tag_moves?: OntologyTagMove[];
@@ -3061,7 +3065,7 @@ export interface OntologyRenameCollision {
  *  concept re-tag. */
 export interface OntologyJobStatus {
   id: string;
-  kind: "class_rename" | "concept_retag" | "class_merge";
+  kind: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** The renamed or moved entry's chunk id; for a class merge, the merged class's. */
   entry: string;
   /** The old names (a class rename) or the old tags (a re-tag). */
@@ -7745,6 +7749,9 @@ export interface AgentDefOverlay {
    *  Held to the author's own grant; a sub-agent may perform an operation
    *  only when its parent run also may. */
   git_remote?: Array<'fetch' | 'push'>;
+  /** The outbound webhooks the agent's runs may call through the `Webhook`
+   *  tool (RFC HX): exact names, no patterns. Absent or empty: none. */
+  webhooks?: string[];
   /** The agent's workspace grant (RFC GW): which operations it may perform
    *  in a workspace, whether it may open workspaces of its own, and the least
    *  isolating engine it accepts. Unset = no workspace access. Held to the

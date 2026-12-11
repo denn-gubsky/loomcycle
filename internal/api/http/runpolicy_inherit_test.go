@@ -171,6 +171,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 		Interruption:          config.AgentInterruptionACL{Enabled: true, Kinds: []string{"question"}, MaxPending: 5},
 		CryptoScopes:          []string{"run", "user"},
 		GitRemote:             []string{"fetch", "push"},
+		Webhooks:              []string{"a", "b", "c"},
 		Workspace:             &config.AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Egress: []string{"pypi", "crm", "npm"}, Engine: "host"},
 		Compaction:            &config.Compaction{TargetPercentage: &target},
 		// Recall is granted by the setting, not listed in tools, and the
@@ -194,6 +195,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 		FanoutCap:         8,
 		Crypto:            tools.CryptoPolicyValue{Scopes: []string{"run"}},
 		GitRemote:         tools.GitRemotePolicyValue{Fetch: true},
+		Webhooks:          tools.WebhookGrant{Names: []string{"a", "b"}},
 		Workspace:         tools.WorkspacePolicyValue{Read: true, Exec: true, Egress: []string{"npm", "pypi"}, Engine: "container"},
 		EphemeralWritable: false, // read-only, which the child keeps
 		Compaction:        &config.Compaction{KeepLastN: &keep},
@@ -242,6 +244,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 	if !live.Hosts.NarrowOnly || live.FanoutCap != 2 || live.Interruption.Load().MaxPending != 1 ||
 		!slices.Equal(live.Crypto.Scopes, []string{"run"}) || live.EphemeralWritable ||
 		live.GitRemote != (tools.GitRemotePolicyValue{Fetch: true}) ||
+		!slices.Equal(live.Webhooks.Names, []string{"a", "b"}) ||
 		!reflect.DeepEqual(live.Workspace, tools.WorkspacePolicyValue{Read: true, Exec: true, Egress: []string{"pypi", "npm"}, Engine: "container"}) ||
 		live.Compaction == nil || live.Compaction.KeepLastN != nil ||
 		live.ACL == nil || !slices.Equal(live.ACLRemovedTools, []string{"Agent", "Recall"}) || len(live.Memory.AllowedScopes) != 0 {

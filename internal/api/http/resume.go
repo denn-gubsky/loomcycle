@@ -1335,6 +1335,23 @@ func resumedWorkspace(run store.Run, rec *spawnRecord, def config.AgentDef) *too
 	return &v
 }
 
+// resumedWebhooks is the outbound webhook grant a resumed run gets back (RFC
+// HX): a top-level run its definition's (nil: agentRunPolicy reads it), and a
+// sub-run its definition's narrowed again to its recorded parent's, as Inherit
+// narrowed it live. A sub-run with no record fails CLOSED with no webhook, as
+// resumedGitRemote does: its parent's grant is unknown, and its own
+// definition's is exactly the widening the narrowing prevents.
+func resumedWebhooks(run store.Run, rec *spawnRecord, def config.AgentDef) *tools.WebhookGrant {
+	if !isSubRun(run) {
+		return nil
+	}
+	v := tools.WebhookGrant{}
+	if rec != nil {
+		v = tools.NarrowWebhookGrant(tools.WebhookGrant{Names: rec.Webhooks}, tools.WebhookGrant{Names: def.Webhooks})
+	}
+	return &v
+}
+
 // recordedParentVolumes rebuilds the parent's volume policy a sub-run was
 // spawned under. Names, modes and defaults come from the record; each root is
 // resolved now, by the same lookup a fresh run uses, so the record can never
@@ -2307,6 +2324,7 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 		Crypto:            resumedCryptoPolicy(run, runCfg.Spawn, agentDef),
 		Restore:           resumedRestorePolicy(run, runCfg.Spawn, agentDef),
 		GitRemote:         resumedGitRemote(run, runCfg.Spawn, agentDef),
+		Webhooks:          resumedWebhooks(run, runCfg.Spawn, agentDef),
 		Workspace:         resumedWorkspace(run, runCfg.Spawn, agentDef),
 		// A sub-run's parent read modes again, so it and the children it
 		// spawns are held to them after a resume as they were live.

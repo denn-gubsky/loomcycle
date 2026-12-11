@@ -142,7 +142,7 @@ const agentDefDescription = `Author, fork, promote, retire, and inspect agent de
 	`produces the DERIVED layer of agent-authored versions. Tools may be NARROWED ` +
 	`on forks but never WIDENED — operator-blessed root is the permanent capability ceiling. ` +
 	`Every other grant is held to what you hold yourself: memory_scopes, sql_scopes, history_scope, ` +
-	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, restore_scopes, git_remote, workspace, skills and the *_def_scopes must be within ` +
+	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, restore_scopes, git_remote, workspace, webhooks, skills and the *_def_scopes must be within ` +
 	`your own (a fork may also keep what the forked version has). An unset memory_scopes or sql_scopes takes the ` +
 	`ordinary memory default; any other unset field is judged at its default (the operator's default volume, ` +
 	`the user's history, the question interruption kind, every skill), so set it explicitly when yours is narrower. ` +
@@ -1471,6 +1471,9 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := config.ValidateAgentWorkspace(ov.Workspace); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if err := config.ValidateAgentWebhooks(ov.Webhooks); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	// Left as written ("none" or "default") so a fork can tell "say nothing"
 	// from "ask for the default"; buildDefinition turns it into the stored
 	// form.
@@ -1882,6 +1885,12 @@ type mergedDef struct {
 	// content_sha256, held to the author's own grant by ceilWorkspace, and a
 	// fork that does not send it keeps its parent's.
 	Workspace *config.AgentWorkspace `json:"workspace,omitempty"`
+	// Webhooks names the outbound webhooks the agent's Webhook tool may call
+	// (config.AgentDef.Webhooks, RFC HX D7). Absent and [] both mean none.
+	// Authority, not content: excluded from content_sha256, held to the
+	// author's own grant by ceilWebhooks, and a fork that does not send it
+	// keeps its parent's.
+	Webhooks []string `json:"webhooks,omitempty"`
 	// StatementMethods is which methods a code-js agent may stamp on the
 	// relations it writes (config.AgentDef.StatementMethods). Absent and []
 	// both mean none. Authority, not content: excluded from content_sha256,
@@ -2148,6 +2157,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.Workspace != nil {
 		d.Workspace = ov.Workspace.Clone()
 	}
+	if ov.Webhooks != nil {
+		d.Webhooks = ov.Webhooks
+	}
 	if ov.StatementMethods != nil {
 		d.StatementMethods = ov.StatementMethods
 	}
@@ -2252,6 +2264,7 @@ var unhashedCapabilityTags = []string{
 	"tool_modes", // RFC GL: a read-only tool grant is authority, not content
 	"volume_def_scopes",
 	"volumes",
+	"webhooks",  // RFC HX D7: the outbound webhook grant is authority, not content
 	"workspace", // RFC GW: the workspace grant is authority, not content
 }
 
@@ -2371,6 +2384,9 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		// RFC GW: a fork of a static agent keeps its workspace grant, as it
 		// keeps its Git network grant.
 		Workspace: s.Workspace.Clone(),
+		// RFC HX: a fork of a static agent keeps the outbound webhooks the
+		// operator granted it, as it keeps its workspace grant.
+		Webhooks: s.Webhooks,
 		// A fork of a static code-js agent keeps the methods the operator let
 		// it stamp.
 		StatementMethods: s.StatementMethods,

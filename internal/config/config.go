@@ -2455,6 +2455,17 @@ type AgentDef struct {
 	// content: not part of content_sha256.
 	Workspace *AgentWorkspace `yaml:"workspace"`
 
+	// Webhooks names the outbound webhooks (OutboundWebhookDef, RFC HX) the
+	// agent's Webhook tool may call: exact names, no patterns, at most
+	// MaxAgentWebhooks, each one a webhook name could be. Absent and [] both
+	// mean none — default deny. Not the top-level `webhooks:`, which declares
+	// INBOUND webhooks.
+	//
+	// A sub-agent may call a webhook only when both it and its parent run
+	// may. Not per-run overridable. Authority, not content: not part of
+	// content_sha256.
+	Webhooks []string `yaml:"webhooks"`
+
 	// StatementMethods is which methods the agent may stamp on the document
 	// relations it writes: "rule" (code found it) and/or "extractor" (a
 	// model it drives found it). A run then names its method per write
@@ -6718,6 +6729,7 @@ func agentFromDiscovered(d *agents.Agent) AgentDef {
 		ToolModes:        d.ToolModes,
 		GitRemote:        d.GitRemote,
 		Workspace:        workspaceFromDiscovered(d.Workspace),
+		Webhooks:         d.Webhooks,
 		StatementMethods: d.StatementMethods,
 		// F14: an MD-declared `interruption:` block now flows to config
 		// (parity with channels) so it takes effect at runtime AND the
@@ -6973,6 +6985,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.Workspace != nil {
 		out.Workspace = override.Workspace.Clone()
+	}
+	if override.Webhooks != nil {
+		out.Webhooks = override.Webhooks
 	}
 	if override.HistoryScope != nil {
 		out.HistoryScope = override.HistoryScope
@@ -7271,7 +7286,8 @@ func looksLikeAnOverrideOnly(a AgentDef) bool {
 	}
 	return len(a.MemoryScopes) > 0 || len(a.SqlScopes) > 0 || len(a.HistoryScope) > 0 ||
 		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 || len(a.RestoreScopes) > 0 ||
-		len(a.GitRemote) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0
+		len(a.GitRemote) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0 ||
+		len(a.Webhooks) > 0
 }
 
 // sqlScopeNames renders validSqlScopes for an error message. Derived from the
@@ -7829,6 +7845,7 @@ func agentGateWarnings(name string, a AgentDef) []string {
 		w = append(w, fmt.Sprintf("agent %q: tools includes Channel but channels.publish and channels.subscribe are both empty — every Channel op will default-deny", name))
 	}
 	w = append(w, cryptoGateWarnings(name, a, has(CryptoToolName))...)
+	w = append(w, webhookGateWarnings(name, a, has(WebhookToolName))...)
 	// The def-authoring tools are each gated by a per-agent `*_def_scopes`
 	// capability list; an empty list default-denies EVERY op (checkScopeForName
 	// gates reads too, not just mutations), so a tool listed without its scope

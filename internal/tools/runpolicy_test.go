@@ -229,6 +229,20 @@ var narrowAtMost = map[string]struct {
 		widerChild:    RunPolicy{Workspace: WorkspacePolicyValue{Read: true, Write: true, Exec: true, Open: true}},
 		widerOfParent: RunPolicy{Workspace: WorkspacePolicyValue{Read: true, Engine: "container"}},
 	},
+	"Webhooks": {
+		// Zero is "no webhook", not "unbounded", as for Crypto.
+		atMost: func(c, p RunPolicy) bool {
+			for _, n := range c.Webhooks.Names {
+				if !p.Webhooks.Allows(n) {
+					return false
+				}
+			}
+			return true
+		},
+		wideOwn:       RunPolicy{Webhooks: WebhookGrant{Names: []string{"x", "a", "b", "c"}}},
+		widerChild:    RunPolicy{Webhooks: WebhookGrant{Names: []string{"a", "b"}}},
+		widerOfParent: RunPolicy{Webhooks: WebhookGrant{Names: []string{"a"}}},
+	},
 	"FanoutCap": {
 		// A capped parent's child is capped no wider (0 would hand the
 		// width to a by-name lookup); an uncapped parent bounds nothing.

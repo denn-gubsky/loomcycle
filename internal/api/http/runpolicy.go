@@ -41,6 +41,10 @@ type runPolicySource struct {
 	// definition (a resumed sub-run's, narrowed again against its recorded
 	// parent). nil: its definition's workspace (RFC GW).
 	Workspace *tools.WorkspacePolicyValue
+	// Webhooks, when set, is the run's outbound webhook grant from outside its
+	// definition (a resumed sub-run's, narrowed again against its recorded
+	// parent). nil: its definition's webhooks (RFC HX).
+	Webhooks *tools.WebhookGrant
 	// Compaction and Context are the run's resolved compaction and
 	// layered-context settings.
 	Compaction *config.Compaction
@@ -133,6 +137,7 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		Restore:          src.Restore,
 		GitRemote:        gitRemoteOf(def, src.GitRemote),
 		Workspace:        workspaceOf(def, src.Workspace),
+		Webhooks:         webhooksOf(def, src.Webhooks),
 		StatementMethods: statementMethodsOf(def),
 		Spawn:            config.CloneSpawn(def.Spawn),
 		OperatorAuthored: def.OperatorAuthored,
@@ -247,6 +252,15 @@ func workspaceOf(def config.AgentDef, given *tools.WorkspacePolicyValue) tools.W
 		return *given
 	}
 	return tools.WorkspaceFor(def.Workspace)
+}
+
+// webhooksOf is a run's outbound webhook grant (RFC HX D7): the one given
+// from outside its definition when there is one, else its definition's own.
+func webhooksOf(def config.AgentDef, given *tools.WebhookGrant) tools.WebhookGrant {
+	if given != nil {
+		return *given
+	}
+	return tools.WebhookGrant{Names: def.Webhooks}
 }
 
 // runDefineDeniedScopes is a run's sqlmem define narrowing (RFC HN D4): none

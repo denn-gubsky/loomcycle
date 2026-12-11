@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/codehook"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 )
 
 // wireSubstrateTools hands the server the substrate def tools that are not
@@ -152,6 +153,10 @@ func (b *boot) wireSubstrateTools() {
 		// would become a nil dereference.
 		outboundDef.Credentials = credEngine
 	}
+	// op=test sends through the Webhook tool's own sender (built in
+	// wireTools), so an operator's test is the request an agent's call makes.
+	outboundDef.Sender = b.webhookTool.Sender
+	b.outboundWebhookDefTool = outboundDef
 	srv.SetOutboundWebhookDefTool(outboundDef)
 
 	b.hookDefTool = hookDefTool
@@ -185,6 +190,17 @@ func (b *boot) wireAuth() {
 		b.oauthMgr.SetAudit(auditSink)
 		// RFC FB: every Git network operation.
 		b.gitTool.Audit = auditSink
+		recordWebhookOut := func(l webhookout.Line) {
+			_ = auditSink.Record(audit.Event{
+				Action: "webhook_out", TargetTenant: l.TenantID, TargetSubject: l.UserID,
+				WebhookOutRunID: l.RunID, WebhookOutName: l.Webhook, WebhookOutLevel: l.Level,
+				WebhookOutDefID: l.DefID, WebhookOutMode: l.Mode, WebhookOutDeliveryID: l.DeliveryID,
+				WebhookOutAttempt: l.Attempt, WebhookOutHost: l.Host, WebhookOutStatus: l.Status,
+				WebhookOutBytes: l.Bytes, WebhookOutDurationMS: l.DurationMS, WebhookOutRefused: l.Refused,
+			}) // best effort, as for egress: a sink that fails does not fail the call
+		}
+		b.webhookTool.Audit = recordWebhookOut
+		b.outboundWebhookDefTool.Audit = recordWebhookOut
 		b.workspaceTool.GitAudit = auditSink
 		// RFC GW P8: every workspace share, unshare and use through a share.
 		if b.workspaces != nil {

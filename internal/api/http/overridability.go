@@ -135,6 +135,7 @@ var agentDefOverridability = map[string]overridability{
 	// host, like the key and credential grants above. A sub-agent's narrowing
 	// is the spawn invariant, not an override.
 	"GitRemote":        notOverridable,
+	"Webhooks":         notOverridable,
 	"Channels":         notOverridable,
 	"MemoryRoots":      notOverridable,
 	"MemoryQuotaBytes": notOverridable,

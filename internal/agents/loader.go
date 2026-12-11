@@ -171,6 +171,10 @@ type Agent struct {
 	// GW). nil grants nothing. Authority, not content: not part of the
 	// content hash.
 	Workspace *AgentWorkspace
+	// Webhooks names the outbound webhooks the agent's Webhook tool may call
+	// (see config.AgentDef.Webhooks, RFC HX). Authority, not content: not
+	// part of the content hash.
+	Webhooks []string
 	// StatementMethods is which methods a code-js agent may stamp on the
 	// relations it writes (see config.AgentDef.StatementMethods). Authority,
 	// not content: not part of the content hash.
@@ -572,6 +576,7 @@ type frontmatter struct {
 	ShellCredentials      yaml.Node                  `yaml:"shell_credentials"` // removed (RFC GW P15): presence only
 	GitRemote             []string                   `yaml:"git_remote"`
 	Workspace             *AgentWorkspace            `yaml:"workspace"`
+	Webhooks              []string                   `yaml:"webhooks"`
 	StatementMethods      []string                   `yaml:"statement_methods"`
 	Interruption          AgentInterruptionACL       `yaml:"interruption"` // F14: round-trips like channels
 	SystemPromptFile      string                     `yaml:"system_prompt_file"`
@@ -668,6 +673,7 @@ func parseAgent(raw []byte) (*Agent, error) {
 	}
 	a.GitRemote = fm.GitRemote
 	a.Workspace = fm.Workspace
+	a.Webhooks = fm.Webhooks
 	a.StatementMethods = fm.StatementMethods
 	a.Interruption = fm.Interruption
 	a.SystemPromptFile = fm.SystemPromptFile
