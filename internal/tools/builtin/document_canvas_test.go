@@ -406,7 +406,7 @@ func assertCanvasDeleteCascade(t *testing.T, d *Document, ctx context.Context) {
 	}
 
 	// delete_chunk one leaf → only its layout row goes.
-	if _, dr := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, ids[0])); dr.IsError {
+	if _, dr := docExec(t, d, withHardRemoval(ctx), fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, ids[0])); dr.IsError {
 		t.Fatalf("delete_chunk: %s", dr.Text)
 	}
 	if n := countLayout(t, d, ctx, ids[:1]); n != 0 {
@@ -417,7 +417,7 @@ func assertCanvasDeleteCascade(t *testing.T, d *Document, ctx context.Context) {
 	}
 
 	// delete_document → the remaining layout row goes too.
-	if _, dr := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_document","scope":"user","id":%q}`, docID)); dr.IsError {
+	if _, dr := docExec(t, d, withHardRemoval(ctx), fmt.Sprintf(`{"op":"delete_document","scope":"user","id":%q}`, docID)); dr.IsError {
 		t.Fatalf("delete_document: %s", dr.Text)
 	}
 	if n := countLayout(t, d, ctx, ids); n != 0 {

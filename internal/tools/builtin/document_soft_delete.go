@@ -167,6 +167,16 @@ func (d *Document) softDeleteDocument(ctx context.Context, key sqlmem.ScopeKey, 
 		// row limit, and a chunk left live under a deleted document would still be
 		// found by every chunk-level read.
 		live := `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?`
+		// What the hard delete does for the facts and relations that rest on these
+		// chunks, done here too: a fact derived from their text keeps its quote and
+		// is marked source-gone, and a consolidator's relation no live fact states
+		// any more expires. A deleted chunk is not a source anyone can read.
+		if err := d.snapshotDerivedQuotes(ctx, txnID, `{col} IN (`+live+`)`, docID); err != nil {
+			return err
+		}
+		if err := d.expireUnsupportedRelations(ctx, key, txnID, "", `{col} IN (`+live+`)`, docID); err != nil {
+			return err
+		}
 		if err := d.execTxn(ctx, txnID, `UPDATE chunk_memory_meta SET deleted_natural_key = natural_key, natural_key = NULL
 			WHERE natural_key IS NOT NULL AND chunk_id IN (`+live+`)`, docID); err != nil {
 			return err
@@ -259,6 +269,24 @@ func (d *Document) softDeleteChunk(ctx context.Context, key sqlmem.ScopeKey, msc
 		if why != "" {
 			changed = why
 			return errOntologyChangedTxn
+		}
+		// As softDeleteDocument: facts derived from these chunks keep their quotes,
+		// and relations only they stated expire.
+		for _, batch := range batchIDs(ids, graphIDBatch) {
+			if len(batch) == 0 {
+				continue
+			}
+			args := make([]any, 0, len(batch))
+			for _, id := range batch {
+				args = append(args, id)
+			}
+			in := `{col} IN (` + placeholders(len(batch)) + `)`
+			if err := d.snapshotDerivedQuotes(ctx, txnID, in, args...); err != nil {
+				return err
+			}
+			if err := d.expireUnsupportedRelations(ctx, key, txnID, "", in, args...); err != nil {
+				return err
+			}
 		}
 		return d.markChunksDeleted(ctx, txnID, ids, now, actor)
 	})

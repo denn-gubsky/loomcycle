@@ -363,7 +363,7 @@ func (d *Document) expireUnsupportedRelations(ctx context.Context, key sqlmem.Sc
 		  AND id IN (SELECT ev.edge_id FROM chunk_edge_evidence ev WHERE ` + strings.ReplaceAll(inSet, "{col}", "ev.chunk_id") + `)
 		  AND NOT EXISTS (SELECT 1 FROM chunk_edge_evidence o WHERE o.edge_id = chunk_edges.id
 		        AND (o.chunk_id IS NULL OR (NOT (` + strings.ReplaceAll(inSet, "{col}", "o.chunk_id") + `)
-		             AND EXISTS (SELECT 1 FROM chunks c WHERE c.id = o.chunk_id)
+		             AND EXISTS (SELECT 1 FROM chunks c WHERE c.deleted_at IS NULL AND c.id = o.chunk_id)
 		             AND NOT EXISTS (SELECT 1 FROM chunk_memory_meta m WHERE m.chunk_id = o.chunk_id AND m.expired_at IS NOT NULL))))`
 	all := append(append([]any{time.Now().UnixNano(), except}, args...), args...)
 	if txnID != "" {

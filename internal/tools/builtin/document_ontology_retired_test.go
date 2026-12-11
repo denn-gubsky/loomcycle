@@ -53,7 +53,7 @@ func (f *retiredFixture) chunk(title string) string {
 	f.t.Helper()
 	read := f.read()
 	res, err := f.d.query(f.ctx, mustTenantKey(f.t, f.d, f.ctx),
-		`SELECT id FROM chunks WHERE document_id = ? AND title = ?`, read.DocumentID, title)
+		`SELECT id FROM chunks WHERE document_id = ? AND title = ? AND deleted_at IS NULL`, read.DocumentID, title)
 	if err != nil || len(res.Rows) != 1 {
 		f.t.Fatalf("chunk %q: %v %v", title, err, res)
 	}
