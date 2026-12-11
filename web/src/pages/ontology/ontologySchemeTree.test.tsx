@@ -537,8 +537,6 @@ describe("placement editing on the scheme tree", () => {
   const docs = (el: HTMLElement) => tree(el).querySelector(".onto-tree-docs") as HTMLElement;
   const docRow = (el: HTMLElement, title: string) =>
     Array.from(docs(el).querySelectorAll<HTMLElement>("li")).find((li) => li.querySelector(".onto-tree-doc-title")?.textContent === title)!;
-  const pick = async (el: HTMLElement, title: string) =>
-    click(docRow(el, title).querySelector<HTMLInputElement>('input[type="checkbox"]'));
   // outcomesFor answers a placements call with one outcome per change, dry or not.
   const outcomesFor = (outcome: (i: number) => { outcome: string; reason?: string; detail?: string }) =>
     (url: string, body?: Record<string, unknown>) => {
