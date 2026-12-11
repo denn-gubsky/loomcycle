@@ -364,12 +364,16 @@ func assertUnmergeResumes(t *testing.T, newFixture func(*testing.T) *conceptMerg
 		if got := f.liveOn(f.risk); !reflect.DeepEqual(got, []string{"Ruled off reporting→asserted"}) {
 			t.Errorf("live on Risk after the stopped rollback = %v, want the placements still on Reporting", got)
 		}
-		if _, err := f.d.releaseDocumentLease(f.ctx, f.key, ontologyRenameLeaseName, held); err != nil {
-			t.Fatal(err)
-		}
 		plan := f.rollbackPlan(rel.Seq)
 		if len(plan.Changes) != 1 || plan.Changes[0].Op != connector.OntologyPlanUnmerge {
 			t.Fatalf("planned again = %s, want the unmerge alone", diffJSON(plan.Changes))
+		}
+		// Applied again while the lease is still held, nothing is written: unavailable.
+		if _, err := f.d.ApplyOntologyRollback(f.ctx, rel.Seq, plan.Fingerprint); !errors.Is(err, connector.ErrOntologyPlanUnavailable) {
+			t.Fatalf("the unmerge alone with the lease held = %v, want unavailable", err)
+		}
+		if _, err := f.d.releaseDocumentLease(f.ctx, f.key, ontologyRenameLeaseName, held); err != nil {
+			t.Fatal(err)
 		}
 		if _, err := f.d.ApplyOntologyRollback(f.ctx, rel.Seq, plan.Fingerprint); err != nil {
 			t.Fatalf("second apply: %v", err)

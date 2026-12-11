@@ -692,6 +692,11 @@ func (d *Document) ApplyOntologyRollback(ctx context.Context, seq int64, planFin
 	// entries, so a rollback stopped here is planned again with them (and nothing else).
 	for _, um := range exp.unmerges {
 		st, err := d.runConceptUnmerge(ctx, key, mscope, um)
+		if err != nil && len(rep.Applied) == 0 {
+			// Nothing written yet (a rollback planned again holds its unmerges alone): the
+			// ontology job lease is busy, so it is the plan's unavailable, to try again.
+			return rep, connector.WithMessage(connector.ErrOntologyPlanUnavailable, err.Error()+"; nothing was changed, try again")
+		}
 		if err != nil {
 			return rep, fmt.Errorf("%w: applied %d writes of the rollback to release %d, then: %v; plan the rollback again to restore the placements",
 				ErrRollbackPartiallyApplied, len(rep.Applied), seq, err)
