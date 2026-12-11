@@ -654,6 +654,15 @@ func (w OutboundWebhook) BuildURL(values map[string]json.RawMessage) (base, quer
 			q.Set(name, v)
 			continue
 		}
+		// format already refused any other path value. The check is
+		// restated here, beside the write into the URL, so that what may
+		// enter a path segment is decided where the segment is filled.
+		if !outboundPathValueRe.MatchString(v) {
+			return "", "", fmt.Errorf("params.%s: not a path value", name)
+		}
+		if v == "." || v == ".." {
+			return "", "", fmt.Errorf("params.%s: not a path value", name)
+		}
 		for i := 3; i < len(segs); i++ {
 			if segs[i] == "{"+name+"}" {
 				segs[i] = v
