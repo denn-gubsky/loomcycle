@@ -897,7 +897,15 @@ paths:
         else retired; an entry removed since is added back under a new chunk id;
         a class rename is carried by the rename job, and refused as a whole when
         the job cannot carry it. Before each write the ontology must be what the
-        previous one left; a write by anyone else stops the rollback. A rollback
+        previous one left; a write by anyone else stops the rollback. A concept
+        merge recorded since the release is undone too (RFC HU P3): the plan
+        carries a fixed change of op `unmerge` per merge, and the apply runs a
+        `concept_unmerge` job (listed under `rename_jobs`) that re-lives the
+        placements the merge expired, expires their copies on the survivor, and
+        moves the restored tenant documents' tags back; a copy changed since
+        the merge is left as it is (`placements_changed_since`). The plan is
+        refused while such a merge is unfinished, or when a concept says
+        `@merged_into` with no merge of it recorded since the release. A rollback
         that applied takes a `rollback` release. `matches` says whether the
         content version in force is now the release's (it is not after an entry
         is added back, or a class renamed through the job keeps `@renamed_from`).
