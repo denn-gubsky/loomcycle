@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Compares .github/rulesets/main-protect.json with the live `main` ruleset and
+# Compares .github/rulesets/<name>.json with the live ruleset of that name and
 # exits 1 on any difference; `--export` prints the live ruleset in the file's
 # shape instead (redirect it over the file, keep the `_note` key).
+#
+#   scripts/ci/ruleset-check.sh [--export] [<name>]    (default: main-protect)
+#
+# A ruleset whose file is not in the repository yet is skipped with a note:
+# tags-protect (only admins create, move or delete tags) is made by the owner
+# in the GitHub settings first, then exported here.
 #
 # Both sides are reduced to the fields that decide behaviour (ids, timestamps
 # and links dropped) and sorted, so only a real change shows as drift.
@@ -10,8 +16,23 @@
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY:-denn-gubsky/loomcycle}"
-file="$(dirname "$0")/../../.github/rulesets/main-protect.json"
-name="main-protect"
+export_only=""
+if [ "${1:-}" = "--export" ]; then
+  export_only=1
+  shift
+fi
+name="${1:-main-protect}"
+case "$name" in
+*[!a-z0-9-]* | "")
+  echo "ruleset name '$name' must be lowercase letters, digits and -" >&2
+  exit 2
+  ;;
+esac
+file="$(dirname "$0")/../../.github/rulesets/$name.json"
+if [ -z "$export_only" ] && [ ! -f "$file" ]; then
+  echo "skip: .github/rulesets/$name.json is not in the repository yet. Create the ruleset in Settings -> Rules -> Rulesets, then export it: scripts/ci/ruleset-check.sh --export $name > .github/rulesets/$name.json"
+  exit 0
+fi
 
 norm='
   {name, target, enforcement, conditions, bypass_actors,
@@ -27,7 +48,7 @@ if [ -z "$id" ]; then
 fi
 live=$(gh api "repos/$repo/rulesets/$id" | jq -S "$norm")
 
-if [ "${1:-}" = "--export" ]; then
+if [ -n "$export_only" ]; then
   echo "$live"
   exit 0
 fi
@@ -45,8 +66,8 @@ if [ "$(jq '.bypass_actors == null' <<<"$live")" = "true" ]; then
   want=$(jq -S 'del(.bypass_actors)' <<<"$want")
 fi
 if [ "$live" != "$want" ]; then
-  echo "ruleset drift: live $name differs from .github/rulesets/main-protect.json" >&2
+  echo "ruleset drift: live $name differs from .github/rulesets/$name.json" >&2
   diff <(echo "$want") <(echo "$live") >&2 || true
   exit 1
 fi
-echo "ruleset $name matches .github/rulesets/main-protect.json"
+echo "ruleset $name matches .github/rulesets/$name.json"
