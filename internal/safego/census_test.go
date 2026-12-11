@@ -63,6 +63,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/store/storetest/device_gate.go":                   {1, "test support"},
 	"internal/store/storetest/oauth.go":                         {1, "test support"},
 	"internal/store/storetest/oidc_gate.go":                     {1, "test support"},
+	"internal/store/storetest/outbound_webhook_deliveries.go":   {1, "test support"},
 	"internal/store/storetest/passkeys_scim.go":                 {6, "test support"},
 	"internal/store/storetest/password_gate.go":                 {3, "test support"},
 	"internal/store/storetest/run_config_cas.go":                {1, "test support"},

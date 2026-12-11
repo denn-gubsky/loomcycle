@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -68,20 +70,22 @@ const outboundWebhookDefDescription = `Write the outbound webhooks this tenant's
 	`signing_secret ("$cred:<name>"), the params a caller may fill ({in: path|query, type, enum, pattern, max_length, required}), an optional ` +
 	`body_schema (a subset of JSON Schema), modes (call, send), timeout_ms, max_request_bytes, max_response_bytes, retries, send ` +
 	`{max_attempts, max_age_seconds}, rate_limit and enabled. ` +
-	`Operations: create, fork, get, list, promote, retire, delete, test. level is tenant (the default: every agent of the tenant granted the name) ` +
+	`Operations: create, fork, get, list, promote, retire, delete, test, deliveries. level is tenant (the default: every agent of the tenant granted the name) ` +
 	`or user with user_id (only runs for that user); a run resolves a name at its user's level first, then at tenant level. ` +
 	`Every credential it names, the signing secret included, must be restricted (allowed_urls) to URLs covering the url up to its first placeholder: a tenant credential ` +
 	`for a tenant-level definition, the user's or the tenant's for a user-level one. A literal secret is refused everywhere. ` +
 	`fork writes a new version from a whole new definition (or the parent's when none is given); create and fork promote the new version ` +
 	`unless promote is false. test sends one real request through a version (def_id, or the active version of name) with the params and body you give, ` +
 	`and returns the status and the response with every credential replaced: use it to check a definition before an agent relies on it. ` +
+	`deliveries lists the queued sends of one webhook (name, with level and user_id), newest first: each one's state (queued, delivered, failed, dead), ` +
+	`attempts, last status and last error, never its body. ` +
 	`Definitions are written by people and applications: no agent can call this. ` +
 	`Do NOT use it to receive deliveries — that is WebhookDef, the inbound direction.`
 
 const outboundWebhookDefInputSchema = `{
   "type": "object",
   "properties": {
-    "op":            {"type": "string", "enum": ["create","fork","get","list","promote","retire","delete","test"]},
+    "op":            {"type": "string", "enum": ["create","fork","get","list","promote","retire","delete","test","deliveries"]},
     "name":          {"type": "string", "description": "Webhook name (create/fork/list): a lowercase letter, then up to 62 lowercase letters, digits or -. The name an agent's webhooks grant lists."},
     "level":         {"type": "string", "enum": ["tenant","user"], "description": "The level the definition is owned at. Default tenant."},
     "user_id":       {"type": "string", "description": "With level user: the user the definition belongs to."},
@@ -92,7 +96,10 @@ const outboundWebhookDefInputSchema = `{
     "promote":       {"type": "boolean", "description": "create/fork: make the new version the active one. Default true."},
     "retired":       {"type": "boolean", "description": "retire: true retires the version, false brings it back."},
     "params":        {"type": "object", "description": "test: a value for each parameter the definition declares.", "additionalProperties": true},
-    "body":          {"description": "test: the JSON body to send."}
+    "body":          {"description": "test: the JSON body to send."},
+    "state":         {"type": "string", "enum": ["queued","delivered","failed","dead"], "description": "deliveries: only deliveries in this state."},
+    "limit":         {"type": "integer", "description": "deliveries: at most this many, newest first. Default 50, at most 200."},
+    "before":        {"type": "string", "description": "deliveries: the next_before of the previous page, to continue after it."}
   },
   "required": ["op"]
 }`
@@ -113,6 +120,9 @@ type outboundWebhookDefInput struct {
 	Retired     *bool                      `json:"retired,omitempty"`
 	Params      map[string]json.RawMessage `json:"params,omitempty"`
 	Body        json.RawMessage            `json:"body,omitempty"`
+	State       string                     `json:"state,omitempty"`
+	Limit       int                        `json:"limit,omitempty"`
+	Before      string                     `json:"before,omitempty"`
 }
 
 // Name implements tools.Tool.
@@ -169,10 +179,12 @@ func (o *OutboundWebhookDef) Execute(ctx context.Context, raw json.RawMessage) (
 		return o.execDelete(ctx, tenant, in), nil
 	case "test":
 		return o.execTest(ctx, tenant, in), nil
+	case "deliveries":
+		return o.execDeliveries(ctx, tenant, in), nil
 	case "":
 		return errResult("missing required field: op"), nil
 	}
-	return errResult(fmt.Sprintf("unknown op %q (must be one of: create, fork, get, list, promote, retire, delete, test)", in.Op)), nil
+	return errResult(fmt.Sprintf("unknown op %q (must be one of: create, fork, get, list, promote, retire, delete, test, deliveries)", in.Op)), nil
 }
 
 // key reads the level and name an op addresses.
@@ -579,6 +591,53 @@ func (o *OutboundWebhookDef) execTest(ctx context.Context, tenant string, in out
 		out["truncated"] = true
 	}
 	return outboundWebhookResult(out)
+}
+
+// execDeliveries lists the queued sends of one webhook, for its operator:
+// how each is doing, and never a body or a parameter (they are the agent's
+// data, and may be a person's).
+func (o *OutboundWebhookDef) execDeliveries(ctx context.Context, tenant string, in outboundWebhookDefInput) tools.Result {
+	key, err := in.key("deliveries", tenant)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	if in.Name == "" {
+		return errResult("deliveries: missing required field: name")
+	}
+	limit := in.Limit
+	switch {
+	case limit <= 0:
+		limit = 50
+	case limit > 200:
+		limit = 200
+	}
+	f := store.OutboundDeliveryFilter{Scope: key.Scope, ScopeID: key.ScopeID, Name: key.Name, State: in.State}
+	if in.Before != "" {
+		// "<unix nanos>.<delivery id>", as next_before is written below.
+		ns, id, ok := strings.Cut(in.Before, ".")
+		n, perr := strconv.ParseInt(ns, 10, 64)
+		if !ok || perr != nil || id == "" {
+			return errResult("deliveries: before is not a next_before this op returned")
+		}
+		f.BeforeCreatedAt, f.BeforeID = time.Unix(0, n), id
+	}
+	rows, err := o.Store.OutboundDeliveryList(ctx, tenant, f, limit)
+	if err != nil {
+		return errResult(fmt.Sprintf("deliveries: %s", err))
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, d := range rows {
+		v := webhookDeliveryView(d)
+		v["mode"], v["def_id"], v["run_id"] = d.Mode, d.DefID, d.RunID
+		out = append(out, v)
+	}
+	res := map[string]any{"name": key.Name, "level": key.Scope, "user_id": key.ScopeID, "deliveries": out}
+	if len(rows) == limit {
+		last := rows[len(rows)-1]
+		res["next_before"] = fmt.Sprintf("%d.%s", last.CreatedAt.UnixNano(), last.DeliveryID)
+	}
+	r, _ := okJSONCount(res, len(out))
+	return r
 }
 
 func (o *OutboundWebhookDef) audit(l webhookout.Line) {

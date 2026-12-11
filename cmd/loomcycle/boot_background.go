@@ -374,6 +374,13 @@ func (b *boot) startRunSweepers() {
 		goSupervised(bgCtx, "channelhooks.worker", srv.NewChannelHookWorker(hookOwner, channelScheduler, interruptionTool).Run)
 	}
 
+	// Outbound webhooks (RFC HX): the outbox that makes queued sends. Every
+	// replica runs one; per-delivery leases share the work, and with nothing
+	// queued it only polls.
+	if b.webhookOutbox != nil && storeIface != nil {
+		goSupervised(bgCtx, "webhookout.outbox", b.webhookOutbox.Run)
+	}
+
 	// RFC DI D5: discard configured runs (drafts) older than their TTL. Each
 	// discard is one guarded transaction, so every replica may run it without
 	// a lock; LOOMCYCLE_CONFIGURED_RUN_TTL_MS=0 turns it off.

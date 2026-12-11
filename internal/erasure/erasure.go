@@ -811,6 +811,11 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 	} else {
 		rep.Tier2.set("interrupts", int64(len(ints)))
 	}
+	if n, err := s.Store.OutboundDeliveryCountForUser(ctx, tenant, subject); err != nil {
+		fail(outboundDeliveryPlane, err)
+	} else {
+		rep.Tier2.set(outboundDeliveryPlane, int64(n))
+	}
 	if agg, err := s.Store.UsageReport(ctx, store.UsageQuery{
 		TenantID: tenant, GroupBy: []store.UsageDimension{store.UsageByUser},
 	}); err != nil {
@@ -911,7 +916,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	for _, plane := range append([]string{
 		"chats", "memory_rows", "path_entries", templatesPlane, fileProvenancePlane,
 		"acl_memberships", "acl_bindings", "acl_token_bindings",
-		"credentials", "token_limits", "usage_carry", "interrupts",
+		"credentials", "token_limits", "usage_carry", "interrupts", outboundDeliveryPlane,
 	}, store.AuthSubjectFamilies()...) {
 		res.Deleted[plane] = 0
 	}
@@ -1082,6 +1087,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	} else {
 		res.Deleted["interrupts"] = n
 	}
+	s.eraseOutboundDeliveries(ctx, tenant, subject, req.DryRun, &res, fail)
 
 	// ---- tier 1, chats excepted ----
 	if req.DryRun {

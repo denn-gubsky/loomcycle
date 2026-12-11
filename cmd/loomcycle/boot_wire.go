@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -201,6 +202,24 @@ func (b *boot) wireCredentials() {
 	webhookSender.Register = registerSecret
 	b.webhookTool.Store = storeIface
 	b.webhookTool.Sender = webhookSender
+	// One limiter for calls and queued sends, so a webhook's rate_limit is
+	// one allowance per replica however it is used.
+	webhookLimiter := &webhookout.Limiter{}
+	b.webhookTool.Limiter = webhookLimiter
+	b.webhookTool.MaxPending = func() int { return cfg.OutboundWebhooks.Resolved().MaxPendingPerTenant }
+	// The outbox that makes queued sends. Every replica runs one: rows are
+	// shared by lease, so no lock and no leader.
+	b.webhookOutbox = webhookout.NewOutbox(webhookout.OutboxConfig{
+		Store: storeIface, Sender: webhookSender, Limiter: webhookLimiter,
+		Retention: time.Duration(cfg.OutboundWebhooks.Resolved().DeliveredRetentionDays) * 24 * time.Hour,
+		Jitter:    func() float64 { return 0.8 + 0.4*rand.Float64() },
+		Audit: func(l webhookout.Line) {
+			if b.webhookOutAudit != nil {
+				b.webhookOutAudit(l)
+			}
+		},
+	})
+	b.webhookTool.Kick = b.webhookOutbox.Kick
 	// A volume created from a git source (RFC EJ): off unless the operator
 	// lists the hosts. The credential a clone names is resolved for the run,
 	// and only when it is restricted to URLs covering the clone's.
