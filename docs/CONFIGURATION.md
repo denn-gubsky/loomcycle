@@ -1751,6 +1751,25 @@ acl_bindings:
 - **The rest of the scope.** A member denied part of the tenant document scope loses the ops that read the scope without naming a document (`graph_recall`, `list_facts`, `query_chunks`, `backlinks`, `related`, …) on the whole scope, as with any partial deny; `search`, `query_documents` and Path `ls` leave the denied documents out instead. `query_chunks` with a `document_id` and no `sql` (a document's chunk list, as the document viewer loads it) names its document, so it is asked about that document as `get_document` is: it opens for a readable document and is refused for a denied one.
 - **Reading it.** To a caller who may read lists, explain lists the bindings an exemption took off the subject as `exempted_bindings`, each with the group that exempted it, and shows each applied binding's `except_groups`; any other caller (a member explaining themself) gets the same decision without either, since the names say who may pass the deny. `simulate` takes `except_groups` on a draft binding and holds it to the allow-rule refusals a write gets (`exemption_on_allow_list`, `list_has_exemptions`); a name no group has is not refused there, and exempts nobody in the answer. The bindings list and a snapshot carry `except_groups`, and the audit record of a binding write (`binding_written`) names them. A binding with none has no `except_groups` key.
 
+#### Which agents a run may spawn (`spawn agent:`)
+
+A run that holds the `Agent` tool may spawn any registered agent. The child runs with its own definition's tools, memory, skills and definition rights, which may be wider than its parent's. It takes from the parent, as a narrowing, only the host list, crypto scopes, git remote, workspace, tool modes, fan-out limit and access rules, and the volumes when the parent has any. So an agent that reads untrusted text (the `chat` bundle reads the web) can reach every stronger agent you register.
+
+The bound is an access rule. `spawn agent:<child>` is asked before each child starts, in every mode (`compat` honours an explicit deny). A rule's `when.agent` names the parent:
+
+```yaml
+acls:
+  chat-spawn:
+    description: The chat agents spawn no other agent
+    rules:
+      - { effect: deny, actions: [spawn], resources: ["agent:*"], when: { agent: "chat/*" } }
+acl_bindings:
+  - { acl: chat-spawn, tenant_wide: true, tenant: acme }
+```
+
+- **Deny only what they must not reach** with a narrower resource, for example `agent:agent/**` for the `agent-teams` bundle's agents. An allow cannot carve an exception out of a deny: an explicit deny always wins.
+- **A rule binds a caller.** Bind the list tenant-wide, or to the users and groups whose runs it should hold. The rules of the caller who started a run bind every sub-agent in its tree. Open mode has no caller, so no rule applies there: set a token.
+
 ### Audit trail
 
 Every audit record — token mints and revocations, sign-ins and gate management, approvals and links, ACL denials and edits, erasures, run-tree deletes, statement rulings, crypto and git operations, directory lookups, document moves — goes to one sink: a **store-backed stream**, the JSONL file of `LOOMCYCLE_AUDIT_LOG_PATH`, or both. SQL Memory's per-statement records go to the file only.
