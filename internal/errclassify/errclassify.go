@@ -201,6 +201,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			nil,
 		), true
 
+	case errors.Is(err, store.ErrChannelBusy):
+		return transient(
+			"A write on this channel is still committing, so the read could not run yet. Nothing was read and no cursor moved; read again.",
+			nil,
+		), true
+
 	case errors.Is(err, context.DeadlineExceeded):
 		return transient(
 			"The operation exceeded its time budget before completing. Retrying may succeed, particularly with a smaller request.",
