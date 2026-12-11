@@ -126,6 +126,10 @@ type Store struct {
 	// replace it.
 	nowFn func() time.Time
 
+	// channelReadLockTimeout overrides the package's channelReadLockTimeout
+	// (see channel_stream_lock.go); zero means the default. Only tests set it.
+	channelReadLockTimeout time.Duration
+
 	// closeOnce guards the Close() idempotency contract.
 	closeOnce sync.Once
 }
@@ -6262,10 +6266,14 @@ func (s *Store) MemoryCursorReleaseByOwner(ctx context.Context, owner string) (i
 // GREATEST does the clamp that the Go code used to: a caller-supplied
 // visible_at in the future is a DEFERRED publish and is honoured as
 // given (it is the caller's schedule, not a clock reading), while an
-// unset or already-past value collapses to the server's NOW(). Doing it
+// unset or already-past value collapses to the server's clock. Doing it
 // in SQL is what keeps the immediate case off the caller's clock — a
 // Go-side comparison would need a client-clock `now` to compare against
 // and would reintroduce the straddle it is meant to remove.
+//
+// The server clock is read with clock_timestamp() after the stream lock,
+// not NOW(): see channel_stream_lock.go for why a stamp taken at the
+// transaction's start could commit behind a reader's cursor.
 func (s *Store) ChannelPublish(ctx context.Context, msg store.ChannelMessage, maxMessages int) (string, int, error) {
 	now := s.now().UTC()
 	msg.ID = store.MintChannelMessageID(now)
@@ -6303,10 +6311,13 @@ func (s *Store) ChannelPublish(ctx context.Context, msg store.ChannelMessage, ma
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if err := lockChannelStreamForWrite(ctx, tx, msg.TenantID, msg.Channel, msg.Scope, msg.ScopeID); err != nil {
+		return "", 0, fmt.Errorf("channel publish lock: %w", err)
+	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO channel_messages (id, channel, scope, scope_id, payload, published_at, expires_at, visible_at, published_by_user_id, tenant_id,
 		                               origin, hook_tenant, requested_visible_at)
-		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, GREATEST(NOW(), COALESCE($8::timestamptz, NOW())), $9, $10, $11, $12, $13)`,
+		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, GREATEST(clock_timestamp(), COALESCE($8::timestamptz, clock_timestamp())), $9, $10, $11, $12, $13)`,
 		msg.ID, msg.Channel, string(msg.Scope), msg.ScopeID, string(msg.Payload),
 		now, expiresAt, visibleAt, publishedByUserID, msg.TenantID,
 		msg.Origin, nullIfEmpty(msg.HookTenant), timeOrNil(msg.RequestedVisibleAt),
@@ -6410,6 +6421,9 @@ func (s *Store) ChannelPeek(ctx context.Context, tenantID, channel string, scope
 // on to the next held messages instead of double-releasing.
 //
 // The UPDATE re-states the held predicate for the same reason.
+//
+// The release instant is clock_timestamp() under the stream lock, not NOW():
+// see channel_stream_lock.go.
 func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID string, count int) ([]string, int, error) {
 	if count <= 0 {
 		count = 1
@@ -6425,6 +6439,10 @@ func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, sc
 		return nil, 0, fmt.Errorf("channel release begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := lockChannelStreamForWrite(ctx, tx, tenantID, channel, scope, scopeID); err != nil {
+		return nil, 0, fmt.Errorf("channel release lock: %w", err)
+	}
 
 	rows, err := tx.Query(ctx,
 		`SELECT id FROM channel_messages
@@ -6454,7 +6472,7 @@ func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, sc
 
 	for _, id := range ids {
 		if _, err := tx.Exec(ctx,
-			`UPDATE channel_messages SET visible_at = NOW() WHERE id = $1 AND visible_at = $2`,
+			`UPDATE channel_messages SET visible_at = clock_timestamp() WHERE id = $1 AND visible_at = $2`,
 			id, held); err != nil {
 			return nil, 0, fmt.Errorf("channel release update: %w", err)
 		}
@@ -6634,6 +6652,10 @@ func (s *Store) backfillContentSHA256(ctx context.Context, table string, signFn 
 // disagree about whether the same message is visible; the database is
 // the one clock every replica already shares. See ChannelPublish for the
 // write half.
+//
+// The read runs under the exclusive lock of each stream it reads, so it never
+// returns a position past a writer still committing; see
+// channel_stream_lock.go.
 func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fromCursor string, limit int) ([]store.ChannelMessage, string, error) {
 	tenantID, channel, scope, scopeID := key.TenantID, key.Channel, key.Scope, key.ScopeID
 	own, shared := store.ChannelReadTenants(tenantID, scope)
@@ -6653,46 +6675,46 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 		}
 	}
 
-	// Retry Query on transient connection-acquire errors so a
-	// launch-storm subscriber doesn't read empty + wake the
-	// readWithRetry bounded-retry path unnecessarily. Once Query
-	// returns rows, the connection is pinned for the iteration.
-	var rows pgx.Rows
-	if err := retryOnTransientConn(ctx, func() error {
-		var qErr error
-		if fromOldest {
-			rows, qErr = s.pool.Query(ctx,
-				`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
-				 FROM channel_messages
-				 WHERE tenant_id IN ($5, $6) AND channel = $1 AND scope = $2 AND scope_id = $3
-				   AND visible_at <= NOW()
-				   AND (expires_at IS NULL OR expires_at > NOW())
-				 ORDER BY visible_at ASC, id ASC
-				 LIMIT $4`,
-				channel, string(scope), scopeID, limit, own, shared)
-		} else {
-			// With ownFromStart the cursor bounds the operator layer only
-			// (own, $7, is then a tenant, never the operator's "").
-			after := `(visible_at > $4 OR (visible_at = $4 AND id > $5))`
-			if ownFromStart {
-				after = `(tenant_id = $7 OR ` + after + `)`
-			}
-			rows, qErr = s.pool.Query(ctx,
-				`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
-				 FROM channel_messages
-				 WHERE tenant_id IN ($7, $8) AND channel = $1 AND scope = $2 AND scope_id = $3
-				   AND visible_at <= NOW()
-				   AND (expires_at IS NULL OR expires_at > NOW())
-				   AND `+after+`
-				 ORDER BY visible_at ASC, id ASC
-				 LIMIT $6`,
-				channel, string(scope), scopeID,
-				cursorVisibleAt.UTC(), cursorMsgID, limit, own, shared)
+	// queryChannelStreamsLocked retries transient connection-acquire errors
+	// so a launch-storm subscriber doesn't read empty + wake the
+	// readWithRetry bounded-retry path unnecessarily.
+	var (
+		rows pgx.Rows
+		done func() error
+	)
+	if fromOldest {
+		rows, done, err = s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
+			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+			 FROM channel_messages
+			 WHERE tenant_id IN ($5, $6) AND channel = $1 AND scope = $2 AND scope_id = $3
+			   AND visible_at <= NOW()
+			   AND (expires_at IS NULL OR expires_at > NOW())
+			 ORDER BY visible_at ASC, id ASC
+			 LIMIT $4`,
+			channel, string(scope), scopeID, limit, own, shared)
+	} else {
+		// With ownFromStart the cursor bounds the operator layer only
+		// (own, $7, is then a tenant, never the operator's "").
+		after := `(visible_at > $4 OR (visible_at = $4 AND id > $5))`
+		if ownFromStart {
+			after = `(tenant_id = $7 OR ` + after + `)`
 		}
-		return qErr
-	}); err != nil {
+		rows, done, err = s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
+			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+			 FROM channel_messages
+			 WHERE tenant_id IN ($7, $8) AND channel = $1 AND scope = $2 AND scope_id = $3
+			   AND visible_at <= NOW()
+			   AND (expires_at IS NULL OR expires_at > NOW())
+			   AND `+after+`
+			 ORDER BY visible_at ASC, id ASC
+			 LIMIT $6`,
+			channel, string(scope), scopeID,
+			cursorVisibleAt.UTC(), cursorMsgID, limit, own, shared)
+	}
+	if err != nil {
 		return nil, "", fmt.Errorf("channel read: %w", err)
 	}
+	defer func() { _ = done() }()
 	defer rows.Close()
 
 	var msgs []store.ChannelMessage
@@ -6733,6 +6755,10 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", fmt.Errorf("channel read rows: %w", err)
+	}
+	rows.Close()
+	if err := done(); err != nil {
+		return nil, "", fmt.Errorf("channel read: %w", err)
 	}
 	var nextCursor string
 	if lastID != "" {
@@ -6881,7 +6907,9 @@ func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string,
 		id        string
 		visibleAt time.Time
 	)
-	err := s.pool.QueryRow(ctx,
+	// Under the read lock like channelRead: a tail taken past a writer still
+	// committing would start a listener after a message it should get.
+	rows, done, err := s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
 		`SELECT id, visible_at FROM channel_messages
 		  WHERE tenant_id IN ($4, $5) AND channel = $1 AND scope = $2 AND scope_id = $3
 		    AND visible_at <= NOW()
@@ -6889,12 +6917,26 @@ func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string,
 		  ORDER BY visible_at DESC, id DESC
 		  LIMIT 1`,
 		channel, string(scope), scopeID, own, shared,
-	).Scan(&id, &visibleAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+	)
+	if err != nil {
+		return "", fmt.Errorf("channel tail cursor: %w", err)
+	}
+	found := rows.Next()
+	if found {
+		err = rows.Scan(&id, &visibleAt)
+	}
+	rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
+	if doneErr := done(); err == nil {
+		err = doneErr
 	}
 	if err != nil {
 		return "", fmt.Errorf("channel tail cursor: %w", err)
+	}
+	if !found {
+		return "", nil
 	}
 	return store.EncodeChannelCursor(visibleAt, id), nil
 }

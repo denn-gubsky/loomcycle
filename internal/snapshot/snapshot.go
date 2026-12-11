@@ -212,6 +212,14 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	if err := captureWebhooks(ctx, s, &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive); err != nil {
 		return nil, nil, nil, err
 	}
+	var outbound OutboundWebhookDefsSection
+	var outboundActive OutboundWebhookDefActiveSection
+	if err := captureOutboundWebhookDefs(ctx, s, &outbound, &outboundActive); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(outbound.Entries) > 0 {
+		envelope.Sections.OutboundWebhookDefs, envelope.Sections.OutboundWebhookDefActive = &outbound, &outboundActive
+	}
 	if err := captureSchedules(ctx, s, &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive); err != nil {
 		return nil, nil, nil, err
 	}

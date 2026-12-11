@@ -94,6 +94,9 @@ type ProviderResolver interface {
 
 // Server holds dependencies and serves HTTP requests.
 type Server struct {
+	// bearerBlocks caches the sources the failed-bearer throttle blocked
+	// (bearer_throttle.go).
+	bearerBlocks bearerBlocks
 	// cfgHolder holds the current *Config behind an atomic pointer (RFC CK): every
 	// read goes through the s.cfg() accessor, so a runtime reload (POST
 	// /v1/_config/reload) can swap the whole config in one atomic Store and every
@@ -683,6 +686,12 @@ type Server struct {
 	// the MCP meta-tool `egressroutedef` + the gRPC EgressRouteDef RPC. Nil =
 	// those surfaces return "not configured". Set via SetEgressRouteDefTool.
 	egressRouteDefTool tools.Tool
+
+	// outboundWebhookDefTool is the OutboundWebhookDef tool (RFC HX P1, the
+	// outbound webhooks a tenant's agents may call). Dedicated slot, NOT in
+	// s.tools: no agent may write where a credential is sent. Nil = its
+	// surfaces return "not configured". Set via SetOutboundWebhookDefTool.
+	outboundWebhookDefTool tools.Tool
 
 	// a2aServerCardDefTool + a2aAgentDefTool are the v1.x RFC G A2A
 	// substrate tools. Same operator-admin-only posture as
@@ -1427,6 +1436,13 @@ func (s *Server) SetHookDefTool(t tools.Tool) {
 // meta-tool all refuse with "not configured".
 func (s *Server) SetEgressRouteDefTool(t tools.Tool) {
 	s.egressRouteDefTool = t
+}
+
+// SetOutboundWebhookDefTool wires the OutboundWebhookDef tool. Without this
+// call, Connector.OutboundWebhookDef + POST /v1/_outboundwebhookdef + the gRPC
+// RPC + the MCP meta-tool all refuse with "not configured".
+func (s *Server) SetOutboundWebhookDefTool(t tools.Tool) {
+	s.outboundWebhookDefTool = t
 }
 
 // SetTeamDefTool wires the RFC AP TeamDef substrate tool. Without this call,
@@ -3739,6 +3755,9 @@ func (s *Server) exposureRoutes(mux *http.ServeMux) *http.ServeMux {
 // tenant. Here, beside routes, so the route censuses that read this file see it.
 func (s *Server) egressRouteDefRoutes(mux *http.ServeMux) *http.ServeMux {
 	mux.Handle("POST /v1/_egressroutedef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateEgressRouteDef))))
+	// RFC HX P1: outbound webhook definitions, on the same terms (tenant
+	// operators only, carved out of the member path).
+	mux.Handle("POST /v1/_outboundwebhookdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateOutboundWebhookDef))))
 	return mux
 }
 
@@ -6597,7 +6616,11 @@ func (s *Server) runAgentToolChild(ctx context.Context, name, prompt, defID stri
 	hold := &childHold{name: name, parentEmit: tools.EventEmitter(ctx)}
 	out, state, runID, err := s.runSubRun(ctx, name, "", prompt, defID, nil, nil, false, false, hold)
 	status := string(store.RunCompleted)
-	if err != nil {
+	var cut *builtin.ChildCutError
+	switch {
+	case errors.As(err, &cut):
+		status = string(store.RunCancelled)
+	case err != nil:
 		status = string(store.RunFailed)
 	}
 	out, err = s.subagentStop(ctx, name, runID, status, out, err)
@@ -6742,6 +6765,13 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 		return out, res.State, prep.RunID, &builtin.ChildCappedError{
 			Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID, Output: out, State: res.State,
 		}
+	}
+	if res.StopReason == builtin.ChildStatusMaxTokens {
+		// Recorded completed, but the provider cut its answer at the model's
+		// output limit: an empty or half answer handed back as a result read
+		// as a success. Its parent is told it was cancelled, with what it
+		// wrote before the cut beside the error.
+		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: out, State: res.State}
 	}
 	return out, res.State, prep.RunID, nil
 }

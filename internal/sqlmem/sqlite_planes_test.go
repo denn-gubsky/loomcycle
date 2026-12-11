@@ -485,11 +485,13 @@ func TestSqlmem_ScopeIsOneUnitAcrossItsFiles(t *testing.T) {
 	if err := os.Chtimes(docPath, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := b.sweepStale(time.Now().Add(-time.Hour)); err != nil || n != 1 {
-		t.Fatalf("sweepStale with both files stale = %d, %v; want 1", n, err)
+	// Stale in both files, the scope still stays: GC never drops a scope that
+	// holds documents (F-8), and it keeps the scope whole.
+	if n, err := b.sweepStale(time.Now().Add(-time.Hour)); err != nil || n != 0 {
+		t.Fatalf("sweepStale with both files stale = %d, %v; want 0 (a scope with documents is kept)", n, err)
 	}
-	if fileExists(agentPath) || fileExists(docPath) {
-		t.Errorf("after GC: agent file %v, document file %v; want neither", fileExists(agentPath), fileExists(docPath))
+	if !fileExists(agentPath) || !fileExists(docPath) {
+		t.Errorf("after GC: agent file %v, document file %v; want both kept", fileExists(agentPath), fileExists(docPath))
 	}
 
 	// DropScope takes both files.

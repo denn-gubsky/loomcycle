@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -1514,7 +1515,7 @@ func (t *TeamDef) runResolveTeam(ctx context.Context, in teamDefInput, w *teamWa
 	// A board-bound walk writes the chunk's status on every step. A run that
 	// holds Document in read mode (tool_modes) may not write through it here
 	// either. Asked before anything runs, so nothing is changed.
-	if boardBound && tools.PolicyOf(ctx).ToolModes["Document"] != "" {
+	if boardBound && tools.PolicyOf(ctx).ToolModes["Document"] == config.ToolModeRead {
 		return true, errPermission("run: board_chunk_id writes the board chunk's status, and this agent holds the Document tool in read mode, which allows only its read operations. Nothing was changed.",
 			"Run the team without board_chunk_id, or ask an operator for an agent that may write."), nil
 	}
