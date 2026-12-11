@@ -1,0 +1,122 @@
+# loomcycle — personal profile with commands: the runtime, one workspace
+# worker on the container engine, and the Docker filter in front of it.
+#
+# This is the way to let the chat agents run commands. Each workspace runs in
+# a container of its own: a read-only root, every capability dropped, a
+# non-root user, no network but the runtime's egress routes, and only its own
+# directory of your disk. The worker never holds the Docker socket; the
+# filter does, and forwards only what the worker's engine sends.
+# (`workspace.mode: local` is the other way: commands run as you, with your
+# keys and store in reach. docs/WORKERS.md compares the two.)
+#
+# Once, in this directory:
+#
+#   cp env.insecure.example env.insecure
+#   cp env.local.example env.local && chmod 600 env.local
+#   # env.local: LOOMCYCLE_AUTH_TOKEN and LOOMCYCLE_SECRET_KEY are required
+#   # here, and LOOMCYCLE_WORKER_TOKEN (openssl rand -hex 32, for the
+#   # endpoint). env.insecure: OLLAMA_BASE_URL=http://host.docker.internal:11434
+#   # for an Ollama on this machine.
+#   mkdir -p data && sudo chown 65532:65532 data
+#   sudo mkdir -p /srv/loomcycle/workspaces /srv/loomcycle/wse
+#   sudo chown 65532:65532 /srv/loomcycle/workspaces /srv/loomcycle/wse
+#   sudo chmod 0700 /srv/loomcycle/workspaces /srv/loomcycle/wse
+#
+# and add to loomcycle.yaml (the worker endpoint is reachable only on the
+# internal `workers` network below):
+#
+#   worker_endpoint: { listen: "0.0.0.0:7788", insecure: true }
+#   workspace: { mode: remote }
+#
+# Start the runtime, mint the worker's token (its only scope is
+# workers:attach), put it in env.local as WS_WORKER_TOKEN, then start the rest:
+#
+#   docker compose --env-file env.local up -d loomcycle
+#   docker compose --env-file env.local exec loomcycle loomcycle operator-token create \
+#     --name ws-personal --tenant default --subject ws-personal --scopes workers:attach
+#   docker compose --env-file env.local up -d
+#
+# On macOS with Docker Desktop, /srv is not shared with the daemon: use a
+# directory under /Users instead, in place of every /srv/loomcycle path below.
+# Keep every image on the same release.
+name: loomcycle-personal
+
+services:
+  loomcycle:
+    image: denngubsky/loomcycle:1.180.0
+    command: [--config, /config/loomcycle.yaml]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787" # loopback only
+    env_file: [./env.insecure]
+    environment:
+      LOOMCYCLE_LISTEN_ADDR: "0.0.0.0:8787" # inside the container; the port above is loopback
+      LOOMCYCLE_DATA_DIR: /data
+      # Secrets, by name, from env.local. Never write a value here.
+      LOOMCYCLE_AUTH_TOKEN: ${LOOMCYCLE_AUTH_TOKEN:?set LOOMCYCLE_AUTH_TOKEN in env.local (openssl rand -hex 32)}
+      LOOMCYCLE_SECRET_KEY: ${LOOMCYCLE_SECRET_KEY:?set LOOMCYCLE_SECRET_KEY in env.local (openssl rand -base64 32)}
+      LOOMCYCLE_WORKER_TOKEN: ${LOOMCYCLE_WORKER_TOKEN:?set LOOMCYCLE_WORKER_TOKEN in env.local (openssl rand -hex 32)}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      BRAVE_API_KEY: ${BRAVE_API_KEY:-}
+    volumes:
+      - ./loomcycle.yaml:/config/loomcycle.yaml:ro
+      - ./data:/data
+    extra_hosts: ["host.docker.internal:host-gateway"] # your Ollama
+    networks: [default, workers]
+
+  workspace-worker:
+    image: denngubsky/loomcycle-ws-worker:1.180.0
+    command: [--role, workspace, --id, ws1] # keep the id across restarts
+    restart: unless-stopped
+    environment:
+      LOOMCYCLE_WORKER_TOKEN: ${WS_WORKER_TOKEN:-}
+      LOOMCYCLE_WORKER_DISPATCHER: loomcycle:7788
+      LOOMCYCLE_WORKER_INSECURE: "1" # the workers network is internal
+      LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces
+      LOOMCYCLE_WORKSPACE_ENGINE: container
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace:1.180.0
+      LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wse
+      DOCKER_HOST: tcp://docker-filter:2375 # the filter, never the socket itself
+    volumes:
+      - /srv/loomcycle/workspaces:/srv/loomcycle/workspaces # the same path inside and out
+      - /srv/loomcycle/wse:/srv/loomcycle/wse
+    tmpfs: ["/scratch:size=1g,mode=0700,uid=65532,gid=65532"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [workers, dockerapi]
+    depends_on:
+      docker-filter: {condition: service_started}
+
+  # The one holder of the Docker socket (RFC HJ): it forwards only what the
+  # worker's engine sends and refuses the rest. It speaks plain HTTP with no
+  # authentication, so it sits on `dockerapi`, which only the worker shares.
+  docker-filter:
+    image: denngubsky/loomcycle-ws-worker:1.180.0
+    command: [--role, docker-filter, --id, ws1] # the worker's own id
+    restart: unless-stopped
+    environment:
+      LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces
+      LOOMCYCLE_WORKSPACE_ENGINE: container
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace:1.180.0
+      LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wse
+    group_add: ["<gid of /var/run/docker.sock>"] # stat -c %g /var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/loomcycle/workspaces:/srv/loomcycle/workspaces:ro
+      - /srv/loomcycle/wse:/srv/loomcycle/wse:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [dockerapi] # no other network, no published port
+
+networks:
+  default: {}
+  workers:
+    internal: true # the runtime's worker endpoint and the worker
+  dockerapi:
+    internal: true # the worker and the filter, nothing else

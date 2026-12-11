@@ -87,6 +87,27 @@ type Result struct {
 	// loop sends them with the tool_result, or refuses them for a model that
 	// cannot see images.
 	Images []Image
+
+	// Untrusted names, for a successful call, the stored or fetched content
+	// the result carries ("Memory get", "WebFetch"); empty for any other
+	// result. The dispatcher sets it from the tool's UntrustedResultTool
+	// classification. Text stays exactly as the tool returned it: the loop
+	// fences it only in what it sends a model, so a hook, a code-js agent
+	// and the transcript read the raw result.
+	Untrusted string
+}
+
+// UntrustedResultTool is an OPTIONAL interface a tool implements when some of
+// its results carry content the run did not write and must not obey: a stored
+// memory value or document chunk (which an earlier, perhaps injected, run may
+// have written) or a fetched page. The classification is per call and lives
+// with the tool, beside its op list.
+type UntrustedResultTool interface {
+	// UntrustedResult reports whether a successful call with this input
+	// returns such content, and the label the model's fence names it by
+	// (the tool and its op). The label is a fixed string of the tool's own,
+	// never text from the input.
+	UntrustedResult(input json.RawMessage) (label string, untrusted bool)
 }
 
 // ErrRunCredentialUnavailable reports that a call needed a PER-RUN credential
@@ -2060,6 +2081,11 @@ func (d *Dispatcher) execute(ctx context.Context, name string, input json.RawMes
 		return toolNotFound(name), nil
 	}
 	res = d.checkImages(ctx, res)
+	if t, ok := d.tools[name].(UntrustedResultTool); ok && !res.IsError {
+		if label, untrusted := t.UntrustedResult(input); untrusted {
+			res.Untrusted = label
+		}
+	}
 	d.recordResult(ctx, name, input, res)
 	d.noteResult(name, input, res)
 	d.noteHelpRead(name, input, res)

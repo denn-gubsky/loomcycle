@@ -100,7 +100,8 @@ func guardCtx(tier tools.Tier, subject string, scopes []string) context.Context 
 // active over nothing and over a name it promoted itself (with another token),
 // and is refused over a colleague's, an operator's, a static, a shared-tier,
 // an unrecorded and a nobody-class name. The refusal names the holder's class
-// and never the colleague. The operator plane and a run are not narrowed.
+// and never the colleague. The operator plane is not narrowed; a run is held
+// to its own rule (def_holder_run_test.go).
 func TestMemberPromoteGuard_AMemberPromotesOnlyOverItsOwnNameOrNobodys(t *testing.T) {
 	member := []string{auth.ScopeRunsCreate}
 	dev := guardCtx(tools.TierMember, "dev", member)
@@ -159,14 +160,16 @@ func TestMemberPromoteGuard_AMemberPromotesOnlyOverItsOwnNameOrNobodys(t *testin
 						t.Errorf("%s: refusal %q names the holder's subject", c.name, msg)
 					}
 				}
-				// The operator plane always may; a run is not narrowed here.
+				// The operator plane always may.
 				opCtx := guardCtx(tools.TierOperatorPlane, "ops", []string{auth.ScopeTenant})
 				if err := memberPromoteGuard(opCtx, st, f.fam, f.static, "promote", "acme", c.name); err != nil {
 					t.Errorf("%s: the operator was refused: %v", c.name, err)
 				}
+				// A run is narrowed too (RFC HP addendum 2026-12-10): only a
+				// free name is open to it among these.
 				inRun := tools.WithRunID(dev, "r_run")
-				if err := memberPromoteGuard(inRun, st, f.fam, f.static, "promote", "acme", c.name); err != nil {
-					t.Errorf("%s: a run was narrowed: %v", c.name, err)
+				if err := memberPromoteGuard(inRun, st, f.fam, f.static, "promote", "acme", c.name); (err == nil) != (c.name == "free-name") {
+					t.Errorf("%s: a run's promote: %v", c.name, err)
 				}
 			}
 			// An isolated member is a member to the guard.

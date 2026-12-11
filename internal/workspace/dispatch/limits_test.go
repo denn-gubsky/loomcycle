@@ -305,3 +305,64 @@ func TestStreams_AStreamWithoutAFirstFrameIsEndedAtItsDeadline(t *testing.T) {
 		})
 	}
 }
+
+// A worker holds a bounded number of Link calls at once, derived from its
+// capacity as its requests out are (G-N1): a read may wait a minute, and a
+// call past the bound is refused at once and never reaches the link function,
+// so the core's goroutines stay bounded however many streams the worker's
+// token opens.
+func TestLink_AWorkerHoldsABoundedNumberOfCalls(t *testing.T) {
+	st := newMemStore(readyRow("ws_a", "acme", acmeID("w1")))
+	d, target := core(t, st, dispatch.Options{})
+	var live, peak atomic.Int64
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	d.SetLink(func(ctx context.Context, _ store.WorkspaceRow, _ dispatch.LinkCall) dispatch.LinkAnswer {
+		n := live.Add(1)
+		defer live.Add(-1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-release:
+		}
+		return dispatch.LinkAnswer{Status: 202}
+	})
+	f := dialFake(t, target, tokAcme)
+	bounded(t, f)
+	f.attach("w1") // capacity 4
+	f.heartbeat(100 * time.Millisecond)
+
+	const streams = 1000
+	open := func(ctx context.Context) workspacepb.WorkspaceService_LinkClient {
+		s, err := f.client.Link(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Send(linkStart("w1", "ws_a")); err != nil && !errors.Is(err, io.EOF) {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for range streams - 1 {
+		open(f.ctx)
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	defer cancel()
+	_, err := open(ctx).Recv()
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("call %d: %v, want ResourceExhausted", streams, err)
+	}
+	const bound = 64 // the floor of the per-worker bound
+	waitFor(t, "the held calls to settle", func() bool { return live.Load() > 0 })
+	if p := peak.Load(); p > bound {
+		t.Fatalf("the core held %d Link calls of one worker at once, want at most %d", p, bound)
+	}
+	if got := d.Stats().StreamsRefused["link/over_limit"]; got == 0 {
+		t.Fatal("no refused Link stream was counted")
+	}
+}
