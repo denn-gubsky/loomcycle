@@ -39,6 +39,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/denn-gubsky/loomcycle/internal/agents"
+	"github.com/denn-gubsky/loomcycle/internal/cli"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
@@ -319,6 +320,13 @@ func main() {
 		printVersion()
 		return
 	}
+	// The server and the MCP thin client hold secrets in their environment;
+	// the subcommands above (a worker among them, which writes its own
+	// /proc/self/oom_score_adj) return before this. Not fatal: the process
+	// works without it, it is a hardening step.
+	if err := markNonDumpable(); err != nil {
+		slog.Warn("could not mark the process non-dumpable; same-user processes can read its environment", "err", err)
+	}
 
 	// Identify ourselves first thing so an operator running a stale
 	// binary spots it immediately — before any "but my code says X"
@@ -527,11 +535,18 @@ func openStore(cfg *config.Config, server bool) (store.Store, func(), error) {
 		if err := os.MkdirAll(cfg.Env.DataDir, 0o700); err != nil {
 			return nil, nil, fmt.Errorf("data dir: %w", err)
 		}
+		// MkdirAll leaves an existing directory's mode alone. Warn, do not
+		// change it: it may be a volume another service shares (E-6).
+		if perm, open, err := cli.OpenToOthers(cfg.Env.DataDir); err == nil && open {
+			slog.Warn("store: the data directory is open to other users; they can read transcripts and token hashes. chmod 700 it unless another service must share it",
+				"path", cfg.Env.DataDir, "mode", fmt.Sprintf("%04o", perm))
+		}
 		dbPath := filepath.Join(cfg.Env.DataDir, "loomcycle.db")
 		st, err := storesqlite.Open(dbPath)
 		if err != nil {
 			return nil, nil, fmt.Errorf("sqlite open: %w", err)
 		}
+		restrictSQLiteFiles(dbPath)
 		slog.Info("store: sqlite", "path", dbPath)
 		warnLegacyTenantMemory(st)
 		sweepTenantDocumentRows(st)
@@ -563,6 +578,22 @@ func openStore(cfg *config.Config, server bool) (store.Store, func(), error) {
 
 	default:
 		return nil, nil, fmt.Errorf("unknown storage.backend %q (want \"sqlite\" or \"postgres\")", cfg.Storage.Backend)
+	}
+}
+
+// restrictSQLiteFiles makes the store file and its WAL and shared-memory files
+// 0600: the driver creates them with its default mode (0644 under the usual
+// umask). SQLite gives a WAL or shm file it creates later the database file's
+// mode, so this holds after a checkpoint too. A failure is logged, not fatal:
+// the store works, and doctor reports the directory's mode.
+func restrictSQLiteFiles(dbPath string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !os.IsNotExist(err) {
+			slog.Warn("store: could not make the SQLite file 0600", "path", p, "err", err)
+		}
 	}
 }
 
@@ -601,6 +632,10 @@ type providerResolver struct {
 // is read at each use, never captured.
 type secretSink struct {
 	f atomic.Pointer[func() *redact.Redactor]
+	// logs is the log redactor (setupLogging). Every value registered here is
+	// registered there too, so an error that carries one is masked in the log
+	// line as well as in what is persisted. nil skips it.
+	logs *redact.Redactor
 }
 
 func (s *secretSink) set(f func() *redact.Redactor) { s.f.Store(&f) }
@@ -614,19 +649,26 @@ func (s *secretSink) redactor() *redact.Redactor {
 
 // register takes a secret the operator plane obtained (a provider's minted
 // cloud credentials): no tenant's registrations can evict it.
-func (s *secretSink) register(v string) { s.redactor().RegisterOperator(v) }
+func (s *secretSink) register(v string) {
+	s.redactor().RegisterOperator(v)
+	s.logs.RegisterOperator(v)
+}
 
 // registerCredential takes a secret resolved for tenantID by the run on ctx;
 // it stays masked while that run (or its tree's root) is live.
 func (s *secretSink) registerCredential(ctx context.Context, tenantID, v string) {
-	s.redactor().RegisterCredential(secretHolder(ctx, tenantID), v)
+	h := secretHolder(ctx, tenantID)
+	s.redactor().RegisterCredential(h, v)
+	s.logs.RegisterCredential(h, v)
 }
 
 // registerObserved takes a value the run on ctx received whose content a
 // model may influence (the credential part of a URL a tool fetched).
 func (s *secretSink) registerObserved(ctx context.Context, v string) {
 	ri := tools.RunIdentity(ctx)
-	s.redactor().RegisterObserved(secretHolder(ctx, ri.TenantID), v)
+	h := secretHolder(ctx, ri.TenantID)
+	s.redactor().RegisterObserved(h, v)
+	s.logs.RegisterObserved(h, v)
 }
 
 // secretHolder names who holds a registered value: the tenant and the run ids
