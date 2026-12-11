@@ -4965,6 +4965,7 @@ export type TeamIssueKind =
   | "local_webhook_authority"
   | "local_webhook_invalid"
   | "agent_missing"
+  | "spawn_authority"
   | "decision_authority"
   | "decision_unconfigured"
   | "decision_model_unknown"
