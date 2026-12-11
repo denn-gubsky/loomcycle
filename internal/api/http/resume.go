@@ -1269,6 +1269,18 @@ func resumedCryptoPolicy(run store.Run, rec *spawnRecord, def config.AgentDef) t
 	return subAgentCryptoPolicy(tools.CryptoPolicyValue{Scopes: rec.CryptoScopes}, def)
 }
 
+// resumedRestorePolicy is resumedCryptoPolicy for the restore grant (RFC HW): a
+// sub-run with no spawn record fails closed with none.
+func resumedRestorePolicy(run store.Run, rec *spawnRecord, def config.AgentDef) tools.RestorePolicyValue {
+	if !isSubRun(run) {
+		return restorePolicyForAgent(def)
+	}
+	if rec == nil {
+		return tools.RestorePolicyValue{}
+	}
+	return tools.RestorePolicyValue{Scopes: tools.NarrowRestoreScopes(rec.RestoreScopes, def.RestoreScopes)}
+}
+
 // resumedToolModes is the tool modes a resumed run gets back: a top-level
 // run's are its definition's; a sub-run's are its definition's with the read
 // modes its parent held at spawn added again (tools.NarrowToolModes). A
@@ -2293,6 +2305,7 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 		// read-only, as it resumes confined to no volume.
 		EphemeralReadOnly: runCfg.EphemeralReadOnly || (runCfg.Spawn == nil && isSubRun(run)),
 		Crypto:            resumedCryptoPolicy(run, runCfg.Spawn, agentDef),
+		Restore:           resumedRestorePolicy(run, runCfg.Spawn, agentDef),
 		GitRemote:         resumedGitRemote(run, runCfg.Spawn, agentDef),
 		Workspace:         resumedWorkspace(run, runCfg.Spawn, agentDef),
 		// A sub-run's parent read modes again, so it and the children it

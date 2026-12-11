@@ -33,7 +33,8 @@
 // Also excluded — the *tool-capability* ACLs that gate which substrate
 // tools an agent may CALL but are NOT part of its authored definition:
 //
-//	agent_def_scopes (and the other *_def_scopes gates), crypto_scopes
+//	agent_def_scopes (and the other *_def_scopes gates), crypto_scopes,
+//	restore_scopes
 //
 // crypto_scopes (the Crypto tool's key-scope grant) round-trips through
 // `AgentDef set` and the MD loader like evaluation_scopes, but it is classed

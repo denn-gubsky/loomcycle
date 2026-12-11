@@ -152,6 +152,9 @@ type Agent struct {
 	// config.AgentDef.CryptoScopes). Authority, not content: like
 	// AgentDefScopes it round-trips but is NOT part of content_sha256.
 	CryptoScopes []string
+	// RestoreScopes is the Document restore grant (see
+	// config.AgentDef.RestoreScopes, RFC HW). Authority, not content.
+	RestoreScopes []string
 	// ToolModes narrows a granted tool to its read operations (see
 	// config.AgentDef.ToolModes, RFC GL). Authority, not content: not part of
 	// the content hash, like CryptoScopes.
@@ -564,6 +567,7 @@ type frontmatter struct {
 	Retention             string                     `yaml:"retention"`
 	EvaluationScopes      []string                   `yaml:"evaluation_scopes"`
 	CryptoScopes          []string                   `yaml:"crypto_scopes"`
+	RestoreScopes         []string                   `yaml:"restore_scopes"`
 	ToolModes             map[string]string          `yaml:"tool_modes"`
 	ShellCredentials      yaml.Node                  `yaml:"shell_credentials"` // removed (RFC GW P15): presence only
 	GitRemote             []string                   `yaml:"git_remote"`
@@ -657,6 +661,7 @@ func parseAgent(raw []byte) (*Agent, error) {
 	a.Retention = fm.Retention
 	a.EvaluationScopes = fm.EvaluationScopes
 	a.CryptoScopes = fm.CryptoScopes
+	a.RestoreScopes = fm.RestoreScopes
 	a.ToolModes = fm.ToolModes
 	if !fm.ShellCredentials.IsZero() {
 		a.RemovedFields = []string{"shell_credentials"}

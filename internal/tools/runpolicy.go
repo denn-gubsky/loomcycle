@@ -87,6 +87,9 @@ type RunPolicy struct {
 	Skill      SkillPolicyValue
 	Evaluation EvaluationPolicyValue
 	Crypto     CryptoPolicyValue
+	// Restore is which Document scopes the run may restore in (RFC HW). Zero:
+	// none.
+	Restore RestorePolicyValue
 	// GitRemote is what the Git tool may do over the network (RFC FB). Zero:
 	// nothing, local repository work only.
 	GitRemote GitRemotePolicyValue
@@ -257,6 +260,7 @@ var inheritRules = map[string]inheritRule{
 	"Skill":              ruleOwn,     //
 	"Evaluation":         ruleOwn,     //
 	"Crypto":             ruleNarrow,  // the child's own scopes its parent also holds
+	"Restore":            ruleNarrow,  // the child's own restore scopes its parent also holds (RFC HW)
 	"GitRemote":          ruleNarrow,  // each network op only when both the parent and the child allow it (RFC FB)
 	"Workspace":          ruleNarrow,  // ops and open only when both allow them, the stricter engine (RFC GW)
 	"StatementMethods":   ruleOwn,     // each agent's own: a child is code itself or stamps nothing
@@ -318,6 +322,7 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		Skill:             own.Skill,
 		Evaluation:        own.Evaluation,
 		Crypto:            CryptoPolicyValue{Scopes: NarrowCryptoScopes(p.Crypto.Scopes, own.Crypto.Scopes)},
+		Restore:           RestorePolicyValue{Scopes: NarrowRestoreScopes(p.Restore.Scopes, own.Restore.Scopes)},
 		GitRemote:         NarrowGitRemote(p.GitRemote, own.GitRemote),
 		Workspace:         NarrowWorkspace(p.Workspace, own.Workspace),
 		StatementMethods:  own.StatementMethods,

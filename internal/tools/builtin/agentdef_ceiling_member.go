@@ -49,6 +49,9 @@ import (
 //	                         at run start
 //	ceilEvaluation           the token's grant (submit_self for a member)
 //	ceilInterruption         unset only: no plane stamps a member's policy
+//	ceilRestore              operator-grade: unset only (no plane stamps a
+//	                         member's restore grant; off-run, a member restores
+//	                         its own scope without one)
 //	ceilGitRemote            operator-grade: unset only
 //	ceilWorkspace            operator-grade: unset only (no workspace rule yet)
 //	ceilStatementMethods     operator-grade: unset only
@@ -80,6 +83,7 @@ var memberCeilingClass = map[string]string{
 	"ceilSkills":              "plane",
 	"ceilEvaluation":          "token",
 	"ceilInterruption":        "unset only",
+	"ceilRestore":             "operator-grade",
 	"ceilGitRemote":           "operator-grade",
 	"ceilWorkspace":           "operator-grade",
 	"ceilStatementMethods":    "operator-grade",

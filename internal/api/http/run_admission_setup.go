@@ -484,6 +484,7 @@ func (a *runAdmission) buildLoopCtx() {
 		Volumes:    s.volumePolicyForAgent(a.loopCtx, a.agentDef),
 		CoreBlocks: a.coreBlocks,
 		Crypto:     cryptoPolicyForAgent(a.agentDef),
+		Restore:    restorePolicyForAgent(a.agentDef),
 		// Resolved compaction and layered-context settings flow down the spawn
 		// tree: a sub-agent inherits the parent's effective policy (its def
 		// fills any gaps the parent left unset), compaction overridable

@@ -2077,6 +2077,10 @@ export interface RunSpec {
      *  own `crypto_scopes` were narrowed to, and are narrowed to again on
      *  resume. Absent: the parent held none. */
     crypto_scopes?: string[];
+    /** The parent run's restore grant at spawn (RFC HW) — the ceiling the
+     *  child's own `restore_scopes` were narrowed to, and are narrowed to again
+     *  on resume. Absent: the parent held none. */
+    restore_scopes?: string[];
     /** The parent run's tool modes at spawn (e.g. `{ Document: "read" }`):
      *  read modes the child holds on top of its own `tool_modes`, and holds
      *  again on resume. Absent: the parent held none. */
@@ -7716,6 +7720,11 @@ export interface AgentDefOverlay {
    *  only. Held to the author's own grant; a sub-agent holds only what its
    *  parent run also holds. */
   crypto_scopes?: string[];
+  /** Document scopes a run of this agent may restore a deleted document in
+   *  (RFC HW): `agent` | `user` | `tenant`. Unset (or `["-*"]`) grants none.
+   *  Held to the author's own grant; a sub-agent holds only what its parent
+   *  run also holds. */
+  restore_scopes?: string[];
   /** Narrows a granted tool before its calls run. `read`: only its read
    *  operations, e.g. `{ Document: "read", Path: "read" }`. `no_delete`: every
    *  operation except the ones that delete stored data, e.g.
