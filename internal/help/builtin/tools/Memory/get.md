@@ -15,6 +15,9 @@ not an error**: you get `"value": null`, so check the value before using it.
   same scope. Used only when `key` is absent; if you pass both, `key` wins.
 - `include_provenance` — `true` also returns where the entry came from.
   Default `false`.
+- `previous` — `true` reads the key's one previous value (what it held before
+  its last `set` or `delete`) instead, without restoring it. See
+  `Memory/restore`. Default `false`.
 
 ## Returns
 
@@ -27,6 +30,10 @@ nothing was recorded, else any of `origin`, `class`, `source_session_id`,
 `source_run_id`, and `origin_available`. A false `origin_available` means the
 chat the fact came from has since been deleted — the fact is still valid, you
 just cannot re-read its source.
+
+With `previous: true` the result is `{value, expires_at, replaced_at,
+deleted}`: `value` is `null` when the key has no previous value, `replaced_at`
+when it was set aside, and `deleted` is `true` when a `delete` did it.
 
 ## Errors
 

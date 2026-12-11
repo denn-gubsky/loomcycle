@@ -604,7 +604,7 @@ func (s *Server) History(ctx context.Context, req *loomcyclepb.SubstrateRequest)
 
 // Memory serves the Memory gRPC RPC (RFC CD Part D — Python/gRPC memory
 // parity; the TS adapter reaches memory over HTTP). Op-discriminated input_json
-// (get/set/delete/list/incr/merge/append_dedupe/bounded_list/search + the
+// (get/set/delete/list/incr/merge/append_dedupe/bounded_list/search/restore + the
 // memory-layer add/recall) routes via the Connector to the in-process Memory
 // tool — the SAME connector.Memory path the MCP `memory` tool takes. USER-
 // SCOPE-AWARE like Path/Document/History (substrateGRPCUserCtx): a scope:"user"

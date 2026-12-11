@@ -2395,14 +2395,14 @@ type AgentDef struct {
 	// it is not part of content_sha256.
 	CryptoScopes []string `yaml:"crypto_scopes"`
 
-	// RestoreScopes grants a run of this agent Document restore_document (RFC
-	// HW §3.3; Memory restore in P3) in the listed scopes: a closed set of
+	// RestoreScopes grants a run of this agent Document restore_document and
+	// Memory restore (RFC HW §3.3, §3.5) in the listed scopes: a closed set of
 	// "agent", "user", "tenant". A restore can undo an owner's deliberate
 	// delete, so it is DEFAULT-DENY with no implied default: unset grants no
 	// restore from a run. `["-*"]` is accepted and means the same. The grant
 	// adds no reach: the scope must also be one memory_scopes and sql_scopes
-	// reach, and a run holding Document in read or no_delete mode is refused a
-	// restore whatever this says. An off-run restore (the scope's owner, the
+	// reach, and a run holding Document in read or no_delete mode, or Memory in
+	// no_delete mode, is refused that tool's restore whatever this says. An off-run restore (the scope's owner, the
 	// tenant's operator, the admin) needs no grant.
 	//
 	// A sub-agent holds only the scopes both it and its parent run hold; an
@@ -7434,7 +7434,7 @@ const cryptoDenyAll = "-*"
 func IsCryptoScope(s string) bool { return validCryptoScopes[s] }
 
 // validRestoreScopes is the closed set of restore_scopes values: the Document
-// scopes a run may restore in (RFC HW §3.3).
+// and Memory scopes a run may restore in (RFC HW §3.3).
 var validRestoreScopes = map[string]bool{
 	"agent":  true,
 	"user":   true,
