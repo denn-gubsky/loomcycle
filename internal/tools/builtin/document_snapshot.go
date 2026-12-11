@@ -499,7 +499,7 @@ func (d *Document) snapshotChunks(ctx context.Context, key sqlmem.ScopeKey, docs
 		cols += `, m.chunk_id, m.class, m.confidence, m.expired_at`
 		from += ` LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id`
 	}
-	res, err := d.query(ctx, key, `SELECT `+cols+` FROM `+from+` WHERE c.document_id IN (`+ph+`) ORDER BY c.document_id, c.position, c.id`, args...)
+	res, err := d.query(ctx, key, `SELECT `+cols+` FROM `+from+` WHERE c.deleted_at IS NULL AND c.document_id IN (`+ph+`) ORDER BY c.document_id, c.position, c.id`, args...)
 	if err != nil {
 		return nil, false, err
 	}

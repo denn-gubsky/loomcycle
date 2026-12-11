@@ -113,6 +113,11 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	// An edge from another document: "not one of this document's chunks", deleted or not.
 	"document_statements.go|AND e.from_id NOT IN (SELECT id FROM chunks WHERE document_id = ?)": {why: "export: inbound edges come from outside the document"},
 
+	// FROM fragments joined into a statement elsewhere; the filter is in that
+	// statement's own condition.
+	"document_search_filter.go|=chunks c": {why: "searchFilterIDs: cond starts with c.deleted_at IS NULL"},
+	"document_snapshot.go|=chunks c":      {why: "snapshotChunks: WHERE c.deleted_at IS NULL AND c.document_id IN"},
+
 	// The raw-SQL shadow asks whether anything in the scope is deleted at all.
 	"document_deleted.go|SELECT 1 FROM chunks WHERE deleted_at IS NOT NULL": {why: "asks whether any row is deleted"},
 
@@ -145,6 +150,12 @@ func deletedCensusSnippetMatches(text, snippet string) bool {
 // deletedCensusRefRe finds a table reference: FROM or JOIN, the table, and an
 // optional alias. SQL in this repository writes keywords in upper case.
 var deletedCensusRefRe = regexp.MustCompile(`\b(?:FROM|JOIN)\s+(documents|chunks)\b(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?`)
+
+// deletedCensusFromFragRe finds a FROM clause built apart from its statement
+// (`from := "chunks c"`, then "... FROM " + from + " WHERE ..."). The scan cannot
+// see which statement it lands in, so every such fragment must be on
+// deletedCensusAllowed, its reason naming where the filter is.
+var deletedCensusFromFragRe = regexp.MustCompile(`^\s*(?:documents|chunks)\s+[a-z]\w*\s*(?:$|LEFT\b|JOIN\b)`)
 
 // deletedCensusKeywords are words that can follow a table name and are not an alias.
 var deletedCensusKeywords = map[string]bool{
@@ -184,7 +195,7 @@ func deletedCensusStatements(t *testing.T) []deletedCensusStmt {
 			rel = filepath.ToSlash(rel)
 			var visit func(n ast.Node) bool
 			record := func(n ast.Node, text string) {
-				if deletedCensusRefRe.MatchString(text) {
+				if deletedCensusRefRe.MatchString(text) || deletedCensusFromFragRe.MatchString(text) {
 					out = append(out, deletedCensusStmt{file: rel, line: fset.Position(n.Pos()).Line, text: text})
 				}
 			}
@@ -317,6 +328,9 @@ func TestDocumentDeletedCensus_EveryReadOfDocumentsAndChunksSkipsDeletedRows(t *
 			continue
 		}
 		missing := deletedCensusUnfiltered(s.text)
+		if deletedCensusFromFragRe.MatchString(s.text) {
+			missing = append(missing, "a FROM fragment built apart from its statement")
+		}
 		if len(missing) == 0 {
 			continue
 		}
