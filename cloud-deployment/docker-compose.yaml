@@ -80,7 +80,7 @@ services:
   loomcycle-migrate:
     # Same image and tag as the runtime below, so one bump moves both and a patch
     # release's migrations are applied (a patch tag publishes this image for amd64).
-    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.180.0}
+    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.182.0}
     command: ["migrate", "up"]
     restart: "no"
     user: "65532:65532"
@@ -136,7 +136,7 @@ services:
     # Opus) goes to the conversion-worker containers below (RFC GO,
     # config conversion: mode remote). Published on every release tag, patch
     # tags included (amd64; a minor also has arm64).
-    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.180.0}
+    image: denngubsky/loomcycle-browser:${LOOMCYCLE_VERSION:-1.182.0}
     restart: unless-stopped
     user: "65532:65532"
     network_mode: "service:tailscale"   # → reachable at http://tailscale:8787
@@ -224,7 +224,7 @@ services:
   # that a worker can reach what the runtime can; its memory and processes stay
   # its own. No volume is mounted: a file reaches a worker only as bytes.
   conversion-worker:
-    image: denngubsky/loomcycle-worker:${LOOMCYCLE_VERSION:-1.180.0}
+    image: denngubsky/loomcycle-worker:${LOOMCYCLE_VERSION:-1.182.0}
     restart: unless-stopped
     network_mode: "service:tailscale"
     environment:
@@ -267,7 +267,7 @@ services:
   # (INSTALL.md → "Workspace worker"). Its image is published with each MINOR
   # release from 1.171.0: on a patch tag keep it on the minor's x.y.0.
   workspace-worker:
-    image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}
+    image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.182.0}
     profiles: [workspace]
     command: [--role, workspace, --id, cloud-ws1]   # keep the id: it owns the workspaces on disk
     restart: unless-stopped
@@ -279,7 +279,7 @@ services:
       LOOMCYCLE_WORKER_TOKEN: ${WORKSPACE_WORKER_TOKEN:-}
       LOOMCYCLE_WORKSPACE_ROOT: ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}
       LOOMCYCLE_WORKSPACE_ENGINE: container
-      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.182.0}
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
       DOCKER_HOST: unix:///run/docker-filter/docker.sock   # the filter, never the daemon's socket
     volumes:
@@ -311,7 +311,7 @@ services:
   # the docker-filter-socket volume, which only it and workspace-worker mount.
   # It carries the worker's settings, not its token.
   docker-filter:
-    image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}   # the worker's release
+    image: denngubsky/loomcycle-ws-worker:${LOOMCYCLE_WS_WORKER_VERSION:-1.182.0}   # the worker's release
     profiles: [workspace]
     command: [--role, docker-filter, --id, cloud-ws1]   # the worker's own id
     restart: unless-stopped
@@ -321,7 +321,7 @@ services:
       LOOMCYCLE_DOCKER_FILTER_LISTEN: unix:///run/docker-filter/docker.sock
       LOOMCYCLE_WORKSPACE_ROOT: ${WORKSPACE_DIR:-/srv/loomcycle/workspaces}
       LOOMCYCLE_WORKSPACE_ENGINE: container
-      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.180.0}
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:${LOOMCYCLE_WS_WORKER_VERSION:-1.182.0}
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: ${WORKSPACE_EGRESS_DIR:-/srv/loomcycle/wse}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock   # PRIVILEGED — host Docker control

@@ -14,7 +14,7 @@
 # First-run flow (do this once before `up`):
 #   mkdir -p ./config
 #   docker run --rm -v $(pwd)/config:/home/nonroot/.config/loomcycle \
-#     denngubsky/loomcycle:1.180.0 init --no-interactive
+#     denngubsky/loomcycle:1.182.0 init --no-interactive
 #   # then edit ./config/loomcycle.yaml as needed
 #
 # Set required env vars in a sibling .env file (docker compose reads
@@ -24,7 +24,7 @@
 
 services:
   loomcycle:
-    image: denngubsky/loomcycle:1.180.0
+    image: denngubsky/loomcycle:1.182.0
     container_name: loomcycle
     restart: unless-stopped
     ports:
@@ -120,7 +120,7 @@ services:
   # set as WS_WORKER_TOKEN in .env. docs/WORKERS.md "Workspace workers" is the
   # guide; make both host directories first, owned by 65532:65532, mode 0700.
   # workspace-worker:
-  #   image: denngubsky/loomcycle-ws-worker:1.180.0
+  #   image: denngubsky/loomcycle-ws-worker:1.182.0
   #   command: [--role, workspace, --id, ws1]   # keep the id across restarts
   #   restart: unless-stopped
   #   environment:
@@ -129,7 +129,7 @@ services:
   #     LOOMCYCLE_WORKER_INSECURE: "1"   # plain gRPC on the compose network
   #     LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces
   #     LOOMCYCLE_WORKSPACE_ENGINE: container
-  #     LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:1.180.0
+  #     LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:1.182.0
   #     LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wse
   #     DOCKER_HOST: tcp://docker-filter:2375   # the filter, never the socket itself
   #   volumes:
@@ -146,13 +146,13 @@ services:
   # HTTP with no auth, so it sits on `dockerapi`, an internal network only the
   # worker shares. Docker 25 or newer; the worker's release and id.
   # docker-filter:
-  #   image: denngubsky/loomcycle-ws-worker:1.180.0
+  #   image: denngubsky/loomcycle-ws-worker:1.182.0
   #   command: [--role, docker-filter, --id, ws1]
   #   restart: unless-stopped
   #   environment:
   #     LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces
   #     LOOMCYCLE_WORKSPACE_ENGINE: container
-  #     LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:1.180.0
+  #     LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace-browser:1.182.0
   #     LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wse
   #   group_add: ["<gid of /var/run/docker.sock>"]
   #   volumes:

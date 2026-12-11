@@ -8,6 +8,126 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.182.0
+
+*A FluidUI surface can take a design system and a theme (RFC HM Amendment 4): six built-in designs with bundled fonts, a contrast floor, a theme switch the person uses with no model turn, per-node design props, and a tenant's own stored designs (`DesignSystemDef`). Live data gains MCP feeds, `chart`, `table` and `map` components, and posts from a workspace program (RFC HR P4–P7). A taxonomy can be browsed as a document tree and edited on the Ontology page (RFC HU). An agent definition can bound which agents its runs may spawn (`spawn:`, RFC HV), and the chat agents now spawn only chat agents and may not delete documents or memory. A caller's document delete now marks the rows instead of removing them, and `restore_document` brings them back within a window before a sweep removes them (RFC HW P1–P2). The usage report groups by the caller's function key (RFC HZ), and an outbound webhook can be defined (RFC HX P1; nothing calls one yet). Most of the rest is the security re-grade's fix plan: open mode refuses cross-site requests, a run can no longer promote over a definition someone else holds, stored and fetched tool results reach the model fenced as data, and a dynamic stdio MCP server needs an admin.*
+
+The v1.182 line: #3389 to #3475.
+- `@loomcycle/client` moves to 1.182.0 with `ontologySchemeTree` (#3426), `ontologyPlacements` (#3444), `designSystemDef` (#3431), `listGateUserGroups`, `addGateUserGroup` and `removeGateUserGroup` (#3409), `app` on `CreateInviteBody` and an `app` option on `createPasswordReset` (#3401), the `file_stored` event type and the `volume`, `path`, `from`, `op`, `download_path` and `more_files` fields on `FileCapturedInfo` (#3389, #3420), `except_groups` on ACL bindings with `exempted_bindings` and `dangling_exemptions` on explain (#3404, #3406), `manager_of_gates` on `GroupRow` (#3418), `warnings` on `AgentDefRowResponse` (#3411), `spawn` (#3467), `design_def_scopes` (#3431) and the `no_delete` tool mode (#3442) on `AgentDefOverlay`, the `spawn_authority` team issue kind (#3467), `function_key` as a usage dimension (#3472), and the `restore_document` and `list_deleted` Document ops with `restore_scopes` on the spawn record (#3475). The Python adapter moves to 1.182.0 (`python-v1.182.0`) with `download_run_inbox_file`, `download_volume_file`, `iter_run_inbox_file` and `iter_volume_file` (#3390), `ontology_scheme_tree` (#3426), `ontology_placements` (#3444), `design_system_def` (#3431), and the `file_stored` fields on `FileCapturedInfo` (`from` is `from_ref`) (#3389, #3420).
+- Migrations 0158, 0159, 0161, 0162 and 0163 (there is no 0160): `acl_bindings.except_groups` (#3404); `workspace_exposures.fluid_design` (#3425); the `outbound_webhook_defs` tables (#3451); `design_system_defs` and `design_system_def_active` (#3431); `function_key` on `token_usage` and `usage_archive`, in the archive's primary key, with an index on `token_usage (tenant_id, function_key, ts)` (#3472). The document plane's new `deleted_*` columns, `chunk_edges.expired_by_delete` and `chunk_memory_meta.gone_by_delete` are added by SQL Memory's own provisioning, not a store migration (#3466, #3475).
+- Proto: `DownloadRunInboxFile` and `DownloadVolumeFile` server-streaming RPCs (`FileDownloadChunk`, `FileDownloadInfo`) (#3390); `OntologySchemeTree` (#3426) and `OntologyPlacements` (#3444) RPCs; `DesignSystemDef` (#3431) and `OutboundWebhookDef` (#3451) substrate RPCs; `FileCapturedInfo` fields 7–12 (`volume`, `path`, `from`, `op`, `download_path`, `more_files`) (#3389, #3420); `UsageAggregate.function_key = 23` (#3472). Code-js ABI unchanged (1.5.0).
+- New package `@loomcycle/fluid-host` 0.1.0 (#3446, #3460).
+
+### Upgrade notes
+
+- **Open mode refuses cross-site and foreign-host requests (#3448).** With no credential configured, a request whose `Host` is not loopback, `localhost`, the listen host or the `LOOMCYCLE_PUBLIC_URL` host gets `421`; a write or WebSocket upgrade whose `Sec-Fetch-Site` or `Origin` names another site gets `403`; a write to `/v1/*` with a body that is not `Content-Type: application/json` gets `415` (non-JSON routes such as audio, inbox PUT, OAuth forms and the webhook receivers are exempt). All carry `open_mode_cross_site`. A script that posts JSON without the header must add it. A bodyless write and a request with neither `Origin` nor `Sec-Fetch-Site` (curl) pass.
+- **`loomcycle init --profile personal` now mints a token (#3443).** It writes `LOOMCYCLE_AUTH_TOKEN` into `auth.env` (mode 0600) and never prints it; `--no-token` keeps the old open loopback setup. `--with-token --no-token` is refused.
+- **Subjects starting with `_` are reserved for the runtime (#3463).** `OperatorTokenDef create` refuses one (HTTP `422 tool_refused`), a config principal with one fails the load, `POST /v1/_users` refuses such an id (`400 reserved_subject`), and a new personal token for such a user is refused. Existing tokens and users keep working (rotate is allowed); the boot logs one warning per live token or user with such a subject.
+- **The sub-agent depth limit is a setting, default 5 (#3469).** `LOOMCYCLE_MAX_AGENT_DEPTH` (1–16; anything else refuses the boot). The old fixed limit was 3, so deeper chains that were refused now run.
+- **A sub-agent whose answer was cut at `max_tokens`, or that stopped on `refusal`, `model_context_window_exceeded` or `content_filter`, is reported `cancelled` to its parent (#3457, #3461, #3462, #3464, #3465).** The error names the `stop_reason`. A blocking `spawn` returns an error result naming `stop_reason=max_tokens` with the partial text; a `result: "object"` spawn reads `status: "cancelled"`; a `parallel_spawn` row reads `ok: false`, `status: "cancelled"`; a `poll` row reads `state: "cancelled"`, `status: "max_tokens"`; `subagent_stop` hooks see `cancelled`. A team walk treats such a member as cancelled, so an `agent` or `consolidator` state fails the walk. A resident child's cut turn is returned as an error and the child stays open. The child's own run row is still `completed` / `max_tokens`. A child that ends normally is unchanged.
+- **A caller's `delete_document` / `delete_chunk` marks rows instead of removing them (#3466, #3473).** Every read skips a marked row, and the unique keys and Path names are freed, so a new document can take them. The operator's off-run `delete_document` with the new `purge: true` input removes everything; a run or member asking for `purge` is refused. A marked row stays restorable for `storage.deleted_retention_days` (default 30, 1–365; anything else stops the load), then a sweep removes it (#3475). Runtime removals (an import's losing duplicate, an anchor's placeholder) stay hard.
+- **The chat agents are narrowed (#3442, #3474).** `chat/medium`, `chat/local` and `chat/local-small` hold `tool_modes: {Document: no_delete, Memory: no_delete}` and `spawn: [chat/*]`. An operator overlay lifts the first with `tool_modes: null` and widens the second by re-declaring `spawn`.
+- **A run can no longer promote over a name someone else holds (#3439).** Inside a run, `promote: true` (on every definition family) succeeds only over a free name or one whose active version a run promoted. A fork without promote still works; the owner promotes it off-run. Runs now record promoter class `run`.
+- **A dynamic stdio `MCPServerDef` needs an admin, off-run (#3441).** `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1` is still required as well. A definition not written by an operator may name `$cred:<name>` only when the tenant credential of that name has `allowed_urls` covering the server's url.
+- **Stored and fetched tool results reach the model fenced (#3435).** Document and Path reads, the Memory ops that return stored content, and every WebFetch, HTTP and WebSearch result are wrapped in an `<untrusted-data>` block in the copy sent to the model (not for code-js). Transcripts, SSE/gRPC events, hooks and `/v1/_events` keep the raw text.
+- **Taking a document's Path name away asks `read` on it (#3427).** Path `mv` and `rm` and Document `set_path` are refused to a caller denied `read` on the name or document, even where `write` and `delete` are allowed.
+- **`query_chunks` with `document_id` and no `sql` asks `read` of that document only (#3407)**, so a member with a subtree deny can open readable documents in the viewer. Every other `query_chunks` form is still a scope-wide read.
+- **Egress route names are checked at open (#3411).** `Workspace op=open` with `egress` naming a name that is no route is refused `no_route`; without `egress`, unresolved names are dropped and named in a new `warnings` field, so a route added later is reached only by a workspace opened after it. A FluidUI route feed on such a name is refused at declaration. AgentDef create and fork return `warnings` for such names.
+- **WebFetch, HTTP, File downloads and WebSearch send `User-Agent: loomcycle/<version> (+https://github.com/denn-gubsky/loomcycle)` (#3456).** `LOOMCYCLE_HTTP_USER_AGENT` replaces it; a value with a control character refuses the boot. A `User-Agent` in an `HTTP` call's headers still wins.
+- **External channel publishes record the real publisher (#3437).** `published_by` is now the caller's subject (`_admin` for the legacy token, `_operator` in open mode), not `_admin` or the addressed scope id.
+- **A member lists only its own user budget (#3434).** `GET /v1/_limits` and the gRPC `TokenLimit` list return the tenant's and operator's rows and the member's own user row.
+- **The workspace host engine refuses to run as root (#3433)**, with no opt-in, and a token mint that would share the local workspace worker is refused (`409 workspace_local_shared`). The personal preset now points at a container-engine worker (`examples/profiles/personal/docker-compose.workspace.yaml`).
+- **Wrong bearers are throttled (#3449).** 20 wrong bearers from one source in 15 minutes block that source for 15 minutes (`429`, gRPC `ResourceExhausted`) on HTTP, MCP, gRPC and the Web UI token login. Behind a reverse proxy not listed in `auth.trusted_proxies`, all clients share the proxy's address. MCP sessions are capped at 64 per owner and 4096 in all (least recently used dropped first). A hand-set secret under 32 characters is warned about at boot and by `doctor`.
+- **SQLite files and `auth.env` are made 0600 (#3438).** The boot and `doctor` warn when the data directory or `auth.env` is open to group or others. On Linux the server is non-dumpable (no core dumps; a debugger must run as root).
+- **SQL Memory GC keeps documents (#3450).** The opt-in scope TTL and size budget no longer drop the tenant scope or any scope holding documents. A raw `query_chunks sql=` statement has its own 5 s limit.
+- **SQL Memory refuses a Postgres scope role another deployment created (#3454)**, with `ErrScopeRoleNotOwned`, instead of taking it over. Two deployments sharing one Postgres cluster each keep their own roles.
+- **A static volume without `downloads: true` gets no `download_path` on `file_stored` (#3420)**, and a folder copy reports its first 100 files one by one, then one summary event with `more_files`. gRPC `DownloadVolumeFile` answers a deny as `NotFound`, like HTTP.
+- **A parked interactive run takes at most 100 channel wakes since the operator's last turn (#3436)**, and its idle timeout and link hold count from that turn, so wakes no longer keep it alive past `LOOMCYCLE_INTERACTIVE_IDLE_TIMEOUT`.
+- **A channel read may return the retryable `store.ErrChannelBusy` (#3452)** after waiting 2 s for a stream lock; publishes on Postgres take one extra round trip.
+
+### FluidUI design systems and themes (RFC HM Amendment 4)
+
+- **Design systems (P1, #3425).** A design is typed tokens (type, space, shape, motion, density, per-component choices) and 1–8 colour themes. Six built-ins: `loom`, `paper`, `slate`, `bloom`, `mono` and `clear`. `Surface op=designs` lists them; `open` and `render` take `design`; `op=design` and `op=theme` have their own `design_rev`. Colours are parsed and rewritten, so no agent text reaches a stylesheet, and a design under the contrast floor (text 4.5:1, `contrast-` themes 7:1, focus and tones 3:1) is refused `low_contrast`. `auto` follows the client's scheme and `prefers-contrast`; `blend_host` keeps the client's look and redraws any unreadable pair. A surface with no design draws as before.
+- **Bundled fonts (P2, #3428).** Inter, Source Serif 4, JetBrains Mono, Nunito, Fraunces and Atkinson Hyperlegible Next (OFL 1.1, about 810 KiB) are served from the surface's own path; the page's CSP gains `font-src 'self'`. A page loads only the fonts its design uses.
+- **The person's theme switch and per-node props (P3, #3430).** A `theme_switch` node lets the person change the theme with no model turn; the pick is stored with `set_by: person` and published as the person's event, waking nothing. Nodes take `variant`, `size`, `gap`, `pad` and `style` from fixed lists.
+- **`DesignSystemDef` (P4, #3431).** A tenant's own designs: content-addressed, versioned, authored over HTTP (`POST /v1/_designsystemdef`), gRPC, MCP (`designsystemdef`) and the adapters, with ops create, fork, get, list, retire, promote and `check`. Writing needs the new `design_def_scopes` grant. `design.system` resolves a built-in first, then the tenant's active design, pinned at use. The Web UI has a Design systems page with a live preview.
+
+### FluidUI live data (RFC HR)
+
+- **MCP feeds (P4, #3412).** A feed may poll an MCP tool the agent lists in the new `workspace.feed_tools` grant; destructive tools are refused, the ACL is asked before every call, and only stored credentials resolve. `workspace.surface.max_feed_calls` (default 16) caps calls in flight per replica, shared with route feeds.
+- **`chart` and `table` (P5, #3417).** Line, area, bar and sparkline charts drawn in the shell's own SVG (up to 8 series of 1000 points); tables with column formats, `row_key` row tracking and header sort.
+- **Workspace programs post data (P6, #3422).** A program in the surface's workspace posts `op=data` ops to `${LOOMCYCLE_EGRESS}_surface/<exposure_id>/data`; only that workspace's live surfaces accept, at 10 posts a second per surface per replica.
+- **`map` (P7, #3429).** Markers, a trail and a centre, with tiles fetched through the core from an operator route set in `workspace.surface.map_tiles`, cached per tenant and user. Without `map_tiles` the map draws markers on a plain ground.
+- **Forms send from their button and Enter (#3410).** Form submissions never reached the core under the page's sandbox.
+
+### FluidUI hosts
+
+- **`@loomcycle/fluid-host` (#3446).** A React `SurfaceFrame` that embeds a FluidUI surface in another app: it holds the page's lease, sends context and visibility, reads only the page's `ready`, `size`, `title` and `attention` messages, and keeps the sandbox at `allow-scripts`. Published from the release environment (#3460).
+
+### Taxonomy trees (RFC HU)
+
+- **Browse a scheme as a document tree (P1, #3424, #3426, #3423).** `GET /v1/_ontology/schemes/tree`, MCP `ontology op=tree` and the gRPC `OntologySchemeTree` RPC read one level of a scheme with member counts, a concept's documents and an `(unplaced)` entry. `@loomcycle/explorer` 0.22.0 adds a `taxonomy` navigator.
+- **Place documents in bulk (P3, #3444, #3447).** `POST /v1/_ontology/placements` and its twins add, remove and move up to 500 placements per call, with `dry_run` and a per-change outcome. A run with `statement_methods: [rule]` may only add, as proposals. Documents may be taken off a retired concept; adding to one is refused.
+- **Merge two concepts (#3453).** The plan op `merge` takes two concepts of one scheme; the apply moves narrower concepts, copies placements and re-tags every scope as a `concept_merge` job.
+- **A rollback undoes a merge (#3470).** Rolling the ontology back past a concept merge now carries an `unmerge` change that restores the merged concept's placements and tenant-scope tags as a `concept_unmerge` job; a placement changed on the survivor since the merge, or a document deleted since, is left as it is, and tags in user and agent scopes are not restored. The plan is refused while a merge or unmerge job is unfinished.
+- **The tree editor (#3458, #3471).** The Ontology page's Tree tab renames, moves, merges, retires, adds and splits concepts, and places, moves, removes, accepts and rejects documents on them, each through a plan or a dry run.
+
+### Spawn bounds (RFC HV)
+
+- **`spawn:` on an agent definition (P1+P2, #3467).** Agent names or globs, `-pattern` to deny, `[]` for none; unset means any agent. Checked before the child's row exists, for `spawn`, `parallel_spawn`, resident `open` and code-js; a refusal is `agent_spawn_refused`. An author bounded by a list may grant only a list within it, including on a prompt-only fork and on in-run TeamDef members. Reported by `Context op=permissions`.
+- **The chat agents spawn only `chat/*` (P3, #3474).** The `Agent` tool's hint now says a child runs with its own definition's grants, and CONFIGURATION.md has the access-rule recipe for `spawn agent:` (#3440).
+
+### Recoverable deletes (RFC HW)
+
+- **Reads skip deleted rows (P1a, #3466).** Every read of `documents` and `chunks` filters `deleted_at IS NULL`, raw `query_chunks sql=` runs under shadow views when anything is deleted, and a census test holds every new statement to it.
+- **Delete marks (P1b, #3473).** See the upgrade notes. Embeddings and search units are dropped after the mark, and Memory search drops any hit on a deleted chunk.
+- **Restore, the deleted list and the sweep (P2, #3475).** `Document op=restore_document` (by `id`, the old `path`, or `chunk_id` for a subtree) brings back the rows one delete marked, their Path names and keys, re-embeds them, and undoes the relations and source-gone marks that delete made; a name or key taken meanwhile refuses it, and `path` restores under a new name. Off-run the scope's owner, the tenant operator or the admin may restore; in a run only with the new `restore_scopes` grant (default-deny, narrowed down the spawn tree, held to the author), and never in `read` or `no_delete` mode. `op=list_deleted` lists what can be restored and until when. A sweep on one replica removes at most 500 documents and subtrees per tick past the window. Off-run it is reached over the MCP `document` tool; there is no HTTP route yet.
+- **`no_delete` tool mode (#3442).** `tool_modes` takes `no_delete` on `Document` and `Memory`: it refuses `delete_document`, `delete_chunk`, `move_documents` with `dangling: drop`, Memory `delete`, and `sql_exec` statements starting `DROP`, `ALTER` or `TRUNCATE`. It narrows down the spawn tree and on forks.
+
+### Access control (RFC HT)
+
+- **`except_groups` on deny bindings (P1, #3404, #3406).** A tenant or group binding may exempt up to 16 groups. Only deny-only lists take one (`exemption_on_allow_list`, `list_has_exemptions`); the group must exist (`except_group_not_found`). Joining an exempt group asks to retire the list, invites and IdP provisioning are held to the same rule, and explain shows `exempted_bindings`.
+- **Manager groups on password gates (P2, #3409).** `manager_groups` lets a gate's `auth:manage` token give a user up to 16 inert groups through `/v1/_authgate/{gate}/users/{subject}/groups`, without lifting the user above the floor.
+- **The Web UI (P3, #3418)** offers exempt groups in the bind form and marks manager groups; `manager_of_gates` on the groups list and get. A worked example, `docs/RESTRICTED-SUBTREE.md` (P4, #3416).
+
+### Usage and webhooks
+
+- **Usage by function key (RFC HZ, #3472).** The ledger and archive record each run's `parent_context.function_key`, and `GET /v1/_usage` and gRPC `UsageReport` take it as a `group_by` dimension and a filter. Rows written before the migration have no key.
+- **`OutboundWebhookDef` (RFC HX P1, #3451).** A tenant- or user-level definition of an https endpoint with method, `$cred:` auth, fixed headers, an optional signing secret, declared params and a body schema, authored off-run over HTTP, gRPC and MCP. Every credential it names must be restricted to its URL. `outbound_webhooks.hosts` limits the hosts. Nothing calls one yet; the `Webhook` tool comes in P2.
+
+### Files outlive the run (RFC HS)
+
+- **`file_stored` on every transport (P3, #3389).** Emitted when File `keep`, `copy` or `render` writes into a named, non-ephemeral volume, with a `download_path` for the volume download route. The Web UI renders it as a card with a download button (#3414).
+- **gRPC downloads (#3390).** `DownloadRunInboxFile` and `DownloadVolumeFile` stream a file with the HTTP route's rules; Python twins.
+- A chat inbox's provenance is keyed by its session, so an upload keeps its uploader across the chat's runs (#3419); see the upgrade notes for #3420.
+
+### Sign-in
+
+- **Per-app branding (#3401).** A config client may carry `branding` (`logo_file`, `accent`), shown on loomcycle's sign-in, invite and reset pages; invite and reset links take an `app`. The logo is served from `GET /v1/_oauth/clients/{id}/logo` under a sandboxing CSP.
+
+### Security hardening
+
+- Memory: unreadable document text no longer reaches Recall, merge dedup (#3403) or prompt memory injection (#3405), and withheld rows are removed before fusion so scores and pages do not count them (#3408).
+- Document: `update_chunk` embeds outside its update lease (#3450).
+- The CI release jobs run in a protected `release` environment and only for tags on `main`, and the compose drift test runs on every PR (#3432).
+- `golang.org/x/net` v0.64.0 for GO-2026-7052 (#3459).
+- See the upgrade notes for #3433, #3434, #3435, #3436, #3437, #3438, #3439, #3441, #3443, #3448, #3449, #3454 and #3463.
+
+### Fixes
+
+- **A cancelled tool call no longer breaks the session (#3455).** A `tool_use` left without a result (a run cut while a tool ran) is answered with an error result when the history is rebuilt, so the next turn works; sessions already stored that way heal.
+- **A channel message committed late is not skipped by a reader (#3452).**
+- **The ontology maintain report no longer proposes a document's colour palette fields (#3415).**
+- **The agent editor has a control for `feed_tools` (#3421).**
+
+### Docs
+
+- The FluidUI guide, SECURITY.md and CONFIGURATION.md cover MCP feeds (#3413), designs, fonts, the theme switch, stored designs and the map (#3425, #3428, #3430, #3431, #3429); DOCUMENTS.md covers taxonomy trees, bulk placements and the tree editor (#3424, #3444, #3458, #3471); `docs/RESTRICTED-SUBTREE.md` is new (#3416). CONFIGURATION.md's server profile notes that a non-interactive `POST /v1/runs` run ends when its client goes away (#3455).
+
+### CI and tests
+
+- Pull requests run `-race` and the heavy suites only in their own area, wall-clock bounds run nightly, and a failed nightly run opens a `nightly-ci` issue (#3445).
+
 ## What's in v1.181.0
 
 *A FluidUI surface can show live data (RFC HR P1–P3). It keeps a data model beside its tree, its nodes bind props to it with `from`, and three new components draw it: `stat`, `gauge` and `clock`. The agent writes the model with `Surface op=data`, and feeds the core runs keep it current with no model turn: a channel feed takes each new message on a channel, and a route feed polls one of the workspace's own routes while the page is watched. A file a run keeps in a volume records who wrote it and can be downloaded after the run ends (RFC HS), and a chat's inbox lasts as long as the chat. An app's sign-in can go straight to an identity-provider gate. Ontology schemes can move into a scheme document and back, on every transport and in the Web UI.*
