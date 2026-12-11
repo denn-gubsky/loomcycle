@@ -1785,6 +1785,7 @@ agents:
 ```
 
 - **Unset is any agent**, as before the field. The list is checked before the access rules; both must allow a child.
+- **The `chat` bundle** sets `spawn: [chat/*]` on `chat/medium`, `chat/local` and `chat/local-small`: they hand work to each other and reach no other agent. Re-declare `spawn` on them in an operator overlay to widen it (last layer wins per field).
 - **Each agent's own list.** A child is bound by its own `spawn:`, not its parent's. A team walk's members are the team definition's, not bound by the list of the run that starts the walk; `run team:<name>` bounds that.
 - **Entries** are agent names or `/`-globs (`*` one segment, `**` any number). A `-pattern` entry denies and beats every allow entry; a list of deny entries alone allows nothing. `[]` starts no child, and the tool keeps `poll` and `cancel`.
 - **Where it holds:** `spawn`, each `parallel_spawn` index (a forbidden index fails alone), a resident `open` and a code agent's `Agent.<op>`. It is matched against the name the child runs under (a team-local `./x` is resolved first), before the access rules are asked and before the child's row exists.
