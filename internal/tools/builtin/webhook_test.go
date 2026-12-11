@@ -403,7 +403,7 @@ func TestWebhook_SendQueuesADeliveryTheOutboxThenMakes(t *testing.T) {
 	f.define(t, alertsDef)
 	kicked := 0
 	f.tool.Kick = func() { kicked++ }
-	ctx := runCtx("u1", "crm-alerts")
+	ctx := webhookRunCtx("u1", "crm-alerts")
 	out, text, isErr := f.run(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
 	if isErr {
 		t.Fatal(text)
@@ -439,7 +439,7 @@ func TestWebhook_SendRefusesNowWhatAnAttemptWouldRefuse(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
 	f.define(t, `{"op":"create","name":"call-only","definition":{"url":"https://crm.example.com/c","modes":["call"]}}`)
-	ctx := runCtx("u1", "crm-alerts", "call-only")
+	ctx := webhookRunCtx("u1", "crm-alerts", "call-only")
 	f.wantRefused(t, ctx, `{"op":"send","name":"crm-alerts","body":{"title":"hi"}}`, "params.topic: required")
 	f.wantRefused(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"x":1}}`, "$.title is required")
 	f.wantRefused(t, ctx, `{"op":"send","name":"call-only","body":{}}`, "does not allow send")
@@ -454,7 +454,7 @@ func TestWebhook_SendWithTheSameKeyQueuesOnce(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
 	send := `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"},"idempotency_key":"k1"}`
-	first, _, _ := f.run(t, runCtx("u1", "crm-alerts"), send)
+	first, _, _ := f.run(t, webhookRunCtx("u1", "crm-alerts"), send)
 	// The same run tree: a sub-run whose root is run_1.
 	child := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(),
 		tools.RunIdentityValue{TenantID: "acme", UserID: "u1", RootRunID: "run_1"}), "run_child"),
@@ -480,7 +480,7 @@ func TestWebhook_SendIsRefusedAtTheTenantsCap(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
 	f.tool.MaxPending = func() int { return 2 }
-	ctx := runCtx("u1", "crm-alerts")
+	ctx := webhookRunCtx("u1", "crm-alerts")
 	send := `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`
 	for i := 0; i < 2; i++ {
 		if _, text, isErr := f.run(t, ctx, send); isErr {
@@ -493,7 +493,7 @@ func TestWebhook_SendIsRefusedAtTheTenantsCap(t *testing.T) {
 func TestWebhook_StatusReadsOnlyThisRunTreesDeliveries(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
-	out, _, _ := f.run(t, runCtx("u1", "crm-alerts"), `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
+	out, _, _ := f.run(t, webhookRunCtx("u1", "crm-alerts"), `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
 	q := `{"op":"status","delivery_id":"` + out["delivery_id"].(string) + `"}`
 	// Another run tree of the same tenant and user, granted the same webhook.
 	other := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(),
@@ -503,8 +503,8 @@ func TestWebhook_StatusReadsOnlyThisRunTreesDeliveries(t *testing.T) {
 	// Another tenant.
 	globex := tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "globex"}), "run_1")
 	f.wantRefused(t, globex, q, "not found")
-	f.wantRefused(t, runCtx("u1", "crm-alerts"), `{"op":"status"}`, "delivery_id")
-	if st, text, isErr := f.run(t, runCtx("u1", "crm-alerts"), q); isErr || st["state"] != "queued" || st["gives_up_at"] == nil {
+	f.wantRefused(t, webhookRunCtx("u1", "crm-alerts"), `{"op":"status"}`, "delivery_id")
+	if st, text, isErr := f.run(t, webhookRunCtx("u1", "crm-alerts"), q); isErr || st["state"] != "queued" || st["gives_up_at"] == nil {
 		t.Fatalf("own status: %s", text)
 	}
 }
@@ -512,7 +512,7 @@ func TestWebhook_StatusReadsOnlyThisRunTreesDeliveries(t *testing.T) {
 func TestOutboundWebhookDef_DeliveriesListsAWebhooksSendsWithoutTheirBodies(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
-	ctx := runCtx("u1", "crm-alerts")
+	ctx := webhookRunCtx("u1", "crm-alerts")
 	for _, title := range []string{"one-PRIVATE", "two-PRIVATE", "three-PRIVATE"} {
 		if _, text, isErr := f.run(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"`+title+`"}}`); isErr {
 			t.Fatal(text)
