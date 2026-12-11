@@ -200,6 +200,7 @@ var agentDefOverridability = map[string]overridability{
 	"A2AAgentDefScopes":      notOverridable,
 	"SkillDefScopes":         notOverridable,
 	"VolumeDefScopes":        notOverridable,
+	"DesignDefScopes":        notOverridable,
 	"AllowOverrides":         notOverridable,
 	// Takes write access to a run's ephemeral volumes away. A run request has
 	// no field for it: it is a property of the definition.

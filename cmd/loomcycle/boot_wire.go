@@ -104,6 +104,7 @@ func (b *boot) wireMemory() {
 	skillDefTool.Store = storeIface
 	teamDefTool.Store = storeIface
 	volumeDefTool.Store = storeIface
+	b.designSystemDefTool.Store = storeIface
 
 	b.inProcBackend = inProcBackend
 	b.accessFlusher = accessFlusher

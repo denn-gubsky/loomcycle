@@ -1902,6 +1902,10 @@ type mergedDef struct {
 	// dynamic volumes comes back default-deny on reload. Same exclusion
 	// from content_sha256 (authority, not content).
 	VolumeDefScopes []string `json:"volume_def_scopes,omitempty"`
+	// DesignDefScopes (RFC HM Amendment 4 §A4.9): which stored design systems
+	// of its tenant the agent may write. Authority, not content: excluded from
+	// content_sha256 like the gates above.
+	DesignDefScopes []string `json:"design_def_scopes,omitempty"`
 	// AllowOverrides: false locks the agent's per-run overrides for every
 	// caller (config.AgentDef.AllowOverrides). Authority, not content, so it
 	// is excluded from content_sha256 like the gates above. A fork that does
@@ -2163,6 +2167,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.VolumeDefScopes != nil {
 		d.VolumeDefScopes = ov.VolumeDefScopes
 	}
+	if ov.DesignDefScopes != nil {
+		d.DesignDefScopes = ov.DesignDefScopes
+	}
 	if ov.AllowOverrides != nil {
 		v := *ov.AllowOverrides
 		d.AllowOverrides = &v
@@ -2222,6 +2229,7 @@ var unhashedCapabilityTags = []string{
 	"a2a_agent_def_scopes",
 	"a2a_server_card_def_scopes",
 	"agent_def_scopes",
+	"design_def_scopes", // RFC HM A4 §A4.9: the stored-design write grant is authority, not content
 	"retry_attempts",
 	"run_timeout_seconds",
 	"schedule_def_scopes",
@@ -2363,6 +2371,7 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		A2AServerCardDefScopes: s.A2AServerCardDefScopes,
 		A2AAgentDefScopes:      s.A2AAgentDefScopes,
 		VolumeDefScopes:        s.VolumeDefScopes,
+		DesignDefScopes:        s.DesignDefScopes,
 		AllowOverrides:         boolPtrCopy(s.AllowOverrides),
 		EphemeralVolumes:       s.EphemeralVolumes,
 		Retention:              s.Retention,

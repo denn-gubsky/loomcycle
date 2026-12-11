@@ -7848,6 +7848,10 @@ export interface AgentDefOverlay {
   /** Which volumes this agent may create / delete / purge: `named:<volume>`
    *  or `any`. Default-deny. */
   volume_def_scopes?: string[];
+  /** Which stored FluidUI design systems of its tenant this agent may create /
+   *  fork / retire / promote: `named:<design>` or `any`. Default-deny; reading
+   *  and using a stored design need no grant. */
+  design_def_scopes?: string[];
   [extra: string]: unknown;
 }
 
@@ -10891,6 +10895,60 @@ export interface EgressRouteView {
   header?: string;
   created_by?: string;
   created_at: string;
+}
+
+/** The body of `POST /v1/_designsystemdef` (RFC HM Amendment 4): a tenant's
+ *  stored FluidUI design systems, versioned like SkillDef. `check` validates
+ *  a design and returns it resolved without storing it. */
+export interface DesignSystemDefInput {
+  op: "create" | "fork" | "get" | "list" | "retire" | "promote" | "check";
+  /** create/fork, list (one design's versions), check (optional): a
+   *  lowercase letter, then lowercase letters, digits or `-`, at most 32,
+   *  never a built-in's (`loom`, `paper`, `slate`, `bloom`, `mono`, `clear`). */
+  name?: string;
+  /** get/retire/promote: the version. get takes `name` instead to read a
+   *  built-in whole, or the name's active version. */
+  def_id?: string;
+  /** fork: the version to fork (default: the name's active one). */
+  parent_def_id?: string;
+  /** create/check (required), fork (optional): the whole design object —
+   *  `type`, `space`, `shape`, `motion`, `density`, `components`, `themes`,
+   *  `default_theme`, optional `label` and `description`. */
+  design?: Record<string, unknown>;
+  /** create/fork: why this version. */
+  description?: string;
+  /** create defaults true, fork false. */
+  promote?: boolean;
+  /** retire: true to retire, false to un-retire. */
+  retired?: boolean;
+}
+
+/** One stored design version as create/fork/get report it. */
+export interface DesignSystemDefRecord {
+  def_id: string;
+  name: string;
+  version: number;
+  parent_def_id?: string;
+  description?: string;
+  content_sha256: string;
+  created_at: string;
+  created_by_agent_id?: string;
+  retired: boolean;
+  /** The whole design object (absent from `list`'s versions). */
+  definition?: Record<string, unknown>;
+  /** create/fork: whether this version was made active. */
+  promoted?: boolean;
+}
+
+/** One design name of the tenant, as `list` with no name reports it. */
+export interface DesignSystemDefNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  active_version?: number;
+  last_updated: string;
 }
 
 /** The body of `POST /v1/_clientdef`. */

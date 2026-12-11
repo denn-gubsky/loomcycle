@@ -380,6 +380,12 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 			return fmt.Errorf("agent %q: volume_def_scopes[%d]: %w", name, i, err)
 		}
 	}
+	// DesignSystemDef tool (RFC HM Amendment 4 §A4.9): design_def_scopes.
+	for i, sc := range agent.DesignDefScopes {
+		if err := validateDesignDefScope(sc); err != nil {
+			return fmt.Errorf("agent %q: design_def_scopes[%d]: %w", name, i, err)
+		}
+	}
 	// Evaluation tool (v0.8.5): validate evaluation_scopes entries.
 	// Closed set as documented on AgentDef.EvaluationScopes.
 	for i, sc := range agent.EvaluationScopes {

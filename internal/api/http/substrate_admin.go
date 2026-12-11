@@ -160,6 +160,13 @@ func (s *Server) handleSubstrateEgressRouteDef(w http.ResponseWriter, r *http.Re
 	s.dispatchSubstrate(w, r, "EgressRouteDef", s.EgressRouteDef)
 }
 
+// handleSubstrateDesignSystemDef serves POST /v1/_designsystemdef (RFC HM
+// Amendment 4 §A4.9): a tenant's stored design systems. Same dispatch shape
+// as the other substrate endpoints; the tool takes the tenant from ctx.
+func (s *Server) handleSubstrateDesignSystemDef(w http.ResponseWriter, r *http.Request) {
+	s.dispatchSubstrate(w, r, "DesignSystemDef", s.DesignSystemDef)
+}
+
 // handleSubstrateOutboundWebhookDef serves POST /v1/_outboundwebhookdef (RFC
 // HX P1): a tenant's outbound webhook definitions. Same dispatch shape as the
 // other substrate endpoints; the tool takes the tenant from the
