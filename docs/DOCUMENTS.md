@@ -2069,6 +2069,23 @@ A placement whose copy would take a key an expired or rejected statement already
 
 **Finding what a merge did.** The job row (kind `concept_merge`, entry A), A's `@merged_into`, the statements expired with `judge_reason` `merged` and `judged_by` the job's id, and the copies, each naming its original in `attributes.revision_of`.
 
+**Rolling a merge back.** A release rollback to a release taken before the merge undoes the merge, placements included. The rollback unretires A, drops its `@merged_into`, and moves A's narrower concepts back under it; their tags follow by the ordinary re-tag job. Its plan also carries one fixed change of op `unmerge` for each concept merge recorded since the release, newest first, with a `concept_unmerge` job block. The unmerge finds what the merge did by the markers above, never by guessing. For each statement the merge expired:
+- If its document or chunk was deleted since the merge, it is never re-lived, and its copy is left as it is. These are counted as `placements_deleted`.
+- If its copy on B is still live, with the status the original had, the original is re-lived with the judge fields the copy kept. The copy is expired with reason `unmerged`, `judged_by` the unmerge job.
+- If no copy was made (the document was already on B) and the document is still on B, the original is re-lived. B's placement stays.
+- If anything changed since the merge, both stay as they are. That covers a copy that was removed, expired, rejected, accepted or deleted, and a document that left B. The later ruling on B is the newest word on that placement. These are counted as `placements_changed_since` and sampled.
+
+The plan counts `placements_restored` (by status), `placements_on_into_expired`, `placements_changed_since`, `placements_deleted`, `tags_restored` (tenant scope) and `tags_not_restored` (user and agent scopes).
+
+**Tags after a rollback.** In the tenant scope, a restored document's tag of B goes back to A's. While the document is still on B, it keeps B's tag and gets A's as well. The merge recorded no tag row in user and agent scopes, so a document there tagged B cannot be told from one that was on B all along: those tags stay on B. The plan counts the rows tagged B there as `tags_not_restored`, those that were on B all along included, and its note says so. Re-tag them by hand.
+
+**When the rollback is refused.** The plan is refused (`invalid`), and nothing is written, in three cases:
+- the merge job, or an unmerge of it, is unfinished: finish it first with the job resume;
+- a concept the rollback unretires carries `@merged_into`, and no finished merge of it into that concept is recorded since the release. The placements could not be found, so the rollback would strand them on B;
+- A was deleted after the merge: restore it first, since its placements would otherwise be put back on a deleted chunk.
+
+**An interrupted rollback.** The unmerge job runs like the merge's: one ontology job at a time, under the same lease, resumable from where it stopped (`POST /v1/_ontology/job/resume`). Running it again changes nothing. If the job cannot start after the rollback's other writes, the rollback answers `partially_applied`. Plan the rollback again: the new plan holds the unmerge alone. If that one cannot start either, nothing is written and the answer is `unavailable`: try again. The rollback's answer lists the unmerge job under `rename_jobs`.
+
 ### Maintain signals on the Health tab (RFC GQ P7.13)
 
 **Health tab: maintain signals.** Besides what the corpus uses and the ontology does not declare, the Health tab can show the four signals kb/ontologist uses to maintain an ontology in force. They are read on request: press **Check**. The read walks a plan per old entry, so the page never runs it on load. The tab is always shown to an operator, with no count or warning when nothing is found.
