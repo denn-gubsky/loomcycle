@@ -114,6 +114,13 @@ Status (`WebFetch`):
 - `fail_on_status: true` turns a 4xx or 5xx into an error result, `status N from <host>` (a catchable throw in a code-js agent).
 - `HTTP` already returns the status line in its head.
 
+#### User-Agent (network tools)
+
+- `HTTP`, `WebFetch` (and its `assets`), `File op=download` / `op=upload` and the `WebSearch` providers send `User-Agent: loomcycle/<version> (+https://github.com/denn-gubsky/loomcycle)` when the request names none. Some sites refuse Go's default `Go-http-client/1.1`.
+- `LOOMCYCLE_HTTP_USER_AGENT` replaces that value whole. The default tells every fetched site which loomcycle version runs; set this to hide it.
+- A `User-Agent` in an `HTTP` call's `headers` wins, in any letter case. `WebFetch` has no header input, so the model cannot change it.
+- A page built by JavaScript may come back as only a "requires JavaScript" notice. The tool does not run scripts; the address is not at fault.
+
 ### Per-call access control: Document, Path, CredentialDef
 
 When the caller is bound to access-control rules (`LOOMCYCLE_ACL`, see [CONFIGURATION.md §9b](CONFIGURATION.md)), these three tools ask the caller's rules about the thing each call resolves to, on every call — inside a run (the rules of the principal that started the run's tree, which bind every sub-agent) and on their off-run surfaces (`POST /v1/_document`, `/v1/_path`, `/v1/_credentialdef`, the gRPC RPCs and the MCP `document` / `path` / `credentialdef` tools). A run or call with no rules on it (open mode, a trigger firing under a definition) behaves as before. A refusal is a `permission` tool error naming the verb and the resource.

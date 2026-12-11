@@ -582,6 +582,7 @@ func (s *Server) renderWebFetch(ctx context.Context, rawURL string) string {
 			PrivateHostAllowlist: cfg.Env.HTTPPrivateHostAllowlist,
 			MaxResponseBytes:     promptFetchMaxBytes,
 			Timeout:              promptFetchTimeout,
+			UserAgent:            cfg.Env.ToolUserAgent(s.buildVersion),
 		},
 		MaxOutputBytes: promptFetchMaxBytes,
 	}

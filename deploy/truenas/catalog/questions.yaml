@@ -445,6 +445,12 @@ questions:
             schema:
               type: string
               default: ""
+          - variable: LOOMCYCLE_HTTP_USER_AGENT
+            label: LOOMCYCLE_HTTP_USER_AGENT
+            description: 'The User-Agent that HTTP, WebFetch, File transfers and WebSearch send when a request names none. Default loomcycle/<version> (+project URL), which tells every fetched site the version; set this to hide it. Replaces the default whole; a CR, LF or other control character refuses the boot. (example: my-agent/1.0)'
+            schema:
+              type: string
+              default: ""
           - variable: LOOMCYCLE_KMS_VAULT_ALLOW_HTTP
             label: LOOMCYCLE_KMS_VAULT_ALLOW_HTTP
             description: 'A crypto key can instead be held in Vault Transit, AWS KMS or Google Cloud KMS (CredentialDef create with backend + external). A Vault address must be on LOOMCYCLE_HTTP_HOST_ALLOWLIST or LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST, and https unless this is set (a dev Vault on plain http; the Vault token travels in a header). (example: 1)'
