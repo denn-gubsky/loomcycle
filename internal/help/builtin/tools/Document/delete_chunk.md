@@ -1,10 +1,12 @@
 ---
 name: Document/delete_chunk
-description: "Document op=delete_chunk — permanently delete a chunk and every chunk beneath it, with their edges, tags and history."
+description: "Document op=delete_chunk — delete a chunk and every chunk beneath it; restorable (restore_document with chunk_id) for the retention window."
 ---
-`delete_chunk` removes a chunk **and every descendant under it**, together with
-their edges (in both directions), tags, images and body history. It cannot be
-undone. It refuses a document's root chunk: delete the whole document with
+`delete_chunk` deletes a chunk **and every descendant under it**. Every read
+stops showing them at once, and their unique keys are freed, but their rows are
+kept for `storage.deleted_retention_days` (default 30): `restore_document` with
+`chunk_id` brings the subtree back. After the window a sweep removes them for
+good, with their edges, tags, images and body history. It refuses a document's root chunk: delete the whole document with
 `delete_document`. To correct a fact while keeping the old version for
 questions about the past, use `supersede_chunk` instead.
 

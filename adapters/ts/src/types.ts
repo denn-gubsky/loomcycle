@@ -5368,6 +5368,8 @@ export type DocumentToolInput = {
     | "query_documents"
     | "graph_snapshot"
     | "delete_document"
+    | "restore_document"
+    | "list_deleted"
     | "set_path"
     | "copy_documents"
     | "move_documents"
@@ -5537,7 +5539,8 @@ export type DocumentToolInput = {
   /** maintain_statement stale_evidence / relocate_evidence: the evidence row
    *  (its id from get_edge). */
   evidence_id?: string;
-  /** maintain_statement relocate_evidence: the chunk the row's quote is in now. */
+  /** maintain_statement relocate_evidence: the chunk the row's quote is in now.
+   *  restore_document: the top of a deleted chunk subtree to restore. */
   chunk_id?: string;
   /** link_chunks / propose_statement: the text the relation rests on. Each row
    *  names ONE source (chunk_id; session_id + event_seq; or scope + natural_key)
@@ -5656,6 +5659,9 @@ export type DocumentToolInput = {
   /** copy_documents / move_documents: true (the default) reports without
    *  writing. */
   dry_run?: boolean;
+  /** delete_document: remove at once instead of keeping the document
+   *  restorable for the retention window. The operator's, off-run only. */
+  purge?: boolean;
   /** move_documents: relations leaving the set refuse the move (`refuse`, the
    *  default) or are deleted with the source (`drop`). */
   dangling?: "refuse" | "drop";

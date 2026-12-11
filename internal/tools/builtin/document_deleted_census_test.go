@@ -121,6 +121,7 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	// restore_document and list_deleted read and bring back deleted rows by design.
 	"document_restore.go|":       {why: "restore and list_deleted (RFC HW P2)"},
 	"document_purge_deleted.go|": {why: "the deleted sweep removes deleted rows for good (RFC HW P2)"},
+	"document_ontology_guard.go|SELECT document_id FROM chunks WHERE id = ? LIMIT 1": {why: "the ontology guard asks which document a deleted chunk restore_document names belongs to"},
 
 	// The raw-SQL shadow asks whether anything in the scope is deleted at all.
 	"document_deleted.go|SELECT 1 FROM chunks WHERE deleted_at IS NOT NULL": {why: "asks whether any row is deleted"},

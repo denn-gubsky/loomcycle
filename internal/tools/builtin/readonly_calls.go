@@ -27,6 +27,7 @@ type documentReadOnlyCall struct {
 // condition under which it does not (nil: always).
 var documentReadOnlyOps = map[string]func(documentReadOnlyCall) bool{
 	"get_document":       nil,
+	"list_deleted":       nil,
 	"documents_summary":  nil,
 	"query_documents":    nil,
 	"graph_snapshot":     nil,
