@@ -1790,6 +1790,7 @@ agents:
 ```
 
 - **Unset is any agent**, as before the field. The list is checked before the access rules; both must allow a child.
+- **The `chat` bundle** sets `spawn: [chat/*]` on `chat/medium`, `chat/local` and `chat/local-small`: they hand work to each other and reach no other agent. Re-declare `spawn` on them in an operator overlay to widen it (last layer wins per field).
 - **Each agent's own list.** A child is bound by its own `spawn:`, not its parent's. A team walk's members are the team definition's, not bound by the list of the run that starts the walk; `run team:<name>` bounds that.
 - **A team authored inside a run** (TeamDef create or fork) by an agent with a `spawn:` list may name only members that list allows: each state's `agent`, `agents` and `consolidator`, and each starter's fan-out agent. The team's own `./x` agents are exempt. A fork is judged on the team it would store, so it may not keep a member outside the list either. The refusal names the state and the agent (`verify` reports it as `spawn_authority`). A team an operator writes, and `TeamDef op=run`, are not affected.
 - **Entries** are agent names or `/`-globs (`*` one segment, `**` any number). A `-pattern` entry denies and beats every allow entry. A list of deny entries alone allows nothing; this differs from `skills:`, where a deny-only list allows every skill it does not deny. `[]` starts no child, and the tool keeps `poll` and `cancel`.
