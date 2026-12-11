@@ -2160,6 +2160,29 @@ The answer is `{tenant, scheme, dry_run, results: [{index, document_id, add, rem
 
 **Refusals of the whole call.** `400 invalid_body`, or `invalid_request` (no scheme, or not 1 to 500 changes); `403 forbidden` (not an operator, the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology); `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry); `500 ontology_write_failed`. Over gRPC each is the ErrorInfo reason, with INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND, UNAVAILABLE and INTERNAL. A store fault partway through leaves the changes before it made: read the tree again before retrying.
 
+### Editing a taxonomy on the Ontology page (RFC HU P3)
+
+A scheme's entry on the Ontology page has two tabs, **Details** and **Tree**. The Tree tab shows the scheme as the taxonomy tree above: one level at a time, each concept with the documents at it or under it, proposed placements listed and marked. Selecting a concept lists the documents placed on it. A member sees the tree; only an operator sees the gestures.
+
+**Gestures.**
+
+| gesture | how | what is sent |
+|---|---|---|
+| rename | **Rename** | a plan of `rename`, then `update_chunk` with the new title and the plan's fingerprint |
+| move | drag the concept onto another, or onto the scheme's row for the top; or **Move to…** | a plan of `move`, then `move_chunk` with the fingerprint |
+| merge | drag with **Alt** held; or **Merge into…** | a plan of `merge`, then `update_chunk` with `merge_into` and the fingerprint (see "Merging two concepts of a scheme") |
+| retire | **Retire** | a plan of `retire`, then the retire with the fingerprint |
+| add | **Add concept** | `create_chunk` under the selected concept, or at the scheme's top |
+| split | **Split…** | new concepts under the split one, then one placements call moving the chosen documents |
+
+Before a planned gesture is applied, the page shows the plan: the risk, the counts of what rests on the concept, the server's notes and any competency question that would stop passing. Declining sends nothing. A plan gone stale before the apply is planned again once, and shown again. A concept added is a new entry nothing rests on, so it needs no plan. A plan the runtime refuses is shown with its reason, and nothing is applied.
+
+**Keyboard.** Every drag has a picker: **Move to…** lists the top of the scheme and every concept outside the concept's own subtree; **Merge into…** lists the same concepts less any locked one. The tree itself moves with the arrow keys, as the other trees do.
+
+**Split.** Name the new narrower concepts, then choose, for each document placed on the concept, the new concept it goes to, or leave it where it is. **Suggest groups** fills the names and the choices from `node_stats` mode `split`, the recurring groups of the concept's documents. The split is not one change: the new concepts are added first, then the documents are moved in one placements call. If that call fails, the new concepts stay, empty, and the page says so; move the documents again.
+
+**What is offered.** A concept that is locked (`@locked`, on it or on a broader concept), retired, or in a scheme that is locked or adopted (`@origin adopted`) shows rename, move, merge, split and retire disabled, with the reason. A concept may still be added under an adopted scheme's concepts. The runtime checks every gesture again; the page's rules only spare a refusal.
+
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 
 A tenant with no topic scheme can have one proposed from its own documents. The knowledge-base bundle's `kb/taxonomist` (code-js) reads the **document briefs** (`list_annotations` level `document`, with each document's title and type from `documents_summary`), never a document's text, so it needs the annotations `kb/annotator` writes. Its one model is `kb/taxonomy-writer` (your `middle` tier, `effort: low`, `max_tokens: 32768`, no tools). It is the only agent of the bundle that proposes concepts, and what it files is one whole-scheme proposal through `propose_entity`: inert until an operator accepts or rejects it on the Ontology page.

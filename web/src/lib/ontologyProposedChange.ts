@@ -10,6 +10,9 @@ import { questionsPlanLines } from "./ontologyQuestions";
 export type OntologyPlanChange =
   | { op: "retire" | "rename" | "move" | "edit"; entry: string; name?: string; parent?: string; body?: string }
   | { op: "proposal"; id: string }
+  // RFC HU P3: merge concept `entry` into concept `into` of the same scheme (a class
+  // merge plans the same op).
+  | { op: "merge"; entry: string; into: string }
   // RFC GQ P5.7: roll the ontology back to release seq; the request's only change.
   | { op: "release"; seq: number }
   // RFC GM P1.5 PR7: move a scheme's concepts into a scheme document (parent: an empty
