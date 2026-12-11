@@ -240,3 +240,24 @@ func testUsageReportFunctionKeyNeverCrossesTenants(t *testing.T, s store.Store) 
 		}
 	}
 }
+
+// functionKeyUsageTests are the RFC HZ contract cases: the caller's
+// function key is kept by the archive, and is a report dimension and an
+// exact-match filter across detail and archive. Run appends them, as it
+// does the other groups.
+func functionKeyUsageTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"TokenUsageFunctionKeyRoundTrip", testTokenUsageFunctionKeyRoundTrip},
+		{"UsageArchive_KeepsFunctionKeyApart", testUsageArchiveKeepsFunctionKeyApart},
+		{"UsageReport_GroupByFunctionKey", testUsageReportGroupByFunctionKey},
+		{"UsageReport_FilterByFunctionKey_ExactMatch", testUsageReportFilterByFunctionKeyExactMatch},
+		{"UsageReport_FunctionKeySpansDetailAndArchive", testUsageReportFunctionKeySpansDetailAndArchive},
+		{"UsageReport_FunctionKeyNeverCrossesTenants", testUsageReportFunctionKeyNeverCrossesTenants},
+	}
+}

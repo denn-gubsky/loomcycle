@@ -732,14 +732,6 @@ func Run(t *testing.T, factory Factory) {
 		{"UsageReportFiltersAndNewDims", testUsageReportFiltersAndNewDims},
 		{"UsageReportTopFoldsTheRest", testUsageReportTopFoldsTheRest},
 		{"UsageCallTimings", testUsageCallTimings},
-		// RFC HZ — the caller's function key: kept by the archive, a report
-		// dimension and exact-match filter across detail and archive.
-		{"TokenUsageFunctionKeyRoundTrip", testTokenUsageFunctionKeyRoundTrip},
-		{"UsageArchive_KeepsFunctionKeyApart", testUsageArchiveKeepsFunctionKeyApart},
-		{"UsageReport_GroupByFunctionKey", testUsageReportGroupByFunctionKey},
-		{"UsageReport_FilterByFunctionKey_ExactMatch", testUsageReportFilterByFunctionKeyExactMatch},
-		{"UsageReport_FunctionKeySpansDetailAndArchive", testUsageReportFunctionKeySpansDetailAndArchive},
-		{"UsageReport_FunctionKeyNeverCrossesTenants", testUsageReportFunctionKeyNeverCrossesTenants},
 		// RFC AW — per-scope token budgets: upsert / get-all / delete round-trip
 		// incl. nullable tiers.
 		{"TokenLimits", testTokenLimits},
@@ -808,7 +800,7 @@ func Run(t *testing.T, factory Factory) {
 	// pool of its own and Postgres refuses past max_connections (100 by
 	// default), whatever -parallel a machine with many cores picks.
 	sem := make(chan struct{}, contractParallelism)
-	for _, tc := range append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...) {
+	for _, tc := range append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), functionKeyUsageTests()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sem <- struct{}{}
