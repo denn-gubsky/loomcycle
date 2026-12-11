@@ -379,6 +379,12 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusForbidden, "insecure_transport", msg)
 		return
 	}
+	// A pasted token is a bearer guess: the same throttle as the API's.
+	src := s.clientSource(r)
+	if s.BearerThrottled(src) {
+		writeBearerThrottled(w)
+		return
+	}
 	gate, err := s.gateFor(cfgGate)
 	if err != nil {
 		slog.Error("auth: login gate unavailable", "gate", cfgGate.Name, "err", err)
@@ -391,7 +397,8 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing_bearer", "Authorization: Bearer <token> required")
 		return
 	case err != nil:
-		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: cfgGate.Name, SourceAddr: s.clientSource(r)})
+		s.RecordBearerFailure(r.Context(), src)
+		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: cfgGate.Name, SourceAddr: src})
 		writeJSONError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}

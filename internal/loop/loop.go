@@ -201,8 +201,11 @@ type RunOptions struct {
 	// IdleTimeout, when positive, ends a parked interactive run that gets no
 	// operator turn within it. The run finishes on the turn it had already
 	// completed, with stop reason StopReasonIdleTimeout: not a failure and
-	// not a cancel. Each park gets the full window; a compaction while parked
-	// is not a turn and does not restart it. A deadline that passes while the
+	// not a cancel. The window counts from the first park after the
+	// operator's last turn (H-N1): a turn a channel woke parks again on the
+	// same window, so a program that wakes the run cannot keep it alive past
+	// the operator's absence. A compaction while parked is not a turn and
+	// does not restart it either. A deadline that passes while the
 	// runtime is paused waits for the pause to lift. A message that races the
 	// deadline is taken, never acknowledged and then dropped: the queue is
 	// closed through CloseSteerIfEmpty only when nothing is waiting in it.
@@ -214,14 +217,19 @@ type RunOptions struct {
 	// wait to it, where it is asked again; the zero time, or one not after
 	// now, lets the run end. RFC HI D4: a leased workspace page keeps its
 	// parked run; RFC HL B16: so does its workspace's running application,
-	// for at most a bound counted from idleSince, when the park began. The
-	// run's own idle window restarts only on the operator's next message, as
-	// without it. Called on the run's goroutine; it must bound its own
-	// blocking.
+	// for at most a bound counted from idleSince, when the first park after
+	// the operator's last turn began. The run's own idle window restarts only
+	// on the operator's next message, as without it. Called on the run's
+	// goroutine; it must bound its own blocking.
 	IdleExtend func(ctx context.Context, idleSince time.Time) time.Time
 	// idledOut is set by the park that IdleTimeout ended, and read when the
 	// run names its stop reason. Both on the run's goroutine.
 	idledOut bool
+	// idleSince is when the first park after the operator's last turn began:
+	// the instant IdleTimeout and IdleExtend count from. Zero until that
+	// park; every operator turn (OnSteer) zeroes it again. A channel wake is
+	// not an operator turn and leaves it. On the run's goroutine.
+	idleSince time.Time
 	// statefulStepHook is told the name of each step of a stateful run as it
 	// starts (statefulLoop.step). nil in production; a test sets it to pin the
 	// step order.
@@ -1371,10 +1379,15 @@ const (
 // idleDeadline is when a park that begins now ends for want of input
 // (RunOptions.IdleTimeout); the zero time when it never does.
 func (o *RunOptions) idleDeadline() time.Time {
+	return o.idleDeadlineFrom(time.Now())
+}
+
+// idleDeadlineFrom is IdleTimeout counted from since; zero when it never ends.
+func (o *RunOptions) idleDeadlineFrom(since time.Time) time.Time {
 	if o.IdleTimeout <= 0 {
 		return time.Time{}
 	}
-	return time.Now().Add(o.IdleTimeout)
+	return since.Add(o.IdleTimeout)
 }
 
 // endTurnOrIdle is the stop reason of a run that finishes on the turn it had
@@ -1571,9 +1584,13 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn}})
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
-	// One deadline for the park: a compaction re-parks below, and is not the
-	// operator's turn.
-	since, deadline := time.Now(), opts.idleDeadline()
+	// One deadline for every park since the operator's last turn: a
+	// compaction re-parks below and a channel wake parks again after its
+	// turn, and neither is the operator's turn.
+	if opts.idleSince.IsZero() {
+		opts.idleSince = time.Now()
+	}
+	since, deadline := opts.idleSince, opts.idleDeadlineFrom(opts.idleSince)
 	for {
 		m, end := parkForInput(ctx, opts, since, deadline, pp)
 		switch end {
@@ -2096,7 +2113,13 @@ func summarizeWith(ctx context.Context, provider providers.Provider, model strin
 			case "tool_use":
 				fmt.Fprintf(&convo, "%s [tool_use %s]: %s\n\n", m.Role, c.ToolName, string(c.ToolInput))
 			case "tool_result":
-				fmt.Fprintf(&convo, "%s [tool_result]: %s\n\n", m.Role, c.Text)
+				// The summarizer is a model too: stored or fetched content
+				// reaches it fenced, as it reached the run.
+				text := c.Text
+				if c.Untrusted != "" && !c.IsError {
+					text = FencedToolResult(c.Untrusted, text)
+				}
+				fmt.Fprintf(&convo, "%s [tool_result]: %s\n\n", m.Role, text)
 			}
 		}
 	}
@@ -3330,6 +3353,14 @@ func observeRun(ctx context.Context, opts *RunOptions) context.Context {
 			}
 		}
 	}
+	// The same hook starts the operator's next idle window (H-N1).
+	onTurn := opts.OnSteer
+	opts.OnSteer = func(m steer.Message) {
+		opts.idleSince = time.Time{}
+		if onTurn != nil {
+			onTurn(m)
+		}
+	}
 	return ctx
 }
 
@@ -3423,6 +3454,9 @@ func composeConversation(ctx context.Context, opts *RunOptions) ([]providers.Con
 	messages := make([]providers.Message, 0, len(opts.PriorMessages)+len(freshMessages))
 	messages = append(messages, opts.PriorMessages...)
 	messages = append(messages, freshMessages...)
+	// A prior run that ended mid-tool-call may have left calls unanswered; no
+	// provider takes that history, so answer them before the first call.
+	messages = answerOrphanToolUses(messages)
 
 	var toolSpecs []providers.ToolSpec
 	if opts.Dispatcher != nil {
@@ -5643,6 +5677,14 @@ func executePendingTools(
 		if r.res.IsError {
 			ev.ErrorInfo = r.res.Error
 		}
+		// Stored or fetched content (F-7): the event and the history keep the
+		// raw text with its label beside it; transformOutbound fences it in
+		// the copy a model is sent.
+		untrusted := ""
+		if !r.res.IsError {
+			untrusted = r.res.Untrusted
+		}
+		ev.UntrustedResult = untrusted
 		emit(ev)
 		// Place by index so the message we hand back to the model
 		// stays in tool_call order regardless of finish order.
@@ -5661,6 +5703,7 @@ func executePendingTools(
 
 			NotRetained: r.notRetained,
 			NotCaptured: r.notCaptured,
+			Untrusted:   untrusted,
 		}
 	}
 	return results

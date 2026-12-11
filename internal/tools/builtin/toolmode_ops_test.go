@@ -66,26 +66,41 @@ func TestToolModes_EveryOpOfAModalToolIsClassified(t *testing.T) {
 }
 
 // The tools config accepts a mode for are exactly the tools that classify
-// their calls: a mode the loader accepts on a tool that cannot classify would
-// refuse every call to it.
+// their calls for that mode (read: tools.ModalTool; no_delete:
+// tools.DeleteClassifier): a mode the loader accepts on a tool that cannot
+// classify would refuse every call to it.
 func TestToolModes_ConfigToolsAreTheModalTools(t *testing.T) {
+	byName := map[string]tools.Tool{"Document": &Document{}, "Path": &Path{}, "Memory": &Memory{}}
 	var want, got []string
 	for n := range config.ToolModeTools {
 		want = append(want, n)
+	}
+	for n, tool := range byName {
+		got = append(got, n)
+		for _, mode := range config.ToolModeTools[n] {
+			switch mode {
+			case config.ToolModeRead:
+				if _, ok := tool.(tools.ModalTool); !ok {
+					t.Errorf("config accepts %s: read, and %s is not a tools.ModalTool", n, n)
+				}
+			case config.ToolModeNoDelete:
+				if _, ok := tool.(tools.DeleteClassifier); !ok {
+					t.Errorf("config accepts %s: no_delete, and %s is not a tools.DeleteClassifier", n, n)
+				}
+			default:
+				t.Errorf("config accepts %s: %q, which no classifier serves", n, mode)
+			}
+		}
 	}
 	for n, m := range modalTools() {
 		if m.tool.Name() != n {
 			t.Errorf("modalTools key %q names tool %q", n, m.tool.Name())
 		}
-		if _, ok := m.tool.(tools.ModalTool); !ok {
-			t.Errorf("%s is not a tools.ModalTool", n)
-		}
-		got = append(got, n)
 	}
 	sort.Strings(want)
 	sort.Strings(got)
 	if !slices.Equal(want, got) {
-		t.Fatalf("config.ToolModeTools = %v, modal tools = %v", want, got)
+		t.Fatalf("config.ToolModeTools = %v, classifying tools = %v", want, got)
 	}
 }
 

@@ -120,6 +120,11 @@ func (b *boot) buildServer() {
 	if w := lchttp.ProxyThrottleWarning(cfg); w != "" {
 		slog.Warn(w)
 	}
+	// A hand-set secret short enough to guess (ruling R10, A-7): warned, not
+	// refused, so an existing install still starts. The variable's name only.
+	for _, name := range cfg.ShortAuthSecrets() {
+		slog.Warn("auth: a hand-set bearer secret is shorter than 32 characters and can be guessed on a server others can reach; use `openssl rand -hex 32`", "secret", name)
+	}
 	// RFC FA P3: the header (trusted-proxy) and AWS IAM gates. Like the
 	// password gates, one that cannot run fails the boot.
 	var edgeDeps lchttp.EdgeGateDeps

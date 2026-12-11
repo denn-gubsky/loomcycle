@@ -307,7 +307,9 @@ func TestAgentDefTool_ForkFallsBackToSharedBase(t *testing.T) {
 	// A per-tenant principal with NO own-tenant version of the name.
 	ctxTenant := tools.WithRunIdentity(baseCtx, tools.RunIdentityValue{AgentID: "a_test", TenantID: "jobember"})
 
-	res, _ = tool.Execute(ctxTenant, json.RawMessage(`{"op":"fork","name":"legacy-seed","overlay":{"system_prompt":"tenant override"},"promote":true}`))
+	// The tenant's operator, off-run: a run may not promote over the shared
+	// tier's name (RFC HP addendum 2026-12-10).
+	res, _ = tool.Execute(tools.WithCallerTier(ctxTenant, tools.TierOperatorPlane), json.RawMessage(`{"op":"fork","name":"legacy-seed","overlay":{"system_prompt":"tenant override"},"promote":true}`))
 	if res.IsError {
 		t.Fatalf("fork should fall back to the shared \"\" base; got refusal: %s", res.Text)
 	}
@@ -335,7 +337,7 @@ func TestAgentDefTool_ForkFallsBackToSharedBase(t *testing.T) {
 
 	// Own-tenant precedence: a SECOND jobember fork now resolves jobember's
 	// own active pointer as the parent (not the "" base again).
-	res, _ = tool.Execute(ctxTenant, json.RawMessage(`{"op":"fork","name":"legacy-seed","overlay":{"system_prompt":"second tenant rev"},"promote":true}`))
+	res, _ = tool.Execute(tools.WithCallerTier(ctxTenant, tools.TierOperatorPlane), json.RawMessage(`{"op":"fork","name":"legacy-seed","overlay":{"system_prompt":"second tenant rev"},"promote":true}`))
 	if res.IsError {
 		t.Fatalf("second tenant fork: %s", res.Text)
 	}

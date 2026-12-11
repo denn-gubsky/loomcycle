@@ -46,7 +46,10 @@ when it is waiting for your next `send`. A finished child carries its
 `status` is `"timeout"` for one its `timeout_ms` stopped, and
 `"max_iterations"` for one that stopped at its iteration limit before it
 finished — its `state` is `failed`, `error` says so, and its last answer,
-which may be incomplete, is still in `output`. A team walk's row
+which may be incomplete, is still in `output`. `status` is `"max_tokens"`
+for one whose answer the model's output limit cut: its `state` is
+`cancelled`, `error` says the answer was cut (`stop_reason=max_tokens`), and
+what it wrote before the cut is still in `output`. A team walk's row
 has `kind: "team"`, `agent: "team:<name>"`, and its final output as `output`;
 `TeamDef op=poll` reads its whole answer (final state, steps). `pending` counts the
 children in the answer that are still queued, running or held. The rows share

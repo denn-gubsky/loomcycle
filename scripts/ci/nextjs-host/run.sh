@@ -14,7 +14,7 @@ root=$(git rev-parse --show-toplevel)
 work=${1:-$(mktemp -d)}
 here="$root/scripts/ci/nextjs-host"
 # code-editor first: explorer depends on it.
-pkgs="code-editor def-fields explorer library loomboard memory-view universe"
+pkgs="code-editor def-fields explorer fluid-host library loomboard memory-view universe"
 
 mkdir -p "$work/tgz"
 for p in $pkgs; do

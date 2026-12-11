@@ -36,7 +36,7 @@ func paths(sel []selection) []string {
 }
 
 func TestSelectPackages_ChangeReachesImportersThroughTestDeps(t *testing.T) {
-	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/store.go"}))
+	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/store.go"}, false))
 	want := []string{"m/internal/api", "m/internal/store", "m/internal/walker"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -44,7 +44,7 @@ func TestSelectPackages_ChangeReachesImportersThroughTestDeps(t *testing.T) {
 }
 
 func TestSelectPackages_EmbeddedFileBelongsToTheEnclosingPackage(t *testing.T) {
-	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/migrations/0100_x.up.sql"}))
+	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/migrations/0100_x.up.sql"}, false))
 	want := []string{"m/internal/api", "m/internal/store", "m/internal/walker"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -52,7 +52,7 @@ func TestSelectPackages_EmbeddedFileBelongsToTheEnclosingPackage(t *testing.T) {
 }
 
 func TestSelectPackages_PackageWithoutTestsSelectsItsImporters(t *testing.T) {
-	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/notests/x.go"}))
+	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/notests/x.go"}, false))
 	want := []string{"m/internal/leaf", "m/internal/walker"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -60,7 +60,7 @@ func TestSelectPackages_PackageWithoutTestsSelectsItsImporters(t *testing.T) {
 }
 
 func TestSelectPackages_TestFileChangeSelectsOnlyItsOwnPackage(t *testing.T) {
-	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/store_test.go"}))
+	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/store_test.go"}, false))
 	want := []string{"m/internal/store", "m/internal/walker"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -68,7 +68,7 @@ func TestSelectPackages_TestFileChangeSelectsOnlyItsOwnPackage(t *testing.T) {
 }
 
 func TestSelectPackages_TestAndSourceChangeInOnePackageReachesImporters(t *testing.T) {
-	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/store_test.go", "internal/store/store.go"}))
+	got := paths(selectPackages(rootOnly, fixture(), []string{"internal/store/store_test.go", "internal/store/store.go"}, false))
 	want := []string{"m/internal/api", "m/internal/store", "m/internal/walker"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -77,7 +77,7 @@ func TestSelectPackages_TestAndSourceChangeInOnePackageReachesImporters(t *testi
 
 func TestSelectPackages_NonGoFileSelectsTheTestsThatReadIt(t *testing.T) {
 	for _, f := range []string{"adapters/ts/src/types.ts", "proto/loomcycle.proto"} {
-		got := paths(selectPackages(rootOnly, fixture(), []string{f}))
+		got := paths(selectPackages(rootOnly, fixture(), []string{f}, false))
 		want := []string{"m/internal/api", "m/internal/walker"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: got %v, want %v", f, got, want)
@@ -86,7 +86,7 @@ func TestSelectPackages_NonGoFileSelectsTheTestsThatReadIt(t *testing.T) {
 }
 
 func TestSelectPackages_ReadPrefixDoesNotMatchASiblingWithTheSamePrefix(t *testing.T) {
-	got := paths(selectPackages(rootOnly, fixture(), []string{"protocol/notes.md"}))
+	got := paths(selectPackages(rootOnly, fixture(), []string{"protocol/notes.md"}, false))
 	want := []string{"m/internal/walker"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -94,7 +94,7 @@ func TestSelectPackages_ReadPrefixDoesNotMatchASiblingWithTheSamePrefix(t *testi
 }
 
 func TestSelectPackages_DocsChangeSelectsOnlyRepoWalkers(t *testing.T) {
-	got := paths(selectPackages(rootOnly, fixture(), []string{"docs/CONFIGURATION.md"}))
+	got := paths(selectPackages(rootOnly, fixture(), []string{"docs/CONFIGURATION.md"}, false))
 	want := []string{"m/internal/walker"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -102,24 +102,24 @@ func TestSelectPackages_DocsChangeSelectsOnlyRepoWalkers(t *testing.T) {
 }
 
 func TestWithoutWalkers_DocsChangeSelectsNothing(t *testing.T) {
-	if got := selectPackages(rootOnly, withoutWalkers(fixture()), []string{"docs/CONFIGURATION.md"}); len(got) != 0 {
+	if got := selectPackages(rootOnly, withoutWalkers(fixture()), []string{"docs/CONFIGURATION.md"}, false); len(got) != 0 {
 		t.Fatalf("got %v, want none", got)
 	}
-	got := paths(selectPackages(rootOnly, withoutWalkers(fixture()), []string{"proto/loomcycle.proto"}))
+	got := paths(selectPackages(rootOnly, withoutWalkers(fixture()), []string{"proto/loomcycle.proto"}, false))
 	if want := []string{"m/internal/api"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
 func TestSelectPackages_NoChangeSelectsNothing(t *testing.T) {
-	if got := selectPackages(rootOnly, fixture(), nil); len(got) != 0 {
+	if got := selectPackages(rootOnly, fixture(), nil, false); len(got) != 0 {
 		t.Fatalf("got %v, want none", got)
 	}
 }
 
 func TestSelectPackages_FullRunFilesSelectEveryPackageWithTests(t *testing.T) {
 	for _, f := range []string{"go.mod", "go.sum", ".github/workflows/ci.yml", "scripts/ci/affected/main.go"} {
-		got := paths(selectPackages(rootOnly, fixture(), []string{"docs/x.md", f}))
+		got := paths(selectPackages(rootOnly, fixture(), []string{"docs/x.md", f}, false))
 		want := []string{"m/internal/api", "m/internal/leaf", "m/internal/store", "m/internal/walker"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: got %v, want %v", f, got, want)
@@ -233,7 +233,7 @@ func nestedFixture() []pkg {
 }
 
 func TestSelectPackages_NestedModuleChangeReachesItsRootImporters(t *testing.T) {
-	got := paths(selectPackages(twoModules, nestedFixture(), []string{"internal/nest/kind/kind.go"}))
+	got := paths(selectPackages(twoModules, nestedFixture(), []string{"internal/nest/kind/kind.go"}, false))
 	want := []string{"m/internal/nest/kind", "m/internal/user"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -244,11 +244,11 @@ func TestSelectPackages_NestedModuleFileIsNotChargedToTheEnclosingRootPackage(t 
 	// internal/nest/README.md sits in the nested module, outside any of its
 	// packages. Walking up past the module's directory would charge it to the
 	// root's internal package; it belongs to no package instead.
-	if got := selectPackages(twoModules, nestedFixture(), []string{"internal/nest/README.md"}); len(got) != 0 {
+	if got := selectPackages(twoModules, nestedFixture(), []string{"internal/nest/README.md"}, false); len(got) != 0 {
 		t.Fatalf("got %v, want none", got)
 	}
 	// The same walk inside the root module still finds the package above.
-	got := paths(selectPackages(twoModules, nestedFixture(), []string{"internal/testdata/x.json"}))
+	got := paths(selectPackages(twoModules, nestedFixture(), []string{"internal/testdata/x.json"}, false))
 	if want := []string{"m/internal"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -256,7 +256,7 @@ func TestSelectPackages_NestedModuleFileIsNotChargedToTheEnclosingRootPackage(t 
 
 func TestSelectPackages_NestedModuleFilesSelectEveryPackage(t *testing.T) {
 	for _, f := range []string{"internal/nest/go.mod", "internal/nest/go.sum", "scripts/ci/gomodules/gomodules.go"} {
-		got := paths(selectPackages(twoModules, nestedFixture(), []string{f}))
+		got := paths(selectPackages(twoModules, nestedFixture(), []string{f}, false))
 		want := []string{"m/internal", "m/internal/nest/kind", "m/internal/other", "m/internal/user"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: got %v, want %v", f, got, want)
@@ -264,7 +264,7 @@ func TestSelectPackages_NestedModuleFilesSelectEveryPackage(t *testing.T) {
 	}
 	// A go.mod the root does not replace (a standalone module) is no module of
 	// the build, so it selects nothing.
-	if got := selectPackages(twoModules, nestedFixture(), []string{"deploy/builder/go.mod"}); len(got) != 0 {
+	if got := selectPackages(twoModules, nestedFixture(), []string{"deploy/builder/go.mod"}, false); len(got) != 0 {
 		t.Fatalf("got %v, want none", got)
 	}
 }
@@ -354,8 +354,32 @@ func TestLoadPackages_MergesTheGraphsOfEveryInTreeModule(t *testing.T) {
 	if user.module != "." || !user.testDeps["example.com/m/nest"] {
 		t.Fatalf("user = %+v; want module . and a test dependency on example.com/m/nest", user)
 	}
-	got := paths(selectPackages(mods, pkgs, []string{"nest/nest.go"}))
+	got := paths(selectPackages(mods, pkgs, []string{"nest/nest.go"}, false))
 	if want := []string{"example.com/m/nest", "example.com/m/user"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestSelectPackages_DirectLeavesOutImporters(t *testing.T) {
+	got := paths(selectPackages(rootOnly, withoutWalkers(fixture()), []string{"internal/store/store.go"}, true))
+	want := []string{"m/internal/store"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestSelectPackages_DirectKeepsTheTestsThatReadAChangedPath(t *testing.T) {
+	got := paths(selectPackages(rootOnly, withoutWalkers(fixture()), []string{"adapters/ts/src/types.ts"}, true))
+	want := []string{"m/internal/api"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestSelectPackages_DirectStillSelectsEverythingOnAFullRunFile(t *testing.T) {
+	got := paths(selectPackages(rootOnly, fixture(), []string{".github/workflows/ci.yml"}, true))
+	want := []string{"m/internal/api", "m/internal/leaf", "m/internal/store", "m/internal/walker"}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }

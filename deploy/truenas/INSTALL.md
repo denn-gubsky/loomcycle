@@ -209,7 +209,7 @@ services:
       loomcycle-migrate:
         condition: service_completed_successfully
     ports:
-      - "8787:8787"                 # never publish 7788 (the worker endpoint)
+      - "8787:8787"                 # LAN bind, plain HTTP (see Phase 7); never publish 7788 (the worker endpoint)
     networks: [default, workers]    # default: Postgres, Ollama, your proxy; workers: below
     env_file:
       - /mnt/APPS2/loomcycle/config/loomcycle.secrets.env   # tokens, DSNs, provider keys
@@ -232,9 +232,10 @@ services:
       # GPU offload (num_gpu) is in the config overlay: providers.ollama-local.options.
 
       # --- HTTP / WebFetch host policy ---
-      # "*" allows any host — an SSRF surface, acceptable for a TRUSTED single-tenant
-      # box behind a private network/tunnel (this deploy's posture). For multi-tenant,
-      # NARROW it to a suffix list (e.g. com,org,net,io,ai,dev — allows whole TLDs).
+      # "*" allows any public host. It is also the channel a prompt-injected agent
+      # would use to send your data out: it can fetch any URL it chooses. Kept for a
+      # TRUSTED single-owner box; NARROW it to a suffix list (e.g. com,org,net,io,ai,dev)
+      # or empty it if the agents need no open web, and always for multi-tenant.
       # Private IPs stay hard-blocked; a run can further narrow per-call.
       LOOMCYCLE_HTTP_HOST_ALLOWLIST: "*"
 
@@ -315,7 +316,14 @@ networks:
 
 ## Phase 7 — Ingress (Cloudflare Tunnel)
 
-Don't expose `8787` publicly. Point your existing `cloudflared` tunnel at the app's
+Don't expose `8787` publicly. The compose publishes it on every interface of the
+host in plain HTTP, so on your LAN the bearer and the Web UI cookie travel
+unencrypted. Reach the app through TLS: a tunnel or TLS proxy, or a tailnet. A
+hand-set `LOOMCYCLE_AUTH_TOKEN` should be at least 32 characters (`openssl rand -hex 32`);
+the server warns at start about a shorter one, and a source that sends 20 wrong
+bearers in 15 minutes is refused for 15 minutes.
+
+Point your existing `cloudflared` tunnel at the app's
 internal address and gate it behind Cloudflare Access:
 
 ```yaml

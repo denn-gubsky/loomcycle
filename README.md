@@ -117,7 +117,7 @@ curl -L https://github.com/denn-gubsky/loomcycle/releases/latest/download/loomcy
 ## Quick start (seconds, authenticated)
 
 ```sh
-loomcycle init --with-token       # writes a short config + mints a token to ~/.config/loomcycle/auth.env (0600)
+loomcycle init                    # writes a short config + mints a token to ~/.config/loomcycle/auth.env (0600)
 export ANTHROPIC_API_KEY=sk-...   # (or OPENAI_API_KEY / DEEPSEEK_API_KEY / GEMINI_API_KEY); none if you run Ollama
 loomcycle doctor                  # verify env + keys + storage + the just-minted token
 loomcycle                         # starts on 127.0.0.1:8787 (auto-loads auth.env)
@@ -134,7 +134,7 @@ loomcycle                         # starts on 127.0.0.1:8787 (auto-loads auth.en
 
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) opens with a start page for each profile (what to set, in order), one table of which settings are environment variables and which are yaml keys, and the names the secrets file has in each install path.
 
-`init --with-token` prints the Web UI URL (`http://127.0.0.1:8787/ui`). Open it, then paste the token from `~/.config/loomcycle/auth.env` at the login prompt. (The token is kept in the `0600` file and never embedded in a URL. A `?token=` link would leak the bearer into browser history and into any fronting proxy's logs.) `loomcycle` and `loomcycle doctor` both auto-load `auth.env` from the config dir; a real `export LOOMCYCLE_AUTH_TOKEN=…` always overrides it.
+`init` mints the token for the personal profile (`--no-token` skips it; the other configs mint only with `--with-token`) and prints the Web UI URL (`http://127.0.0.1:8787/ui`). Open it, then paste the token from `~/.config/loomcycle/auth.env` at the login prompt. (The token is kept in the `0600` file and never embedded in a URL. A `?token=` link would leak the bearer into browser history and into any fronting proxy's logs.) `loomcycle` and `loomcycle doctor` both auto-load `auth.env` from the config dir; a real `export LOOMCYCLE_AUTH_TOKEN=…` always overrides it.
 
 ## Bootstrap tiers
 
@@ -155,11 +155,11 @@ With no `LOOMCYCLE_AUTH_TOKEN`, no config `principals:` and no minted tokens, th
 
 ### Tier 2: single shared token (the recommended default)
 
-One bearer gates everything. `init --with-token` is the easy button (above). Equivalent manual setup:
+One bearer gates everything. `loomcycle init` mints it for the personal profile (above). Equivalent manual setup:
 
 ```sh
-loomcycle init
-export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32)   # or: loomcycle init --with-token
+loomcycle init --no-token
+export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32)
 export ANTHROPIC_API_KEY=sk-...
 loomcycle
 open "http://127.0.0.1:8787/ui"   # paste $LOOMCYCLE_AUTH_TOKEN on the sign-in page
