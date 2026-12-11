@@ -137,3 +137,21 @@ func pgCreatesByInto(statement string) bool {
 func (m *Manager) IsReadStatement(statement string) bool {
 	return validateStatementForDialect(statement, true, m.dialect) == nil
 }
+
+// RemovesData reports whether a statement removes schema and the data in it:
+// its leading keyword is DROP, ALTER or TRUNCATE (tool_modes no_delete, WP-5
+// part A, ruling R5(b)). Every ALTER counts, not only ALTER … DROP: a column
+// type change can lose data too, and the mode is the narrower reading. It reads
+// the statement as IsDefineStatement does, comments stripped, so a leading
+// comment cannot hide the keyword. CREATE and the DML verbs do not count.
+func RemovesData(statement string) bool {
+	m := leadingKeywordRe.FindStringSubmatch(stripComments(strings.ReplaceAll(statement, "\r", "\n"), true))
+	if m == nil {
+		return false
+	}
+	switch strings.ToLower(m[1]) {
+	case "drop", "alter", "truncate":
+		return true
+	}
+	return false
+}

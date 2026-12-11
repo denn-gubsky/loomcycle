@@ -1272,9 +1272,9 @@ func resumedCryptoPolicy(run store.Run, rec *spawnRecord, def config.AgentDef) t
 // resumedToolModes is the tool modes a resumed run gets back: a top-level
 // run's are its definition's; a sub-run's are its definition's with the read
 // modes its parent held at spawn added again (tools.NarrowToolModes). A
-// sub-run with no record holds every tool that can take a mode in read mode:
-// its parent's modes are unknown, and its own definition's alone is exactly
-// the widening the sticky rule prevents.
+// sub-run with no record holds every tool that can take a mode in its
+// strictest mode: its parent's modes are unknown, and its own definition's
+// alone is exactly the widening the sticky rule prevents.
 func resumedToolModes(run store.Run, rec *spawnRecord, def config.AgentDef) map[string]string {
 	if !isSubRun(run) {
 		return def.ToolModes
@@ -1282,7 +1282,7 @@ func resumedToolModes(run store.Run, rec *spawnRecord, def config.AgentDef) map[
 	if rec == nil {
 		all := make(map[string]string, len(config.ToolModeTools))
 		for tool := range config.ToolModeTools {
-			all[tool] = config.ToolModeRead
+			all[tool] = config.StrictestToolMode(tool)
 		}
 		return tools.NarrowToolModes(all, def.ToolModes)
 	}
