@@ -543,6 +543,8 @@ The `Agent` built-in lets a parent agent spawn a child run by name:
 
 **A child cut at its output limit is reported cancelled.** When the provider stops a child's answer at the model's output limit (`stop_reason` `max_tokens`), its run is recorded completed, but its parent is told the child was cancelled: a blocking `spawn` gets an error naming `stop_reason=max_tokens` and saying the answer was cut, with what the child wrote before the cut after it; a `result: "object"` spawn gets `status: "cancelled"`, `stop_reason: "max_tokens"` and the partial text in `final_text`; a `parallel_spawn` row is `ok: false` with `status: "max_tokens"`; a poll row is `state: "cancelled"` with `status: "max_tokens"`. Before this, such a child read as completed, even with an empty answer. A child that finishes normally is reported as before.
 
+**A resident child's turn cut at its output limit is marked as cut.** When the provider stops a resident child's turn at the model's output limit, `open`, `send`, `poll` and `cancel` return an error saying the turn was cancelled because its answer was cut (`stop_reason=max_tokens`), with what the turn wrote after it; a poll row reads `state: "cancelled"`, `status: "max_tokens"`. The child stays open for its next `send`.
+
 References: `internal/tools/builtin/agent.go`, `internal/api/http/server.go runSubAgent`, `internal/api/http/agent_subagent_test.go`.
 
 ## The `Skill` tool — on-demand skills with a per-agent allowlist (RFC BA)

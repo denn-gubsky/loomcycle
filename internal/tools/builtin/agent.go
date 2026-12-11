@@ -1464,6 +1464,18 @@ func residentCappedResult(c *ChildCappedError) tools.Result {
 	return errBusiness(msg, "The child has ended and takes no more sends. Use its answer if it is enough; otherwise open a new one with a smaller step, or use an agent with a higher iteration limit.")
 }
 
+// residentCutResult is what a resident op returns when the child's turn
+// ended because the provider cut its answer at the output limit: an error,
+// as spawn's is, with what the turn wrote after the message. Unlike a capped
+// child, it is still open for its next send.
+func residentCutResult(c *ChildCutError) tools.Result {
+	msg := c.Error() + ". It wrote no answer before the cut."
+	if strings.TrimSpace(c.Output) != "" {
+		msg = c.Error() + ". What its turn wrote before the cut:\n\n" + c.Output
+	}
+	return errBusiness(msg, "The child is still open: send it a shorter instruction, or close it.")
+}
+
 // residentResult marshals the resident-child envelope.
 func residentResult(childRunID, state, output string) (tools.Result, error) {
 	body, err := json.Marshal(residentChildResult{ChildRunID: childRunID, State: state, Output: output})
@@ -1533,6 +1545,9 @@ func (a *AgentTool) executeOpen(ctx context.Context, in agentInput) (tools.Resul
 	if errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
 	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
+	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
 	}
@@ -1571,6 +1586,9 @@ func (a *AgentTool) executeSend(ctx context.Context, in agentInput) (tools.Resul
 	if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
 	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
+	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
 	}
@@ -1601,6 +1619,9 @@ func (a *AgentTool) executePoll(ctx context.Context, in agentInput) (tools.Resul
 	if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
 	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
+	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
 	}
@@ -1626,6 +1647,9 @@ func (a *AgentTool) executeCancel(ctx context.Context, in agentInput) (tools.Res
 	output, state, err := a.CancelChild(ctx, in.ChildRunID)
 	if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
+	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
 	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
