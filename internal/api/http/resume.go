@@ -2319,7 +2319,7 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 // walk.
 func (s *Server) recordedSpawnDepth(ctx context.Context, run store.Run) int {
 	d := 0
-	for p := run.ParentRunID; p != "" && d <= builtin.MaxAgentDepth; d++ {
+	for p := run.ParentRunID; p != "" && d <= s.maxAgentDepth(); d++ {
 		parent, err := s.store.GetRun(ctx, p)
 		if err != nil {
 			return d + 1

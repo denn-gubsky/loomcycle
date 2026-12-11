@@ -793,9 +793,11 @@ func ceilDefScopes(ctx context.Context, name string, def mergedDef, base *merged
 		{field: "a2a_agent_def_scopes", child: def.A2AAgentDefScopes, ceil: aa.Scopes, selfName: aa.SelfName, baseVal: b.A2AAgentDefScopes},
 		// Volume grants have no "self": a volume has no agent identity.
 		{field: "volume_def_scopes", child: def.VolumeDefScopes, ceil: tools.PolicyOf(ctx).VolumeDef.Scopes, baseVal: b.VolumeDefScopes},
+		// Nor a design grant (RFC HM A4 §A4.9): a design is not an agent.
+		{field: "design_def_scopes", child: def.DesignDefScopes, ceil: tools.PolicyOf(ctx).DesignDef.Scopes, baseVal: b.DesignDefScopes},
 	} {
 		childName := name
-		if g.field == "volume_def_scopes" {
+		if g.field == "volume_def_scopes" || g.field == "design_def_scopes" {
 			childName = ""
 		}
 		v, bad := firstUncovered(g.child, func(c string) bool {

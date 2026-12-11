@@ -3,6 +3,9 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -40,6 +43,17 @@ func (cutProvider) Call(_ context.Context, req providers.Request) (<-chan provid
 	usage := &providers.Usage{InputTokens: 10, OutputTokens: 8192}
 	var events []providers.Event
 	switch {
+	case strings.Contains(system, "you are the parent") && len(req.Messages) > 1:
+		events = []providers.Event{
+			{Type: providers.EventText, Text: "parent done"},
+			{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 10, OutputTokens: 2}},
+		}
+	case strings.Contains(system, "you are the parent"):
+		events = []providers.Event{
+			{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: "tu_fan", Name: "Agent", Input: json.RawMessage(
+				`{"op":"parallel_spawn","spawns":[{"name":"cutpartial","prompt":"x"}]}`)}},
+			{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 10, OutputTokens: 2}},
+		}
 	case strings.Contains(system, "you are cut empty"):
 		events = []providers.Event{{Type: providers.EventDone, StopReason: "max_tokens", Usage: usage}}
 	case strings.Contains(system, "you are cut partial"):
@@ -293,4 +307,48 @@ func TestSubAgentCut_RestoredChildIsToldCancelledByTheCut(t *testing.T) {
 		t.Errorf("reconcile row = %+v, want ok:false status cancelled", r)
 	}
 	assertCut(t, "fan-out reconcile row error", r.Error, "")
+}
+
+// The ledger result row of a cut wait-mode parallel_spawn child records the
+// row the parent was given — ok:false, status cancelled, the error and what
+// it wrote — so a parent resumed from a snapshot answers it the same way.
+func TestSubAgentCut_LedgerRowRecordsTheCancelledRow(t *testing.T) {
+	cfg := makeBaseConfig()
+	cfg.Agents = map[string]config.AgentDef{
+		"parent":     {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "you are the parent", MaxConcurrentChildren: 4},
+		"cutpartial": {Model: "stub-model", Tools: []string{}, SystemPrompt: "you are cut partial"},
+	}
+	srv, _ := makeServer(t, cutProvider{}, cfg)
+	ts := httptest.NewServer(srv.Mux())
+	defer ts.Close()
+	resp, err := http.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
+		`{"agent":"parent","agent_id":"a_fan_cut","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "parent done") {
+		t.Fatalf("status = %d, body=%s", resp.StatusCode, body)
+	}
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
+	parent, err := srv.store.GetRunByAgentID(ctx, "a_fan_cut")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := srv.store.GetTranscript(ctx, parent.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []providers.SpawnChildEventInfo
+	for _, e := range events {
+		var pe providers.Event
+		if e.RunID == parent.ID && e.Type == string(providers.EventSpawnChildResult) && json.Unmarshal(e.Payload, &pe) == nil && pe.SpawnChild != nil {
+			rows = append(rows, *pe.SpawnChild)
+		}
+	}
+	if len(rows) != 1 || rows[0].Ok || rows[0].Status != "cancelled" || !strings.Contains(rows[0].Output, `{"items":[1,2`) {
+		t.Fatalf("result rows = %+v, want one, ok:false status cancelled with the partial answer", rows)
+	}
+	assertCut(t, "ledger row error", rows[0].Error, "")
 }

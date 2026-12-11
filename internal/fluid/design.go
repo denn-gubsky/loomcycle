@@ -54,6 +54,9 @@ const (
 	DesignCodeStaleRev      = "stale_design_rev"
 	DesignCodeLowContrast   = "low_contrast"
 	DesignCodeInvalid       = "invalid_design"
+	// DesignCodeNoDesign is a theme change, or a theme switch, on a surface
+	// that has no design to switch.
+	DesignCodeNoDesign = "no_design"
 )
 
 // DesignError is a refused design, with the code that names why. It wraps
@@ -336,6 +339,12 @@ func ResolveDesign(sel DesignSelection) (DesignState, error) {
 	if !ok {
 		return DesignState{}, designErrorf(DesignCodeUnknownSystem, "no design system %q: one of %s", sel.System, strings.Join(set.names, ", "))
 	}
+	return resolveOver(sel, base)
+}
+
+// resolveOver resolves sel with base as its system: a built-in, or a
+// tenant's stored design (ResolveStoredDesign).
+func resolveOver(sel DesignSelection, base json.RawMessage) (DesignState, error) {
 	merged, order, err := mergeDesign(base, sel.Overrides)
 	if err != nil {
 		return DesignState{}, err

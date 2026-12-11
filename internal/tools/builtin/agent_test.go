@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -141,7 +142,7 @@ func TestAgentTool_EmptyOutputHint(t *testing.T) {
 	}
 }
 
-// Recursion guard: a context already at MaxAgentDepth refuses to spawn.
+// Recursion guard: a context already at the default depth limit refuses to spawn.
 // EMPIRICAL: with the depth check disabled, this test fails because
 // the runner gets called instead of the IsError path.
 func TestAgentTool_MaxDepthGuard(t *testing.T) {
@@ -151,7 +152,7 @@ func TestAgentTool_MaxDepthGuard(t *testing.T) {
 		return "should not run", nil
 	}}
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	for i := 0; i < MaxAgentDepth; i++ {
+	for i := 0; i < config.MaxAgentDepthDefault; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}
 	res, _ := a.Execute(ctx, json.RawMessage(`{"name":"x","prompt":"y"}`))
@@ -173,12 +174,12 @@ func TestAgentTool_DepthBelowCapAllowed(t *testing.T) {
 		return "ok", nil
 	}}
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	for i := 0; i < MaxAgentDepth-1; i++ {
+	for i := 0; i < config.MaxAgentDepthDefault-1; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}
 	res, _ := a.Execute(ctx, json.RawMessage(`{"name":"x","prompt":"y"}`))
 	if !called {
-		t.Error("runner should run at depth = MaxAgentDepth-1")
+		t.Error("runner should run at depth = config.MaxAgentDepthDefault-1")
 	}
 	if res.IsError {
 		t.Errorf("unexpected error: %s", res.Text)
@@ -420,7 +421,7 @@ func TestAgentTool_ParallelSpawn_DefaultCapWhenLookupNil(t *testing.T) {
 	}
 }
 
-// TestAgentTool_ParallelSpawn_DepthGuard: at MaxAgentDepth, refuse to
+// TestAgentTool_ParallelSpawn_DepthGuard: at the default depth limit, refuse to
 // spawn at all (the guard fires once per call, not per-child — the
 // envelope shape would otherwise be misleading).
 func TestAgentTool_ParallelSpawn_DepthGuard(t *testing.T) {
@@ -429,7 +430,7 @@ func TestAgentTool_ParallelSpawn_DepthGuard(t *testing.T) {
 		return "", nil
 	}}
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	for i := 0; i < MaxAgentDepth; i++ {
+	for i := 0; i < config.MaxAgentDepthDefault; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}
 	res, _ := a.Execute(ctx, json.RawMessage(`{
@@ -830,7 +831,7 @@ func TestAgentTool_Open_DepthGuard(t *testing.T) {
 		},
 	}
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	for i := 0; i < MaxAgentDepth; i++ {
+	for i := 0; i < config.MaxAgentDepthDefault; i++ {
 		ctx = IncrementAgentDepth(ctx)
 	}
 	res, _ := a.Execute(ctx, json.RawMessage(`{"op":"open","name":"x","prompt":"y"}`))

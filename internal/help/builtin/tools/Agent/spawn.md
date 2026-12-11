@@ -134,8 +134,9 @@ comes back from `poll`.
   `parallel_spawn` shape.
 - `sub-agent "X" failed (...)` — the child ran and failed. The message says
   why; decide whether to retry with a clearer prompt.
-- `max sub-agent recursion depth (3) reached ...` — you are too deep to
-  delegate; do the work yourself.
+- `max sub-agent recursion depth (N) reached ...` — you are at the configured
+  depth limit (`LOOMCYCLE_MAX_AGENT_DEPTH`, default 5) and cannot delegate;
+  do the work yourself.
 - `sub-agent "X" timed out: timeout_ms=N elapsed ...; its run r_... was
   cancelled` — the child ran out of time. What it did before the bound is in
   its run's transcript; give it more time or a smaller task.

@@ -185,6 +185,9 @@ type ontologyJob struct {
 	// Alias is how a class merge ended (mergeAliasWritten, mergeAliasNotWritten): "" for
 	// any other job, and until the merge's finish ran. Stored in scope_cursor.
 	Alias string
+	// Into is a concept merge's surviving concept, by chunk id (RFC HU P3). Stored in
+	// scope_cursor.
+	Into string
 	// Scope is the kind of scope the job is at (tenant, user, agent); not stored.
 	Scope string
 	// Remain is the rows of the scope the job is at still under an old name when the
@@ -405,7 +408,7 @@ func (d *Document) readOntologyJob(ctx context.Context, key sqlmem.ScopeKey, cla
 	if err := json.Unmarshal([]byte(asStr(r[3])), &j.From); err != nil || len(j.From) == 0 {
 		return nil, fmt.Errorf("job %s: unreadable from_names", j.ID)
 	}
-	if j.Kind == ontologyJobKindConceptRetag {
+	if j.Kind == ontologyJobKindConceptRetag || j.Kind == ontologyJobKindConceptMerge {
 		if err := json.Unmarshal([]byte(j.To), &j.ToTags); err != nil || len(j.ToTags) != len(j.From) {
 			return nil, fmt.Errorf("job %s: unreadable to_name", j.ID)
 		}

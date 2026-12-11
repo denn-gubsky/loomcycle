@@ -140,6 +140,9 @@
  *     // Workspace egress routes (RFC GW P4; tenant operators only)
  *     egressRouteDef(input): Promise<SubstrateToolResponse>       // create/get/list/delete
  *
+ *     // Stored FluidUI design systems (RFC HM Amendment 4; tenant operators only)
+ *     designSystemDef(input): Promise<SubstrateToolResponse>      // create/fork/get/list/retire/promote/check
+ *
  *     // App clients (RFC FL ClientDef; tenant operator or admin)
  *     clientDef(input): Promise<unknown>                          // POST /v1/_clientdef
  *     createClientDef / updateClientDef(name, client, opts?): Promise<ClientDefRecord>
@@ -936,6 +939,9 @@ export type {
   EgressRouteDefInput,
   EgressRouteMethod,
   EgressRouteView,
+  DesignSystemDefInput,
+  DesignSystemDefRecord,
+  DesignSystemDefNameSummary,
   ConfigAppClient,
   AppClientEntry,
   ClientDefListResponse,

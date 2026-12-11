@@ -341,6 +341,7 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"a2a_agent_def_scopes":       true,
 		// RFC AH Phase 2a — the dynamic-volume slice of the F40 closure.
 		"volume_def_scopes": true,
+		"design_def_scopes": true, // RFC HM A4 §A4.9
 		"allow_overrides":   true,
 		"ephemeral_volumes": true,
 		"retention":         true,

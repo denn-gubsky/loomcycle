@@ -20,7 +20,7 @@ import (
 func TestAdmitTeamRun_RefusesAtMaxDepth(t *testing.T) {
 	s := &Server{cfgHolder: config.NewHolder(&config.Config{}), limits: limits.New(nil)}
 	ctx := context.Background()
-	for i := 0; i < builtin.MaxAgentDepth; i++ {
+	for i := 0; i < config.MaxAgentDepthDefault; i++ {
 		ctx = builtin.IncrementAgentDepth(ctx)
 	}
 	if _, err := s.admitTeamRun(ctx); err == nil || !strings.Contains(err.Error(), "max agent depth") {

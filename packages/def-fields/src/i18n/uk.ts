@@ -435,6 +435,10 @@ export const registry: Catalog = {
   "agentdef.volume_def_scopes.hint": "Дозволяє агенту визначати томи файлової системи.",
   "agentdef.volume_def_scopes.placeholder": "область…",
   "agentdef.volume_def_scopes.unsetMeans": "немає дозволу — можливість заборонено",
+  "agentdef.design_def_scopes.label": "Дизайн-системи",
+  "agentdef.design_def_scopes.hint": "Дозволяє агенту змінювати збережені дизайн-системи FluidUI орендаря: named:<дизайн> або any. Користуватися збереженим дизайном може будь-який агент.",
+  "agentdef.design_def_scopes.placeholder": "область…",
+  "agentdef.design_def_scopes.unsetMeans": "немає дозволу — можливість заборонено",
   "agentdef.allow_overrides.label": "Дозволити перевизначення для запуску",
   "agentdef.allow_overrides.hint":
     "Вимкнено: кожен запуск використовує це визначення як є. Запит, що задає власну модель, глибину міркувань, ліміти, параметри генерації чи хуки, відхиляється, хоч би хто його надіслав.",
