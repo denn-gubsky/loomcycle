@@ -772,6 +772,7 @@ func (s *Server) UsageReport(ctx context.Context, req *loomcyclepb.UsageReportRe
 			Class:               r.Class,
 			Other:               r.Other,
 			InputChars:          r.InputChars,
+			FunctionKey:         r.FunctionKey,
 		}
 		if !r.Period.IsZero() {
 			a.Period = r.Period.UTC().Format(time.RFC3339)
