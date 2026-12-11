@@ -422,6 +422,11 @@ func columnsSection2() schemaPlan {
 		// A FluidUI surface's design system and theme (RFC HM Amendment 4);
 		// NULL, no design, for every row before. Mirrors postgres 0159.
 		`ALTER TABLE workspace_exposures ADD COLUMN fluid_design TEXT`,
+		// The caller's function key a usage row was spent under (RFC HZ);
+		// '' for every row before. Mirrors postgres 0163; the archive's key
+		// gains it in rebuildWidenedKeys, the index is in indexesSection.
+		`ALTER TABLE token_usage ADD COLUMN function_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_archive ADD COLUMN function_key TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 
@@ -451,6 +456,10 @@ func indexesSection() schemaPlan {
 		// model). Here, after addColumns, so an upgraded DB has duration_ms
 		// before an index names it; partial, so untimed history costs nothing.
 		`CREATE INDEX IF NOT EXISTS token_usage_timing      ON token_usage(provider, model, ts) WHERE duration_ms IS NOT NULL`,
+		// RFC HZ: a usage report filtered by one function key in one tenant.
+		// Here, after addColumns, so an upgraded DB has function_key first.
+		// Mirrors postgres 0163.
+		`CREATE INDEX IF NOT EXISTS token_usage_tenant_function_key_ts ON token_usage(tenant_id, function_key, ts)`,
 		`CREATE INDEX IF NOT EXISTS sessions_by_user        ON sessions(user_id)     WHERE user_id IS NOT NULL`,
 		// RFC GW P9: the principal-owned workspaces the release pass walks.
 		// Here, after addColumns, so an upgraded DB has owner_kind first.

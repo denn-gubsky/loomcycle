@@ -568,7 +568,7 @@ func TestProjection_DeleteChunkDropsItsSubtreesRows(t *testing.T) {
 	for _, id := range []string{part, child, other} {
 		insertProjectionRow(t, d, ctx, id)
 	}
-	if _, r := docExec(t, d, ctx, `{"op":"delete_chunk","scope":"user","id":"`+part+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_chunk","scope":"user","id":"`+part+`"}`); r.IsError {
 		t.Fatalf("delete_chunk: %s", r.Text)
 	}
 	for id, want := range map[string]int{part: 0, child: 0, other: 1} {
@@ -583,7 +583,7 @@ func TestProjection_DeleteDocumentDropsItsRows(t *testing.T) {
 	for _, id := range []string{root, part, keep} {
 		insertProjectionRow(t, d, ctx, id)
 	}
-	if _, r := docExec(t, d, ctx, `{"op":"delete_document","scope":"user","id":"`+doc+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_document","scope":"user","id":"`+doc+`"}`); r.IsError {
 		t.Fatalf("delete_document: %s", r.Text)
 	}
 	for id, want := range map[string]int{root: 0, part: 0, keep: 1} {

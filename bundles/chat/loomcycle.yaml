@@ -71,13 +71,8 @@
 # The operator overlay can override any field by re-declaring the key (last layer
 # wins per field). It cannot WIDEN tools (the AgentDef ceiling is unchanged).
 #
-# SPAWN REACH. Each agent here holds `Agent`, so it may spawn ANY registered
-# agent, and the child runs with its own definition's tools, memory, skills and
-# definition rights, which may be wider than these. A page that injects a chat
-# turn can reach every stronger agent you register. To bound it, bind an access
-# rule: `deny spawn agent:*` with `when: {agent: "chat/*"}` (or a narrower
-# resource, e.g. `agent:agent/**`). See "Which agents a run may spawn" in
-# docs/CONFIGURATION.md. Open mode applies no rule.
+# SPAWN REACH. Each agent here sets `spawn: [chat/*]` (RFC HV): its Agent tool
+# starts only the chat agents; re-declare `spawn` in an overlay to widen it.
 
 agents:
   chat/medium:
@@ -88,6 +83,7 @@ agents:
     # Pinning a value would only IMPOSE a per-reply cap, not add headroom.
     unbounded_iterations: true              # interactive chat parks at end_turn
     tools: [Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, HTTP, Workspace, Channel, File, Document, Memory, Path, Skill, SkillDef, Agent, Interruption, History]
+    spawn: [chat/*]                         # RFC HV: Agent starts only the chat agents
     # Commands run in a workspace (RFC GW).
     # A chat may show the user a page it serves (RFC GW D22); the operator's
     # workspace.expose.enabled still gates it (off by default). No share,
@@ -233,6 +229,7 @@ agents:
     # max_tokens OMITTED — each provider applies its own default.
     unbounded_iterations: true
     tools: [Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, HTTP, Workspace, Channel, File, Document, Memory, Path, Skill, SkillDef, Agent, Interruption, History]
+    spawn: [chat/*]                         # RFC HV: Agent starts only the chat agents
     # Commands run in a workspace (RFC GW).
     # A chat may show the user a page it serves (RFC GW D22); the operator's
     # workspace.expose.enabled still gates it (off by default). No share,
@@ -379,6 +376,7 @@ agents:
     # (set the window via LOOMCYCLE_OLLAMA_LOCAL_NUM_CTX, e.g. 131072 for 128K).
     unbounded_iterations: true
     tools: [Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, HTTP, Workspace, Channel, File, Document, Memory, Path, Skill, SkillDef, Agent, Interruption, History]
+    spawn: [chat/*]                         # RFC HV: Agent starts only the chat agents
     # Commands run in a workspace (RFC GW).
     # A chat may show the user a page it serves (RFC GW D22); the operator's
     # workspace.expose.enabled still gates it (off by default). No share,

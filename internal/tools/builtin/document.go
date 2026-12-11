@@ -402,6 +402,7 @@ const documentInputSchema = `{
 		"to_scope":    {"type": "string", "enum": ["agent","user","tenant"], "description": "copy_documents / move_documents: the scope the documents go to (scope names the one they come from). A copy into the same scope is a duplicate, and needs path_map; a move into the same scope is refused (use the Path tool's mv)."},
 		"path_map":    {"type": "object", "additionalProperties": {"type": "string"}, "description": "copy_documents / move_documents: Path prefixes to rewrite on the way, from → to, e.g. {\"/loomcycle\": \"/kb/loomcycle\"}; the longest matching prefix wins, and a name no prefix matches is kept as it is."},
 		"dry_run":     {"type": "boolean", "description": "copy_documents / move_documents: true (the default) checks the whole set and reports what would be copied or moved, refused and left behind, writing nothing; false does it."},
+		"purge":       {"type": "boolean", "description": "delete_document: remove the document at once instead of keeping it deleted for the retention window. The operator's, off-run only; refused inside a run."},
 		"dangling":    {"type": "string", "enum": ["refuse","drop"], "description": "move_documents: a relation between a moved document and one outside the set cannot cross scopes. refuse (the default) refuses the move and lists them; drop moves the set and deletes those relations with the source."},
 		"basis":       {"type": "array", "items": {"type": "string", "enum": ["sha256","title"]}, "description": "find_duplicates: how documents match — sha256 (the same text, whitespace aside) and/or title (the same title once copy markers are stripped, and the same kind of document). Omit for both."},
 		"propose":     {"type": "boolean", "description": "find_duplicates: false (the default) only reports the pairs; true files a duplicate_of proposal from each copy to its original, through propose_statement, skipping a pair that already has one in either direction. node_stats mode misfits: true files a subject proposal (method rule:centroid) from each misfit to the nearer concept, at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live. node_stats mode split: true files each recurring group as a proposed concept (propose_entity) and each merge as a retire proposal of the smaller concept (propose_entity change=retire), at most limit per call (default 10, at most 50); every filing is inert until an operator accepts it. node_stats mode assign: true files a subject proposal (method rule:assign, confidence the margin) for each ranking whose margin clears its level's threshold, of a document placed under none of that level's concepts (compared or not), at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live; nothing is made live."},
@@ -447,11 +448,14 @@ type docInput struct {
 	// name prefixes to rewrite on the way, and whether to only report (the
 	// default). A move also takes what to do with relations leaving the set and
 	// the count its dry run reported.
-	ToScope     string            `json:"to_scope,omitempty"`
-	PathMap     map[string]string `json:"path_map,omitempty"`
-	DryRun      *bool             `json:"dry_run,omitempty"`
-	Dangling    string            `json:"dangling,omitempty"`
-	ExpectCount *int              `json:"expect_count,omitempty"`
+	ToScope string            `json:"to_scope,omitempty"`
+	PathMap map[string]string `json:"path_map,omitempty"`
+	DryRun  *bool             `json:"dry_run,omitempty"`
+	// Purge (delete_document): remove at once instead of marking the document
+	// deleted (RFC HW Q7, Q12). The operator's, off-run only.
+	Purge       bool   `json:"purge,omitempty"`
+	Dangling    string `json:"dangling,omitempty"`
+	ExpectCount *int   `json:"expect_count,omitempty"`
 	// find_duplicates (RFC GB A1.2): how documents match (sha256, title; nil
 	// for both), and whether to file a proposal per pair rather than report.
 	Basis       []string `json:"basis,omitempty"`
@@ -1378,11 +1382,23 @@ func (d *Document) dispatch(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		return d.exportCanvas(ctx, key, mscope, in)
 	case "import_canvas":
 		return d.importCanvas(ctx, key, mscope, in)
-	case "history":
-		return d.chunkHistory(ctx, key, in)
-	case "get_version":
-		return d.getVersion(ctx, key, in)
-	case "diff":
+	case "history", "get_version", "diff":
+		// A deleted chunk's revision log stays for a restore (RFC HW) and is read
+		// by no one meanwhile: the log is keyed by chunk id, so the chunk's own row
+		// decides.
+		if in.ID != "" {
+			if gone, err := d.chunkDeleted(ctx, key, visibleChunkID(ctx, in.ID)); err != nil {
+				return errFrom(in.Op+": "+err.Error(), err), nil
+			} else if gone {
+				return errNotFound(in.Op+": no such chunk: "+in.ID, "Find the chunk with op=query_chunks or op=search in the same scope."), nil
+			}
+		}
+		switch in.Op {
+		case "history":
+			return d.chunkHistory(ctx, key, in)
+		case "get_version":
+			return d.getVersion(ctx, key, in)
+		}
 		return d.diffVersions(ctx, key, in)
 	case "backlinks":
 		return d.backlinks(ctx, key, in)
@@ -3353,6 +3369,13 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 }
 
 func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	// A caller's delete marks the document deleted, restorable until the retention
+	// sweep (RFC HW); purge removes at once and is the operator's alone (Q7, Q12).
+	if in.Purge && !tools.IsOperatorPlane(ctx) {
+		return errPermission("delete_document: purge is the operator's, off-run only — not a member's and not an agent's inside a run",
+			"Delete without purge: the document is kept deleted for the retention window, then removed."), nil
+	}
+	hard := in.Purge || hardRemoval(ctx)
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return docFail("delete_document: ", err), nil
@@ -3379,7 +3402,13 @@ func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 			return err
 		}
 	}
-	n, txErr := d.removeDocumentChecked(ctx, key, mscope, docID, recheck)
+	var n int
+	var txErr error
+	if hard {
+		n, txErr = d.removeDocumentChecked(ctx, key, mscope, docID, recheck)
+	} else {
+		n, txErr = d.softDeleteDocument(ctx, key, mscope, docID, recheck)
+	}
 	if changed != "" {
 		return errOntologyChangedDuringDelete("delete_document", changed), nil
 	}
@@ -4609,6 +4638,19 @@ func (d *Document) deleteChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	}
 	if refused != nil {
 		return *refused, nil
+	}
+	// A caller's delete marks the subtree deleted, restorable until the retention
+	// sweep (RFC HW); the runtime's own removals stay hard (Q11).
+	if !hardRemoval(ctx) {
+		n, why, serr := d.softDeleteChunk(ctx, key, mscope, row.DocumentID, in.ID, ontCheck)
+		if why != "" {
+			return errOntologyChangedDuringDelete("delete_chunk", why), nil
+		}
+		if serr != nil {
+			return errFrom("delete_chunk: "+serr.Error(), serr), nil
+		}
+		d.publishChange(ctx, mscope, docMemScopeID(mscope, key), row.DocumentID, "delete_chunk", in.ID)
+		return jsonResult(map[string]any{"deleted": true, "cascade_deleted_descendants": n - 1})
 	}
 	changed := ""
 	// The cascade runs in ONE transaction: enumerate the chunk + all
@@ -7739,13 +7781,19 @@ func (d *Document) listTags(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	var args []any
 	switch {
 	case in.ID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ?
+			AND chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{visibleChunkID(ctx, in.ID)}
 	case in.DocumentID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ?
+			AND document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{in.DocumentID}
 	default:
-		stmt = `SELECT tag, COUNT(*) AS count FROM (SELECT tag FROM chunk_tags UNION ALL SELECT tag FROM document_tags) t GROUP BY tag ORDER BY tag`
+		// Tags of deleted rows stay for a restore (RFC HW) and are counted by no one.
+		stmt = `SELECT tag, COUNT(*) AS count FROM (
+			SELECT tag FROM chunk_tags WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL)
+			UNION ALL SELECT tag FROM document_tags WHERE document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL)) t
+			GROUP BY tag ORDER BY tag`
 	}
 	res, err := d.query(ctx, key, stmt, args...)
 	if err != nil {

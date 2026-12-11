@@ -1462,6 +1462,9 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := config.ValidateGitRemote(ov.GitRemote); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if err := config.ValidateSpawn(ov.Spawn); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	if err := config.ValidateAgentWorkspace(ov.Workspace); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
@@ -1877,6 +1880,12 @@ type mergedDef struct {
 	// held by ceilStatementMethods, and a fork that does not send it keeps
 	// its parent's.
 	StatementMethods []string `json:"statement_methods,omitempty"`
+	// Spawn is which agents the Agent tool may start
+	// (config.AgentDef.Spawn, RFC HV). A pointer, because unset (any child)
+	// and [] (none) differ; SpawnList writes a nil list as []. Authority, not
+	// content: excluded from content_sha256, and a fork that does not send it
+	// keeps its parent's.
+	Spawn *config.SpawnList `json:"spawn,omitempty"`
 	// The *_def_scopes capability gates (F40) — the substrate-def slice of the
 	// F14 closure. Without these a runtime-authored meta-agent (one that
 	// forks/promotes/schedules other agents) comes back default-deny and can't
@@ -2131,6 +2140,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.StatementMethods != nil {
 		d.StatementMethods = ov.StatementMethods
 	}
+	if ov.Spawn != nil {
+		d.Spawn = config.CloneSpawn(ov.Spawn)
+	}
 	// Interruption: any non-zero field signals the operator set the block
 	// (Enabled true, or kinds/max_pending supplied). A fork that wants to
 	// DISABLE an inherited interruption block is an edge the create path
@@ -2222,6 +2234,7 @@ var unhashedCapabilityTags = []string{
 	"run_timeout_seconds",
 	"schedule_def_scopes",
 	"skills",            // the skills: pattern allowlist is authority, not content
+	"spawn",             // RFC HV: which agents the Agent tool may start is authority, not content
 	"statement_methods", // which relation methods a code-js agent may stamp: authority, not content
 	"system_prompt_base",
 	"tool_modes", // RFC GL: a read-only tool grant is authority, not content
@@ -2348,6 +2361,8 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		// A fork of a static code-js agent keeps the methods the operator let
 		// it stamp.
 		StatementMethods: s.StatementMethods,
+		// RFC HV: a fork of a static agent keeps the children it may start.
+		Spawn: config.CloneSpawn(s.Spawn),
 		// F40: a static meta-agent bootstrapped into the substrate keeps its
 		// capability gates, so a fork of it inherits them.
 		AgentDefScopes:         s.AgentDefScopes,

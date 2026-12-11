@@ -313,7 +313,7 @@ func (d *Document) writeSchemeDocReference(ctx context.Context, e schemeEntry, d
 // operator can find it; the original refusal is what the caller is answered.
 func (d *Document) dropSchemeDoc(ctx context.Context, docID string) {
 	req, _ := json.Marshal(map[string]any{"op": "delete_document", "scope": "tenant", "id": docID})
-	res, err := d.Execute(context.WithoutCancel(ctx), req)
+	res, err := d.Execute(withHardRemoval(context.WithoutCancel(ctx)), req)
 	if err == nil && res.IsError {
 		err = errors.New(res.Text)
 	}

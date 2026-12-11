@@ -1280,11 +1280,15 @@ func (v statementVisibility) clause() (string, []any) {
 		parts = append(parts, "(e.valid_at IS NULL OR e.valid_at <= ?) AND (e.invalid_at IS NULL OR e.invalid_at > ?)")
 		args = append(args, *v.asOf, *v.asOf)
 	}
-	if len(parts) == 0 {
-		return "1=1", nil
-	}
+	// An edge with a deleted end is hidden with it (RFC HW §3.1): the edge stays,
+	// so a restore brings it back. An end in another scope is no chunk here, and
+	// so never a deleted one.
+	parts = append(parts, edgeEndsNotDeleted)
 	return strings.Join(parts, " AND "), args
 }
+
+// edgeEndsNotDeleted is the statement visibility's soft-delete condition on alias e.
+const edgeEndsNotDeleted = "NOT EXISTS (SELECT 1 FROM chunks dx WHERE dx.deleted_at IS NOT NULL AND dx.id IN (e.from_id, e.to_id))"
 
 // edgeLiveClause is the walk's visibility: asserted (or a status this build does
 // not know, which reads as live), not rejected, not refuted, not retired.
@@ -2142,6 +2146,8 @@ func (d *Document) statementSelection(ctx context.Context, key sqlmem.ScopeKey, 
 		}
 		return acl.readable(ctx, docID)
 	}
+	// A statement with a deleted end is hidden with it (RFC HW), before LIMIT.
+	where = append(where, edgeEndsNotDeleted)
 	if limited {
 		// Withhold in the query, before LIMIT: rows dropped after it would shrink
 		// the page and leave truncated / next_cursor standing on rows the reader

@@ -388,7 +388,7 @@ class LoomcycleClient:
     ) -> Mapping[str, Any]:
         """Aggregated token-usage + cost report (RFC AV). Group by any of
         ``tenant``/``user``/``provider``/``model``/``source``/``purpose``/
-        ``tier``/``user_tier``/``agent``/``class`` over an optional RFC3339
+        ``tier``/``user_tier``/``agent``/``class``/``function_key`` over an optional RFC3339
         window (``from_time``/``to_time``); group by ``source`` for the
         operator-vs-tenant split, by ``purpose`` or ``class`` to see what the
         background calls cost. ``bucket`` (``hour``/``day``/``week``/``month``,
@@ -448,6 +448,7 @@ class LoomcycleClient:
                     "period": r.period,
                     "other": r.other,
                     "input_chars": r.input_chars,
+                    "function_key": r.function_key,
                 }
                 for r in resp.rows
             ],

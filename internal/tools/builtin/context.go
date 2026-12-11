@@ -946,8 +946,20 @@ func (c *Context) execPermissions(ctx context.Context) (tools.Result, error) {
 		// only Document's read ops run, {Memory: no_delete} that every Memory
 		// op but its deletes runs. Absent: every tool whole.
 		"tool_modes": tools.PolicyOf(ctx).ToolModes,
+		// Which agents the Agent tool may start (RFC HV): the definition's
+		// spawn list, or "unbounded" when it sets none.
+		"spawn": spawnReach(tools.PolicyOf(ctx).Spawn),
 	}
 	return okJSON(out)
+}
+
+// spawnReach is how Context op=permissions reports a spawn list: the list
+// itself ([] for none), or "unbounded" when the definition sets none.
+func spawnReach(l *config.SpawnList) any {
+	if l == nil {
+		return "unbounded"
+	}
+	return []string(append(config.SpawnList{}, *l...))
 }
 
 // ---- agents ----
