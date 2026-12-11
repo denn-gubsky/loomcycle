@@ -31,15 +31,18 @@ func keyArgs(k store.ChannelMessageKey) []any {
 const keyWhere = `tenant_id = $1 AND channel = $2 AND scope = $3 AND scope_id = $4 AND id = $5`
 
 // ChannelReleaseHookHeld implements store.Store. The release instant is
-// never earlier than NOW() — the same clock a publish takes its visible_at
-// from — so a released message cannot sort behind a subscriber that has
-// already read past it.
+// never earlier than the server clock read under the stream lock — the clock
+// a publish takes its visible_at from — so a released message cannot sort
+// behind a subscriber that has already read past it (channel_stream_lock.go).
 func (s *Store) ChannelReleaseHookHeld(ctx context.Context, key store.ChannelMessageKey, lease string, payload json.RawMessage, to time.Time) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("channel hook release begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockChannelStreamForWrite(ctx, tx, key.TenantID, key.Channel, key.Scope, key.ScopeID); err != nil {
+		return false, fmt.Errorf("channel hook release lock: %w", err)
+	}
 
 	var body any
 	if payload != nil {
@@ -47,7 +50,7 @@ func (s *Store) ChannelReleaseHookHeld(ctx context.Context, key store.ChannelMes
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE channel_messages
-		    SET visible_at = GREATEST(NOW(), COALESCE($6::timestamptz, NOW())),
+		    SET visible_at = GREATEST(clock_timestamp(), COALESCE($6::timestamptz, clock_timestamp())),
 		        payload = COALESCE($7::jsonb, payload)
 		  WHERE `+keyWhere+` AND visible_at = $8 AND (expires_at IS NULL OR expires_at > NOW())
 		    AND EXISTS (SELECT 1 FROM channel_hook_state h

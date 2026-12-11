@@ -114,6 +114,13 @@ Status (`WebFetch`):
 - `fail_on_status: true` turns a 4xx or 5xx into an error result, `status N from <host>` (a catchable throw in a code-js agent).
 - `HTTP` already returns the status line in its head.
 
+#### User-Agent (network tools)
+
+- `HTTP`, `WebFetch` (and its `assets`), `File op=download` / `op=upload` and the `WebSearch` providers send `User-Agent: loomcycle/<version> (+https://github.com/denn-gubsky/loomcycle)` when the request names none. Some sites refuse Go's default `Go-http-client/1.1`.
+- `LOOMCYCLE_HTTP_USER_AGENT` replaces that value whole. The default tells every fetched site which loomcycle version runs; set this to hide it.
+- A `User-Agent` in an `HTTP` call's `headers` wins, in any letter case. `WebFetch` has no header input, so the model cannot change it.
+- A page built by JavaScript may come back as only a "requires JavaScript" notice. The tool does not run scripts; the address is not at fault.
+
 ### Per-call access control: Document, Path, CredentialDef
 
 When the caller is bound to access-control rules (`LOOMCYCLE_ACL`, see [CONFIGURATION.md §9b](CONFIGURATION.md)), these three tools ask the caller's rules about the thing each call resolves to, on every call — inside a run (the rules of the principal that started the run's tree, which bind every sub-agent) and on their off-run surfaces (`POST /v1/_document`, `/v1/_path`, `/v1/_credentialdef`, the gRPC RPCs and the MCP `document` / `path` / `credentialdef` tools). A run or call with no rules on it (open mode, a trigger firing under a definition) behaves as before. A refusal is a `permission` tool error naming the verb and the resource.
@@ -533,6 +540,8 @@ The `Agent` built-in lets a parent agent spawn a child run by name:
 **Recursion cap.** `MaxAgentDepth = 16` by default. Deeper spawning attempts return `IsError: true` tool_results so the parent can decide to retry / fall back / give up.
 
 **Failure mode is a tool error, not a run failure.** A sub-agent that crashes, times out, or rejects its input returns an `IsError: true` tool_result. Loomcycle does NOT tear down the parent on a child failure — the parent sees the error and decides what to do.
+
+**A child cut at its output limit is reported cancelled.** When the provider stops a child's answer at the model's output limit (`stop_reason` `max_tokens`), its run is recorded completed, but its parent is told the child was cancelled: a blocking `spawn` gets an error naming `stop_reason=max_tokens` and saying the answer was cut, with what the child wrote before the cut after it; a `result: "object"` spawn gets `status: "cancelled"`, `stop_reason: "max_tokens"` and the partial text in `final_text`; a `parallel_spawn` row is `ok: false` with `status: "max_tokens"`; a poll row is `state: "cancelled"` with `status: "max_tokens"`. Before this, such a child read as completed, even with an empty answer. A child that finishes normally is reported as before.
 
 References: `internal/tools/builtin/agent.go`, `internal/api/http/server.go runSubAgent`, `internal/api/http/agent_subagent_test.go`.
 
