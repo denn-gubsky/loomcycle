@@ -70,6 +70,18 @@ func TestBuildTools_EgressRouteDefIsNotAnAgentTool(t *testing.T) {
 	}
 }
 
+// RFC HX D3: an outbound webhook definition says where a stored credential is
+// sent, so it is wired on the operator surfaces only.
+func TestBuildTools_OutboundWebhookDefIsNotAnAgentTool(t *testing.T) {
+	b := &boot{cfg: &config.Config{Conversion: config.ConversionConfig{Mode: config.ConversionInProcess}}, pr: &providerResolver{}, secrets: &secretSink{}}
+	b.buildTools()
+	for _, tool := range b.allTools {
+		if tool.Name() == "OutboundWebhookDef" {
+			t.Fatal("OutboundWebhookDef is in the agent tool catalog; an agent could choose where a credential is sent")
+		}
+	}
+}
+
 // RFC GW P15: no tool v1.172.0 removed is in the catalog. The guard reads the
 // removed table, not a list of its own.
 func TestBuildTools_RegistersNoRemovedTool(t *testing.T) {

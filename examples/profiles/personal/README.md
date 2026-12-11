@@ -9,6 +9,7 @@ you have to read.
 | `loomcycle.yaml` | `presets: [personal]` and your own settings over it, commented out. Enough by itself. |
 | `env.insecure.example` | Settings that are not secrets: where your Ollama is. |
 | `env.local.example` | Secret names with empty values. One provider key, or none. |
+| `docker-compose.workspace.yaml` | Optional: the runtime in Docker with a confined workspace worker, so the agents can run commands. |
 
 ## Start in five minutes
 
@@ -66,10 +67,14 @@ a line you add yourself:
 - **Files.** Uncomment `volumes:` in `loomcycle.yaml` and name a directory.
 - **The web.** `LOOMCYCLE_HTTP_HOST_ALLOWLIST` in `env.insecure`, and
   `BRAVE_API_KEY` in `env.local` for search.
-- **Commands.** `workspace.mode: local` in `loomcycle.yaml` runs the chat
-  agents' commands in a workspace on a worker the runtime starts itself
-  (`docs/WORKSPACES.md`). That worker runs commands as you, with no isolation.
-  The `Bash` and `Bashbox` tools were removed in v1.172.0
+- **Commands.** Run the chat agents' commands on a workspace worker on the
+  container engine, behind the Docker filter: `docker-compose.workspace.yaml`
+  here runs the runtime, the worker and the filter, and says what to add to
+  `loomcycle.yaml` (`workspace.mode: remote`). Each workspace runs in a
+  confined container with no network but the runtime's egress routes
+  (`docs/WORKERS.md`). `workspace.mode: local` is the other way: a worker the
+  runtime starts itself, which runs commands as you, with your keys and store
+  in reach. The `Bash` and `Bashbox` tools were removed in v1.172.0
   (`docs/MIGRATING-FROM-BASH.md`).
 - **Durable memory.** `presets: [personal, memory]` and the `scheduled_runs`
   block, both in `loomcycle.yaml`.

@@ -17,6 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -42,6 +43,7 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 		{"replica id clash", runner.ErrReplicaIDClash, tools.CategoryTransient, true, ptr(pausedBackoff)},
 		{"acl unavailable", runner.ErrACLUnavailable, tools.CategoryTransient, true, nil},
 		{"deadline exceeded", context.DeadlineExceeded, tools.CategoryTransient, true, nil},
+		{"channel busy", store.ErrChannelBusy, tools.CategoryTransient, true, nil},
 
 		{"token limit", runner.ErrTokenLimitExceeded, tools.CategoryBusiness, false, nil},
 		{"tier agent not available", resolve.ErrTierAgentNotAvailable, tools.CategoryBusiness, false, nil},
@@ -54,6 +56,7 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 		{"stored credential expired", credential.ErrExpired, tools.CategoryBusiness, false, nil},
 		{"stored credential unopenable", credential.ErrUnopenable, tools.CategoryBusiness, false, nil},
 		{"own provider key unusable", providers.ErrCredentialUnusable, tools.CategoryBusiness, false, nil},
+		{"sql memory role of another deployment", sqlmem.ErrScopeRoleNotOwned, tools.CategoryBusiness, false, nil},
 		{"provider auth unavailable", providers.ErrAuthUnavailable, tools.CategoryBusiness, false, nil},
 
 		{"operator key restricted", resolve.ErrOperatorKeyRestricted, tools.CategoryPermission, false, nil},

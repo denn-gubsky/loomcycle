@@ -144,7 +144,9 @@ func TestAgentDefTool_ATenantForkOfASharedVersionBeforeTheLockIsRefused(t *testi
 		t.Errorf("acme's fork of the shared open v1 = %s, want it refused", res.Text)
 	}
 	assertJudgeLocked(t, tool, "acme", "after acme's refused fork")
-	// Forking the shared active version keeps the lock and is allowed.
-	execOK(t, tool, acme, `{"op":"fork","name":"judge","promote":true,"overlay":{"system_prompt":"acme v1"}}`)
+	// Forking the shared active version keeps the lock and is allowed — for
+	// acme's operator off-run; a run may not promote over the shared tier's
+	// name (RFC HP addendum 2026-12-10).
+	execOK(t, tool, tools.WithCallerTier(acme, tools.TierOperatorPlane), `{"op":"fork","name":"judge","promote":true,"overlay":{"system_prompt":"acme v1"}}`)
 	assertJudgeLocked(t, tool, "acme", "after acme forked the shared active version")
 }
