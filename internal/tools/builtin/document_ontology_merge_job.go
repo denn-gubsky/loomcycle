@@ -320,7 +320,7 @@ func (d *Document) finishClassMerge(ctx context.Context, key sqlmem.ScopeKey, ms
 		return nil
 	}
 	if mergedHeld {
-		res, err := d.deleteChunk(withMergeFinishDelete(ctx, j.Entry), key, mscope, docInput{Op: "delete_chunk", Scope: "tenant", ID: j.Entry})
+		res, err := d.deleteChunk(withHardRemoval(withMergeFinishDelete(ctx, j.Entry)), key, mscope, docInput{Op: "delete_chunk", Scope: "tenant", ID: j.Entry})
 		if err != nil {
 			return err
 		}

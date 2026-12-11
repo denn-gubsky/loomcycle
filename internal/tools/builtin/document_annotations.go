@@ -1087,7 +1087,7 @@ func (d *Document) deleteAnnotation(ctx context.Context, key sqlmem.ScopeKey, ms
 		raw, _ := json.Marshal(map[string]any{"op": "delete_document", "id": t.chunk.DocumentID})
 		var del docInput
 		_ = json.Unmarshal(raw, &del)
-		if res, err := d.dispatch(ctx, key, mscope, del, raw); err != nil || res.IsError {
+		if res, err := d.dispatch(withHardRemoval(ctx), key, mscope, del, raw); err != nil || res.IsError {
 			return jsonResult(map[string]any{"deleted": true, "document_kept": true})
 		}
 	}

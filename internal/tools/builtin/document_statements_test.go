@@ -384,7 +384,7 @@ func TestUnlinkChunks_RemovesEvidence(t *testing.T) {
 	}
 	out, _ = docExec(t, d, ctx, fmt.Sprintf(`{"op":"link_chunks","scope":"user","from_id":%q,"to_id":%q,"kind":"cites",
 		"evidence":[{"chunk_id":%q,"quote":"Article 12"}]}`, a, b, a))
-	if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, b)); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, b)); r.IsError {
 		t.Fatal(r.Text)
 	}
 	res, err = d.query(ctx, key, `SELECT COUNT(*) FROM chunk_edge_evidence`)
