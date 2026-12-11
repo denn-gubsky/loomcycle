@@ -6868,6 +6868,9 @@ func (h *childHold) released(status store.RunStatus) {
 //     walk can tell a rejected member from a failed one.
 //   - A member that stopped at its iteration limit is an error to the walk,
 //     with its answer kept (SpawnResult.Capped); its row stays completed.
+//   - A member whose answer was cut at the output limit (max_tokens) is a
+//     cancelled member to the walk (builtin.ChildCutError); its row stays
+//     completed.
 func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Prompt, defID string) (teamrun.SpawnResult, error) {
 	// `name` is the team definition's own: "./x" for one of the team's agents,
 	// anything else a global agent — never shadowed by a local of that name.
@@ -6912,6 +6915,14 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 		// keeps its answer where an entry carries one.
 		out.Capped = true
 		return out, &builtin.ChildCappedError{Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID}
+	}
+	if res.StopReason == builtin.ChildStatusMaxTokens {
+		// Recorded completed, but the provider cut its answer at the output
+		// limit. The walk treats it as it treats a member cancelled mid-run
+		// — an error, status cancelled — rather than threading a cut answer
+		// into the next state. The answer stays on the result.
+		out.Status = string(store.RunCancelled)
+		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: res.FinalText}
 	}
 	return out, nil
 }
