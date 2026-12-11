@@ -4689,9 +4689,8 @@ type systemChannelPublishRequest struct {
 //   - Bearer auth via the existing middleware (already enforced
 //     before this handler runs).
 //
-// published_by_user_id is set to the bearer's resolved user_id if
-// one is in context; otherwise falls back to "_admin" (operator
-// used a raw bearer with no user mapping).
+// published_by_user_id is the caller (externalPublisher): its subject,
+// _admin for the legacy token, _operator in open mode.
 // handleMCPHTTP routes POST/DELETE /v1/_mcp requests through the
 // installed HTTP MCP transport handler. Returns 503 with a JSON-RPC
 // error envelope when no handler is wired — distinct from the
@@ -4794,9 +4793,8 @@ func (s *Server) handleSystemChannelPublish(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Audit attribution. tools.RunIdentity isn't on r.Context() (this
-	// isn't a run-bound request), so we fall back to "_admin".
-	publishedBy := "_admin"
+	// Recorded under the caller who published (H-N2).
+	publishedBy := externalPublisher(r.Context())
 
 	// RFC N: the owning tenant is derived from the authenticated principal,
 	// never from the request body.
