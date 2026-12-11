@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -42,8 +43,16 @@ func treeBomb(t *testing.T, r *Repo, c *clock, dirName func(int) string) plumbin
 
 // within runs fn and fails the test when it has not returned in d: an
 // unbounded walk would otherwise hang the suite rather than fail it.
+//
+// LOOMCYCLE_TEST_SKIP_TIMING=1 (set by CI on pull requests, where a loaded shared
+// runner can miss the deadline with the walk still bounded) runs fn with no
+// deadline; the nightly run checks it.
 func within(t *testing.T, d time.Duration, fn func()) {
 	t.Helper()
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		fn()
+		return
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

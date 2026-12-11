@@ -70,6 +70,14 @@
 #
 # The operator overlay can override any field by re-declaring the key (last layer
 # wins per field). It cannot WIDEN tools (the AgentDef ceiling is unchanged).
+#
+# SPAWN REACH. Each agent here holds `Agent`, so it may spawn ANY registered
+# agent, and the child runs with its own definition's tools, memory, skills and
+# definition rights, which may be wider than these. A page that injects a chat
+# turn can reach every stronger agent you register. To bound it, bind an access
+# rule: `deny spawn agent:*` with `when: {agent: "chat/*"}` (or a narrower
+# resource, e.g. `agent:agent/**`). See "Which agents a run may spawn" in
+# docs/CONFIGURATION.md. Open mode applies no rule.
 
 agents:
   chat/medium:
@@ -98,6 +106,14 @@ agents:
     # interactive operator agent having a queryable per-user database is plausibly
     # wanted; drop it if you would rather chat could not run raw SQL.
     sql_scopes: [user, tenant]
+    # No deletes (F-6): a page this agent reads can ask it to delete, and a
+    # deleted document, Memory key or SQL table cannot be brought back. In
+    # no_delete mode Document delete_document / delete_chunk / move_documents
+    # with dangling: drop, Memory delete and a sql_exec DROP / ALTER / TRUNCATE
+    # are refused before the tool runs; writes and edits still run (an edited
+    # chunk keeps its revisions). Sticky down the spawn tree. To let a chat
+    # agent delete, set `tool_modes: null` on it in an operator overlay.
+    tool_modes: {Document: no_delete, Memory: no_delete}
     sampling:
       temperature: 0.7
     context:
@@ -230,6 +246,7 @@ agents:
     workspace: {ops: [read, write, exec], open: true, expose: true, link: true}
     memory_scopes: [user, tenant]
     sql_scopes: [user, tenant]
+    tool_modes: {Document: no_delete, Memory: no_delete}   # no deletes, see chat/medium
     sampling:
       temperature: 0.7
     context:
@@ -375,6 +392,7 @@ agents:
     workspace: {ops: [read, write, exec], open: true, expose: true, link: true}
     memory_scopes: [user, tenant]
     sql_scopes: [user, tenant]
+    tool_modes: {Document: no_delete, Memory: no_delete}   # no deletes, see chat/medium
     sampling:
       temperature: 0.7
     context:

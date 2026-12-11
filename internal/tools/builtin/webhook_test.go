@@ -97,7 +97,7 @@ func (f *webhookFixture) define(t *testing.T, input string) {
 }
 
 // runCtx is a run of tenant acme for user, whose agent is granted names.
-func runCtx(user string, names ...string) context.Context {
+func webhookRunCtx(user string, names ...string) context.Context {
 	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme", UserID: user, AgentID: "a1"})
 	ctx = tools.WithRunID(ctx, "run_1")
 	return tools.WithRunPolicy(ctx, tools.RunPolicy{Webhooks: tools.WebhookGrant{Names: names}})
@@ -132,7 +132,7 @@ const alertsDef = `{"op":"create","name":"crm-alerts","definition":{
 func TestWebhook_CallSendsTheDefinitionsRequestAndReturnsTheAnswer(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
-	out, text, isErr := f.run(t, runCtx("u9", "crm-alerts"), `{"op":"call","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
+	out, text, isErr := f.run(t, webhookRunCtx("u9", "crm-alerts"), `{"op":"call","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
 	if isErr {
 		t.Fatal(text)
 	}
@@ -167,12 +167,12 @@ func TestWebhook_OnlyAGrantedNameIsCalled(t *testing.T) {
 	f.define(t, alertsDef)
 	call := `{"op":"call","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`
 	// Defined, not granted; granted another name; granted nothing.
-	for _, ctx := range []context.Context{runCtx("u1"), runCtx("u1", "other"), tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme"}), "run_1")} {
+	for _, ctx := range []context.Context{webhookRunCtx("u1"), webhookRunCtx("u1", "other"), tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme"}), "run_1")} {
 		f.wantRefused(t, ctx, call, "not one this agent may call")
 	}
 	// A name that is not defined answers the same when it is not granted,
 	// so a run cannot probe for names.
-	f.wantRefused(t, runCtx("u1"), `{"op":"call","name":"nope"}`, "not one this agent may call")
+	f.wantRefused(t, webhookRunCtx("u1"), `{"op":"call","name":"nope"}`, "not one this agent may call")
 	// Another tenant's run, granted the same name, does not reach this
 	// tenant's definition.
 	other := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "globex"}), "run_2"),
@@ -199,7 +199,7 @@ func TestWebhook_ARunGetsItsUsersDefinitionBeforeTheTenants(t *testing.T) {
 		"_system": {"/tenant", "Bearer tok-SECRET"},
 	} {
 		f.sent = nil
-		if _, text, isErr := f.run(t, runCtx(user, "alerts"), call); isErr {
+		if _, text, isErr := f.run(t, webhookRunCtx(user, "alerts"), call); isErr {
 			t.Fatalf("user %q: %s", user, text)
 		}
 		if got := f.sent[0]; got.URL.Path != want[0] || got.Header.Get("Authorization") != want[1] {
@@ -211,7 +211,7 @@ func TestWebhook_ARunGetsItsUsersDefinitionBeforeTheTenants(t *testing.T) {
 func TestWebhook_ARefusalIsReportedAndNothingIsSent(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
-	ctx := runCtx("u1", "crm-alerts")
+	ctx := webhookRunCtx("u1", "crm-alerts")
 	for name, tc := range map[string]struct{ input, want string }{
 		"missing param":    {`{"op":"call","name":"crm-alerts","body":{"title":"hi"}}`, "params.topic: required"},
 		"param not listed": {`{"op":"call","name":"crm-alerts","params":{"topic":"../admin"},"body":{"title":"hi"}}`, "params.topic"},
@@ -236,7 +236,7 @@ func TestWebhook_ANon2xxStatusIsAnAnswerNotAToolError(t *testing.T) {
 	f.reply = func(int, *http.Request) (*http.Response, error) {
 		return hookReply(422, `{"error":"title too short, token tok-SECRET"}`), nil
 	}
-	out, text, isErr := f.run(t, runCtx("u1", "crm-alerts"), `{"op":"call","name":"crm-alerts","params":{"topic":"crises"},"body":{"title":"x"}}`)
+	out, text, isErr := f.run(t, webhookRunCtx("u1", "crm-alerts"), `{"op":"call","name":"crm-alerts","params":{"topic":"crises"},"body":{"title":"x"}}`)
 	if isErr {
 		t.Fatalf("a 422 was a tool error: %s", text)
 	}
@@ -257,7 +257,7 @@ func TestWebhook_CallRetriesAPassingFailureWithTheSameDeliveryID(t *testing.T) {
 		}
 		return hookReply(200, "done"), nil
 	}
-	out, text, isErr := f.run(t, runCtx("u1", "flaky"), `{"op":"call","name":"flaky","body":{}}`)
+	out, text, isErr := f.run(t, webhookRunCtx("u1", "flaky"), `{"op":"call","name":"flaky","body":{}}`)
 	if isErr || out["status"].(float64) != 200 || out["attempts"].(float64) != 3 {
 		t.Fatalf("result: %s", text)
 	}
@@ -278,7 +278,7 @@ func TestWebhook_CallDoesNotRetryWhatMayHaveBeenActedOn(t *testing.T) {
 	for _, status := range []int{500, 400, 401, 404, 409} {
 		f.sent = nil
 		f.reply = func(int, *http.Request) (*http.Response, error) { return hookReply(status, "no"), nil }
-		out, text, isErr := f.run(t, runCtx("u1", "flaky"), `{"op":"call","name":"flaky","body":{}}`)
+		out, text, isErr := f.run(t, webhookRunCtx("u1", "flaky"), `{"op":"call","name":"flaky","body":{}}`)
 		if isErr || out["attempts"].(float64) != 1 || len(f.sent) != 1 {
 			t.Fatalf("status %d: %d requests, result %s", status, len(f.sent), text)
 		}
@@ -287,7 +287,7 @@ func TestWebhook_CallDoesNotRetryWhatMayHaveBeenActedOn(t *testing.T) {
 	f.define(t, `{"op":"create","name":"once","definition":{"url":"https://crm.example.com/in"}}`)
 	f.sent = nil
 	f.reply = func(int, *http.Request) (*http.Response, error) { return hookReply(503, "busy"), nil }
-	if out, _, _ := f.run(t, runCtx("u1", "once"), `{"op":"call","name":"once","body":{}}`); out["status"].(float64) != 503 || len(f.sent) != 1 {
+	if out, _, _ := f.run(t, webhookRunCtx("u1", "once"), `{"op":"call","name":"once","body":{}}`); out["status"].(float64) != 503 || len(f.sent) != 1 {
 		t.Fatalf("%d requests", len(f.sent))
 	}
 }
@@ -295,12 +295,12 @@ func TestWebhook_CallDoesNotRetryWhatMayHaveBeenActedOn(t *testing.T) {
 func TestWebhook_CallHonoursModesAndTheRateLimit(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, `{"op":"create","name":"queue-only","definition":{"url":"https://crm.example.com/q","modes":["send"]}}`)
-	f.wantRefused(t, runCtx("u1", "queue-only"), `{"op":"call","name":"queue-only","body":{}}`, "does not allow call")
+	f.wantRefused(t, webhookRunCtx("u1", "queue-only"), `{"op":"call","name":"queue-only","body":{}}`, "does not allow call")
 
 	f.define(t, `{"op":"create","name":"slow","definition":{"url":"https://crm.example.com/s","rate_limit":{"requests_per_minute":60,"burst":2}}}`)
 	now := time.Unix(1_800_000_000, 0)
 	f.tool.Now = func() time.Time { return now }
-	ctx := runCtx("u1", "slow")
+	ctx := webhookRunCtx("u1", "slow")
 	call := `{"op":"call","name":"slow","body":{}}`
 	for i := 0; i < 2; i++ {
 		if _, text, isErr := f.run(t, ctx, call); isErr {
@@ -317,7 +317,7 @@ func TestWebhook_ListShowsWhatACallNeedsAndNothingAboutTheRequest(t *testing.T) 
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
 	f.define(t, `{"op":"create","name":"off","definition":{"url":"https://crm.example.com/secret-path-9f3","enabled":false,"headers":{"X-Internal":"v"}}}`)
-	out, text, isErr := f.run(t, runCtx("u1", "crm-alerts", "off", "undefined-one"), `{"op":"list"}`)
+	out, text, isErr := f.run(t, webhookRunCtx("u1", "crm-alerts", "off", "undefined-one"), `{"op":"list"}`)
 	if isErr {
 		t.Fatal(text)
 	}
@@ -348,7 +348,7 @@ func TestWebhook_ListShowsWhatACallNeedsAndNothingAboutTheRequest(t *testing.T) 
 		}
 	}
 	// A run granted nothing lists nothing.
-	out, _, _ = f.run(t, runCtx("u1"), `{"op":"list"}`)
+	out, _, _ = f.run(t, webhookRunCtx("u1"), `{"op":"list"}`)
 	if len(out["webhooks"].([]any)) != 0 {
 		t.Fatalf("an ungranted run lists webhooks: %v", out)
 	}
@@ -403,7 +403,7 @@ func TestWebhook_SendQueuesADeliveryTheOutboxThenMakes(t *testing.T) {
 	f.define(t, alertsDef)
 	kicked := 0
 	f.tool.Kick = func() { kicked++ }
-	ctx := runCtx("u1", "crm-alerts")
+	ctx := webhookRunCtx("u1", "crm-alerts")
 	out, text, isErr := f.run(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
 	if isErr {
 		t.Fatal(text)
@@ -439,7 +439,7 @@ func TestWebhook_SendRefusesNowWhatAnAttemptWouldRefuse(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
 	f.define(t, `{"op":"create","name":"call-only","definition":{"url":"https://crm.example.com/c","modes":["call"]}}`)
-	ctx := runCtx("u1", "crm-alerts", "call-only")
+	ctx := webhookRunCtx("u1", "crm-alerts", "call-only")
 	f.wantRefused(t, ctx, `{"op":"send","name":"crm-alerts","body":{"title":"hi"}}`, "params.topic: required")
 	f.wantRefused(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"x":1}}`, "$.title is required")
 	f.wantRefused(t, ctx, `{"op":"send","name":"call-only","body":{}}`, "does not allow send")
@@ -454,7 +454,7 @@ func TestWebhook_SendWithTheSameKeyQueuesOnce(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
 	send := `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"},"idempotency_key":"k1"}`
-	first, _, _ := f.run(t, runCtx("u1", "crm-alerts"), send)
+	first, _, _ := f.run(t, webhookRunCtx("u1", "crm-alerts"), send)
 	// The same run tree: a sub-run whose root is run_1.
 	child := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(),
 		tools.RunIdentityValue{TenantID: "acme", UserID: "u1", RootRunID: "run_1"}), "run_child"),
@@ -480,7 +480,7 @@ func TestWebhook_SendIsRefusedAtTheTenantsCap(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
 	f.tool.MaxPending = func() int { return 2 }
-	ctx := runCtx("u1", "crm-alerts")
+	ctx := webhookRunCtx("u1", "crm-alerts")
 	send := `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`
 	for i := 0; i < 2; i++ {
 		if _, text, isErr := f.run(t, ctx, send); isErr {
@@ -493,7 +493,7 @@ func TestWebhook_SendIsRefusedAtTheTenantsCap(t *testing.T) {
 func TestWebhook_StatusReadsOnlyThisRunTreesDeliveries(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
-	out, _, _ := f.run(t, runCtx("u1", "crm-alerts"), `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
+	out, _, _ := f.run(t, webhookRunCtx("u1", "crm-alerts"), `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"hi"}}`)
 	q := `{"op":"status","delivery_id":"` + out["delivery_id"].(string) + `"}`
 	// Another run tree of the same tenant and user, granted the same webhook.
 	other := tools.WithRunPolicy(tools.WithRunID(tools.WithRunIdentity(context.Background(),
@@ -503,8 +503,8 @@ func TestWebhook_StatusReadsOnlyThisRunTreesDeliveries(t *testing.T) {
 	// Another tenant.
 	globex := tools.WithRunID(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "globex"}), "run_1")
 	f.wantRefused(t, globex, q, "not found")
-	f.wantRefused(t, runCtx("u1", "crm-alerts"), `{"op":"status"}`, "delivery_id")
-	if st, text, isErr := f.run(t, runCtx("u1", "crm-alerts"), q); isErr || st["state"] != "queued" || st["gives_up_at"] == nil {
+	f.wantRefused(t, webhookRunCtx("u1", "crm-alerts"), `{"op":"status"}`, "delivery_id")
+	if st, text, isErr := f.run(t, webhookRunCtx("u1", "crm-alerts"), q); isErr || st["state"] != "queued" || st["gives_up_at"] == nil {
 		t.Fatalf("own status: %s", text)
 	}
 }
@@ -512,7 +512,7 @@ func TestWebhook_StatusReadsOnlyThisRunTreesDeliveries(t *testing.T) {
 func TestOutboundWebhookDef_DeliveriesListsAWebhooksSendsWithoutTheirBodies(t *testing.T) {
 	f := newWebhookFixture(t)
 	f.define(t, alertsDef)
-	ctx := runCtx("u1", "crm-alerts")
+	ctx := webhookRunCtx("u1", "crm-alerts")
 	for _, title := range []string{"one-PRIVATE", "two-PRIVATE", "three-PRIVATE"} {
 		if _, text, isErr := f.run(t, ctx, `{"op":"send","name":"crm-alerts","params":{"topic":"mentions"},"body":{"title":"`+title+`"}}`); isErr {
 			t.Fatal(text)

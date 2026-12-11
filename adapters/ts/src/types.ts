@@ -2769,6 +2769,61 @@ export interface OntologySchemeTreeResult {
   next_cursor?: string;
 }
 
+/** One change to a document's placements in a scheme (RFC HU P3): `add`,
+ * `remove`, or both (a move). A concept is its chunk id or its tag. */
+export interface OntologyPlacementChange {
+  document_id: string;
+  add?: string;
+  remove?: string;
+}
+
+/** What came of one placements change. */
+export interface OntologyPlacementOutcome {
+  /** The change's position in the request. */
+  index: number;
+  document_id: string;
+  /** The concepts as the change named them. */
+  add?: string;
+  remove?: string;
+  outcome:
+    | "added"
+    | "accepted"
+    | "proposed"
+    | "moved"
+    | "removed"
+    | "rejected"
+    | "exists"
+    | "absent"
+    | "refused";
+  /** With `refused`: why. */
+  reason?:
+    | "invalid"
+    | "not_found"
+    | "forbidden"
+    | "not_projected"
+    | "retired"
+    | "run_plane"
+    | "statement_rejected"
+    | "write_refused";
+  /** Why a write refused it (reason `write_refused` only). */
+  detail?: string;
+  /** A move's two halves. */
+  add_outcome?: string;
+  remove_outcome?: string;
+  /** The placement the add made, accepted, filed or found. */
+  statement_id?: string;
+}
+
+/** The answer of POST /v1/_ontology/placements: each change's outcome in the
+ * request's order and the counts by outcome. Never a title. */
+export interface OntologyPlacementsResult {
+  tenant: string;
+  scheme: string;
+  dry_run: boolean;
+  results: OntologyPlacementOutcome[];
+  counts: Record<string, number>;
+}
+
 /** Result of {@link LoomcycleClient.rollbackOntology}. */
 export interface ApplyOntologyRollbackResult {
   tenant: string;
@@ -7664,12 +7719,14 @@ export interface AgentDefOverlay {
    *  only. Held to the author's own grant; a sub-agent holds only what its
    *  parent run also holds. */
   crypto_scopes?: string[];
-  /** Narrows a granted tool to its read operations, e.g.
-   *  `{ Document: "read", Path: "read" }`: a write op is refused before it
-   *  runs. Only `Document` and `Path` take a mode, and each must be in
-   *  `tools`. Unset = every tool whole. A fork may add a read mode and may not
-   *  remove one. */
-  tool_modes?: Record<string, "read">;
+  /** Narrows a granted tool before its calls run. `read`: only its read
+   *  operations, e.g. `{ Document: "read", Path: "read" }`. `no_delete`: every
+   *  operation except the ones that delete stored data, e.g.
+   *  `{ Document: "no_delete", Memory: "no_delete" }`. `Document` takes either,
+   *  `Path` takes `read`, `Memory` takes `no_delete`; each must be in `tools`.
+   *  Unset = every tool whole. A fork may add or tighten a mode and may not
+   *  remove or widen one. */
+  tool_modes?: Record<string, "read" | "no_delete">;
   /** Which network operations the agent's `Git` tool may perform (RFC FB):
    *  `['fetch']` (clone, fetch, pull, ls_remote) or `['fetch', 'push']`.
    *  Unset or `[]` = none, local repositories only; `push` needs `fetch`.

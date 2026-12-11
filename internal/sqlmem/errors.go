@@ -17,6 +17,13 @@ import (
 // SQLSTATE. The agent-facing text of each is unchanged; these only name what
 // kind of failure it was.
 
+// ErrScopeRoleNotOwned is a scope whose Postgres role exists on the cluster
+// but was not created by this deployment. Role names are derived from the
+// scope key alone and roles are cluster-wide, so a second deployment on the
+// same cluster derives the first one's role for the same scope; changing its
+// password, settings or grants would take it over. Nothing is changed.
+var ErrScopeRoleNotOwned = errors.New("sqlmem: this scope's database role was created by another deployment on the same Postgres cluster (role names are not yet per-deployment); it is left unchanged and the scope cannot be used here. Give this deployment its own Postgres cluster")
+
 // QuotaError is a write refused because the scope is at its byte quota. Its
 // text is the one the Memory tool has always shown.
 type QuotaError struct {
@@ -136,4 +143,22 @@ func pgCreatesByInto(statement string) bool {
 // uses it to decide whether a statement returns rows or a count.
 func (m *Manager) IsReadStatement(statement string) bool {
 	return validateStatementForDialect(statement, true, m.dialect) == nil
+}
+
+// RemovesData reports whether a statement removes schema and the data in it:
+// its leading keyword is DROP, ALTER or TRUNCATE (tool_modes no_delete, WP-5
+// part A, ruling R5(b)). Every ALTER counts, not only ALTER … DROP: a column
+// type change can lose data too, and the mode is the narrower reading. It reads
+// the statement as IsDefineStatement does, comments stripped, so a leading
+// comment cannot hide the keyword. CREATE and the DML verbs do not count.
+func RemovesData(statement string) bool {
+	m := leadingKeywordRe.FindStringSubmatch(stripComments(strings.ReplaceAll(statement, "\r", "\n"), true))
+	if m == nil {
+		return false
+	}
+	switch strings.ToLower(m[1]) {
+	case "drop", "alter", "truncate":
+		return true
+	}
+	return false
 }

@@ -521,8 +521,9 @@ type RegisterAgentRequest struct {
 	// CryptoScopes is the Crypto tool's key-scope grant (config.AgentDef.
 	// CryptoScopes): agent / user / tenant / run, or ["-*"]. Unset = none.
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
-	// ToolModes narrows a granted tool to its read operations
-	// (config.AgentDef.ToolModes, RFC GL): {Document: read, Path: read}.
+	// ToolModes narrows a granted tool to its read operations, or to every
+	// operation but its deletes (config.AgentDef.ToolModes, RFC GL, WP-5):
+	// {Document: read, Path: read}, {Document: no_delete, Memory: no_delete}.
 	// Absent = every tool whole.
 	ToolModes map[string]string `json:"tool_modes,omitempty"`
 	// GitRemote is the Git tool's network grant (config.AgentDef.GitRemote,
@@ -2728,4 +2729,102 @@ type OntologySchemeTreePlacement struct {
 	Status     string   `json:"status"`
 	Method     string   `json:"method"`
 	Confidence *float64 `json:"confidence,omitempty"`
+}
+
+// RFC HU P3 — place documents under a scheme's concepts in bulk
+// (Connector.OntologyPlacements, POST /v1/_ontology/placements).
+
+// OntologyPlacementsMaxChanges bounds one call.
+const OntologyPlacementsMaxChanges = 500
+
+// The outcome of one placement change (OntologyPlacementOutcome.Outcome).
+const (
+	PlacementAdded    = "added"
+	PlacementAccepted = "accepted"
+	PlacementProposed = "proposed"
+	PlacementMoved    = "moved"
+	PlacementRemoved  = "removed"
+	PlacementRejected = "rejected"
+	PlacementExists   = "exists"
+	PlacementAbsent   = "absent"
+	PlacementRefused  = "refused"
+)
+
+// Why a placement change was refused (OntologyPlacementOutcome.Reason).
+const (
+	PlacementReasonInvalid      = "invalid"
+	PlacementReasonNotFound     = "not_found"
+	PlacementReasonForbidden    = "forbidden"
+	PlacementReasonNotProjected = "not_projected"
+	PlacementReasonRetired      = "retired"
+	PlacementReasonRunPlane     = "run_plane"
+	// PlacementReasonRejected — a run proposing a placement an operator rejected.
+	PlacementReasonRejected = "statement_rejected"
+	// PlacementReasonWriteRefused — the statement write refused it for a reason none of
+	// the above names; Detail says which.
+	PlacementReasonWriteRefused = "write_refused"
+)
+
+// OntologyPlacementChange is one change to a document's placements in the scheme: Add,
+// Remove, or both (a move). A concept is named by its chunk id or its tag.
+type OntologyPlacementChange struct {
+	DocumentID string `json:"document_id"`
+	Add        string `json:"add,omitempty"`
+	Remove     string `json:"remove,omitempty"`
+}
+
+// OntologyPlacementsRequest asks for up to 500 changes to the placements of one scheme
+// of the tenant's confirmed ontology. DryRun reports the outcomes and writes nothing.
+// Tenant: only an admin may name one.
+type OntologyPlacementsRequest struct {
+	Tenant  string                    `json:"tenant,omitempty"`
+	Scheme  string                    `json:"scheme"`
+	Changes []OntologyPlacementChange `json:"changes"`
+	DryRun  bool                      `json:"dry_run,omitempty"`
+}
+
+// OntologyPlacementsResult is the answer, for the tenant it was made in.
+type OntologyPlacementsResult struct {
+	Tenant string `json:"tenant"`
+	OntologyPlacements
+}
+
+// OntologyPlacements is each change's outcome, in the request's order, and the counts by
+// outcome. Ids, tags and outcomes only, never a title or a body.
+type OntologyPlacements struct {
+	Scheme  string                     `json:"scheme"`
+	DryRun  bool                       `json:"dry_run"`
+	Results []OntologyPlacementOutcome `json:"results"`
+	Counts  map[string]int             `json:"counts"`
+}
+
+// Wrote reports whether any change wrote (never on a dry run).
+func (p OntologyPlacements) Wrote() bool {
+	if p.DryRun {
+		return false
+	}
+	for _, o := range []string{PlacementAdded, PlacementAccepted, PlacementProposed, PlacementMoved, PlacementRemoved, PlacementRejected} {
+		if p.Counts[o] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// OntologyPlacementOutcome is what came of one change.
+type OntologyPlacementOutcome struct {
+	Index      int    `json:"index"`
+	DocumentID string `json:"document_id"`
+	// Add and Remove are the concepts as the change named them.
+	Add     string `json:"add,omitempty"`
+	Remove  string `json:"remove,omitempty"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+	// Detail says why a write refused it (reason write_refused only).
+	Detail string `json:"detail,omitempty"`
+	// AddOutcome and RemoveOutcome are a move's two halves.
+	AddOutcome    string `json:"add_outcome,omitempty"`
+	RemoveOutcome string `json:"remove_outcome,omitempty"`
+	// StatementID is the placement the add made, accepted, filed or found.
+	StatementID string `json:"statement_id,omitempty"`
 }

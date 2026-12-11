@@ -68,8 +68,8 @@ func TestDefTools_GetAndListMarkOnlySharedTierRows(t *testing.T) {
 				tool, base, done := k.fixture(t)
 				defer done()
 				// The same name in both tiers: each is that tier's version 1.
-				sharedID := createDefFor(t, tool, asTenant(base, ""), "both-tiers", k.create)
-				ownID := createDefFor(t, tool, asTenant(base, "acme"), "both-tiers", k.create)
+				sharedID := createDefFor(t, tool, seedAs(asTenant(base, "")), "both-tiers", k.create)
+				ownID := createDefFor(t, tool, seedAs(asTenant(base, "acme")), "both-tiers", k.create)
 
 				byGet, byList := sharedMarks(t, tool, caller(base), "both-tiers", sharedID, ownID)
 				if !byGet[sharedID] || byGet[ownID] {
@@ -91,9 +91,9 @@ func TestDefTools_OffRunAdminSeesTheSharedMarkOnlyOnTheSharedTier(t *testing.T) 
 		t.Run(k.kind, func(t *testing.T) {
 			tool, base, done := k.fixture(t)
 			defer done()
-			sharedID := createDefFor(t, tool, asTenant(base, ""), "everywhere", k.create)
-			acmeID := createDefFor(t, tool, asTenant(base, "acme"), "everywhere", k.create)
-			globexID := createDefFor(t, tool, asTenant(base, "globex"), "everywhere", k.create)
+			sharedID := createDefFor(t, tool, seedAs(asTenant(base, "")), "everywhere", k.create)
+			acmeID := createDefFor(t, tool, seedAs(asTenant(base, "acme")), "everywhere", k.create)
+			globexID := createDefFor(t, tool, seedAs(asTenant(base, "globex")), "everywhere", k.create)
 
 			admin := adminOf(asTenant(base, "acme"), "acme")
 			byGet, byList := sharedMarks(t, tool, admin, "everywhere", sharedID, acmeID, globexID)
@@ -129,4 +129,10 @@ func TestDefTools_ACallerInTheSharedTenantSeesNoSharedMark(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seedAs is the operator seeding a tier off-run: a run may not create a name
+// the shared tier holds (RFC HP addendum 2026-12-10).
+func seedAs(ctx context.Context) context.Context {
+	return tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 }

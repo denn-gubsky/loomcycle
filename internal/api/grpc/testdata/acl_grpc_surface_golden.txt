@@ -70,6 +70,7 @@ MemoryBackendDef	substrate:tenant	false	read def:memorybackend/*
 MergeSubjects	substrate:tenant	false	write document:*
 MoveOntologyScheme	substrate:tenant	false	write document:*
 NoSuchRPC	substrate:admin	false	-
+OntologyPlacements	substrate:tenant	false	write document:*
 OntologySchemeTree	substrate:tenant	false	read document:*
 OperatorTokenDef	substrate:tenant	false	read principal:token:*
 OutboundWebhookDef	substrate:tenant	false	read def:outboundwebhook/*

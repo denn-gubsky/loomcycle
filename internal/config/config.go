@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -2375,16 +2376,20 @@ type AgentDef struct {
 
 	// ToolModes narrows a granted tool to some of its operations (RFC GL D6):
 	// a map from tool name to mode, e.g. {Document: read, Path: read}. A tool
-	// in read mode runs only its read operations; a write operation is refused
-	// at dispatch, before the tool runs, whoever made the call (the model, a
-	// code-js agent, a hook, a sub-agent's own run). Absent: every listed tool
-	// is granted whole, as before the field existed.
+	// in read mode runs only its read operations; a tool in no_delete mode
+	// (WP-5 part A) runs every operation except the ones that delete stored
+	// data. A refused operation is refused at dispatch, before the tool runs,
+	// whoever made the call (the model, a code-js agent, a hook, a sub-agent's
+	// own run). Absent: every listed tool is granted whole, as before the field
+	// existed.
 	//
-	// Closed sets, refused at load: the mode is "read", the tool is one of
-	// ToolModeTools, and the tool must be granted by `tools`. Sticky down the
-	// spawn tree: a sub-agent holds its own modes plus every read mode of the
-	// run that spawned it, so a read-mode run cannot write through a child that
-	// holds the tool whole. Not per-run overridable. Authority, not content: not
+	// Closed sets, refused at load: the tool is one of ToolModeTools, the mode
+	// one that tool accepts there (Document read or no_delete, Path read,
+	// Memory no_delete), and the tool must be granted by `tools`. Sticky down
+	// the spawn tree: a sub-agent holds its own modes plus every mode of the
+	// run that spawned it, the stricter winning, so a read-mode run cannot
+	// write, and a no_delete run cannot delete, through a child that holds the
+	// tool whole. Not per-run overridable. Authority, not content: not
 	// part of content_sha256, like crypto_scopes.
 	ToolModes map[string]string `yaml:"tool_modes"`
 
@@ -4520,6 +4525,11 @@ type Env struct {
 	// only narrow operator's list, never widen. Operator opts in once
 	// via LOOMCYCLE_HTTP_CALLER_AUTHORITATIVE=1.
 	HTTPCallerAuthoritative bool
+	// HTTPUserAgent replaces the User-Agent the outbound tools (HTTP, WebFetch,
+	// File's transfers, WebSearch) send when a call names none. Sourced from
+	// LOOMCYCLE_HTTP_USER_AGENT; empty = DefaultToolUserAgent. A value with a
+	// control character refuses the boot (header injection).
+	HTTPUserAgent string
 	// TeamSubscriptions enables the armed-subscription sweep: a PROMOTED team
 	// whose entry state is a Starter is driven automatically when its source
 	// channel has work, with no human asking for each run.
@@ -5474,6 +5484,7 @@ func applyEnvCore(cfg *Config) {
 		HTTPPrivateHostAllowlist: splitCSV(os.Getenv("LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST")),
 		MCPAllowPrivateIPs:       getenvBool("LOOMCYCLE_MCP_ALLOW_PRIVATE_IPS", true),
 		HTTPCallerAuthoritative:  os.Getenv("LOOMCYCLE_HTTP_CALLER_AUTHORITATIVE") == "1",
+		HTTPUserAgent:            strings.TrimSpace(os.Getenv("LOOMCYCLE_HTTP_USER_AGENT")),
 		TeamSubscriptions:        os.Getenv("LOOMCYCLE_TEAM_SUBSCRIPTIONS") == "1",
 		MaxInteractiveChildren:   getenvInt("LOOMCYCLE_MAX_INTERACTIVE_CHILDREN", 0),
 		MaxLiveChildrenPerRun:    getenvInt("LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN", 0),
@@ -8316,6 +8327,11 @@ func validateEnvPolicy(c *Config) error {
 	if err := netguard.ValidatePrivateHostAllowlistMode(c.Env.HTTPPrivateHostAllowlistMode, c.Env.HTTPPrivateHostAllowlist); err != nil {
 		return fmt.Errorf("LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST_MODE: %w", err)
 	}
+	// A CR or LF in a header value would start another header; Go refuses any
+	// control character at send time, which would fail every fetch instead.
+	if strings.ContainsFunc(c.Env.HTTPUserAgent, unicode.IsControl) {
+		return errors.New("LOOMCYCLE_HTTP_USER_AGENT: contains a control character (CR, LF, tab or other); a User-Agent is one line of printable text")
+	}
 	// The mode is one policy over every private-address exemption: a name
 	// in the hooks list, or MCP servers free to reach any private address
 	// their name resolves to, would trust DNS as much as a name in the HTTP
@@ -8799,6 +8815,27 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 
 // NetPolicy is the operator's private-address policy (netguard.Policy), the
 // one every private-host exemption is checked against.
+// DefaultToolUserAgent is the User-Agent the outbound tools send when neither
+// the call nor the operator names one: the binary and its version, so a site
+// owner can tell the fetches apart from a bare Go client (which many sites
+// refuse) and find the project. It names no operator, host or tenant.
+func DefaultToolUserAgent(version string) string {
+	name := "loomcycle"
+	if version != "" {
+		name += "/" + version
+	}
+	return name + " (+https://github.com/denn-gubsky/loomcycle)"
+}
+
+// ToolUserAgent is the User-Agent the outbound tools send: the operator's
+// LOOMCYCLE_HTTP_USER_AGENT whole, else DefaultToolUserAgent(version).
+func (e Env) ToolUserAgent(version string) string {
+	if e.HTTPUserAgent != "" {
+		return e.HTTPUserAgent
+	}
+	return DefaultToolUserAgent(version)
+}
+
 func (e Env) NetPolicy() netguard.Policy {
 	return netguard.Policy{Mode: e.HTTPPrivateHostAllowlistMode}
 }

@@ -19,6 +19,16 @@ import (
 // can revisit this in v0.9.x if it becomes an operational pain point.
 const defaultHTTPSessionTTL = 30 * time.Minute
 
+// The bounds on live sessions (A-9 of the 2026-12-06 re-grade). A session
+// carries no authority, but every initialize made one, held for the TTL, so
+// a caller (anyone, in open mode) could grow the map without bound. Past a
+// bound the least recently used session goes: of the same owner first, then
+// of anyone. Fixed values: a client opens one session per connection.
+const (
+	maxHTTPSessionsPerOwner = 64
+	maxHTTPSessions         = 4096
+)
+
 // HTTPSessionStore tracks active HTTP MCP sessions by Mcp-Session-Id.
 // Sessions live until the inactivity TTL elapses since their last
 // Get / Create call, at which point the periodic Sweep removes them.
@@ -32,11 +42,16 @@ type HTTPSessionStore struct {
 	mu       sync.Mutex
 	sessions map[string]*httpSessionEntry
 	ttl      time.Duration
+	seq      uint64
 }
 
 type httpSessionEntry struct {
 	session    *Session
+	owner      string
 	lastAccess time.Time
+	// seq orders entries created within one clock tick, so the least
+	// recently used one is well defined.
+	seq uint64
 }
 
 // NewHTTPSessionStore returns an empty store with the given inactivity
@@ -57,15 +72,53 @@ func NewHTTPSessionStore(ttl time.Duration) *HTTPSessionStore {
 // shape but it's the conventional choice and existing client SDKs
 // (including ours at internal/tools/mcp/http/client.go) handle it
 // without special-casing.
-func (s *HTTPSessionStore) Create(sess *Session) string {
+//
+// owner is who opened it (the principal, or the source address in open
+// mode); it only bounds how many one owner holds (maxHTTPSessionsPerOwner).
+func (s *HTTPSessionStore) Create(owner string, sess *Session) string {
 	id := newSessionID()
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	owned := 0
+	for _, e := range s.sessions {
+		if e.owner == owner {
+			owned++
+		}
+	}
+	if owned >= maxHTTPSessionsPerOwner {
+		s.evictLRU(func(e *httpSessionEntry) bool { return e.owner == owner })
+	}
+	if len(s.sessions) >= maxHTTPSessions {
+		s.evictLRU(func(*httpSessionEntry) bool { return true })
+	}
+	s.seq++
 	s.sessions[id] = &httpSessionEntry{
 		session:    sess,
+		owner:      owner,
 		lastAccess: time.Now(),
+		seq:        s.seq,
 	}
-	s.mu.Unlock()
 	return id
+}
+
+// evictLRU removes the least recently used session that match accepts.
+// Called with s.mu held. O(n) over at most maxHTTPSessions entries, and only
+// when a bound is reached.
+func (s *HTTPSessionStore) evictLRU(match func(*httpSessionEntry) bool) {
+	var oldestID string
+	var oldest *httpSessionEntry
+	for id, e := range s.sessions {
+		if !match(e) {
+			continue
+		}
+		if oldest == nil || e.lastAccess.Before(oldest.lastAccess) ||
+			(e.lastAccess.Equal(oldest.lastAccess) && e.seq < oldest.seq) {
+			oldestID, oldest = id, e
+		}
+	}
+	if oldest != nil {
+		delete(s.sessions, oldestID)
+	}
 }
 
 // Get looks up a session by ID. Returns (session, true) when present

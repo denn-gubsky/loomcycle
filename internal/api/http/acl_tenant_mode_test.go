@@ -8,6 +8,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/authz/authztest"
 )
 
 // setTenantModes swaps the live config's resolved acl_modes, as a reload of a
@@ -69,6 +70,7 @@ func TestACLTenantMode_AnEntryBelowTheDeploymentIsNotApplied(t *testing.T) {
 // stamped with the mode of the tenant its origin record names, not the
 // deployment's.
 func TestACLTenantMode_ARecordedOriginRunsUnderItsTenantsMode(t *testing.T) {
+	authztest.AllowUnstamped(t)
 	srv, _, _ := aclFixture(t, authz.ModeCompat)
 	setTenantModes(t, srv, map[string]authz.Mode{"acme": authz.ModeEnforce})
 	surface := authz.Surface{Action: "run", Type: "agent", Name: "allowed"}
@@ -81,5 +83,22 @@ func TestACLTenantMode_ARecordedOriginRunsUnderItsTenantsMode(t *testing.T) {
 		if got := authz.ModeFrom(ctx); got != want {
 			t.Errorf("origin tenant %s: mode %s, want %s", tenant, got, want)
 		}
+	}
+}
+
+// The resolver the server wires reads acl_modes from the live config too, so
+// a member's compiled set records its tenant's raised mode: the floor an
+// unstamped evaluation falls back to (review B-5).
+func TestACLTenantMode_TheCompiledSetRecordsTheTenantsMode(t *testing.T) {
+	authztest.AllowUnstamped(t)
+	srv, _, _ := aclFixture(t, authz.ModeCompat)
+	setTenantModes(t, srv, map[string]authz.Mode{"acme": authz.ModeEnforce})
+	p, err := srv.ACLResolver().Resolve(context.Background(),
+		auth.Principal{TenantID: "acme", Subject: "dev", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, TokenDefID: "def-dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := authz.ModeOf(context.Background(), p.Effective); m != authz.ModeEnforce {
+		t.Fatalf("the floor for acme = %q, want acme's enforce", m)
 	}
 }

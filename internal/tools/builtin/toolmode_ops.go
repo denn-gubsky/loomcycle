@@ -163,7 +163,8 @@ func documentInputIsRead(in docInput) bool {
 	return ok && m.read && (m.writes == nil || !m.writes(in))
 }
 
-// documentModeRefusal is the Document tool's own read-mode check, for a call
+// documentModeRefusal is the Document tool's own mode check (read and
+// no_delete), for a call
 // that does not come through the run's dispatcher: another tool calling it
 // in-process (File import, Crypto writing a chunk, a resolved reference) on
 // the run's ctx. It reads the run policy's modes, which are the dispatcher's
@@ -175,6 +176,9 @@ func documentModeRefusal(ctx context.Context, in docInput) *tools.Result {
 		return nil
 	}
 	if mode == config.ToolModeRead && documentInputIsRead(in) {
+		return nil
+	}
+	if mode == config.ToolModeNoDelete && !documentInputDeletes(in) {
 		return nil
 	}
 	r := tools.ToolModeRefusal("Document", mode, in.Op)

@@ -109,6 +109,14 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 	mux := http.NewServeMux()
 	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
 		rest := "/" + strings.TrimPrefix(r.URL.Path, base)
+		if strings.HasPrefix(rest, "/_fluid/tiles/") {
+			// A map's tile (RFC HR P7): a one-pixel PNG, as the core serves
+			// one, under the picture policy.
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+			_, _ = w.Write(onePixelPNG)
+			return
+		}
 		var body []byte
 		ct := "text/javascript; charset=utf-8"
 		switch rest {
@@ -124,6 +132,9 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 			ct = "text/html; charset=utf-8"
 		case "/__frame.js":
 			body = []byte(frameJS)
+		case "/_fluid/map":
+			body = []byte(`{"tiles":true,"attribution":"© Test tiles","max_zoom":6}`)
+			ct = "application/json"
 		case "/_fluid/component/look.js":
 			body = []byte(lookComponentJS)
 		case "/check.js":

@@ -50,10 +50,15 @@ func (s *Server) handleLimitsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantID, all := s.principalTenantScope(r.Context(), r.URL.Query().Get("tenant"))
+	p, ok := auth.PrincipalFromContext(r.Context())
+	member := auth.OwnRowsOnly(p, ok)
 	out := make([]limitRowResponse, 0, len(rows))
 	for _, row := range rows {
 		if !all && row.TenantID != tenantID {
 			continue // a tenant operator sees only its own tenant's rows
+		}
+		if member && !limits.MemberMayRead(row.Scope, row.ScopeID, p.Subject) {
+			continue // a member sees its own user budget, not a colleague's
 		}
 		resp := limitRowResponse{
 			TenantID:  row.TenantID,

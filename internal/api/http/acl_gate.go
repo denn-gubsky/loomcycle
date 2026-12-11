@@ -36,6 +36,14 @@ func (s *Server) SetACLResolver(r *aclres.Resolver) {
 			}
 			return nil
 		})
+		// And the tenants' acl_modes, so a set records its tenant's mode
+		// for an unstamped evaluation's floor (authz.ModeOf, review B-5).
+		r.SetTenantModes(func() map[string]authz.Mode {
+			if c := s.cfg(); c != nil {
+				return c.ResolvedACLModes
+			}
+			return nil
+		})
 	}
 }
 
