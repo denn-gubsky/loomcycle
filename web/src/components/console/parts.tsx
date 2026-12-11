@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { useWebT } from "../../i18n";
 
 // The two-pane consoles' shared parts (Ontology, Review): tree row, keyboard, pane
@@ -22,6 +22,9 @@ export interface TreeItemProps {
   marks?: ReactNode;
   count?: ReactNode;
   className?: string;
+  // rowProps go on the row itself (a drag source and drop target, RFC HU P3); the
+  // row's own click, class, style and title win over them.
+  rowProps?: HTMLAttributes<HTMLDivElement>;
   children?: ReactNode;
 }
 
@@ -42,6 +45,7 @@ export function TreeItem({
   marks,
   count,
   className,
+  rowProps,
   children,
 }: TreeItemProps) {
   const t = useWebT();
@@ -56,6 +60,7 @@ export function TreeItem({
       tabIndex={tabbable ? 0 : -1}
     >
       <div
+        {...rowProps}
         className="etree-row"
         style={{ "--etree-depth": depth } as CSSProperties}
         title={title}

@@ -136,6 +136,7 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		Workspace:        workspaceOf(def, src.Workspace),
 		Webhooks:         webhooksOf(def, src.Webhooks),
 		StatementMethods: statementMethodsOf(def),
+		Spawn:            config.CloneSpawn(def.Spawn),
 		OperatorAuthored: def.OperatorAuthored,
 		ACL:              acl,
 		ACLRemovedTools:  src.ACLRemovedTools,

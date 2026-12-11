@@ -109,8 +109,8 @@ const policyCandidateSelect = `SELECT ` + statementCols + `, cf.title, cf.docume
 		WHERE m.chunk_id = e.to_id AND COALESCE(m.natural_key, '') <> '') THEN 1 ELSE 0 END,
 	(SELECT COUNT(*) FROM chunk_edge_evidence v WHERE v.edge_id = e.id),
 	(SELECT COUNT(*) FROM chunk_edge_evidence v WHERE v.edge_id = e.id AND (COALESCE(v.chunk_id, '') = '' OR v.stale <> 0))
-	FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id LEFT JOIN chunks ct ON ct.id = e.to_id
-	LEFT JOIN documents dt ON dt.id = ct.document_id`
+	FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
+	LEFT JOIN documents dt ON dt.deleted_at IS NULL AND dt.id = ct.document_id`
 
 func (pf policyInForce) candidate(r []any) policyCandidate {
 	n := statementColCount
@@ -470,7 +470,7 @@ func (d *Document) selectPolicyCandidates(ctx context.Context, key sqlmem.ScopeK
 		return 0, nil, nil
 	}
 	cond := strings.Join(where, " AND ")
-	res, err := d.query(ctx, key, `SELECT COUNT(*) FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id LEFT JOIN chunks ct ON ct.id = e.to_id WHERE `+cond, args...)
+	res, err := d.query(ctx, key, `SELECT COUNT(*) FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id WHERE `+cond, args...)
 	if err != nil {
 		return 0, nil, err
 	}

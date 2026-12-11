@@ -87,7 +87,7 @@ var knownDirectives = map[string]bool{
 	"discriminator": true, "dated": true, "walk": true, "auto_assert": true,
 	// schemes
 	"ordered": true, "notation": true, "alt": true, "exact_match": true,
-	"retention": true, "acl": true, "render": true,
+	"retention": true, "acl": true, "render": true, MergedIntoDirective: true,
 	// scheme header and concept focus (RFC GM); "domain" and "version" are listed above
 	"projects": true, "origin": true, "source": true, "focus": true, "period": true,
 	"document": true,
@@ -96,6 +96,10 @@ var knownDirectives = map[string]bool{
 	// any entry of the four sections (RFC FO 3.1a)
 	LockedDirective: true,
 }
+
+// MergedIntoDirective is @merged_into <concept chunk id> on a concept a concept merge
+// retired (RFC HU P3): the concept it was folded into. Written by the merge job only.
+const MergedIntoDirective = "merged_into"
 
 // LockedDirective is @locked (RFC FO 3.1a, RFC GQ D5): a flag on an entry of the
 // classes, relations, schemes or instances section. A locked entry cannot be renamed,

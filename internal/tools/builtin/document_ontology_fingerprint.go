@@ -477,7 +477,7 @@ func (d *Document) ontologyStructureHash(ctx context.Context, key sqlmem.ScopeKe
 	var sum uint64
 	after := ""
 	for {
-		res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, '') FROM chunks WHERE document_id = ? AND id > ? ORDER BY id LIMIT ?`,
+		res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, '') FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND id > ? ORDER BY id LIMIT ?`,
 			docID, after, schemeDocPageRows)
 		if err != nil {
 			return "", err

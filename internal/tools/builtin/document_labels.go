@@ -87,8 +87,8 @@ func ChunkLabelsFor(ctx context.Context, sm *sqlmem.Manager, tenantID string,
 	// The sidecar joins the same way and for the same reason — an ordinary prose
 	// chunk has no row there, and must still yield its label.
 	stmt := `SELECT c.id, c.title, d.title, coalesce(m.natural_key, '') FROM chunks c ` +
-		`LEFT JOIN documents d ON d.id = c.document_id ` +
-		`LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id WHERE c.id IN (` +
+		`LEFT JOIN documents d ON d.deleted_at IS NULL AND d.id = c.document_id ` +
+		`LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id WHERE c.deleted_at IS NULL AND c.id IN (` +
 		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)`
 	res, err := sm.Query(ctx, key, sm.Rebind(stmt), ids)
 	if err != nil || res == nil {

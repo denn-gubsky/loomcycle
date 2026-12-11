@@ -206,7 +206,7 @@ func (d *Document) ontologyTreeForKey(ctx context.Context, key sqlmem.ScopeKey, 
 	}
 	var rootID, status string
 	if res, qerr := d.query(ctx, key,
-		`SELECT root_chunk_id, coalesce(status, '') FROM documents WHERE id = ? LIMIT 1`, docID); qerr != nil {
+		`SELECT root_chunk_id, coalesce(status, '') FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID); qerr != nil {
 		return OntologyRead{}, nil, qerr
 	} else if len(res.Rows) == 0 || len(res.Rows[0]) < 2 {
 		return OntologyRead{}, nil, nil
@@ -217,7 +217,7 @@ func (d *Document) ontologyTreeForKey(ctx context.Context, key sqlmem.ScopeKey, 
 
 	res, err := d.query(ctx, key,
 		`SELECT id, coalesce(parent_id, ''), coalesce(title, ''), position, coalesce(status, ''), revision
-		   FROM chunks WHERE document_id = ? ORDER BY position`, docID)
+		   FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY position`, docID)
 	if err != nil {
 		return OntologyRead{Confirmed: confirmed}, nil, err
 	}
@@ -855,8 +855,8 @@ var errNoOntology = errors.New("no ontology document")
 func (d *Document) ontologyFingerprint(ctx context.Context, key sqlmem.ScopeKey, docID string) (string, error) {
 	res, err := d.query(ctx, key,
 		`SELECT coalesce(doc.status, ''), count(c.id), coalesce(max(c.updated_at), 0), coalesce(sum(c.revision), 0)
-		   FROM documents doc LEFT JOIN chunks c ON c.document_id = doc.id
-		  WHERE doc.id = ? GROUP BY doc.status`, docID)
+		   FROM documents doc LEFT JOIN chunks c ON c.deleted_at IS NULL AND c.document_id = doc.id
+		  WHERE doc.deleted_at IS NULL AND doc.id = ? GROUP BY doc.status`, docID)
 	if err != nil {
 		return "", err
 	}

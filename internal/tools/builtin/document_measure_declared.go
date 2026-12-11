@@ -761,7 +761,7 @@ func (d *Document) chunkClasses(ctx context.Context, key sqlmem.ScopeKey, ids []
 	for start := 0; start < len(ids); start += nodeStatsDocBatch {
 		ph, args := inPlaceholders(ids[start:min(start+nodeStatsDocBatch, len(ids))])
 		res, err := d.query(ctx, key, `SELECT c.id, c.type, doc.type FROM chunks c
-			LEFT JOIN documents doc ON doc.id = c.document_id WHERE c.id IN (`+ph+`)`, args...)
+			LEFT JOIN documents doc ON doc.deleted_at IS NULL AND doc.id = c.document_id WHERE c.deleted_at IS NULL AND c.id IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -785,7 +785,7 @@ func (d *Document) eachPlacement(ctx context.Context, key sqlmem.ScopeKey, conce
 	for start := 0; start < len(conceptIDs); start += ontologyCountConceptBatch {
 		iph, iargs := inPlaceholders(conceptIDs[start:min(start+ontologyCountConceptBatch, len(conceptIDs))])
 		stmt := `SELECT e.id, e.to_id, c.document_id, e.attributes FROM chunk_edges e
-		           JOIN chunks c ON c.id = e.from_id
+		           JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 		          WHERE e.kind IN (` + kph + `) AND e.to_id IN (` + iph + `) AND ` + live + ` AND e.id > ?
 		          ORDER BY e.id LIMIT ?`
 		after := ""

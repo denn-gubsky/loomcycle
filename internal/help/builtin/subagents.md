@@ -203,11 +203,14 @@ of one `parallel_spawn` call's children run at the same time.
 
 ## Recursion depth cap
 
-Sub-agents can spawn sub-sub-agents, but loomcycle caps recursion
-at depth 3: the top-level run is depth 0, its children depth 1,
-grandchildren depth 2, great-grandchildren depth 3. An agent at depth 3
-cannot spawn — its `Agent` call is refused — so a chain is at most three
-levels below the top-level run. Designed to bound runaway self-spawning
+Sub-agents can spawn sub-sub-agents, but loomcycle caps recursion at the
+configured limit N (`LOOMCYCLE_MAX_AGENT_DEPTH`, default 5). The top-level
+run is depth 0, its children depth 1, their children depth 2, and so on. An
+agent at depth N cannot start a child: its `Agent` call (`spawn`,
+`parallel_spawn` or `open`) is refused. So the deepest agent is at depth N,
+and a chain holds at most N+1 agents (six at the default). A team walk
+(`TeamDef op=run`) counts as one level: its agents run one level below the
+run or caller that started it. Designed to bound runaway self-spawning
 prompt loops.
 
 ## def_id pinning (v0.8.5 substrate)

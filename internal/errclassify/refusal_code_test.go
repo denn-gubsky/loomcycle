@@ -43,6 +43,7 @@ func TestCategoryOf_CodedRefusalsClassifyByTheirCode(t *testing.T) {
 		"rate_limited":               {tools.CategoryTransient, true},
 		"agent_not_allowed":          {tools.CategoryPermission, false},
 		"override_not_allowed":       {tools.CategoryPermission, false},
+		"agent_spawn_refused":        {tools.CategoryPermission, false},
 		"agent_id_in_use":            {tools.CategoryBusiness, false},
 		"run_not_configured":         {tools.CategoryBusiness, false},
 		"retention_none_unsupported": {tools.CategoryBusiness, false},

@@ -117,7 +117,7 @@ func (d *Document) bodilessSections(ctx context.Context, key sqlmem.ScopeKey, ms
 	for i, id := range ids {
 		args[i] = id
 	}
-	res, err := d.query(ctx, key, `SELECT DISTINCT parent_id FROM chunks WHERE parent_id IN (`+placeholders(len(ids))+`)`, args...)
+	res, err := d.query(ctx, key, `SELECT DISTINCT parent_id FROM chunks WHERE chunks.deleted_at IS NULL AND parent_id IN (`+placeholders(len(ids))+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ const chunkOutlineCap = 50
 // D3). Nil when the chunk has none. The children are in the chunk's document,
 // which the caller was allowed to read to get here.
 func (d *Document) chunkOutline(ctx context.Context, key sqlmem.ScopeKey, chunkID string) ([]map[string]any, bool, error) {
-	res, err := d.query(ctx, key, `SELECT id, title FROM chunks WHERE parent_id = ? ORDER BY position, id LIMIT ?`, chunkID, chunkOutlineCap+1)
+	res, err := d.query(ctx, key, `SELECT id, title FROM chunks WHERE chunks.deleted_at IS NULL AND parent_id = ? ORDER BY position, id LIMIT ?`, chunkID, chunkOutlineCap+1)
 	if err != nil {
 		return nil, false, err
 	}

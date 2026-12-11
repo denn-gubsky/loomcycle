@@ -64,7 +64,7 @@ loomcycle            # starts on 127.0.0.1:8787
 
 **5. Open the Web UI** at <http://127.0.0.1:8787/ui>, paste the token from the secrets file, and start a chat with `chat/medium`.
 
-With `loomcycle init --no-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address.
+With `loomcycle init --no-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address. It still refuses a request a web page sends from another site, a request for a host name that is not this server's, and a write that is not `application/json` ([`SECURITY.md`](../SECURITY.md)).
 
 The profile turns on nothing that reaches outside the runtime. Each of these is something you add yourself:
 
@@ -1772,6 +1772,28 @@ acl_bindings:
 - **Deny only what they must not reach** with a narrower resource, for example `agent:agent/**` for the `agent-teams` bundle's agents. An allow cannot carve an exception out of a deny: an explicit deny always wins.
 - **A rule binds a caller.** Bind the list tenant-wide, or to the users and groups whose runs it should hold. The rules of the caller who started a run bind every sub-agent in its tree. Open mode has no caller, so no rule applies there: set a token.
 
+**On the definition: `spawn:`** (RFC HV). An agent's own `spawn:` list bounds its `Agent` tool without a rule, so it holds in open mode too and sits beside the agent it is about. Set it in the operator yaml `agents:` map or a definition overlay (AgentDef create or fork); it is not a markdown frontmatter key:
+
+```yaml
+agents:
+  chat/medium:
+    tools: [Agent]
+    spawn: [chat/*]          # may start chat/local and chat/local-small; nothing else
+  orchestrator:
+    spawn: [worker/*, reviewer, -worker/admin]
+  leaf:
+    spawn: []                # keeps Agent for poll and cancel; starts no child
+```
+
+- **Unset is any agent**, as before the field. The list is checked before the access rules; both must allow a child.
+- **Each agent's own list.** A child is bound by its own `spawn:`, not its parent's. A team walk's members are the team definition's, not bound by the list of the run that starts the walk; `run team:<name>` bounds that.
+- **A team authored inside a run** (TeamDef create or fork) by an agent with a `spawn:` list may name only members that list allows: each state's `agent`, `agents` and `consolidator`, and each starter's fan-out agent. The team's own `./x` agents are exempt. A fork is judged on the team it would store, so it may not keep a member outside the list either. The refusal names the state and the agent (`verify` reports it as `spawn_authority`). A team an operator writes, and `TeamDef op=run`, are not affected.
+- **Entries** are agent names or `/`-globs (`*` one segment, `**` any number). A `-pattern` entry denies and beats every allow entry. A list of deny entries alone allows nothing; this differs from `skills:`, where a deny-only list allows every skill it does not deny. `[]` starts no child, and the tool keeps `poll` and `cancel`.
+- **Where it holds:** `spawn`, each `parallel_spawn` index (a forbidden index fails alone), a resident `open` and a code agent's `Agent.<op>`. It is matched against the name the child runs under (a team-local `./x` is resolved first), before the access rules are asked and before the child's row exists.
+- **A refused child** is the tool error `agent_spawn_refused` on the parent's transcript. It names the child and the parent, never the list. It writes no audit record.
+- **An agent authored inside a run** (AgentDef create or fork) may not start more agents than its author may. An author bound by a list grants only a list within it (each allow entry within one of its own, every deny entry of its own kept), and may not leave `spawn` unset, since unset is any agent. This holds for a fork too, even one that only rewrites the prompt: a fork that would keep a list wider than the author's, or keep it unset, is refused, not narrowed; the author sends a `spawn` list within its own. An author with no list may write any list, or none, and its fork keeps the lineage's list. An operator, and a member authoring outside a run, are not held to it.
+- **Checks:** a malformed entry fails config load and AgentDef create or fork. An entry that matches no agent the config declares is a `loomcycle validate` advisory, since the agent may be registered later. Not per-run overridable. Authority, not content: not part of `content_sha256`. `Context op=permissions` reports the list, or `unbounded`.
+
 ### Audit trail
 
 Every audit record — token mints and revocations, sign-ins and gate management, approvals and links, ACL denials and edits, erasures, run-tree deletes, statement rulings, crypto and git operations, directory lookups, document moves — goes to one sink: a **store-backed stream**, the JSONL file of `LOOMCYCLE_AUDIT_LOG_PATH`, or both. SQL Memory's per-statement records go to the file only.
@@ -2807,6 +2829,7 @@ cp .env.insecure.example  .env.insecure   # then adjust paths/flags
 |---|---|---|
 | `LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN` | 32 | Children one run has alive at once, across every `Agent` op that starts one; a spawn past it is refused. |
 | `LOOMCYCLE_MAX_INTERACTIVE_CHILDREN` | 8 | Resident (`op=open`) children one run holds open; `op=open` past it is refused. |
+| `LOOMCYCLE_MAX_AGENT_DEPTH` | 5 | How deep a chain of sub-agents may go. A top-level run is depth 0, its children depth 1. An agent at depth N, this limit, starts no child: `spawn`, `parallel_spawn`, `open` and a `TeamDef op=run` walk are refused. So the deepest agent is at depth N, and a chain holds at most N+1 agents. A team walk counts as one level. Unlike the two above, it bounds the tree, not one run. A whole number from 1 to 16; anything else, `0` included, refuses the start. |
 
 Fixed: a resident child is reaped after 30 minutes with no send (an `open` may name its own `idle_ttl_seconds`) or when its current turn has run 2 hours; one `Agent` poll with `wait` `any`/`all` blocks at most 60 s (a larger `wait_ms` is cut to it); a spawn's `timeout_ms` has no ceiling.
 

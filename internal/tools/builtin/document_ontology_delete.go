@@ -305,7 +305,7 @@ func (d *Document) ontologyCloseRefusal(ctx context.Context, key sqlmem.ScopeKey
 // a guard must not take for "not in the ontology". A raw read: d.query re-provisions a
 // missing table and answers "no row", which would read as a confirmed miss.
 func (d *Document) chunkDocumentIDOrErr(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (string, error) {
-	res, err := d.sqlRead(ctx, key, `SELECT document_id FROM chunks WHERE id = ? LIMIT 1`, []any{chunkID})
+	res, err := d.sqlRead(ctx, key, `SELECT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, []any{chunkID})
 	if err != nil {
 		return "", err
 	}
@@ -329,7 +329,7 @@ func (d *Document) ontologyDeleteRecheck(ctx context.Context, txnID string, chec
 			continue
 		}
 		ph, args := inPlaceholders(batch)
-		res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, '') FROM chunks WHERE id IN (`+ph+`)`, args...)
+		res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, '') FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 		if err != nil {
 			return "", err
 		}

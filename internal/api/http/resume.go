@@ -1811,7 +1811,7 @@ func (s *Server) awaitChildResult(ctx context.Context, index int, name, childRun
 		}
 		if child.StopReason == builtin.ChildStatusMaxTokens {
 			return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: false, Error: builtin.ChildCutMessage(name, childRunID),
-				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: builtin.ChildStatusMaxTokens}
+				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: tools.ChildCancelled}
 		}
 		return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: true,
 			Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID}
@@ -2337,7 +2337,7 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 // walk.
 func (s *Server) recordedSpawnDepth(ctx context.Context, run store.Run) int {
 	d := 0
-	for p := run.ParentRunID; p != "" && d <= builtin.MaxAgentDepth; d++ {
+	for p := run.ParentRunID; p != "" && d <= s.maxAgentDepth(); d++ {
 		parent, err := s.store.GetRun(ctx, p)
 		if err != nil {
 			return d + 1

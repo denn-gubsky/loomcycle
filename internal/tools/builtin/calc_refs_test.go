@@ -349,7 +349,9 @@ func TestCalc_DocumentReferencesGoThroughTheDocumentTool(t *testing.T) {
 	}
 	_, res = calcExec(t, c, ctx, `{"expr":"totals(t)","from":{"t":"document:user/`+chunkID+`"},"to":"document:user/`+outID+`"}`)
 	mustOK(t, "write chunk", res)
-	if strings.Contains(res.Text, "1300") || strings.Contains(res.Text, "rent") {
+	// The text names the written chunk; its random hex id can itself contain
+	// "1300", so look for the content with the id taken out.
+	if text := strings.ReplaceAll(res.Text, outID, ""); strings.Contains(text, "1300") || strings.Contains(text, "rent") {
 		t.Errorf("the result carries the content: %s", res.Text)
 	}
 	got, gres := docExec(t, d, dctx, `{"op":"get_chunk","scope":"user","id":"`+outID+`"}`)

@@ -422,3 +422,51 @@ body.fl-waiting .fl-thinking { display: flex; }
 /* The gauge's track is a quiet line under the needle: a theme's border may
    be as strong as its text (a contrast- theme's), which would hide it. */
 :root[data-fl-design] .fl-gauge-seg { fill: color-mix(in srgb, var(--fl-border) 50%, var(--fl-bg)); }
+
+/* The person's theme switch (RFC HM Amendment 4, §A4.5): a segmented
+   control of the design's themes. The selected option is drawn as the
+   theme's main action, whose colours the contrast floor holds. */
+.fl-theme-switch { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.fl-theme-switch[hidden] { display: none; }
+.fl-theme-switch-label { color: var(--fl-muted); font-size: .9em; }
+.fl-theme-switch-options { display: inline-flex; flex-wrap: wrap; border: var(--fl-border-width, 1px) solid var(--fl-border); border-radius: var(--fl-radius-control, var(--fl-radius)); overflow: hidden; }
+.fl-theme-switch-options button { font: inherit; cursor: pointer; border: 0; background: transparent; color: var(--fl-fg); padding: 6px 14px; min-height: 36px; }
+.fl-theme-switch-options button + button { border-inline-start: var(--fl-border-width, 1px) solid var(--fl-border); }
+.fl-theme-switch-options button[aria-checked="true"] { background: var(--fl-accent); color: var(--fl-accent-fg); }
+.fl-theme-switch-options button:focus-visible { outline-offset: -3px; }
+
+/* A node's own choices (§A4.8, D23), over the design's. Each selector
+   carries :root and [data-fl-id] so it outweighs the design's own rules
+   (:root[data-fl-...] .fl-x), whatever their order. Every look keeps a
+   pair the contrast floor holds: fg on the surface or the page, the
+   accent's own pair, and a tone only as a border. */
+:root .fl-button[data-variant="secondary"][data-fl-id], :root .fl-choice[data-variant="secondary"][data-fl-id]:not([aria-pressed="true"]) {
+  background: var(--fl-card); color: var(--fl-fg); border-color: var(--fl-border); text-decoration: none;
+}
+:root .fl-button[data-variant="ghost"][data-fl-id], :root .fl-choice[data-variant="ghost"][data-fl-id]:not([aria-pressed="true"]) {
+  background: transparent; color: var(--fl-fg); border-color: transparent; text-decoration: underline; text-underline-offset: 3px;
+}
+:root .fl-button[data-variant="danger"][data-fl-id], :root .fl-choice[data-variant="danger"][data-fl-id]:not([aria-pressed="true"]) {
+  background: transparent; color: var(--fl-fg); border: 2px solid var(--fl-bad); font-weight: 600; text-decoration: none;
+}
+:root .fl-choice[data-variant="primary"][data-fl-id]:not([aria-pressed="true"]) { border: 2px solid var(--fl-accent); }
+
+/* Size: text and controls step around the design's base, never under
+   12px, and no control under 32px tall (§A4.7). */
+:root [data-fl-id][data-size="sm"]:not(.fl-heading) { font-size: max(12px, .875em); }
+:root [data-fl-id][data-size="lg"]:not(.fl-heading) { font-size: 1.2em; }
+:root .fl-button[data-size="sm"][data-fl-id], :root .fl-choice[data-size="sm"][data-fl-id] { min-height: 32px; padding: 4px 12px; }
+:root .fl-button[data-size="lg"][data-fl-id], :root .fl-choice[data-size="lg"][data-fl-id] { min-height: 52px; padding: 14px 28px; }
+:root h1.fl-heading[data-size="sm"][data-fl-id] { font-size: calc(var(--fl-size-h1, 1.8em) * .8); }
+:root h2.fl-heading[data-size="sm"][data-fl-id] { font-size: calc(var(--fl-size-h2, 1.4em) * .8); }
+:root h3.fl-heading[data-size="sm"][data-fl-id] { font-size: max(12px, calc(var(--fl-size-h3, 1.15em) * .8)); }
+:root h1.fl-heading[data-size="lg"][data-fl-id] { font-size: calc(var(--fl-size-h1, 1.8em) * 1.25); }
+:root h2.fl-heading[data-size="lg"][data-fl-id] { font-size: calc(var(--fl-size-h2, 1.4em) * 1.25); }
+:root h3.fl-heading[data-size="lg"][data-fl-id] { font-size: calc(var(--fl-size-h3, 1.15em) * 1.25); }
+
+/* A card's own style, over the design's card style. */
+:root .fl-card[data-style="flat"][data-fl-id] { background: transparent; border-color: transparent; box-shadow: none; padding-inline: 0; }
+:root .fl-card[data-style="outlined"][data-fl-id] { background: transparent; border-color: var(--fl-border); box-shadow: none; padding-inline: var(--fl-pad, 16px); }
+:root .fl-card[data-style="filled"][data-fl-id] { background: var(--fl-card); border-color: var(--fl-border); box-shadow: none; padding-inline: var(--fl-pad, 16px); }
+:root .fl-card[data-style="raised"][data-fl-id] { background: var(--fl-card); border-color: transparent; padding-inline: var(--fl-pad, 16px);
+  box-shadow: 0 6px 18px rgb(0 0 0 / .12), 0 2px 6px rgb(0 0 0 / .08); }

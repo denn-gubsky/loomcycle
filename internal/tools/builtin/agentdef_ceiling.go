@@ -101,6 +101,7 @@ func (a *AgentDef) checkCapabilityCeiling(ctx context.Context, name string, def 
 		func() error { return ceilWorkspace(ctx, def, base, held) },
 		func() error { return ceilWebhooks(ctx, def, base, held) },
 		func() error { return ceilStatementMethods(ctx, def, base) },
+		func() error { return ceilSpawn(ctx, def, base, held) },
 		func() error { return ceilSkills(ctx, def, base, held) },
 		func() error { return ceilDefScopes(ctx, name, def, base, held) },
 	}
@@ -930,4 +931,93 @@ func refuseDescendantsGrant(ov mergedDef) error {
 		}
 	}
 	return nil
+}
+
+// ceilSpawn holds `spawn:` for a definition authored from inside a run (RFC HV
+// §4 as ruled on 2026-12-11). An author whose own run is unbounded (its
+// definition sets no spawn) may write any list, or none, and a fork keeps the
+// lineage's. An author bound by a list may produce only a definition whose
+// list is within its own, create and fork alike, and may not leave the field
+// unset: unset is unbounded.
+//
+// base is deliberately not a second ceiling here, unlike the other grants: a
+// fork that keeps a base list wider than its author's, even one that only
+// rewrites the prompt, would let a bounded author steer an agent that reaches
+// more than it may. Such a fork is refused, never narrowed behind the author's
+// back; the author sends a spawn list within its own.
+func ceilSpawn(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	author := tools.PolicyOf(ctx).Spawn
+	if spawnWithin(def.Spawn, author) {
+		return nil
+	}
+	own := listOrNone([]string(*author))
+	if base != nil {
+		got := "unset (any agent)"
+		if def.Spawn != nil {
+			got = fmt.Sprintf("%v", []string(*def.Spawn))
+		}
+		return fmt.Errorf("spawn: this fork would hold %s, which is not within this agent's own spawn %s. "+
+			"An agent bound by a spawn list may fork only to a list within it, whatever the forked version holds: "+
+			"send spawn explicitly with entries within that list ([] for none), or ask an operator to fork this agent", got, own)
+	}
+	if def.Spawn == nil {
+		return fmt.Errorf("spawn: left unset, the new agent could start any agent, which is not within %s spawn %s. "+
+			"A new agent can only be granted authority its author holds: set spawn explicitly to entries within that list "+
+			"([] for none), or ask an operator to author this agent", held, own)
+	}
+	return fmt.Errorf("spawn: %v allows agents that %s spawn %s does not. "+
+		"A new agent can only be granted authority its author holds: keep every deny entry of that list and narrow the "+
+		"allow entries to names or patterns within it, or ask an operator to author this agent", []string(*def.Spawn), held, own)
+}
+
+// spawnWithin reports whether every agent the spawn list child allows, the
+// list ceiling allows too. nil is unbounded on either side. Unlike skills:, a
+// list with no allow entry allows nothing (config.SpawnAllows).
+func spawnWithin(child, ceiling *config.SpawnList) bool {
+	if ceiling == nil {
+		return true
+	}
+	if child == nil {
+		return false
+	}
+	var childNeg, childPos []string
+	for _, e := range *child {
+		if neg, pat, ok := skillEntry(e); ok {
+			if neg {
+				childNeg = append(childNeg, pat)
+			} else {
+				childPos = append(childPos, pat)
+			}
+		}
+	}
+	if len(childPos) == 0 {
+		return true // allows nothing
+	}
+	var ceilPos []string
+	for _, e := range *ceiling {
+		neg, pat, ok := skillEntry(e)
+		if !ok {
+			continue
+		}
+		// Every agent the ceiling denies, the child must deny too.
+		if neg && !contains(childNeg, pat) {
+			return false
+		}
+		if !neg {
+			ceilPos = append(ceilPos, pat)
+		}
+	}
+	for _, p := range childPos {
+		covered := false
+		for _, q := range ceilPos {
+			if skillPatternCovered(p, q) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return false
+		}
+	}
+	return true
 }

@@ -37,6 +37,7 @@ import {
 import { countEntries, filterEntries, markLabel, pathTo, sectionEntries, type OntologyEntry } from "./ontology/entries";
 import EntryDetail, { type EntryActions } from "./ontology/EntryDetail";
 import OntologyJobPanel from "./ontology/JobPanel";
+import SchemeTree from "./ontology/SchemeTree";
 import SectionView from "./ontology/SectionView";
 import SuggestionDetail from "./ontology/SuggestionDetail";
 import { QuestionsCompareView } from "./ontology/Questions";
@@ -468,6 +469,19 @@ export default function OntologySection() {
         actions={entryActions}
         onLoadMoreConcepts={loadMoreConcepts}
         note={schemeNote && selected.scheme?.name === schemeNote.scheme ? schemeNote.text : null}
+        // RFC HU P3: the scheme's Tree tab. A change there re-reads the ontology, and
+        // the job panel too: a merge or a rename starts an ontology job.
+        schemeTree={(s) => (
+          <SchemeTree
+            scheme={s}
+            decides={decides}
+            withQuestions={withQuestions}
+            onChanged={async () => {
+              setJobRead((n) => n + 1);
+              await load();
+            }}
+          />
+        )}
       />
     );
   } else if (state) {

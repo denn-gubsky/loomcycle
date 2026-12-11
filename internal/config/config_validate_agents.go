@@ -250,6 +250,7 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	// logged once at boot, never fatal — an operator may legitimately list a
 	// tool they haven't gated yet.
 	c.Warnings = append(c.Warnings, agentGateWarnings(name, agent)...)
+	c.Warnings = append(c.Warnings, spawnWarnings(name, agent, c.Agents)...)
 	c.Warnings = append(c.Warnings, gitRemoteWarnings(name, agent, c.Env, c.bundledGitRemote[name])...)
 	c.Warnings = append(c.Warnings, c.workspaceGrantWarnings(name, agent)...)
 	c.Warnings = append(c.Warnings, workspaceEgressWarnings(name, agent, c.Workspace.Egress)...)
@@ -363,6 +364,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 		if err := skillmatch.ValidatePattern(sc); err != nil {
 			return fmt.Errorf("agent %q: skills[%d]: %w", name, i, err)
 		}
+	}
+	if err := ValidateSpawn(agent.Spawn); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
 	}
 	if err := ValidateAgentHooks(agent); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)

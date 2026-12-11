@@ -449,7 +449,7 @@ func (r questionResolver) byKey(ctx context.Context, v string) (string, string, 
 		}
 	}
 	for _, k := range tries {
-		res, err := r.d.query(ctx, r.key, `SELECT document_id FROM chunks WHERE identity_key = ? LIMIT 1`, k)
+		res, err := r.d.query(ctx, r.key, `SELECT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND identity_key = ? LIMIT 1`, k)
 		if err != nil {
 			if schemaMissing(err) {
 				return "", "no chunk holds this identity key", nil
@@ -478,7 +478,7 @@ func (r questionResolver) byWork(ctx context.Context, wk, anchor string) (string
 	}
 	at := time.Now().UnixNano()
 	res, err := r.d.query(ctx, r.key, `SELECT id FROM chunks
-		WHERE document_id = ? AND (anchor = ? OR stable_id = ?)
+		WHERE chunks.deleted_at IS NULL AND document_id = ? AND (anchor = ? OR stable_id = ?)
 		  AND (valid_at IS NULL OR valid_at <= ?) AND (invalid_at IS NULL OR invalid_at > ?) LIMIT 1`, docID, anchor, anchor, at, at)
 	if err != nil && !schemaMissing(err) {
 		return "", "", err
@@ -530,7 +530,7 @@ func (o *outOfForce) has(ctx context.Context, docID string) (bool, error) {
 	}
 	v := o.subjects[docID]
 	if !v && len(o.classes) > 0 {
-		res, err := o.d.query(ctx, o.key, `SELECT coalesce(type, '') FROM documents WHERE id = ? LIMIT 1`, docID)
+		res, err := o.d.query(ctx, o.key, `SELECT coalesce(type, '') FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 		if err != nil {
 			return false, err
 		}
@@ -553,7 +553,9 @@ func (d *Document) questionsOutOfForce(ctx context.Context, key sqlmem.ScopeKey,
 	var keys []string
 	counted := false
 	for _, ch := range changes {
-		if ch.Op != connector.OntologyPlanRetire && ch.Op != connector.OntologyPlanDelete {
+		// A concept merge takes the merged concept out of force, as a retire does (RFC HU P3).
+		conceptMerge := ch.Op == connector.OntologyPlanMerge && ch.Entry.Kind == planKindConcept
+		if ch.Op != connector.OntologyPlanRetire && ch.Op != connector.OntologyPlanDelete && !conceptMerge {
 			continue
 		}
 		counted = true
@@ -577,7 +579,7 @@ func (d *Document) questionsOutOfForce(ctx context.Context, key sqlmem.ScopeKey,
 		// The subject an instance was adopted as, by the key recorded on it, as the plan
 		// counts it (countInstanceSubjects).
 		ph, a := inPlaceholders(keys)
-		res, err := d.query(ctx, key, `SELECT DISTINCT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id
+		res, err := d.query(ctx, key, `SELECT DISTINCT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id
 			WHERE m.natural_key IN (`+ph+`)`, a...)
 		if err != nil && !schemaMissing(err) {
 			return nil, counted, err

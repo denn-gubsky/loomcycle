@@ -295,7 +295,7 @@ func (d *Document) placeHits(ctx context.Context, key sqlmem.ScopeKey, mscope st
 // document the caller may not read.
 func (d *Document) placeReadable(ctx context.Context, key sqlmem.ScopeKey, ids []string) ([]string, []string, error) {
 	exists := map[string]bool{}
-	if _, err := d.eachFacetBatch(ctx, key, ids, `SELECT id FROM documents WHERE id IN (%s)`, nil, nil, func(r []any) {
+	if _, err := d.eachFacetBatch(ctx, key, ids, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id IN (%s)`, nil, nil, func(r []any) {
 		exists[asStr(r[0])] = true
 	}); err != nil {
 		return nil, nil, err

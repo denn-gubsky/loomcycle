@@ -543,7 +543,7 @@ func (d *Document) readableTitles(ctx context.Context, key sqlmem.ScopeKey, w *m
 	out := map[string]string{}
 	for start := 0; start < len(ids); start += nodeStatsDocBatch {
 		ph, args := inPlaceholders(ids[start:min(start+nodeStatsDocBatch, len(ids))])
-		res, err := d.query(ctx, key, `SELECT d.id, c.title FROM documents d JOIN chunks c ON c.id = d.root_chunk_id WHERE d.id IN (`+ph+`)`, args...)
+		res, err := d.query(ctx, key, `SELECT d.id, c.title FROM documents d JOIN chunks c ON c.deleted_at IS NULL AND c.id = d.root_chunk_id WHERE d.deleted_at IS NULL AND d.id IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err
 		}

@@ -184,6 +184,9 @@ func duplicateID(root *Node) string {
 // so the channel an event goes on and the reaction it triggers are read
 // from the same entry.
 func handlerFor(n *Node, name string) (Handler, bool) {
+	if h, ok := themeSwitchHandler(n, name); ok {
+		return h, true
+	}
 	for _, g := range sortedKeys(n.On) {
 		if h := n.On[g]; h.Event == name {
 			return h, true
