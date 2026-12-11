@@ -1701,6 +1701,9 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	if _, err := d.docSQL().Exec(ctx, key, nodeDefinitionsDDL(binType), nil, 0); err != nil {
 		return err
 	}
+	if err := d.migrateDeletedColumns(ctx, key); err != nil {
+		return err
+	}
 	if err := d.migrateProjectionMethod(ctx, key); err != nil {
 		return err
 	}
@@ -1999,7 +2002,7 @@ func (d *Document) migrateAssetDescription(ctx context.Context, key sqlmem.Scope
 // the column is absent). col is a hardcoded literal ("type" | "status"), never
 // caller input.
 func (d *Document) documentsHasColumn(ctx context.Context, key sqlmem.ScopeKey, col string) bool {
-	_, err := d.query(ctx, key, `SELECT `+col+` FROM documents WHERE 1=0`)
+	_, err := d.query(ctx, key, `SELECT `+col+` FROM documents WHERE documents.deleted_at IS NULL AND 1=0`)
 	return err == nil
 }
 
@@ -2340,7 +2343,7 @@ func (d *Document) chunkTitle(ctx context.Context, key sqlmem.ScopeKey, chunkID 
 	if d.SqlMem == nil {
 		return ""
 	}
-	res, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, chunkID)
+	res, err := d.query(ctx, key, `SELECT title FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, chunkID)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
 		return ""
 	}
@@ -2572,7 +2575,7 @@ func (d *Document) getChunkRow(ctx context.Context, key sqlmem.ScopeKey, id stri
 	if questionWithholdingOf(ctx).withholds(id) {
 		return chunkRow{}, false, nil
 	}
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE id = ? LIMIT 1`, id)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, id)
 	if err != nil {
 		return chunkRow{}, false, err
 	}
@@ -2877,7 +2880,7 @@ func (d *Document) setPath(ctx context.Context, key sqlmem.ScopeKey, in docInput
 	}
 	// Verify the document exists in THIS scope — never name a phantom (and so a
 	// cross-scope id opaquely 404s rather than creating a dangling dirent).
-	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("set_path: "+err.Error(), err), nil
 	}
@@ -3024,7 +3027,7 @@ func (d *Document) getDocument(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	if err != nil {
 		return docFail("get_document: ", err), nil
 	}
-	res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("get_document: "+err.Error(), err), nil
 	}
@@ -3270,7 +3273,7 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 	}
 	// Batch: the documents rows.
 	ph, args := inPlaceholders(uniq)
-	dres, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE id IN (`+ph+`)`, args...)
+	dres, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 	if err != nil {
 		return errFrom("documents_summary: "+err.Error(), err), nil
 	}
@@ -3288,7 +3291,7 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 	rootRows := map[string]chunkRow{}
 	if len(rootIDs) > 0 {
 		rph, rargs := inPlaceholders(rootIDs)
-		rres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE id IN (`+rph+`)`, rargs...)
+		rres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+rph+`)`, rargs...)
 		if err != nil {
 			return errFrom("documents_summary: "+err.Error(), err), nil
 		}
@@ -4448,7 +4451,7 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 			// What the cascade changes is read first, so a failed body write can undo it.
 			if len(retireSubtree) > 0 {
 				ph, args := inPlaceholders(retireSubtree)
-				res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, ''), revision FROM chunks WHERE id IN (`+ph+`)`, args...)
+				res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, ''), revision FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 				if err != nil {
 					return err
 				}
@@ -4583,7 +4586,7 @@ func (d *Document) deleteChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	// documents row (root_chunk_id dangling, zero chunks). Use delete_document.
 	// Fail CLOSED if the lookup errors: a guard that silently skips on a query
 	// fault would let exactly the orphan it protects against slip through.
-	if rr, rerr := d.query(ctx, key, `SELECT 1 FROM documents WHERE root_chunk_id = ? LIMIT 1`, in.ID); rerr != nil {
+	if rr, rerr := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND root_chunk_id = ? LIMIT 1`, in.ID); rerr != nil {
 		return errFrom("delete_chunk: "+rerr.Error(), rerr), nil
 	} else if len(rr.Rows) > 0 {
 		return errBusiness("delete_chunk: refusing to delete a document's root chunk — use delete_document", ""), nil
@@ -4871,9 +4874,9 @@ func (d *Document) reorderChunk(ctx context.Context, key sqlmem.ScopeKey, mscope
 	// portable parent comparison.
 	var sres *sqlmem.QueryResult
 	if row.ParentID == "" {
-		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND parent_id IS NULL ORDER BY position, id`, row.DocumentID)
+		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id IS NULL ORDER BY position, id`, row.DocumentID)
 	} else {
-		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND parent_id = ? ORDER BY position, id`, row.DocumentID, row.ParentID)
+		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id = ? ORDER BY position, id`, row.DocumentID, row.ParentID)
 	}
 	if err != nil {
 		return errFrom("reorder_chunk: "+err.Error(), err), nil
@@ -4947,13 +4950,13 @@ func (d *Document) getEdges(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	var args []any
 	switch in.Direction {
 	case "", "both":
-		dirCond = "(e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE document_id = ?))"
+		dirCond = "(e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?))"
 		args = []any{in.DocumentID, in.DocumentID}
 	case "out":
-		dirCond = "e.from_id IN (SELECT id FROM chunks WHERE document_id = ?)"
+		dirCond = "e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)"
 		args = []any{in.DocumentID}
 	case "in":
-		dirCond = "e.to_id IN (SELECT id FROM chunks WHERE document_id = ?)"
+		dirCond = "e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)"
 		args = []any{in.DocumentID}
 	default:
 		return errValidation("get_edges: direction must be out, in or both", ""), nil
@@ -5042,8 +5045,8 @@ func (d *Document) listEdges(ctx context.Context, key sqlmem.ScopeKey, in docInp
        cf.title, cf.type, cf.status, cf.document_id,
        ct.title, ct.type, ct.status, ct.document_id
 FROM chunk_edges e
-LEFT JOIN chunks cf ON cf.id = e.from_id
-LEFT JOIN chunks ct ON ct.id = e.to_id
+LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id
+LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 WHERE `+strings.Join(w, " AND ")+`
 ORDER BY e.kind, e.created_at, e.id
 LIMIT ?`, a...)
@@ -5345,7 +5348,7 @@ func (d *Document) chunkMetaByIDs(ctx context.Context, key sqlmem.ScopeKey, ids 
 		args[i] = id
 	}
 	res, err := d.query(ctx, key,
-		"SELECT id, title, type, document_id, valid_at, invalid_at FROM chunks WHERE id IN ("+strings.Join(placeholders, ",")+")", args...)
+		"SELECT id, title, type, document_id, valid_at, invalid_at FROM chunks WHERE chunks.deleted_at IS NULL AND id IN ("+strings.Join(placeholders, ",")+")", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -5803,7 +5806,7 @@ func (d *Document) unlinkedMentions(ctx context.Context, key sqlmem.ScopeKey, ms
 		limit = 200
 	}
 	// Resolve the target's title — the text to look for in other bodies.
-	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, visibleChunkID(ctx, in.ID))
+	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, visibleChunkID(ctx, in.ID))
 	if err != nil {
 		return errFrom("unlinked_mentions: "+err.Error(), err), nil
 	}
@@ -5938,7 +5941,7 @@ func (d *Document) resolveLinkTarget(ctx context.Context, key sqlmem.ScopeKey, t
 		if err != nil || docID == "" {
 			return "", false
 		}
-		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 		if err != nil || len(res.Rows) == 0 {
 			return "", false
 		}
@@ -5948,13 +5951,13 @@ func (d *Document) resolveLinkTarget(ctx context.Context, key sqlmem.ScopeKey, t
 		return "", false
 	}
 	// Title: prefer a document with this exact title (→ its root chunk).
-	if res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if rc := asStr(res.Rows[0][0]); rc != "" {
 			return rc, true
 		}
 	}
 	// Else a chunk with this exact title.
-	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if id := asStr(res.Rows[0][0]); id != "" {
 			return id, true
 		}
@@ -5987,7 +5990,7 @@ func docNoSuchPath(canonical string) error {
 func (d *Document) resolveEmbedTarget(ctx context.Context, key sqlmem.ScopeKey, target string) (string, bool) {
 	// An exact chunk id embeds that one chunk directly. Checked first so a
 	// uuid-shaped target is never mistaken for a title.
-	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE id = ? LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if id := asStr(res.Rows[0][0]); id != "" {
 			return id, true
 		}
@@ -5999,7 +6002,7 @@ func (d *Document) resolveEmbedTarget(ctx context.Context, key sqlmem.ScopeKey, 
 			if anchor != "" {
 				docID, err := d.docIDFromInput(ctx, key, docInput{Path: pathPart})
 				if err == nil && docID != "" {
-					if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND title = ? ORDER BY position LIMIT 1`, docID, anchor); err == nil && len(res.Rows) > 0 {
+					if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND title = ? ORDER BY position LIMIT 1`, docID, anchor); err == nil && len(res.Rows) > 0 {
 						if id := asStr(res.Rows[0][0]); id != "" {
 							return id, true
 						}
@@ -6092,6 +6095,10 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 		views, err := d.questionShadows(ctx, key)
 		if err != nil {
 			return errFrom("query_chunks: shadow the ontology's withheld chunks: "+err.Error(), err), nil
+		}
+		// Deleted documents and chunks are hidden the same way (RFC HW §3.2).
+		if views, err = d.deletedShadows(ctx, key, views); err != nil {
+			return errFrom("query_chunks: shadow the deleted rows: "+err.Error(), err), nil
 		}
 		qctx, cancel := context.WithTimeout(ctx, rawQueryChunksTimeout)
 		defer cancel()
@@ -6188,7 +6195,7 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 	// updated_at is selected here rather than added to chunkSelectCols: that list
 	// feeds every chunk read, and only this op's rows carry it (RFC FQ — a client
 	// diffing a scope against a snapshot asks what changed since).
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+`, updated_at FROM chunks WHERE `+where+` ORDER BY document_id, parent_id, position LIMIT ?`, args...)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+`, updated_at FROM chunks WHERE chunks.deleted_at IS NULL AND `+where+` ORDER BY document_id, parent_id, position LIMIT ?`, args...)
 	if err != nil {
 		return errFrom("query_chunks: "+err.Error(), err), nil
 	}
@@ -6372,7 +6379,7 @@ func (d *Document) exportMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 			return docFail("export_md: ", err), nil
 		}
 	}
-	dres, err := d.query(ctx, key, `SELECT title, root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	dres, err := d.query(ctx, key, `SELECT title, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("export_md: "+err.Error(), err), nil
 	}
@@ -6459,7 +6466,7 @@ func (d *Document) loadChunkTree(ctx context.Context, key sqlmem.ScopeKey, docID
 	// position, then id as a stable tiebreaker — makes the byParent grouping
 	// below deterministic even if two siblings somehow share a position
 	// (reachable via an explicit `position` on create_chunk/move_chunk).
-	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -7012,7 +7019,7 @@ func (d *Document) importMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		docID = in.DocumentID
 		base := in.ParentID
 		if base == "" {
-			dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+			dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 			if err != nil {
 				return errFrom("import_md: "+err.Error(), err), nil
 			}
@@ -7190,7 +7197,7 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 			return docFail("export_canvas: ", err), nil
 		}
 	}
-	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("export_canvas: "+err.Error(), err), nil
 	}
@@ -7201,14 +7208,14 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 
 	// Content chunks in the SAME deterministic order export_md walks
 	// (parent_id, position, id) so the auto-grid index is stable across exports.
-	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return errFrom("export_canvas: "+err.Error(), err), nil
 	}
 
 	// Stored layouts for this document's chunks in one query.
 	layouts := map[string]canvasLayout{}
-	lres, err := d.query(ctx, key, `SELECT chunk_id, x, y, width, height, color FROM chunk_layout WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)`, docID)
+	lres, err := d.query(ctx, key, `SELECT chunk_id, x, y, width, height, color FROM chunk_layout WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)`, docID)
 	if err != nil {
 		return errFrom("export_canvas: layout: "+err.Error(), err), nil
 	}
@@ -7254,7 +7261,7 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 	// the root (the one in-document chunk that is not a node). Live statements
 	// only: a canvas edge has no status, and import_canvas asserts every edge, so a
 	// proposal or a rejection drawn here would come back asserted.
-	eres, err := d.query(ctx, key, `SELECT e.from_id, e.to_id, e.kind FROM chunk_edges e WHERE e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) AND e.to_id IN (SELECT id FROM chunks WHERE document_id = ?) AND `+edgeLiveClause+` ORDER BY e.from_id, e.to_id, e.kind`, docID, docID)
+	eres, err := d.query(ctx, key, `SELECT e.from_id, e.to_id, e.kind FROM chunk_edges e WHERE e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND `+edgeLiveClause+` ORDER BY e.from_id, e.to_id, e.kind`, docID, docID)
 	if err != nil {
 		return errFrom("export_canvas: edges: "+err.Error(), err), nil
 	}
@@ -7631,7 +7638,7 @@ func (d *Document) tagList(ctx context.Context, key sqlmem.ScopeKey, stmt, id st
 
 // documentExists reports whether a document row is present in this scope.
 func (d *Document) documentExists(ctx context.Context, key sqlmem.ScopeKey, docID string) (bool, error) {
-	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return false, err
 	}
@@ -7815,7 +7822,7 @@ func (d *Document) queryDocuments(ctx context.Context, key sqlmem.ScopeKey, in d
 	if err != nil {
 		return errFrom("query_documents: "+err.Error(), err), nil
 	}
-	const cols = `SELECT id, title, type, status, root_chunk_id, created_at, updated_at FROM documents WHERE `
+	const cols = `SELECT id, title, type, status, root_chunk_id, created_at, updated_at FROM documents WHERE documents.deleted_at IS NULL AND `
 	if !limited {
 		args = append(args, limit)
 		res, err := d.query(ctx, key, cols+where+` ORDER BY title, id LIMIT ?`, args...)

@@ -165,7 +165,7 @@ func (d *Document) ontologyChunkByNaturalKey(ctx context.Context, key sqlmem.Sco
 		return "", "", nil
 	}
 	ph, args := inPlaceholders(ontologyIDs)
-	res, err := d.query(ctx, key, `SELECT c.id, coalesce(c.status, '') FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id
+	res, err := d.query(ctx, key, `SELECT c.id, coalesce(c.status, '') FROM chunk_memory_meta m JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id
 		  WHERE m.natural_key = ? AND c.document_id IN (`+ph+`) LIMIT 1`, append([]any{nk}, args...)...)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) < 2 {
 		return "", "", err
@@ -213,7 +213,7 @@ func (d *Document) guardTargets(ctx context.Context, key sqlmem.ScopeKey, op str
 		}
 	}
 	if nk := strings.TrimSpace(in.NaturalKey); nk != "" {
-		if res, err := d.query(ctx, key, `SELECT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id
+		if res, err := d.query(ctx, key, `SELECT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id
 			  WHERE m.natural_key = ? LIMIT 1`, nk); err == nil && len(res.Rows) > 0 && len(res.Rows[0]) > 0 {
 			addOwn(asStr(res.Rows[0][0]))
 		}
@@ -303,7 +303,7 @@ func ontologyGuardExemption(op string) string {
 
 // documentIDForChunk returns the document a chunk belongs to, or "".
 func (d *Document) documentIDForChunk(ctx context.Context, key sqlmem.ScopeKey, chunkID string) string {
-	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE id = ? LIMIT 1`, chunkID)
+	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, chunkID)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
 		return ""
 	}
@@ -541,7 +541,7 @@ func firstBacktickedToken(s string) string {
 func (d *Document) chunkIDForEntity(ctx context.Context, key sqlmem.ScopeKey, docID, name string) string {
 	res, err := d.query(ctx, key,
 		`SELECT id, coalesce(status, '') FROM chunks
-		  WHERE document_id = ? AND lower(coalesce(title, '')) = lower(?) LIMIT 1`, docID, name)
+		  WHERE chunks.deleted_at IS NULL AND document_id = ? AND lower(coalesce(title, '')) = lower(?) LIMIT 1`, docID, name)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) < 2 {
 		return ""
 	}

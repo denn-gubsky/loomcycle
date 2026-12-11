@@ -785,7 +785,7 @@ func chunkIntervalClause(ref string, asOf int64) (string, []any) {
 // scopeChunkCounts is the scope's chunk and document counts — what inversion and
 // an exclusion-only filter measure against.
 func (d *Document) scopeChunkCounts(ctx context.Context, key sqlmem.ScopeKey) (chunks, docs int, err error) {
-	res, err := d.query(ctx, key, `SELECT count(*), count(DISTINCT document_id) FROM chunks`)
+	res, err := d.query(ctx, key, `SELECT count(*), count(DISTINCT document_id) FROM chunks WHERE chunks.deleted_at IS NULL`)
 	if err != nil {
 		return 0, 0, err
 	}

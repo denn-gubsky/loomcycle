@@ -220,7 +220,7 @@ func (d *Document) SubjectProposal(ctx context.Context, scope, chunkID string) (
 	if err != nil {
 		return false, SubjectProposalFields{}, ""
 	}
-	res, err := d.query(ctx, key, `SELECT coalesce(type, '') FROM chunks WHERE id = ?`, chunkID)
+	res, err := d.query(ctx, key, `SELECT coalesce(type, '') FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?`, chunkID)
 	if err != nil || len(res.Rows) == 0 || asStr(res.Rows[0][0]) != SubjectProposalChunkType {
 		return false, SubjectProposalFields{}, ""
 	}

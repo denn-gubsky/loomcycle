@@ -358,7 +358,7 @@ func (d *Document) snapshotCandidates(ctx context.Context, key sqlmem.ScopeKey, 
 		// A chunk in a document the caller may not read resolves here like any
 		// other, and the page drops that document: the id answers as a missing one.
 		ph, pargs := inPlaceholders(req.chunkIDs)
-		res, err := d.query(ctx, key, `SELECT DISTINCT document_id FROM chunks WHERE id IN (`+ph+`)`, pargs...)
+		res, err := d.query(ctx, key, `SELECT DISTINCT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, pargs...)
 		if err != nil {
 			r := errFrom(op+": "+err.Error(), err)
 			return "", nil, false, &r
@@ -441,7 +441,7 @@ func (d *Document) snapshotPage(ctx context.Context, key sqlmem.ScopeKey, req sn
 			a = append(a, after)
 		}
 		a = append(a, batch)
-		res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE `+w+` ORDER BY id LIMIT ?`, a...)
+		res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE documents.deleted_at IS NULL AND (`+w+`) ORDER BY id LIMIT ?`, a...)
 		if err != nil {
 			return nil, false, err
 		}
@@ -727,7 +727,7 @@ func (d *Document) snapshotEdges(ctx context.Context, key sqlmem.ScopeKey, req s
 			docIDs[i] = doc.id
 		}
 		ph, phArgs := inPlaceholders(docIDs)
-		base := "(e.from_id IN (SELECT id FROM chunks WHERE document_id IN (" + ph + ")) OR e.to_id IN (SELECT id FROM chunks WHERE document_id IN (" + ph + ")))"
+		base := "(e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id IN (" + ph + ")) OR e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id IN (" + ph + ")))"
 		vis, visArgs := statementVisibility{includeProposed: req.includeProposed, asOf: req.asOf}.clause()
 		after := ""
 	read:
@@ -742,8 +742,8 @@ func (d *Document) snapshotEdges(ctx context.Context, key sqlmem.ScopeKey, req s
 			res, err := d.query(ctx, key, `SELECT e.id, e.from_id, e.to_id, e.kind, e.auto, e.status, e.method, e.confidence,
        e.valid_at, e.invalid_at, e.created_at, cf.document_id, ct.document_id
 FROM chunk_edges e
-LEFT JOIN chunks cf ON cf.id = e.from_id
-LEFT JOIN chunks ct ON ct.id = e.to_id
+LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id
+LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 WHERE `+w+`
 ORDER BY e.id
 LIMIT ?`, a...)

@@ -177,7 +177,7 @@ func (d *Document) emptySchemeEntry(ctx context.Context, key sqlmem.ScopeKey, re
 	if schemeDocumentOf(got.Body) != "" {
 		return schemeEntry{}, schemeDocErr(SchemeDocCodeHasDocument, "scheme "+strconv.Quote(name)+" already carries @document in its entry")
 	}
-	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE parent_id = ?`, scheme.ChunkID)
+	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND parent_id = ?`, scheme.ChunkID)
 	if err != nil {
 		return schemeEntry{}, schemeDocErr(SchemeDocCodeUnavailable, "count the chunks under the scheme entry: "+err.Error())
 	}
