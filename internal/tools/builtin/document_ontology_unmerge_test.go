@@ -115,7 +115,7 @@ func assertConceptUnmerged(t *testing.T, f *conceptMergeFixture) {
 	for name, c := range ch.Counts {
 		counts[name] = c.N
 	}
-	if want := map[string]int{"placements_restored": 3, "placements_on_into_expired": 2, "placements_changed_since": 0, "tags_restored": 2, "tags_not_restored": 4}; !reflect.DeepEqual(counts, want) {
+	if want := map[string]int{"placements_restored": 3, "placements_on_into_expired": 2, "placements_changed_since": 0, "placements_deleted": 0, "tags_restored": 2, "tags_not_restored": 4}; !reflect.DeepEqual(counts, want) {
 		t.Errorf("unmerge counts = %v, want %v", counts, want)
 	}
 	if ch.Entry.ChunkID != f.risk || ch.Risk != connector.OntologyRiskStales || ch.Job == nil || ch.Job.Kind != ontologyJobKindConceptUnmerge ||
@@ -229,6 +229,51 @@ func assertUnmergeLeavesChanged(t *testing.T, f *conceptMergeFixture) {
 	}
 }
 
+// TestConceptUnmerge_DeletedDocumentIsNotReLived: a document deleted after the merge
+// (a delete marks its rows, RFC HW) is counted as placements_deleted, and the rollback
+// never re-lives its placement on the merged concept; the others are restored.
+func TestConceptUnmerge_DeletedDocumentIsNotReLived(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		d, base, _ := documentFixture(t)
+		assertUnmergeSkipsDeleted(t, newUnmergeFixture(t, d, base))
+	})
+	t.Run("postgres", func(t *testing.T) {
+		d, base := pgDocumentOrSkip(t)
+		assertUnmergeSkipsDeleted(t, newUnmergeFixture(t, d, base))
+	})
+}
+
+func assertUnmergeSkipsDeleted(t *testing.T, f *conceptMergeFixture) {
+	t.Helper()
+	f.mergeRisk()
+	rel := f.preMergeRelease()
+	orig := f.strings(`SELECT e.id FROM chunk_edges e JOIN chunks c ON c.id = e.from_id WHERE e.to_id = ? AND c.document_id = ?`, f.risk, f.onlyRisk)
+	if len(orig) != 1 {
+		t.Fatalf("only-on-risk's original on Risk = %v, want one", orig)
+	}
+	f.must(map[string]any{"op": "delete_document", "scope": "tenant", "id": f.onlyRisk})
+	if n := f.strings(`SELECT count(*) FROM documents WHERE id = ? AND deleted_at IS NOT NULL`, f.onlyRisk); !reflect.DeepEqual(n, []string{"1"}) {
+		t.Fatalf("only-on-risk deleted rows = %v, want the document marked deleted", n)
+	}
+
+	ch := unmergeChange(t, f.rollbackPlan(rel.Seq))
+	if c := ch.Counts["placements_deleted"]; c.N != 1 || !reflect.DeepEqual(c.Sample, orig) {
+		t.Errorf("placements_deleted = %+v, want 1 sampling only-on-risk's original %v", c, orig)
+	}
+	if c := ch.Counts["placements_restored"]; c.N != 2 {
+		t.Errorf("placements_restored = %+v, want 2", c)
+	}
+	if _, err := f.rollBack(rel.Seq); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if n := f.strings(`SELECT count(*) FROM chunk_edges WHERE id = ? AND expired_at IS NULL`, orig[0]); !reflect.DeepEqual(n, []string{"0"}) {
+		t.Errorf("the deleted document's original is live = %v, want it left expired", n)
+	}
+	if got, want := f.liveOn(f.risk), []string{"On both→asserted", "Proposed on risk→proposed", "Ruled off reporting→asserted"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("live on Risk = %v, want %v", got, want)
+	}
+}
+
 // TestRollback_RefusedWhenAMergeCannotBeUndone: the rollback plan, and so its apply,
 // refuses without writing while the concept merge is unfinished, and when the merged
 // concept carries @merged_into but no merge of it is recorded since the release.
@@ -285,6 +330,16 @@ func assertUnmergeRefusals(t *testing.T, newFixture func(*testing.T) *conceptMer
 			t.Fatal(err)
 		}
 		refused(t, f, rel.Seq, "@merged_into")
+	})
+	t.Run("concept deleted", func(t *testing.T) {
+		f := newFixture(t)
+		f.mergeRisk()
+		rel := f.preMergeRelease()
+		// Risk's chunk marked deleted, as a delete leaves it (RFC HW).
+		if err := f.d.exec(f.ctx, f.key, `UPDATE chunks SET deleted_at = 1 WHERE id = ?`, f.risk); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, f, rel.Seq, "was deleted after the merge")
 	})
 }
 

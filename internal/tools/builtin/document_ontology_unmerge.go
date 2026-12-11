@@ -31,7 +31,10 @@ package builtin
 //	anything else — the copy was expired, rejected, accepted, demoted or deleted since,
 //	or the document left B — is CHANGED SINCE: the original stays expired and the
 //	copy as it is. The newer ruling on B is the newest word on that placement. Counted
-//	and sampled as placements_changed_since.
+//	and sampled as placements_changed_since;
+//	its chunk or document was deleted since the merge (RFC HW marks the rows): never
+//	re-lived, the copy left as it is. Counted as placements_deleted. A merged concept
+//	deleted since refuses the plan: its placements would be put back on a deleted chunk.
 //
 // THE APPLY. After the rollback's entry writes (A unretired, @merged_into dropped, its
 // narrower concepts moved back, which starts the ordinary re-tag job for their tags),
@@ -167,6 +170,17 @@ func (d *Document) rollbackUnmerges(ctx context.Context, key sqlmem.ScopeKey, se
 			return nil, invalid("the unmerge of " + strconv.Quote(name) + " is unfinished (job " + u.id + ", " + u.state +
 				"); finish it (POST /v1/_ontology/job/resume with id " + u.id + "), then plan the rollback again")
 		}
+		// A concept deleted since the merge (RFC HW: a delete marks the row) is not brought
+		// back by the rollback under its own id, so its placements would be re-lived onto a
+		// deleted chunk. Fail closed: restore it first.
+		live, err := d.planCount(ctx, key, `SELECT count(*) FROM chunks c WHERE c.id = ? AND c.deleted_at IS NULL`, m.entry)
+		if err != nil {
+			return nil, planReadErr(err)
+		}
+		if live == 0 {
+			return nil, invalid("the merged concept " + strconv.Quote(name) + " was deleted after the merge (job " + m.id +
+				"), so its placements cannot be put back on it; restore the concept first, then plan the rollback again")
+		}
 		out = append(out, unmergeOf{entry: m.entry, name: name, into: m.cur.Into, merge: m.id})
 		if _, seen := found[m.entry]; !seen {
 			found[m.entry] = m.cur.Into
@@ -200,6 +214,9 @@ type unmergeItem struct {
 	copy *statementRow // its copy on B, nil when none is stored
 	// restore: the original is re-lived; expire: its copy is expired too.
 	restore, expire bool
+	// deleted: the original's chunk (or its document) is gone or deleted since the merge;
+	// it is never re-lived, and its copy is left as it is.
+	deleted bool
 }
 
 // unmergeOriginals is a page of the merge's originals after id after: the statements to
@@ -269,10 +286,14 @@ func (d *Document) unmergeDecide(ctx context.Context, key sqlmem.ScopeKey, into 
 		it := &items[i]
 		it.copy = copyOf[it.orig.ID]
 		switch {
+		case it.doc == "":
+			// Its chunk is deleted (a deleted document marks its chunks too) or gone: a
+			// placement of a deleted document is never re-lived.
+			it.deleted = true
 		case it.copy != nil:
 			it.restore = it.copy.ExpiredAt == nil && it.copy.Status == it.orig.Status
 			it.expire = it.restore
-		case it.doc != "":
+		default:
 			it.restore = onInto[it.doc]
 		}
 	}
@@ -286,6 +307,7 @@ func (d *Document) unmergeCounts(ctx context.Context, key sqlmem.ScopeKey, um un
 	restored := connector.OntologyPlanCount{Effect: connector.OntologyEffectStale, ByStatus: map[string]int{}}
 	expired := connector.OntologyPlanCount{Effect: connector.OntologyEffectStale}
 	changed := connector.OntologyPlanCount{Effect: connector.OntologyEffectKept}
+	deletedSince := connector.OntologyPlanCount{Effect: connector.OntologyEffectKept}
 	tagged := connector.OntologyPlanCount{Effect: connector.OntologyEffectStale}
 	tagDocs := map[string]bool{} // a document's tags count once, however many of its chunks were placed
 	tally := func(c *connector.OntologyPlanCount, id string) {
@@ -309,6 +331,9 @@ func (d *Document) unmergeCounts(ctx context.Context, key sqlmem.ScopeKey, um un
 		}
 		for _, it := range items {
 			switch {
+			case it.deleted:
+				tally(&deletedSince, it.orig.ID)
+				continue
 			case !it.restore:
 				tally(&changed, it.orig.ID)
 				continue
@@ -334,7 +359,7 @@ func (d *Document) unmergeCounts(ctx context.Context, key sqlmem.ScopeKey, um un
 		after = origs[len(origs)-1].ID
 	}
 	return map[string]connector.OntologyPlanCount{"placements_restored": restored, "placements_on_into_expired": expired,
-		"placements_changed_since": changed, "tags_restored": tagged}, nil
+		"placements_changed_since": changed, "placements_deleted": deletedSince, "tags_restored": tagged}, nil
 }
 
 // unmergeTags is the tag move an unmerge makes for the documents it restores: B's tag,
@@ -373,6 +398,7 @@ func (d *Document) unmergePlan(ctx context.Context, key sqlmem.ScopeKey, seq int
 			" goes back to " + a + ", and its copy on " + b + " is expired as unmerged",
 		"a copy changed since the merge (expired, rejected, accepted or deleted), or a document no longer on " + b +
 			", is left as it is, and its original stays expired (placements_changed_since)",
+		"a placement whose document or chunk was deleted since the merge is never re-lived (placements_deleted)",
 		"tags: in the tenant scope, each restored document's tag of " + b + " goes back to " + a + "'s" +
 			" (kept as well while the document is still on " + b + "); in user and agent scopes the merge recorded no tag row, so their tags stay on " + b +
 			" (tags_not_restored: the rows tagged " + b + " there, those that were on it all along included); re-tag them by hand",
