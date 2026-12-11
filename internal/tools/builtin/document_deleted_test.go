@@ -131,6 +131,10 @@ func TestDocumentDeleted_MarkedChunkIsHiddenFromItsLiveDocument(t *testing.T) {
 		if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"get_chunk","scope":"user","id":%q}`, keep)); r.IsError {
 			t.Errorf("get_chunk on the kept chunk: %s", r.Text)
 		}
+		_, r = docExec(t, d, ctx, fmt.Sprintf(`{"op":"graph_snapshot","scope":"user","document_ids":[%q]}`, doc))
+		if r.IsError || strings.Contains(r.Text, drop) || !strings.Contains(r.Text, keep) {
+			t.Errorf("graph_snapshot shows the deleted chunk or lost the kept one: %s", r.Text)
+		}
 	})
 }
 
