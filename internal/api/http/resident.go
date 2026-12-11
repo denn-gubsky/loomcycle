@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -566,6 +567,16 @@ func (s *Server) maxLiveChildren() int {
 		return s.cfg().Env.MaxLiveChildrenPerRun
 	}
 	return defaultMaxLiveChildren
+}
+
+// maxAgentDepth is the sub-agent depth limit (LOOMCYCLE_MAX_AGENT_DEPTH): a
+// run at this depth starts no child. 0 (a config built without the loader) =
+// the default.
+func (s *Server) maxAgentDepth() int {
+	if s.cfg() != nil && s.cfg().Env.MaxAgentDepth > 0 {
+		return s.cfg().Env.MaxAgentDepth
+	}
+	return config.MaxAgentDepthDefault
 }
 
 // residentMaxTurn is the turn ceiling of a resident child.

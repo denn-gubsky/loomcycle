@@ -952,6 +952,9 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		CloseChild:   s.closeResidentChild,
 		LiveChildren: s.liveChildren,
 		HoldRunTree:  s.holdRunTree,
+		// LOOMCYCLE_MAX_AGENT_DEPTH, read on each call as the live-children
+		// limit is.
+		MaxDepth: s.maxAgentDepth,
 		// v0.11.8 — per-agent max_concurrent_children cap for
 		// Agent.parallel_spawn. Walks the same resolver chain as
 		// sub-run dispatch (yaml > dynamic_agents > AgentDef
@@ -1614,8 +1617,8 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	if err := s.admitPrincipalRate(ctx); err != nil {
 		return nil, err
 	}
-	if builtin.AgentDepth(ctx) >= builtin.MaxAgentDepth {
-		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", builtin.MaxAgentDepth)
+	if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
+		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
 	}
 	id := tools.RunIdentity(ctx)
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {

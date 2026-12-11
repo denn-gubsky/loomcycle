@@ -107,13 +107,6 @@ type CloseChildRunner func(ctx context.Context, childRunID string) (err error)
 // dev runs where every agent shares the default.
 type MaxConcurrentChildrenLookup func(ctx context.Context, callingAgentName string) int
 
-// MaxAgentDepth caps recursion: a top-level run is depth 0, the agents
-// it spawns are depth 1, etc. The cap is a safety rail against runaway
-// self-spawning prompt loops; cv-batch-adapter spawning cv-adapter is
-// depth 1 today. Hardcoded for v0.4.0; lifted to config in a later
-// release if a real workflow demands deeper.
-const MaxAgentDepth = 3
-
 // DefaultMaxConcurrentChildren caps how many sub-agents Agent.parallel_spawn
 // will spin up concurrently for one call when the calling agent has
 // no explicit `max_concurrent_children` yaml override. Four is a
@@ -225,6 +218,12 @@ type AgentTool struct {
 	// admit theirs here; the server admits resident children at open. nil =
 	// no limit.
 	LiveChildren *tools.LiveChildren
+
+	// MaxDepth returns the operator's sub-agent depth limit
+	// (LOOMCYCLE_MAX_AGENT_DEPTH): a run at this depth starts no child. Read
+	// on each call, as LiveChildren's limit is. nil or a value below 1 =
+	// config.MaxAgentDepthDefault. Set by the HTTP server.
+	MaxDepth func() int
 
 	// PollWaitCapMs bounds how long one poll with wait "any" or "all" may
 	// block. 0 = DefaultPollWaitCapMs.
@@ -966,10 +965,10 @@ func (a *AgentTool) executeSpawn(ctx context.Context, in agentInput) (tools.Resu
 		return errValidation(err.Error(), ""), nil
 	}
 	in.Name = name
-	if AgentDepth(ctx) >= MaxAgentDepth {
+	if limit := a.depthLimit(); AgentDepth(ctx) >= limit {
 		return errBusiness(fmt.Sprintf(
 			"max sub-agent recursion depth (%d) reached at agent %q; refusing to spawn deeper",
-			MaxAgentDepth, in.Name,
+			limit, in.Name,
 		), "Do this work in the current agent instead of spawning another level."), nil
 	}
 	var bg *tools.Background
@@ -1086,7 +1085,7 @@ func withSubAgentState(text string, state map[string]any) string {
 // Concurrency is bounded by min(per-agent max_concurrent_children,
 // len(spawns)) — a semaphore-shaped channel rate-limits goroutine
 // admission. Depth is guarded once for the entire call: the parent's
-// current depth must be < MaxAgentDepth (so children dispatch at
+// current depth must be below the depth limit (so children dispatch at
 // depth+1, identical to the single-spawn path).
 //
 // Result text is a deterministic-ordering JSON envelope:
@@ -1168,10 +1167,10 @@ func (a *AgentTool) executeParallelSpawn(ctx context.Context, in agentInput) (to
 	}
 	// Depth guard fires once for the whole call. Each child
 	// dispatches at depth+1 (same as single-spawn).
-	if AgentDepth(ctx) >= MaxAgentDepth {
+	if limit := a.depthLimit(); AgentDepth(ctx) >= limit {
 		return errBusiness(fmt.Sprintf(
 			"max sub-agent recursion depth (%d) reached; refusing to parallel_spawn at depth %d",
-			MaxAgentDepth, AgentDepth(ctx),
+			limit, AgentDepth(ctx),
 		), "Do this work in the current agent instead of spawning another level."), nil
 	}
 	var bg *tools.Background
@@ -1510,9 +1509,9 @@ func (a *AgentTool) executeOpen(ctx context.Context, in agentInput) (tools.Resul
 		return errValidation(err.Error(), ""), nil
 	}
 	in.Name = name
-	if AgentDepth(ctx) >= MaxAgentDepth {
+	if limit := a.depthLimit(); AgentDepth(ctx) >= limit {
 		return errBusiness(fmt.Sprintf(
-			"max sub-agent recursion depth (%d) reached at agent %q; refusing to open deeper", MaxAgentDepth, in.Name),
+			"max sub-agent recursion depth (%d) reached at agent %q; refusing to open deeper", limit, in.Name),
 			"Do this work in the current agent instead of opening another level."), nil
 	}
 	// A resident child's shares are not built yet: a spawn's are made in
@@ -1654,6 +1653,18 @@ func (a *AgentTool) executeClose(ctx context.Context, in agentInput) (tools.Resu
 // caller that wants to break out of the loop entirely (rather than let
 // the model self-correct) can return this from a SubAgentRunner.
 var errAgentBadInput = errors.New("agent: bad input")
+
+// depthLimit is the sub-agent depth limit: a run at this depth starts no
+// child. A top-level run is depth 0, the agents it spawns depth 1, and so on;
+// the limit is a safety rail against a runaway self-spawning prompt loop.
+func (a *AgentTool) depthLimit() int {
+	if a.MaxDepth != nil {
+		if n := a.MaxDepth(); n > 0 {
+			return n
+		}
+	}
+	return config.MaxAgentDepthDefault
+}
 
 type ctxKeyAgentDepth struct{}
 
