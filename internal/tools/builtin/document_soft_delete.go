@@ -205,6 +205,7 @@ func (d *Document) softDeleteDocument(ctx context.Context, key sqlmem.ScopeKey, 
 		_, _ = deleteDirent(ctx, d.Store, direntTenant(ctx), key.Scope, direntScopeID(key), r.ParentPath, r.Name)
 	}
 	d.dropSearchOf(ctx, key, mscope, ids)
+	d.recordChunksDeleted(ctx, key, mscope, docID, ids)
 	return len(ids), nil
 }
 
@@ -294,7 +295,29 @@ func (d *Document) softDeleteChunk(ctx context.Context, key sqlmem.ScopeKey, msc
 		return 0, changed, err
 	}
 	d.dropSearchOf(ctx, key, mscope, ids)
+	d.recordChunksDeleted(ctx, key, mscope, docID, ids)
 	return len(ids), "", nil
+}
+
+// recordChunksDeleted appends the document.chunk.deleted change rows a hard
+// delete's body removal records, so a viewer following the document's change
+// feed hears of the delete: a soft delete keeps the body, so no keyed delete
+// happens for the change capture to see. Best-effort; nothing when capture is off.
+func (d *Document) recordChunksDeleted(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string, ids []string) {
+	rec, ok := d.Store.(documentChangeRecorder)
+	if !ok {
+		return
+	}
+	for _, id := range ids {
+		rec.RecordDocumentChange(ctx, store.MemoryChange{
+			TenantID:   direntTenant(ctx),
+			Type:       store.DocumentChangeDeleted,
+			Scope:      mscope,
+			ScopeID:    docMemScopeID(mscope, key),
+			ChunkID:    id,
+			DocumentID: docID,
+		})
+	}
 }
 
 // chunkDeleted reports whether a chunk row exists and is marked deleted. A chunk
