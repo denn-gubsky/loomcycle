@@ -518,7 +518,7 @@ func (d *Document) createSchemeMoveTarget(ctx context.Context, key sqlmem.ScopeK
 // dropSchemeMoveTarget deletes the document a failed move created. Best effort: an
 // empty document left behind holds nothing and nothing names it.
 func (d *Document) dropSchemeMoveTarget(ctx context.Context, docID string) {
-	res, err := d.execOpResult(context.WithoutCancel(ctx), map[string]any{"op": "delete_document", "scope": "tenant", "id": docID})
+	res, err := d.execOpResult(withHardRemoval(context.WithoutCancel(ctx)), map[string]any{"op": "delete_document", "scope": "tenant", "id": docID})
 	if err != nil || res.IsError {
 		slog.WarnContext(ctx, "move_scheme: the document a failed move created could not be deleted", "document_id", docID)
 	}

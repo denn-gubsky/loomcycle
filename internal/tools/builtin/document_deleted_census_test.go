@@ -116,6 +116,10 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	// The raw-SQL shadow asks whether anything in the scope is deleted at all.
 	"document_deleted.go|SELECT 1 FROM chunks WHERE deleted_at IS NOT NULL": {why: "asks whether any row is deleted"},
 
+	// Soft delete itself (document_soft_delete.go) and the edge visibility.
+	"document_soft_delete.go|SELECT id FROM chunks WHERE document_id = ? AND deleted_at = ?":     {why: "lists the rows this delete just marked"},
+	"document_statements.go|NOT EXISTS (SELECT 1 FROM chunks dx WHERE dx.deleted_at IS NOT NULL": {why: "edge visibility: an edge with a deleted end is hidden"},
+
 	// Sent to a federation peer, which may run a schema without the column; the
 	// peer hides its own deleted rows in its raw-SQL shadow.
 	"document_sync.go|SELECT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id WHERE m.natural_key": {why: "SQL sent to a peer"},
