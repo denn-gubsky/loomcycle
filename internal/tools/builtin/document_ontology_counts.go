@@ -140,7 +140,7 @@ func (d *Document) describeUnplaced(ctx context.Context, key sqlmem.ScopeKey, re
 	read OntologyRead, counts ontologyMemberCounts, out *ontologyDescription) error {
 	ontologyType := ""
 	if read.DocumentID != "" && readable.readable(read.DocumentID) {
-		res, err := d.query(ctx, key, `SELECT type FROM documents WHERE id = ? LIMIT 1`, read.DocumentID)
+		res, err := d.query(ctx, key, `SELECT type FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, read.DocumentID)
 		if err != nil {
 			return err
 		}
@@ -296,8 +296,8 @@ func (d *Document) eachConceptMember(ctx context.Context, key sqlmem.ScopeKey, c
 	for start := 0; start < len(conceptIDs); start += ontologyCountConceptBatch {
 		iph, iargs := inPlaceholders(conceptIDs[start:min(start+ontologyCountConceptBatch, len(conceptIDs))])
 		stmt := `SELECT e.to_id, c.document_id, doc.type FROM chunk_edges e
-		           JOIN chunks c ON c.id = e.from_id
-		           LEFT JOIN documents doc ON doc.id = c.document_id
+		           JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
+		           LEFT JOIN documents doc ON doc.deleted_at IS NULL AND doc.id = c.document_id
 		          WHERE e.kind IN (` + kph + `) AND e.to_id IN (` + iph + `) AND ` + live + `
 		            AND (e.to_id > ? OR (e.to_id = ? AND c.document_id > ?))
 		          GROUP BY e.to_id, c.document_id, doc.type
@@ -333,7 +333,7 @@ func (d *Document) eachConceptMember(ctx context.Context, key sqlmem.ScopeKey, c
 // counts the listed (readable) documents alone.
 func (d *Document) countDocumentTypes(ctx context.Context, key sqlmem.ScopeKey, readable *docReadList, types map[string]int) error {
 	if readable == nil || readable.unnamedReadable {
-		res, err := d.query(ctx, key, `SELECT type, count(*) FROM documents GROUP BY type`)
+		res, err := d.query(ctx, key, `SELECT type, count(*) FROM documents WHERE documents.deleted_at IS NULL GROUP BY type`)
 		if err != nil {
 			return err
 		}
@@ -357,7 +357,7 @@ func (d *Document) countDocumentTypes(ctx context.Context, key sqlmem.ScopeKey, 
 	if readable.unnamedReadable {
 		sign = -1 // the listed documents are hidden
 	}
-	capped, err := d.eachFacetBatch(ctx, key, docs, `SELECT id, type FROM documents WHERE id IN (%s)`, nil, nil, func(r []any) {
+	capped, err := d.eachFacetBatch(ctx, key, docs, `SELECT id, type FROM documents WHERE documents.deleted_at IS NULL AND id IN (%s)`, nil, nil, func(r []any) {
 		if t := asStr(r[1]); t != "" {
 			types[t] += sign
 		}

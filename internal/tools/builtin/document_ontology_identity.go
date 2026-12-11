@@ -259,7 +259,7 @@ func (d *Document) reservedRootRefusal(ctx context.Context, key sqlmem.ScopeKey,
 		if chunkID = strings.TrimSpace(chunkID); chunkID == "" {
 			return nil
 		}
-		res, err := d.query(ctx, key, `SELECT id FROM documents WHERE root_chunk_id = ? LIMIT 1`, chunkID)
+		res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND root_chunk_id = ? LIMIT 1`, chunkID)
 		if err != nil {
 			return err
 		}
@@ -352,7 +352,7 @@ func (d *Document) reservedRootWriteRefusal(ctx context.Context, key sqlmem.Scop
 	if key.Scope != "tenant" || reservedNameWriter(ctx) || strings.TrimSpace(chunkID) == "" {
 		return nil
 	}
-	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE root_chunk_id = ? LIMIT 1`, chunkID)
+	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND root_chunk_id = ? LIMIT 1`, chunkID)
 	if err != nil {
 		r := errFrom(op+": could not check the chunk against the reserved documents, so it was not written: "+err.Error(), err)
 		return &r
@@ -488,7 +488,7 @@ func (d *Document) resolveOntologyID(ctx context.Context, key sqlmem.ScopeKey) (
 	// ontology — only the operator can have put it there since the names were
 	// reserved — provided it still exists: a name left behind by a deleted document
 	// is not an ontology to record.
-	res, err := d.sqlRead(ctx, key, `SELECT id FROM documents WHERE id = ? LIMIT 1`, []any{atName})
+	res, err := d.sqlRead(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, []any{atName})
 	if schemaMissing(err) {
 		return "", nil
 	}
@@ -535,7 +535,7 @@ func (d *Document) documentAtName(ctx context.Context, key sqlmem.ScopeKey, cano
 // "no record" here.
 func (d *Document) recordedRole(ctx context.Context, key sqlmem.ScopeKey, role string) (string, error) {
 	res, err := d.sqlRead(ctx, key,
-		`SELECT r.document_id FROM document_roles r JOIN documents doc ON doc.id = r.document_id
+		`SELECT r.document_id FROM document_roles r JOIN documents doc ON doc.deleted_at IS NULL AND doc.id = r.document_id
 		  WHERE r.role = ? LIMIT 1`, []any{role})
 	if schemaMissing(err) {
 		return "", nil

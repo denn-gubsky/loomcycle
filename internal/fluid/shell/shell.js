@@ -46,7 +46,7 @@
       let d;
       try { d = JSON.parse(e.data); } catch (_) { return; }
       if (d && typeof d === "object" && d.resolved && typeof d.resolved === "object") {
-        design = d;
+        design = storedDesign = d;
         applyDesign();
       }
     });
@@ -389,8 +389,29 @@
       els.set(node.id, el);
     }
     typeOf(node).update(el, bound(withHost(node)), keep);
+    if (!componentType(node.type)) nodeDesign(el, node);
     return el;
   }
+
+  // nodeDesign sets a node's own design choices (RFC HM Amendment 4,
+  // §A4.8): each picks among the stylesheet's options, never a value. The
+  // core has checked them; the page holds them to the same lists again.
+  const NODE_VARIANTS = ["primary", "secondary", "ghost", "danger"];
+  const NODE_SIZES = ["sm", "md", "lg"];
+  const CARD_STYLES = ["flat", "outlined", "raised", "filled"];
+  function nodeDesign(el, node) {
+    const pick = (v, list) => (list.includes(v) ? v : null);
+    const attr = (name, v) => { if (v) el.setAttribute(name, v); else el.removeAttribute(name); };
+    attr("data-variant", node.type === "button" || node.type === "choice" ? pick(node.variant, NODE_VARIANTS) : null);
+    attr("data-size", pick(node.size, NODE_SIZES));
+    attr("data-style", node.type === "card" ? pick(node.style, CARD_STYLES) : null);
+    const step = (v) => (Number.isInteger(v) && v >= 0 && v <= 12 ? `calc(var(--fl-space-unit, 4px) * ${v})` : "");
+    const spaced = CONTAINERS.includes(node.type);
+    const gap = spaced ? step(node.gap) : "", pad = spaced ? step(node.pad) : "";
+    if (gap) el.style.gap = gap; else el.style.removeProperty("gap");
+    if (pad) el.style.padding = pad; else el.style.removeProperty("padding");
+  }
+  const CONTAINERS = ["screen", "stack", "row", "grid", "card", "form"];
 
   function create(node) {
     return typeOf(node).create(node);
@@ -538,7 +559,10 @@
       create: () => { const el = document.createElement("button"); el.type = "button"; el.className = "fl-button"; return el; },
       update: (el, node) => {
         el.textContent = str(node.label);
-        if (node.tone) el.dataset.tone = str(node.tone); else delete el.dataset.tone;
+        // A variant picks the look itself; primary is the design's main
+        // action, as tone primary is (§A4.8).
+        const tone = node.variant ? (node.variant === "primary" ? "primary" : "") : str(node.tone);
+        if (tone) el.dataset.tone = tone; else delete el.dataset.tone;
         el.disabled = !!node.disabled;
         el.onclick = (e) => { if (!e.isTrusted) return; const h = handler(node, "press"); if (h) send(node, h, null); };
       },
@@ -685,11 +709,88 @@
       },
       update: (el, node) => drawTable(el, node),
     },
+    theme_switch: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-theme-switch";
+        const label = document.createElement("span"); label.className = "fl-theme-switch-label";
+        const opts = document.createElement("div"); opts.className = "fl-theme-switch-options"; opts.setAttribute("role", "radiogroup");
+        el.append(label, opts);
+        return el;
+      },
+      update: (el, node) => drawThemeSwitch(el, node),
+    },
     map: {
       create: () => buildMap(),
       update: (el, node) => drawMap(el, node),
     },
   };
+
+  // drawThemeSwitch draws the person's theme switch (RFC HM Amendment 4,
+  // §A4.5): one option per theme it lists that the design has (or auto),
+  // labelled with the theme's label or name, the selected one the theme set,
+  // whoever set it. With no design there is nothing to switch, and it hides.
+  function drawThemeSwitch(el, node) {
+    const [label, opts] = el.children;
+    label.textContent = str(node.label);
+    label.hidden = !node.label;
+    if (node.label) opts.setAttribute("aria-label", str(node.label)); else opts.removeAttribute("aria-label");
+    const themes = (design && design.resolved && design.resolved.themes) || {};
+    const list = (Array.isArray(node.themes) ? node.themes : []).filter((t) => typeof t === "string" && (t === "auto" || themes[t]));
+    el.hidden = !design || list.length < 2;
+    // The options are rebuilt only when the list changes, so a tap or a
+    // switch from elsewhere never takes the focus from the option it is on.
+    const key = list.join(" ");
+    if (opts.dataset.key !== key) {
+      opts.dataset.key = key;
+      opts.replaceChildren(...list.map((t) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.dataset.theme = t;
+        return b;
+      }));
+    }
+    const current = design && list.includes(design.theme) ? design.theme : list[0];
+    for (const b of opts.children) {
+      const t = b.dataset.theme;
+      const th = themes[t];
+      b.textContent = t === "auto" ? "Auto" : str(th && typeof th.label === "string" && th.label ? th.label : t);
+      b.setAttribute("aria-checked", design && design.theme === t ? "true" : "false");
+      b.tabIndex = t === current ? 0 : -1;
+      b.onclick = (e) => { if (e.isTrusted) switchTheme(node, t); };
+      b.onkeydown = (e) => {
+        if (!e.isTrusted || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+        e.preventDefault();
+        const i = list.indexOf(t), n = list.length;
+        const next = list[(i + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? n - 1 : 1)) % n];
+        switchTheme(node, next);
+        const nb = opts.querySelector('[data-theme="' + next + '"]');
+        if (nb) nb.focus();
+      };
+    }
+  }
+
+  // switchTheme is the person's tap on a theme switch: the page draws the
+  // theme at once, and posts it as the person's event; the core stores it
+  // (set_by person) and tells the agent, waking nothing. When the core did
+  // not store it and has sent no newer design, the page goes back to the
+  // stored one.
+  async function switchTheme(node, t) {
+    if (!design || design.theme === t) return;
+    const sent = storedDesign;
+    design = Object.assign({}, design, { theme: t, set_by: "person" });
+    applyDesign();
+    let applied = false;
+    try {
+      const res = await post("./_fluid/event", { node: node.id, name: "theme", value: t });
+      if (res.status === 202) applied = (await res.json()).theme === "applied";
+      else if (res.status === 429) toast("Too many changes. Try again in a moment.");
+    } catch (_) { /* not stored: go back */ }
+    if (!applied && storedDesign === sent && sent) {
+      design = sent;
+      applyDesign();
+    }
+  }
 
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
@@ -795,7 +896,7 @@
   // element. Only leaves bind: a container is never redrawn here, so no
   // child is built again.
   function redraw(n, pick) {
-    if (pick(n) && (BINDS[n.type] || n.type === "chart" || componentType(n.type))) {
+    if (pick(n) && (BINDS[n.type] || n.type === "chart" || n.type === "theme_switch" || componentType(n.type))) {
       const el = els.get(n.id);
       if (el && el.isConnected && el.dataset.flType === n.type) typeOf(n).update(el, bound(withHost(n)), null);
     }
@@ -2355,7 +2456,8 @@
   // could load or break out of a declaration is never set. With no design
   // the page keeps its own look and the client's tokens, as before.
 
-  let design = null; // the last design frame
+  let design = null; // the design drawn: the last frame, or a person's pick ahead of it
+  let storedDesign = null; // the last design frame the core sent
   let designVars = []; // custom properties the design set
   let designAttrs = []; // data attributes the design set
   let drawnTheme = "";
@@ -2511,7 +2613,7 @@
     drawnTheme = theme;
     themeComponents();
     if (changed) scheduleState();
-    if (tree) redraw(tree, (n) => n.type === "chart");
+    if (tree) redraw(tree, (n) => n.type === "chart" || n.type === "theme_switch");
   }
 
   // designMessage is what a custom component is told of the look: the theme

@@ -291,7 +291,7 @@ func (d *Document) summarizeStatements(ctx context.Context, key sqlmem.ScopeKey,
 			return errFrom("list_statements: "+err.Error(), err), nil
 		}
 		stmt := `SELECT e.kind, e.method, cf.document_id, ` + d.judgeVerdictExpr() + `, COUNT(*)
-			FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id LEFT JOIN chunks ct ON ct.id = e.to_id
+			FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 			WHERE ` + strings.Join(where, " AND ") + `
 			GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4 LIMIT ? OFFSET ?`
 		for offset := 0; ; {
@@ -501,7 +501,7 @@ func (d *Document) mayRule(ctx context.Context, acl *docACL, as RulingAuthority,
 // returned.
 func (d *Document) selectForRuling(ctx context.Context, key sqlmem.ScopeKey, req connector.RuleStatementsRequest, max int) (matched int, picked []reviewCandidate, missing []string, err error) {
 	const display = `SELECT ` + statementCols + `, cf.title, cf.document_id, ct.title, ct.document_id
-		FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id LEFT JOIN chunks ct ON ct.id = e.to_id`
+		FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id`
 	ends := func(r []any) map[string]string {
 		return map[string]string{
 			"from_title": asStr(r[statementColCount]), "from_document_id": asStr(r[statementColCount+1]),
@@ -566,7 +566,7 @@ func (d *Document) selectForRuling(ctx context.Context, key sqlmem.ScopeKey, req
 		args = append(args, edgeMethodManual, edgeMethodSync)
 	}
 	cond := strings.Join(where, " AND ")
-	res, err := d.query(ctx, key, `SELECT COUNT(*) FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id LEFT JOIN chunks ct ON ct.id = e.to_id WHERE `+cond, args...)
+	res, err := d.query(ctx, key, `SELECT COUNT(*) FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id WHERE `+cond, args...)
 	if err != nil {
 		return 0, nil, nil, err
 	}

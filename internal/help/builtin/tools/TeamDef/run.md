@@ -94,6 +94,12 @@ true}` for that walk, at once and in either mode, with `final_state` and
   last answer is in its run's transcript. Give the state a smaller task, or
   the agent a higher limit. (A state's own cap answers `iteration_cap`
   instead.)
+- `run: ... sub-agent "X" was cancelled: its answer was cut at the model's
+  output limit (stop_reason=max_tokens) ...` — a member's answer was cut at
+  the model's output limit. The walk treats it as a cancelled member and does
+  not pass the cut answer on; what it wrote is in its run's transcript. Give
+  the state a smaller task, ask for a shorter answer, or use an agent with a
+  larger `max_tokens`.
 
 ## Examples
 

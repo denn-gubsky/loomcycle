@@ -56,7 +56,7 @@ func (d *Document) markSource(ctx context.Context, key sqlmem.ScopeKey, mscope s
 		return errFrom(markSourceOp+": "+err.Error(), err), nil
 	}
 	defer unlock()
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, docID)
 	if err != nil {
 		return errFrom(markSourceOp+": "+err.Error(), err), nil
 	}

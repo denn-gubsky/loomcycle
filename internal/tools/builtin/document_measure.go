@@ -216,8 +216,8 @@ func (d *Document) loadSeriesDocs(ctx context.Context, key sqlmem.ScopeKey) (map
 	after := ""
 	for {
 		res, err := d.query(ctx, key, `SELECT d.id, d.type, d.created_at, d.root_chunk_id, c.valid_at
-			FROM documents d LEFT JOIN chunks c ON c.id = d.root_chunk_id
-			WHERE d.id > ? ORDER BY d.id LIMIT ?`, after, searchFilterPage)
+			FROM documents d LEFT JOIN chunks c ON c.deleted_at IS NULL AND c.id = d.root_chunk_id
+			WHERE d.deleted_at IS NULL AND d.id > ? ORDER BY d.id LIMIT ?`, after, searchFilterPage)
 		if err != nil {
 			return nil, err
 		}

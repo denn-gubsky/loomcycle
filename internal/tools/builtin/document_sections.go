@@ -56,7 +56,7 @@ func (d *Document) Sections(ctx context.Context, scope, path string) ([]teamrun.
 			return nil, docNoSuchPath(canonical)
 		}
 	}
-	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return nil, err
 	}

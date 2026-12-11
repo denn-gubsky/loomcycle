@@ -362,7 +362,7 @@ func (d *Document) eachFacetBatch(ctx context.Context, key sqlmem.ScopeKey, docs
 // are absent.
 func (d *Document) documentsOfChunks(ctx context.Context, key sqlmem.ScopeKey, chunkIDs []string) (map[string]string, error) {
 	out := map[string]string{}
-	_, err := d.eachFacetBatch(ctx, key, chunkIDs, `SELECT id, document_id FROM chunks WHERE id IN (%s)`, nil, nil, func(r []any) {
+	_, err := d.eachFacetBatch(ctx, key, chunkIDs, `SELECT id, document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (%s)`, nil, nil, func(r []any) {
 		out[asStr(r[0])] = asStr(r[1])
 	})
 	return out, err
@@ -372,7 +372,7 @@ func (d *Document) documentsOfChunks(ctx context.Context, key sqlmem.ScopeKey, c
 // row that mirrors the root chunk's type. An untyped document has no value.
 func (d *Document) facetRootTypes(ctx context.Context, key sqlmem.ScopeKey, docs []string) (map[string][]string, bool, error) {
 	out := map[string][]string{}
-	capped, err := d.eachFacetBatch(ctx, key, docs, `SELECT id, type FROM documents WHERE id IN (%s)`, nil, nil, func(r []any) {
+	capped, err := d.eachFacetBatch(ctx, key, docs, `SELECT id, type FROM documents WHERE documents.deleted_at IS NULL AND id IN (%s)`, nil, nil, func(r []any) {
 		out[asStr(r[0])] = []string{asStr(r[1])}
 	})
 	return out, capped, err
@@ -432,7 +432,7 @@ func (d *Document) facetConcepts(ctx context.Context, key sqlmem.ScopeKey, schem
 		kinds, _ := d.expandKindFilter(ctx, []string{"subject"})
 		kph, kargs := inPlaceholders(kinds)
 		live, largs := statementVisibility{asOf: asOf}.clause()
-		stmt := `SELECT DISTINCT c.document_id, e.to_id FROM chunk_edges e JOIN chunks c ON c.id = e.from_id
+		stmt := `SELECT DISTINCT c.document_id, e.to_id FROM chunk_edges e JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 		          LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
 		          WHERE e.kind IN (` + kph + `) AND c.document_id IN (%s) AND ` + live + ` AND ` + chunkLive
 		capped, err := d.eachFacetBatch(ctx, key, docs, stmt, kargs, append(largs, cargs...), func(r []any) {
@@ -449,7 +449,7 @@ func (d *Document) facetConcepts(ctx context.Context, key sqlmem.ScopeKey, schem
 		}
 	}
 	capped, err := d.eachFacetBatch(ctx, key, docs,
-		`SELECT DISTINCT c.document_id, t.tag FROM chunk_tags t JOIN chunks c ON c.id = t.chunk_id
+		`SELECT DISTINCT c.document_id, t.tag FROM chunk_tags t JOIN chunks c ON c.deleted_at IS NULL AND c.id = t.chunk_id
 		  LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id WHERE c.document_id IN (%s) AND `+chunkLive,
 		nil, cargs, func(r []any) {
 			if tag := deepestConceptTag(tags, asStr(r[1])); tag != "" {

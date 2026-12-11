@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -143,6 +144,17 @@ type residentChild struct {
 	// capped is set when the child's run ended at its iteration limit: its
 	// last turn is handed back as that error, not as a completed turn.
 	capped *builtin.ChildCappedError
+	// turnStop is the stop reason of the model call that ended the turn the
+	// child last parked after (loop.RunOptions.OnTurnEnd); "" while a turn
+	// runs. A turn the provider cut at the output limit is handed back as cut.
+	turnStop string
+}
+
+// setTurnStop records why the turn the child is about to park after ended.
+func (rc *residentChild) setTurnStop(stopReason string) {
+	rc.mu.Lock()
+	rc.turnStop = stopReason
+	rc.mu.Unlock()
 }
 
 // beginTurn resets the per-turn buffer + wake channel. Called before open's
@@ -155,6 +167,7 @@ func (rc *residentChild) beginTurn(now time.Time) <-chan struct{} {
 
 func (rc *residentChild) beginTurnLocked(now time.Time) <-chan struct{} {
 	rc.buf.Reset()
+	rc.turnStop = ""
 	rc.turnDone = make(chan struct{})
 	rc.turnClosed = false
 	rc.running = true
@@ -302,6 +315,8 @@ type residentEnding struct {
 	reapReason string
 	ended      bool
 	capped     *builtin.ChildCappedError
+	// cut: the turn it last parked after was cut at the output limit.
+	cut bool
 	// notCaptured: no span may capture what the child hands back (its agent
 	// never captures content, or that is not known here).
 	notCaptured bool
@@ -310,7 +325,7 @@ type residentEnding struct {
 func (rc *residentChild) ending() residentEnding {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	return residentEnding{reapReason: rc.reapReason, ended: rc.done, capped: rc.capped, notCaptured: rc.notCaptured}
+	return residentEnding{reapReason: rc.reapReason, ended: rc.done, capped: rc.capped, cut: rc.turnStop == builtin.ChildStatusMaxTokens, notCaptured: rc.notCaptured}
 }
 
 // noteCancelled records how the child's run was ended for it, from the cause
@@ -568,6 +583,16 @@ func (s *Server) maxLiveChildren() int {
 	return defaultMaxLiveChildren
 }
 
+// maxAgentDepth is the sub-agent depth limit (LOOMCYCLE_MAX_AGENT_DEPTH): a
+// run at this depth starts no child. 0 (a config built without the loader) =
+// the default.
+func (s *Server) maxAgentDepth() int {
+	if s.cfg() != nil && s.cfg().Env.MaxAgentDepth > 0 {
+		return s.cfg().Env.MaxAgentDepth
+	}
+	return config.MaxAgentDepthDefault
+}
+
 // residentMaxTurn is the turn ceiling of a resident child.
 func (s *Server) residentMaxTurn() time.Duration { return defaultResidentMaxTurn }
 
@@ -638,6 +663,7 @@ func (s *Server) openResidentChild(ctx context.Context, name, prompt, defID stri
 	prep.Opts.OnSteer = onSteer
 	prep.Opts.CloseSteerIfEmpty = closeSteer
 	prep.Opts.ArmTurnCancel = s.armTurnCancel(prep.RunID)
+	prep.Opts.OnTurnEnd = rc.setTurnStop
 
 	turnDone := rc.beginTurn(time.Now())
 	s.residentReg.add(rc)
@@ -706,6 +732,12 @@ func (s *Server) residentHandBack(ctx context.Context, runID, agentName string, 
 		capped := *e.capped
 		capped.Output = out
 		err, status = &capped, string(store.RunFailed)
+	}
+	if e.cut && err == nil && state == "awaiting_input" {
+		// The turn ended because the provider cut its answer at the output
+		// limit: handed back as cut — cancelled, what it wrote kept — not as
+		// a finished turn. The child stays open for its next send.
+		err, status = &builtin.ChildCutError{Name: agentName, RunID: runID, Output: out}, string(store.RunCancelled)
 	}
 	out, herr := s.subagentStop(ctx, agentName, runID, status, out, err)
 	if herr != nil && herr != err {

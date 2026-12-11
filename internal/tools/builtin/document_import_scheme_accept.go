@@ -268,7 +268,7 @@ func (d *Document) acceptSchemeImport(ctx context.Context, key sqlmem.ScopeKey, 
 // filed under it some other way is still there: that one is reviewed on its own, under
 // the proposal, which stays. Returns the warnings the accept reports.
 func (d *Document) removeEmptyImport(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, id string) []string {
-	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE parent_id = ?`, id)
+	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND parent_id = ?`, id)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
 		return []string{"the import proposal could not be checked for what is left under it; it stays"}
 	}
@@ -319,7 +319,7 @@ func (d *Document) flipSchemeImport(ctx context.Context, txn, root, container st
 	for start := 0; start < len(ids); start += schemeImportInBatch {
 		part := ids[start:min(start+schemeImportInBatch, len(ids))]
 		ph, args := inPlaceholders(part)
-		res, err := d.queryTxn(ctx, txn, `SELECT count(*) FROM chunks WHERE status = ? AND id IN (`+ph+`)`,
+		res, err := d.queryTxn(ctx, txn, `SELECT count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND status = ? AND id IN (`+ph+`)`,
 			append([]any{memrank.OntologyStatusProposed}, args...)...)
 		if err != nil {
 			return err
