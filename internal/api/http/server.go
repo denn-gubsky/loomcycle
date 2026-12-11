@@ -554,6 +554,9 @@ type Server struct {
 	// within fluidLimits (RFC HM Amendment 3); nil skips every reaction.
 	fluidTrees  fluidTreeWriter
 	fluidLimits fluid.Limits
+	// fluidTiles serves the tiles of surfaces' maps (RFC HR §6); nil while
+	// workspace.surface.map_tiles is unset.
+	fluidTiles *fluidTiles
 	// frameCreds keeps a page frame capability's resolved credential for
 	// at most 30 s (RFC HI §1).
 	frameCreds exposureFrameCache
