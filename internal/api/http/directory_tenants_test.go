@@ -37,7 +37,7 @@ func TestListTenants_OpenModeListsTheSharedTenantsRuns(t *testing.T) {
 	srv := New(&config.Config{}, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), st)
 
 	w := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/_tenants", nil))
+	srv.Mux().ServeHTTP(w, newLocalRequest(http.MethodGet, "/v1/_tenants", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /v1/_tenants in open mode: %d %s", w.Code, w.Body.String())
 	}

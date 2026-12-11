@@ -952,6 +952,9 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		CloseChild:   s.closeResidentChild,
 		LiveChildren: s.liveChildren,
 		HoldRunTree:  s.holdRunTree,
+		// LOOMCYCLE_MAX_AGENT_DEPTH, read on each call as the live-children
+		// limit is.
+		MaxDepth: s.maxAgentDepth,
 		// v0.11.8 — per-agent max_concurrent_children cap for
 		// Agent.parallel_spawn. Walks the same resolver chain as
 		// sub-run dispatch (yaml > dynamic_agents > AgentDef
@@ -1614,8 +1617,8 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	if err := s.admitPrincipalRate(ctx); err != nil {
 		return nil, err
 	}
-	if builtin.AgentDepth(ctx) >= builtin.MaxAgentDepth {
-		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", builtin.MaxAgentDepth)
+	if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
+		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
 	}
 	id := tools.RunIdentity(ctx)
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {
@@ -3684,8 +3687,11 @@ func (s *Server) RunSessionLockGC(ctx context.Context, interval, maxIdle time.Du
 func (s *Server) Mux() http.Handler {
 	// The header gates' filter runs before every route (RFC FA P3): it
 	// strips smuggled aliases of a gate's identity header before any
-	// handler can read one.
-	return s.securityHeaders(s.edgeHeaderFilter(s.routes()))
+	// handler can read one. The open-mode guard runs before it: with no
+	// credential, a request a web page sent is refused before anything else
+	// reads it (openmode_guard.go).
+	routes := s.routes()
+	return s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))
 }
 
 // routes is the route table Mux serves.
@@ -6881,6 +6887,9 @@ func (h *childHold) released(status store.RunStatus) {
 //     walk can tell a rejected member from a failed one.
 //   - A member that stopped at its iteration limit is an error to the walk,
 //     with its answer kept (SpawnResult.Capped); its row stays completed.
+//   - A member whose answer was cut at the output limit (max_tokens) is a
+//     cancelled member to the walk (builtin.ChildCutError); its row stays
+//     completed.
 func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Prompt, defID string) (teamrun.SpawnResult, error) {
 	// `name` is the team definition's own: "./x" for one of the team's agents,
 	// anything else a global agent — never shadowed by a local of that name.
@@ -6925,6 +6934,14 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 		// keeps its answer where an entry carries one.
 		out.Capped = true
 		return out, &builtin.ChildCappedError{Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID}
+	}
+	if res.StopReason == builtin.ChildStatusMaxTokens {
+		// Recorded completed, but the provider cut its answer at the output
+		// limit. The walk treats it as it treats a member cancelled mid-run
+		// — an error, status cancelled — rather than threading a cut answer
+		// into the next state. The answer stays on the result.
+		out.Status = string(store.RunCancelled)
+		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: res.FinalText}
 	}
 	return out, nil
 }

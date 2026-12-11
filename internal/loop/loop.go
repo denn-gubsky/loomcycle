@@ -197,6 +197,13 @@ type RunOptions struct {
 	// person deciding must not race, so it stops that clock while a run is
 	// held. Called on the run's goroutine; it must not block.
 	OnReviewHold func(held bool)
+	// OnTurnEnd, when non-nil, is told the stop reason of the model call that
+	// ended an interactive turn, just before the run parks for its next
+	// message. A parked run's turn has no stop reason of its own anywhere
+	// else: a resident child's parent reads it to tell a turn the provider
+	// cut at the output limit from one that finished. Called on the run's
+	// goroutine; it must not block.
+	OnTurnEnd func(stopReason string)
 
 	// IdleTimeout, when positive, ends a parked interactive run that gets no
 	// operator turn within it. The run finishes on the turn it had already
@@ -5265,6 +5272,9 @@ func (s *runState) finishAnswer(ctx context.Context, iterSpan trace.Span, iter i
 	// trade-off of an always-on terminal agent (bounded by the
 	// existing per-user / global run caps).
 	if s.opts.interactiveAtBoundary(ctx) && s.opts.SteerQueue != nil && !s.closingTurn {
+		if s.opts.OnTurnEnd != nil {
+			s.opts.OnTurnEnd(iterStop)
+		}
 		// RFC BH: the turn ended and the run is about to park — no longer
 		// mid-turn, so disarm the turn-cancel token (a cancel while parked
 		// finds nothing armed → the handler 409s it).

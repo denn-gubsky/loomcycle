@@ -2455,6 +2455,18 @@ type AgentDef struct {
 	// Authority, not content: not part of content_sha256.
 	StatementMethods []string `yaml:"statement_methods"`
 
+	// Spawn bounds which agents this agent's Agent tool may start (RFC HV):
+	// agent names or `/`-globs, a `-pattern` entry denying (see SpawnList).
+	// Unset: no bound from the definition. `[]`: no child at all; the Agent
+	// tool keeps its other ops. Matched against the name the child runs
+	// under, on every path that starts a child from a run (spawn, each
+	// parallel_spawn index, a resident open, code-js Agent.<op>), before the
+	// access rules are asked and before the child's row exists. A team walk's
+	// members are the team definition's, not bound by it. Each agent's own:
+	// a child is bound by its own list, not its parent's. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	Spawn *SpawnList `yaml:"spawn,omitempty"`
+
 	// HistoryScope gates the RFC BE History tool (browse/search/annotate
 	// past chats). Owner-scope vocabulary:
 	//
@@ -4549,6 +4561,12 @@ type Env struct {
 	// run, not per tree: a child's children count against the child.
 	// Env: LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN.
 	MaxLiveChildrenPerRun int
+	// MaxAgentDepth caps how deep a chain of sub-agents may go: a top-level run
+	// is depth 0, its children depth 1, and a run at this depth may start no
+	// child (Agent spawn, parallel_spawn, open, or a TeamDef op=run walk).
+	// Env: LOOMCYCLE_MAX_AGENT_DEPTH, 1..MaxAgentDepthBound; default
+	// MaxAgentDepthDefault. Operator-only: no agent, run or caller sets it.
+	MaxAgentDepth int
 	// InteractiveIdleTimeout ends a top-level interactive run (or a detached
 	// interactive continuation) that has waited parked for its operator this
 	// long: it finishes with stop reason idle_timeout and releases what it
@@ -6883,6 +6901,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	if override.StatementMethods != nil {
 		out.StatementMethods = override.StatementMethods
 	}
+	if override.Spawn != nil {
+		out.Spawn = override.Spawn
+	}
 	if override.A2AServerCardDefScopes != nil {
 		out.A2AServerCardDefScopes = override.A2AServerCardDefScopes
 	}
@@ -7085,6 +7106,15 @@ const MCPMaxFrameBytesDefault = 16 << 20
 const (
 	HTTPMaxResponseBytesDefault = 256 << 10
 	HTTPMaxResponseBytesBound   = 64 << 20
+)
+
+// MaxAgentDepthDefault is the sub-agent depth limit when
+// LOOMCYCLE_MAX_AGENT_DEPTH is unset. MaxAgentDepthBound is the most it may be
+// set to: every level can fan out, so the tree a deeper limit allows grows
+// fast, and no workflow has needed more than a handful of levels.
+const (
+	MaxAgentDepthDefault = 5
+	MaxAgentDepthBound   = 16
 )
 
 // splitCSV trims whitespace and drops empties from a comma-separated env value.

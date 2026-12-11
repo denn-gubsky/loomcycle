@@ -89,7 +89,7 @@ func TestSecurityHeaders_EverySignInRouteSendsThem(t *testing.T) {
 	reqs = append(reqs, req{"GET", "/v1/docs"}, req{"GET", "/healthz"})
 	for _, rq := range reqs {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(rq.method, rq.path, strings.NewReader("{}")))
+		h.ServeHTTP(rec, newLocalRequest(rq.method, rq.path, strings.NewReader("{}")))
 		hd := rec.Header()
 		if hd.Get("X-Frame-Options") != "DENY" || hd.Get("X-Content-Type-Options") != "nosniff" || hd.Get("Referrer-Policy") == "" {
 			t.Errorf("%s %s (%d): XFO %q nosniff %q referrer %q", rq.method, rq.path, rec.Code,
@@ -107,7 +107,7 @@ func TestSecurityHeaders_EverySignInRouteSendsThem(t *testing.T) {
 	cfg2 := makeBaseConfig()
 	cfg2.Env.PublicURL = "http://loomcycle.lan:8080"
 	rec := httptest.NewRecorder()
-	New(cfg2, &stubResolver{}, nil, concurrency.New(8, 8, 5*time.Second), nil).Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/ui/login", nil))
+	New(cfg2, &stubResolver{}, nil, concurrency.New(8, 8, 5*time.Second), nil).Mux().ServeHTTP(rec, newLocalRequest("GET", "/ui/login", nil))
 	if v := rec.Header().Get("Strict-Transport-Security"); v != "" {
 		t.Errorf("HSTS %q sent for an http public URL", v)
 	}
@@ -119,7 +119,7 @@ func TestSecurityHeaders_EverySignInRouteSendsThem(t *testing.T) {
 func TestOpenAPIDocs_CSPAllowsOnlyItsOwnInlineScript(t *testing.T) {
 	srv := New(makeBaseConfig(), &stubResolver{}, nil, concurrency.New(8, 8, 5*time.Second), nil)
 	rec := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/docs", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/v1/docs", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/docs = %d", rec.Code)
 	}

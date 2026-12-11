@@ -27,7 +27,7 @@ type walkRunsPage struct {
 // (nil = open mode) and decodes a 200 body.
 func listWalkRuns(t *testing.T, mux http.Handler, ctx context.Context, query url.Values) (int, walkRunsPage, string) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/v1/runs?"+query.Encode(), nil)
+	req := newLocalRequest(http.MethodGet, "/v1/runs?"+query.Encode(), nil)
 	if ctx != nil {
 		req = req.WithContext(ctx)
 	}

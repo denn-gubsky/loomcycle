@@ -103,7 +103,7 @@ A node is a JSON object:
 - **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see "Prepared reactions" below).
 - **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
 - **`from`**: binds props to the surface's data model, a prop name to a JSON Pointer (see "Live data" below). Reserved like `on` and `bind`.
-- **Every other key is a prop**, kept as sent; the page reads the ones its type uses.
+- **Every other key is a prop**, kept as sent; the page reads the ones its type uses. A few props pick among the design's options on the types they apply to (`variant`, `size`, `gap`, `pad`, a card's `style`; see "Design systems and themes").
 
 The catalog, version 1, with what each type's events may carry (the **value rule** the core checks):
 
@@ -131,6 +131,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `slider` | `label`, `min` (default 0), `max` (default 100, above `min`), `step` | `change` | a number within `min`..`max` |
 | `toggle` | `label` | `change` | `true` or `false` |
 | `form` | children; `submit_label` (default "Send") | `submit` | an object whose keys are bind keys of inputs inside the form, each value by that input's rule (a key may be left out) |
+| `theme_switch` | `label`, `themes` (2 to 8 distinct: `auto` or themes of the surface's design) | none to declare: the core's own `theme` event, on `input` (see "Design systems and themes") | one of its `themes` that the design has |
 
 Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (default 2000) and `max_tree_bytes` (default 256 KiB). One command (an `open` with a tree, a `render` or a `patch`) is at most 64 KiB, and a patch at most 500 operations, so a tree grows past 64 KiB, up to `max_tree_bytes`, only through patches. A JSON object anywhere in a command that names a key twice, or two keys that differ only in case, is refused, so the check and the agent never read different values.
 
@@ -754,7 +755,28 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 
 - **The agent** sets `theme` or switches it with `op=theme`. The page cross-fades the colours, or switches at once under reduced motion; it never rebuilds the tree or moves focus.
 - **`auto`** draws the first theme of the person's scheme: the client's `color_scheme`, else the browser's. When the browser asks for more contrast and the design has a `contrast-` theme of that scheme, `auto` draws it. It follows changes live.
+- **The person** switches with a `theme_switch` node, drawn as a segmented control of the themes it lists that the design has, each labelled by the theme's `label` (or its name; `auto` as "Auto"):
+
+  ```json
+  {"id": "look", "type": "theme_switch", "label": "Theme", "themes": ["auto", "light", "dark", "contrast-light"]}
+  ```
+
+  - **A tap** switches the page at once, with no model turn. The arrow keys move the selection.
+  - **The core** checks it (a trusted gesture, a theme of the switch and of the stored design), stores the theme by compare-and-set with `set_by: person`, and publishes `{"kind": "event", "node": "look", "name": "theme", "value": "dark"}` on `input`, with no wake: the agent sees it with its next turn and on `state`.
+  - **Afterwards:** a later `op=theme` or `op=design` of the agent's wins, as any later write does, and the control shows the stored theme whoever set it. When the agent's change lands between the tap and the core's write, the tap is skipped and the page goes back to the stored theme.
+  - **The rules:** a switch takes no `on`, lists 2 to 8 distinct themes, each the design's or `auto` (else `unknown_theme`), and needs a design (else `no_design`); a new design must keep the themes a switch on the page lists.
 - **`op=state`** reports `design`: `system`, `theme`, `theme_resolved` (the theme the page draws, as it reports it), `scheme`, `set_by`, and the themes. The agent adapts from there: "bigger text" is `type.base_px`, "less cramped" is `density` or `space`, "I can't read it" is `clear` or a `contrast-` theme.
+
+**Per node.** A few props pick among the design's options, never a raw value. A value outside its list is refused `invalid_tree`; on a type it does not apply to, the prop stays free and unread, as any unknown prop is.
+
+| Prop | On | Values |
+|---|---|---|
+| `variant` | `button`, `choice` | `primary` (the design's main action), `secondary`, `ghost`, `danger`; it replaces `tone` |
+| `size` | `button`, `choice`, `choices`, `text_input`, `slider`, `toggle`, `theme_switch`, `text`, `heading` | `sm`, `md`, `lg`: text is never under 12 px, a button never under 32 px |
+| `gap`, `pad` | `screen`, `stack`, `row`, `grid`, `card`, `form` | 0 to 12 steps of the design's space unit (4 px with no design) |
+| `style` | `card` | `flat`, `outlined`, `raised`, `filled`, over the design's card style |
+
+`ghost` and `danger` draw their text in the theme's `fg`, `danger` marked by a border in the `bad` tone, so every variant keeps a pair the contrast floor holds.
 
 **The client's look.** A design wins over the colours and fonts a client sends as host tokens. With `blend_host: true` the page keeps the client's `bg`, `fg`, `muted`, `card`, `border`, `accent`, `accent-fg`, fonts and `radius`, and takes everything else from the design: sizes, spacing, density, motion and component styles. A client colour pair that would fall below the floor is drawn in the design's own two colours instead, and `state` names it in `host_blend_rejected`.
 
