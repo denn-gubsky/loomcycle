@@ -6616,7 +6616,11 @@ func (s *Server) runAgentToolChild(ctx context.Context, name, prompt, defID stri
 	hold := &childHold{name: name, parentEmit: tools.EventEmitter(ctx)}
 	out, state, runID, err := s.runSubRun(ctx, name, "", prompt, defID, nil, nil, false, false, hold)
 	status := string(store.RunCompleted)
-	if err != nil {
+	var cut *builtin.ChildCutError
+	switch {
+	case errors.As(err, &cut):
+		status = string(store.RunCancelled)
+	case err != nil:
 		status = string(store.RunFailed)
 	}
 	out, err = s.subagentStop(ctx, name, runID, status, out, err)
@@ -6761,6 +6765,13 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 		return out, res.State, prep.RunID, &builtin.ChildCappedError{
 			Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID, Output: out, State: res.State,
 		}
+	}
+	if res.StopReason == builtin.ChildStatusMaxTokens {
+		// Recorded completed, but the provider cut its answer at the model's
+		// output limit: an empty or half answer handed back as a result read
+		// as a success. Its parent is told it was cancelled, with what it
+		// wrote before the cut beside the error.
+		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: out, State: res.State}
 	}
 	return out, res.State, prep.RunID, nil
 }

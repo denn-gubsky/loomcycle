@@ -513,6 +513,15 @@ func (s *Server) restoredAgentEnding(ctx context.Context, child store.Run, spec 
 		}
 		state, res = tools.ChildFailed, tools.ChildResult{Output: formatSubAgentOutput(child.AgentID, child.ID, text), Structured: rec.State, Status: builtin.ChildStatusMaxIterations}
 		runErr = errors.New(builtin.ChildCappedMessage(spec.Agent, recordedIterationLimit(child), child.ID))
+	case child.Status == store.RunCompleted && child.StopReason == builtin.ChildStatusMaxTokens:
+		// Its answer was cut at the output limit: cancelled, what it wrote
+		// before the cut kept beside the error, as a live poll child's is.
+		text := rec.FinalText
+		if text == "" && len(rec.State) == 0 {
+			text = s.childFinalText(ctx, child)
+		}
+		state, res = tools.ChildCancelled, tools.ChildResult{Output: formatSubAgentOutput(child.AgentID, child.ID, text), Structured: rec.State, Status: builtin.ChildStatusMaxTokens}
+		runErr = errors.New(builtin.ChildCutMessage(spec.Agent, child.ID))
 	case child.Status == store.RunCompleted && !loop.EndsRejected(child.StopReason):
 		text := rec.FinalText
 		if text == "" && len(rec.State) == 0 {
@@ -533,7 +542,10 @@ func (s *Server) restoredAgentEnding(ctx context.Context, child store.Run, spec 
 		runErr = fmt.Errorf("sub-agent %q failed (run=%s): %s", spec.Agent, child.ID, firstNonEmpty(child.ErrorMsg, child.StopReason, string(child.Status)))
 	}
 	status := string(store.RunCompleted)
-	if runErr != nil {
+	switch {
+	case res.Status == builtin.ChildStatusMaxTokens:
+		status = string(store.RunCancelled) // as the live hand-back tells the hooks
+	case runErr != nil:
 		status = string(store.RunFailed)
 	}
 	out, err := s.subagentStop(ctx, spec.Agent, child.ID, status, res.Output, runErr)
