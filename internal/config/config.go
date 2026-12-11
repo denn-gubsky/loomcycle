@@ -4549,6 +4549,12 @@ type Env struct {
 	// run, not per tree: a child's children count against the child.
 	// Env: LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN.
 	MaxLiveChildrenPerRun int
+	// MaxAgentDepth caps how deep a chain of sub-agents may go: a top-level run
+	// is depth 0, its children depth 1, and a run at this depth may start no
+	// child (Agent spawn, parallel_spawn, open, or a TeamDef op=run walk).
+	// Env: LOOMCYCLE_MAX_AGENT_DEPTH, 1..MaxAgentDepthBound; default
+	// MaxAgentDepthDefault. Operator-only: no agent, run or caller sets it.
+	MaxAgentDepth int
 	// InteractiveIdleTimeout ends a top-level interactive run (or a detached
 	// interactive continuation) that has waited parked for its operator this
 	// long: it finishes with stop reason idle_timeout and releases what it
@@ -7085,6 +7091,15 @@ const MCPMaxFrameBytesDefault = 16 << 20
 const (
 	HTTPMaxResponseBytesDefault = 256 << 10
 	HTTPMaxResponseBytesBound   = 64 << 20
+)
+
+// MaxAgentDepthDefault is the sub-agent depth limit when
+// LOOMCYCLE_MAX_AGENT_DEPTH is unset. MaxAgentDepthBound is the most it may be
+// set to: every level can fan out, so the tree a deeper limit allows grows
+// fast, and no workflow has needed more than a handful of levels.
+const (
+	MaxAgentDepthDefault = 5
+	MaxAgentDepthBound   = 16
 )
 
 // splitCSV trims whitespace and drops empties from a comma-separated env value.
