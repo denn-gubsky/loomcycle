@@ -470,6 +470,11 @@ type SubstrateAgentDef struct {
 	// with builtin.mergedDef: dropped on the read, a stored code-js agent
 	// would stamp every relation it writes manual.
 	StatementMethods []string `json:"statement_methods,omitempty"`
+	// Spawn mirrors config.AgentDef.Spawn (RFC HV). Kept in sync with
+	// builtin.mergedDef: dropped on the read, a stored agent bound to some
+	// children would come back able to start any. A pointer, because unset
+	// (any child) and [] (none) differ.
+	Spawn *config.SpawnList `json:"spawn,omitempty"`
 	// F40: the *_def_scopes capability gates — the substrate-def slice of the
 	// F14 closure, so a runtime-authored meta-agent's fork/schedule/etc.
 	// authority survives the round-trip instead of defaulting to deny. The
@@ -579,6 +584,7 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		GitRemote:              def.GitRemote,
 		Workspace:              def.Workspace.Clone(),
 		StatementMethods:       def.StatementMethods,
+		Spawn:                  config.CloneSpawn(def.Spawn),
 		Interruption:           def.Interruption,
 		AgentDefScopes:         def.AgentDefScopes,
 		ScheduleDefScopes:      def.ScheduleDefScopes,
@@ -655,6 +661,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		GitRemote:             s.GitRemote,
 		Workspace:             s.Workspace.Clone(),
 		StatementMethods:      s.StatementMethods,
+		Spawn:                 config.CloneSpawn(s.Spawn),
 		Interruption:          s.Interruption,
 		// F40: surface the capability gates to the policy layer so a
 		// runtime-authored meta-agent's AgentDef/Schedule/etc. scopes apply.

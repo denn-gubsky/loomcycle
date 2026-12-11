@@ -530,6 +530,11 @@ export const registry: Catalog = {
     "Що запуски агента можуть робити з твердженнями документів: rule (зв’язок знайшов його код), extractor (зв’язок знайшла модель, якою він керує) і judge — лише для агента code-js; link одразу приймає його зв’язки link_chunks у тенанті замість подання їх на перевірку; remember дозволяє викликати Document remember. Субагент має лише методи власного визначення.",
   "agentdef.statement_methods.placeholder": "rule",
   "agentdef.statement_methods.unsetMeans": "немає",
+  "agentdef.spawn.label": "Може запускати",
+  "agentdef.spawn.hint":
+    "Яких агентів може запускати інструмент Agent цього агента: імена або шаблони (chat/*), запис -шаблон забороняє. Кожен агент обмежений власним списком, а не списком батька.",
+  "agentdef.spawn.placeholder": "chat/*",
+  "agentdef.spawn.unsetMeans": "будь-якого агента",
   "agentdef.history_scope.label": "Історія",
   "agentdef.history_scope.hint":
     "Які минулі чати агент може переглядати, шукати й анотувати. Порожньо — інструмент History заборонено.",

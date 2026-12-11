@@ -130,6 +130,7 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		GitRemote:        gitRemoteOf(def, src.GitRemote),
 		Workspace:        workspaceOf(def, src.Workspace),
 		StatementMethods: statementMethodsOf(def),
+		Spawn:            config.CloneSpawn(def.Spawn),
 		OperatorAuthored: def.OperatorAuthored,
 		ACL:              acl,
 		ACLRemovedTools:  src.ACLRemovedTools,

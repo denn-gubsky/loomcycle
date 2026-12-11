@@ -535,6 +535,11 @@ export const registry: Catalog = {
     "Что запуски агента могут делать с утверждениями документов: rule (связь нашел его код), extractor (ее нашла модель, которой он управляет) и judge — только для агента code-js; link делает его вызовы link_chunks в области тенанта сразу принятыми, а не отправленными на проверку; remember позволяет вызывать Document remember. Субагент имеет только методы собственного определения.",
   "agentdef.statement_methods.placeholder": "rule",
   "agentdef.statement_methods.unsetMeans": "нет",
+  "agentdef.spawn.label": "Может запускать",
+  "agentdef.spawn.hint":
+    "Каких агентов может запускать инструмент Agent этого агента: имена или шаблоны (chat/*), запись -шаблон запрещает. Каждый агент ограничен собственным списком, а не списком родителя.",
+  "agentdef.spawn.placeholder": "chat/*",
+  "agentdef.spawn.unsetMeans": "любого агента",
   "agentdef.history_scope.label": "История",
   "agentdef.history_scope.hint":
     "Какие прошлые чаты агент может просматривать, искать и аннотировать. Пусто — инструмент History запрещен.",

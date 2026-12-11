@@ -121,6 +121,10 @@ var agentDefOverridability = map[string]overridability{
 	// stamp can skip review, so a caller may not grant or move it per run.
 	// A sub-agent holds only its own definition's grant.
 	"StatementMethods": notOverridable,
+	// Which agents the Agent tool may start (RFC HV). A caller-chosen value
+	// could only matter by widening the operator's list, so a run may not set
+	// it.
+	"Spawn": notOverridable,
 	// The workspace grant (RFC GW): what a run may execute and change on a
 	// worker. A sub-agent's narrowing is the spawn invariant, not an override.
 	"Workspace": notOverridable,

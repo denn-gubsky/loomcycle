@@ -7747,6 +7747,13 @@ export interface AgentDefOverlay {
    *  Unset or `[]` = none. A new agent may list only what its author holds; a
    *  fork only what the version it forks held. */
   statement_methods?: Array<'rule' | 'extractor' | 'judge' | 'link' | 'remember' | 'annotate' | 'ontology'>;
+  /** Which agents this agent's `Agent` tool may start (RFC HV): agent names
+   *  or `/`-globs (`*` one segment, `**` any number); a `-pattern` entry
+   *  denies and beats every allow entry. Unset = any agent; `[]` = none (the
+   *  tool keeps its other ops). Matched against the name the child runs
+   *  under; a refused child is the tool error `agent_spawn_refused`. A fork
+   *  that does not send it keeps its parent's. */
+  spawn?: string[];
   /** Channel tool ACL (default-deny until set). */
   channels?: AgentChannelACL;
   /** Interruption tool gate — `enabled: true` REQUIRED for the tool to work. */

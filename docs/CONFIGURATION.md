@@ -1771,6 +1771,26 @@ acl_bindings:
 - **Deny only what they must not reach** with a narrower resource, for example `agent:agent/**` for the `agent-teams` bundle's agents. An allow cannot carve an exception out of a deny: an explicit deny always wins.
 - **A rule binds a caller.** Bind the list tenant-wide, or to the users and groups whose runs it should hold. The rules of the caller who started a run bind every sub-agent in its tree. Open mode has no caller, so no rule applies there: set a token.
 
+**On the definition: `spawn:`** (RFC HV). An agent's own `spawn:` list bounds its `Agent` tool without a rule, so it holds in open mode too and sits beside the agent it is about. Set it in the operator yaml `agents:` map or a definition overlay (AgentDef create or fork); it is not a markdown frontmatter key:
+
+```yaml
+agents:
+  chat/medium:
+    tools: [Agent]
+    spawn: [chat/*]          # may start chat/local and chat/local-small; nothing else
+  orchestrator:
+    spawn: [worker/*, reviewer, -worker/admin]
+  leaf:
+    spawn: []                # keeps Agent for poll and cancel; starts no child
+```
+
+- **Unset is any agent**, as before the field. The list is checked before the access rules; both must allow a child.
+- **Each agent's own list.** A child is bound by its own `spawn:`, not its parent's. A team walk's members are the team definition's, not bound by the list of the run that starts the walk; `run team:<name>` bounds that.
+- **Entries** are agent names or `/`-globs (`*` one segment, `**` any number). A `-pattern` entry denies and beats every allow entry; a list of deny entries alone allows nothing. `[]` starts no child, and the tool keeps `poll` and `cancel`.
+- **Where it holds:** `spawn`, each `parallel_spawn` index (a forbidden index fails alone), a resident `open` and a code agent's `Agent.<op>`. It is matched against the name the child runs under (a team-local `./x` is resolved first), before the access rules are asked and before the child's row exists.
+- **A refused child** is the tool error `agent_spawn_refused` on the parent's transcript. It names the child and the parent, never the list. It writes no audit record.
+- **Checks:** a malformed entry fails config load and AgentDef create or fork. An entry that matches no agent the config declares is a `loomcycle validate` advisory, since the agent may be registered later. Not per-run overridable. Authority, not content: not part of `content_sha256`. `Context op=permissions` reports the list, or `unbounded`.
+
 ### Audit trail
 
 Every audit record — token mints and revocations, sign-ins and gate management, approvals and links, ACL denials and edits, erasures, run-tree deletes, statement rulings, crypto and git operations, directory lookups, document moves — goes to one sink: a **store-backed stream**, the JSONL file of `LOOMCYCLE_AUDIT_LOG_PATH`, or both. SQL Memory's per-statement records go to the file only.
