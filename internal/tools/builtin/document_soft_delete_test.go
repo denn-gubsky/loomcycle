@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -271,4 +272,43 @@ func TestDocumentSoftDelete_EdgeToADeletedChunkIsHidden(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestDocumentSoftDelete_SubjectErasureRemovesDeletedRowsForReal: a soft-deleted
+// document of the subject is not a restorable copy that survives an erasure. Tier
+// 1 drops the subject's SQL Memory database (the deleted rows with it) and the
+// subject's user-scope Memory (the kept bodies with it).
+func TestDocumentSoftDelete_SubjectErasureRemovesDeletedRowsForReal(t *testing.T) {
+	d, ctx, st := documentFixture(t)
+	doc := histCreateDocument(t, d, ctx, "Erased Doc", "/hw/erased")
+	c := histCreateChunk(t, d, ctx, doc, "", "Erased Section", "erased body")
+	if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_document","scope":"user","id":%q}`, doc)); r.IsError {
+		t.Fatalf("delete_document: %s", r.Text)
+	}
+	if !softBodyHeld(t, d, ctx, c) {
+		t.Fatalf("precondition: the deleted chunk's body is kept")
+	}
+	key, _ := softUserKey(t, d, ctx)
+	tenant := tools.RunIdentity(ctx).TenantID
+	subject := tools.RunIdentity(ctx).UserID
+	svc := &erasure.Service{Store: st, SqlMem: d.SqlMem}
+	res, err := svc.Execute(context.Background(), erasure.ExecuteRequest{Tenant: tenant, Subject: subject, Confirm: subject})
+	if err != nil {
+		t.Fatalf("erasure: %v", err)
+	}
+	if res.Deleted["sql_memory_scopes"] < 1 {
+		t.Errorf("erasure dropped no SQL scope: deleted=%v errors=%v", res.Deleted, res.Errors)
+	}
+	scopes, err := d.SqlMem.ListScopes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sk := range scopes {
+		if sk.Tenant == key.Tenant && sk.Scope == key.Scope && sk.ScopeID == key.ScopeID {
+			t.Errorf("the subject's document plane survived the erasure, deleted rows and all (%+v)", sk)
+		}
+	}
+	if softBodyHeld(t, d, ctx, c) {
+		t.Errorf("the deleted chunk's body survived the erasure")
+	}
 }
