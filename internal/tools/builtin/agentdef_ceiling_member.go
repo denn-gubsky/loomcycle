@@ -52,6 +52,9 @@ import (
 //	ceilGitRemote            operator-grade: unset only
 //	ceilWorkspace            operator-grade: unset only (no workspace rule yet)
 //	ceilStatementMethods     operator-grade: unset only
+//	ceilSpawn                unbounded: spawn only narrows which agents the
+//	                         Agent tool starts, so a member may set any list
+//	                         or none (RFC HV §4)
 //	ceilDefScopes            operator-grade: unset only (every *_def_scopes)
 //	decisionAuthorityIssues  rules: use gateway:decide
 //
@@ -80,6 +83,7 @@ var memberCeilingClass = map[string]string{
 	"ceilGitRemote":           "operator-grade",
 	"ceilWorkspace":           "operator-grade",
 	"ceilStatementMethods":    "operator-grade",
+	"ceilSpawn":               "unbounded (narrowing only)",
 	"ceilDefScopes":           "operator-grade",
 	"decisionAuthorityIssues": "rules: use gateway:decide",
 }
@@ -149,6 +153,7 @@ func (a *AgentDef) memberCeilingCtx(ctx context.Context, def mergedDef) context.
 		rp.Evaluation = tools.OffRunEvaluationPolicy(p, ok)
 		rp.Interruption = nil
 		rp.StatementMethods = nil
+		rp.Spawn = nil // a member is not bounded: it may narrow freely (RFC HV §4)
 		rp.GitRemote = tools.GitRemotePolicyValue{}
 		rp.Workspace = tools.WorkspacePolicyValue{}
 		rp.AgentDef = tools.AgentDefPolicyValue{}
