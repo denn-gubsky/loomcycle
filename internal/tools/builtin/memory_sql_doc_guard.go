@@ -49,6 +49,7 @@ var documentIndexExtras = []string{
 	"chunk_edge_evidence_chunk", "chunk_edge_evidence_edge", "chunk_edges_from_kind",
 	"chunk_edges_statement", "chunk_edges_status", "chunks_doc_anchor", "chunks_identity_key",
 	"chunks_stable_id", "chunks_validity", "chunks_work_key", "documents_type_status",
+	"documents_deleted_at", "chunks_deleted_at",
 }
 
 var (
