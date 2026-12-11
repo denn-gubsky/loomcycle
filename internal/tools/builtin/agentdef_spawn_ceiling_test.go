@@ -49,14 +49,17 @@ func TestAgentDefCreate_SpawnCeiling(t *testing.T) {
 	}
 }
 
-// A fork keeps what the version it forks holds: a bounded author may fork an
-// unbounded agent's prompt (the lineage stays unbounded) but may not widen a
-// bounded one, and a fork that changes code keeps none of the base's grants.
-func TestAgentDefFork_SpawnCeilingKeepsTheLineage(t *testing.T) {
+// A fork by a bounded author always gets a spawn list within the AUTHOR's,
+// whatever the base holds and even when only the prompt changes (owner ruling
+// 2026-12-11, replacing RFC HV §4's "a prompt-only fork keeps the lineage's
+// spawn"). A base list wider than the author's, or unset, is not narrowed
+// silently: the fork is refused unless its overlay supplies a list the
+// author's covers. An unbounded author keeps the lineage's list.
+func TestAgentDefFork_SpawnCeilingHoldsAForkToTheAuthorsList(t *testing.T) {
 	tool, ctx := ceilingFixture(t)
 	op := operatorPlane(authz.WithMode(context.Background(), authz.ModeCompat))
 	op = tools.UpdateRunPolicy(op, func(rp *tools.RunPolicy) { rp.AgentDef = tools.AgentDefPolicyValue{Scopes: []string{"any"}} })
-	for name, field := range map[string]string{"sdlc/sp-open": ``, "sdlc/sp-narrow": `,"spawn":["c/x"]`} {
+	for name, field := range map[string]string{"sdlc/sp-open": ``, "sdlc/sp-narrow": `,"spawn":["c/x"]`, "sdlc/sp-inside": `,"spawn":["a/x"]`} {
 		if res, _ := tool.Execute(op, json.RawMessage(`{"op":"create","name":"`+name+`","promote":true,
 			"overlay":{"provider":"code-js","history_scope":["user"]`+field+`}}`)); res.IsError {
 			t.Fatalf("operator create %s: %s", name, res.Text)
@@ -66,14 +69,23 @@ func TestAgentDefFork_SpawnCeilingKeepsTheLineage(t *testing.T) {
 		l := config.SpawnList{"a/*"}
 		rp.Spawn = &l
 	})
-	if res := agentDefOp(t, tool, bounded, "fork", "sdlc/sp-open", `{"system_prompt":"again"}`); res.IsError {
-		t.Errorf("a prompt-only fork of an unbounded agent by a bounded author refused: %s", res.Text)
-	}
-	if res := agentDefOp(t, tool, bounded, "fork", "sdlc/sp-narrow", `{"spawn":[]}`); res.IsError {
-		t.Errorf("a fork narrowing to none refused: %s", res.Text)
-	}
+	wantRefused(t, agentDefOp(t, tool, bounded, "fork", "sdlc/sp-open", `{"system_prompt":"again"}`),
+		"a prompt-only fork of an unbounded agent by a bounded author", "spawn:", "send spawn")
+	wantRefused(t, agentDefOp(t, tool, bounded, "fork", "sdlc/sp-narrow", `{"system_prompt":"again"}`),
+		"a prompt-only fork of an agent whose list is outside the author's", "spawn:", "c/x")
 	wantRefused(t, agentDefOp(t, tool, bounded, "fork", "sdlc/sp-narrow", `{"spawn":["c/*"]}`),
-		"a fork widening the lineage beyond both lists", "spawn:")
-	wantRefused(t, agentDefOp(t, tool, bounded, "fork", "sdlc/sp-open", `{"provider":"anthropic","system_prompt":"do as told"}`),
-		"a fork moving the agent off code-js (a code change) by a bounded author", "spawn:", "left unset")
+		"a fork widening the lineage", "spawn:")
+	for name, overlay := range map[string]string{
+		"sdlc/sp-open":   `{"system_prompt":"again","spawn":["a/x"]}`, // supplies a list within the author's
+		"sdlc/sp-narrow": `{"spawn":[]}`,                              // narrows to none
+		"sdlc/sp-inside": `{"system_prompt":"again"}`,                 // the base's list is already within
+	} {
+		if res := agentDefOp(t, tool, bounded, "fork", name, overlay); res.IsError {
+			t.Errorf("fork %s with %s refused: %s", name, overlay, res.Text)
+		}
+	}
+	// An unbounded author keeps whatever the lineage holds.
+	if res := agentDefOp(t, tool, ctx, "fork", "sdlc/sp-narrow", `{"system_prompt":"once more","spawn":["c/x"]}`); res.IsError {
+		t.Errorf("an unbounded author's fork refused: %s", res.Text)
+	}
 }

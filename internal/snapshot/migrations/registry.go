@@ -40,6 +40,8 @@ const (
 	SectionAgentDefActive         = "agent_def_active"
 	SectionSkillDefs              = "skill_defs"
 	SectionSkillDefActive         = "skill_def_active"
+	SectionDesignSystemDefs       = "design_system_defs"
+	SectionDesignSystemDefActive  = "design_system_def_active"
 	SectionTeamDefs               = "team_defs"
 	SectionTeamDefActive          = "team_def_active"
 	SectionHookDefs               = "hook_defs"
@@ -135,6 +137,8 @@ var registry = map[string]map[string]Migrator{
 	SectionAgentDefActive:         {"1.0": identityMigrator},
 	SectionSkillDefs:              {"1.0": identityMigrator},
 	SectionSkillDefActive:         {"1.0": identityMigrator},
+	SectionDesignSystemDefs:       {"1.0": identityMigrator},
+	SectionDesignSystemDefActive:  {"1.0": identityMigrator},
 	SectionTeamDefs:               {"1.0": identityMigrator},
 	SectionTeamDefActive:          {"1.0": identityMigrator},
 	SectionHookDefs:               {"1.0": identityMigrator},

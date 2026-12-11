@@ -794,9 +794,11 @@ func ceilDefScopes(ctx context.Context, name string, def mergedDef, base *merged
 		{field: "a2a_agent_def_scopes", child: def.A2AAgentDefScopes, ceil: aa.Scopes, selfName: aa.SelfName, baseVal: b.A2AAgentDefScopes},
 		// Volume grants have no "self": a volume has no agent identity.
 		{field: "volume_def_scopes", child: def.VolumeDefScopes, ceil: tools.PolicyOf(ctx).VolumeDef.Scopes, baseVal: b.VolumeDefScopes},
+		// Nor a design grant (RFC HM A4 §A4.9): a design is not an agent.
+		{field: "design_def_scopes", child: def.DesignDefScopes, ceil: tools.PolicyOf(ctx).DesignDef.Scopes, baseVal: b.DesignDefScopes},
 	} {
 		childName := name
-		if g.field == "volume_def_scopes" {
+		if g.field == "volume_def_scopes" || g.field == "design_def_scopes" {
 			childName = ""
 		}
 		v, bad := firstUncovered(g.child, func(c string) bool {
@@ -912,23 +914,40 @@ func refuseDescendantsGrant(ov mergedDef) error {
 }
 
 // ceilSpawn holds `spawn:` for a definition authored from inside a run (RFC HV
-// §4). An author whose own run is unbounded (its definition sets no spawn)
-// may write any list, or none. An author bound by a list may grant only a
-// list within it, and may not leave the field unset: unset is unbounded. A
-// fork may keep what the version it forks holds.
+// §4 as ruled on 2026-12-11). An author whose own run is unbounded (its
+// definition sets no spawn) may write any list, or none, and a fork keeps the
+// lineage's. An author bound by a list may produce only a definition whose
+// list is within its own, create and fork alike, and may not leave the field
+// unset: unset is unbounded.
+//
+// base is deliberately not a second ceiling here, unlike the other grants: a
+// fork that keeps a base list wider than its author's, even one that only
+// rewrites the prompt, would let a bounded author steer an agent that reaches
+// more than it may. Such a fork is refused, never narrowed behind the author's
+// back; the author sends a spawn list within its own.
 func ceilSpawn(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
 	author := tools.PolicyOf(ctx).Spawn
-	if spawnWithin(def.Spawn, author) || (base != nil && spawnWithin(def.Spawn, base.Spawn)) {
+	if spawnWithin(def.Spawn, author) {
 		return nil
+	}
+	own := listOrNone([]string(*author))
+	if base != nil {
+		got := "unset (any agent)"
+		if def.Spawn != nil {
+			got = fmt.Sprintf("%v", []string(*def.Spawn))
+		}
+		return fmt.Errorf("spawn: this fork would hold %s, which is not within this agent's own spawn %s. "+
+			"An agent bound by a spawn list may fork only to a list within it, whatever the forked version holds: "+
+			"send spawn explicitly with entries within that list ([] for none), or ask an operator to fork this agent", got, own)
 	}
 	if def.Spawn == nil {
 		return fmt.Errorf("spawn: left unset, the new agent could start any agent, which is not within %s spawn %s. "+
 			"A new agent can only be granted authority its author holds: set spawn explicitly to entries within that list "+
-			"([] for none), or ask an operator to author this agent", held, listOrNone([]string(*author)))
+			"([] for none), or ask an operator to author this agent", held, own)
 	}
 	return fmt.Errorf("spawn: %v allows agents that %s spawn %s does not. "+
 		"A new agent can only be granted authority its author holds: keep every deny entry of that list and narrow the "+
-		"allow entries to names or patterns within it, or ask an operator to author this agent", []string(*def.Spawn), held, listOrNone([]string(*author)))
+		"allow entries to names or patterns within it, or ask an operator to author this agent", []string(*def.Spawn), held, own)
 }
 
 // spawnWithin reports whether every agent the spawn list child allows, the

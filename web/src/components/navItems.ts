@@ -23,6 +23,7 @@ import {
   type LucideIcon,
   Network,
   Package,
+  Palette,
   Play,
   Plug,
   Power,
@@ -90,6 +91,9 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "interrupts", to: "/interrupts", label: "interrupts", Icon: Bell, vis: "tenant" },
   { id: "library", to: "/library/agents", label: "library", Icon: Library, vis: "tenant", match: "/library" },
   { id: "teams", to: "/teams", label: "teams", Icon: Workflow, vis: "tenant" },
+  // The tenant's stored FluidUI design systems (RFC HM Amendment 4): POST
+  // /v1/_designsystemdef is ScopeTenant and carved out of the member path.
+  { id: "designs", to: "/designs", label: "design systems", Icon: Palette, vis: "tenant" },
   { id: "schedules", to: "/schedules", label: "schedules", Icon: CalendarClock, vis: "tenant" },
   // The Path tree is shown as "documents" — what people browse it for. The id
   // stays "paths": it is the key in the server's capability summary, and a Web UI
@@ -173,7 +177,7 @@ export interface NavGroup {
 // exactly one group (navItems.test.ts holds that).
 export const NAV_GROUPS: NavGroup[] = [
   { key: "g-runs", label: "runs", Icon: Play, zone: "workspace", items: ["run", "runs", "interrupts"] },
-  { key: "g-agents", label: "agents", Icon: Bot, zone: "workspace", items: ["library", "teams", "schedules"] },
+  { key: "g-agents", label: "agents", Icon: Bot, zone: "workspace", items: ["library", "teams", "schedules", "designs"] },
   {
     key: "g-knowledge",
     label: "knowledge",

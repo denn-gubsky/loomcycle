@@ -7,6 +7,7 @@ export const nav: Record<string, string> = {
   "nav.item.interrupts": "прерывания",
   "nav.item.library": "библиотека",
   "nav.item.teams": "команды",
+  "nav.item.designs": "дизайн-системы",
   "nav.item.schedules": "расписания",
   "nav.item.paths": "документы",
   "nav.item.memory": "память",

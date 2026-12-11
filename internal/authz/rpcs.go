@@ -197,6 +197,7 @@ var grpcRPCs = map[string]RPC{
 	"VolumeDef":          rpc(ScopeTenant, false, q("read", "def", "volume/*")),
 	"EgressRouteDef":     rpc(ScopeTenant, false, q("read", "def", "egressroute/*")),
 	"OutboundWebhookDef": rpc(ScopeTenant, false, q("read", "def", "outboundwebhook/*")),
+	"DesignSystemDef":    rpc(ScopeTenant, false, q("read", "def", "design/*")),
 	"TeamDef":            rpc(ScopeTenant, false, q("read", "def", "team/*")),
 	"HookDef":            rpc(ScopeTenant, false, q("read", "def", "hook/*")),
 	// Token minting, as POST /v1/_operatortokendef: a tenant operator only
@@ -359,6 +360,8 @@ var mcpToolRows = map[string]MCPTool{
 	// Where a tenant's workspaces may send data (RFC GW §6.3): its
 	// operators', never a member's.
 	"egressroutedef": {ScopeTenant, false},
+	// A tenant's stored design systems (RFC HM Amendment 4): its operators'.
+	"designsystemdef": {ScopeTenant, false},
 	// Where a stored credential is sent (RFC HX D3): the tenant's
 	// operators', never a member's.
 	"outboundwebhookdef": {ScopeTenant, false},
