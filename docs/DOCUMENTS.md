@@ -2184,7 +2184,7 @@ The answer is `{tenant, scheme, dry_run, results: [{index, document_id, add, rem
 
 ### Editing a taxonomy on the Ontology page (RFC HU P3)
 
-A scheme's entry on the Ontology page has two tabs, **Details** and **Tree**. The Tree tab shows the scheme as the taxonomy tree above: one level at a time, each concept with the documents at it or under it, proposed placements listed and marked. Selecting a concept lists the documents placed on it. A member sees the tree; only an operator sees the gestures.
+A scheme's entry on the Ontology page has two tabs, **Details** and **Tree**. The Tree tab shows the scheme as the taxonomy tree above: one level at a time, each concept with the documents at it or under it, proposed placements listed and marked. Selecting a concept lists the documents placed on it, each with the scheme's other concepts it is also in. A member sees the tree; only an operator sees the gestures.
 
 **Gestures.**
 
@@ -2202,6 +2202,18 @@ Before a planned gesture is applied, the page shows the plan: the risk, the coun
 **Keyboard.** Every drag has a picker: **Move to…** lists the top of the scheme and every concept outside the concept's own subtree; **Merge into…** lists the same concepts less any locked one. The tree itself moves with the arrow keys, as the other trees do.
 
 **Split.** Name the new narrower concepts, then choose, for each document placed on the concept, the new concept it goes to, or leave it where it is. **Suggest groups** fills the names and the choices from `node_stats` mode `split`, the recurring groups of the concept's documents. The split is not one change: the new concepts are added first, then the documents are moved in one placements call. If that call fails, the new concepts stay, empty, and the page says so; move the documents again.
+
+**Placements.** The documents listed under the selected concept are edited in place:
+
+| gesture | how | what is sent |
+|---|---|---|
+| add | drag a document onto another concept; or pick documents and **Add to…** | one placements call, each change `add` |
+| move | drag with **Alt** held; or pick documents and **Move to…** | one placements call, each change `add` and `remove` (the selected concept) |
+| remove | **Remove** on a document, or on the picked ones | one placements call, each change `remove` |
+| accept | **Accept** on a proposed placement | `/v1/_statements/rule` with the statement's id, action `accept` |
+| reject | **Reject** on a proposed placement, with the reason the ruling asks for | `/v1/_statements/rule` with the statement's id, action `reject` and the reason |
+
+Dragging a picked document carries every picked one. **Pick all** picks the documents shown (one page). **Add to…** and **Move to…** list every concept of the scheme in force but the selected one: a document may sit on a concept and on a broader or narrower one. A placements call is sent first as a dry run, and the page shows what each change would come to. Declining sends nothing, and a dry run with nothing to write (every change refused, already there or not there) is not sent again. Each change is made or refused on its own: a refused one is shown on its document with the runtime's reason and detail, and the others are made. Removing a proposed placement rejects it, so a proposed placement offers **Accept** and **Reject** instead of **Remove**. An accept or reject is a ruling of the review queue, the same as on the Review page: its dry run must find the statement, and a ruling the runtime refuses is shown on the document.
 
 **What is offered.** A concept that is locked (`@locked`, on it or on a broader concept), retired, or in a scheme that is locked or adopted (`@origin adopted`) shows rename, move, merge, split and retire disabled, with the reason. A concept may still be added under an adopted scheme's concepts. The runtime checks every gesture again; the page's rules only spare a refusal.
 

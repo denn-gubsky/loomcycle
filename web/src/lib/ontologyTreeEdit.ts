@@ -3,7 +3,13 @@
 // moves. The page (pages/ontology/SchemeTree.tsx) does the I/O; everything it decides
 // is here so it can be tested without a DOM.
 
-import type { OntologyConcept, OntologyPlacementChange, OntologyScheme } from "../api";
+import type {
+  OntologyConcept,
+  OntologyPlacementChange,
+  OntologyPlacementOutcome,
+  OntologyPlacementsResult,
+  OntologyScheme,
+} from "../api";
 import type { KnowledgeT } from "../i18n/knowledge";
 import { englishKnowledgeT } from "./ontologyText";
 import { questionsPlanLines } from "./ontologyQuestions";
@@ -121,12 +127,115 @@ export function splitChanges(
   return out;
 }
 
+// The outcomes a placements change may come to; any other is shown as the runtime sent it.
+const placementOutcomes = ["added", "accepted", "proposed", "moved", "removed", "rejected", "exists", "absent", "refused"] as const;
+const isOutcome = (k: string): k is (typeof placementOutcomes)[number] => (placementOutcomes as readonly string[]).includes(k);
+
 // outcomeCounts renders a placements answer's counts as "moved: 3, refused: 1", in a
-// stable order.
-export function outcomeCounts(counts: Record<string, number>): string {
+// stable order (by the outcome's code).
+export function outcomeCounts(counts: Record<string, number>, tr: KnowledgeT = englishKnowledgeT): string {
   return Object.entries(counts)
     .filter(([, n]) => n > 0)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, n]) => `${k}: ${n}`)
+    .map(([k, n]) => `${isOutcome(k) ? tr(`knowledge.ontology.schemeTree.placements.outcome.${k}`) : k}: ${n}`)
     .join(", ");
+}
+
+/** A placement gesture on documents of one concept: add them to another concept, move
+ *  them there (add and remove in one change), or remove them from this one. */
+export type PlacementGesture = "add" | "move" | "remove";
+
+// placementChanges is the one placements call a document gesture makes: one change per
+// document, concepts named by chunk id. A move is add and remove in one change, so the
+// runtime makes or refuses it whole.
+export function placementChanges(
+  gesture: PlacementGesture,
+  documentIds: readonly string[],
+  from: string,
+  to?: string,
+): OntologyPlacementChange[] {
+  return documentIds.map((document_id) => {
+    switch (gesture) {
+      case "add":
+        return { document_id, add: to };
+      case "move":
+        return { document_id, add: to, remove: from };
+      case "remove":
+        return { document_id, remove: from };
+    }
+  });
+}
+
+// placementTargets lists the concepts documents may be added or moved to: in force, with
+// a chunk, never the concept they are on now. Unlike a concept's move, a broader or
+// narrower concept is fine: a document may sit on both.
+export function placementTargets(concepts: OntologyConcept[], currentTag: string): ConceptTarget[] {
+  const out: ConceptTarget[] = [];
+  for (const c of concepts) {
+    if (!c.chunk_id || c.entry_status === "retired" || c.tag === currentTag) continue;
+    out.push({ chunk_id: c.chunk_id, tag: c.tag, label: c.path.join(" › ") });
+  }
+  return out;
+}
+
+/** Why the runtime refused one placements change: its reason code and any detail. */
+export interface PlacementRefusal {
+  reason: string;
+  detail?: string;
+}
+
+// placementRefusals picks the refused changes of a placements answer, by document. A
+// document named twice keeps its first refusal.
+export function placementRefusals(results: readonly OntologyPlacementOutcome[]): Map<string, PlacementRefusal> {
+  const out = new Map<string, PlacementRefusal>();
+  for (const r of results) {
+    if (r.outcome !== "refused" || out.has(r.document_id)) continue;
+    out.set(r.document_id, { reason: r.reason ?? "", detail: r.detail });
+  }
+  return out;
+}
+
+// The refusal reasons the placements route documents. Any other code is shown as the
+// runtime sent it, so a reason added later still reads.
+const placementReasons = [
+  "not_found",
+  "forbidden",
+  "not_projected",
+  "retired",
+  "run_plane",
+  "invalid",
+  "statement_rejected",
+  "write_refused",
+] as const;
+const isReason = (r: string): r is (typeof placementReasons)[number] => (placementReasons as readonly string[]).includes(r);
+
+// refusalText renders one refusal: the reason in words where it is known, else its code,
+// then the runtime's detail.
+export function refusalText(r: PlacementRefusal, tr: KnowledgeT = englishKnowledgeT): string {
+  const reason = isReason(r.reason)
+    ? tr(`knowledge.ontology.schemeTree.placements.reason.${r.reason}`)
+    : r.reason || tr("knowledge.ontology.schemeTree.placements.reason.unknown");
+  return r.detail ? tr("knowledge.ontology.schemeTree.placements.withDetail", { reason, detail: r.detail }) : reason;
+}
+
+// placementConfirmText is the confirmation of a document gesture, from its dry run: what
+// it does and what the changes would come to.
+export function placementConfirmText(
+  gesture: PlacementGesture,
+  count: number,
+  from: string,
+  to: string,
+  dry: Pick<OntologyPlacementsResult, "counts">,
+  tr: KnowledgeT = englishKnowledgeT,
+): string {
+  return [
+    tr(`knowledge.ontology.schemeTree.placements.confirm.${gesture}`, { count, from, to }),
+    tr("knowledge.ontology.schemeTree.placements.preview", { outcomes: outcomeCounts(dry.counts, tr) }),
+  ].join("\n");
+}
+
+// willChange says whether a dry run holds anything to write. A call whose every change is
+// refused, already held or absent is not sent for real.
+export function willChange(counts: Record<string, number>): boolean {
+  return Object.entries(counts).some(([k, n]) => n > 0 && !["refused", "exists", "absent"].includes(k));
 }

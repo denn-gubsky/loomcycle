@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { OntologyConcept } from "../api";
 import type { OntologyPlanResult } from "./ontologyRetirePlan";
-import { conceptTargets, fixedReason, outcomeCounts, splitChanges, treeConfirmText } from "./ontologyTreeEdit";
+import {
+  conceptTargets,
+  fixedReason,
+  outcomeCounts,
+  placementChanges,
+  placementConfirmText,
+  placementRefusals,
+  placementTargets,
+  refusalText,
+  splitChanges,
+  treeConfirmText,
+  willChange,
+} from "./ontologyTreeEdit";
 
 const concept = (path: string[], id: string, extra: Partial<OntologyConcept> = {}): OntologyConcept => ({
   scheme: "topics",
@@ -112,5 +124,63 @@ describe("splitChanges", () => {
 
   it("TestOutcomeCounts_ListsNonZeroOutcomesInOrder", () => {
     expect(outcomeCounts({ refused: 1, moved: 3, added: 0 })).toBe("moved: 3, refused: 1");
+  });
+
+  it("TestOutcomeCounts_NamesKnownOutcomesInWordsAndKeepsAnUnknownCode", () => {
+    expect(outcomeCounts({ exists: 2, absent: 1, renamed_later: 1 })).toBe("not there: 1, already there: 2, renamed_later: 1");
+  });
+});
+
+describe("placement editing", () => {
+  it("TestPlacementChanges_AddMoveAndRemoveEachNameOneChangePerDocument", () => {
+    expect(placementChanges("add", ["d1", "d2"], "k-risk", "k-reporting")).toEqual([
+      { document_id: "d1", add: "k-reporting" },
+      { document_id: "d2", add: "k-reporting" },
+    ]);
+    expect(placementChanges("move", ["d1"], "k-risk", "k-reporting")).toEqual([
+      { document_id: "d1", add: "k-reporting", remove: "k-risk" },
+    ]);
+    expect(placementChanges("remove", ["d1"], "k-risk")).toEqual([{ document_id: "d1", remove: "k-risk" }]);
+  });
+
+  it("TestPlacementTargets_OffersEveryConceptInForceButTheCurrentOne", () => {
+    // unlike a concept's move, its own narrower and broader concepts are fine targets
+    expect(placementTargets(concepts, "topics/risk/credit").map((t) => t.chunk_id)).toEqual(["k-risk", "k-retail", "k-reporting"]);
+  });
+
+  it("TestPlacementRefusals_KeepsOnlyRefusedChangesByDocument", () => {
+    const got = placementRefusals([
+      { index: 0, document_id: "d1", outcome: "moved" },
+      { index: 1, document_id: "d2", outcome: "refused", reason: "not_projected" },
+      { index: 2, document_id: "d3", outcome: "refused", reason: "write_refused", detail: "disk" },
+      { index: 3, document_id: "d2", outcome: "refused", reason: "forbidden" },
+    ]);
+    expect([...got.entries()]).toEqual([
+      ["d2", { reason: "not_projected", detail: undefined }],
+      ["d3", { reason: "write_refused", detail: "disk" }],
+    ]);
+  });
+
+  it("TestRefusalText_NamesAKnownReasonAndShowsAnUnknownCodeAsSent", () => {
+    expect(refusalText({ reason: "retired" })).toBe("the concept is retired, so nothing new may be placed on it");
+    expect(refusalText({ reason: "write_refused", detail: "disk full" })).toBe("the store refused the write (disk full)");
+    // a reason the runtime adds later still reads
+    expect(refusalText({ reason: "quota_reached" })).toBe("quota_reached");
+    expect(refusalText({ reason: "" })).toBe("no reason given");
+  });
+
+  it("TestPlacementConfirmText_SaysWhatTheGestureDoesAndTheDryRunOutcomes", () => {
+    expect(placementConfirmText("move", 2, "Risk", "Reporting", { counts: { moved: 1, refused: 1 } })).toBe(
+      'Move 2 documents from "Risk" to "Reporting"?\nWhat each change would come to: moved: 1, refused: 1.',
+    );
+    expect(placementConfirmText("remove", 1, "Risk", "", { counts: { removed: 1 } })).toContain(
+      'Remove 1 document from "Risk"?',
+    );
+  });
+
+  it("TestWillChange_IsFalseWhenEveryChangeIsRefusedHeldOrAbsent", () => {
+    expect(willChange({ refused: 2, exists: 1, absent: 1 })).toBe(false);
+    expect(willChange({ refused: 1, added: 0 })).toBe(false);
+    expect(willChange({ refused: 1, rejected: 1 })).toBe(true);
   });
 });
