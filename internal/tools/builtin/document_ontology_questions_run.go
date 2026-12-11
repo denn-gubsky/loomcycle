@@ -553,7 +553,9 @@ func (d *Document) questionsOutOfForce(ctx context.Context, key sqlmem.ScopeKey,
 	var keys []string
 	counted := false
 	for _, ch := range changes {
-		if ch.Op != connector.OntologyPlanRetire && ch.Op != connector.OntologyPlanDelete {
+		// A concept merge takes the merged concept out of force, as a retire does (RFC HU P3).
+		conceptMerge := ch.Op == connector.OntologyPlanMerge && ch.Entry.Kind == planKindConcept
+		if ch.Op != connector.OntologyPlanRetire && ch.Op != connector.OntologyPlanDelete && !conceptMerge {
 			continue
 		}
 		counted = true

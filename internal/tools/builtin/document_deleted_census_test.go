@@ -104,6 +104,7 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	"document_ontology_rename_job.go|":                                                   {why: "ontology rename job: rewrites deleted rows too"},
 	"document_ontology_rename_steps.go|":                                                 {why: "ontology rename job: rewrites deleted rows too"},
 	"document_ontology_retag_job.go|":                                                    {why: "ontology retag job: rewrites deleted rows too"},
+	"document_ontology_concept_merge.go|":                                                {why: "concept merge job (RFC HU): counts through planQuery, moves deleted rows' placements too, and allocates positions over every sibling"},
 	"document_ontology_scheme_move.go|SELECT count(*) FROM chunks WHERE document_id = ?": {why: "scheme move: the target must hold no row at all"},
 
 	// Unique keys: the index counts deleted rows, so the check must.

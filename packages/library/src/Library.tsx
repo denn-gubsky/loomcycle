@@ -555,6 +555,7 @@ interface AgentDefBody {
   agent_def_scopes?: string[];
   schedule_def_scopes?: string[];
   volume_def_scopes?: string[];
+  design_def_scopes?: string[];
   a2a_server_card_def_scopes?: string[];
   a2a_agent_def_scopes?: string[];
   internal?: boolean;
@@ -666,6 +667,7 @@ function AgentGrants({ body }: { body: AgentDefBody }) {
     ["agent_def_scopes", body.agent_def_scopes],
     ["schedule_def_scopes", body.schedule_def_scopes],
     ["volume_def_scopes", body.volume_def_scopes],
+    ["design_def_scopes", body.design_def_scopes],
     ["a2a_server_card_def_scopes", body.a2a_server_card_def_scopes],
     ["a2a_agent_def_scopes", body.a2a_agent_def_scopes],
   ];

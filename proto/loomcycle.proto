@@ -898,6 +898,15 @@ service Loomcycle {
   // (is_error carries tool refusals).
   rpc EgressRouteDef(SubstrateRequest) returns (SubstrateResponse);
 
+  // DesignSystemDef dispatches to RFC HM Amendment 4's stored design systems:
+  // a tenant's own FluidUI designs, versioned like SkillDef (create / fork /
+  // get / list / retire / promote, plus a read-only check). Mirrors POST
+  // /v1/_designsystemdef. TENANT-CONFINED (ScopeTenant): the tool stamps the
+  // caller's authoritative tenant and reads another tenant's version as not
+  // found. Same SubstrateRequest/Response body shape (is_error carries tool
+  // refusals).
+  rpc DesignSystemDef(SubstrateRequest) returns (SubstrateResponse);
+
   // OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
   // the remote endpoints a tenant's agents may call through the Webhook tool,
   // owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.

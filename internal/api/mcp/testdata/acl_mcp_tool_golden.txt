@@ -19,6 +19,7 @@ crypto	substrate:tenant	false
 decision	runs:create	false
 delete_run_tree	runs:delete	false
 delete_snapshot	-	false
+designsystemdef	substrate:tenant	false
 document	-	false
 documentsourcedef	-	false
 egressroutedef	substrate:tenant	false
