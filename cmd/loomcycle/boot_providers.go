@@ -13,8 +13,8 @@ func (b *boot) buildProviders() {
 
 	// Everything built from cfg that obtains secrets at run time (an AWS
 	// auth provider's credentials) registers them here; the holder points at
-	// the server's redactor once that exists.
-	secrets := &secretSink{}
+	// the server's redactor once that exists, and at the log redactor now.
+	secrets := &secretSink{logs: b.logRedactor}
 	cfg.SecretSink = secrets.register
 	pr, err := newProviderResolver(cfg)
 	if err != nil {
