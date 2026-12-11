@@ -87,7 +87,7 @@ func TestTeamWalk_ACappedMemberFailsTheWalk(t *testing.T) {
 	h := newCappedWalkHarness(t)
 
 	// Waited for: op=run answers with the walk's error.
-	r := httptest.NewRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(`{"op":"run","name":"capped-first","input":"go"}`))
+	r := newLocalRequest(http.MethodPost, "/v1/_teamdef", strings.NewReader(`{"op":"run","name":"capped-first","input":"go"}`))
 	r.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.srv.handleSubstrateTeamDef(rr, r.WithContext(alicePrincipal(authz.WithMode(r.Context(), authz.ModeCompat))))

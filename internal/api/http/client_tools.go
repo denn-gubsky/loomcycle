@@ -69,6 +69,7 @@ func (s *Server) handleClientTools(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.PrincipalFromContext(r.Context())
 	key := clienttools.PrincipalKey{Tenant: p.TenantID, Subject: p.Subject}
 	_, viaCookie := uiAuthFrom(r.Context())
+	_, viaBearer := auth.PrincipalFromContext(r.Context())
 
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols: []string{clientToolSubprotocol},
@@ -86,8 +87,10 @@ func (s *Server) handleClientTools(w http.ResponseWriter, r *http.Request) {
 		// so it cannot forge the connection, and a browser extension's
 		// Origin (chrome-extension://<id>) cannot be enumerated in
 		// OriginPatterns. authMiddleware already refused a cookie-authenticated
-		// upgrade from another origin; this is the second check.
-		InsecureSkipVerify: !viaCookie,
+		// upgrade from another origin; this is the second check. In open mode
+		// nothing authenticated the socket (no principal), so any page could
+		// open it: it keeps the check too (A-6), past the open-mode guard.
+		InsecureSkipVerify: viaBearer && !viaCookie,
 	})
 	if err != nil {
 		return // Accept already wrote the handshake error

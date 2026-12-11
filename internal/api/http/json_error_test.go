@@ -130,6 +130,7 @@ func TestAgentRoutes_UnknownAgentID404DecodesAsJSON(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			req.Header.Set("Content-Type", "application/json")
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)

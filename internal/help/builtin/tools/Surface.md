@@ -75,12 +75,13 @@ The types:
 | `thinking` | `text`: shown after a waking event, until your next change | — |
 | `toast` | `text`: shown briefly | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press`: its `value` |
-| `button` | `label`, `tone` (`primary`) | `press`: none |
+| `button` | `label`, `tone` (`primary`), `variant` | `press`: none |
 | `choices` | `options` [{`value`, `label`}], `multiple` | `change`: one option's value, or an array of them |
 | `text_input` | `label`, `placeholder`, `max_length` (default 2000), `multiline` | `change`, `submit` (Enter): the text |
 | `slider` | `label`, `min` (0), `max` (100), `step` | `change`: the number |
 | `toggle` | `label` | `change`: true or false |
 | `form` | children; `submit_label` | `submit`: an object of its inputs' bind keys |
+| `theme_switch` | `label`, `themes` (2-8: `auto` or themes of the design) | none of yours: the person's pick reaches you on `input` (below) |
 | `x-<name>` | any (a custom component, below) | names of your choosing: any JSON, at most 8 KiB |
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
@@ -438,6 +439,25 @@ component is drawn) with named colour **themes**.
 - **The client's look.** A design replaces the colours and fonts the client
   framing the page sends. `blend_host: true` keeps them and applies only the
   design's sizes, spacing and component styles.
+- **Let the person switch.** A `theme_switch` node,
+  `{"id": "look", "type": "theme_switch", "label": "Theme", "themes": ["auto",
+  "light", "dark"]}`, draws the design's themes as a segmented control. A
+  tap switches the page at once and is stored as the surface's theme
+  (`set_by: person`); you get `{"kind": "event", "node": "look", "name":
+  "theme", "value": "dark"}` on `input`, with no wake, so you see it on your
+  next turn and on `state`. It takes no `on`. Each theme it lists must be
+  the design's or `auto` (else `unknown_theme`), it needs a design (else
+  `no_design`), and a new design must keep its themes. A later `op=theme`
+  of yours wins over the person's pick.
+- **Per node.** A few props pick among the design's options:
+  - `variant` on `button` and `choice`: `primary` (the design's main
+    action), `secondary`, `ghost` or `danger`; it replaces `tone`;
+  - `size` on controls, `text` and `heading`: `sm`, `md` or `lg`;
+  - `gap` and `pad` on `screen`, `stack`, `row`, `grid`, `card` and `form`:
+    0-12 steps of the design's space unit;
+  - `style` on a `card`: `flat`, `outlined`, `raised` or `filled`.
+
+  A value outside its list is refused `invalid_tree`.
 - **Refusals:** `unknown_system`, `unknown_theme`, `unknown_token`,
   `out_of_range`, `invalid_color`, `low_contrast`, `too_large` (overrides
   over 16 KiB), `stale_design_rev`, `no_design` (a theme switch before any

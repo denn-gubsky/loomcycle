@@ -589,7 +589,7 @@ func (s *annotationScope) nodeMemberFacts(ctx context.Context, n *annotationNode
 	classes := map[string]int{}
 	for start := 0; start < len(n.members); start += nodeStatsDocBatch {
 		ph, args := inPlaceholders(n.members[start:min(start+nodeStatsDocBatch, len(n.members))])
-		res, err := s.d.query(ctx, s.key, `SELECT id, coalesce(status, ''), coalesce(type, '') FROM documents WHERE id IN (`+ph+`)`, args...)
+		res, err := s.d.query(ctx, s.key, `SELECT id, coalesce(status, ''), coalesce(type, '') FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 		if err != nil {
 			return err
 		}

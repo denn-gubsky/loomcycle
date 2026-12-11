@@ -247,7 +247,7 @@ func (d *Document) copyOntologyForRelease(ctx context.Context, key sqlmem.ScopeK
 		return releaseCopy{}, false, errors.New("the ontology could not be read whole, so it has no content version to release")
 	}
 	// Materialised before any body is read: a SQLite scope has one connection.
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return releaseCopy{}, false, err
 	}
@@ -354,7 +354,7 @@ func (d *Document) copyOntologyForRelease(ctx context.Context, key sqlmem.ScopeK
 // exists. A document past the ceiling the read allows is an error: the read followed it,
 // so it grew since and the copy would not be of the ontology the read describes.
 func (d *Document) releaseSchemeDocRows(ctx context.Context, key sqlmem.ScopeKey, docID string) (rows []chunkRow, gone bool, err error) {
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -363,7 +363,7 @@ func (d *Document) releaseSchemeDocRows(ctx context.Context, key sqlmem.ScopeKey
 	}
 	after := ""
 	for {
-		res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? AND id > ? ORDER BY id LIMIT ?`,
+		res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND id > ? ORDER BY id LIMIT ?`,
 			docID, after, schemeDocPageRows)
 		if err != nil {
 			return nil, false, err

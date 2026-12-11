@@ -85,7 +85,7 @@ func newTerminalHarness(t *testing.T, reply string) *walkHarness {
 // readWalkRun reads GET /v1/runs/{run_id} through the mux as alice.
 func readWalkRun(t *testing.T, srv *Server, runID string) agentResponse {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/v1/runs/"+runID, nil)
+	req := newLocalRequest(http.MethodGet, "/v1/runs/"+runID, nil)
 	req = req.WithContext(alicePrincipal(authz.WithMode(req.Context(), authz.ModeCompat)))
 	rec := httptest.NewRecorder()
 	srv.Mux().ServeHTTP(rec, req)

@@ -120,6 +120,9 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	}
 	wake := channel == ChannelEvents
 	declared, onOtherChannel := false, false
+	if h, ok := themeSwitchHandler(n, m.Name); ok {
+		declared, onOtherChannel = h.Wake == wake, h.Wake != wake
+	}
 	for _, g := range sortedKeys(n.On) {
 		h := n.On[g]
 		if h.Event != m.Name {

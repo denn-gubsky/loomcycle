@@ -81,7 +81,7 @@ func (d *Document) questionWithholdingFor(ctx context.Context, key sqlmem.ScopeK
 	if docID == "" {
 		return nil, nil
 	}
-	res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?`, docID)
 	if err != nil {
 		return nil, err
 	}

@@ -154,7 +154,7 @@ var errOntologyTooWide = errors.New("the ontology document has more chunks at on
 // children (to find the Schemes section, as the reader's section pre-pass does) and the
 // entries of that section. No other body is read.
 func (d *Document) schemeDocCandidates(ctx context.Context, key sqlmem.ScopeKey, main string) ([]schemeDocCandidate, error) {
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, main)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, main)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func (d *Document) schemeDocCandidates(ctx context.Context, key sqlmem.ScopeKey,
 	root := asStr(res.Rows[0][0])
 	kidsOf := func(parent string) ([]ontologyChunk, error) {
 		res, err := d.query(ctx, key, `SELECT id, coalesce(title, ''), coalesce(status, '') FROM chunks
-			WHERE document_id = ? AND parent_id = ? ORDER BY position, id`, main, parent)
+			WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id = ? ORDER BY position, id`, main, parent)
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +275,7 @@ func (d *Document) schemeDocProblem(ctx context.Context, key sqlmem.ScopeKey, ma
 	if id == main {
 		return "names the main ontology document itself", nil
 	}
-	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE id = ? LIMIT 1`, id)
+	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, id)
 	if err != nil {
 		return "", err
 	}
@@ -321,7 +321,7 @@ func (d *Document) isDocumentRoot(ctx context.Context, key sqlmem.ScopeKey, docI
 	if chunkID == "" {
 		return false, nil
 	}
-	res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE id = ? AND root_chunk_id = ? LIMIT 1`, []any{docID, chunkID})
+	res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ? AND root_chunk_id = ? LIMIT 1`, []any{docID, chunkID})
 	if err != nil {
 		return false, err
 	}
@@ -361,7 +361,7 @@ func (d *Document) schemeDocumentRemoteRefusal(ctx context.Context, key sqlmem.S
 		return nil
 	}
 	for _, ref := range refs {
-		res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE id = ? LIMIT 1`, []any{ref})
+		res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, []any{ref})
 		if err != nil {
 			return fail(err)
 		}

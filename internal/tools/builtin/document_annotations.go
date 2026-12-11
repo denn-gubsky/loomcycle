@@ -135,7 +135,7 @@ const annotationSelectCols = `a.chunk_id, c.document_id, a.level, a.brief, a.abs
 
 // annotationFrom is the FROM clause every record read uses: a record whose chunk
 // is gone is an orphan and is never returned.
-const annotationFrom = ` FROM chunk_annotations a JOIN chunks c ON c.id = a.chunk_id`
+const annotationFrom = ` FROM chunk_annotations a JOIN chunks c ON c.deleted_at IS NULL AND c.id = a.chunk_id`
 
 func scanAnnotationRecord(r []any) annotationRecord {
 	rec := annotationRecord{
@@ -368,7 +368,7 @@ func (s *annotationScope) doc(ctx context.Context, id string) (annDoc, bool, err
 	if m, ok := s.docs[id]; ok {
 		return m, true, nil
 	}
-	res, err := s.d.query(ctx, s.key, `SELECT title, root_chunk_id, type FROM documents WHERE id = ?`, id)
+	res, err := s.d.query(ctx, s.key, `SELECT title, root_chunk_id, type FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, id)
 	if err != nil {
 		return annDoc{}, false, err
 	}
@@ -416,7 +416,7 @@ func (s *annotationScope) language(ctx context.Context, docID, rootID string) (s
 		return "", err
 	}
 	if sample.Len() < annotationLanguageSample {
-		res, err := s.d.query(ctx, s.key, `SELECT id FROM chunks WHERE parent_id = ? ORDER BY position, id LIMIT 5`, rootID)
+		res, err := s.d.query(ctx, s.key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND parent_id = ? ORDER BY position, id LIMIT 5`, rootID)
 		if err != nil {
 			return "", err
 		}
@@ -480,8 +480,8 @@ func (s *annotationScope) inputs(ctx context.Context, t annotationTarget, prompt
 
 	// The children, in order: each one's own branch record, else its text.
 	cres, err := d.query(ctx, key, `SELECT c.id, c.title, c.type,
-		(SELECT COUNT(*) FROM chunks g WHERE g.parent_id = c.id) AS kids
-		FROM chunks c WHERE c.parent_id = ? ORDER BY c.position, c.id`, t.chunk.ID)
+		(SELECT COUNT(*) FROM chunks g WHERE g.deleted_at IS NULL AND g.parent_id = c.id) AS kids
+		FROM chunks c WHERE c.deleted_at IS NULL AND c.parent_id = ? ORDER BY c.position, c.id`, t.chunk.ID)
 	if err != nil {
 		return in, err
 	}
@@ -594,9 +594,9 @@ func (s *annotationScope) relations(ctx context.Context, docID string, acl *docA
 			CASE WHEN dt.id = ? THEN ct.id ELSE dt.id END AS target,
 			CASE WHEN dt.id = ? THEN ct.title ELSE dt.title END AS label
 		FROM chunk_edges e
-		JOIN chunks cf ON cf.id = e.from_id
-		JOIN chunks ct ON ct.id = e.to_id
-		JOIN documents dt ON dt.id = ct.document_id
+		JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id
+		JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
+		JOIN documents dt ON dt.deleted_at IS NULL AND dt.id = ct.document_id
 		WHERE cf.document_id = ? AND ct.document_id <> ? AND e.status = 'asserted' AND e.expired_at IS NULL
 		ORDER BY e.kind, label, target`, ontoDoc, ontoDoc, docID, docID)
 	if err != nil {

@@ -176,7 +176,7 @@ func (d *Document) snapshotBriefs(ctx context.Context, key sqlmem.ScopeKey, body
 		return false
 	}
 	res, err := d.query(ctx, key, `SELECT d.id, a.brief FROM documents d
-		JOIN chunk_annotations a ON a.chunk_id = d.root_chunk_id AND a.level = ?`, annotationLevelDocument)
+		JOIN chunk_annotations a ON a.chunk_id = d.root_chunk_id AND a.level = ? WHERE d.deleted_at IS NULL`, annotationLevelDocument)
 	if err != nil || len(res.Rows) == 0 {
 		return false
 	}
@@ -400,7 +400,7 @@ func (d *Document) ancestry(ctx context.Context, key sqlmem.ScopeKey, ids []stri
 		for start := 0; start < len(frontier); start += 500 {
 			end := min(start+500, len(frontier))
 			ph, args := inPlaceholders(frontier[start:end])
-			res, err := d.query(ctx, key, `SELECT id, parent_id FROM chunks WHERE id IN (`+ph+`)`, args...)
+			res, err := d.query(ctx, key, `SELECT id, parent_id FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 			if err != nil {
 				return nil, err
 			}

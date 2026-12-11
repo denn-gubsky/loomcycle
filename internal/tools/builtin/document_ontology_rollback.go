@@ -225,7 +225,7 @@ const grammarNote = "a grammar chunk of a class: the plan counts nothing that re
 // scheme document that went, or grew past the ceiling, since the read is an error, as
 // in the plan rows.
 func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead) (cur map[string]curChunk, followed map[string]string, err error) {
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, '') FROM chunks WHERE document_id = ?`, read.DocumentID)
+	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, '') FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?`, read.DocumentID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -245,7 +245,7 @@ func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, r
 			continue
 		}
 		followed[s.Document] = s.ChunkID
-		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, s.Document)
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, s.Document)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -52,7 +52,7 @@ func (d *Document) FactChunksByNaturalKey(ctx context.Context, tenantID string,
 	}
 	res, err := d.docSQL().Query(ctx, key,
 		`SELECT m.natural_key, c.id FROM chunk_memory_meta m `+
-			`JOIN chunks c ON c.id = m.chunk_id `+
+			`JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id `+
 			`WHERE c.type = 'fact' AND m.natural_key IS NOT NULL`, nil)
 	if err != nil {
 		return nil, err

@@ -452,7 +452,7 @@ func ontologyReadDocs(read OntologyRead) []string {
 func (d *Document) planChunkRows(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead) (planRows, error) {
 	out := planRows{kids: map[string][]string{}, parent: map[string]string{}, status: map[string]string{},
 		doc: map[string]string{}, roots: map[string]string{}}
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(status, '') FROM chunks WHERE document_id = ? ORDER BY position`,
+	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(status, '') FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY position`,
 		read.DocumentID)
 	if err != nil {
 		return out, err
@@ -482,7 +482,7 @@ func (d *Document) planChunkRows(ctx context.Context, key sqlmem.ScopeKey, read 
 // document that went, or grew past the ceiling, since the read is an error: the rows
 // would not be the tree the read's entries came from.
 func (d *Document) graftPlanRows(ctx context.Context, key sqlmem.ScopeKey, rows *planRows, entry, docID string) error {
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return err
 	}

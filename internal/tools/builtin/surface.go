@@ -328,6 +328,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		}
 		design = &d
 	}
+	if err := fluid.CheckThemeSwitches(first, design); err != nil {
+		return designRefusal(err)
+	}
 	var feeds map[string]fluid.StoredFeed
 	if len(in.Feeds) > 0 {
 		f, refusal, ok := s.prepareFeeds(ctx, row, in.Feeds)
@@ -533,6 +536,19 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 			return refusal
 		}
 		design = &d
+	}
+	// A theme switch is held to the design the page will draw: the one
+	// this command sets, else the stored one (RFC HM Amendment 4, §A4.5).
+	drawn := design
+	if drawn == nil {
+		cur, refusal, ok := readDesign(exp)
+		if !ok {
+			return refusal
+		}
+		drawn = cur
+	}
+	if err := fluid.CheckThemeSwitches(next, drawn); err != nil {
+		return designRefusal(err)
 	}
 	stored, _ := json.Marshal(next)
 	text := string(stored)

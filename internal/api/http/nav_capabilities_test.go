@@ -99,7 +99,7 @@ func gateAdmits(t *testing.T, srv *Server, bearer string, ns navSurface, subject
 	t.Helper()
 	reached := false
 	h := srv.authMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	req := httptest.NewRequest(ns.Method, strings.ReplaceAll(ns.Path, "{subject}", subject), strings.NewReader("{}"))
+	req := newLocalRequest(ns.Method, strings.ReplaceAll(ns.Path, "{subject}", subject), strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	return reached
@@ -243,7 +243,7 @@ func TestWhoamiEffective_OpenModeReachesEverything(t *testing.T) {
 	t.Cleanup(func() { _ = telemetryStore.Close() })
 	withTenantTelemetry(t, srv, telemetryStore)
 	rec := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/_me", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/v1/_me", nil))
 	var me struct {
 		OpenMode  bool `json:"open_mode"`
 		Effective struct {
@@ -274,7 +274,7 @@ func TestNavSurfaces_EveryEntryRouteIsRegistered(t *testing.T) {
 			t.Errorf("%s appears twice", ns.ID)
 		}
 		seen[ns.ID] = true
-		req := httptest.NewRequest(ns.Method, strings.ReplaceAll(ns.Path, "{subject}", "dev"), nil)
+		req := newLocalRequest(ns.Method, strings.ReplaceAll(ns.Path, "{subject}", "dev"), nil)
 		_, pattern := mux.Handler(req)
 		if pattern == "" || !strings.HasPrefix(pattern, ns.Method+" ") {
 			t.Errorf("%s: %s %s is served by %q, not a route of its own method", ns.ID, ns.Method, ns.Path, pattern)
