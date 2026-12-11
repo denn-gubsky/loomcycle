@@ -1853,6 +1853,7 @@ type Store interface {
 	SkillDefStore
 	DesignSystemDefStore
 	OutboundWebhookDefStore
+	OutboundDeliveryStore
 	TeamDefStore
 	WebhookDeliveryStore
 	HookDefStore

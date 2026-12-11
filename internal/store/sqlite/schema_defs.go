@@ -144,6 +144,41 @@ func agentDefsSection() schemaPlan {
 			promoted_by TEXT    NOT NULL DEFAULT '',
 			PRIMARY KEY(tenant_id, scope, scope_id, name)
 		)`,
+		// RFC HX P3 — the outbox of outbound webhook sends, leased by a
+		// worker and settled by a compare-and-set on lease_token. No
+		// credential column: they are resolved again at every attempt.
+		// lease_until and finished_at hold 0 for "none". Mirrors postgres
+		// migration 0164.
+		`CREATE TABLE IF NOT EXISTS outbound_webhook_deliveries (
+			delivery_id     TEXT    PRIMARY KEY,
+			tenant_id       TEXT    NOT NULL DEFAULT '',
+			user_id         TEXT    NOT NULL DEFAULT '',
+			run_id          TEXT    NOT NULL DEFAULT '',
+			root_run_id     TEXT    NOT NULL DEFAULT '',
+			name            TEXT    NOT NULL,
+			scope           TEXT    NOT NULL DEFAULT 'tenant',
+			scope_id        TEXT    NOT NULL DEFAULT '',
+			def_id          TEXT    NOT NULL,
+			mode            TEXT    NOT NULL,
+			params          TEXT    NOT NULL DEFAULT '',
+			body            TEXT    NOT NULL DEFAULT '',
+			state           TEXT    NOT NULL DEFAULT 'queued',
+			attempts        INTEGER NOT NULL DEFAULT 0,
+			max_attempts    INTEGER NOT NULL,
+			next_attempt_at INTEGER NOT NULL,
+			expires_at      INTEGER NOT NULL,
+			lease_token     TEXT    NOT NULL DEFAULT '',
+			lease_until     INTEGER NOT NULL DEFAULT 0,
+			last_status     INTEGER NOT NULL DEFAULT 0,
+			last_error      TEXT    NOT NULL DEFAULT '',
+			created_at      INTEGER NOT NULL,
+			finished_at     INTEGER NOT NULL DEFAULT 0,
+			idempotency_key TEXT    NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS outbound_webhook_deliveries_claim ON outbound_webhook_deliveries(state, next_attempt_at)`,
+		`CREATE INDEX IF NOT EXISTS outbound_webhook_deliveries_by_webhook ON outbound_webhook_deliveries(tenant_id, scope, scope_id, name, created_at)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS outbound_webhook_deliveries_idempotency ON outbound_webhook_deliveries(tenant_id, root_run_id, name, idempotency_key) WHERE idempotency_key <> ''`,
+		`CREATE INDEX IF NOT EXISTS outbound_webhook_deliveries_by_user ON outbound_webhook_deliveries(tenant_id, user_id)`,
 		// TeamDef substrate — mirror of skill_defs with the same
 		// identity / lineage / promotion semantics. The `definition`
 		// column carries an opaque JSON workflow-graph blob (the store

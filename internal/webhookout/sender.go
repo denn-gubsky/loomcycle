@@ -142,33 +142,11 @@ func (e *TransportError) Error() string { return e.Msg }
 // *Refusal when the request must not or cannot be made, and a
 // *TransportError when it was made and no response came back.
 func (s *Sender) Attempt(ctx context.Context, req Request) (Response, error) {
-	var stored config.OutboundWebhook
-	if err := json.Unmarshal(req.Row.Definition, &stored); err != nil {
-		return Response{}, refuse("the stored definition of %q cannot be read", req.Row.Name)
-	}
-	// Held to today's authoring rules, not the ones it was written under.
-	if err := config.ValidateOutboundWebhook(stored); err != nil {
-		return Response{}, refuse("the definition of %q is no longer valid: %s", req.Row.Name, err)
-	}
-	if req.Row.Retired {
-		return Response{}, refuse("outbound webhook %q is retired", req.Row.Name)
-	}
-	if !stored.IsEnabled() {
-		return Response{}, refuse("outbound webhook %q is disabled", req.Row.Name)
-	}
-	def := stored.Resolved()
-	host := def.Host()
-	if s.Hosts != nil && !HostAllowed(s.Hosts(), host) {
-		return Response{}, refuse("host %q is not on the operator's outbound_webhooks.hosts", host)
-	}
-	body, err := checkBody(def, req.Body)
+	p, err := s.prepare(req)
 	if err != nil {
 		return Response{}, err
 	}
-	base, query, err := def.BuildURL(req.Params)
-	if err != nil {
-		return Response{}, &Refusal{Msg: err.Error()}
-	}
+	def, host, body, base, query := p.def, p.host, p.body, p.base, p.query
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutMS)*time.Millisecond)
 	defer cancel()
@@ -277,6 +255,57 @@ func (s *Sender) Attempt(ctx context.Context, req Request) (Response, error) {
 		}
 	}
 	return out, nil
+}
+
+// prepared is a request that passed every check made before the network.
+type prepared struct {
+	def         config.OutboundWebhook // resolved
+	host        string
+	body        []byte
+	base, query string
+}
+
+// prepare makes every check an attempt makes before it resolves a credential
+// or dials: the definition under today's rules, the operator's host list,
+// the body and the parameters.
+func (s *Sender) prepare(req Request) (prepared, error) {
+	var stored config.OutboundWebhook
+	if err := json.Unmarshal(req.Row.Definition, &stored); err != nil {
+		return prepared{}, refuse("the stored definition of %q cannot be read", req.Row.Name)
+	}
+	// Held to today's authoring rules, not the ones it was written under.
+	if err := config.ValidateOutboundWebhook(stored); err != nil {
+		return prepared{}, refuse("the definition of %q is no longer valid: %s", req.Row.Name, err)
+	}
+	if req.Row.Retired {
+		return prepared{}, refuse("outbound webhook %q is retired", req.Row.Name)
+	}
+	if !stored.IsEnabled() {
+		return prepared{}, refuse("outbound webhook %q is disabled", req.Row.Name)
+	}
+	p := prepared{def: stored.Resolved()}
+	p.host = p.def.Host()
+	if s.Hosts != nil && !HostAllowed(s.Hosts(), p.host) {
+		return prepared{}, refuse("host %q is not on the operator's outbound_webhooks.hosts", p.host)
+	}
+	var err error
+	if p.body, err = checkBody(p.def, req.Body); err != nil {
+		return prepared{}, err
+	}
+	if p.base, p.query, err = p.def.BuildURL(req.Params); err != nil {
+		return prepared{}, &Refusal{Msg: err.Error()}
+	}
+	return p, nil
+}
+
+// Check reports whether req would be refused before the network: what a
+// queued send is checked with when it is accepted, so a caller learns at once
+// that a parameter is missing or the body fails the schema, not from a dead
+// delivery later. It resolves no credential and sends nothing; the attempt
+// makes every one of these checks again.
+func (s *Sender) Check(req Request) error {
+	_, err := s.prepare(req)
+	return err
 }
 
 // checkBody applies the definition's rules to a caller's body and returns

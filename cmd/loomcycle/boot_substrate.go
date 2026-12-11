@@ -200,6 +200,7 @@ func (b *boot) wireAuth() {
 			}) // best effort, as for egress: a sink that fails does not fail the call
 		}
 		b.webhookTool.Audit = recordWebhookOut
+		b.webhookOutAudit = recordWebhookOut
 		b.outboundWebhookDefTool.Audit = recordWebhookOut
 		b.workspaceTool.GitAudit = auditSink
 		// RFC GW P8: every workspace share, unshare and use through a share.
