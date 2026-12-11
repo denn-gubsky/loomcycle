@@ -53,6 +53,7 @@ func restoreOrderDeps() [][2]string {
 		{migrations.SectionA2AAgentDefs, migrations.SectionA2AAgentDefActive},
 		{migrations.SectionA2AServerCardDefs, migrations.SectionA2AServerCardDefActive},
 		{migrations.SectionWebhookDefs, migrations.SectionWebhookDefActive},
+		{migrations.SectionOutboundWebhookDefs, migrations.SectionOutboundWebhookDefActive},
 		{migrations.SectionScheduleDefs, migrations.SectionScheduleDefActive},
 	} {
 		deps = append(deps, p)

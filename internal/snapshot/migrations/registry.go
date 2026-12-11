@@ -73,6 +73,10 @@ const (
 	SectionSqlMem                 = "sqlmem"
 	SectionDirents                = "dirents"
 	SectionCaptureFindings        = "capture_findings"
+
+	// RFC HX: outbound webhooks agents call, tenant- and user-level.
+	SectionOutboundWebhookDefs      = "outbound_webhook_defs"
+	SectionOutboundWebhookDefActive = "outbound_webhook_def_active"
 )
 
 // Migrator transforms a section's raw JSON bytes from one version
@@ -166,6 +170,10 @@ var registry = map[string]map[string]Migrator{
 	SectionSqlMem:                 {"1.0": identityMigrator},
 	SectionDirents:                {"1.0": identityMigrator},
 	SectionCaptureFindings:        {"1.0": identityMigrator},
+
+	// RFC HX outbound webhooks.
+	SectionOutboundWebhookDefs:      {"1.0": identityMigrator},
+	SectionOutboundWebhookDefActive: {"1.0": identityMigrator},
 }
 
 // KnownSection reports whether this reader understands the named envelope

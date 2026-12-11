@@ -1,4 +1,4 @@
--- 0160_design_system_defs.up.sql — RFC HM Amendment 4 §A4.9 (P4): a
+-- 0162_design_system_defs.up.sql — RFC HM Amendment 4 §A4.9 (P4): a
 -- tenant's own FluidUI design systems, stored like skill definitions.
 -- Versions per (tenant_id, name), content-addressed (content_sha256 over the
 -- name and the body), with an active pointer per (tenant_id, name). The

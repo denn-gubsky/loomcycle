@@ -1129,6 +1129,20 @@ func (s *Server) DesignSystemDef(ctx context.Context, input json.RawMessage) (co
 	return s.dispatchBuiltin(ctx, "DesignSystemDef", input)
 }
 
+// OutboundWebhookDef dispatches to the RFC HX P1 outbound webhook definition
+// tool. NOT in the per-agent dispatcher (s.tools): a definition says where a
+// stored credential is sent, so it has a dedicated slot like EgressRouteDef.
+func (s *Server) OutboundWebhookDef(ctx context.Context, input json.RawMessage) (connector.ToolResult, error) {
+	if s.outboundWebhookDefTool == nil {
+		return connector.ToolResult{}, fmt.Errorf("OutboundWebhookDef: not configured (no tool wired via SetOutboundWebhookDefTool)")
+	}
+	res, err := s.execBuiltin(ctx, s.outboundWebhookDefTool, input)
+	if err != nil {
+		return connector.ToolResult{}, err
+	}
+	return connector.ToolResult{Text: res.Text, IsError: res.IsError, Count: res.Count, ErrorInfo: res.Error}, nil
+}
+
 // CredentialDef dispatches to the RFC AR secure credential store tool. In the
 // per-agent dispatcher (s.tools), so it routes through dispatchBuiltin; what the
 // MCP `credentialdef` meta-tool + in-band calls reach. Tenant/user identity comes

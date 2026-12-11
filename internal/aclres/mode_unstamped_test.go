@@ -33,3 +33,35 @@ func TestEvaluate_AnUnstampedRequestTakesTheDeploymentsMode(t *testing.T) {
 		t.Fatalf("a stamped compat request was refused: %+v", got)
 	}
 }
+
+// The floor for an unstamped evaluation is the subject's TENANT mode, not
+// the deployment's: on a compat deployment whose acl_modes raises tenant
+// acme to enforce, an unstamped question no rule allows is refused for acme
+// (review B-5), as a stamped one would be. Another tenant stays compat.
+func TestEvaluate_AnUnstampedRequestTakesItsTenantsRaisedMode(t *testing.T) {
+	authztest.AllowUnstamped(t)
+	r := New(newStore(t), authz.ModeCompat, 0)
+	r.SetTenantModes(func() map[string]authz.Mode { return map[string]authz.Mode{"acme": authz.ModeEnforce} })
+	res := authz.Resource{Type: "principal", Name: "user:x"}
+
+	p, err := r.Resolve(context.Background(), member("alice")) // tenant acme
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := authz.ModeOf(context.Background(), p.Effective); m != authz.ModeEnforce {
+		t.Fatalf("ModeOf for acme = %q, want acme's enforce", m)
+	}
+	if got := authz.Evaluate(context.Background(), p.Effective, "mint", res, true); got.Allowed {
+		t.Fatalf("an unstamped evaluation for an enforce tenant allowed a question no rule allows: %+v", got)
+	}
+
+	other := member("bob")
+	other.TenantID = "globex"
+	q, err := r.Resolve(context.Background(), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := authz.ModeOf(context.Background(), q.Effective); m != authz.ModeCompat {
+		t.Fatalf("ModeOf for globex = %q, want the deployment's compat", m)
+	}
+}

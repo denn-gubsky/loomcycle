@@ -143,6 +143,11 @@ type Sections struct {
 	// schedules do; a def that lost any travels disabled.
 	WebhookDefs      WebhookDefsSection      `json:"webhook_defs"`
 	WebhookDefActive WebhookDefActiveSection `json:"webhook_def_active"`
+	// OutboundWebhookDefs are the outbound webhooks agents call (RFC HX),
+	// tenant- and user-level. Present only when a tenant stored one, so a
+	// snapshot of a host without them reads as it did before.
+	OutboundWebhookDefs      *OutboundWebhookDefsSection      `json:"outbound_webhook_defs,omitempty"`
+	OutboundWebhookDefActive *OutboundWebhookDefActiveSection `json:"outbound_webhook_def_active,omitempty"`
 	// ScheduleDefs carry each def's run state inside its entry, so a fire
 	// count can never travel without its def or a def without its count.
 	// Literal user_credentials values are stripped at capture.

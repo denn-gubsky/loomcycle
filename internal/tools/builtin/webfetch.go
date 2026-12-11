@@ -45,7 +45,8 @@ func (f *WebFetch) Description() string {
 		"Use this when you already have a URL and want the page's content — documentation, an article, a JSON endpoint you only need to read. " +
 		"Do NOT use it to FIND pages: use WebSearch to discover URLs first. " +
 		"Do NOT use it when you need a method other than GET, custom headers, or a request body — that is the HTTP tool. " +
-		"A host that is not allowlisted is refused, not fetched; extraction is best-effort, so a heavily scripted page may yield little text."
+		"A host that is not allowlisted is refused, not fetched; extraction is best-effort, so a heavily scripted page may yield little text. " +
+		"A page built by JavaScript may come back as only a notice that it requires JavaScript: the address is not at fault, the page cannot be read without a browser."
 }
 
 func (f *WebFetch) InputSchema() json.RawMessage {

@@ -102,6 +102,7 @@ func (b *boot) buildToolsHTTP() *builtin.HTTP {
 		// MaxResponseBytes, which would also become every call's default and
 		// WebFetch's raw read (RFC HO D1: only a call that asks reads more).
 		MaxResponseCeiling: cfg.Env.HTTPMaxResponseBytes,
+		UserAgent:          cfg.Env.ToolUserAgent(buildVersion),
 	}
 	b.staticHosts = staticHosts
 	return httpTool

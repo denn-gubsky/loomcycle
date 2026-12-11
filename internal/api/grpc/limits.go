@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/limits"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -61,10 +62,15 @@ func (s *Server) tokenLimitList(ctx context.Context, req *loomcyclepb.TokenLimit
 	if all && req.GetTenant() != "" {
 		tenantID, all = req.GetTenant(), false
 	}
+	p, ok := auth.PrincipalFromContext(ctx)
+	member := auth.OwnRowsOnly(p, ok)
 	out := &loomcyclepb.TokenLimitResponse{}
 	for _, row := range rows {
 		if !all && row.TenantID != tenantID {
 			continue // a tenant operator sees only its own tenant's rows
+		}
+		if member && !limits.MemberMayRead(row.Scope, row.ScopeID, p.Subject) {
+			continue // a member sees its own user budget, not a colleague's
 		}
 		out.Limits = append(out.Limits, s.tokenLimitEntry(row))
 	}

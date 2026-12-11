@@ -184,21 +184,22 @@ var grpcRPCs = map[string]RPC{
 	// The definition families, as their /v1/_<family>def routes: the op is in
 	// the body, so the RPC asks the family's weakest verb and the tool asks
 	// each op's own question of the definition it names.
-	"AgentDef":          rpc(ScopeTenant, false, q("read", "def", "agent/*")),
-	"SkillDef":          rpc(ScopeTenant, false, q("read", "def", "skill/*")),
-	"MCPServerDef":      rpc(ScopeTenant, false, q("read", "def", "mcpserver/*")),
-	"ScheduleDef":       rpc(ScopeTenant, false, q("read", "def", "schedule/*")),
-	"A2AServerCardDef":  rpc(ScopeTenant, false, q("read", "def", "a2aserver/*")),
-	"A2AAgentDef":       rpc(ScopeTenant, false, q("read", "def", "a2a/*")),
-	"WebhookDef":        rpc(ScopeTenant, false, q("read", "def", "webhook/*")),
-	"MemoryBackendDef":  rpc(ScopeTenant, false, q("read", "def", "memorybackend/*")),
-	"DocumentSourceDef": rpc(ScopeTenant, false, q("read", "def", "documentsource/*")),
-	"ClientDef":         rpc(ScopeTenant, false, q("read", "def", "client/*")),
-	"VolumeDef":         rpc(ScopeTenant, false, q("read", "def", "volume/*")),
-	"EgressRouteDef":    rpc(ScopeTenant, false, q("read", "def", "egressroute/*")),
-	"DesignSystemDef":   rpc(ScopeTenant, false, q("read", "def", "design/*")),
-	"TeamDef":           rpc(ScopeTenant, false, q("read", "def", "team/*")),
-	"HookDef":           rpc(ScopeTenant, false, q("read", "def", "hook/*")),
+	"AgentDef":           rpc(ScopeTenant, false, q("read", "def", "agent/*")),
+	"SkillDef":           rpc(ScopeTenant, false, q("read", "def", "skill/*")),
+	"MCPServerDef":       rpc(ScopeTenant, false, q("read", "def", "mcpserver/*")),
+	"ScheduleDef":        rpc(ScopeTenant, false, q("read", "def", "schedule/*")),
+	"A2AServerCardDef":   rpc(ScopeTenant, false, q("read", "def", "a2aserver/*")),
+	"A2AAgentDef":        rpc(ScopeTenant, false, q("read", "def", "a2a/*")),
+	"WebhookDef":         rpc(ScopeTenant, false, q("read", "def", "webhook/*")),
+	"MemoryBackendDef":   rpc(ScopeTenant, false, q("read", "def", "memorybackend/*")),
+	"DocumentSourceDef":  rpc(ScopeTenant, false, q("read", "def", "documentsource/*")),
+	"ClientDef":          rpc(ScopeTenant, false, q("read", "def", "client/*")),
+	"VolumeDef":          rpc(ScopeTenant, false, q("read", "def", "volume/*")),
+	"EgressRouteDef":     rpc(ScopeTenant, false, q("read", "def", "egressroute/*")),
+	"OutboundWebhookDef": rpc(ScopeTenant, false, q("read", "def", "outboundwebhook/*")),
+	"DesignSystemDef":    rpc(ScopeTenant, false, q("read", "def", "design/*")),
+	"TeamDef":            rpc(ScopeTenant, false, q("read", "def", "team/*")),
+	"HookDef":            rpc(ScopeTenant, false, q("read", "def", "hook/*")),
 	// Token minting, as POST /v1/_operatortokendef: a tenant operator only
 	// for its own tenant's metrics scrape tokens (the tool's grant).
 	"OperatorTokenDef": rpc(ScopeTenant, false, q("read", "principal", "token:*")),
@@ -361,4 +362,7 @@ var mcpToolRows = map[string]MCPTool{
 	"egressroutedef": {ScopeTenant, false},
 	// A tenant's stored design systems (RFC HM Amendment 4): its operators'.
 	"designsystemdef": {ScopeTenant, false},
+	// Where a stored credential is sent (RFC HX D3): the tenant's
+	// operators', never a member's.
+	"outboundwebhookdef": {ScopeTenant, false},
 }

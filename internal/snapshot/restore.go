@@ -54,9 +54,9 @@ type RestoreOptions struct {
 	// pointer at it is refused.
 	//
 	// A missing validator differs by section. The sections added with this
-	// mechanism (webhook, A2A, memory-backend, document-source and volume
-	// defs, and dirents) are never restored unvalidated: with no validator
-	// their rows are skipped. The def sections snapshots carried before it
+	// mechanism (webhook, outbound webhook, A2A, memory-backend,
+	// document-source and volume defs, and dirents) are never restored
+	// unvalidated: with no validator their rows are skipped. The def sections snapshots carried before it
 	// (agent, skill, team, hook, MCP server and channel defs) restore as they
 	// always have, with one section-level warning, so a caller that wires no
 	// validators keeps getting its definitions back. A channel_defs validator
@@ -216,6 +216,13 @@ type RestoreResult struct {
 	PausedRunsResumed              int      `json:"paused_runs_resumed"`       // set by the caller's post-restore resume, not by Restore
 	PausedRunsAlreadyLive          int      `json:"paused_runs_already_live"`  // likewise: paused rows a live loop still owns, left untouched
 	Warnings                       []string `json:"warnings,omitempty"`
+
+	// RFC HX outbound webhooks; Refused counts the rows a restore kept out
+	// (a malformed row, or one the injected validator refused or could not
+	// check because none was wired).
+	OutboundWebhookDefsRestored      int `json:"outbound_webhook_defs_restored"`
+	OutboundWebhookDefActiveRestored int `json:"outbound_webhook_def_active_restored"`
+	OutboundWebhookDefsRefused       int `json:"outbound_webhook_defs_refused"`
 
 	// Refresh is what the caller's post-restore refresh pushes into the
 	// in-process caches. Never serialized.

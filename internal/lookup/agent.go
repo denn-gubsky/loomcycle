@@ -158,11 +158,11 @@ func keepStaticOverrideLock(cfg *config.Config, name string, def *config.AgentDe
 	// would otherwise keep the default tool. Applied here, at resolution, so no
 	// stored version or its content hash changes.
 	def.Tools = config.WithRemovals(def.Tools, static.Tools)
-	// The operator's read modes (tool_modes) hold over the tenant's version
-	// too, a read mode winning: a version forked before the operator added
+	// The operator's modes (tool_modes) hold over the tenant's version too,
+	// the stricter mode winning: a version forked before the operator added
 	// one would otherwise hold the tool whole.
 	for tool, mode := range static.ToolModes {
-		if mode != config.ToolModeRead || def.ToolModes[tool] == config.ToolModeRead {
+		if config.ToolModeWithin(def.ToolModes[tool], mode) {
 			continue
 		}
 		modes := make(map[string]string, len(def.ToolModes)+1)

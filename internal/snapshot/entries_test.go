@@ -110,7 +110,7 @@ var pinnedEntryKeys = map[string][]string{
 		"team_def_active", "hook_defs", "hook_def_active", "mcp_server_defs", "mcp_server_def_active", "volume_defs", "workspaces",
 		"memory_backend_defs", "memory_backend_def_active", "document_source_defs", "document_source_def_active",
 		"a2a_agent_defs", "a2a_agent_def_active", "a2a_server_card_defs", "a2a_server_card_def_active",
-		"memory", "memory_pending", "channels", "channel_defs", "webhook_defs", "webhook_def_active", "schedule_defs",
+		"memory", "memory_pending", "channels", "channel_defs", "webhook_defs", "webhook_def_active", "outbound_webhook_defs", "outbound_webhook_def_active", "schedule_defs",
 		"schedule_def_active", "evaluations", "paused_runs", "queued_runs", "interaction_history", "sqlmem", "dirents", "capture_findings"},
 
 	"UsersSection":          {"version", "entries", "bootstraps"},
@@ -140,6 +140,14 @@ var pinnedEntryKeys = map[string][]string{
 	"InteractionHistorySection":  {"version", "since_ts", "events"},
 	"SqlMemSection":              {"version", "tier", "scopes", "skipped_scopes"},
 	"CaptureFindingsSection":     {"version", "entries"},
+
+	// RFC HX: an outbound webhook names its URL and its credentials by $cred:
+	// reference only (D6); no value travels, and created_by is a subject.
+	"OutboundWebhookDefsSection":      {"version", "entries"},
+	"OutboundWebhookDefActiveSection": {"version", "entries"},
+	"OutboundWebhookDefEntry": {"def_id", "tenant_id", "scope", "scope_id", "name", "version", "parent_def_id", "definition",
+		"description", "content_sha256", "created_at", "created_by", "retired"},
+	"OutboundWebhookDefActiveEntry": {"tenant_id", "scope", "scope_id", "name", "def_id", "promoted_at", "promoted_by"},
 
 	// erased_at marks an erasure's tombstone (a time, no personal data).
 	"UserEntry": {"tenant_id", "subject", "display_name", "access_mode", "status", "created_at", "created_by", "erased_at"},

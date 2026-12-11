@@ -344,6 +344,36 @@ func ChildCappedMessage(name string, limit int, runID string) string {
 	return msg
 }
 
+// ChildStatusMaxTokens is the stop reason of a child whose answer the provider
+// cut at the model's output limit (max_tokens), and its status on a
+// parallel_spawn row and a poll row.
+const ChildStatusMaxTokens = "max_tokens"
+
+// ChildCutError is a child run whose answer the provider cut at the model's
+// output limit. Its run is recorded completed with stop reason max_tokens, but
+// its answer is incomplete or empty, so its parent is told it was cancelled —
+// never handed the cut answer as a result — with what it wrote before the cut
+// kept beside the error (Output, under the sub-agent header, and State).
+type ChildCutError struct {
+	Name   string
+	RunID  string
+	Output string
+	State  map[string]any
+}
+
+func (e *ChildCutError) Error() string { return ChildCutMessage(e.Name, e.RunID) }
+
+// ChildCutMessage is what the caller is told about a child whose answer was
+// cut at the output limit. It names the stop reason, so a model can tell the
+// cut from a cancel by its parent or an operator.
+func ChildCutMessage(name, runID string) string {
+	msg := fmt.Sprintf("sub-agent %q was cancelled: its answer was cut at the model's output limit (stop_reason=%s), so it is incomplete or empty", name, ChildStatusMaxTokens)
+	if runID != "" {
+		msg += fmt.Sprintf(" (run %s)", runID)
+	}
+	return msg + ". Ask it for a shorter answer, split the task into parts, or give it to an agent with a larger max_tokens"
+}
+
 // admitChildren reserves n of the calling run's live children, or says why
 // not: the number alive and the limit, so the caller can wait for some to end.
 func (a *AgentTool) admitChildren(ctx context.Context, n int) ([]func(), tools.Result, bool) {
@@ -826,6 +856,7 @@ const agentInputSchema = `{
 
 const agentDescription = `Spawn or drive named sub-agents, each with its own tool allowlist (your tool set does not transfer). ` +
 	`Stateless ops: 'spawn' (default; one child, return its final text) and 'parallel_spawn' (N children concurrently, JSON envelope with per-child ok/output/error and the child's run_id) — best when you describe the whole task up front. ` +
+	`A child whose answer was cut at the model's output limit is reported cancelled with stop_reason max_tokens and what it wrote before the cut, never as a finished answer. ` +
 	`With mode "poll" both return child_run_ids at once and the children work in the background while you continue; 'poll' reads their results (wait "any"/"all" to block for them) and 'cancel' with child_run_ids ends them. You are told when one finishes, and your run waits for any still running when you end your turn. ` +
 	`Resident ops (stateful): 'open' starts a persistent sub-agent and returns a child_run_id with its first turn's output; 'send' gives it the next instruction and returns that turn's output (on both, optional timeout_ms bounds the wait — a long turn returns state "running" + partial output); 'poll' checks a running child without new input; 'cancel' stops a child's current turn (it stays alive); 'close' shuts it down. Use these when the child must keep state between steps — a warm sandbox container, a REPL, a multi-turn analysis — instead of re-spawning and re-threading state by hand. Close what you open. ` +
 	`See Context.help(topic="fan-out-patterns") for spawn vs parallel_spawn vs Channel.publish, and Context.help(topic="resident-sub-agents") for the open/send/close lifecycle.`
@@ -841,9 +872,16 @@ func (a *AgentTool) runName(ctx context.Context, name string) (string, error) {
 // Name implements tools.Tool.
 func (a *AgentTool) Name() string { return "Agent" }
 
-// UsageHint implements tools.HintedTool — surfaced by Context op=guide.
+// UsageHint implements tools.HintedTool — surfaced by Context op=guide. It
+// states what RunPolicy.Inherit does: a child runs on its own definition's
+// grants, which may be wider than the caller's, and takes only a few fields
+// from the caller as a narrowing. The only bound on which agent a run may
+// spawn is an access rule (`spawn agent:<name>`), see SECURITY.md.
 func (a *AgentTool) UsageHint() string {
-	return "Spawn only REGISTERED agent names; use op=parallel_spawn for a fan-out. A sub-agent can never widen your own tool ceiling."
+	return "Spawn only REGISTERED agent names; use op=parallel_spawn for a fan-out. " +
+		"A sub-agent runs with its own definition's tools, memory, skills and definition rights, which may be wider than yours. " +
+		"It takes from you, as a narrowing, only your host list, crypto scopes, git remote, workspace, tool modes, fan-out limit and access rules, " +
+		"and your volumes when you have any."
 }
 
 // Description implements tools.Tool.
@@ -979,11 +1017,17 @@ func (a *AgentTool) executeSpawn(ctx context.Context, in agentInput) (tools.Resu
 	// A child that stopped at its iteration limit is an error, with its last
 	// answer after the message, under the same bound as a result.
 	var capped *ChildCappedError
+	var cut *ChildCutError
 	if errors.As(err, &capped) {
 		output, state, err = capped.Output, capped.State, nil
+	} else if errors.As(err, &cut) {
+		output, state, err = cut.Output, cut.State, nil
 	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
+	}
+	if cut != nil && strings.TrimSpace(bareAnswer(output)) == "" && len(state) == 0 {
+		return errBusiness(cut.Error()+". It wrote no answer before the cut.", ""), nil
 	}
 	if output == "" && len(state) == 0 && capped == nil {
 		return tools.Result{Text: fmt.Sprintf("(sub-agent %q completed with no final text)", in.Name)}, nil
@@ -1011,6 +1055,9 @@ func (a *AgentTool) executeSpawn(ctx context.Context, in agentInput) (tools.Resu
 	if capped != nil {
 		return errBusiness(capped.Error()+". Its last answer:\n\n"+withSubAgentState(output, state)+omitted,
 			"Use its answer if it is enough; otherwise split the task into smaller ones, or give it to an agent with a higher iteration limit."), nil
+	}
+	if cut != nil {
+		return errBusiness(cut.Error()+". What it wrote before the cut:\n\n"+withSubAgentState(output, state)+omitted, ""), nil
 	}
 	return tools.Result{Text: withSubAgentState(output, state) + omitted}, nil
 }
@@ -1244,6 +1291,8 @@ func (a *AgentTool) executeParallelSpawn(ctx context.Context, in agentInput) (to
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: ChildTimedOutMessage(sp.Name, sp.TimeoutMs, childRunID), RunID: childRunID, Status: "timeout"}
 			} else if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: capped.Error(), Output: capped.Output, State: capped.State, RunID: childRunID, Status: ChildStatusMaxIterations}
+			} else if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: cut.Error(), Output: cut.Output, State: cut.State, RunID: childRunID, Status: ChildStatusMaxTokens}
 			} else if err != nil {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: err.Error(), RunID: childRunID}
 			} else {

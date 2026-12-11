@@ -199,6 +199,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// the row per resolution, so nothing is cached.
 	"volume_defs": {Kind: coverSection, Section: "volume_defs", Secrets: "none", Backends: onBoth,
 		Reason: "name and mode only; the host path is re-derived on the target and the empty directory created there"},
+	// RFC HX: outbound webhooks name their credentials as $cred: references only (D6).
+	"outbound_webhook_defs": {Kind: coverSection, Section: "outbound_webhook_defs", Backends: onBoth,
+		Secrets: "by-reference: credentials and the signing secret are $cred: names, never values (RFC HX D6)"},
+	"outbound_webhook_def_active": {Kind: coverSection, Section: "outbound_webhook_def_active", Secrets: "none", Backends: onBoth},
 	// The receiver re-reads the active def per delivery; nothing is cached.
 	"webhook_def_active": {Kind: coverSection, Section: "webhook_def_active", Secrets: "none", Backends: onBoth},
 	"webhook_defs": {Kind: coverSection, Section: "webhook_defs", Backends: onBoth,

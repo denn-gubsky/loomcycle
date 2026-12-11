@@ -92,7 +92,9 @@ services:
       loomcycle-migrate:
         condition: service_completed_successfully
     ports:
-      # App-network port. Front with your tunnel/proxy — no public bind here.
+      # LAN bind: 8787 is published on every interface of this host, in plain
+      # HTTP, so the bearer and the Web UI cookie cross your LAN unencrypted.
+      # Put a TLS proxy or a tailnet in front and reach the app through it.
       # Never publish 7788 (the conversion worker endpoint).
       - "8787:8787"
     env_file:
@@ -127,9 +129,10 @@ services:
       # GPU offload (num_gpu) is in the config overlay: providers.ollama-local.options.
 
       # ── HTTP / WebFetch host policy ───────────────────────────────────────
-      # "*" allows any host — an SSRF surface, fine for a TRUSTED single-tenant box
-      # behind a private network/tunnel. NARROW it for multi-tenant. Private IPs stay
-      # hard-blocked either way.
+      # "*" allows any public host. It is also the channel a prompt-injected agent
+      # would use to send your data out: it can fetch any URL it chooses. Kept for
+      # a TRUSTED single-owner box; NARROW it or empty it if the agents need no open
+      # web, and always for multi-tenant. Private IPs stay hard-blocked either way.
       LOOMCYCLE_HTTP_HOST_ALLOWLIST: "*"
     volumes:
       - /mnt/tank/loomcycle/data:/data

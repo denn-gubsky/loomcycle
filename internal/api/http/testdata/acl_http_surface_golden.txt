@@ -584,6 +584,7 @@ POST /v1/_ontology/schemes/move	substrate:tenant	false	write document:*
 POST /v1/_ontology/subjects/merge	substrate:tenant	false	write document:*
 POST /v1/_ontology/subjects/principal	substrate:tenant	false	write document:*
 POST /v1/_operatortokendef	substrate:tenant	false	read principal:token:*
+POST /v1/_outboundwebhookdef	substrate:tenant	false	read def:outboundwebhook/*
 POST /v1/_path	substrate:tenant	false	read document:*
 POST /v1/_pause	substrate:admin	false	manage runtime:pause
 POST /v1/_resident/x/cancel	substrate:tenant	false	cancel run:*

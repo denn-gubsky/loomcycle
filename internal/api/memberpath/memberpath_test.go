@@ -68,6 +68,8 @@ func TestRoute_OpensOnlyUncarvedTenantSurfaces(t *testing.T) {
 		{auth.ScopeTenant, http.MethodPost, "/v1/_egressroutedef", false},
 		// RFC HM A4 §A4.9: the tenant's brand is the operator's to write.
 		{auth.ScopeTenant, http.MethodPost, "/v1/_designsystemdef", false},
+		// RFC HX D3: where a stored credential is sent is the operator's.
+		{auth.ScopeTenant, http.MethodPost, "/v1/_outboundwebhookdef", false},
 		{auth.ScopeRunsCreate, http.MethodPost, "/v1/runs", false},
 	} {
 		if got := Route(c.required, c.method, c.path); got != c.want {
