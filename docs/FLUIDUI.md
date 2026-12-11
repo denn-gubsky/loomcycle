@@ -784,6 +784,23 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 
 **Refusals:** `unknown_system`, `unknown_theme`, `unknown_token`, `out_of_range`, `invalid_color`, `low_contrast`, `too_large`, `stale_design_rev`, and `no_design` for a theme switch before any design is set.
 
+### A tenant's own design systems
+
+An organisation defines its brand once and every agent of the tenant uses it. The `DesignSystemDef` tool stores the tenant's own design systems; every agent then names one as `design.system`, exactly as it names a built-in, `overrides` included. `op=designs` lists them after the built-ins, marked `stored: true` with their `version`, and `{"op": "designs", "name": "acme"}` returns one whole. A name that is neither a built-in nor an active stored design is refused `unknown_system`, listing both.
+
+- **Where it is written:** HTTP `POST /v1/_designsystemdef`, the gRPC `DesignSystemDef` RPC, the MCP tool `designsystemdef`, the TS adapter's `designSystemDef()`, the Python adapter's `design_system_def()`, and the Web UI's **Design systems** page under agents, which edits the design as JSON beside a live preview of each theme.
+- **What it stores:** a whole design object, the shape `op=designs` returns for a built-in, held to the checks above, contrast included. The name is a lower-case letter, then letters, digits and `-`, at most 32, and never a built-in's, so a name always resolves the same way.
+- **Versions, as a skill definition has them:**
+  - `create` stores a version, promoted by default; `fork` stores a new version over the active one (or `parent_def_id`), not promoted by default;
+  - `get` reads a version by `def_id`, or by `name` a built-in whole or the active version; `list` lists a design's versions, or with no name every design of the tenant;
+  - `retire` retires or un-retires a version (retiring the active one leaves the name with none), and `promote` makes a version the active one;
+  - `check` validates a design and returns it resolved, storing nothing.
+
+  Each version is content-addressed: `content_sha256` over the name and the body.
+- **Who may write:** reading and using a design need no grant. Writing (`create`, `fork`, `retire`, `promote`) needs `design_def_scopes` on the agent, `any` or `named:<design>`, and a sub-agent holds it only where its parent holds it too. An operator writes from its own calls. The route, the RPC and the MCP tool are a tenant operator's: a member token is kept out.
+- **Confined to the tenant:** the tenant is the caller's, never the input's. Another tenant's design never lists, resolves or reads, even by its `def_id`.
+- **Pinned at use:** a surface stores the design it resolved. A new version reaches the surfaces opened, or given `op=design`, after it; a surface already showing keeps its look until the agent sets the design again.
+
 ## See also
 
 - Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).

@@ -339,6 +339,12 @@ func ResolveDesign(sel DesignSelection) (DesignState, error) {
 	if !ok {
 		return DesignState{}, designErrorf(DesignCodeUnknownSystem, "no design system %q: one of %s", sel.System, strings.Join(set.names, ", "))
 	}
+	return resolveOver(sel, base)
+}
+
+// resolveOver resolves sel with base as its system: a built-in, or a
+// tenant's stored design (ResolveStoredDesign).
+func resolveOver(sel DesignSelection, base json.RawMessage) (DesignState, error) {
 	merged, order, err := mergeDesign(base, sel.Overrides)
 	if err != nil {
 		return DesignState{}, err

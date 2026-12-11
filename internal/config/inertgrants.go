@@ -34,6 +34,7 @@ var inertGateForTool = []struct {
 	{"AgentDef", "agent_def_scopes", "e.g. [self] or [any]", false},
 	{"ScheduleDef", "schedule_def_scopes", "", true},
 	{"VolumeDef", "volume_def_scopes", "e.g. [any] or [named:<volume>]", false},
+	{"DesignSystemDef", "design_def_scopes", "e.g. [any] or [named:<design>]", false},
 	{"A2AServerCardDef", "a2a_server_card_def_scopes", "", true},
 	{"A2AAgentDef", "a2a_agent_def_scopes", "", true},
 }
@@ -67,6 +68,8 @@ func InertToolGrants(a AgentDef) []InertToolGrant {
 			return a.ScheduleDefScopes
 		case "volume_def_scopes":
 			return a.VolumeDefScopes
+		case "design_def_scopes":
+			return a.DesignDefScopes
 		case "a2a_server_card_def_scopes":
 			return a.A2AServerCardDefScopes
 		case "a2a_agent_def_scopes":

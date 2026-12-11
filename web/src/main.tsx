@@ -28,6 +28,7 @@ import DocumentsView from "./pages/DocumentsView";
 import ChannelsView from "./pages/ChannelsView";
 import SchedulesView from "./pages/SchedulesView";
 import TeamsView from "./pages/TeamsView";
+import DesignsView from "./pages/DesignsView";
 import SectionPage, { SECTION_IDS, SettingsRedirect } from "./pages/SectionPages";
 import MyCredentialsView from "./pages/MyCredentialsView";
 import Layout from "./components/Layout";
@@ -85,6 +86,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             <Route path="my-credentials" element={<MyCredentialsView />} />
             <Route path="account" element={<AccountView />} />
             <Route path="teams" element={<TeamsView />} />
+            <Route path="designs" element={<DesignsView />} />
             <Route path="agents" element={<AgentsView />} />
             <Route path="agents/:agentId" element={<AgentIdRedirect />} />
             <Route path="library" element={<LibraryView />}>
