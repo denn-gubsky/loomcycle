@@ -90,8 +90,13 @@ type Sections struct {
 	AgentDefActive  AgentDefActiveSection   `json:"agent_def_active"`
 	SkillDefs       SkillDefsSection        `json:"skill_defs"`
 	SkillDefActive  SkillDefActiveSection   `json:"skill_def_active"`
-	TeamDefs        TeamDefsSection         `json:"team_defs"`
-	TeamDefActive   TeamDefActiveSection    `json:"team_def_active"`
+	// DesignSystemDefs are the tenants' stored FluidUI design systems (RFC
+	// HM Amendment 4 §A4.9). Present only when a tenant stored one, so a
+	// snapshot of a host without them reads as it did before.
+	DesignSystemDefs      *DesignSystemDefsSection      `json:"design_system_defs,omitempty"`
+	DesignSystemDefActive *DesignSystemDefActiveSection `json:"design_system_def_active,omitempty"`
+	TeamDefs              TeamDefsSection               `json:"team_defs"`
+	TeamDefActive         TeamDefActiveSection          `json:"team_def_active"`
 	// HookDefs travel with the definitions that name them, so a restored
 	// agent or team is gated the way it was.
 	HookDefs           HookDefsSection           `json:"hook_defs"`

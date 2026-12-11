@@ -1137,7 +1137,7 @@ func TestDocument_ImageAssetRoundTrip(t *testing.T) {
 	}
 
 	// delete_chunk drops the asset row too.
-	if _, dres := docExec(t, d, ctx, `{"op":"delete_chunk","scope":"agent","id":"`+chunkID+`"}`); dres.IsError {
+	if _, dres := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_chunk","scope":"agent","id":"`+chunkID+`"}`); dres.IsError {
 		t.Fatalf("delete_chunk: %s", dres.Text)
 	}
 	if _, _, ok, _ := d.ReadAsset(ctx, "agent", chunkID); ok {

@@ -40,6 +40,14 @@ type documentHitReader interface {
 	ReadableDocumentChunks(ctx context.Context, scope store.MemoryScope, scopeID string, chunkIDs []string) (map[string]bool, error)
 }
 
+// documentDeletedReader is the Document tool's answer to which chunks are deleted
+// (RFC HW): kept for a restore, read by no one.
+type documentDeletedReader interface {
+	// DeletedDocumentChunks returns the chunk ids among chunkIDs, in the memory
+	// scope (scope, scopeID), whose chunk row is marked deleted.
+	DeletedDocumentChunks(ctx context.Context, scope store.MemoryScope, scopeID string, chunkIDs []string) (map[string]bool, error)
+}
+
 // documentReadLimited reports whether the caller's set can deny reading some
 // document of (scope, scopeID) — the question newDocACL and limitsReading ask on
 // the Document tool, asked without it so a server with no Document tool still
@@ -155,8 +163,24 @@ func readableDocumentHits(ctx context.Context, reader documentHitReader, scope s
 		return nil, nil
 	}
 	limited, err := documentReadLimited(ctx, scope, scopeID)
-	if err != nil || !limited {
+	if err != nil {
 		return nil, err
+	}
+	if !limited {
+		// A deleted chunk keeps its body row until the retention sweep, and the
+		// keyword leg indexes that row: it is hidden from every caller, not only one
+		// whose rules can deny reading (RFC HW Q13). One batched lookup; none when
+		// there is no document hit (above). The limited path below drops deleted
+		// chunks already: ReadableDocumentChunks reads live rows only.
+		deleted, ok := reader.(documentDeletedReader)
+		if !ok {
+			return nil, nil
+		}
+		gone, err := deleted.DeletedDocumentChunks(ctx, scope, scopeID, chunkIDs)
+		if err != nil || len(gone) == 0 {
+			return nil, err
+		}
+		return func(id string) bool { return !gone[id] }, nil
 	}
 	if reader == nil {
 		// Fail closed: with no Document tool there is no way to tell which

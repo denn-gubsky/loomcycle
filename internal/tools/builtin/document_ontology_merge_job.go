@@ -77,8 +77,11 @@ func classJobTarget(p *plannedChange) (string, bool) {
 func resolvePlanMerge(at string, p *plannedChange, before OntologyRead, rows planRows, entries map[string]planEntry, ov *ontologyOverlay) error {
 	invalid := func(why string) error { return connector.WithMessage(connector.ErrOntologyPlanInvalid, at+": "+why) }
 	e := p.entry
+	if e.Kind == planKindConcept {
+		return resolveConceptMerge(at, p, before, rows, entries, ov) // RFC HU P3
+	}
 	if e.Kind != planKindClass {
-		return invalid(mergeListedOnlyCode + ": only a class is merged by a job; a " + e.Kind +
+		return invalid(mergeListedOnlyCode + ": only a class or a concept is merged by a job; a " + e.Kind +
 			" merge is listed only (relations need a statement re-kind job, and two instances are merged as their subjects with merge_subjects)")
 	}
 	into, ok := entries[strings.TrimSpace(p.in.Into)]
@@ -134,6 +137,9 @@ func mergeJobNotes(p *plannedChange) []string {
 // it deletes the merged class's entry when its job is done.
 func (d *Document) mergeJobBlock(ctx context.Context, key sqlmem.ScopeKey, before OntologyRead, p *plannedChange,
 	ch connector.OntologyPlannedChange, complete bool, skipped int) (connector.OntologyPlannedChange, error) {
+	if p.entry.Kind == planKindConcept {
+		return d.conceptMergeJobBlock(ctx, key, p, ch, skipped)
+	}
 	job, err := d.renameJobPlan(ctx, key, before, p, ch, complete, skipped)
 	if err != nil {
 		return ch, err
@@ -314,7 +320,7 @@ func (d *Document) finishClassMerge(ctx context.Context, key sqlmem.ScopeKey, ms
 		return nil
 	}
 	if mergedHeld {
-		res, err := d.deleteChunk(withMergeFinishDelete(ctx, j.Entry), key, mscope, docInput{Op: "delete_chunk", Scope: "tenant", ID: j.Entry})
+		res, err := d.deleteChunk(withHardRemoval(withMergeFinishDelete(ctx, j.Entry)), key, mscope, docInput{Op: "delete_chunk", Scope: "tenant", ID: j.Entry})
 		if err != nil {
 			return err
 		}

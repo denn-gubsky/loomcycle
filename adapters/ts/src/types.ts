@@ -3029,7 +3029,7 @@ export interface OntologyRenameJobPlan {
   running?: OntologyJobStatus;
   notes?: string[];
   /** The job's kind. */
-  kind?: "class_rename" | "concept_retag" | "class_merge";
+  kind?: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** `concept_retag`: the tags the change moves, the topmost only; every tag
    *  equal to `from`, or under it, becomes `to` with the same rest. */
   tag_moves?: OntologyTagMove[];
@@ -3061,7 +3061,7 @@ export interface OntologyRenameCollision {
  *  concept re-tag. */
 export interface OntologyJobStatus {
   id: string;
-  kind: "class_rename" | "concept_retag" | "class_merge";
+  kind: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** The renamed or moved entry's chunk id; for a class merge, the merged class's. */
   entry: string;
   /** The old names (a class rename) or the old tags (a re-tag). */
@@ -4969,6 +4969,7 @@ export type TeamIssueKind =
   | "local_webhook_authority"
   | "local_webhook_invalid"
   | "agent_missing"
+  | "spawn_authority"
   | "decision_authority"
   | "decision_unconfigured"
   | "decision_model_unknown"
@@ -7754,6 +7755,13 @@ export interface AgentDefOverlay {
    *  Unset or `[]` = none. A new agent may list only what its author holds; a
    *  fork only what the version it forks held. */
   statement_methods?: Array<'rule' | 'extractor' | 'judge' | 'link' | 'remember' | 'annotate' | 'ontology'>;
+  /** Which agents this agent's `Agent` tool may start (RFC HV): agent names
+   *  or `/`-globs (`*` one segment, `**` any number); a `-pattern` entry
+   *  denies and beats every allow entry. Unset = any agent; `[]` = none (the
+   *  tool keeps its other ops). Matched against the name the child runs
+   *  under; a refused child is the tool error `agent_spawn_refused`. A fork
+   *  that does not send it keeps its parent's. */
+  spawn?: string[];
   /** Channel tool ACL (default-deny until set). */
   channels?: AgentChannelACL;
   /** Interruption tool gate — `enabled: true` REQUIRED for the tool to work. */
@@ -7848,6 +7856,10 @@ export interface AgentDefOverlay {
   /** Which volumes this agent may create / delete / purge: `named:<volume>`
    *  or `any`. Default-deny. */
   volume_def_scopes?: string[];
+  /** Which stored FluidUI design systems of its tenant this agent may create /
+   *  fork / retire / promote: `named:<design>` or `any`. Default-deny; reading
+   *  and using a stored design need no grant. */
+  design_def_scopes?: string[];
   [extra: string]: unknown;
 }
 
@@ -8722,7 +8734,11 @@ export type UsageDimension =
   /** The agent that made the calls — the per-call detail window only. */
   | "agent"
   /** foreground | background, derived from the purpose. */
-  | "class";
+  | "class"
+  /** The caller's `parent_context.function_key` on the runs the calls were
+   *  charged to (RFC HZ); calls with no key form the "" row. Kept by the
+   *  archive. The key is caller-set: it names a bucket and grants nothing. */
+  | "function_key";
 
 /** The period a usage report splits its window into (UTC; weeks start Monday). */
 export type UsageBucket = "hour" | "day" | "week" | "month";
@@ -8744,6 +8760,9 @@ export interface UsageAggregate {
   agent?: string;
   /** foreground | background — set when grouped by `class`. */
   class?: string;
+  /** The caller's function key — set when grouped by `function_key`; absent
+   *  (or "") on the row of calls with no key. */
+  function_key?: string;
   /** RFC 3339 start of the UTC period the row sums, when a bucket was asked for. */
   period?: string;
   /** The row folds every value of the first dimension outside `top`. */
@@ -10891,6 +10910,60 @@ export interface EgressRouteView {
   header?: string;
   created_by?: string;
   created_at: string;
+}
+
+/** The body of `POST /v1/_designsystemdef` (RFC HM Amendment 4): a tenant's
+ *  stored FluidUI design systems, versioned like SkillDef. `check` validates
+ *  a design and returns it resolved without storing it. */
+export interface DesignSystemDefInput {
+  op: "create" | "fork" | "get" | "list" | "retire" | "promote" | "check";
+  /** create/fork, list (one design's versions), check (optional): a
+   *  lowercase letter, then lowercase letters, digits or `-`, at most 32,
+   *  never a built-in's (`loom`, `paper`, `slate`, `bloom`, `mono`, `clear`). */
+  name?: string;
+  /** get/retire/promote: the version. get takes `name` instead to read a
+   *  built-in whole, or the name's active version. */
+  def_id?: string;
+  /** fork: the version to fork (default: the name's active one). */
+  parent_def_id?: string;
+  /** create/check (required), fork (optional): the whole design object —
+   *  `type`, `space`, `shape`, `motion`, `density`, `components`, `themes`,
+   *  `default_theme`, optional `label` and `description`. */
+  design?: Record<string, unknown>;
+  /** create/fork: why this version. */
+  description?: string;
+  /** create defaults true, fork false. */
+  promote?: boolean;
+  /** retire: true to retire, false to un-retire. */
+  retired?: boolean;
+}
+
+/** One stored design version as create/fork/get report it. */
+export interface DesignSystemDefRecord {
+  def_id: string;
+  name: string;
+  version: number;
+  parent_def_id?: string;
+  description?: string;
+  content_sha256: string;
+  created_at: string;
+  created_by_agent_id?: string;
+  retired: boolean;
+  /** The whole design object (absent from `list`'s versions). */
+  definition?: Record<string, unknown>;
+  /** create/fork: whether this version was made active. */
+  promoted?: boolean;
+}
+
+/** One design name of the tenant, as `list` with no name reports it. */
+export interface DesignSystemDefNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  active_version?: number;
+  last_updated: string;
 }
 
 /** The body of `POST /v1/_clientdef`. */

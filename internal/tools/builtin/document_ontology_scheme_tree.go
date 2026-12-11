@@ -303,7 +303,7 @@ func (d *Document) schemeUnplacedCount(ctx context.Context, key sqlmem.ScopeKey,
 		}
 	}
 	if read.DocumentID != "" && list.readable(read.DocumentID) && len(m.docSchemes[read.DocumentID]) == 0 {
-		res, err := d.query(ctx, key, `SELECT type FROM documents WHERE id = ? LIMIT 1`, read.DocumentID)
+		res, err := d.query(ctx, key, `SELECT type FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, read.DocumentID)
 		if err != nil {
 			return 0, err
 		}
@@ -333,7 +333,7 @@ func (d *Document) schemeUnplacedPage(ctx context.Context, key sqlmem.ScopeKey, 
 	cursor := after
 	for len(ids) <= limit {
 		args := append(append([]any{}, targs...), cursor, schemeTreeUnplacedBatch)
-		res, err := d.query(ctx, key, `SELECT id, type FROM documents WHERE type IN (`+ph+`) AND id > ? ORDER BY id LIMIT ?`, args...)
+		res, err := d.query(ctx, key, `SELECT id, type FROM documents WHERE documents.deleted_at IS NULL AND type IN (`+ph+`) AND id > ? ORDER BY id LIMIT ?`, args...)
 		if err != nil {
 			return nil, "", err
 		}
@@ -371,7 +371,7 @@ func (d *Document) schemeNodePlacements(ctx context.Context, key sqlmem.ScopeKey
 	kph, kargs := inPlaceholders(kinds)
 	vis, vargs := statementVisibility{includeProposed: includeProposed}.clause()
 	stmt := `SELECT c.document_id, e.id, e.status, e.method, e.confidence FROM chunk_edges e
-	           JOIN chunks c ON c.id = e.from_id
+	           JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 	          WHERE e.kind IN (` + kph + `) AND e.to_id = ? AND ` + vis + `
 	            AND (c.document_id > ? OR (c.document_id = ? AND e.id > ?))
 	          ORDER BY c.document_id, e.id LIMIT ?`
@@ -434,7 +434,7 @@ func (d *Document) schemeTreeRows(ctx context.Context, key sqlmem.ScopeKey, ids 
 	}
 	type docRow struct{ title, typ, root string }
 	byID := map[string]docRow{}
-	capped, err := d.eachFacetBatch(ctx, key, ids, `SELECT id, title, type, root_chunk_id FROM documents WHERE id IN (%s)`, nil, nil, func(r []any) {
+	capped, err := d.eachFacetBatch(ctx, key, ids, `SELECT id, title, type, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id IN (%s)`, nil, nil, func(r []any) {
 		byID[asStr(r[0])] = docRow{title: asStr(r[1]), typ: asStr(r[2]), root: asStr(r[3])}
 	})
 	if err == nil && capped {

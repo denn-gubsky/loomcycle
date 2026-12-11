@@ -911,6 +911,12 @@ questions:
             schema:
               type: string
               default: ""
+          - variable: LOOMCYCLE_MAX_AGENT_DEPTH
+            label: LOOMCYCLE_MAX_AGENT_DEPTH
+            description: 'How deep a chain of sub-agents may go. A top-level run is depth 0; an agent at depth N (this value) starts no child, so a chain holds at most N+1 agents. A team walk counts as one level. 1 to 16; anything else refuses the boot. Default 5. (example: 5)'
+            schema:
+              type: string
+              default: ""
           - variable: LOOMCYCLE_CODE_AGENTS_ROOT
             label: LOOMCYCLE_CODE_AGENTS_ROOT
             description: 'A goja-backed provider for stateless replay agents (load tests, deterministic pipelines). Always registered; an agent uses it with `provider: code-js`. (example: /srv/loomcycle/code-agents)'

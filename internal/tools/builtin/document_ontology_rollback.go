@@ -99,6 +99,10 @@ type rollbackEntry struct {
 	rename, edit, move, unretire bool
 	retire                       bool
 	removed                      bool // in force now, not in the release
+	// restoreBody: the body differs from the release's only by the @merged_into a concept
+	// merge wrote; the unretirement writes the release's body back, so it is not planned
+	// as an edit (the release's body may be empty, which an edit cannot be).
+	restoreBody bool
 }
 
 // curChunk is one chunk of the ontology's documents as it stands, and its document. A
@@ -120,6 +124,9 @@ type rollbackExpansion struct {
 	// the section headers and the root.
 	placeable map[string]bool
 	issues    []string
+	// unmerges are the concept merges the rollback undoes, newest first
+	// (document_ontology_unmerge.go).
+	unmerges []unmergeOf
 }
 
 // planReleaseErr is the plan's error for a release it cannot read.
@@ -218,7 +225,7 @@ const grammarNote = "a grammar chunk of a class: the plan counts nothing that re
 // scheme document that went, or grew past the ceiling, since the read is an error, as
 // in the plan rows.
 func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead) (cur map[string]curChunk, followed map[string]string, err error) {
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, '') FROM chunks WHERE document_id = ?`, read.DocumentID)
+	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, '') FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?`, read.DocumentID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -238,7 +245,7 @@ func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, r
 			continue
 		}
 		followed[s.Document] = s.ChunkID
-		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, s.Document)
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, s.Document)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -340,6 +347,16 @@ func (d *Document) expandRollback(ctx context.Context, key sqlmem.ScopeKey, msco
 		if err := d.expandRollbackEntry(ctx, key, mscope, exp, rel, seq, df, removed); err != nil {
 			return nil, err
 		}
+	}
+	if exp.unmerges, err = d.rollbackUnmerges(ctx, key, seq, rel, cur); err != nil {
+		return nil, err
+	}
+	for _, um := range exp.unmerges {
+		ch, err := d.unmergePlan(ctx, key, seq, um, cur)
+		if err != nil {
+			return nil, err
+		}
+		exp.fixed = append(exp.fixed, ch)
 	}
 	return exp, nil
 }
@@ -466,6 +483,10 @@ func (d *Document) expandChangedEntry(ctx context.Context, key sqlmem.ScopeKey, 
 			return planReadErr(err)
 		}
 		e.edit = now.Body != e.body
+		if e.edit && memrank.IsRetiredEntityStatus(c.status) && stripMergedInto(now.Body) != now.Body &&
+			stripMergedInto(now.Body) == strings.TrimRight(e.body, "\n") {
+			e.edit, e.restoreBody = false, true
+		}
 	}
 	if changed[connector.OntologyDiffStatus] {
 		e.retire = memrank.IsRetiredEntityStatus(e.status)
@@ -658,13 +679,35 @@ func (d *Document) ApplyOntologyRollback(ctx context.Context, seq int64, planFin
 		slog.WarnContext(ctx, "ontology: catch_up release before a rollback failed", "release", seq, "err", err)
 		rep.Warnings = append(rep.Warnings, "No release was taken of the ontology before this rollback: "+err.Error())
 	}
-	run := &rollbackRun{d: d, ctx: ctx, key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}, newDocs: map[string]string{}}
+	// A rollback's deletes undo its own plan's adds: they remove for good (RFC HW Q11).
+	run := &rollbackRun{d: d, ctx: withHardRemoval(ctx), key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}, newDocs: map[string]string{}}
 	if err := run.apply(plan); err != nil {
 		if len(rep.Applied) == 0 {
 			return rep, err
 		}
 		return rep, fmt.Errorf("%w: applied %d writes of the rollback to release %d, then: %v; the rest was not made (plan the rollback again)",
 			ErrRollbackPartiallyApplied, len(rep.Applied), seq, err)
+	}
+	// The concept merges undone, after the entry writes: their concepts are in force again
+	// and their narrower concepts back under them. Found by the merge jobs, not by the
+	// entries, so a rollback stopped here is planned again with them (and nothing else).
+	for _, um := range exp.unmerges {
+		st, err := d.runConceptUnmerge(ctx, key, mscope, um)
+		if err != nil && len(rep.Applied) == 0 {
+			// Nothing written yet (a rollback planned again holds its unmerges alone): the
+			// ontology job lease is busy, so it is the plan's unavailable, to try again.
+			return rep, connector.WithMessage(connector.ErrOntologyPlanUnavailable, err.Error()+"; nothing was changed, try again")
+		}
+		if err != nil {
+			return rep, fmt.Errorf("%w: applied %d writes of the rollback to release %d, then: %v; plan the rollback again to restore the placements",
+				ErrRollbackPartiallyApplied, len(rep.Applied), seq, err)
+		}
+		rep.RenameJobs = append(rep.RenameJobs, *st)
+		rep.Applied = append(rep.Applied, RollbackStep{Op: connector.OntologyPlanUnmerge, Entry: um.entry, Name: um.name})
+		if st.State != jobStateDone {
+			rep.Warnings = append(rep.Warnings, "The unmerge of "+strconv.Quote(um.name)+" (job "+st.ID+") is "+st.State+
+				"; it carries on with the next ontology change, or POST /v1/_ontology/job/resume with id "+st.ID)
+		}
 	}
 	if rel, err := d.TakeOntologyRelease(ctx, OntologyReleaseRollback, rep); err != nil {
 		slog.WarnContext(ctx, "ontology: rollback release failed", "release", seq, "err", err)
@@ -811,7 +854,7 @@ func (r *rollbackRun) revision(id string) (int, error) {
 // update writes an entry's title, body and un-retirement (and an in-place add's status).
 func (r *rollbackRun) update(e *rollbackEntry) error {
 	restore := e.add && e.inPlace
-	if !restore && !e.rename && !e.edit && !e.unretire {
+	if !restore && !e.rename && !e.edit && !e.unretire && !e.restoreBody {
 		return nil
 	}
 	rev, err := r.revision(e.id)
@@ -824,7 +867,7 @@ func (r *rollbackRun) update(e *rollbackEntry) error {
 		req["title"] = e.title
 		did = append(did, "rename")
 	}
-	if e.edit || restore {
+	if e.edit || restore || e.restoreBody {
 		req["body"] = e.body
 		did = append(did, "edit")
 	}

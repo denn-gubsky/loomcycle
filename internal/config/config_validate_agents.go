@@ -250,6 +250,7 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	// logged once at boot, never fatal — an operator may legitimately list a
 	// tool they haven't gated yet.
 	c.Warnings = append(c.Warnings, agentGateWarnings(name, agent)...)
+	c.Warnings = append(c.Warnings, spawnWarnings(name, agent, c.Agents)...)
 	c.Warnings = append(c.Warnings, gitRemoteWarnings(name, agent, c.Env, c.bundledGitRemote[name])...)
 	c.Warnings = append(c.Warnings, c.workspaceGrantWarnings(name, agent)...)
 	c.Warnings = append(c.Warnings, workspaceEgressWarnings(name, agent, c.Workspace.Egress)...)
@@ -364,6 +365,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 			return fmt.Errorf("agent %q: skills[%d]: %w", name, i, err)
 		}
 	}
+	if err := ValidateSpawn(agent.Spawn); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := ValidateAgentHooks(agent); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
@@ -378,6 +382,12 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	for i, sc := range agent.VolumeDefScopes {
 		if err := validateVolumeDefScope(sc); err != nil {
 			return fmt.Errorf("agent %q: volume_def_scopes[%d]: %w", name, i, err)
+		}
+	}
+	// DesignSystemDef tool (RFC HM Amendment 4 §A4.9): design_def_scopes.
+	for i, sc := range agent.DesignDefScopes {
+		if err := validateDesignDefScope(sc); err != nil {
+			return fmt.Errorf("agent %q: design_def_scopes[%d]: %w", name, i, err)
 		}
 	}
 	// Evaluation tool (v0.8.5): validate evaluation_scopes entries.

@@ -2004,13 +2004,52 @@ The fields the runtime writes itself (`RuntimeChunkFields`) are never counted as
 
 A run files at most 10 open proposals, entry and change proposals counted together.
 
-**Merging two classes.** Accepting a retire with `merge_into` merges the class into its survivor; it never just retires it. The plan shows it as `{"op": "merge", "entry": B, "into": A}` with a `class_merge` job block: the rows per step and the identity collisions in every scope. A merge is never risk `none`. Plan it directly on any transport (`into` on HTTP and MCP changes, gRPC `OntologyChange.into`, TS `OntologyMergeChange`, a Python change dict). A relation or instance merge is refused `listed_only`; merge two subjects with `merge_subjects` instead.
+**Merging two classes.** Accepting a retire with `merge_into` merges the class into its survivor; it never just retires it. The plan shows it as `{"op": "merge", "entry": B, "into": A}` with a `class_merge` job block: the rows per step and the identity collisions in every scope. A merge is never risk `none`. Plan it directly on any transport (`into` on HTTP and MCP changes, gRPC `OntologyChange.into`, TS `OntologyMergeChange`, a Python change dict). A relation or instance merge is refused `listed_only`; merge two subjects with `merge_subjects` instead. Two concepts of one scheme merge too, with a `concept_merge` job (see "Merging two concepts of a scheme" below).
 
 The accept, under the plan's fingerprint:
 1. plans the merge again, and refuses it on any collision or an incomplete count (`rename_job_pending`). Merge the colliding subjects first.
 2. retires B. From then on no new row may be typed B, in any scope (`entry_retired`).
 3. runs the job, which moves every stored row from B (and B's former name) to A exactly as a class rename does: types, identity and subject keys (with aliases), ontology mentions, annotations, statistics and classification records. It runs in slices under the `ontology-rename` lease and is resumed like a rename (`GET /v1/_ontology/job`, `POST /v1/_ontology/job/resume`).
 4. finishes. If A has no `@renamed_from`, B's entry is deleted and `@renamed_from B` is written on A, so writes under B resolve to A (`alias: written` on the job). Otherwise B stays as a retired tombstone (`alias: not_written`). Either way the job takes an `apply` release.
+
+#### Merging two concepts of a scheme (RFC HU P3)
+
+Two concepts of one scheme that mean the same thing can be merged: A folds into B. The plan op is the class merge's, `{"op": "merge", "entry": A, "into": B}`, with two concepts' chunk ids. It is planned on any transport, like any other change.
+
+**What a merge does.**
+- A's own placements (its `subject` statements, asserted or proposed) move to B. Each is copied to B, with `attributes.revision_of` naming the original, and the original is expired with reason `merged`. The copy keeps the status, method and ruling. A document already placed on B gets no copy: its statement to A is only expired.
+- A's narrower concepts move under B. They keep their own placements.
+- Every tag at A or under it becomes B's, with the same rest, in the tenant scope and in every user and agent scope (`topics/risk/credit-risk` becomes `topics/reporting/credit-risk`). Classification records' proposed tags move too.
+- A is retired, with `@merged_into <B's chunk id>`. It is never deleted.
+
+A placement whose copy would take a key an expired or rejected statement already holds stays on A. The merge does not overrule a ruling. The plan counts these as `placements_left`.
+
+**What is checked,** when it is planned and again when it is applied. Both are concepts in force of the same scheme, and they differ. B is not under A. Neither A, anything under A, nor B carries `@locked`, and the scheme is neither `@locked` nor `@origin adopted` (refused `entry_locked`). No narrower concept of A has the name of one already under B. A retired concept is refused `entry_retired`.
+
+**The plan.** Besides the usual counts, a concept merge counts `placements` (by status), `placements_already_on_into` (those only expired), `placements_left` and `narrower_concepts`. Its `job` block has kind `concept_merge`, the tag move, and the rows per step: `narrower`, `placements`, then the tag steps per scope. A merge is never risk `none`, so applying one always needs the plan's fingerprint. Run with `run_questions`, the plan treats A as going out of force, as a retire does.
+
+**Applying it.** The operator sends `update_chunk` on A with `merge_into` (B's chunk id) and `plan_fingerprint`, and nothing else to write: `POST /v1/_document`, or the MCP `document` tool. A missing fingerprint is refused `plan_required`, an old one `plan_stale`. It is the operator's only: an agent cannot merge concepts. The answer carries `merge_job`, the job's state.
+
+**The job.** It runs like a class merge's: one ontology job at a time per tenant, resumable, and reported by the job status route. It retires A first, then moves the narrower concepts, re-points the placements, and moves the tags. When it is done it takes an `apply` release. The audit log records `ontology_change_applied` with op `merge`.
+
+**Finding what a merge did.** The job row (kind `concept_merge`, entry A), A's `@merged_into`, the statements expired with `judge_reason` `merged` and `judged_by` the job's id, and the copies, each naming its original in `attributes.revision_of`.
+
+**Rolling a merge back.** A release rollback to a release taken before the merge undoes the merge, placements included. The rollback unretires A, drops its `@merged_into`, and moves A's narrower concepts back under it; their tags follow by the ordinary re-tag job. Its plan also carries one fixed change of op `unmerge` for each concept merge recorded since the release, newest first, with a `concept_unmerge` job block. The unmerge finds what the merge did by the markers above, never by guessing. For each statement the merge expired:
+- If its document or chunk was deleted since the merge, it is never re-lived, and its copy is left as it is. These are counted as `placements_deleted`.
+- If its copy on B is still live, with the status the original had, the original is re-lived with the judge fields the copy kept. The copy is expired with reason `unmerged`, `judged_by` the unmerge job.
+- If no copy was made (the document was already on B) and the document is still on B, the original is re-lived. B's placement stays.
+- If anything changed since the merge, both stay as they are. That covers a copy that was removed, expired, rejected, accepted or deleted, and a document that left B. The later ruling on B is the newest word on that placement. These are counted as `placements_changed_since` and sampled.
+
+The plan counts `placements_restored` (by status), `placements_on_into_expired`, `placements_changed_since`, `placements_deleted`, `tags_restored` (tenant scope) and `tags_not_restored` (user and agent scopes).
+
+**Tags after a rollback.** In the tenant scope, a restored document's tag of B goes back to A's. While the document is still on B, it keeps B's tag and gets A's as well. The merge recorded no tag row in user and agent scopes, so a document there tagged B cannot be told from one that was on B all along: those tags stay on B. The plan counts the rows tagged B there as `tags_not_restored`, those that were on B all along included, and its note says so. Re-tag them by hand.
+
+**When the rollback is refused.** The plan is refused (`invalid`), and nothing is written, in three cases:
+- the merge job, or an unmerge of it, is unfinished: finish it first with the job resume;
+- a concept the rollback unretires carries `@merged_into`, and no finished merge of it into that concept is recorded since the release. The placements could not be found, so the rollback would strand them on B;
+- A was deleted after the merge: restore it first, since its placements would otherwise be put back on a deleted chunk.
+
+**An interrupted rollback.** The unmerge job runs like the merge's: one ontology job at a time, under the same lease, resumable from where it stopped (`POST /v1/_ontology/job/resume`). Running it again changes nothing. If the job cannot start after the rollback's other writes, the rollback answers `partially_applied`. Plan the rollback again: the new plan holds the unmerge alone. If that one cannot start either, nothing is written and the answer is `unavailable`: try again. The rollback's answer lists the unmerge job under `rename_jobs`.
 
 ### Maintain signals on the Health tab (RFC GQ P7.13)
 
@@ -2159,6 +2198,41 @@ The answer is `{tenant, scheme, dry_run, results: [{index, document_id, add, rem
 **Audit.** A call that wrote leaves one `placement_changed` record: the scheme and the counts by outcome, never a title or a document id. Each removal also names the caller in its statement's `judged_by`.
 
 **Refusals of the whole call.** `400 invalid_body`, or `invalid_request` (no scheme, or not 1 to 500 changes); `403 forbidden` (not an operator, the ontology document is not readable, or no tenant scope); `404 scheme_not_found` (no scheme of that name in a confirmed ontology); `503 ontology_unavailable` (no SQL Memory, or the ontology could not be read completely: retry); `500 ontology_write_failed`. Over gRPC each is the ErrorInfo reason, with INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND, UNAVAILABLE and INTERNAL. A store fault partway through leaves the changes before it made: read the tree again before retrying.
+
+### Editing a taxonomy on the Ontology page (RFC HU P3)
+
+A scheme's entry on the Ontology page has two tabs, **Details** and **Tree**. The Tree tab shows the scheme as the taxonomy tree above: one level at a time, each concept with the documents at it or under it, proposed placements listed and marked. Selecting a concept lists the documents placed on it, each with the scheme's other concepts it is also in. A member sees the tree; only an operator sees the gestures.
+
+**Gestures.**
+
+| gesture | how | what is sent |
+|---|---|---|
+| rename | **Rename** | a plan of `rename`, then `update_chunk` with the new title and the plan's fingerprint |
+| move | drag the concept onto another, or onto the scheme's row for the top; or **Move to…** | a plan of `move`, then `move_chunk` with the fingerprint |
+| merge | drag with **Alt** held; or **Merge into…** | a plan of `merge`, then `update_chunk` with `merge_into` and the fingerprint (see "Merging two concepts of a scheme") |
+| retire | **Retire** | a plan of `retire`, then the retire with the fingerprint |
+| add | **Add concept** | `create_chunk` under the selected concept, or at the scheme's top |
+| split | **Split…** | new concepts under the split one, then one placements call moving the chosen documents |
+
+Before a planned gesture is applied, the page shows the plan: the risk, the counts of what rests on the concept, the server's notes and any competency question that would stop passing. Declining sends nothing. A plan gone stale before the apply is planned again once, and shown again. A concept added is a new entry nothing rests on, so it needs no plan. A plan the runtime refuses is shown with its reason, and nothing is applied.
+
+**Keyboard.** Every drag has a picker: **Move to…** lists the top of the scheme and every concept outside the concept's own subtree; **Merge into…** lists the same concepts less any locked one. The tree itself moves with the arrow keys, as the other trees do.
+
+**Split.** Name the new narrower concepts, then choose, for each document placed on the concept, the new concept it goes to, or leave it where it is. **Suggest groups** fills the names and the choices from `node_stats` mode `split`, the recurring groups of the concept's documents. The split is not one change: the new concepts are added first, then the documents are moved in one placements call. If that call fails, the new concepts stay, empty, and the page says so; move the documents again.
+
+**Placements.** The documents listed under the selected concept are edited in place:
+
+| gesture | how | what is sent |
+|---|---|---|
+| add | drag a document onto another concept; or pick documents and **Add to…** | one placements call, each change `add` |
+| move | drag with **Alt** held; or pick documents and **Move to…** | one placements call, each change `add` and `remove` (the selected concept) |
+| remove | **Remove** on a document, or on the picked ones | one placements call, each change `remove` |
+| accept | **Accept** on a proposed placement | `/v1/_statements/rule` with the statement's id, action `accept` |
+| reject | **Reject** on a proposed placement, with the reason the ruling asks for | `/v1/_statements/rule` with the statement's id, action `reject` and the reason |
+
+Dragging a picked document carries every picked one. **Pick all** picks the documents shown (one page). **Add to…** and **Move to…** list every concept of the scheme in force but the selected one: a document may sit on a concept and on a broader or narrower one. A placements call is sent first as a dry run, and the page shows what each change would come to. Declining sends nothing, and a dry run with nothing to write (every change refused, already there or not there) is not sent again. Each change is made or refused on its own: a refused one is shown on its document with the runtime's reason and detail, and the others are made. Removing a proposed placement rejects it, so a proposed placement offers **Accept** and **Reject** instead of **Remove**. An accept or reject is a ruling of the review queue, the same as on the Review page: its dry run must find the statement, and a ruling the runtime refuses is shown on the document.
+
+**What is offered.** A concept that is locked (`@locked`, on it or on a broader concept), retired, or in a scheme that is locked or adopted (`@origin adopted`) shows rename, move, merge, split and retire disabled, with the reason. A concept may still be added under an adopted scheme's concepts. The runtime checks every gesture again; the page's rules only spare a refusal.
 
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 

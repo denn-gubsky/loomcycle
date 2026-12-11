@@ -289,7 +289,7 @@ func (d *Document) planCopy(ctx context.Context, p *copyPlan, op string, ids []s
 			p.refuse(id, copyNotFound, "no such document in scope "+p.src.Scope)
 			continue
 		}
-		res, err := d.query(ctx, p.src, `SELECT title FROM documents WHERE id = ? LIMIT 1`, id)
+		res, err := d.query(ctx, p.src, `SELECT title FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, id)
 		if err != nil {
 			return err
 		}
@@ -866,7 +866,7 @@ func (d *Document) copyDocumentBodies(ctx context.Context, p *copyPlan, doc *cop
 	tenant := direntTenant(ctx)
 	srcID, dstID := docMemScopeID(p.srcMem, p.src), docMemScopeID(p.dstMem, p.dst)
 	root := ""
-	if res, err := d.query(ctx, p.src, `SELECT root_chunk_id FROM documents WHERE id = ?`, doc.id); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, p.src, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, doc.id); err == nil && len(res.Rows) > 0 {
 		root = asStr(res.Rows[0][0])
 	}
 	types := map[string]string{}

@@ -110,7 +110,7 @@ func (s *pathDocumentSet) Facts(ctx context.Context, ids []string) (map[string]P
 		// the last id it returned instead of losing the rest.
 		after := ""
 		for {
-			q := `SELECT id, title, type, status FROM documents WHERE id IN (` + ph + `) AND ` + notMoving
+			q := `SELECT id, title, type, status FROM documents WHERE documents.deleted_at IS NULL AND id IN (` + ph + `) AND ` + notMoving
 			qargs := append([]any{}, args...)
 			if after != "" {
 				q += ` AND id > ?`

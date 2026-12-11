@@ -11,7 +11,7 @@ import { AGENTDEF_EXCLUDED, agentDefRegistry } from "./agentdef";
 const AGENTDEF_OVERLAY_KEYS = [
   "a2a_agent_def_scopes", "a2a_server_card_def_scopes", "agent_def_scopes", "allow_overrides",
   "channels", "code_body", "compaction", "context", "core_blocks", "crypto_scopes",
-  "decision", "description", "effort", "ephemeral_volumes", "evaluation_scopes", "git_remote", "history_preload", "history_scope", "hooks",
+  "decision", "description", "design_def_scopes", "effort", "ephemeral_volumes", "evaluation_scopes", "git_remote", "history_preload", "history_scope", "hooks",
   "inherit_core_blocks", "inject_tool_guide", "internal", "interruption",
   "max_concurrent_children", "max_context_tokens", "max_iterations",
   "max_tokens", "memory_backend", "memory_consolidation",
@@ -20,7 +20,7 @@ const AGENTDEF_OVERLAY_KEYS = [
   "output_format", "provider", "providers", "recall_attach_traces", "recall_include_turns",
   "retention", "retry_attempts", "routing",
   "run_timeout_seconds", "sampling", "telemetry",
-  "schedule_def_scopes", "search_providers", "skills", "speech", "sql_quota_bytes",
+  "schedule_def_scopes", "search_providers", "skills", "spawn", "speech", "sql_quota_bytes",
   "sql_scopes", "statement_methods", "system_prompt", "system_prompt_base", "tier", "tool_choice", "tool_hooks", "tool_modes", "tools", "transcription",
   "unbounded_iterations", "volume_def_scopes", "volumes", "workspace",
 ] as const;

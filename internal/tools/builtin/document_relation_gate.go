@@ -226,7 +226,7 @@ func relationEndHint(allowed []string) string {
 func (d *Document) relationEndType(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (typ string, isEntity, ok bool) {
 	res, err := d.query(ctx, key,
 		`SELECT coalesce(c.type, ''), coalesce(m.subject, '') FROM chunks c
-		   LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id WHERE c.id = ? LIMIT 1`, chunkID)
+		   LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id WHERE c.deleted_at IS NULL AND c.id = ? LIMIT 1`, chunkID)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) < 2 {
 		return "", false, false
 	}
@@ -573,7 +573,7 @@ func (d *Document) ontologyVersion(ctx context.Context) int {
 		return 0
 	}
 	res, err := d.query(ctx, key,
-		`SELECT c.revision FROM documents doc JOIN chunks c ON c.id = doc.root_chunk_id WHERE doc.id = ? LIMIT 1`, docID)
+		`SELECT c.revision FROM documents doc JOIN chunks c ON c.deleted_at IS NULL AND c.id = doc.root_chunk_id WHERE doc.deleted_at IS NULL AND doc.id = ? LIMIT 1`, docID)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
 		return 0
 	}

@@ -103,7 +103,7 @@ A node is a JSON object:
 - **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see "Prepared reactions" below).
 - **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
 - **`from`**: binds props to the surface's data model, a prop name to a JSON Pointer (see "Live data" below). Reserved like `on` and `bind`.
-- **Every other key is a prop**, kept as sent; the page reads the ones its type uses.
+- **Every other key is a prop**, kept as sent; the page reads the ones its type uses. A few props pick among the design's options on the types they apply to (`variant`, `size`, `gap`, `pad`, a card's `style`; see "Design systems and themes").
 
 The catalog, version 1, with what each type's events may carry (the **value rule** the core checks):
 
@@ -131,6 +131,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `slider` | `label`, `min` (default 0), `max` (default 100, above `min`), `step` | `change` | a number within `min`..`max` |
 | `toggle` | `label` | `change` | `true` or `false` |
 | `form` | children; `submit_label` (default "Send") | `submit` | an object whose keys are bind keys of inputs inside the form, each value by that input's rule (a key may be left out) |
+| `theme_switch` | `label`, `themes` (2 to 8 distinct: `auto` or themes of the surface's design) | none to declare: the core's own `theme` event, on `input` (see "Design systems and themes") | one of its `themes` that the design has |
 
 Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (default 2000) and `max_tree_bytes` (default 256 KiB). One command (an `open` with a tree, a `render` or a `patch`) is at most 64 KiB, and a patch at most 500 operations, so a tree grows past 64 KiB, up to `max_tree_bytes`, only through patches. A JSON object anywhere in a command that names a key twice, or two keys that differ only in case, is refused, so the check and the agent never read different values.
 
@@ -215,7 +216,7 @@ An `image` node shows one of:
 ## Security model
 
 - **The page is the core's.** Every document, script and font in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, its own bundled fonts, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; font-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>`, the bundled fonts under `./_fluid/fonts/`, and a map's `./_fluid/map` and `./_fluid/tiles/<z>/<x>/<y>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
-- **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
+- **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it. The capability is part of the address: a reverse proxy in front of loomcycle should not log paths under `/v1/workspaces/exposures/<id>/~f/`, or should cut them at `~f/`.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
 - **What a workspace program can do:** write files the page may show as pictures (served as images, never documents), publish and read on the workspace's *other* declared channels, as RFC HL allows, and write its own workspace's surface's data model through `_surface` on its egress address (RFC HR P6), with `op=data`'s ops and bounds, at most 10 posts a second. Those values are drawn as text, numbers and shapes like any bound value, and reach the model only fenced as untrusted.
@@ -754,13 +755,51 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 
 - **The agent** sets `theme` or switches it with `op=theme`. The page cross-fades the colours, or switches at once under reduced motion; it never rebuilds the tree or moves focus.
 - **`auto`** draws the first theme of the person's scheme: the client's `color_scheme`, else the browser's. When the browser asks for more contrast and the design has a `contrast-` theme of that scheme, `auto` draws it. It follows changes live.
+- **The person** switches with a `theme_switch` node, drawn as a segmented control of the themes it lists that the design has, each labelled by the theme's `label` (or its name; `auto` as "Auto"):
+
+  ```json
+  {"id": "look", "type": "theme_switch", "label": "Theme", "themes": ["auto", "light", "dark", "contrast-light"]}
+  ```
+
+  - **A tap** switches the page at once, with no model turn. The arrow keys move the selection.
+  - **The core** checks it (a trusted gesture, a theme of the switch and of the stored design), stores the theme by compare-and-set with `set_by: person`, and publishes `{"kind": "event", "node": "look", "name": "theme", "value": "dark"}` on `input`, with no wake: the agent sees it with its next turn and on `state`.
+  - **Afterwards:** a later `op=theme` or `op=design` of the agent's wins, as any later write does, and the control shows the stored theme whoever set it. When the agent's change lands between the tap and the core's write, the tap is skipped and the page goes back to the stored theme.
+  - **The rules:** a switch takes no `on`, lists 2 to 8 distinct themes, each the design's or `auto` (else `unknown_theme`), and needs a design (else `no_design`); a new design must keep the themes a switch on the page lists.
 - **`op=state`** reports `design`: `system`, `theme`, `theme_resolved` (the theme the page draws, as it reports it), `scheme`, `set_by`, and the themes. The agent adapts from there: "bigger text" is `type.base_px`, "less cramped" is `density` or `space`, "I can't read it" is `clear` or a `contrast-` theme.
+
+**Per node.** A few props pick among the design's options, never a raw value. A value outside its list is refused `invalid_tree`; on a type it does not apply to, the prop stays free and unread, as any unknown prop is.
+
+| Prop | On | Values |
+|---|---|---|
+| `variant` | `button`, `choice` | `primary` (the design's main action), `secondary`, `ghost`, `danger`; it replaces `tone` |
+| `size` | `button`, `choice`, `choices`, `text_input`, `slider`, `toggle`, `theme_switch`, `text`, `heading` | `sm`, `md`, `lg`: text is never under 12 px, a button never under 32 px |
+| `gap`, `pad` | `screen`, `stack`, `row`, `grid`, `card`, `form` | 0 to 12 steps of the design's space unit (4 px with no design) |
+| `style` | `card` | `flat`, `outlined`, `raised`, `filled`, over the design's card style |
+
+`ghost` and `danger` draw their text in the theme's `fg`, `danger` marked by a border in the `bad` tone, so every variant keeps a pair the contrast floor holds.
 
 **The client's look.** A design wins over the colours and fonts a client sends as host tokens. With `blend_host: true` the page keeps the client's `bg`, `fg`, `muted`, `card`, `border`, `accent`, `accent-fg`, fonts and `radius`, and takes everything else from the design: sizes, spacing, density, motion and component styles. A client colour pair that would fall below the floor is drawn in the design's own two colours instead, and `state` names it in `host_blend_rejected`.
 
 **Custom components.** An `x-` component's frame gets the drawn theme's tokens set as `--fl-<name>` on its own document, so its CSS can read `var(--fl-bg)`, and its optional `theme({theme, scheme, tokens})` is called on each switch. It never gets the client's tokens.
 
 **Refusals:** `unknown_system`, `unknown_theme`, `unknown_token`, `out_of_range`, `invalid_color`, `low_contrast`, `too_large`, `stale_design_rev`, and `no_design` for a theme switch before any design is set.
+
+### A tenant's own design systems
+
+An organisation defines its brand once and every agent of the tenant uses it. The `DesignSystemDef` tool stores the tenant's own design systems; every agent then names one as `design.system`, exactly as it names a built-in, `overrides` included. `op=designs` lists them after the built-ins, marked `stored: true` with their `version`, and `{"op": "designs", "name": "acme"}` returns one whole. A name that is neither a built-in nor an active stored design is refused `unknown_system`, listing both.
+
+- **Where it is written:** HTTP `POST /v1/_designsystemdef`, the gRPC `DesignSystemDef` RPC, the MCP tool `designsystemdef`, the TS adapter's `designSystemDef()`, the Python adapter's `design_system_def()`, and the Web UI's **Design systems** page under agents, which edits the design as JSON beside a live preview of each theme.
+- **What it stores:** a whole design object, the shape `op=designs` returns for a built-in, held to the checks above, contrast included. The name is a lower-case letter, then letters, digits and `-`, at most 32, and never a built-in's, so a name always resolves the same way.
+- **Versions, as a skill definition has them:**
+  - `create` stores a version, promoted by default; `fork` stores a new version over the active one (or `parent_def_id`), not promoted by default;
+  - `get` reads a version by `def_id`, or by `name` a built-in whole or the active version; `list` lists a design's versions, or with no name every design of the tenant;
+  - `retire` retires or un-retires a version (retiring the active one leaves the name with none), and `promote` makes a version the active one;
+  - `check` validates a design and returns it resolved, storing nothing.
+
+  Each version is content-addressed: `content_sha256` over the name and the body.
+- **Who may write:** reading and using a design need no grant. Writing (`create`, `fork`, `retire`, `promote`) needs `design_def_scopes` on the agent, `any` or `named:<design>`, and a sub-agent holds it only where its parent holds it too. An operator writes from its own calls. The route, the RPC and the MCP tool are a tenant operator's: a member token is kept out.
+- **Confined to the tenant:** the tenant is the caller's, never the input's. Another tenant's design never lists, resolves or reads, even by its `def_id`.
+- **Pinned at use:** a surface stores the design it resolved. A new version reaches the surfaces opened, or given `op=design`, after it; a surface already showing keeps its look until the agent sets the design again.
 
 ## See also
 

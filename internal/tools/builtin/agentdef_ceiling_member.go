@@ -53,6 +53,9 @@ import (
 //	ceilWorkspace            operator-grade: unset only (no workspace rule yet)
 //	ceilWebhooks             operator-grade: unset only (no webhook rule yet)
 //	ceilStatementMethods     operator-grade: unset only
+//	ceilSpawn                unbounded: spawn only narrows which agents the
+//	                         Agent tool starts, so a member may set any list
+//	                         or none (RFC HV §4)
 //	ceilDefScopes            operator-grade: unset only (every *_def_scopes)
 //	decisionAuthorityIssues  rules: use gateway:decide
 //
@@ -82,6 +85,7 @@ var memberCeilingClass = map[string]string{
 	"ceilWorkspace":           "operator-grade",
 	"ceilWebhooks":            "operator-grade",
 	"ceilStatementMethods":    "operator-grade",
+	"ceilSpawn":               "unbounded (narrowing only)",
 	"ceilDefScopes":           "operator-grade",
 	"decisionAuthorityIssues": "rules: use gateway:decide",
 }
@@ -151,11 +155,13 @@ func (a *AgentDef) memberCeilingCtx(ctx context.Context, def mergedDef) context.
 		rp.Evaluation = tools.OffRunEvaluationPolicy(p, ok)
 		rp.Interruption = nil
 		rp.StatementMethods = nil
+		rp.Spawn = nil // a member is not bounded: it may narrow freely (RFC HV §4)
 		rp.GitRemote = tools.GitRemotePolicyValue{}
 		rp.Workspace = tools.WorkspacePolicyValue{}
 		rp.Webhooks = tools.WebhookGrant{}
 		rp.AgentDef = tools.AgentDefPolicyValue{}
 		rp.VolumeDef = tools.VolumeDefPolicyValue{}
+		rp.DesignDef = tools.DesignDefPolicyValue{}
 	})
 	ctx = tools.WithScheduleDefPolicy(ctx, tools.ScheduleDefPolicyValue{})
 	ctx = tools.WithA2AServerCardDefPolicy(ctx, tools.A2AServerCardDefPolicyValue{})

@@ -1564,13 +1564,21 @@ const (
 	OntologyPlanUnretire = "unretire"
 	// OntologyPlanRelease plans rolling the ontology back to release Seq: the
 	// direct changes that make the ontology in force declare what the release
-	// declared, each carrying Release (RFC GQ P5.7, D8). It is the request's
-	// only change.
+	// declared, each carrying Release (RFC GQ P5.7, D8), plus an OntologyPlanUnmerge
+	// per concept merge recorded since the release (RFC HU P3). It is the
+	// request's only change.
 	OntologyPlanRelease = "release"
 	// OntologyPlanMerge plans merging the class Entry into the class Into (RFC GQ
 	// P7.10): the class_merge job moves Entry's rows to Into's name, then Entry's
-	// entry goes, or stays retired when Into already records a former name.
+	// entry goes, or stays retired when Into already records a former name. Two
+	// concepts of one scheme merge too (RFC HU P3): the concept_merge job moves
+	// Entry's narrower concepts under Into, re-points Entry's placements and tags to
+	// Into, and Entry stays retired with @merged_into.
 	OntologyPlanMerge = "merge"
+	// OntologyPlanUnmerge is a fixed change a rollback plan carries (never asked
+	// for): undoing a concept merge recorded since the release, its placements
+	// and tenant-scope tags included (RFC HU P3).
+	OntologyPlanUnmerge = "unmerge"
 	// OntologyPlanMoveScheme plans moving a scheme's concepts, in place and
 	// keeping every chunk id, into a scheme document or back into the ontology
 	// document (RFC GM P1.5 PR7). Entry is the scheme entry's chunk id. The
@@ -1624,7 +1632,8 @@ type OntologyChange struct {
 	Body   string `json:"body,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Seq    int64  `json:"seq,omitempty"`
-	// Into is, for op merge only, the surviving class's chunk id (RFC GQ P7.10).
+	// Into is, for op merge only, the survivor's chunk id: a class (RFC GQ P7.10) or
+	// a concept of the same scheme (RFC HU P3).
 	Into string `json:"into,omitempty"`
 }
 
@@ -1835,7 +1844,8 @@ type OntologyRollbackReport struct {
 	Matches               bool                   `json:"matches"`
 	Risk                  string                 `json:"risk"`
 	Applied               []OntologyRollbackStep `json:"applied"`
-	// RenameJobs are the class-rename jobs the rollback's renames started.
+	// RenameJobs are the ontology jobs the rollback started: the class-rename jobs
+	// of its renames, and the concept_unmerge job of each merge it undid.
 	RenameJobs []OntologyJobStatus `json:"rename_jobs,omitempty"`
 	// RollbackRelease is the release taken of the ontology the rollback left.
 	RollbackRelease int64    `json:"rollback_release,omitempty"`

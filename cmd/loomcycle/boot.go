@@ -111,6 +111,10 @@ type boot struct {
 	pathTool        *builtin.Path
 	documentTool    *builtin.Document
 	fileTool        *builtin.File
+
+	// designSystemDefTool is RFC HM Amendment 4 §A4.9's stored designs.
+	designSystemDefTool *builtin.DesignSystemDef
+
 	// conversion is the conversion worker pool (RFC GO); nil in mode
 	// inprocess, where none is started.
 	conversion *dispatch.Dispatcher

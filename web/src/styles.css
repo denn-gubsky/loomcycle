@@ -6083,6 +6083,55 @@ h6.doc-chunk-title {
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
 }
+/* RFC HU P3: a scheme's Tree tab, the taxonomy tree editor. */
+.onto-scheme-tree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lc-space-2);
+}
+.onto-scheme-tree .etree-row[draggable="true"] {
+  cursor: grab;
+}
+.onto-tree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.onto-tree-docs ul,
+.onto-split-docs {
+  margin: 0;
+  padding-left: 18px;
+}
+.onto-tree-docs .console-mark {
+  margin-left: 6px;
+}
+/* RFC HU P3: placement editing on the selected concept's documents. */
+.onto-tree-docs li[draggable="true"] {
+  cursor: grab;
+}
+.onto-tree-doc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.onto-tree-doc-title {
+  overflow-wrap: anywhere;
+}
+.onto-tree-pickall {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.onto-tree-refusal {
+  margin: 2px 0 4px;
+}
+.onto-split-docs label {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
 .console-section-label {
   color: var(--fg-soft);
   font-size: 11px;
@@ -10278,4 +10327,86 @@ button.danger:disabled {
 .health-warnings {
   margin: 0 0 0 16px;
   padding: 0;
+}
+
+/* Design systems page (RFC HM Amendment 4): the tenant's designs, the JSON editor and its live preview. */
+.designs-layout {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(320px, 1fr) minmax(280px, 1fr);
+  gap: 16px;
+  padding: 0 16px 16px;
+  align-items: start;
+}
+.designs-list ul,
+.designs-versions ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.designs-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.designs-item:hover,
+.designs-item-selected {
+  background: var(--bg-soft);
+  border-color: var(--border);
+}
+.designs-start,
+.designs-actions,
+.designs-preview-themes,
+.designs-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.designs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.designs-json {
+  width: 100%;
+  min-height: 320px;
+  font-size: 12px;
+}
+.designs-versions li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+.designs-preview-page {
+  margin-top: 8px;
+}
+.designs-preview-tone {
+  border: 1px solid;
+  border-radius: 999px;
+  padding: 0 8px;
+}
+.designs-preview-row {
+  align-items: flex-end;
+}
+.designs-preview-swatch {
+  display: inline-block;
+  width: 16px;
+  border-radius: 2px;
+}
+@media (max-width: 1100px) {
+  .designs-layout {
+    grid-template-columns: 1fr;
+  }
 }

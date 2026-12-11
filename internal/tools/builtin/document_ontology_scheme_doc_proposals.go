@@ -129,7 +129,7 @@ func (d *Document) schemeAcceptTree(ctx context.Context, key sqlmem.ScopeKey, re
 	}
 	if docID == read.DocumentID {
 		rows, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(title, ''), position,
-			coalesce(status, ''), revision FROM chunks WHERE document_id = ? ORDER BY position`, read.DocumentID)
+			coalesce(status, ''), revision FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY position`, read.DocumentID)
 		if err != nil {
 			return t, err
 		}

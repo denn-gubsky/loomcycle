@@ -2299,6 +2299,19 @@ type AgentDef struct {
 	// read posture).
 	VolumeDefScopes []string `yaml:"volume_def_scopes"`
 
+	// DesignDefScopes is the DesignSystemDef tool's capability gate (RFC HM
+	// Amendment 4 §A4.9): which stored FluidUI design systems of its tenant
+	// the agent may write. Default-deny when empty. Closed set:
+	//
+	//   - "named:<design-name>" → may create/fork/retire/promote that design
+	//   - "any"                 → every design name of the tenant
+	//
+	// Gates the writes only. Every agent of the tenant may USE a stored
+	// design by name (Surface design.system) and read it (get/list).
+	// Authority, not content: excluded from the content hash like the other
+	// *_def_scopes gates.
+	DesignDefScopes []string `yaml:"design_def_scopes"`
+
 	// AllowOverrides: false makes every run of this agent run on the
 	// definition as written: a request that sets a per-run override (the
 	// fields auth.LockableOverrides lists — model, effort, limits, sampling,
@@ -2452,6 +2465,18 @@ type AgentDef struct {
 	// overridable; a sub-agent holds only its own definition's grant.
 	// Authority, not content: not part of content_sha256.
 	StatementMethods []string `yaml:"statement_methods"`
+
+	// Spawn bounds which agents this agent's Agent tool may start (RFC HV):
+	// agent names or `/`-globs, a `-pattern` entry denying (see SpawnList).
+	// Unset: no bound from the definition. `[]`: no child at all; the Agent
+	// tool keeps its other ops. Matched against the name the child runs
+	// under, on every path that starts a child from a run (spawn, each
+	// parallel_spawn index, a resident open, code-js Agent.<op>), before the
+	// access rules are asked and before the child's row exists. A team walk's
+	// members are the team definition's, not bound by it. Each agent's own:
+	// a child is bound by its own list, not its parent's. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	Spawn *SpawnList `yaml:"spawn,omitempty"`
 
 	// HistoryScope gates the RFC BE History tool (browse/search/annotate
 	// past chats). Owner-scope vocabulary:
@@ -4555,6 +4580,12 @@ type Env struct {
 	// run, not per tree: a child's children count against the child.
 	// Env: LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN.
 	MaxLiveChildrenPerRun int
+	// MaxAgentDepth caps how deep a chain of sub-agents may go: a top-level run
+	// is depth 0, its children depth 1, and a run at this depth may start no
+	// child (Agent spawn, parallel_spawn, open, or a TeamDef op=run walk).
+	// Env: LOOMCYCLE_MAX_AGENT_DEPTH, 1..MaxAgentDepthBound; default
+	// MaxAgentDepthDefault. Operator-only: no agent, run or caller sets it.
+	MaxAgentDepth int
 	// InteractiveIdleTimeout ends a top-level interactive run (or a detached
 	// interactive continuation) that has waited parked for its operator this
 	// long: it finishes with stop reason idle_timeout and releases what it
@@ -6673,6 +6704,7 @@ func agentFromDiscovered(d *agents.Agent) AgentDef {
 		},
 		AgentDefScopes:   d.AgentDefScopes,
 		VolumeDefScopes:  d.VolumeDefScopes,
+		DesignDefScopes:  d.DesignDefScopes,
 		AllowOverrides:   d.AllowOverrides,
 		EphemeralVolumes: d.EphemeralVolumes,
 		Retention:        d.Retention,
@@ -6889,6 +6921,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	if override.StatementMethods != nil {
 		out.StatementMethods = override.StatementMethods
 	}
+	if override.Spawn != nil {
+		out.Spawn = override.Spawn
+	}
 	if override.A2AServerCardDefScopes != nil {
 		out.A2AServerCardDefScopes = override.A2AServerCardDefScopes
 	}
@@ -6897,6 +6932,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.VolumeDefScopes != nil {
 		out.VolumeDefScopes = override.VolumeDefScopes
+	}
+	if override.DesignDefScopes != nil {
+		out.DesignDefScopes = override.DesignDefScopes
 	}
 	if override.AllowOverrides != nil {
 		v := *override.AllowOverrides
@@ -7091,6 +7129,15 @@ const MCPMaxFrameBytesDefault = 16 << 20
 const (
 	HTTPMaxResponseBytesDefault = 256 << 10
 	HTTPMaxResponseBytesBound   = 64 << 20
+)
+
+// MaxAgentDepthDefault is the sub-agent depth limit when
+// LOOMCYCLE_MAX_AGENT_DEPTH is unset. MaxAgentDepthBound is the most it may be
+// set to: every level can fan out, so the tree a deeper limit allows grows
+// fast, and no workflow has needed more than a handful of levels.
+const (
+	MaxAgentDepthDefault = 5
+	MaxAgentDepthBound   = 16
 )
 
 // splitCSV trims whitespace and drops empties from a comma-separated env value.
@@ -7654,6 +7701,23 @@ func validateVolumeDefScope(sc string) error {
 	return fmt.Errorf("unknown scope %q (want \"any\", \"named:<volume-name>\" or \"source:git\")", sc)
 }
 
+// validateDesignDefScope checks one entry in an agent's design_def_scopes
+// list (RFC HM Amendment 4 §A4.9). Closed set, as volume_def_scopes without
+// its source grant: "any", or "named:<design-name>" with a name a stored
+// design may take.
+func validateDesignDefScope(sc string) error {
+	if sc == "any" {
+		return nil
+	}
+	if ref, ok := strings.CutPrefix(sc, "named:"); ok {
+		if ref == "" {
+			return fmt.Errorf("design_def_scopes: \"named:\" requires a non-empty design name (e.g. \"named:acme\")")
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown scope %q (want \"any\" or \"named:<design-name>\")", sc)
+}
+
 // validateAgentChannelEntry checks one publish/subscribe entry on
 // an AgentDef.Channels list. Exact match → must reference a declared
 // channel. Trailing "/*" wildcard → must match at least one declared
@@ -7757,6 +7821,9 @@ func agentGateWarnings(name string, a AgentDef) []string {
 	}
 	if has("VolumeDef") && len(a.VolumeDefScopes) == 0 {
 		w = append(w, fmt.Sprintf("agent %q: tools includes VolumeDef but volume_def_scopes is empty — every VolumeDef op will default-deny; add volume_def_scopes (e.g. [any] or [named:<vol>])", name))
+	}
+	if has("DesignSystemDef") && len(a.DesignDefScopes) == 0 {
+		w = append(w, fmt.Sprintf("agent %q: tools includes DesignSystemDef but design_def_scopes is empty — it may read the tenant's designs but every write (create, fork, retire, promote) will default-deny; add design_def_scopes (e.g. [any] or [named:<design>])", name))
 	}
 	// NOTE: no Interruption warning — listing the Interruption tool in `tools`
 	// now enables it automatically (interruptionPolicyForAgent derives Enabled

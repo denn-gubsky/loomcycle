@@ -133,6 +133,9 @@ type Document struct {
 	// interruption would. A test sets both; nil in production.
 	renameJobBudget time.Duration
 	renameJobStop   func(scope, step string) bool
+	// unmergeStartHook, when set, runs as a rollback starts a concept unmerge, before it
+	// takes the ontology job lease. A test sets it; nil in production.
+	unmergeStartHook func()
 
 	// beforeMoveWrite, when set, runs in move_chunk after its checks and before its
 	// write. A test moves the chunk there to prove the write is conditional on the
@@ -258,7 +261,7 @@ const documentInputSchema = `{
 		"meaning":     {"type": "string", "description": "propose_entity change=edit: the entry's new meaning; any @ line stays quoted text. Omit to keep it. Without change, on a class or relation add: the new entry's meaning, which an accept writes as its text in place of the evidence in body."},
 		"signal":      {"type": "string", "enum": ["undeclared_type","undeclared_kind","invalid_ends","recurring_subject","undeclared_field","near_duplicate","unused"], "description": "propose_entity: the signal the proposal answers, carried as data with meaning, directives and evidence. A class or relation add: undeclared_type, undeclared_kind or invalid_ends. An instance add: recurring_subject. A change: undeclared_field (an edit), near_duplicate or unused (a retire)."},
 		"add_fields":  {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "type": {"type": "string", "enum": ["text","number","date"]}}, "required": ["name","type"]}, "description": "propose_entity change=edit on a class: fields to append to the class's own, each {name, type} with type text, number or date. A field the class already has (its own or inherited) or one the runtime keeps is refused. Accepting appends the field lines and keeps the rest of the class as it is."},
-		"merge_into":  {"type": "string", "description": "propose_entity change=retire on a class: the class the retired one's rows are to be merged into, by chunk id or name. Both classes must be in force, not retired, with no subclasses, and different. Checked again when an operator accepts."},
+		"merge_into":  {"type": "string", "description": "propose_entity change=retire on a class: the class the retired one's rows are to be merged into, by chunk id or name. Both classes must be in force, not retired, with no subclasses, and different. Checked again when an operator accepts. update_chunk on a concept of the tenant ontology, an operator's only: the concept of the same scheme to merge it into, by chunk id, with the plan_fingerprint of a plan of {op: merge, entry, into}; the call carries nothing else to write."},
 		"directives":  {"type": "object", "description": "propose_entity change=edit: the entry's COMPLETE new directive set, name to value — a string, true for a flag (symmetric), or a list for one that repeats (alt); {} clears them. Only the directives the entry's section takes; never locked. Carried as data, checked again when an operator accepts. Without change, on a class or relation add: the new entry's directives (from a run, a relation's domain and range only)."},
 		"skos_xml":    {"type": "string", "description": "import_scheme: a SKOS concept scheme in RDF/XML (skos:ConceptScheme, skos:Concept, prefLabel, altLabel, notation, definition or scopeNote, broader, narrower, topConceptOf, exactMatch), at most 2 MB. Turtle is not read. Pass this or markdown."},
 		"into":        {"type": "string", "description": "import_scheme: propose the concepts into this scheme in force, by name, when it keeps its concepts in a scheme document (@document) — e.g. a new edition of an adopted scheme. Each new concept is filed as a proposal in that document, top concepts under one import proposal and narrower ones under their parents; a concept whose tag is already there is reported unchanged or changed and not filed again. Up to 50,000 concepts; a large one is filed over several calls with the same input (the answer says complete:false). Without into, the input is a whole new scheme of at most 500 concepts."},
@@ -399,6 +402,7 @@ const documentInputSchema = `{
 		"to_scope":    {"type": "string", "enum": ["agent","user","tenant"], "description": "copy_documents / move_documents: the scope the documents go to (scope names the one they come from). A copy into the same scope is a duplicate, and needs path_map; a move into the same scope is refused (use the Path tool's mv)."},
 		"path_map":    {"type": "object", "additionalProperties": {"type": "string"}, "description": "copy_documents / move_documents: Path prefixes to rewrite on the way, from → to, e.g. {\"/loomcycle\": \"/kb/loomcycle\"}; the longest matching prefix wins, and a name no prefix matches is kept as it is."},
 		"dry_run":     {"type": "boolean", "description": "copy_documents / move_documents: true (the default) checks the whole set and reports what would be copied or moved, refused and left behind, writing nothing; false does it."},
+		"purge":       {"type": "boolean", "description": "delete_document: remove the document at once instead of keeping it deleted for the retention window. The operator's, off-run only; refused inside a run."},
 		"dangling":    {"type": "string", "enum": ["refuse","drop"], "description": "move_documents: a relation between a moved document and one outside the set cannot cross scopes. refuse (the default) refuses the move and lists them; drop moves the set and deletes those relations with the source."},
 		"basis":       {"type": "array", "items": {"type": "string", "enum": ["sha256","title"]}, "description": "find_duplicates: how documents match — sha256 (the same text, whitespace aside) and/or title (the same title once copy markers are stripped, and the same kind of document). Omit for both."},
 		"propose":     {"type": "boolean", "description": "find_duplicates: false (the default) only reports the pairs; true files a duplicate_of proposal from each copy to its original, through propose_statement, skipping a pair that already has one in either direction. node_stats mode misfits: true files a subject proposal (method rule:centroid) from each misfit to the nearer concept, at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live. node_stats mode split: true files each recurring group as a proposed concept (propose_entity) and each merge as a retire proposal of the smaller concept (propose_entity change=retire), at most limit per call (default 10, at most 50); every filing is inert until an operator accepts it. node_stats mode assign: true files a subject proposal (method rule:assign, confidence the margin) for each ranking whose margin clears its level's threshold, of a document placed under none of that level's concepts (compared or not), at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live; nothing is made live."},
@@ -444,11 +448,14 @@ type docInput struct {
 	// name prefixes to rewrite on the way, and whether to only report (the
 	// default). A move also takes what to do with relations leaving the set and
 	// the count its dry run reported.
-	ToScope     string            `json:"to_scope,omitempty"`
-	PathMap     map[string]string `json:"path_map,omitempty"`
-	DryRun      *bool             `json:"dry_run,omitempty"`
-	Dangling    string            `json:"dangling,omitempty"`
-	ExpectCount *int              `json:"expect_count,omitempty"`
+	ToScope string            `json:"to_scope,omitempty"`
+	PathMap map[string]string `json:"path_map,omitempty"`
+	DryRun  *bool             `json:"dry_run,omitempty"`
+	// Purge (delete_document): remove at once instead of marking the document
+	// deleted (RFC HW Q7, Q12). The operator's, off-run only.
+	Purge       bool   `json:"purge,omitempty"`
+	Dangling    string `json:"dangling,omitempty"`
+	ExpectCount *int   `json:"expect_count,omitempty"`
 	// find_duplicates (RFC GB A1.2): how documents match (sha256, title; nil
 	// for both), and whether to file a proposal per pair rather than report.
 	Basis       []string `json:"basis,omitempty"`
@@ -1375,11 +1382,23 @@ func (d *Document) dispatch(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		return d.exportCanvas(ctx, key, mscope, in)
 	case "import_canvas":
 		return d.importCanvas(ctx, key, mscope, in)
-	case "history":
-		return d.chunkHistory(ctx, key, in)
-	case "get_version":
-		return d.getVersion(ctx, key, in)
-	case "diff":
+	case "history", "get_version", "diff":
+		// A deleted chunk's revision log stays for a restore (RFC HW) and is read
+		// by no one meanwhile: the log is keyed by chunk id, so the chunk's own row
+		// decides.
+		if in.ID != "" {
+			if gone, err := d.chunkDeleted(ctx, key, visibleChunkID(ctx, in.ID)); err != nil {
+				return errFrom(in.Op+": "+err.Error(), err), nil
+			} else if gone {
+				return errNotFound(in.Op+": no such chunk: "+in.ID, "Find the chunk with op=query_chunks or op=search in the same scope."), nil
+			}
+		}
+		switch in.Op {
+		case "history":
+			return d.chunkHistory(ctx, key, in)
+		case "get_version":
+			return d.getVersion(ctx, key, in)
+		}
 		return d.diffVersions(ctx, key, in)
 	case "backlinks":
 		return d.backlinks(ctx, key, in)
@@ -1701,6 +1720,9 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	if _, err := d.docSQL().Exec(ctx, key, nodeDefinitionsDDL(binType), nil, 0); err != nil {
 		return err
 	}
+	if err := d.migrateDeletedColumns(ctx, key); err != nil {
+		return err
+	}
 	if err := d.migrateProjectionMethod(ctx, key); err != nil {
 		return err
 	}
@@ -1999,7 +2021,7 @@ func (d *Document) migrateAssetDescription(ctx context.Context, key sqlmem.Scope
 // the column is absent). col is a hardcoded literal ("type" | "status"), never
 // caller input.
 func (d *Document) documentsHasColumn(ctx context.Context, key sqlmem.ScopeKey, col string) bool {
-	_, err := d.query(ctx, key, `SELECT `+col+` FROM documents WHERE 1=0`)
+	_, err := d.query(ctx, key, `SELECT `+col+` FROM documents WHERE documents.deleted_at IS NULL AND 1=0`)
 	return err == nil
 }
 
@@ -2340,7 +2362,7 @@ func (d *Document) chunkTitle(ctx context.Context, key sqlmem.ScopeKey, chunkID 
 	if d.SqlMem == nil {
 		return ""
 	}
-	res, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, chunkID)
+	res, err := d.query(ctx, key, `SELECT title FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, chunkID)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
 		return ""
 	}
@@ -2572,7 +2594,7 @@ func (d *Document) getChunkRow(ctx context.Context, key sqlmem.ScopeKey, id stri
 	if questionWithholdingOf(ctx).withholds(id) {
 		return chunkRow{}, false, nil
 	}
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE id = ? LIMIT 1`, id)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, id)
 	if err != nil {
 		return chunkRow{}, false, err
 	}
@@ -2877,7 +2899,7 @@ func (d *Document) setPath(ctx context.Context, key sqlmem.ScopeKey, in docInput
 	}
 	// Verify the document exists in THIS scope — never name a phantom (and so a
 	// cross-scope id opaquely 404s rather than creating a dangling dirent).
-	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("set_path: "+err.Error(), err), nil
 	}
@@ -3024,7 +3046,7 @@ func (d *Document) getDocument(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	if err != nil {
 		return docFail("get_document: ", err), nil
 	}
-	res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("get_document: "+err.Error(), err), nil
 	}
@@ -3270,7 +3292,7 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 	}
 	// Batch: the documents rows.
 	ph, args := inPlaceholders(uniq)
-	dres, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE id IN (`+ph+`)`, args...)
+	dres, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 	if err != nil {
 		return errFrom("documents_summary: "+err.Error(), err), nil
 	}
@@ -3288,7 +3310,7 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 	rootRows := map[string]chunkRow{}
 	if len(rootIDs) > 0 {
 		rph, rargs := inPlaceholders(rootIDs)
-		rres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE id IN (`+rph+`)`, rargs...)
+		rres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+rph+`)`, rargs...)
 		if err != nil {
 			return errFrom("documents_summary: "+err.Error(), err), nil
 		}
@@ -3347,6 +3369,13 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 }
 
 func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	// A caller's delete marks the document deleted, restorable until the retention
+	// sweep (RFC HW); purge removes at once and is the operator's alone (Q7, Q12).
+	if in.Purge && !tools.IsOperatorPlane(ctx) {
+		return errPermission("delete_document: purge is the operator's, off-run only — not a member's and not an agent's inside a run",
+			"Delete without purge: the document is kept deleted for the retention window, then removed."), nil
+	}
+	hard := in.Purge || hardRemoval(ctx)
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return docFail("delete_document: ", err), nil
@@ -3373,7 +3402,13 @@ func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 			return err
 		}
 	}
-	n, txErr := d.removeDocumentChecked(ctx, key, mscope, docID, recheck)
+	var n int
+	var txErr error
+	if hard {
+		n, txErr = d.removeDocumentChecked(ctx, key, mscope, docID, recheck)
+	} else {
+		n, txErr = d.softDeleteDocument(ctx, key, mscope, docID, recheck)
+	}
 	if changed != "" {
 		return errOntologyChangedDuringDelete("delete_document", changed), nil
 	}
@@ -4061,6 +4096,10 @@ func (d *Document) updateChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	// presence is what tells an explicit null (clear) from an absent key (keep).
 	var present map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &present)
+	if strings.TrimSpace(in.MergeInto) != "" {
+		// RFC HU P3: the concept is merged into another (document_ontology_concept_merge.go).
+		return d.updateConceptMerge(ctx, key, mscope, row, in, present)
+	}
 	_, hasValidAt := present["valid_at"]
 	_, hasInvalidAt := present["invalid_at"]
 	// The interval in force AFTER this update is checked BEFORE the revision
@@ -4448,7 +4487,7 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 			// What the cascade changes is read first, so a failed body write can undo it.
 			if len(retireSubtree) > 0 {
 				ph, args := inPlaceholders(retireSubtree)
-				res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, ''), revision FROM chunks WHERE id IN (`+ph+`)`, args...)
+				res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, ''), revision FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 				if err != nil {
 					return err
 				}
@@ -4583,7 +4622,7 @@ func (d *Document) deleteChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	// documents row (root_chunk_id dangling, zero chunks). Use delete_document.
 	// Fail CLOSED if the lookup errors: a guard that silently skips on a query
 	// fault would let exactly the orphan it protects against slip through.
-	if rr, rerr := d.query(ctx, key, `SELECT 1 FROM documents WHERE root_chunk_id = ? LIMIT 1`, in.ID); rerr != nil {
+	if rr, rerr := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND root_chunk_id = ? LIMIT 1`, in.ID); rerr != nil {
 		return errFrom("delete_chunk: "+rerr.Error(), rerr), nil
 	} else if len(rr.Rows) > 0 {
 		return errBusiness("delete_chunk: refusing to delete a document's root chunk — use delete_document", ""), nil
@@ -4599,6 +4638,19 @@ func (d *Document) deleteChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	}
 	if refused != nil {
 		return *refused, nil
+	}
+	// A caller's delete marks the subtree deleted, restorable until the retention
+	// sweep (RFC HW); the runtime's own removals stay hard (Q11).
+	if !hardRemoval(ctx) {
+		n, why, serr := d.softDeleteChunk(ctx, key, mscope, row.DocumentID, in.ID, ontCheck)
+		if why != "" {
+			return errOntologyChangedDuringDelete("delete_chunk", why), nil
+		}
+		if serr != nil {
+			return errFrom("delete_chunk: "+serr.Error(), serr), nil
+		}
+		d.publishChange(ctx, mscope, docMemScopeID(mscope, key), row.DocumentID, "delete_chunk", in.ID)
+		return jsonResult(map[string]any{"deleted": true, "cascade_deleted_descendants": n - 1})
 	}
 	changed := ""
 	// The cascade runs in ONE transaction: enumerate the chunk + all
@@ -4797,14 +4849,20 @@ func (d *Document) moveChunk(ctx context.Context, key sqlmem.ScopeKey, in docInp
 	// RFC GQ D3: no entry leaves the ontology by a move (document_ontology_delete.go);
 	// P2.4: a move that changes where the reader places an entry something rests on
 	// needs a plan's fingerprint, judged on the same read.
-	if in.NewParentID != row.ParentID {
+	// A concept merge's job moving the merged concept's narrower ones under the survivor
+	// passes both gates: its plan approved the move, and the job carries the tags itself.
+	byMerge := conceptMergeMoves(ctx, in.ID)
+	if in.NewParentID != row.ParentID && !byMerge {
 		if refused := d.ontologyMoveRefusal(ctx, key, row, in.NewParentID, in.PlanFingerprint); refused != nil {
 			return *refused, nil
 		}
 	}
-	retag, refused := d.ontologyRetagForMove(ctx, key, row, in.NewParentID)
-	if refused != nil {
-		return *refused, nil
+	var retag *conceptRetag
+	if !byMerge {
+		var refused *tools.Result
+		if retag, refused = d.ontologyRetagForMove(ctx, key, row, in.NewParentID); refused != nil {
+			return *refused, nil
+		}
 	}
 	defer retag.release(ctx, d, key)
 	pos := 0
@@ -4871,9 +4929,9 @@ func (d *Document) reorderChunk(ctx context.Context, key sqlmem.ScopeKey, mscope
 	// portable parent comparison.
 	var sres *sqlmem.QueryResult
 	if row.ParentID == "" {
-		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND parent_id IS NULL ORDER BY position, id`, row.DocumentID)
+		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id IS NULL ORDER BY position, id`, row.DocumentID)
 	} else {
-		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND parent_id = ? ORDER BY position, id`, row.DocumentID, row.ParentID)
+		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id = ? ORDER BY position, id`, row.DocumentID, row.ParentID)
 	}
 	if err != nil {
 		return errFrom("reorder_chunk: "+err.Error(), err), nil
@@ -4947,13 +5005,13 @@ func (d *Document) getEdges(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	var args []any
 	switch in.Direction {
 	case "", "both":
-		dirCond = "(e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE document_id = ?))"
+		dirCond = "(e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?))"
 		args = []any{in.DocumentID, in.DocumentID}
 	case "out":
-		dirCond = "e.from_id IN (SELECT id FROM chunks WHERE document_id = ?)"
+		dirCond = "e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)"
 		args = []any{in.DocumentID}
 	case "in":
-		dirCond = "e.to_id IN (SELECT id FROM chunks WHERE document_id = ?)"
+		dirCond = "e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)"
 		args = []any{in.DocumentID}
 	default:
 		return errValidation("get_edges: direction must be out, in or both", ""), nil
@@ -5042,8 +5100,8 @@ func (d *Document) listEdges(ctx context.Context, key sqlmem.ScopeKey, in docInp
        cf.title, cf.type, cf.status, cf.document_id,
        ct.title, ct.type, ct.status, ct.document_id
 FROM chunk_edges e
-LEFT JOIN chunks cf ON cf.id = e.from_id
-LEFT JOIN chunks ct ON ct.id = e.to_id
+LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id
+LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 WHERE `+strings.Join(w, " AND ")+`
 ORDER BY e.kind, e.created_at, e.id
 LIMIT ?`, a...)
@@ -5345,7 +5403,7 @@ func (d *Document) chunkMetaByIDs(ctx context.Context, key sqlmem.ScopeKey, ids 
 		args[i] = id
 	}
 	res, err := d.query(ctx, key,
-		"SELECT id, title, type, document_id, valid_at, invalid_at FROM chunks WHERE id IN ("+strings.Join(placeholders, ",")+")", args...)
+		"SELECT id, title, type, document_id, valid_at, invalid_at FROM chunks WHERE chunks.deleted_at IS NULL AND id IN ("+strings.Join(placeholders, ",")+")", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -5803,7 +5861,7 @@ func (d *Document) unlinkedMentions(ctx context.Context, key sqlmem.ScopeKey, ms
 		limit = 200
 	}
 	// Resolve the target's title — the text to look for in other bodies.
-	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, visibleChunkID(ctx, in.ID))
+	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, visibleChunkID(ctx, in.ID))
 	if err != nil {
 		return errFrom("unlinked_mentions: "+err.Error(), err), nil
 	}
@@ -5938,7 +5996,7 @@ func (d *Document) resolveLinkTarget(ctx context.Context, key sqlmem.ScopeKey, t
 		if err != nil || docID == "" {
 			return "", false
 		}
-		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 		if err != nil || len(res.Rows) == 0 {
 			return "", false
 		}
@@ -5948,13 +6006,13 @@ func (d *Document) resolveLinkTarget(ctx context.Context, key sqlmem.ScopeKey, t
 		return "", false
 	}
 	// Title: prefer a document with this exact title (→ its root chunk).
-	if res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if rc := asStr(res.Rows[0][0]); rc != "" {
 			return rc, true
 		}
 	}
 	// Else a chunk with this exact title.
-	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if id := asStr(res.Rows[0][0]); id != "" {
 			return id, true
 		}
@@ -5987,7 +6045,7 @@ func docNoSuchPath(canonical string) error {
 func (d *Document) resolveEmbedTarget(ctx context.Context, key sqlmem.ScopeKey, target string) (string, bool) {
 	// An exact chunk id embeds that one chunk directly. Checked first so a
 	// uuid-shaped target is never mistaken for a title.
-	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE id = ? LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if id := asStr(res.Rows[0][0]); id != "" {
 			return id, true
 		}
@@ -5999,7 +6057,7 @@ func (d *Document) resolveEmbedTarget(ctx context.Context, key sqlmem.ScopeKey, 
 			if anchor != "" {
 				docID, err := d.docIDFromInput(ctx, key, docInput{Path: pathPart})
 				if err == nil && docID != "" {
-					if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND title = ? ORDER BY position LIMIT 1`, docID, anchor); err == nil && len(res.Rows) > 0 {
+					if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND title = ? ORDER BY position LIMIT 1`, docID, anchor); err == nil && len(res.Rows) > 0 {
 						if id := asStr(res.Rows[0][0]); id != "" {
 							return id, true
 						}
@@ -6092,6 +6150,10 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 		views, err := d.questionShadows(ctx, key)
 		if err != nil {
 			return errFrom("query_chunks: shadow the ontology's withheld chunks: "+err.Error(), err), nil
+		}
+		// Deleted documents and chunks are hidden the same way (RFC HW §3.2).
+		if views, err = d.deletedShadows(ctx, key, views); err != nil {
+			return errFrom("query_chunks: shadow the deleted rows: "+err.Error(), err), nil
 		}
 		qctx, cancel := context.WithTimeout(ctx, rawQueryChunksTimeout)
 		defer cancel()
@@ -6188,7 +6250,7 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 	// updated_at is selected here rather than added to chunkSelectCols: that list
 	// feeds every chunk read, and only this op's rows carry it (RFC FQ — a client
 	// diffing a scope against a snapshot asks what changed since).
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+`, updated_at FROM chunks WHERE `+where+` ORDER BY document_id, parent_id, position LIMIT ?`, args...)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+`, updated_at FROM chunks WHERE chunks.deleted_at IS NULL AND `+where+` ORDER BY document_id, parent_id, position LIMIT ?`, args...)
 	if err != nil {
 		return errFrom("query_chunks: "+err.Error(), err), nil
 	}
@@ -6372,7 +6434,7 @@ func (d *Document) exportMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 			return docFail("export_md: ", err), nil
 		}
 	}
-	dres, err := d.query(ctx, key, `SELECT title, root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	dres, err := d.query(ctx, key, `SELECT title, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("export_md: "+err.Error(), err), nil
 	}
@@ -6459,7 +6521,7 @@ func (d *Document) loadChunkTree(ctx context.Context, key sqlmem.ScopeKey, docID
 	// position, then id as a stable tiebreaker — makes the byParent grouping
 	// below deterministic even if two siblings somehow share a position
 	// (reachable via an explicit `position` on create_chunk/move_chunk).
-	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -7012,7 +7074,7 @@ func (d *Document) importMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		docID = in.DocumentID
 		base := in.ParentID
 		if base == "" {
-			dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+			dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 			if err != nil {
 				return errFrom("import_md: "+err.Error(), err), nil
 			}
@@ -7190,7 +7252,7 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 			return docFail("export_canvas: ", err), nil
 		}
 	}
-	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("export_canvas: "+err.Error(), err), nil
 	}
@@ -7201,14 +7263,14 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 
 	// Content chunks in the SAME deterministic order export_md walks
 	// (parent_id, position, id) so the auto-grid index is stable across exports.
-	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return errFrom("export_canvas: "+err.Error(), err), nil
 	}
 
 	// Stored layouts for this document's chunks in one query.
 	layouts := map[string]canvasLayout{}
-	lres, err := d.query(ctx, key, `SELECT chunk_id, x, y, width, height, color FROM chunk_layout WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)`, docID)
+	lres, err := d.query(ctx, key, `SELECT chunk_id, x, y, width, height, color FROM chunk_layout WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)`, docID)
 	if err != nil {
 		return errFrom("export_canvas: layout: "+err.Error(), err), nil
 	}
@@ -7254,7 +7316,7 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 	// the root (the one in-document chunk that is not a node). Live statements
 	// only: a canvas edge has no status, and import_canvas asserts every edge, so a
 	// proposal or a rejection drawn here would come back asserted.
-	eres, err := d.query(ctx, key, `SELECT e.from_id, e.to_id, e.kind FROM chunk_edges e WHERE e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) AND e.to_id IN (SELECT id FROM chunks WHERE document_id = ?) AND `+edgeLiveClause+` ORDER BY e.from_id, e.to_id, e.kind`, docID, docID)
+	eres, err := d.query(ctx, key, `SELECT e.from_id, e.to_id, e.kind FROM chunk_edges e WHERE e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND `+edgeLiveClause+` ORDER BY e.from_id, e.to_id, e.kind`, docID, docID)
 	if err != nil {
 		return errFrom("export_canvas: edges: "+err.Error(), err), nil
 	}
@@ -7631,7 +7693,7 @@ func (d *Document) tagList(ctx context.Context, key sqlmem.ScopeKey, stmt, id st
 
 // documentExists reports whether a document row is present in this scope.
 func (d *Document) documentExists(ctx context.Context, key sqlmem.ScopeKey, docID string) (bool, error) {
-	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return false, err
 	}
@@ -7719,13 +7781,19 @@ func (d *Document) listTags(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	var args []any
 	switch {
 	case in.ID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ?
+			AND chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{visibleChunkID(ctx, in.ID)}
 	case in.DocumentID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ?
+			AND document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{in.DocumentID}
 	default:
-		stmt = `SELECT tag, COUNT(*) AS count FROM (SELECT tag FROM chunk_tags UNION ALL SELECT tag FROM document_tags) t GROUP BY tag ORDER BY tag`
+		// Tags of deleted rows stay for a restore (RFC HW) and are counted by no one.
+		stmt = `SELECT tag, COUNT(*) AS count FROM (
+			SELECT tag FROM chunk_tags WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL)
+			UNION ALL SELECT tag FROM document_tags WHERE document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL)) t
+			GROUP BY tag ORDER BY tag`
 	}
 	res, err := d.query(ctx, key, stmt, args...)
 	if err != nil {
@@ -7815,7 +7883,7 @@ func (d *Document) queryDocuments(ctx context.Context, key sqlmem.ScopeKey, in d
 	if err != nil {
 		return errFrom("query_documents: "+err.Error(), err), nil
 	}
-	const cols = `SELECT id, title, type, status, root_chunk_id, created_at, updated_at FROM documents WHERE `
+	const cols = `SELECT id, title, type, status, root_chunk_id, created_at, updated_at FROM documents WHERE documents.deleted_at IS NULL AND `
 	if !limited {
 		args = append(args, limit)
 		res, err := d.query(ctx, key, cols+where+` ORDER BY title, id LIMIT ?`, args...)

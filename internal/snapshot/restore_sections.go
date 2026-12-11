@@ -61,6 +61,10 @@ func restoreSectionOrder() []sectionRestorer {
 		{migrations.SectionSkillDefs, restoreSkillDefsSection},
 		// After skill_defs (FK).
 		{migrations.SectionSkillDefActive, restoreSkillDefActiveSection},
+		// No dependency: a design names nothing else.
+		{migrations.SectionDesignSystemDefs, restoreDesignSystemDefsSection},
+		// After design_system_defs (a pointer needs its version).
+		{migrations.SectionDesignSystemDefActive, restoreDesignSystemDefActiveSection},
 		// After oauth_credentials; before channels (a team's own channels).
 		{migrations.SectionTeamDefs, restoreTeamDefsSection},
 		// After team_defs (FK).

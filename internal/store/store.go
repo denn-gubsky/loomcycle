@@ -882,6 +882,13 @@ type TokenUsageRow struct {
 	// are kept by the archive, so a tier report reaches past the detail window.
 	Tier     string
 	UserTier string
+
+	// FunctionKey is the parent_context.function_key of the run the call was
+	// charged to (RFC HZ): the caller's own name for the piece of work, set on
+	// the root run and inherited by its sub-agents. "" for a call charged to no
+	// run, a run that set none, and every row from before it was recorded. The
+	// archive keeps it, so a report by it reaches past the detail window.
+	FunctionKey string
 }
 
 // UsageTierPinned is TokenUsageRow.Tier for a call whose agent names its
@@ -1059,7 +1066,15 @@ const (
 	// UsageByClass is foreground or background, derived from the purpose
 	// (UsagePurposeClass) rather than stored.
 	UsageByClass UsageDimension = "class"
+	// UsageByFunctionKey is the caller's parent_context.function_key on the run
+	// the call was charged to (RFC HZ). The archive keeps it.
+	UsageByFunctionKey UsageDimension = "function_key"
 )
+
+// UsageFunctionKeyMaxLen bounds a function_key filter value: the field itself
+// is capped at this length where a parent_context enters (connector's
+// parentContextMaxFieldLen), so a longer value can match no row.
+const UsageFunctionKeyMaxLen = 256
 
 // UsageQuery filters + groups a usage report.
 type UsageQuery struct {
@@ -1103,6 +1118,7 @@ type UsageAggregate struct {
 	UserTier         string `json:"user_tier,omitempty"`
 	AgentID          string `json:"agent,omitempty"`
 	Class            string `json:"class,omitempty"`
+	FunctionKey      string `json:"function_key,omitempty"`
 
 	// Period is the start of the UTC bucket the row sums, when the query asked
 	// for buckets; zero (and absent from JSON) otherwise.
@@ -1835,6 +1851,7 @@ type Store interface {
 	ChannelStore
 	AgentDefStore
 	SkillDefStore
+	DesignSystemDefStore
 	OutboundWebhookDefStore
 	OutboundDeliveryStore
 	TeamDefStore

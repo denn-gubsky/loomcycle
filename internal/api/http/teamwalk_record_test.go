@@ -363,7 +363,7 @@ func TestTeamWalkRecord_SuppliedVarsAreMaskedAndGatedLikeTheInput(t *testing.T) 
 		}
 		// The config route reads the same record behind the steer gate, which
 		// a walk's run is never behind: it answers nobody for one.
-		req := httptest.NewRequest(http.MethodGet, "/v1/runs/"+walkID+"/config", nil).WithContext(ctx)
+		req := newLocalRequest(http.MethodGet, "/v1/runs/"+walkID+"/config", nil).WithContext(ctx)
 		rr := httptest.NewRecorder()
 		h.srv.Mux().ServeHTTP(rr, req)
 		if rr.Code == http.StatusOK || strings.Contains(rr.Body.String(), "tone") {

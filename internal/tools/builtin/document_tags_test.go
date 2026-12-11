@@ -462,7 +462,7 @@ func TestDocumentTags_DeleteCascadeNoOrphans(t *testing.T) {
 	child := out["id"].(string)
 
 	// delete_chunk(p) cascades to child → both chunks' tag rows are gone.
-	if _, r := docExec(t, d, ctx, `{"op":"delete_chunk","scope":"user","id":"`+p+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_chunk","scope":"user","id":"`+p+`"}`); r.IsError {
 		t.Fatalf("delete_chunk: %s", r.Text)
 	}
 	if n := countRows(t, d, ctx, `SELECT COUNT(*) FROM chunk_tags WHERE chunk_id IN (?, ?)`, p, child); n != 0 {
@@ -470,7 +470,7 @@ func TestDocumentTags_DeleteCascadeNoOrphans(t *testing.T) {
 	}
 
 	// delete_document removes the document's own tag + any remaining chunk tags.
-	if _, r := docExec(t, d, ctx, `{"op":"delete_document","scope":"user","id":"`+doc+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_document","scope":"user","id":"`+doc+`"}`); r.IsError {
 		t.Fatalf("delete_document: %s", r.Text)
 	}
 	if n := countRows(t, d, ctx, `SELECT COUNT(*) FROM document_tags WHERE document_id = ?`, doc); n != 0 {

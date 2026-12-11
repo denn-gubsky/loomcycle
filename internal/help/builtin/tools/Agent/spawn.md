@@ -99,7 +99,9 @@ With `result: "object"` the call returns
   the child's `timeout_ms` stopped it; `max_iterations` when it stopped at its
   iteration limit (its last answer is in `final_text` and may be incomplete);
   `cancelled` with `stop_reason` `max_tokens` when the model's output limit
-  cut its answer (what it wrote before the cut is in `final_text`).
+  cut its answer (what it wrote before the cut is in `final_text`), and
+  likewise with `stop_reason` `refusal`, `model_context_window_exceeded` or
+  `content_filter` when the provider stopped its answer for that reason.
 - **A child that ran does not fail the call in this mode.** Anything but
   `completed` comes with `error` saying why and without an answer to use, so
   check `status` first. A child that never started — an unknown agent, a
@@ -132,8 +134,9 @@ comes back from `poll`.
   `parallel_spawn` shape.
 - `sub-agent "X" failed (...)` — the child ran and failed. The message says
   why; decide whether to retry with a clearer prompt.
-- `max sub-agent recursion depth (3) reached ...` — you are too deep to
-  delegate; do the work yourself.
+- `max sub-agent recursion depth (N) reached ...` — you are at the configured
+  depth limit (`LOOMCYCLE_MAX_AGENT_DEPTH`, default 5) and cannot delegate;
+  do the work yourself.
 - `sub-agent "X" timed out: timeout_ms=N elapsed ...; its run r_... was
   cancelled` — the child ran out of time. What it did before the bound is in
   its run's transcript; give it more time or a smaller task.
@@ -149,6 +152,12 @@ comes back from `poll`.
   before the cut follows the message, or it says it wrote none. Ask it for a
   shorter answer, split the task into parts, or use an agent with a larger
   `max_tokens`.
+- `sub-agent "X" was cancelled: the model refused to answer
+  (stop_reason=refusal) ...`, `... its context window was full
+  (stop_reason=model_context_window_exceeded) ...` or `... the provider's
+  content filter stopped its answer (stop_reason=content_filter) ...` — the
+  provider ended the child's answer before it finished. What it wrote follows
+  the message. Rephrase the task, give it less input, or use another agent.
 - `timeout_ms=N is above this runtime's ceiling of M ms` — pass at most M.
 - `this run has N children alive and may have at most M at once ...` — wait
   for children you started to finish, or close resident ones, then retry.

@@ -389,6 +389,13 @@ func (b *boot) buildToolsDefs() {
 		MaxNameLen: 64,
 	}
 	b.allTools = append(b.allTools, volumeDefTool)
+
+	// DesignSystemDef tool (RFC HM Amendment 4 §A4.9) — a tenant's stored
+	// FluidUI design systems. In-loop: writes are gated by the agent's
+	// design_def_scopes (default-deny), reads are not. Store late-bound below.
+	designSystemDefTool := &builtin.DesignSystemDef{}
+	b.allTools = append(b.allTools, designSystemDefTool)
+	b.designSystemDefTool = designSystemDefTool
 	b.agentDefTool = agentDefTool
 	b.skillDefTool = skillDefTool
 	b.teamDefTool = teamDefTool

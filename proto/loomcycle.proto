@@ -898,6 +898,15 @@ service Loomcycle {
   // (is_error carries tool refusals).
   rpc EgressRouteDef(SubstrateRequest) returns (SubstrateResponse);
 
+  // DesignSystemDef dispatches to RFC HM Amendment 4's stored design systems:
+  // a tenant's own FluidUI designs, versioned like SkillDef (create / fork /
+  // get / list / retire / promote, plus a read-only check). Mirrors POST
+  // /v1/_designsystemdef. TENANT-CONFINED (ScopeTenant): the tool stamps the
+  // caller's authoritative tenant and reads another tenant's version as not
+  // found. Same SubstrateRequest/Response body shape (is_error carries tool
+  // refusals).
+  rpc DesignSystemDef(SubstrateRequest) returns (SubstrateResponse);
+
   // OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
   // the remote endpoints a tenant's agents may call through the Webhook tool,
   // owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.
@@ -2742,8 +2751,8 @@ message ListChildRunsResponse {
 }
 
 // UsageReportRequest mirrors GET /v1/_usage query params. group_by is a subset
-// of {tenant,user,provider,model,source,purpose,tier,user_tier,agent,class}; an
-// unknown dimension is rejected. from
+// of {tenant,user,provider,model,source,purpose,tier,user_tier,agent,class,
+// function_key}; an unknown dimension is rejected. from
 // / to are RFC3339 (empty = unbounded). tenant is an admin-only focus (ignored
 // for a scoped principal, which is confined to its own tenant).
 message UsageReportRequest {
@@ -2809,6 +2818,10 @@ message UsageAggregate {
   bool other = 21;
   // Summed characters text-to-speech and embedding calls sent.
   int64 input_chars = 22;
+  // The caller's parent_context.function_key on the runs the calls were
+  // charged to (RFC HZ); set only when grouped by it, and empty on the row of
+  // calls with no key.
+  string function_key = 23;
 }
 
 message UsageReportResponse {

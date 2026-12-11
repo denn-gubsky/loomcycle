@@ -820,7 +820,7 @@ paths:
                       name: { type: string, description: "rename: the new name, one line, at most 200 characters." }
                       parent: { type: string, description: "move: the new parent — the entry's section, or an entry of it that can hold it." }
                       body: { type: string, description: "edit: the new body, at most 32 KiB." }
-                      into: { type: string, description: "merge (required, with entry and nothing else): the surviving class's chunk id (RFC GQ P7.10). Both are leaf classes in force, not retired, and different; a relation or instance is refused (listed_only). The change carries job with kind class_merge: the rename job's steps toward into's name and the collisions in every scope, any of which refuses the accept. A retire proposal with merge_into plans as this change." }
+                      into: { type: string, description: "merge (required, with entry and nothing else): the surviving class's chunk id (RFC GQ P7.10). Both are leaf classes in force, not retired, and different; a relation or instance is refused (listed_only). Two concepts of one scheme merge too (RFC HU P3): job kind concept_merge moves entry's narrower concepts under into, re-points its placements and tags, and retires it; apply with update_chunk on entry with merge_into and the fingerprint. A class merge carries job with kind class_merge: the rename job's steps toward into's name and the collisions in every scope, any of which refuses the accept. A retire proposal with merge_into plans as this change." }
                       id: { type: string, description: "proposal (required, and its only other field): an open proposal's chunk id. A change or retire proposal plans as the direct changes accepting it makes (retire; rename, edit, move), each carrying `proposal`; an add proposal plans as op `add`, risk `none`. The proposal is checked again as accepting it would be. Several proposals, with direct changes or without, are planned together: one fingerprint, the same as a plan of the direct changes." }
       responses:
         "200":
@@ -897,7 +897,15 @@ paths:
         else retired; an entry removed since is added back under a new chunk id;
         a class rename is carried by the rename job, and refused as a whole when
         the job cannot carry it. Before each write the ontology must be what the
-        previous one left; a write by anyone else stops the rollback. A rollback
+        previous one left; a write by anyone else stops the rollback. A concept
+        merge recorded since the release is undone too (RFC HU P3): the plan
+        carries a fixed change of op `unmerge` per merge, and the apply runs a
+        `concept_unmerge` job (listed under `rename_jobs`) that re-lives the
+        placements the merge expired, expires their copies on the survivor, and
+        moves the restored tenant documents' tags back; a copy changed since
+        the merge is left as it is (`placements_changed_since`). The plan is
+        refused while such a merge is unfinished, or when a concept says
+        `@merged_into` with no merge of it recorded since the release. A rollback
         that applied takes a `rollback` release. `matches` says whether the
         content version in force is now the release's (it is not after an entry
         is added back, or a class renamed through the job keeps `@renamed_from`).
