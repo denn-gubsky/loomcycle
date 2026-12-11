@@ -474,6 +474,11 @@ export const registry: Catalog = {
     "Какие области ключей (agent, user, tenant, run) может использовать инструмент Crypto для подписи, шифрования и расшифровки. Субагент имеет только то, что есть и у его родителя.",
   "agentdef.crypto_scopes.placeholder": "agent",
   "agentdef.crypto_scopes.unsetMeans": "нет области ключей — только операции без ключей",
+  "agentdef.restore_scopes.label": "Восстановление удалённого",
+  "agentdef.restore_scopes.hint":
+    "В каких областях (agent, user, tenant) агент может возвращать удалённые документы через Document restore_document и list_deleted. Субагент получает только то, что есть и у родительского агента.",
+  "agentdef.restore_scopes.placeholder": "user",
+  "agentdef.restore_scopes.unsetMeans": "никаких — агент не может восстанавливать удалённые документы или видеть их список",
   "agentdef.tool_modes.label": "Режимы инструментов",
   "agentdef.tool_modes.hint":
     "Сужает разрешенный инструмент до операций чтения, в виде JSON-карты, например {\"Document\": \"read\", \"Path\": \"read\"}: операция записи отклоняется до выполнения. Режим принимают только Document и Path, и каждый из них должен быть в tools. Форк может добавить режим чтения, но не может убрать его.",

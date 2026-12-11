@@ -24,6 +24,8 @@ export const AGENTDEF_EXCLUDED: Record<string, string> = {
     "load-time only — it suppresses the default-add of the Context tool during config load, baking into Tools before anything resolves; a runtime def has no auto-add to opt out of, so a control here would do nothing",
   skill_def_scopes:
     "removed-field tombstone (RFC BA) — skill authoring is governed by the skills: pattern allowlist, and the yaml key survives only so config load can reject a stale one with a migration error",
+  webhooks:
+    "RFC HX P2 field (the outbound webhook names the Webhook tool may call); its control ships with the HX Web UI phase",
 };
 
 const scopeList = (label: string, key: string, hint: string): FieldSpec => ({
@@ -313,6 +315,9 @@ export const agentDefRegistry: DefRegistry = {
     { key: "crypto_scopes", label: "Crypto keys", group: "capabilities", type: "string-list",
       hint: "Which key scopes (agent, user, tenant, run) the Crypto tool's signing, encryption and decryption may use. A sub-agent holds only what its parent also holds.",
       placeholder: "agent", unsetMeans: "no key scope — keyless crypto ops only" },
+    { key: "restore_scopes", label: "Restore deleted", group: "capabilities", type: "string-list",
+      hint: "Which scopes (agent, user, tenant) the agent may bring deleted documents back in, with Document restore_document and list_deleted. A sub-agent holds only what its parent also holds.",
+      placeholder: "user", unsetMeans: "none — the agent cannot restore or list deleted documents" },
     // JSON, as a map of tool name to mode: only Document and Path take one,
     // and the only mode is read.
     { key: "tool_modes", label: "Tool modes", group: "capabilities", type: "json",
