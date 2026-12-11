@@ -142,6 +142,18 @@ func (b *boot) wireSubstrateTools() {
 		Credentials: credEngine,
 	})
 
+	// RFC HX P1 — the outbound webhooks a tenant's agents may call. NOT in
+	// allTools: a definition says where a stored credential is sent, so no
+	// agent may write one (D3). Authoring reads credential metadata only.
+	outboundDef := &builtin.OutboundWebhookDef{Store: storeIface, Hosts: cfg.OutboundWebhooks.Hosts}
+	if credEngine != nil {
+		// Assigned only when set: a nil *Engine in the interface would not
+		// be a nil interface, and the tool's "no credential store" refusal
+		// would become a nil dereference.
+		outboundDef.Credentials = credEngine
+	}
+	srv.SetOutboundWebhookDefTool(outboundDef)
+
 	b.hookDefTool = hookDefTool
 }
 

@@ -160,6 +160,14 @@ func (s *Server) handleSubstrateEgressRouteDef(w http.ResponseWriter, r *http.Re
 	s.dispatchSubstrate(w, r, "EgressRouteDef", s.EgressRouteDef)
 }
 
+// handleSubstrateOutboundWebhookDef serves POST /v1/_outboundwebhookdef (RFC
+// HX P1): a tenant's outbound webhook definitions. Same dispatch shape as the
+// other substrate endpoints; the tool takes the tenant from the
+// operator-trust ctx.
+func (s *Server) handleSubstrateOutboundWebhookDef(w http.ResponseWriter, r *http.Request) {
+	s.dispatchSubstrate(w, r, "OutboundWebhookDef", s.OutboundWebhookDef)
+}
+
 // handleSubstratePath serves POST /v1/_path.
 // RFC AL Path VFS. Bearer-authed; no per-tool scope policy (gated by
 // tools; substrateAdminUserCtx grants the ["*"] tool ceiling). Uses

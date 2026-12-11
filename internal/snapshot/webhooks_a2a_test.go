@@ -32,6 +32,9 @@ func passValidators() map[string]func(json.RawMessage) error {
 		migrations.SectionMemoryBackendDefs: ok,
 		migrations.SectionDocSourceDefs:     ok,
 		migrations.SectionTenantTelemetry:   ok,
+
+		// RFC HX: the outbound webhook section restores nothing without one.
+		migrations.SectionOutboundWebhookDefs: ok,
 	}
 }
 
