@@ -1606,6 +1606,10 @@ Routes enforce a scope from a closed catalog; an under-scoped token gets `403` w
 
 `substrate:tenant` satisfies the within-tenant scopes (`runs:*`, `channel:*`, and the def/hook gate) but never `substrate:admin` — so a tenant operator passes the def + hook routes yet is refused runtime-admin and every mint but its own tenant's scrape tokens ([Scraping /metrics](#scraping-metrics)). Mint one with `--scopes substrate:tenant`. Confinement is automatic: a non-admin principal's def writes are stamped with its authoritative tenant, cross-tenant reads return an opaque `404`, and a tenant-registered hook fires only on that tenant's runs.
 
+### Reserved subjects
+
+A subject that starts with `_` is reserved for the runtime's own names (`_system`, `_admin`, `_operator`). A token `create` (every transport), a new user (`POST /v1/_users`) and a new personal token for a user (`POST /v1/_users/{subject}/tokens`) refuse such a subject. A token or user stored with one before this rule keeps working, and the boot logs a warning naming each. Rotating such a token is still allowed: the new token keeps the old subject.
+
 ### Scraping /metrics
 
 `GET /metrics` is the Prometheus text endpoint. It needs a token, and two kinds reach it: `substrate:admin` (the legacy `LOOMCYCLE_AUTH_TOKEN` counts as one) and the single-purpose **`metrics:read`**. Give Prometheus the second: it opens no other route, so a leaked scrape file exposes the metrics and nothing more.
