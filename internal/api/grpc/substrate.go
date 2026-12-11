@@ -422,6 +422,14 @@ func (s *Server) EgressRouteDef(ctx context.Context, req *loomcyclepb.SubstrateR
 	return s.dispatchSubstrateRPC(ctx, "EgressRouteDef", req, s.connector.EgressRouteDef)
 }
 
+// DesignSystemDef serves the RFC HM Amendment 4 §A4.9 DesignSystemDef gRPC
+// RPC — a tenant's stored design systems. Same shape as the other substrate
+// RPCs; tenant-confined (ScopeTenant) with tenant authority enforced in the
+// tool.
+func (s *Server) DesignSystemDef(ctx context.Context, req *loomcyclepb.SubstrateRequest) (*loomcyclepb.SubstrateResponse, error) {
+	return s.dispatchSubstrateRPC(ctx, "DesignSystemDef", req, s.connector.DesignSystemDef)
+}
+
 // OutboundWebhookDef serves the RFC HX P1 OutboundWebhookDef gRPC RPC: a
 // tenant's outbound webhook definitions. Same shape as the other substrate
 // RPCs; tenant-confined (ScopeTenant) with tenant authority enforced in the

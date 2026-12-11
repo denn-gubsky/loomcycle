@@ -176,6 +176,20 @@ var narrowAtMost = map[string]struct {
 		widerChild:    RunPolicy{Crypto: CryptoPolicyValue{Scopes: []string{"tenant"}}},
 		widerOfParent: RunPolicy{Crypto: CryptoPolicyValue{Scopes: []string{"user"}}},
 	},
+	"DesignDef": {
+		// Zero is "no write", not "unbounded", as for Crypto.
+		atMost: func(c, p RunPolicy) bool {
+			for _, s := range c.DesignDef.Scopes {
+				if !containsScope(p.DesignDef.Scopes, "any") && !containsScope(p.DesignDef.Scopes, s) {
+					return false
+				}
+			}
+			return true
+		},
+		wideOwn:       RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"any"}}},
+		widerChild:    RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"named:acme", "named:beta"}}},
+		widerOfParent: RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"named:acme"}}},
+	},
 	"GitRemote": {
 		// Zero is "no network", not "unbounded": a parent that may not fetch
 		// passes no fetch on, so this comparator does not set

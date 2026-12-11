@@ -183,10 +183,10 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	if !s.Config.Enabled {
 		return workspaceRefusal("surface_off", "this runtime does not let agents open surfaces (workspace.surface.enabled is off)"), nil
 	}
-	// The built-in designs are the binary's: listing them needs no
-	// workspace, no surface and no run.
+	// The designs are the binary's and the run tenant's stored ones: listing
+	// them needs no workspace and no surface.
 	if in.Op == "designs" {
-		return s.designs(in.Name), nil
+		return s.designs(ctx, in.Name), nil
 	}
 	if s.Workspace == nil || s.Workspace.Manager == nil {
 		return workspaceRefusal("workspaces_off", "this runtime serves no workspaces (workspace.mode is off)"), nil
@@ -322,7 +322,7 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	}
 	var design *fluid.DesignState
 	if len(in.Design) > 0 {
-		d, refusal, ok := newDesign(in.Design)
+		d, refusal, ok := s.newDesign(ctx, in.Design)
 		if !ok {
 			return refusal
 		}
@@ -528,7 +528,7 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	}
 	var design *fluid.DesignState
 	if len(in.Design) > 0 {
-		d, refusal, ok := newDesign(in.Design)
+		d, refusal, ok := s.newDesign(ctx, in.Design)
 		if !ok {
 			return refusal
 		}

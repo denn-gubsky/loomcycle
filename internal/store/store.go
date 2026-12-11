@@ -1835,6 +1835,7 @@ type Store interface {
 	ChannelStore
 	AgentDefStore
 	SkillDefStore
+	DesignSystemDefStore
 	OutboundWebhookDefStore
 	TeamDefStore
 	WebhookDeliveryStore

@@ -463,6 +463,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.SubstrateRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.SubstrateResponse.FromString,
                 _registered_method=True)
+        self.DesignSystemDef = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/DesignSystemDef',
+                request_serializer=loomcycle__pb2.SubstrateRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.SubstrateResponse.FromString,
+                _registered_method=True)
         self.OutboundWebhookDef = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/OutboundWebhookDef',
                 request_serializer=loomcycle__pb2.SubstrateRequest.SerializeToString,
@@ -1814,6 +1819,19 @@ class LoomcycleServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def DesignSystemDef(self, request, context):
+        """DesignSystemDef dispatches to RFC HM Amendment 4's stored design systems:
+        a tenant's own FluidUI designs, versioned like SkillDef (create / fork /
+        get / list / retire / promote, plus a read-only check). Mirrors POST
+        /v1/_designsystemdef. TENANT-CONFINED (ScopeTenant): the tool stamps the
+        caller's authoritative tenant and reads another tenant's version as not
+        found. Same SubstrateRequest/Response body shape (is_error carries tool
+        refusals).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def OutboundWebhookDef(self, request, context):
         """OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
         the remote endpoints a tenant's agents may call through the Webhook tool,
@@ -2519,6 +2537,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
             ),
             'EgressRouteDef': grpc.unary_unary_rpc_method_handler(
                     servicer.EgressRouteDef,
+                    request_deserializer=loomcycle__pb2.SubstrateRequest.FromString,
+                    response_serializer=loomcycle__pb2.SubstrateResponse.SerializeToString,
+            ),
+            'DesignSystemDef': grpc.unary_unary_rpc_method_handler(
+                    servicer.DesignSystemDef,
                     request_deserializer=loomcycle__pb2.SubstrateRequest.FromString,
                     response_serializer=loomcycle__pb2.SubstrateResponse.SerializeToString,
             ),
@@ -4945,6 +4968,33 @@ class Loomcycle:
             request,
             target,
             '/loomcycle.v1.Loomcycle/EgressRouteDef',
+            loomcycle__pb2.SubstrateRequest.SerializeToString,
+            loomcycle__pb2.SubstrateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DesignSystemDef(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/DesignSystemDef',
             loomcycle__pb2.SubstrateRequest.SerializeToString,
             loomcycle__pb2.SubstrateResponse.FromString,
             options,
