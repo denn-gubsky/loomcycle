@@ -99,7 +99,9 @@ true}` for that walk, at once and in either mode, with `final_state` and
   the model's output limit. The walk treats it as a cancelled member and does
   not pass the cut answer on; what it wrote is in its run's transcript. Give
   the state a smaller task, ask for a shorter answer, or use an agent with a
-  larger `max_tokens`.
+  larger `max_tokens`. A member the provider stopped on `refusal`,
+  `model_context_window_exceeded` or `content_filter` fails the state the same
+  way, its error naming that stop reason.
 
 ## Examples
 

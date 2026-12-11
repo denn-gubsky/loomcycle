@@ -6933,13 +6933,13 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 		out.Capped = true
 		return out, &builtin.ChildCappedError{Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID}
 	}
-	if res.StopReason == builtin.ChildStatusMaxTokens {
+	if builtin.UnfinishedStop(res.StopReason) {
 		// Recorded completed, but the provider cut its answer at the output
 		// limit. The walk treats it as it treats a member cancelled mid-run
 		// — an error, status cancelled — rather than threading a cut answer
 		// into the next state. The answer stays on the result.
 		out.Status = string(store.RunCancelled)
-		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: res.FinalText}
+		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, StopReason: res.StopReason, Output: res.FinalText}
 	}
 	return out, nil
 }

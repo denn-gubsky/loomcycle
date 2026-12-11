@@ -489,7 +489,7 @@ func (a *AgentTool) residentRow(ctx context.Context, v tools.ChildView) pollRow 
 	case errors.As(err, &cut):
 		// Its last turn was cut at the output limit: cancelled, what it wrote
 		// kept, as a spawned child's row reads. The child is still open.
-		r.State, r.Error, r.Status, r.Output = tools.ChildCancelled, cut.Error(), ChildStatusMaxTokens, cut.Output
+		r.State, r.Error, r.Status, r.Output = tools.ChildCancelled, cut.Error(), cut.Reason(), cut.Output
 	case err != nil:
 		// Closed or reaped: its run was ended for it.
 		r.State, r.Error = tools.ChildCancelled, err.Error()
@@ -570,7 +570,7 @@ func (a *AgentTool) cancelChildren(ctx context.Context, in agentInput) (tools.Re
 			case errors.As(err, &capped):
 				rows[i].State, rows[i].Error, rows[i].Status, rows[i].Output = tools.ChildFailed, capped.Error(), ChildStatusMaxIterations, capped.Output
 			case errors.As(err, &cut):
-				rows[i].State, rows[i].Error, rows[i].Status, rows[i].Output = tools.ChildCancelled, cut.Error(), ChildStatusMaxTokens, cut.Output
+				rows[i].State, rows[i].Error, rows[i].Status, rows[i].Output = tools.ChildCancelled, cut.Error(), cut.Reason(), cut.Output
 			case err != nil:
 				rows[i].State, rows[i].Error = tools.ChildCancelled, err.Error()
 			case state == "awaiting_input":

@@ -3,12 +3,17 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/steer"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -177,5 +182,39 @@ func TestSubAgentAbnormalStop_ParallelSpawnAndPollRowsAreCancelled(t *testing.T)
 			t.Errorf("poll row of a child stopped on %s = %+v, want cancelled, status %s, its text", reason, r, reason)
 		}
 		assertStopped(t, "poll row error", reason, r.Error, false)
+	}
+}
+
+// A team member the provider stopped on one of these is a cancelled member to
+// its walk, as one cut at max_tokens is (#3462), its own stop reason named.
+func TestTeamMember_AnAbnormallyStoppedMemberIsCancelled(t *testing.T) {
+	srv := abnormalStopServer(t)
+	for _, reason := range abnormalStops {
+		res, err := srv.runTeamMember(authz.WithMode(context.Background(), authz.ModeCompat), reason, teamrun.Prompt{Input: "go"}, "")
+		var cut *builtin.ChildCutError
+		if !errors.As(err, &cut) || res.Status != string(store.RunCancelled) || res.Output != "partial words" {
+			t.Errorf("member stopped on %s = %+v, %v; want a cancelled member with its text", reason, res, err)
+			continue
+		}
+		assertStopped(t, "member error "+reason, reason, err.Error(), false)
+	}
+}
+
+// A resident child's turn the provider stopped on one of these is handed back
+// marked, as a turn cut at max_tokens is (#3464), its own stop reason named.
+func TestResidentAbnormalStop_OpenWhoseTurnStoppedSaysSo(t *testing.T) {
+	srv := abnormalStopServer(t)
+	srv.SetSteerRegistry(steer.NewRegistry(0))
+	ctx, _ := lockedParentCtx(t, srv)
+	agent := agentToolOf(t, srv)
+	for _, reason := range abnormalStops {
+		res, err := agent.Execute(ctx, json.RawMessage(`{"op":"open","name":"`+reason+`","prompt":"x"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.IsError {
+			t.Errorf("open whose turn stopped on %s = %q, reads as a finished turn", reason, res.Text)
+		}
+		assertStopped(t, "open "+reason, reason, res.Text, true)
 	}
 }

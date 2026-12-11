@@ -146,8 +146,18 @@ type residentChild struct {
 	capped *builtin.ChildCappedError
 	// turnStop is the stop reason of the model call that ended the turn the
 	// child last parked after (loop.RunOptions.OnTurnEnd); "" while a turn
-	// runs. A turn the provider cut at the output limit is handed back as cut.
+	// runs. A turn the provider cut at the output limit, or stopped on another
+	// builtin.UnfinishedStop, is handed back as cut.
 	turnStop string
+}
+
+// unfinishedOrNone is stopReason when it left a turn's answer unfinished
+// (builtin.UnfinishedStop), "" otherwise.
+func unfinishedOrNone(stopReason string) string {
+	if builtin.UnfinishedStop(stopReason) {
+		return stopReason
+	}
+	return ""
 }
 
 // setTurnStop records why the turn the child is about to park after ended.
@@ -315,8 +325,9 @@ type residentEnding struct {
 	reapReason string
 	ended      bool
 	capped     *builtin.ChildCappedError
-	// cut: the turn it last parked after was cut at the output limit.
-	cut bool
+	// cutStop: the stop reason the turn it last parked after ended on, when
+	// that left its answer unfinished (builtin.UnfinishedStop); "" otherwise.
+	cutStop string
 	// notCaptured: no span may capture what the child hands back (its agent
 	// never captures content, or that is not known here).
 	notCaptured bool
@@ -325,7 +336,7 @@ type residentEnding struct {
 func (rc *residentChild) ending() residentEnding {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	return residentEnding{reapReason: rc.reapReason, ended: rc.done, capped: rc.capped, cut: rc.turnStop == builtin.ChildStatusMaxTokens, notCaptured: rc.notCaptured}
+	return residentEnding{reapReason: rc.reapReason, ended: rc.done, capped: rc.capped, cutStop: unfinishedOrNone(rc.turnStop), notCaptured: rc.notCaptured}
 }
 
 // noteCancelled records how the child's run was ended for it, from the cause
@@ -733,11 +744,11 @@ func (s *Server) residentHandBack(ctx context.Context, runID, agentName string, 
 		capped.Output = out
 		err, status = &capped, string(store.RunFailed)
 	}
-	if e.cut && err == nil && state == "awaiting_input" {
+	if e.cutStop != "" && err == nil && state == "awaiting_input" {
 		// The turn ended because the provider cut its answer at the output
 		// limit: handed back as cut — cancelled, what it wrote kept — not as
 		// a finished turn. The child stays open for its next send.
-		err, status = &builtin.ChildCutError{Name: agentName, RunID: runID, Output: out}, string(store.RunCancelled)
+		err, status = &builtin.ChildCutError{Name: agentName, RunID: runID, StopReason: e.cutStop, Output: out}, string(store.RunCancelled)
 	}
 	out, herr := s.subagentStop(ctx, agentName, runID, status, out, err)
 	if herr != nil && herr != err {
