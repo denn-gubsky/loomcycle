@@ -54,17 +54,18 @@ type renameCursor struct {
 	Doc        string `json:"doc,omitempty"`
 	Alias      string `json:"alias,omitempty"`
 	Into       string `json:"into,omitempty"`
+	Merge      string `json:"merge,omitempty"`
 }
 
 func (j *ontologyJob) cursor() string {
-	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc, Alias: j.Alias, Into: j.Into})
+	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc, Alias: j.Alias, Into: j.Into, Merge: j.Merge})
 	return string(b)
 }
 
 func (j *ontologyJob) readCursor(raw string) {
 	var c renameCursor
 	if json.Unmarshal([]byte(raw), &c) == nil {
-		j.Done, j.ScopesDone, j.Doc, j.Alias, j.Into = c.Done, c.ScopesDone, c.Doc, c.Alias, c.Into
+		j.Done, j.ScopesDone, j.Doc, j.Alias, j.Into, j.Merge = c.Done, c.ScopesDone, c.Doc, c.Alias, c.Into, c.Merge
 	}
 }
 
@@ -195,6 +196,9 @@ func pendingJobLanded(read OntologyRead, j *ontologyJob) bool {
 	}
 	if j.Kind == ontologyJobKindConceptMerge {
 		return conceptMergeLanded(read, j)
+	}
+	if j.Kind == ontologyJobKindConceptUnmerge {
+		return conceptUnmergeLanded(read, j)
 	}
 	e, ok := planEntries(read)[j.Entry]
 	return ok && strings.EqualFold(e.Name, j.To)

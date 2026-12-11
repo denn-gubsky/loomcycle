@@ -133,6 +133,9 @@ type Document struct {
 	// interruption would. A test sets both; nil in production.
 	renameJobBudget time.Duration
 	renameJobStop   func(scope, step string) bool
+	// unmergeStartHook, when set, runs as a rollback starts a concept unmerge, before it
+	// takes the ontology job lease. A test sets it; nil in production.
+	unmergeStartHook func()
 
 	// beforeMoveWrite, when set, runs in move_chunk after its checks and before its
 	// write. A test moves the chunk there to prove the write is conditional on the
