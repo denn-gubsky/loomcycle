@@ -29,6 +29,12 @@ type DeletedPurger interface {
 	PurgeDeleted(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, cutoff int64, limit int) (int, error)
 }
 
+// PreviousPurger removes the previous Memory values (RFC HW §3.5) set aside
+// before cutoff, and expired ones, at most limit. The store satisfies it.
+type PreviousPurger interface {
+	MemoryPreviousSweep(ctx context.Context, cutoff time.Time, limit int) (int, error)
+}
+
 // ScopeLister lists the SQL Memory scopes. *sqlmem.Manager satisfies it.
 type ScopeLister interface {
 	ListScopes(ctx context.Context) ([]sqlmem.ScopeKey, error)
@@ -46,6 +52,10 @@ type DeletedConfig struct {
 	PerPass int
 	Purger  DeletedPurger
 	Scopes  ScopeLister
+	// Previous, when set, also removes previous Memory values past the same
+	// window, within the same pass bound. It needs no Purger: Memory keeps
+	// previous values without SQL Memory.
+	Previous PreviousPurger
 	// AdvisoryLock, when set, lets one replica per cluster run a tick.
 	AdvisoryLock    AdvisoryLocker
 	AdvisoryLockKey int64
@@ -82,7 +92,7 @@ func NewDeletedSweeper(cfg DeletedConfig) *DeletedSweeper {
 
 // Run ticks until ctx is done. The first tick fires after Interval.
 func (s *DeletedSweeper) Run(ctx context.Context) {
-	if s.cfg.Purger == nil || s.cfg.Scopes == nil || s.cfg.Window <= 0 {
+	if (s.cfg.Purger == nil || s.cfg.Scopes == nil) && s.cfg.Previous == nil || s.cfg.Window <= 0 {
 		return
 	}
 	s.cfg.Logger.Info("retention: deleted sweeper starting", "interval", s.cfg.Interval, "window", s.cfg.Window, "per_pass", s.cfg.PerPass)
@@ -114,36 +124,46 @@ func (s *DeletedSweeper) Run(ctx context.Context) {
 			if err != nil {
 				s.cfg.Logger.Error("retention: deleted sweep failed", "err", err)
 			} else if n > 0 {
-				s.cfg.Logger.Info("retention: removed deleted documents and chunks past their window", "removed", n, "window", s.cfg.Window)
+				s.cfg.Logger.Info("retention: removed deleted documents, chunks and previous memory values past their window", "removed", n, "window", s.cfg.Window)
 			}
 		}
 	}
 }
 
 // SweepOnce removes, across every scope, up to PerPass deleted documents and
-// chunk subtrees older than the window. A scope that fails is logged and
-// skipped; the next tick retries it.
+// chunk subtrees older than the window, then previous Memory values with what
+// is left of the bound. A scope that fails is logged and skipped; the next
+// tick retries it.
 func (s *DeletedSweeper) SweepOnce(parent context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(parent, deletedTickTimeout)
 	defer cancel()
-	scopes, err := s.cfg.Scopes.ListScopes(ctx)
-	if err != nil {
-		return 0, err
-	}
-	cutoff := s.cfg.Now().Add(-s.cfg.Window).UnixNano()
+	cutoff := s.cfg.Now().Add(-s.cfg.Window)
 	removed := 0
-	for _, key := range scopes {
-		if removed >= s.cfg.PerPass || ctx.Err() != nil {
-			break
+	if s.cfg.Purger != nil && s.cfg.Scopes != nil {
+		scopes, err := s.cfg.Scopes.ListScopes(ctx)
+		if err != nil {
+			return 0, err
 		}
-		mscope, ok := memScopeFor(key.Scope)
-		if !ok {
-			continue
+		for _, key := range scopes {
+			if removed >= s.cfg.PerPass || ctx.Err() != nil {
+				break
+			}
+			mscope, ok := memScopeFor(key.Scope)
+			if !ok {
+				continue
+			}
+			n, err := s.cfg.Purger.PurgeDeleted(ctx, key, mscope, cutoff.UnixNano(), s.cfg.PerPass-removed)
+			removed += n
+			if err != nil {
+				s.cfg.Logger.Error("retention: deleted sweep: scope failed", "tenant", key.Tenant, "scope", key.Scope, "scope_id", key.ScopeID, "err", err)
+			}
 		}
-		n, err := s.cfg.Purger.PurgeDeleted(ctx, key, mscope, cutoff, s.cfg.PerPass-removed)
+	}
+	if s.cfg.Previous != nil && removed < s.cfg.PerPass && ctx.Err() == nil {
+		n, err := s.cfg.Previous.MemoryPreviousSweep(ctx, cutoff, s.cfg.PerPass-removed)
 		removed += n
 		if err != nil {
-			s.cfg.Logger.Error("retention: deleted sweep: scope failed", "tenant", key.Tenant, "scope", key.Scope, "scope_id", key.ScopeID, "err", err)
+			s.cfg.Logger.Error("retention: deleted sweep: previous memory values failed", "err", err)
 		}
 	}
 	return removed, nil

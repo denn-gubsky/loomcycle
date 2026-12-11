@@ -72,3 +72,40 @@ func TestDeletedSweeper_RunWithoutAWindowDoesNothing(t *testing.T) {
 		t.Errorf("a sweeper with no window purged")
 	}
 }
+
+type fakePreviousPurger struct {
+	cutoffs []time.Time
+	limits  []int
+	n       int
+}
+
+func (f *fakePreviousPurger) MemoryPreviousSweep(_ context.Context, cutoff time.Time, limit int) (int, error) {
+	f.cutoffs = append(f.cutoffs, cutoff)
+	f.limits = append(f.limits, limit)
+	return min(f.n, limit), nil
+}
+
+// RFC HW §3.5: previous Memory values go at the same window as deleted
+// documents, inside the same pass bound, and with no Document tool wired (a
+// deployment without SQL Memory still keeps previous values).
+func TestDeletedSweeper_RemovesPreviousMemoryValuesAtTheSameWindow(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	prev := &fakePreviousPurger{n: 2}
+	s := NewDeletedSweeper(DeletedConfig{Window: 7 * 24 * time.Hour, PerPass: 5, Previous: prev, Now: func() time.Time { return now }})
+	n, err := s.SweepOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 || len(prev.cutoffs) != 1 || !prev.cutoffs[0].Equal(now.Add(-7*24*time.Hour)) || prev.limits[0] != 5 {
+		t.Fatalf("removed %d, cutoffs %v limits %v; want 2 at now-7d within the bound 5", n, prev.cutoffs, prev.limits)
+	}
+
+	// With documents too, previous values take what the documents left of the bound.
+	docs := &fakeDeletedPurger{perCall: 4}
+	prev = &fakePreviousPurger{n: 9}
+	s = NewDeletedSweeper(DeletedConfig{Window: time.Hour, PerPass: 5, Purger: docs, Previous: prev, Now: func() time.Time { return now },
+		Scopes: fakeScopes{{Tenant: "t", Scope: "user", ScopeID: "u1"}}})
+	if n, _ := s.SweepOnce(context.Background()); n != 5 || len(prev.limits) != 1 || prev.limits[0] != 1 {
+		t.Fatalf("removed %d, previous limits %v; want 5 in all, previous values limited to the 1 left", n, prev.limits)
+	}
+}
