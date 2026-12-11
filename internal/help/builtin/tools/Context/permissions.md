@@ -1,6 +1,6 @@
 ---
 name: Context/permissions
-description: "Context op=permissions — the raw policy gates on this run: tool list, web host allowlist, memory, history, channel, agent-def, skill, evaluation and crypto grants."
+description: "Context op=permissions — the raw policy gates on this run: tool list, web host allowlist, memory, history, channel, agent-def, skill, evaluation and crypto grants, and which agents it may spawn."
 ---
 `permissions` returns the policy settings that decide what your calls may do,
 as they are configured on your agent. Compare an intended action against them
@@ -30,6 +30,10 @@ None besides `op`.
 - `tool_modes` — tools you hold in a narrower mode, e.g.
   `{"Document": "read"}`: only that tool's read operations run, and a write
   operation is refused before it starts. `null` means every tool is held whole.
+- `spawn` — the agents your `Agent` tool may start: your definition's
+  `spawn` list of names and patterns, or `"unbounded"` when it sets none.
+  `[]` means you may start no agent. A refused start is the error
+  `agent_spawn_refused`.
 - `channels` — `{publish, subscribe}` allowlist patterns.
 - `skills` — the patterns of skills you may load (empty = all).
 
@@ -53,5 +57,6 @@ See every gate on this run:
  "host_policy": {"has_list": true, "allowed_hosts": ["api.github.com"], "web_search_filter": ""},
  "memory": {"allowed_scopes": ["agent", "user"], "quota_bytes": 0, "sql_scopes": null},
  "history_scopes": null, "channels": {"publish": ["findings/*"], "subscribe": ["jobs/cv-requests"]},
- "agent_def_scopes": null, "skills": null, "evaluation_scopes": null, "crypto_scopes": null, "tool_modes": null}
+ "agent_def_scopes": null, "skills": null, "evaluation_scopes": null, "crypto_scopes": null, "tool_modes": null,
+ "spawn": "unbounded"}
 ```

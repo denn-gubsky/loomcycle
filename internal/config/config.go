@@ -2455,6 +2455,18 @@ type AgentDef struct {
 	// Authority, not content: not part of content_sha256.
 	StatementMethods []string `yaml:"statement_methods"`
 
+	// Spawn bounds which agents this agent's Agent tool may start (RFC HV):
+	// agent names or `/`-globs, a `-pattern` entry denying (see SpawnList).
+	// Unset: no bound from the definition. `[]`: no child at all; the Agent
+	// tool keeps its other ops. Matched against the name the child runs
+	// under, on every path that starts a child from a run (spawn, each
+	// parallel_spawn index, a resident open, code-js Agent.<op>), before the
+	// access rules are asked and before the child's row exists. A team walk's
+	// members are the team definition's, not bound by it. Each agent's own:
+	// a child is bound by its own list, not its parent's. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	Spawn *SpawnList `yaml:"spawn,omitempty"`
+
 	// HistoryScope gates the RFC BE History tool (browse/search/annotate
 	// past chats). Owner-scope vocabulary:
 	//
@@ -6888,6 +6900,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.StatementMethods != nil {
 		out.StatementMethods = override.StatementMethods
+	}
+	if override.Spawn != nil {
+		out.Spawn = override.Spawn
 	}
 	if override.A2AServerCardDefScopes != nil {
 		out.A2AServerCardDefScopes = override.A2AServerCardDefScopes

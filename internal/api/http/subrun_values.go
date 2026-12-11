@@ -92,6 +92,13 @@ func (s *Server) resolveSubRunAgent(ctx context.Context, tenant, name string, sr
 // or its definition's override lock does not allow.
 func (s *Server) admitSubRun(ctx context.Context, tenant, name string, src nameSource, def config.AgentDef, interactive bool, parentPolicy tools.RunPolicy) (string, error) {
 	s.runPhase("subrun.admit")
+	// RFC HV: the parent's own `spawn:` list. Asked of the name the child runs
+	// under (resolveSubRunAgent resolved it), before the access rules and
+	// before the child's row exists. A team definition's members are the team
+	// author's choice (RFC HV Q1), so a walk's states are not asked.
+	if src != nameFromDefinition && !config.SpawnAllows(parentPolicy.Spawn, name) {
+		return "", &errSpawnRefused{child: name, parent: tools.AgentName(ctx)}
+	}
 	subRetention := s.resolveRetention(ctx, tenant, name, def, "")
 	if err := admitNoTraceStart(subRetention, interactive, false, ""); err != nil {
 		return "", fmt.Errorf("sub-agent %q: %w", name, err)
@@ -123,6 +130,19 @@ func (s *Server) admitSubRun(ctx context.Context, tenant, name string, src nameS
 	}
 	return subRetention, nil
 }
+
+// errSpawnRefused is a child its parent's `spawn:` list does not allow (RFC
+// HV). It names the child and the parent, never the list: the model reads it
+// as an ordinary tool error and may choose another child, and the list is the
+// operator's, not the model's to probe.
+type errSpawnRefused struct{ child, parent string }
+
+func (e *errSpawnRefused) Error() string {
+	return fmt.Sprintf("sub-agent %q: agent_spawn_refused: agent %q may not start it (its definition's spawn list does not allow that agent)", e.child, e.parent)
+}
+
+// ErrorCode is the refusal's machine code (errclassify.RefusalCode).
+func (e *errSpawnRefused) ErrorCode() string { return "agent_spawn_refused" }
 
 // subRunConfigOf is the child's own part of its configuration record.
 func subRunConfigOf(ctx context.Context, def config.AgentDef) runConfigRecord {
