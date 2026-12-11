@@ -39,10 +39,10 @@ const (
 // it is judged: a Location often carries a token of its own.
 func (h *HTTP) transferClient(ctx context.Context, rule redirectRule, seen func(*url.URL)) *http.Client {
 	return &http.Client{
-		Transport: &http.Transport{
+		Transport: h.withUserAgent(&http.Transport{
 			DialContext:           h.dialContext,
 			ResponseHeaderTimeout: h.timeout(),
-		},
+		}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if seen != nil {
 				seen(req.URL)

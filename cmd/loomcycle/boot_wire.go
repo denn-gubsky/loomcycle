@@ -310,6 +310,9 @@ func (b *boot) bindStoreToTools() {
 	contextTool.Embedder = embedder
 	interruptionTool.Store = storeIface
 	mcpServerDefTool.Store = storeIface
+	// A non-operator definition's $cred: references are checked against the
+	// credential's URL restriction at create and fork (metadata only).
+	mcpServerDefTool.Credentials = b.credEngine
 	// RFC HE F4 / RFC HS S1: keep, copy and render with to record who wrote
 	// a volume file; stat reports it.
 	if storeIface != nil {
@@ -437,6 +440,11 @@ func (b *boot) wireWorkspaceLink() {
 	if b.srv != nil {
 		surface := b.cfg.Workspace.Surface
 		b.srv.SetFluidIntake(h, b.storeIface, fluid.Limits{MaxNodes: surface.MaxNodes, MaxTreeBytes: surface.MaxTreeBytes})
+		// A map's tiles come through the operator's tile route, served from
+		// the page's own origin (RFC HR §6); unset, no tile is served.
+		if surface.Enabled {
+			b.srv.SetFluidTiles(surface.MapTiles.Resolved())
+		}
 	}
 	b.workspace.SetLink(func(ctx context.Context, row store.WorkspaceRow, c dispatch.LinkCall) dispatch.LinkAnswer {
 		a := h.Serve(ctx, row, workspacelink.Call{Name: c.Call, Channel: c.Channel, Body: c.Body, Wait: c.Wait, Limit: c.Limit, Cursor: c.Cursor})

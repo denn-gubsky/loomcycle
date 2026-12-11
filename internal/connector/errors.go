@@ -771,3 +771,28 @@ type OntologySchemeTreeRefusal struct {
 }
 
 func (e *OntologySchemeTreeRefusal) Error() string { return e.Message }
+
+// The codes a refused placements call carries (Connector.OntologyPlacements,
+// OntologyPlacementsRefusal.Code): HTTP's codes for POST /v1/_ontology/placements. A
+// change the call could not make is not a refusal: it is that change's outcome.
+const (
+	// PlacementsInvalid — no scheme, no changes, or more than 500 (HTTP 400).
+	PlacementsInvalid = "invalid_request"
+	// PlacementsForbidden — a caller that is not an operator off the run plane (nor a
+	// run granted statement_methods: rule), that may not read the ontology document,
+	// or holds no tenant scope (HTTP 403).
+	PlacementsForbidden = "forbidden"
+	// PlacementsSchemeNotFound — no scheme of that name in a confirmed ontology (HTTP 404).
+	PlacementsSchemeNotFound = "scheme_not_found"
+	// PlacementsUnavailable — no SQL Memory, or an ontology that could not be read
+	// completely; retry (HTTP 503).
+	PlacementsUnavailable = "ontology_unavailable"
+)
+
+// OntologyPlacementsRefusal is a placements call refused as a whole: Code and why.
+type OntologyPlacementsRefusal struct {
+	Code    string
+	Message string
+}
+
+func (e *OntologyPlacementsRefusal) Error() string { return e.Message }

@@ -94,6 +94,9 @@ type ProviderResolver interface {
 
 // Server holds dependencies and serves HTTP requests.
 type Server struct {
+	// bearerBlocks caches the sources the failed-bearer throttle blocked
+	// (bearer_throttle.go).
+	bearerBlocks bearerBlocks
 	// cfgHolder holds the current *Config behind an atomic pointer (RFC CK): every
 	// read goes through the s.cfg() accessor, so a runtime reload (POST
 	// /v1/_config/reload) can swap the whole config in one atomic Store and every
@@ -554,6 +557,9 @@ type Server struct {
 	// within fluidLimits (RFC HM Amendment 3); nil skips every reaction.
 	fluidTrees  fluidTreeWriter
 	fluidLimits fluid.Limits
+	// fluidTiles serves the tiles of surfaces' maps (RFC HR §6); nil while
+	// workspace.surface.map_tiles is unset.
+	fluidTiles *fluidTiles
 	// frameCreds keeps a page frame capability's resolved credential for
 	// at most 30 s (RFC HI §1).
 	frameCreds exposureFrameCache
@@ -3787,6 +3793,10 @@ func (s *Server) ontologyPlanRoutes(mux *http.ServeMux) *http.ServeMux {
 	// of the tenant's vocabulary: gated as the rollback is and carved out of the member
 	// path; the connector checks the caller again.
 	mux.Handle("POST /v1/_ontology/schemes/move", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologySchemeMove))))
+	// RFC HU P3: add, remove and move documents' placements under a scheme's concepts in
+	// bulk. The operator's ruling on the tenant's documents: gated as a write and carved
+	// out of the member path; the connector checks the caller again.
+	mux.Handle("POST /v1/_ontology/placements", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologyPlacements))))
 	return mux
 }
 
@@ -5625,6 +5635,7 @@ func replayTranscript(events []store.Event) []providers.Message {
 					IsError:     pe.IsError,
 					Images:      storedToolImages(ev.Payload),
 					NotCaptured: storedNotCaptured(ev.Payload),
+					Untrusted:   storedUntrusted(ev.Payload),
 				})
 			}
 			// Don't flush pendingToolResults yet — multiple tools at the
@@ -6239,6 +6250,11 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		if err == nil && !ev.ContentNotRetained && len(ev.ToolImages) > 0 {
 			payload = withToolImages(payload, ev.ToolImages)
 		}
+		// Stored or fetched content keeps its label beside the raw text, so
+		// a rebuilt conversation fences it for the model as the live run did.
+		if err == nil && !ev.ContentNotRetained && ev.UntrustedResult != "" {
+			payload = withUntrustedMark(payload, ev.UntrustedResult)
+		}
 		if err == nil {
 			if err := s.store.AppendEvent(ctx, runID, string(ev.Type), payload); err != nil {
 				slog.Error("store: AppendEvent failed", "run_id", runID, "type", ev.Type, "err", err)
@@ -6600,7 +6616,11 @@ func (s *Server) runAgentToolChild(ctx context.Context, name, prompt, defID stri
 	hold := &childHold{name: name, parentEmit: tools.EventEmitter(ctx)}
 	out, state, runID, err := s.runSubRun(ctx, name, "", prompt, defID, nil, nil, false, false, hold)
 	status := string(store.RunCompleted)
-	if err != nil {
+	var cut *builtin.ChildCutError
+	switch {
+	case errors.As(err, &cut):
+		status = string(store.RunCancelled)
+	case err != nil:
 		status = string(store.RunFailed)
 	}
 	out, err = s.subagentStop(ctx, name, runID, status, out, err)
@@ -6745,6 +6765,13 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 		return out, res.State, prep.RunID, &builtin.ChildCappedError{
 			Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID, Output: out, State: res.State,
 		}
+	}
+	if res.StopReason == builtin.ChildStatusMaxTokens {
+		// Recorded completed, but the provider cut its answer at the model's
+		// output limit: an empty or half answer handed back as a result read
+		// as a success. Its parent is told it was cancelled, with what it
+		// wrote before the cut beside the error.
+		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: out, State: res.State}
 	}
 	return out, res.State, prep.RunID, nil
 }

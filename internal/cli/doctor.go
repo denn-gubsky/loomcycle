@@ -124,6 +124,12 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// A hand-set secret short enough to guess (ruling R10, A-7). A WARN, not
+	// a FAIL: refusing would stop existing installs on upgrade.
+	for _, name := range cfg.ShortAuthSecrets() {
+		r.warn("Secret length", fmt.Sprintf("%s is shorter than %d characters, which can be guessed on a server others can reach. Use a minted token: `openssl rand -hex 32`", name, config.MinHandSetSecretLen))
+	}
+
 	checkTokenPepper(r, cfg, legacySet || principals > 0)
 
 	providers := providerListFromConfig(cfg)
@@ -398,6 +404,9 @@ type configForDoctor interface {
 	// DeclaredPrincipals counts the config `principals:`, inert ones included;
 	// any at all turns authentication on.
 	DeclaredPrincipals() int
+	// ShortAuthSecrets names each hand-set bearer secret under 32 characters
+	// (config.Config.ShortAuthSecrets): names only, never a value.
+	ShortAuthSecrets() []string
 	// LoginPrincipals counts the declared principals that can log in (their
 	// token_env set in this environment).
 	LoginPrincipals() int

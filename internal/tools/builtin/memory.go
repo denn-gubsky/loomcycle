@@ -696,6 +696,11 @@ func (m *Memory) Execute(ctx context.Context, raw json.RawMessage) (tools.Result
 			"Send the arguments as one JSON object matching the tool's input schema."), nil
 	}
 
+	// A no_delete mode (tool_modes) holds here too, not only at the run's
+	// dispatcher, as Document's does. Before anything runs.
+	if refused := memoryModeRefusal(ctx, in); refused != nil {
+		return *refused, nil
+	}
 	// RFC AA SQL Memory ops resolve scope through resolveSqlScope (their own
 	// {agent,user,run} gate keyed off SqlMemPolicy), NOT the k/v resolveScope
 	// — which is gated on memory_scopes and rejects `run`. Dispatch them

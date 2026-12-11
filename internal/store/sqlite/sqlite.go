@@ -51,6 +51,10 @@ type Store struct {
 	// writeGate admits one write transaction (beginWrite) of this process at a
 	// time; see write_txn.go.
 	writeGate chan struct{}
+
+	// channelOrder keeps channel delivery order equal to commit order; see
+	// channel_order.go.
+	channelOrder sync.RWMutex
 }
 
 // Open opens (or creates) a SQLite database at path and applies the schema.
@@ -5364,6 +5368,8 @@ func (s *Store) MemoryCursorReleaseByOwner(ctx context.Context, owner string) (i
 // scheduler schedules a Bus.Notify(channel) at visible_at so
 // long-poll subscribers wake on time.
 func (s *Store) ChannelPublish(ctx context.Context, msg store.ChannelMessage, maxMessages int) (string, int, error) {
+	s.channelOrder.RLock()
+	defer s.channelOrder.RUnlock()
 	now := time.Now()
 	msg.ID = store.MintChannelMessageID(now)
 	msg.PublishedAt = now
@@ -5501,6 +5507,8 @@ func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, sc
 	if count <= 0 {
 		count = 1
 	}
+	s.channelOrder.RLock()
+	defer s.channelOrder.RUnlock()
 	now := time.Now()
 	nowNs := now.UnixNano()
 	heldNs := store.ChannelHeldVisibleAt().UnixNano()
@@ -5756,7 +5764,7 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 		}
 	}
 
-	now := time.Now().UnixNano()
+	now := s.channelReadBound()
 	var (
 		rows  *sql.Rows
 		qErr  error
@@ -5991,7 +5999,7 @@ func ownLayerFromStart(ctx context.Context, q interface {
 // now; see store.ChannelStore.
 func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID string) (string, error) {
 	own, shared := store.ChannelReadTenants(tenantID, scope)
-	now := time.Now().UnixNano()
+	now := s.channelReadBound()
 	var (
 		id        string
 		visibleAt int64

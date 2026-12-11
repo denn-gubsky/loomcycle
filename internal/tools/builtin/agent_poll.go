@@ -255,6 +255,7 @@ func (a *AgentTool) runBackgroundChild(cctx context.Context, bg *tools.Backgroun
 	})
 	out, state, _, timedOut, err := a.runChildBounded(childCtx, e.timeoutMs, e.name, e.prompt, e.defID)
 	var capped *ChildCappedError
+	var cut *ChildCutError
 	switch {
 	case timedOut:
 		finish(tools.ChildTimeout, tools.ChildResult{Error: ChildTimedOutMessage(e.name, e.timeoutMs, runID), Status: "timeout"})
@@ -262,6 +263,10 @@ func (a *AgentTool) runBackgroundChild(cctx context.Context, bg *tools.Backgroun
 		// It ended on its own, at its iteration limit: failed, with its last
 		// answer kept beside the error.
 		finish(tools.ChildFailed, tools.ChildResult{Error: capped.Error(), Output: capped.Output, Structured: capped.State, Status: ChildStatusMaxIterations})
+	case errors.As(err, &cut):
+		// Its answer was cut at the output limit: cancelled, with what it
+		// wrote before the cut kept beside the error.
+		finish(tools.ChildCancelled, tools.ChildResult{Error: cut.Error(), Output: cut.Output, Structured: cut.State, Status: ChildStatusMaxTokens})
 	case err != nil && bg.Interrupted(runID) != nil:
 		finish(tools.ChildCancelled, tools.ChildResult{Error: err.Error()})
 	case err != nil:

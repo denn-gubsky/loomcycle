@@ -383,7 +383,7 @@ func postFrame(t *testing.T, url, sessionID, payload string) (*http.Response, []
 func TestHTTPSessionStore_CreateAndGet(t *testing.T) {
 	store := NewHTTPSessionStore(time.Minute)
 	sess := NewSession()
-	id := store.Create(sess)
+	id := store.Create("", sess)
 	if id == "" {
 		t.Fatal("Create returned empty ID")
 	}
@@ -408,7 +408,7 @@ func TestHTTPSessionStore_GetUnknown(t *testing.T) {
 
 func TestHTTPSessionStore_ExpiredOnGet(t *testing.T) {
 	store := NewHTTPSessionStore(time.Millisecond)
-	id := store.Create(NewSession())
+	id := store.Create("", NewSession())
 	time.Sleep(5 * time.Millisecond)
 	if _, ok := store.Get(id); ok {
 		t.Error("Get returned ok=true for expired session (TTL elapsed)")
@@ -422,7 +422,7 @@ func TestHTTPSessionStore_ExpiredOnGet(t *testing.T) {
 
 func TestHTTPSessionStore_GetExtendsTTL(t *testing.T) {
 	store := NewHTTPSessionStore(100 * time.Millisecond)
-	id := store.Create(NewSession())
+	id := store.Create("", NewSession())
 	// Get just before expiry — should succeed AND reset the clock.
 	time.Sleep(70 * time.Millisecond)
 	if _, ok := store.Get(id); !ok {
@@ -438,7 +438,7 @@ func TestHTTPSessionStore_GetExtendsTTL(t *testing.T) {
 
 func TestHTTPSessionStore_DeleteIsIdempotent(t *testing.T) {
 	store := NewHTTPSessionStore(time.Minute)
-	id := store.Create(NewSession())
+	id := store.Create("", NewSession())
 	store.Delete(id)
 	store.Delete(id)        // second delete should not panic
 	store.Delete("missing") // unknown ID should not panic
@@ -449,8 +449,8 @@ func TestHTTPSessionStore_DeleteIsIdempotent(t *testing.T) {
 
 func TestHTTPSessionStore_Sweep(t *testing.T) {
 	store := NewHTTPSessionStore(time.Millisecond)
-	id1 := store.Create(NewSession())
-	id2 := store.Create(NewSession())
+	id1 := store.Create("", NewSession())
+	id2 := store.Create("", NewSession())
 	time.Sleep(5 * time.Millisecond)
 	n := store.Sweep()
 	if n != 2 {
@@ -860,6 +860,10 @@ func (m *httpMockConnector) MoveOntologyScheme(context.Context, connector.MoveOn
 
 func (m *httpMockConnector) OntologySchemeTree(context.Context, connector.OntologySchemeTreeRequest) (connector.OntologySchemeTreeResult, error) {
 	return connector.OntologySchemeTreeResult{}, nil
+}
+
+func (m *httpMockConnector) OntologyPlacements(context.Context, connector.OntologyPlacementsRequest) (connector.OntologyPlacementsResult, error) {
+	return connector.OntologyPlacementsResult{}, nil
 }
 
 func (m *httpMockConnector) CreateOntologySchemeDocument(context.Context, connector.CreateOntologySchemeDocumentRequest) (connector.CreateOntologySchemeDocumentResult, error) {

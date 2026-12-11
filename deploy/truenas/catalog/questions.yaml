@@ -52,12 +52,13 @@ questions:
   # ── Secrets (private: UI-masked; written to container env, never a yaml layer) ─
   - variable: auth_token
     label: Auth token (LOOMCYCLE_AUTH_TOKEN)
-    description: The bearer for every /v1/* endpoint + the Web UI login. Generate with `openssl rand -hex 32`.
+    description: The bearer for every /v1/* endpoint + the Web UI login. At least 32 characters; generate with `openssl rand -hex 32`.
     group: Secrets
     schema:
       type: string
       required: true
       private: true
+      min_length: 32
   - variable: token_pepper
     label: Operator-token pepper
     description: Legacy (LOOMCYCLE_OPERATOR_TOKEN_PEPPER) — leave empty on a new install; the pepper is derived from the secret key. An existing install keeps its value until the boot log reports no token row left under it, then clears it.
@@ -441,6 +442,12 @@ questions:
           - variable: LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES
             label: LOOMCYCLE_HTTP_MAX_RESPONSE_BYTES
             description: 'The most response body one HTTP call may ask for with max_bytes (and one WebFetch call with max_raw_bytes, never below WebFetch''s own 2 MiB). A call that does not ask still gets 256 KiB, so raising this costs no agent context. At most 64 MiB; a bad value refuses the boot (default 256 KiB). (example: 8388608)'
+            schema:
+              type: string
+              default: ""
+          - variable: LOOMCYCLE_HTTP_USER_AGENT
+            label: LOOMCYCLE_HTTP_USER_AGENT
+            description: 'The User-Agent that HTTP, WebFetch, File transfers and WebSearch send when a request names none. Default loomcycle/<version> (+project URL), which tells every fetched site the version; set this to hide it. Replaces the default whole; a CR, LF or other control character refuses the boot. (example: my-agent/1.0)'
             schema:
               type: string
               default: ""
