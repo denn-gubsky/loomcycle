@@ -502,6 +502,14 @@ type StorageConfig struct {
 	// migrations transparently. Env: LOOMCYCLE_PG_AUTOMIGRATE=1.
 	PgAutoMigrate bool `yaml:"pg_automigrate"`
 
+	// DeletedRetentionDays is how long a deleted document or chunk stays
+	// restorable before the retention sweep removes it for good (RFC HW §3.4).
+	// 1 to 365; unset means 30. Zero is refused, not read as "keep forever"
+	// or "remove at once": keeping deleted data forever is what the window
+	// exists to prevent, and an immediate removal is the operator's
+	// delete_document purge:true. Read through DeletedRetention.
+	DeletedRetentionDays *int `yaml:"deleted_retention_days"`
+
 	// --- RFC AA SQL Memory (Phase 1, sqlite-only) ---
 	//
 	// The per-scope databases are a SEPARATE store from the main loomcycle
