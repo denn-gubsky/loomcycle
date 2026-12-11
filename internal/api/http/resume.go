@@ -1794,7 +1794,7 @@ func (s *Server) awaitChildResult(ctx context.Context, index int, name, childRun
 		}
 		if child.StopReason == builtin.ChildStatusMaxTokens {
 			return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: false, Error: builtin.ChildCutMessage(name, childRunID),
-				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: builtin.ChildStatusMaxTokens}
+				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: tools.ChildCancelled}
 		}
 		return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: true,
 			Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID}

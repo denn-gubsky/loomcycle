@@ -345,8 +345,9 @@ func ChildCappedMessage(name string, limit int, runID string) string {
 }
 
 // ChildStatusMaxTokens is the stop reason of a child whose answer the provider
-// cut at the model's output limit (max_tokens), and its status on a
-// parallel_spawn row and a poll row.
+// cut at the model's output limit (max_tokens), and its status on a poll row
+// (whose state is cancelled). A parallel_spawn row has no state, so its
+// status is cancelled and the stop reason is named in its error.
 const ChildStatusMaxTokens = "max_tokens"
 
 // ChildCutError is a child run whose answer the provider cut at the model's
@@ -1292,7 +1293,7 @@ func (a *AgentTool) executeParallelSpawn(ctx context.Context, in agentInput) (to
 			} else if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: capped.Error(), Output: capped.Output, State: capped.State, RunID: childRunID, Status: ChildStatusMaxIterations}
 			} else if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
-				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: cut.Error(), Output: cut.Output, State: cut.State, RunID: childRunID, Status: ChildStatusMaxTokens}
+				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: cut.Error(), Output: cut.Output, State: cut.State, RunID: childRunID, Status: tools.ChildCancelled}
 			} else if err != nil {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: err.Error(), RunID: childRunID}
 			} else {
