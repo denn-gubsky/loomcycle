@@ -293,6 +293,7 @@ export const agentDefRegistry: DefRegistry = {
     scopeList("A2A server cards", "a2a_server_card_def_scopes", "Lets the agent publish agent-to-agent server cards."),
     scopeList("A2A agents", "a2a_agent_def_scopes", "Lets the agent register agent-to-agent peers."),
     scopeList("Volume defs", "volume_def_scopes", "Lets the agent define filesystem volumes."),
+    scopeList("Design systems", "design_def_scopes", "Lets the agent write the tenant's stored FluidUI design systems: named:<design> or any. Any agent may use a stored design."),
     { key: "allow_overrides", label: "Allow per-run overrides", group: "capabilities", type: "bool",
       hint: "Off: every run uses this definition as written. A request that sets its own model, effort, limits, sampling or hooks is refused, whoever sends it.",
       unsetMeans: "allowed" },

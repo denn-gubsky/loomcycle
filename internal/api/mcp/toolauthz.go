@@ -158,6 +158,11 @@ var tenantConfinableTools = map[string]bool{
 	// substrate:tenant by name (toolScope): a route says where a tenant's
 	// workspaces may send data, which is its operators' call, not a member's.
 	"egressroutedef": true,
+	// designsystemdef (RFC HM Amendment 4): the tool stamps the tenant from
+	// the run identity and reads another tenant's version as not found. It
+	// needs substrate:tenant by name (toolScope): the tenant's brand is its
+	// operators' to write.
+	"designsystemdef": true,
 	// outboundwebhookdef (RFC HX P1): the tool stamps the tenant from the
 	// principal and opaque-404s another tenant's version. substrate:tenant
 	// by name (toolScope): a definition says where a credential is sent.
@@ -546,6 +551,7 @@ var mcpToolTwins = map[string]mcpToolTwin{
 	"clientdef":          {Method: "POST", Path: "/v1/_clientdef"},
 	"egressroutedef":     {Method: "POST", Path: "/v1/_egressroutedef"},
 	"outboundwebhookdef": {Method: "POST", Path: "/v1/_outboundwebhookdef"},
+	"designsystemdef":    {Method: "POST", Path: "/v1/_designsystemdef"},
 	"operatortokendef":   {Method: "POST", Path: "/v1/_operatortokendef"},
 	"credentialdef":      {Method: "POST", Path: "/v1/_credentialdef"},
 	"crypto":             {Method: "POST", Path: "/v1/_crypto"},
@@ -624,6 +630,7 @@ var mcpOpsInBody = map[string]string{
 	"clientdef":          defFamilyOps,
 	"egressroutedef":     defFamilyOps,
 	"outboundwebhookdef": defFamilyOps,
+	"designsystemdef":    defFamilyOps,
 }
 
 const defFamilyOps = "one route; the definition operation asks author, retire or read of the definition each op names"
