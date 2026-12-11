@@ -328,6 +328,13 @@ recency. Per-scope size is already capped per write by the quota — the budget
 bounds the total. An in-use scope (an in-flight op or open transaction) is never
 evicted; the next sweep catches it once idle.
 
+**What GC keeps.** GC drops a scope whole, its documents with it. So it never
+drops the `tenant` scope, which every user and agent of the tenant shares, or a
+scope that holds documents: on sqlite a scope with a `.doc.db` file, on postgres
+a scope with a document schema or document tables. It drops only scopes that
+hold SQL tables alone. The size budget neither drops nor counts the scopes GC
+keeps. Each sweep logs how many scopes it kept.
+
 > **GC is lossy — opt in deliberately.** A dropped scope's tables are gone; an
 > agent or user that returns *after* the TTL starts empty. Set the TTL generously
 > (days/weeks) so "idle past the TTL" reliably means "abandoned." Last-use is

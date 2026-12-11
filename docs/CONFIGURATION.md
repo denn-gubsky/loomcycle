@@ -4207,7 +4207,7 @@ The embedder's batch size and call timeout are `memory.embedder.batch_size` (def
 
 ### SQL Memory
 
-Overrides of the `storage:` SQL Memory settings (the variable wins; see [which one wins](#when-a-setting-is-in-both-the-environment-and-the-yaml)); see [SQL_MEMORY.md](SQL_MEMORY.md). The directory of the sqlite files, the query guardrails (row and byte caps, statement and transaction timeouts, open-transaction caps, savepoint depth), the collection cadence and the snapshot scope cap have no variable: each is a `storage: sqlmem_*` yaml key with a default.
+Overrides of the `storage:` SQL Memory settings (the variable wins; see [which one wins](#when-a-setting-is-in-both-the-environment-and-the-yaml)); see [SQL_MEMORY.md](SQL_MEMORY.md). The directory of the sqlite files, the query guardrails (row and byte caps, statement and transaction timeouts, open-transaction caps, savepoint depth), the collection cadence and the snapshot scope cap have no variable: each is a `storage: sqlmem_*` yaml key with a default. A raw Document `query_chunks` `sql` statement is stopped at 5 s, below the statement timeout: on SQLite a scope has one connection, and a long statement holds up every Document op of the scope.
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -4215,8 +4215,8 @@ Overrides of the `storage:` SQL Memory settings (the variable wins; see [which o
 | `LOOMCYCLE_SQLMEM_PG_DSN` | — | Separate database DSN for the Postgres tier (required with a Postgres store). A secret: never interpolated into config. |
 | `LOOMCYCLE_SQLMEM_QUOTA_BYTES` | `0` | Size cap of one scope file; an agent's `sql_quota_bytes` overrides it. `0` = none. |
 | `LOOMCYCLE_SQLMEM_AUDIT_MODE` | `full` | `full` records the redacted statement in the audit; `metadata` records only op, scope and row counts. |
-| `LOOMCYCLE_SQLMEM_SCOPE_TTL_MS` | `0` | Drops agent and user scopes idle this long (checked hourly). Off by default: it deletes data. |
-| `LOOMCYCLE_SQLMEM_TOTAL_MAX_BYTES` | `0` | When all durable scopes together exceed this, the largest idle ones are dropped. Off by default: it deletes data. |
+| `LOOMCYCLE_SQLMEM_SCOPE_TTL_MS` | `0` | Drops agent and user scopes idle this long (checked hourly). It never drops the tenant scope or a scope that holds documents. Off by default: it deletes data. |
+| `LOOMCYCLE_SQLMEM_TOTAL_MAX_BYTES` | `0` | When the durable scopes GC may drop together exceed this, the largest idle ones are dropped. The tenant scope and the scopes that hold documents are neither dropped nor counted. Off by default: it deletes data. |
 | `LOOMCYCLE_SQLMEM_SHARED_SCHEMAS` | — | Postgres tier: comma-separated read-only schemas added to every scope's `search_path`. Visible to every tenant. |
 | `LOOMCYCLE_SQLMEM_DEFINE_IN_RUNS` | off | Enforce the `define` permission (CREATE, ALTER, DROP) inside runs too, so a member's run cannot change the tenant scope's tables. Off a run (MCP, the SQL Memory routes) it is always enforced. |
 

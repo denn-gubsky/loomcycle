@@ -989,25 +989,51 @@ func (b *postgresBackend) touchScope(key ScopeKey) error {
 	return err
 }
 
-// sweepStale drops every durable scope whose meta last_used is before cutoff.
-// The role is derived from the schema (sqlmem_s_<h> -> sqlmem_r_<h>) and both are
-// re-validated against pgIdentRe before any DDL.
+// pgGCKeepExpr is a SQL expression, true for a scope GC keeps (F-8): the tenant
+// scope, a scope with a document plane, a scope whose document tables still lie
+// in its agent schema (from before the planes split), and a scope the registry
+// does not name, whose kind cannot be shown. A scope is dropped whole, so
+// dropping one with documents removed them. schemaCol is the agent schema's
+// column, r the joined scope_registry row; the query binds the doc and agent
+// schema prefixes as $2 and $3.
+func pgGCKeepExpr(schemaCol string) string {
+	return `(r.scope IS NULL OR r.scope = 'tenant'
+	OR EXISTS (SELECT 1 FROM pg_catalog.pg_namespace kn WHERE kn.nspname = $2 || substr(` + schemaCol + `, length($3) + 1))
+	OR EXISTS (SELECT 1 FROM pg_catalog.pg_tables kt WHERE kt.schemaname = ` + schemaCol + ` AND kt.tablename IN ('documents', 'chunks')))`
+}
+
+// sweepStale drops every durable scope whose meta last_used is before cutoff,
+// except the scopes GC keeps (pgGCKeepExpr). The role is derived from the schema
+// (sqlmem_s_<h> -> sqlmem_r_<h>) and both are re-validated against pgIdentRe
+// before any DDL.
 func (b *postgresBackend) sweepStale(cutoff time.Time) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	rows, err := b.admin.QueryContext(ctx,
-		`SELECT schema_name FROM sqlmem_meta.scope_access WHERE last_used < $1`, cutoff)
+		// #nosec G202 -- pgGCKeepExpr takes a column name written in this file, no input
+		`SELECT a.schema_name, `+pgGCKeepExpr("a.schema_name")+`
+		   FROM sqlmem_meta.scope_access a
+		   LEFT JOIN sqlmem_meta.scope_registry r ON r.schema_name = a.schema_name
+		  WHERE a.last_used < $1`, cutoff, pgDocSchemaPrefix, pgAgentSchemaPrefix)
 	if err != nil {
 		return 0, err
 	}
 	var schemas []string
+	var kept int
 	for rows.Next() {
 		var s string
-		if rows.Scan(&s) == nil {
-			schemas = append(schemas, s)
+		var keep bool
+		if rows.Scan(&s, &keep) != nil {
+			continue
 		}
+		if keep {
+			kept++
+			continue
+		}
+		schemas = append(schemas, s)
 	}
 	rows.Close()
+	logGCKept("ttl", kept)
 	var dropped int
 	for _, schema := range schemas {
 		role := pgAgentRolePrefix + strings.TrimPrefix(schema, pgAgentSchemaPrefix)
@@ -1043,14 +1069,18 @@ func (b *postgresBackend) sweepBudget(budget int64) (int, error) {
 	defer cancel()
 	// A scope's size is both planes'; the doc plane's schema is the agent one's
 	// with the doc prefix (pgDocPair).
+	// The scopes GC keeps (pgGCKeepExpr) are neither dropped nor counted: the
+	// budget bounds what GC may drop, so a large document store cannot push
+	// every SQL-only scope out.
 	rows, err := b.admin.QueryContext(ctx,
-		`SELECT r.schema_name, COALESCE(SUM(pg_total_relation_size(c.oid)), 0)
+		// #nosec G202 -- pgGCKeepExpr takes a column name written in this file, no input
+		`SELECT r.schema_name, COALESCE(SUM(pg_total_relation_size(c.oid)), 0), `+pgGCKeepExpr("r.schema_name")+`
 		   FROM sqlmem_meta.scope_registry r
 		   JOIN pg_catalog.pg_namespace n
 		     ON n.nspname IN (r.schema_name, $2 || substr(r.schema_name, length($3) + 1))
 		   LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relkind IN ('r','m','p')
 		  WHERE r.scope <> $1
-		  GROUP BY r.schema_name`, runScope, pgDocSchemaPrefix, pgAgentSchemaPrefix)
+		  GROUP BY r.schema_name, r.scope`, runScope, pgDocSchemaPrefix, pgAgentSchemaPrefix)
 	if err != nil {
 		return 0, err
 	}
@@ -1060,11 +1090,17 @@ func (b *postgresBackend) sweepBudget(budget int64) (int, error) {
 	}
 	var scopes []scopeSize
 	var total int64
+	var kept int
 	for rows.Next() {
 		var s scopeSize
-		if err := rows.Scan(&s.schema, &s.size); err != nil {
+		var keep bool
+		if err := rows.Scan(&s.schema, &s.size, &keep); err != nil {
 			rows.Close()
 			return 0, err
+		}
+		if keep {
+			kept++
+			continue
 		}
 		scopes = append(scopes, s)
 		total += s.size
@@ -1073,6 +1109,7 @@ func (b *postgresBackend) sweepBudget(budget int64) (int, error) {
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	logGCKept("size", kept)
 	if total <= budget {
 		return 0, nil
 	}
