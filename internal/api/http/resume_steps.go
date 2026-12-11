@@ -938,6 +938,7 @@ func (r *resumeAttempt) armResident() {
 	if rc != nil {
 		// Its parent's op=cancel stops its current turn, as it did live.
 		r.runOpts.ArmTurnCancel = s.armTurnCancel(run.ID)
+		r.runOpts.OnTurnEnd = rc.setTurnStop
 		if startParked {
 			rc.parked(time.Now())
 		} else {
