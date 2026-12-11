@@ -17,9 +17,12 @@ import (
 // chosen format, and before anything could log a secret: the exact values of
 // secret-named env vars present at startup are masked in every line.
 //
-// Assumption: secrets resolved later at run time (a $cred: value, a tenant's
-// provider-key override) are registered on the HTTP server's own redactor,
-// not this one, so they are NOT scrubbed from log lines yet.
+// Secrets resolved later at run time (a $cred: value, a tenant's
+// provider-key override) reach this redactor too, through secretSink, which
+// registers each value on both this and the HTTP server's redactor. This one
+// has no view of which runs are live, so past its bound
+// (redact.DefaultDynamicCap) the oldest value leaves it even while a run holds
+// it; the server's redactor keeps it for what is persisted.
 //
 // It returns the log redactor, so the boot can add secrets it reads later
 // that are never in the environment (the collector headers file).

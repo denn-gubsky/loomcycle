@@ -45,7 +45,7 @@ const (
 // ungrouped one SELECTs an empty string — a fixed shape whatever the group_by.
 var UsageCanonicalDims = []UsageDimension{
 	UsageByTenant, UsageByUser, UsageByProvider, UsageByModel, UsageBySource, UsageByPurpose,
-	UsageByTier, UsageByUserTier, UsageByAgent, UsageByClass,
+	UsageByTier, UsageByUserTier, UsageByAgent, UsageByClass, UsageByFunctionKey,
 }
 
 // UsageDimNames is the comma-joined list of the whitelisted dimensions, in
@@ -85,6 +85,8 @@ func UsageDimColumn(d UsageDimension) (expr string, ok bool) {
 		return "agent_id", true
 	case UsageByClass:
 		return usageClassExpr(), true
+	case UsageByFunctionKey:
+		return "function_key", true
 	}
 	return "", false
 }
@@ -198,7 +200,7 @@ func BuildUsageReportQuery(q UsageQuery, d UsageSQLDialect) (string, []any, erro
 	}
 
 	inner := `SELECT tenant_id, COALESCE(user_id,'') AS user_id, provider, model, credential_source, purpose,
-			tier, user_tier, COALESCE(agent_id,'') AS agent_id,
+			tier, user_tier, COALESCE(agent_id,'') AS agent_id, function_key,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			COALESCE(cost,0) AS cost, COALESCE(cost_currency,'') AS cost_currency,
 			1 AS call_count, CASE WHEN cost IS NULL THEN 1 ELSE 0 END AS unpriced_calls,
@@ -216,7 +218,7 @@ func BuildUsageReportQuery(q UsageQuery, d UsageSQLDialect) (string, []any, erro
 		inner += `
 		UNION ALL
 		SELECT tenant_id, user_id, provider, model, credential_source, purpose,
-			tier, user_tier, '' AS agent_id,
+			tier, user_tier, '' AS agent_id, function_key,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars, period_start AS t
 		FROM usage_archive` + where("period_start", from)
@@ -314,6 +316,8 @@ func usageDimField(a *UsageAggregate, d UsageDimension) *string {
 		return &a.AgentID
 	case UsageByClass:
 		return &a.Class
+	case UsageByFunctionKey:
+		return &a.FunctionKey
 	}
 	return nil
 }
@@ -498,6 +502,11 @@ func ParseUsageQuery(p UsageParams, detailSince time.Time) (UsageQuery, error) {
 			q.Filters = map[UsageDimension][]string{}
 		}
 		q.Filters[d] = append(q.Filters[d], clean...)
+	}
+	for _, k := range q.Filters[UsageByFunctionKey] {
+		if len(k) > UsageFunctionKeyMaxLen {
+			return q, fmt.Errorf("function_key filter value exceeds %d bytes", UsageFunctionKeyMaxLen)
+		}
 	}
 	if cs := q.Filters[UsageByClass]; len(cs) > 0 {
 		for _, c := range cs {

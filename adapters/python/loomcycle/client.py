@@ -388,7 +388,7 @@ class LoomcycleClient:
     ) -> Mapping[str, Any]:
         """Aggregated token-usage + cost report (RFC AV). Group by any of
         ``tenant``/``user``/``provider``/``model``/``source``/``purpose``/
-        ``tier``/``user_tier``/``agent``/``class`` over an optional RFC3339
+        ``tier``/``user_tier``/``agent``/``class``/``function_key`` over an optional RFC3339
         window (``from_time``/``to_time``); group by ``source`` for the
         operator-vs-tenant split, by ``purpose`` or ``class`` to see what the
         background calls cost. ``bucket`` (``hour``/``day``/``week``/``month``,
@@ -448,6 +448,7 @@ class LoomcycleClient:
                     "period": r.period,
                     "other": r.other,
                     "input_chars": r.input_chars,
+                    "function_key": r.function_key,
                 }
                 for r in resp.rows
             ],
@@ -1288,6 +1289,19 @@ class LoomcycleClient:
         credential whose ``allowed_urls`` cover the route's URL. Mirror of
         :meth:`agent_def`; same error contract."""
         return await self._dispatch_substrate("EgressRouteDef", input)
+
+    async def design_system_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Invoke the DesignSystemDef tool — this tenant's stored FluidUI
+        design systems (RFC HM Amendment 4), which every agent of the tenant
+        may name as a surface's ``design.system``. Versioned like
+        :meth:`skill_def`: ``create`` (``name``, ``design`` — a whole design
+        object), ``fork`` (``name``, optional ``parent_def_id`` / ``design``),
+        ``get`` (``def_id``), ``list`` (optional ``name``), ``retire``
+        (``def_id``, ``retired``), ``promote`` (``def_id``) and ``check``
+        (``design``: validate and resolve without storing). Tenant operators
+        only (``substrate:tenant``). Mirror of :meth:`agent_def`; same error
+        contract."""
+        return await self._dispatch_substrate("DesignSystemDef", input)
 
     async def team_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
         """Invoke the TeamDef substrate tool — agent-team workflow graphs

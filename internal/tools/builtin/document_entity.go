@@ -572,9 +572,9 @@ func (d *Document) listFacts(ctx context.Context, key sqlmem.ScopeKey, in docInp
 	                m.valid_at, m.invalid_at, m.created_at, m.expired_at, m.class, m.origin, m.confidence,
 	                m.session_id, m.run_id, m.event_seq, m.natural_key, coalesce(m.source_quote, ''), coalesce(m.subject, ''),
 	                m.judged_at, coalesce(m.judge_reason, ''), coalesce(m.judged_by, '')
-	           FROM chunks c JOIN chunk_memory_meta m ON m.chunk_id = c.id`
+	           FROM chunks c JOIN chunk_memory_meta m ON m.chunk_id = c.id WHERE c.deleted_at IS NULL`
 	if len(where) > 0 {
-		stmt += " WHERE " + strings.Join(where, " AND ")
+		stmt += " AND " + strings.Join(where, " AND ")
 	}
 	// Over-fetch by one to detect truncation without a second COUNT round trip.
 	stmt += " ORDER BY m.created_at DESC LIMIT ?"
@@ -984,7 +984,7 @@ func (d *Document) supersedeChunk(ctx context.Context, key sqlmem.ScopeKey, in d
 	// with nothing replacing it, which reads as "we forgot this" rather than "this
 	// was corrected".
 	for _, id := range []string{in.ID, in.SupersedesID} {
-		res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE id = ?`, id)
+		res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?`, id)
 		if err != nil {
 			return errFrom("supersede_chunk: lookup: "+err.Error(), err), nil
 		}

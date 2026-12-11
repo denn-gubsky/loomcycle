@@ -74,7 +74,7 @@ func TestHandleMemory_TenantIsolation(t *testing.T) {
 	}
 
 	// PUT key "secret" under principal tenant A.
-	put := httptest.NewRequest("PUT", "/v1/_memory/scopes/user/alice/keys/secret", strings.NewReader(`{"value":"a-only"}`))
+	put := newLocalRequest("PUT", "/v1/_memory/scopes/user/alice/keys/secret", strings.NewReader(`{"value":"a-only"}`))
 	setKeyPath(put)
 	putRec := httptest.NewRecorder()
 	s.handlePutMemoryEntry(putRec, withTenant(put, "tenant-a"))
@@ -83,7 +83,7 @@ func TestHandleMemory_TenantIsolation(t *testing.T) {
 	}
 
 	// GET under principal tenant B → 404 (cross-tenant read is opaque).
-	getB := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys/secret", nil)
+	getB := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys/secret", nil)
 	setKeyPath(getB)
 	recB := httptest.NewRecorder()
 	s.handleGetMemoryEntry(recB, withTenant(getB, "tenant-b"))
@@ -92,7 +92,7 @@ func TestHandleMemory_TenantIsolation(t *testing.T) {
 	}
 
 	// GET under principal tenant A → the row.
-	getA := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys/secret", nil)
+	getA := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys/secret", nil)
 	setKeyPath(getA)
 	recA := httptest.NewRecorder()
 	s.handleGetMemoryEntry(recA, withTenant(getA, "tenant-a"))
@@ -128,7 +128,7 @@ func TestHandleMemory_TenantOperatorConfined(t *testing.T) {
 		}))
 	}
 	// List carol's keys AND try to escape confinement via ?tenant=other.
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/carol/keys?tenant=other", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/user/carol/keys?tenant=other", nil)
 	req.SetPathValue("scope", "user")
 	req.SetPathValue("scope_id", "carol")
 	rec := httptest.NewRecorder()
@@ -174,7 +174,7 @@ func TestHandleMemory_AdminMayFocusAnotherTenant(t *testing.T) {
 		}))
 	}
 	list := func(query string) string {
-		req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/carol/keys"+query, nil)
+		req := newLocalRequest("GET", "/v1/_memory/scopes/user/carol/keys"+query, nil)
 		req.SetPathValue("scope", "user")
 		req.SetPathValue("scope_id", "carol")
 		rec := httptest.NewRecorder()
@@ -219,7 +219,7 @@ func TestHandleMemory_TenantScope(t *testing.T) {
 		}))
 	}
 	// Browse via a placeholder scope_id — the handler drops it and reads "".
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/tenant/-/keys", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/tenant/-/keys", nil)
 	req.SetPathValue("scope", "tenant")
 	req.SetPathValue("scope_id", "-")
 	rec := httptest.NewRecorder()
@@ -240,7 +240,7 @@ func TestHandleMemory_TenantScope(t *testing.T) {
 func TestHandleListMemoryScopes_ReturnsConstantSet(t *testing.T) {
 	s := memoryAdminFixture(t)
 	rec := httptest.NewRecorder()
-	s.handleListMemoryScopes(rec, httptest.NewRequest("GET", "/v1/_memory/scopes", nil))
+	s.handleListMemoryScopes(rec, newLocalRequest("GET", "/v1/_memory/scopes", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -265,7 +265,7 @@ func TestHandleListMemoryScopes_ReturnsConstantSet(t *testing.T) {
 
 func TestHandleListMemoryScopeIDs_FiltersByScope(t *testing.T) {
 	s := memoryAdminFixture(t)
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/user", nil)
 	req.SetPathValue("scope", "user")
 	rec := httptest.NewRecorder()
 	s.handleListMemoryScopeIDs(rec, req)
@@ -295,7 +295,7 @@ func TestHandleListMemoryScopeIDs_RejectsUnknownScope(t *testing.T) {
 	s := memoryAdminFixture(t)
 	// "bogus" is not one of the admin-browse scopes (agent/user/tenant). ("tenant"
 	// used to be the rejection example here, before it became a valid admin scope.)
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/bogus", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/bogus", nil)
 	req.SetPathValue("scope", "bogus")
 	rec := httptest.NewRecorder()
 	s.handleListMemoryScopeIDs(rec, req)
@@ -306,7 +306,7 @@ func TestHandleListMemoryScopeIDs_RejectsUnknownScope(t *testing.T) {
 
 func TestHandleListMemoryEntries_ReturnsKeysAndValues(t *testing.T) {
 	s := memoryAdminFixture(t)
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys", nil)
 	req.SetPathValue("scope", "user")
 	req.SetPathValue("scope_id", "alice")
 	rec := httptest.NewRecorder()
@@ -342,7 +342,7 @@ func TestHandleListMemoryEntries_EmbeddingMetadataOptInGracefulWithoutVectors(t 
 	s := memoryAdminFixture(t)
 
 	// Default: no metadata requested, no metadata returned.
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys", nil)
 	req.SetPathValue("scope", "user")
 	req.SetPathValue("scope_id", "alice")
 	rec := httptest.NewRecorder()
@@ -357,7 +357,7 @@ func TestHandleListMemoryEntries_EmbeddingMetadataOptInGracefulWithoutVectors(t 
 
 	// Opt-in on a non-vector store: still 200, entries intact, metadata
 	// omitted (SupportsVectors()==false short-circuits the enrichment).
-	req2 := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys?include_embedding_metadata=true", nil)
+	req2 := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys?include_embedding_metadata=true", nil)
 	req2.SetPathValue("scope", "user")
 	req2.SetPathValue("scope_id", "alice")
 	rec2 := httptest.NewRecorder()
@@ -379,7 +379,7 @@ func TestHandleListMemoryEntries_EmbeddingMetadataOptInGracefulWithoutVectors(t 
 
 func TestHandleListMemoryEntries_PrefixFilter(t *testing.T) {
 	s := memoryAdminFixture(t)
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys?prefix=voi", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys?prefix=voi", nil)
 	req.SetPathValue("scope", "user")
 	req.SetPathValue("scope_id", "alice")
 	rec := httptest.NewRecorder()
@@ -397,7 +397,7 @@ func TestHandleListMemoryEntries_PrefixFilter(t *testing.T) {
 // listEntriesPage lists alice's user keys with the given query string.
 func listEntriesPage(t *testing.T, s *Server, query string) memoryEntriesResponse {
 	t.Helper()
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys?"+query, nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys?"+query, nil)
 	req.SetPathValue("scope", "user")
 	req.SetPathValue("scope_id", "alice")
 	rec := httptest.NewRecorder()
@@ -478,7 +478,7 @@ func TestHandleListMemoryEntries_AfterAFullLastPageIsNotTruncated(t *testing.T) 
 
 func TestHandleGetMemoryEntry_RoundTrip(t *testing.T) {
 	s := memoryAdminFixture(t)
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/agent/qa-agent/keys/warnings", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/agent/qa-agent/keys/warnings", nil)
 	req.SetPathValue("scope", "agent")
 	req.SetPathValue("scope_id", "qa-agent")
 	req.SetPathValue("key", "warnings")
@@ -510,7 +510,7 @@ func TestHandleGetMemoryEntry_MultiSegmentKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	s.Mux().ServeHTTP(rec, httptest.NewRequest(
+	s.Mux().ServeHTTP(rec, newLocalRequest(
 		"GET", "/v1/_memory/scopes/agent/qa-agent/keys/events/2026-05-09T10:00", nil,
 	))
 	if rec.Code != http.StatusOK {
@@ -527,7 +527,7 @@ func TestHandleGetMemoryEntry_MultiSegmentKey(t *testing.T) {
 
 func TestHandleGetMemoryEntry_NotFound(t *testing.T) {
 	s := memoryAdminFixture(t)
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/agent/qa-agent/keys/missing", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/agent/qa-agent/keys/missing", nil)
 	req.SetPathValue("scope", "agent")
 	req.SetPathValue("scope_id", "qa-agent")
 	req.SetPathValue("key", "missing")
@@ -548,7 +548,7 @@ func TestHandlePutMemoryEntry_CreatesAndOverwrites(t *testing.T) {
 
 	body1 := `{"value": {"role": "manager"}}`
 	rec := httptest.NewRecorder()
-	s.Mux().ServeHTTP(rec, httptest.NewRequest(
+	s.Mux().ServeHTTP(rec, newLocalRequest(
 		"PUT", "/v1/_memory/scopes/user/charlie/keys/profile",
 		strings.NewReader(body1),
 	))
@@ -569,7 +569,7 @@ func TestHandlePutMemoryEntry_CreatesAndOverwrites(t *testing.T) {
 	// Overwrite.
 	body2 := `{"value": {"role": "director"}}`
 	rec2 := httptest.NewRecorder()
-	s.Mux().ServeHTTP(rec2, httptest.NewRequest(
+	s.Mux().ServeHTTP(rec2, newLocalRequest(
 		"PUT", "/v1/_memory/scopes/user/charlie/keys/profile",
 		strings.NewReader(body2),
 	))
@@ -588,7 +588,7 @@ func TestHandlePutMemoryEntry_RejectsInvalidScope(t *testing.T) {
 	s := memoryAdminFixture(t)
 	body := `{"value": "x"}`
 	rec := httptest.NewRecorder()
-	s.Mux().ServeHTTP(rec, httptest.NewRequest(
+	s.Mux().ServeHTTP(rec, newLocalRequest(
 		"PUT", "/v1/_memory/scopes/system/x/keys/y",
 		strings.NewReader(body),
 	))
@@ -601,7 +601,7 @@ func TestHandlePutMemoryEntry_RejectsInvalidScope(t *testing.T) {
 func TestHandlePutMemoryEntry_RejectsMissingValue(t *testing.T) {
 	s := memoryAdminFixture(t)
 	rec := httptest.NewRecorder()
-	s.Mux().ServeHTTP(rec, httptest.NewRequest(
+	s.Mux().ServeHTTP(rec, newLocalRequest(
 		"PUT", "/v1/_memory/scopes/user/alice/keys/voice",
 		strings.NewReader(`{}`),
 	))
@@ -614,7 +614,7 @@ func TestHandlePutMemoryEntry_RejectsMissingValue(t *testing.T) {
 func TestHandleDeleteMemoryEntry_RemovesRow(t *testing.T) {
 	s := memoryAdminFixture(t)
 	rec := httptest.NewRecorder()
-	s.Mux().ServeHTTP(rec, httptest.NewRequest(
+	s.Mux().ServeHTTP(rec, newLocalRequest(
 		"DELETE", "/v1/_memory/scopes/user/alice/keys/voice", nil,
 	))
 	if rec.Code != http.StatusNoContent {
@@ -631,7 +631,7 @@ func TestHandleDeleteMemoryEntry_RemovesRow(t *testing.T) {
 func TestHandleDeleteMemoryEntry_IdempotentMissingRow(t *testing.T) {
 	s := memoryAdminFixture(t)
 	rec := httptest.NewRecorder()
-	s.Mux().ServeHTTP(rec, httptest.NewRequest(
+	s.Mux().ServeHTTP(rec, newLocalRequest(
 		"DELETE", "/v1/_memory/scopes/user/alice/keys/nonexistent", nil,
 	))
 	if rec.Code != http.StatusNoContent {
@@ -673,7 +673,7 @@ func memoryAdminAuthedFixture(t *testing.T) *Server {
 // any memory row.
 func TestHandlePutMemoryEntry_RequiresBearer(t *testing.T) {
 	s := memoryAdminAuthedFixture(t)
-	req := httptest.NewRequest("PUT", "/v1/_memory/scopes/user/alice/keys/voice",
+	req := newLocalRequest("PUT", "/v1/_memory/scopes/user/alice/keys/voice",
 		strings.NewReader(`{"value":"x"}`))
 	req.Header.Set("Content-Type", "application/json")
 	// no Authorization header
@@ -688,7 +688,7 @@ func TestHandlePutMemoryEntry_RequiresBearer(t *testing.T) {
 // the DELETE route.
 func TestHandleDeleteMemoryEntry_RequiresBearer(t *testing.T) {
 	s := memoryAdminAuthedFixture(t)
-	req := httptest.NewRequest("DELETE", "/v1/_memory/scopes/user/alice/keys/voice", nil)
+	req := newLocalRequest("DELETE", "/v1/_memory/scopes/user/alice/keys/voice", nil)
 	// no Authorization header
 	rec := httptest.NewRecorder()
 	s.Mux().ServeHTTP(rec, req)
@@ -707,7 +707,7 @@ func TestHandleListMemoryEntries_StoreUnavailable(t *testing.T) {
 		hookDispatcher: hooks.NewDispatcher(hookReg, nil),
 		sem:            concurrency.New(8, 16, 30000),
 	}
-	req := httptest.NewRequest("GET", "/v1/_memory/scopes/user/alice/keys", nil)
+	req := newLocalRequest("GET", "/v1/_memory/scopes/user/alice/keys", nil)
 	req.SetPathValue("scope", "user")
 	req.SetPathValue("scope_id", "alice")
 	rec := httptest.NewRecorder()

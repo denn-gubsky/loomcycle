@@ -107,3 +107,22 @@ func TestSummarizeCallTimings_PercentilesPerModel(t *testing.T) {
 		t.Errorf("b = %+v, want only a duration", b)
 	}
 }
+
+// TestParseUsageQuery_FunctionKeyFilterBoundedLikeTheField — a function_key
+// filter value is accepted up to the length the field itself may have and
+// refused past it (RFC HZ); a group_by function_key is a known dimension.
+func TestParseUsageQuery_FunctionKeyFilterBoundedLikeTheField(t *testing.T) {
+	q, err := ParseUsageQuery(UsageParams{GroupBy: []string{"function_key"},
+		Filters: map[string][]string{"function_key": {strings.Repeat("k", UsageFunctionKeyMaxLen)}}}, time.Time{})
+	if err != nil {
+		t.Fatalf("a key of %d bytes: %v", UsageFunctionKeyMaxLen, err)
+	}
+	if len(q.GroupBy) != 1 || q.GroupBy[0] != UsageByFunctionKey || len(q.Filters[UsageByFunctionKey]) != 1 {
+		t.Errorf("parsed = %+v", q)
+	}
+	_, err = ParseUsageQuery(UsageParams{Filters: map[string][]string{
+		"function_key": {"app:project:alpha", strings.Repeat("k", UsageFunctionKeyMaxLen+1)}}}, time.Time{})
+	if err == nil || !strings.Contains(err.Error(), "function_key") {
+		t.Errorf("a key of %d bytes = %v, want refused naming function_key", UsageFunctionKeyMaxLen+1, err)
+	}
+}

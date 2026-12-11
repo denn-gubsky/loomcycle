@@ -58,8 +58,11 @@ var retagSteps = []renameStep{
 
 // steps is the job's kind's steps.
 func (j *ontologyJob) steps() []renameStep {
-	if j.Kind == ontologyJobKindConceptRetag {
+	switch j.Kind {
+	case ontologyJobKindConceptRetag:
 		return retagSteps
+	case ontologyJobKindConceptMerge:
+		return conceptMergeSteps()
 	}
 	return renameSteps
 }

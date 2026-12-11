@@ -474,8 +474,8 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		row.RunID, nilIfEmpty(row.SessionID), row.TenantID, nilIfEmpty(row.UserID),
 		nilIfEmpty(row.AgentID), nilIfEmpty(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -483,7 +483,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		costArg, nilIfEmpty(row.CostCurrency), ts.UnixNano(),
 		nilIfZeroMs(row.DurationMs), nilIfZeroMs(row.TTFTMs), nilIfZeroMs(row.LoadMs),
 		nilIfZeroMs(row.PrefillMs), nilIfZeroMs(row.DecodeMs), nilIfZeroMs(row.QueueMs),
-		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier,
+		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
 	)
 	return err
 }
@@ -541,7 +541,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key
 		 FROM token_usage WHERE run_id = ? ORDER BY iteration ASC, id ASC`,
 		runID,
 	)
@@ -562,7 +562,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens,
 			&cost, &costCurrency, &tsNano,
 			&dur, &ttft, &load, &prefill, &decode, &queue,
-			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier,
+			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier, &r.FunctionKey,
 		); err != nil {
 			return nil, err
 		}
@@ -927,7 +927,7 @@ func (s *Store) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.Us
 		var period int64
 		if err := rows.Scan(
 			&a.TenantID, &a.UserID, &a.Provider, &a.Model, &a.CredentialSource, &a.Purpose,
-			&a.Tier, &a.UserTier, &a.AgentID, &a.Class,
+			&a.Tier, &a.UserTier, &a.AgentID, &a.Class, &a.FunctionKey,
 			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens,
 			&a.Cost, &a.CallCount, &a.UnpricedCalls, &a.AudioSeconds, &a.InputChars, &a.Currency, &period,
 		); err != nil {
@@ -1003,16 +1003,16 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier,
+		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars)
-		SELECT (ts/?)*? AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier,
+		SELECT (ts/?)*? AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key,
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars)
 		FROM token_usage WHERE ts < ?
-		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier
-		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier) DO UPDATE SET
+		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key
+		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key) DO UPDATE SET
 			input_tokens          = input_tokens + excluded.input_tokens,
 			output_tokens         = output_tokens + excluded.output_tokens,
 			cache_creation_tokens = cache_creation_tokens + excluded.cache_creation_tokens,

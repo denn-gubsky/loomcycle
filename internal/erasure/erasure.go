@@ -285,7 +285,8 @@ func retainedBoundSubjects(n int) string {
 	return fmt.Sprintf("%d subject(s) in the tenant's documents were bound to this principal. The "+
 		"binding is cleared (subject_bindings) and the subjects are kept, listed in bound_subjects: an "+
 		"erasure never deletes a subject, because that deletes every statement and fact the tenant holds "+
-		"about it. Deleting one is the operator's call — delete_document on it, which announces the "+
+		"about it. Deleting one is the operator's call — delete_document on it with purge: true, which "+
+		"removes it at once (without purge it is kept deleted for the retention window) and announces the "+
 		"removal on memory/subjects.", n)
 }
 

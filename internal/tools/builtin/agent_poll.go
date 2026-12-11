@@ -266,7 +266,7 @@ func (a *AgentTool) runBackgroundChild(cctx context.Context, bg *tools.Backgroun
 	case errors.As(err, &cut):
 		// Its answer was cut at the output limit: cancelled, with what it
 		// wrote before the cut kept beside the error.
-		finish(tools.ChildCancelled, tools.ChildResult{Error: cut.Error(), Output: cut.Output, Structured: cut.State, Status: ChildStatusMaxTokens})
+		finish(tools.ChildCancelled, tools.ChildResult{Error: cut.Error(), Output: cut.Output, Structured: cut.State, Status: cut.Reason()})
 	case err != nil && bg.Interrupted(runID) != nil:
 		finish(tools.ChildCancelled, tools.ChildResult{Error: err.Error()})
 	case err != nil:
@@ -480,11 +480,16 @@ func (a *AgentTool) residentRow(ctx context.Context, v tools.ChildView) pollRow 
 	}
 	out, state, err := a.PollChild(ctx, v.RunID, 0)
 	var capped *ChildCappedError
+	var cut *ChildCutError
 	switch {
 	case errors.As(err, &capped):
 		// Its run ended at its iteration limit: failed, its answer kept, as a
 		// spawned child's row reads.
 		r.State, r.Error, r.Status, r.Output = tools.ChildFailed, capped.Error(), ChildStatusMaxIterations, capped.Output
+	case errors.As(err, &cut):
+		// Its last turn was cut at the output limit: cancelled, what it wrote
+		// kept, as a spawned child's row reads. The child is still open.
+		r.State, r.Error, r.Status, r.Output = tools.ChildCancelled, cut.Error(), cut.Reason(), cut.Output
 	case err != nil:
 		// Closed or reaped: its run was ended for it.
 		r.State, r.Error = tools.ChildCancelled, err.Error()
@@ -560,9 +565,12 @@ func (a *AgentTool) cancelChildren(ctx context.Context, in agentInput) (tools.Re
 			}
 			out, state, err := a.CancelChild(ctx, v.RunID)
 			var capped *ChildCappedError
+			var cut *ChildCutError
 			switch {
 			case errors.As(err, &capped):
 				rows[i].State, rows[i].Error, rows[i].Status, rows[i].Output = tools.ChildFailed, capped.Error(), ChildStatusMaxIterations, capped.Output
+			case errors.As(err, &cut):
+				rows[i].State, rows[i].Error, rows[i].Status, rows[i].Output = tools.ChildCancelled, cut.Error(), cut.Reason(), cut.Output
 			case err != nil:
 				rows[i].State, rows[i].Error = tools.ChildCancelled, err.Error()
 			case state == "awaiting_input":

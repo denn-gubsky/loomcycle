@@ -259,7 +259,7 @@ func (d *Document) isTopLevelChunk(ctx context.Context, key sqlmem.ScopeKey, row
 	if row.ParentID == "" {
 		return false, nil
 	}
-	res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE id = ? AND root_chunk_id = ? LIMIT 1`, []any{row.DocumentID, row.ParentID})
+	res, err := d.sqlRead(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ? AND root_chunk_id = ? LIMIT 1`, []any{row.DocumentID, row.ParentID})
 	if err != nil {
 		return false, err
 	}

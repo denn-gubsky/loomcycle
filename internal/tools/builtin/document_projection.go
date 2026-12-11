@@ -673,7 +673,7 @@ func (d *Document) existingChunkIDs(ctx context.Context, key sqlmem.ScopeKey, id
 	out := make(map[string]bool, len(ids))
 	for start := 0; start < len(ids); start += projectionReadBatch {
 		ph, args := inPlaceholders(ids[start:min(start+projectionReadBatch, len(ids))])
-		res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE id IN (`+ph+`)`, args...)
+		res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err
 		}

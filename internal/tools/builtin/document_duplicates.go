@@ -442,8 +442,8 @@ func (d *Document) loadDuplicateDocs(ctx context.Context, key sqlmem.ScopeKey, m
 	for _, batch := range batchesOf(ids, copyBatch) {
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
 		err := d.copyRows(ctx, key, `SELECT dd.id, dd.title, dd.root_chunk_id, COALESCE(c.type, ''), dd.created_at, COALESCE(c.title, '')
-			FROM documents dd LEFT JOIN chunks c ON c.id = dd.root_chunk_id
-			WHERE dd.id IN (`+ph+`) AND dd.`+notMoving, "dd.id", anySlice(batch), func(_ []string, r []any) error {
+			FROM documents dd LEFT JOIN chunks c ON c.deleted_at IS NULL AND c.id = dd.root_chunk_id
+			WHERE dd.deleted_at IS NULL AND dd.id IN (`+ph+`) AND dd.`+notMoving, "dd.id", anySlice(batch), func(_ []string, r []any) error {
 			x := &dupDoc{id: asStr(r[0]), title: asStr(r[1]), rootID: asStr(r[2]), typ: asStr(r[3]), rootTitle: asStr(r[5])}
 			x.createdAt, _ = asInt64(r[4])
 			x.titleKey, x.marked = duplicateTitleKey(x.title)
@@ -475,7 +475,7 @@ func (d *Document) loadDuplicateDocs(ctx context.Context, key sqlmem.ScopeKey, m
 	chunks := map[string][]snapshotChunk{}
 	for _, batch := range batchesOf(ids, copyBatch) {
 		ph := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		err := d.copyRows(ctx, key, `SELECT id, document_id, COALESCE(parent_id, ''), position FROM chunks WHERE document_id IN (`+ph+`)`,
+		err := d.copyRows(ctx, key, `SELECT id, document_id, COALESCE(parent_id, ''), position FROM chunks WHERE chunks.deleted_at IS NULL AND document_id IN (`+ph+`)`,
 			"document_id, position, id", anySlice(batch), func(_ []string, r []any) error {
 				c := snapshotChunk{id: asStr(r[0]), docID: asStr(r[1]), parentID: asStr(r[2]), position: asInt(r[3])}
 				chunks[c.docID] = append(chunks[c.docID], c)

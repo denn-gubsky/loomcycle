@@ -435,6 +435,10 @@ export const registry: Catalog = {
   "agentdef.volume_def_scopes.hint": "Дозволяє агенту визначати томи файлової системи.",
   "agentdef.volume_def_scopes.placeholder": "область…",
   "agentdef.volume_def_scopes.unsetMeans": "немає дозволу — можливість заборонено",
+  "agentdef.design_def_scopes.label": "Дизайн-системи",
+  "agentdef.design_def_scopes.hint": "Дозволяє агенту змінювати збережені дизайн-системи FluidUI орендаря: named:<дизайн> або any. Користуватися збереженим дизайном може будь-який агент.",
+  "agentdef.design_def_scopes.placeholder": "область…",
+  "agentdef.design_def_scopes.unsetMeans": "немає дозволу — можливість заборонено",
   "agentdef.allow_overrides.label": "Дозволити перевизначення для запуску",
   "agentdef.allow_overrides.hint":
     "Вимкнено: кожен запуск використовує це визначення як є. Запит, що задає власну модель, глибину міркувань, ліміти, параметри генерації чи хуки, відхиляється, хоч би хто його надіслав.",
@@ -530,6 +534,11 @@ export const registry: Catalog = {
     "Що запуски агента можуть робити з твердженнями документів: rule (зв’язок знайшов його код), extractor (зв’язок знайшла модель, якою він керує) і judge — лише для агента code-js; link одразу приймає його зв’язки link_chunks у тенанті замість подання їх на перевірку; remember дозволяє викликати Document remember. Субагент має лише методи власного визначення.",
   "agentdef.statement_methods.placeholder": "rule",
   "agentdef.statement_methods.unsetMeans": "немає",
+  "agentdef.spawn.label": "Може запускати",
+  "agentdef.spawn.hint":
+    "Яких агентів може запускати інструмент Agent цього агента: імена або шаблони (chat/*), запис -шаблон забороняє. Кожен агент обмежений власним списком, а не списком батька.",
+  "agentdef.spawn.placeholder": "chat/*",
+  "agentdef.spawn.unsetMeans": "будь-якого агента",
   "agentdef.history_scope.label": "Історія",
   "agentdef.history_scope.hint":
     "Які минулі чати агент може переглядати, шукати й анотувати. Порожньо — інструмент History заборонено.",

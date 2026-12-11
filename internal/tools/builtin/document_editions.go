@@ -161,7 +161,7 @@ type editionPart struct {
 func (d *Document) currentParts(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID, rootID string, at int64, withBodies bool) ([]editionPart, error) {
 	res, err := d.query(ctx, key, `SELECT id, COALESCE(parent_id, ''), title, COALESCE(anchor, ''), COALESCE(stable_id, ''),
 		COALESCE(type, ''), COALESCE(status, ''), position
-		FROM chunks WHERE document_id = ? AND id <> ? AND (invalid_at IS NULL OR invalid_at > ?)
+		FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND id <> ? AND (invalid_at IS NULL OR invalid_at > ?)
 		ORDER BY position, created_at, id`, docID, rootID, at)
 	if err != nil {
 		return nil, err
@@ -257,7 +257,7 @@ func (d *Document) documentByWorkKey(ctx context.Context, key sqlmem.ScopeKey, w
 	for _, k := range tries {
 		for _, col := range []string{"work_key", "identity_key"} {
 			res, err := d.query(ctx, key, `SELECT d.id, d.root_chunk_id, COALESCE(d.status, '') FROM documents d
-				JOIN chunks c ON c.id = d.root_chunk_id WHERE c.`+col+` = ? LIMIT 1`, k)
+				JOIN chunks c ON c.deleted_at IS NULL AND c.id = d.root_chunk_id WHERE d.deleted_at IS NULL AND c.`+col+` = ? LIMIT 1`, k)
 			if err != nil {
 				return "", "", "", err
 			}
@@ -414,7 +414,7 @@ func (d *Document) resolveAnchor(ctx context.Context, key sqlmem.ScopeKey, mscop
 			at = *in.AsOf
 		}
 		res, err := d.query(ctx, key, `SELECT id FROM chunks
-			WHERE document_id = ? AND (anchor = ? OR stable_id = ?)
+			WHERE chunks.deleted_at IS NULL AND document_id = ? AND (anchor = ? OR stable_id = ?)
 			  AND (valid_at IS NULL OR valid_at <= ?) AND (invalid_at IS NULL OR invalid_at > ?)
 			ORDER BY CASE WHEN anchor = ? THEN 0 ELSE 1 END, valid_at DESC LIMIT 1`, docID, a, a, at, at, a)
 		if err != nil {
@@ -578,7 +578,7 @@ func (d *Document) reimportMD(ctx context.Context, key sqlmem.ScopeKey, mscope s
 		if r, ok := lockDoc(docID); !ok {
 			return r, nil
 		}
-		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ?`, docID)
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, docID)
 		if err != nil {
 			return errFrom("import_md: "+err.Error(), err), nil
 		}
@@ -685,7 +685,7 @@ func (d *Document) reimportMD(ctx context.Context, key sqlmem.ScopeKey, mscope s
 	// Filling in an older edition behind a newer one (splitting the intervals) is
 	// not supported, so it is refused rather than half done.
 	fl, err := d.query(ctx, key, `SELECT MAX(valid_at) FROM chunks
-		WHERE document_id = ? AND id <> ? AND (invalid_at IS NULL OR invalid_at > ?)`, docID, rootID, time.Now().UnixNano())
+		WHERE chunks.deleted_at IS NULL AND document_id = ? AND id <> ? AND (invalid_at IS NULL OR invalid_at > ?)`, docID, rootID, time.Now().UnixNano())
 	if err != nil {
 		return errFrom("import_md: "+err.Error(), err), nil
 	}
@@ -735,7 +735,7 @@ func (d *Document) reimportMD(ctx context.Context, key sqlmem.ScopeKey, mscope s
 	newBody := map[string]string{}
 	var toClose []string
 	pend, err := d.query(ctx, key, `SELECT e.from_id, e.to_id FROM chunk_edges e
-		JOIN chunks n ON n.id = e.from_id JOIN chunks o ON o.id = e.to_id
+		JOIN chunks n ON n.deleted_at IS NULL AND n.id = e.from_id JOIN chunks o ON o.deleted_at IS NULL AND o.id = e.to_id
 		WHERE e.kind = 'supersedes' AND n.document_id = ? AND o.document_id = ?
 		  AND (n.invalid_at IS NULL OR n.invalid_at > ?) AND (o.invalid_at IS NULL OR o.invalid_at > ?)`,
 		docID, docID, edition, edition)
@@ -765,7 +765,7 @@ func (d *Document) reimportMD(ctx context.Context, key sqlmem.ScopeKey, mscope s
 	// stable ids already given out in this document: a new part does not take one
 	// that names another part's text.
 	stables := map[string]bool{}
-	sres, err := d.query(ctx, key, `SELECT DISTINCT stable_id FROM chunks WHERE document_id = ? AND stable_id IS NOT NULL`, docID)
+	sres, err := d.query(ctx, key, `SELECT DISTINCT stable_id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND stable_id IS NOT NULL`, docID)
 	if err != nil {
 		return errFrom("import_md: "+err.Error(), err), nil
 	}
@@ -933,7 +933,7 @@ func (d *Document) reimportMD(ctx context.Context, key sqlmem.ScopeKey, mscope s
 // refused exactly as one that does not exist, so the refusal says nothing about
 // which documents the scope holds.
 func (d *Document) amendingRoot(ctx context.Context, key sqlmem.ScopeKey, acl *docACL, docID string) (string, *tools.Result, error) {
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, docID)
 	if err != nil {
 		return "", nil, err
 	}

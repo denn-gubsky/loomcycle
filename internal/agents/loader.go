@@ -130,6 +130,10 @@ type Agent struct {
 	// gate. Closed set: "named:<volume-name>" / "any". Empty =
 	// default-deny. No "self" (volumes have no agent identity).
 	VolumeDefScopes []string
+	// DesignDefScopes is the DesignSystemDef-tool capability gate (RFC HM
+	// Amendment 4 §A4.9). Closed set: "named:<design-name>" / "any". Empty =
+	// default-deny for writes.
+	DesignDefScopes []string
 	// AllowOverrides: false refuses every per-run override of this agent
 	// (see config.AgentDef.AllowOverrides). nil = allowed.
 	AllowOverrides *bool
@@ -558,6 +562,7 @@ type frontmatter struct {
 	Channels              AgentChannelACL            `yaml:"channels"`
 	AgentDefScopes        []string                   `yaml:"agent_def_scopes"`
 	VolumeDefScopes       []string                   `yaml:"volume_def_scopes"`
+	DesignDefScopes       []string                   `yaml:"design_def_scopes"`
 	AllowOverrides        *bool                      `yaml:"allow_overrides"`
 	EphemeralVolumes      string                     `yaml:"ephemeral_volumes"`
 	Retention             string                     `yaml:"retention"`
@@ -651,6 +656,7 @@ func parseAgent(raw []byte) (*Agent, error) {
 	a.Channels = fm.Channels
 	a.AgentDefScopes = fm.AgentDefScopes
 	a.VolumeDefScopes = fm.VolumeDefScopes
+	a.DesignDefScopes = fm.DesignDefScopes
 	a.AllowOverrides = fm.AllowOverrides
 	a.EphemeralVolumes = fm.EphemeralVolumes
 	a.Retention = fm.Retention

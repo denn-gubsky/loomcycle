@@ -140,7 +140,7 @@ func SourceSpansFor(ctx context.Context, sm *sqlmem.Manager, tenantID string,
 		`FROM chunk_memory_meta m ` +
 		`LEFT JOIN chunk_edges src ON src.id = (SELECT e.id FROM chunk_edges e WHERE e.from_id = m.chunk_id AND e.kind = 'derived_from' ` +
 		`ORDER BY e.created_at DESC, e.id DESC LIMIT 1) ` +
-		`LEFT JOIN chunks sc ON sc.id = src.to_id ` +
+		`LEFT JOIN chunks sc ON sc.deleted_at IS NULL AND sc.id = src.to_id ` +
 		`WHERE m.natural_key IN (` +
 		strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",") + `)`
 	res, err := sm.Query(ctx, key, sm.Rebind(stmt), keys)

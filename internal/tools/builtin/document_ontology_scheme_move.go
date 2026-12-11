@@ -267,7 +267,7 @@ func (d *Document) schemeMoveRows(ctx context.Context, key sqlmem.ScopeKey, read
 	}
 	// Inline, the main document must still be read whole: the reader, the plan and a
 	// release read it in one query, which the SQL row cap would cut.
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE (document_id = ? OR document_id = ?) AND id <> ?`,
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND (document_id = ? OR document_id = ?) AND id <> ?`,
 		read.DocumentID, mv.from, mv.fromParent)
 	if err != nil {
 		return planReadErr(err)
@@ -518,7 +518,7 @@ func (d *Document) createSchemeMoveTarget(ctx context.Context, key sqlmem.ScopeK
 // dropSchemeMoveTarget deletes the document a failed move created. Best effort: an
 // empty document left behind holds nothing and nothing names it.
 func (d *Document) dropSchemeMoveTarget(ctx context.Context, docID string) {
-	res, err := d.execOpResult(context.WithoutCancel(ctx), map[string]any{"op": "delete_document", "scope": "tenant", "id": docID})
+	res, err := d.execOpResult(withHardRemoval(context.WithoutCancel(ctx)), map[string]any{"op": "delete_document", "scope": "tenant", "id": docID})
 	if err != nil || res.IsError {
 		slog.WarnContext(ctx, "move_scheme: the document a failed move created could not be deleted", "document_id", docID)
 	}

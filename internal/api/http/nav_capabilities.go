@@ -52,6 +52,9 @@ var navSurfaces = []navSurface{
 	{ID: "channels", Method: "GET", Path: "/v1/_channels"},
 	{ID: "schedules", Method: "GET", Path: "/v1/_schedules/list-all"},
 	{ID: "teams", Method: "GET", Path: "/v1/_teamdef/names"},
+	// The tenant's stored design systems (RFC HM Amendment 4): carved out of
+	// the member path, so a member's answer is no.
+	{ID: "designs", Method: "POST", Path: "/v1/_designsystemdef"},
 	{ID: "interrupts", Method: "GET", Path: "/v1/users/{subject}/interrupts"},
 	{ID: "memory", Method: "GET", Path: "/v1/_memory/scopes"},
 	{ID: "snapshots", Method: "GET", Path: "/v1/_snapshots"},

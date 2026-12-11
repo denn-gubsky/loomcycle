@@ -66,9 +66,10 @@ for the next `send`), `running`, `completed`, `failed`, `interrupted` or
 
 ## Limits
 
-- Sub-agents nest at most 3 levels below the top-level run; deeper calls are
-  refused with `max sub-agent recursion depth (3) reached` — do the work
-  yourself.
+- Sub-agents nest at most N levels below the top-level run, where N is the
+  configured limit (`LOOMCYCLE_MAX_AGENT_DEPTH`, default 5); a call from an
+  agent at depth N is refused with `max sub-agent recursion depth (N)
+  reached` — do the work yourself.
 - `parallel_spawn` takes at most 32 entries per call. Split larger batches.
 - A run may keep only a limited number of resident sub-agents open at once;
   close one to open another.

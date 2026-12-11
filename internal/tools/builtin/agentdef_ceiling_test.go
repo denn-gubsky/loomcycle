@@ -213,6 +213,14 @@ func ceilingCases() []ceilingCase {
 				})
 			},
 			wider: `{"volume_def_scopes":["any"]}`, within: `{"volume_def_scopes":["named:scratch"]}`},
+		// RFC HM A4 §A4.9: an author grants a design it may write itself, never more.
+		{field: "design_def_scopes",
+			policy: func(ctx context.Context) context.Context {
+				return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+					rp.DesignDef = tools.DesignDefPolicyValue{Scopes: []string{"named:acme"}}
+				})
+			},
+			wider: `{"design_def_scopes":["any"]}`, within: `{"design_def_scopes":["named:acme"]}`},
 		{field: "skills",
 			policy: func(ctx context.Context) context.Context {
 				return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {

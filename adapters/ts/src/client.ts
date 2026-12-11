@@ -346,6 +346,7 @@ import type {
   AppClientEntry,
   ClientDefInput,
   EgressRouteDefInput,
+  DesignSystemDefInput,
   ClientDefListResponse,
   ClientDefNamesResponse,
   ClientDefRecord,
@@ -2162,7 +2163,8 @@ export class LoomcycleClient {
   }
 
   /** Aggregated token-usage + cost report (RFC AV). Group by any of
-   *  tenant/user/provider/model/source/purpose/tier/user_tier/agent/class over
+   *  tenant/user/provider/model/source/purpose/tier/user_tier/agent/class/
+   *  function_key over
    *  an optional time window, split into periods with `bucket`;
    *  group by `source` for the operator-vs-tenant split, by `purpose` to see
    *  what OCR and speech-to-text cost (a row's `audio_seconds` is the audio its
@@ -4192,6 +4194,34 @@ export class LoomcycleClient {
     opts?: { signal?: AbortSignal },
   ): Promise<SubstrateToolResponse> {
     return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_egressroutedef", input, opts);
+  }
+
+  // ---- Stored design systems (RFC HM Amendment 4) ----
+
+  /** Invoke the DesignSystemDef tool over HTTP: this tenant's own FluidUI
+   *  design systems, which every agent of the tenant may name as a surface's
+   *  `design.system`. Tenant operators only (`substrate:tenant`); the runtime
+   *  stamps the caller's tenant and reads another tenant's version as not
+   *  found.
+   *
+   *  - `create` — `{op, name, design, description?, promote?}`; promoted by
+   *    default. The design is held to the checks a built-in is, contrast
+   *    included.
+   *  - `fork` — `{op, name, parent_def_id?, design?, promote?}`; not promoted
+   *    by default.
+   *  - `get` — `{op, def_id}`, a {@link DesignSystemDefRecord} with its design.
+   *  - `list` — `{op, name?}`: a design's versions, or every design name as
+   *    {@link DesignSystemDefNameSummary}.
+   *  - `retire` / `promote` — `{op, def_id, retired?}`.
+   *  - `check` — `{op, design, name?}`: validate and resolve without storing.
+   *
+   *  Raises {@link SubstrateToolRefusedError} on a refusal (a built-in's name,
+   *  a design under the contrast floor, a token out of range). */
+  async designSystemDef(
+    input: DesignSystemDefInput,
+    opts?: { signal?: AbortSignal },
+  ): Promise<SubstrateToolResponse> {
+    return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_designsystemdef", input, opts);
   }
 
   // ---- App clients (RFC FL ClientDef) ----

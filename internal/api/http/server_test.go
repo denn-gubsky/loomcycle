@@ -259,7 +259,7 @@ func TestHealthz_ReportsUIAPILevel(t *testing.T) {
 	cfg := &config.Config{Concurrency: config.Concurrency{MaxConcurrentRuns: 1, MaxQueueDepth: 1}}
 	srv := New(cfg, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), nil)
 	rec := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/healthz", nil))
 	var body struct {
 		UIAPILevel *int `json:"ui_api_level"`
 	}
@@ -277,7 +277,7 @@ func TestHealthz_ReportsEmbeddedUIByDefault(t *testing.T) {
 	cfg := &config.Config{Concurrency: config.Concurrency{MaxConcurrentRuns: 1, MaxQueueDepth: 1}}
 	srv := New(cfg, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), nil)
 	rec := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/healthz", nil))
 	var body struct {
 		UIBundle map[string]any `json:"ui_bundle"`
 	}
@@ -338,14 +338,14 @@ func TestHealthz_UIBundleFromDirIsServedAndReported(t *testing.T) {
 		"/ui/agents/deep":     "<!doctype html><title>from-dir</title>",
 	} {
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest("GET", target, nil))
+		mux.ServeHTTP(rec, newLocalRequest("GET", target, nil))
 		if rec.Code != http.StatusOK || rec.Body.String() != want {
 			t.Errorf("%s: %d %q, want 200 %q", target, rec.Code, rec.Body.String(), want)
 		}
 	}
 
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	mux.ServeHTTP(rec, newLocalRequest("GET", "/healthz", nil))
 	if strings.Contains(rec.Body.String(), dir) {
 		t.Errorf("/healthz leaks the bundle directory: %s", rec.Body.String())
 	}
@@ -376,7 +376,7 @@ func TestHealthz_RefusedUIBundleReportsReasonWithoutPath(t *testing.T) {
 	srv := New(cfg, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), nil)
 	srv.SetWebUIBundle(b, st)
 	rec := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/healthz", nil))
 	for _, leak := range []string{dir, "stray-file"} {
 		if strings.Contains(rec.Body.String(), leak) {
 			t.Errorf("/healthz leaks %q: %s", leak, rec.Body.String())
@@ -630,7 +630,7 @@ func TestRunsRejectsNonFlushableWriter(t *testing.T) {
 
 	w := &nonFlushingWriter{}
 	body := strings.NewReader(`{"agent":"default","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]}`)
-	req := httptest.NewRequest("POST", "/v1/runs", body)
+	req := newLocalRequest("POST", "/v1/runs", body)
 	req.Header.Set("Content-Type", "application/json")
 	srv.Mux().ServeHTTP(w, req)
 

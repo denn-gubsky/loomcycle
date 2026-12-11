@@ -218,7 +218,7 @@ const grammarNote = "a grammar chunk of a class: the plan counts nothing that re
 // scheme document that went, or grew past the ceiling, since the read is an error, as
 // in the plan rows.
 func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead) (cur map[string]curChunk, followed map[string]string, err error) {
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, '') FROM chunks WHERE document_id = ?`, read.DocumentID)
+	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), title, coalesce(status, '') FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?`, read.DocumentID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -238,7 +238,7 @@ func (d *Document) readCurrentChunks(ctx context.Context, key sqlmem.ScopeKey, r
 			continue
 		}
 		followed[s.Document] = s.ChunkID
-		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, s.Document)
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, s.Document)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -658,7 +658,8 @@ func (d *Document) ApplyOntologyRollback(ctx context.Context, seq int64, planFin
 		slog.WarnContext(ctx, "ontology: catch_up release before a rollback failed", "release", seq, "err", err)
 		rep.Warnings = append(rep.Warnings, "No release was taken of the ontology before this rollback: "+err.Error())
 	}
-	run := &rollbackRun{d: d, ctx: ctx, key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}, newDocs: map[string]string{}}
+	// A rollback's deletes undo its own plan's adds: they remove for good (RFC HW Q11).
+	run := &rollbackRun{d: d, ctx: withHardRemoval(ctx), key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}, newDocs: map[string]string{}}
 	if err := run.apply(plan); err != nil {
 		if len(rep.Applied) == 0 {
 			return rep, err

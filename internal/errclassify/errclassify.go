@@ -110,6 +110,10 @@ func byRefusalCode(code string) (tools.ErrorInfo, bool) {
 		return categoryOf(runner.ErrAgentNotAllowed)
 	case "override_not_allowed":
 		return categoryOf(runner.ErrOverrideNotAllowed)
+	case "agent_spawn_refused":
+		return permission(
+			"This agent's definition does not allow it to start that agent (its spawn list). Retrying will not help; start an agent the list allows, or do the work in this agent.",
+		), true
 	case "retention_none_unsupported":
 		return categoryOf(runner.ErrRetentionUnsupported)
 	case "run_not_configured":
@@ -393,6 +397,14 @@ func transient(desc string, after *time.Duration) tools.ErrorInfo {
 func business(desc string) tools.ErrorInfo {
 	return tools.ErrorInfo{
 		Category:    tools.CategoryBusiness,
+		Retryable:   false,
+		Description: desc,
+	}
+}
+
+func permission(desc string) tools.ErrorInfo {
+	return tools.ErrorInfo{
+		Category:    tools.CategoryPermission,
 		Retryable:   false,
 		Description: desc,
 	}

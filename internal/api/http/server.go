@@ -952,6 +952,9 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		CloseChild:   s.closeResidentChild,
 		LiveChildren: s.liveChildren,
 		HoldRunTree:  s.holdRunTree,
+		// LOOMCYCLE_MAX_AGENT_DEPTH, read on each call as the live-children
+		// limit is.
+		MaxDepth: s.maxAgentDepth,
 		// v0.11.8 — per-agent max_concurrent_children cap for
 		// Agent.parallel_spawn. Walks the same resolver chain as
 		// sub-run dispatch (yaml > dynamic_agents > AgentDef
@@ -1614,8 +1617,8 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	if err := s.admitPrincipalRate(ctx); err != nil {
 		return nil, err
 	}
-	if builtin.AgentDepth(ctx) >= builtin.MaxAgentDepth {
-		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", builtin.MaxAgentDepth)
+	if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
+		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
 	}
 	id := tools.RunIdentity(ctx)
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {
@@ -2634,6 +2637,12 @@ func (s *Server) skillPolicyForAgent(agentDef config.AgentDef) tools.SkillPolicy
 // purge ops.
 func (s *Server) volumeDefPolicyForAgent(agentDef config.AgentDef) tools.VolumeDefPolicyValue {
 	return tools.VolumeDefPolicyValue{Scopes: agentDef.VolumeDefScopes}
+}
+
+// designDefPolicyForAgent is the agent's DesignSystemDef write grant (RFC HM
+// Amendment 4 §A4.9). Default-deny: empty DesignDefScopes → no writes.
+func (s *Server) designDefPolicyForAgent(agentDef config.AgentDef) tools.DesignDefPolicyValue {
+	return tools.DesignDefPolicyValue{Scopes: agentDef.DesignDefScopes}
 }
 
 // runPromptProvenance captures the per-run metadata that fed into
@@ -3678,8 +3687,11 @@ func (s *Server) RunSessionLockGC(ctx context.Context, interval, maxIdle time.Du
 func (s *Server) Mux() http.Handler {
 	// The header gates' filter runs before every route (RFC FA P3): it
 	// strips smuggled aliases of a gate's identity header before any
-	// handler can read one.
-	return s.securityHeaders(s.edgeHeaderFilter(s.routes()))
+	// handler can read one. The open-mode guard runs before it: with no
+	// credential, a request a web page sent is refused before anything else
+	// reads it (openmode_guard.go).
+	routes := s.routes()
+	return s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))
 }
 
 // routes is the route table Mux serves.
@@ -3758,6 +3770,15 @@ func (s *Server) egressRouteDefRoutes(mux *http.ServeMux) *http.ServeMux {
 	// RFC HX P1: outbound webhook definitions, on the same terms (tenant
 	// operators only, carved out of the member path).
 	mux.Handle("POST /v1/_outboundwebhookdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateOutboundWebhookDef))))
+	return mux
+}
+
+// designSystemDefRoutes registers RFC HM Amendment 4 §A4.9's DesignSystemDef:
+// a tenant's stored FluidUI design systems. Tenant operators only (ScopeTenant
+// in the route table, carved out of the member path); the tool stamps the
+// caller's tenant and admits the operator's own writes on the operator plane.
+func (s *Server) designSystemDefRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("POST /v1/_designsystemdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateDesignSystemDef))))
 	return mux
 }
 
@@ -4505,7 +4526,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(mux)))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(mux))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount
@@ -4674,9 +4695,8 @@ type systemChannelPublishRequest struct {
 //   - Bearer auth via the existing middleware (already enforced
 //     before this handler runs).
 //
-// published_by_user_id is set to the bearer's resolved user_id if
-// one is in context; otherwise falls back to "_admin" (operator
-// used a raw bearer with no user mapping).
+// published_by_user_id is the caller (externalPublisher): its subject,
+// _admin for the legacy token, _operator in open mode.
 // handleMCPHTTP routes POST/DELETE /v1/_mcp requests through the
 // installed HTTP MCP transport handler. Returns 503 with a JSON-RPC
 // error envelope when no handler is wired — distinct from the
@@ -4779,9 +4799,8 @@ func (s *Server) handleSystemChannelPublish(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Audit attribution. tools.RunIdentity isn't on r.Context() (this
-	// isn't a run-bound request), so we fall back to "_admin".
-	publishedBy := "_admin"
+	// Recorded under the caller who published (H-N2).
+	publishedBy := externalPublisher(r.Context())
 
 	// RFC N: the owning tenant is derived from the authenticated principal,
 	// never from the request body.
@@ -6353,6 +6372,7 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 		TS:                  time.Now(),
 		Purpose:             purpose,
 		UserTier:            rid.UserTier,
+		FunctionKey:         usageFunctionKey(runID, rid),
 	}
 	switch purpose {
 	case store.UsagePurposeChat, store.UsagePurposeConsolidation, store.UsagePurposeGateway:
@@ -6364,6 +6384,18 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 	}
 	crossed, _ := s.appendUsageRow(ctx, row)
 	return crossed
+}
+
+// usageFunctionKey is the function key a ledger row charged to runID carries
+// (RFC HZ): the caller's parent_context.function_key on that run, which a
+// sub-agent inherits from its parent. A call charged to no run (a gateway
+// call, an operator route's document job, a summary made for a chat with no
+// run) carries none, whatever identity its ctx holds.
+func usageFunctionKey(runID string, rid tools.RunIdentityValue) string {
+	if runID == "" || rid.ParentContext == nil {
+		return ""
+	}
+	return rid.ParentContext.FunctionKey
 }
 
 // appendUsageRow writes one ledger row and counts its tokens against the
@@ -6766,12 +6798,13 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 			Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID, Output: out, State: res.State,
 		}
 	}
-	if res.StopReason == builtin.ChildStatusMaxTokens {
+	if builtin.UnfinishedStop(res.StopReason) {
 		// Recorded completed, but the provider cut its answer at the model's
-		// output limit: an empty or half answer handed back as a result read
-		// as a success. Its parent is told it was cancelled, with what it
-		// wrote before the cut beside the error.
-		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: out, State: res.State}
+		// output limit, or stopped it (a refusal, a full context window, a
+		// content filter): an empty or half answer handed back as a result
+		// read as a success. Its parent is told it was cancelled, with what
+		// it wrote beside the error.
+		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, StopReason: res.StopReason, Output: out, State: res.State}
 	}
 	return out, res.State, prep.RunID, nil
 }
@@ -6868,6 +6901,9 @@ func (h *childHold) released(status store.RunStatus) {
 //     walk can tell a rejected member from a failed one.
 //   - A member that stopped at its iteration limit is an error to the walk,
 //     with its answer kept (SpawnResult.Capped); its row stays completed.
+//   - A member whose answer was cut at the output limit (max_tokens) is a
+//     cancelled member to the walk (builtin.ChildCutError); its row stays
+//     completed.
 func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Prompt, defID string) (teamrun.SpawnResult, error) {
 	// `name` is the team definition's own: "./x" for one of the team's agents,
 	// anything else a global agent — never shadowed by a local of that name.
@@ -6912,6 +6948,14 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 		// keeps its answer where an entry carries one.
 		out.Capped = true
 		return out, &builtin.ChildCappedError{Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID}
+	}
+	if builtin.UnfinishedStop(res.StopReason) {
+		// Recorded completed, but the provider cut its answer at the output
+		// limit. The walk treats it as it treats a member cancelled mid-run
+		// — an error, status cancelled — rather than threading a cut answer
+		// into the next state. The answer stays on the result.
+		out.Status = string(store.RunCancelled)
+		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, StopReason: res.StopReason, Output: res.FinalText}
 	}
 	return out, nil
 }
@@ -8610,7 +8654,10 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	// compaction someone other than its user asked for.
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
 		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
-		Retention:              summaryRetention(ctx, run.Retention)})
+		Retention:              summaryRetention(ctx, run.Retention),
+		// The summary is charged to the run, so its ledger row carries the
+		// run's function key like the run's own turns (RFC HZ).
+		ParentContext: run.ParentContext})
 	summCtx = tools.WithAgentName(summCtx, run.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
 	summary, serr := loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)

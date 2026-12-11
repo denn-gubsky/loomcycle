@@ -50,6 +50,8 @@ const (
 	teamIssueLocalWebhookInvalid    = "local_webhook_invalid"
 	// Members that resolve elsewhere.
 	teamIssueAgentMissing = "agent_missing"
+	// A member its in-run author's spawn list does not allow (RFC HV §4a).
+	teamIssueSpawnAuthority = "spawn_authority"
 	// A decision state this deployment cannot run (see teamdef_decision.go):
 	// no decision models at all, a model the operator does not list, or more
 	// questions or options than the named model takes.
@@ -172,6 +174,7 @@ func (t *TeamDef) authoringIssues(ctx context.Context, op, team string, defJSON 
 	issues = append(issues, localChannelIssues(team, def)...)
 	issues = append(issues, teamChannelAuthorityIssues(ctx, def)...)
 	issues = append(issues, t.decisionAuthorityIssues(ctx, def)...)
+	issues = append(issues, spawnAuthorityIssues(ctx, def)...)
 	issues = append(issues, localWebhookIssues(ctx, t.Credentials, team, def)...)
 	issues = append(issues, t.preflightChannelIssues(ctx, def)...)
 	issues = append(issues, t.localSkillIssues(ctx, op, team, def)...)
