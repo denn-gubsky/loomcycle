@@ -658,7 +658,8 @@ func (d *Document) ApplyOntologyRollback(ctx context.Context, seq int64, planFin
 		slog.WarnContext(ctx, "ontology: catch_up release before a rollback failed", "release", seq, "err", err)
 		rep.Warnings = append(rep.Warnings, "No release was taken of the ontology before this rollback: "+err.Error())
 	}
-	run := &rollbackRun{d: d, ctx: ctx, key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}, newDocs: map[string]string{}}
+	// A rollback's deletes undo its own plan's adds: they remove for good (RFC HW Q11).
+	run := &rollbackRun{d: d, ctx: withHardRemoval(ctx), key: key, docID: exp.docID, expect: plan.Fingerprint, exp: exp, rep: &rep, newIDs: map[string]string{}, newDocs: map[string]string{}}
 	if err := run.apply(plan); err != nil {
 		if len(rep.Applied) == 0 {
 			return rep, err

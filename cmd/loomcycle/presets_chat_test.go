@@ -310,3 +310,25 @@ func TestChatBundle_AgentsReachTheFluidUISkillWithoutASurfaceGrant(t *testing.T)
 		t.Fatal("no chat/* agents found — the bundle was renamed and this test now checks nothing")
 	}
 }
+
+// TestChatBundle_AgentsSpawnOnlyChatAgents pins RFC HV P3: the chat agents read
+// untrusted text and hold Agent, so each is bounded by `spawn: [chat/*]`. They
+// may still hand work to one another, and reach no other agent.
+func TestChatBundle_AgentsSpawnOnlyChatAgents(t *testing.T) {
+	cfg := chatBundleConfig(t)
+	for _, name := range []string{"chat/medium", "chat/local", "chat/local-small"} {
+		agent, ok := cfg.Agents[name]
+		if !ok {
+			t.Fatalf("%s missing from the chat bundle", name)
+		}
+		if agent.Spawn == nil || strings.Join(*agent.Spawn, ",") != "chat/*" {
+			t.Errorf("%s spawn = %v, want [chat/*]", name, agent.Spawn)
+			continue
+		}
+		for child, want := range map[string]bool{"chat/local": true, "chat/medium": true, "agent/assistant": false, "team/orchestrator": false} {
+			if got := config.SpawnAllows(agent.Spawn, child); got != want {
+				t.Errorf("%s may spawn %s = %v, want %v", name, child, got, want)
+			}
+		}
+	}
+}

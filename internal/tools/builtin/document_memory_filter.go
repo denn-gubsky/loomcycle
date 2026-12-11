@@ -168,6 +168,44 @@ func (d *Document) ReadableDocumentChunks(ctx context.Context, scope store.Memor
 	return out, nil
 }
 
+var _ documentDeletedReader = (*Document)(nil)
+
+// DeletedDocumentChunks answers which of chunkIDs, in the memory scope (scope,
+// scopeID), are marked deleted (RFC HW Q13). It decides only what to hide, never
+// what a caller may read, so it takes the scope's document plane as the run's
+// identity names it, without the Document tool's grants, and provisions nothing:
+// a scope with no document tables holds no deleted chunk.
+func (d *Document) DeletedDocumentChunks(ctx context.Context, scope store.MemoryScope, scopeID string, chunkIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if d == nil || d.SqlMem == nil || len(chunkIDs) == 0 {
+		return out, nil
+	}
+	key, ok := docScopeKeyFor(tools.RunIdentity(ctx).TenantID, scope, scopeID)
+	if !ok {
+		return out, nil
+	}
+	if absent, err := d.documentTablesAbsent(ctx, key); err != nil || absent {
+		return out, err
+	}
+	for _, batch := range batchIDs(chunkIDs, graphIDBatch) {
+		if len(batch) == 0 {
+			continue
+		}
+		args := make([]any, 0, len(batch))
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE deleted_at IS NOT NULL AND id IN (`+placeholders(len(batch))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range res.Rows {
+			out[asStr(r[0])] = true
+		}
+	}
+	return out, nil
+}
+
 var _ documentRowDeleter = (*Document)(nil)
 
 // DocumentChunkRemoval answers the Memory tool's access-control question for

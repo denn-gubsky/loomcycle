@@ -6372,6 +6372,7 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 		TS:                  time.Now(),
 		Purpose:             purpose,
 		UserTier:            rid.UserTier,
+		FunctionKey:         usageFunctionKey(runID, rid),
 	}
 	switch purpose {
 	case store.UsagePurposeChat, store.UsagePurposeConsolidation, store.UsagePurposeGateway:
@@ -6383,6 +6384,18 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 	}
 	crossed, _ := s.appendUsageRow(ctx, row)
 	return crossed
+}
+
+// usageFunctionKey is the function key a ledger row charged to runID carries
+// (RFC HZ): the caller's parent_context.function_key on that run, which a
+// sub-agent inherits from its parent. A call charged to no run (a gateway
+// call, an operator route's document job, a summary made for a chat with no
+// run) carries none, whatever identity its ctx holds.
+func usageFunctionKey(runID string, rid tools.RunIdentityValue) string {
+	if runID == "" || rid.ParentContext == nil {
+		return ""
+	}
+	return rid.ParentContext.FunctionKey
 }
 
 // appendUsageRow writes one ledger row and counts its tokens against the
@@ -6785,12 +6798,13 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 			Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID, Output: out, State: res.State,
 		}
 	}
-	if res.StopReason == builtin.ChildStatusMaxTokens {
+	if builtin.UnfinishedStop(res.StopReason) {
 		// Recorded completed, but the provider cut its answer at the model's
-		// output limit: an empty or half answer handed back as a result read
-		// as a success. Its parent is told it was cancelled, with what it
-		// wrote before the cut beside the error.
-		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: out, State: res.State}
+		// output limit, or stopped it (a refusal, a full context window, a
+		// content filter): an empty or half answer handed back as a result
+		// read as a success. Its parent is told it was cancelled, with what
+		// it wrote beside the error.
+		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, StopReason: res.StopReason, Output: out, State: res.State}
 	}
 	return out, res.State, prep.RunID, nil
 }
@@ -6935,13 +6949,13 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 		out.Capped = true
 		return out, &builtin.ChildCappedError{Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID}
 	}
-	if res.StopReason == builtin.ChildStatusMaxTokens {
+	if builtin.UnfinishedStop(res.StopReason) {
 		// Recorded completed, but the provider cut its answer at the output
 		// limit. The walk treats it as it treats a member cancelled mid-run
 		// — an error, status cancelled — rather than threading a cut answer
 		// into the next state. The answer stays on the result.
 		out.Status = string(store.RunCancelled)
-		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, Output: res.FinalText}
+		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, StopReason: res.StopReason, Output: res.FinalText}
 	}
 	return out, nil
 }
@@ -8640,7 +8654,10 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	// compaction someone other than its user asked for.
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
 		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
-		Retention:              summaryRetention(ctx, run.Retention)})
+		Retention:              summaryRetention(ctx, run.Retention),
+		// The summary is charged to the run, so its ledger row carries the
+		// run's function key like the run's own turns (RFC HZ).
+		ParentContext: run.ParentContext})
 	summCtx = tools.WithAgentName(summCtx, run.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
 	summary, serr := loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)

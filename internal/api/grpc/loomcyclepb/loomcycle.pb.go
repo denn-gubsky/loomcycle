@@ -9396,8 +9396,8 @@ func (x *ListChildRunsResponse) GetNextCursor() string {
 }
 
 // UsageReportRequest mirrors GET /v1/_usage query params. group_by is a subset
-// of {tenant,user,provider,model,source,purpose,tier,user_tier,agent,class}; an
-// unknown dimension is rejected. from
+// of {tenant,user,provider,model,source,purpose,tier,user_tier,agent,class,
+// function_key}; an unknown dimension is rejected. from
 // / to are RFC3339 (empty = unbounded). tenant is an admin-only focus (ignored
 // for a scoped principal, which is confined to its own tenant).
 type UsageReportRequest struct {
@@ -9599,7 +9599,11 @@ type UsageAggregate struct {
 	// The row folds every value of the first dimension outside the request's top.
 	Other bool `protobuf:"varint,21,opt,name=other,proto3" json:"other,omitempty"`
 	// Summed characters text-to-speech and embedding calls sent.
-	InputChars    int64 `protobuf:"varint,22,opt,name=input_chars,json=inputChars,proto3" json:"input_chars,omitempty"`
+	InputChars int64 `protobuf:"varint,22,opt,name=input_chars,json=inputChars,proto3" json:"input_chars,omitempty"`
+	// The caller's parent_context.function_key on the runs the calls were
+	// charged to (RFC HZ); set only when grouped by it, and empty on the row of
+	// calls with no key.
+	FunctionKey   string `protobuf:"bytes,23,opt,name=function_key,json=functionKey,proto3" json:"function_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9786,6 +9790,13 @@ func (x *UsageAggregate) GetInputChars() int64 {
 		return x.InputChars
 	}
 	return 0
+}
+
+func (x *UsageAggregate) GetFunctionKey() string {
+	if x != nil {
+		return x.FunctionKey
+	}
+	return ""
 }
 
 type UsageReportResponse struct {
@@ -22973,7 +22984,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\afilters\x18\b \x03(\v2\x19.loomcycle.v1.UsageFilterR\afilters\"C\n" +
 	"\vUsageFilter\x12\x1c\n" +
 	"\tdimension\x18\x01 \x01(\tR\tdimension\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\tR\x06values\"\xae\x05\n" +
+	"\x06values\x18\x02 \x03(\tR\x06values\"\xd1\x05\n" +
 	"\x0eUsageAggregate\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1a\n" +
@@ -22999,7 +23010,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06period\x18\x14 \x01(\tR\x06period\x12\x14\n" +
 	"\x05other\x18\x15 \x01(\bR\x05other\x12\x1f\n" +
 	"\vinput_chars\x18\x16 \x01(\x03R\n" +
-	"inputChars\"\x9d\x01\n" +
+	"inputChars\x12!\n" +
+	"\ffunction_key\x18\x17 \x01(\tR\vfunctionKey\"\x9d\x01\n" +
 	"\x13UsageReportResponse\x12\x19\n" +
 	"\bgroup_by\x18\x01 \x03(\tR\agroupBy\x120\n" +
 	"\x04rows\x18\x02 \x03(\v2\x1c.loomcycle.v1.UsageAggregateR\x04rows\x12!\n" +
