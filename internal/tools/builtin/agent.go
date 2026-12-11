@@ -354,24 +354,68 @@ const ChildStatusMaxTokens = "max_tokens"
 // its answer is incomplete or empty, so its parent is told it was cancelled —
 // never handed the cut answer as a result — with what it wrote before the cut
 // kept beside the error (Output, under the sub-agent header, and State).
+//
+// The same holds for the other stops that end a model's answer unfinished
+// (UnfinishedStop): StopReason then names it, and "" means max_tokens.
 type ChildCutError struct {
-	Name   string
-	RunID  string
-	Output string
-	State  map[string]any
+	Name       string
+	RunID      string
+	StopReason string
+	Output     string
+	State      map[string]any
 }
 
-func (e *ChildCutError) Error() string { return ChildCutMessage(e.Name, e.RunID) }
+func (e *ChildCutError) Error() string { return ChildStopMessage(e.Name, e.RunID, e.Reason()) }
+
+// Reason is the stop reason the child ended on.
+func (e *ChildCutError) Reason() string {
+	if e.StopReason == "" {
+		return ChildStatusMaxTokens
+	}
+	return e.StopReason
+}
+
+// UnfinishedStop reports whether a run that ended without an error on
+// stopReason ended with its answer unfinished: cut at the output limit, or
+// stopped by the provider (a refusal, a full context window, a content
+// filter). Its parent is told it was cancelled. Any other stop — a normal
+// end, or a value a driver passes through unmapped — is left as it was.
+func UnfinishedStop(stopReason string) bool {
+	switch stopReason {
+	case ChildStatusMaxTokens, "refusal", "model_context_window_exceeded", "content_filter":
+		return true
+	}
+	return false
+}
 
 // ChildCutMessage is what the caller is told about a child whose answer was
 // cut at the output limit. It names the stop reason, so a model can tell the
 // cut from a cancel by its parent or an operator.
 func ChildCutMessage(name, runID string) string {
-	msg := fmt.Sprintf("sub-agent %q was cancelled: its answer was cut at the model's output limit (stop_reason=%s), so it is incomplete or empty", name, ChildStatusMaxTokens)
+	return ChildStopMessage(name, runID, ChildStatusMaxTokens)
+}
+
+// ChildStopMessage is what the caller is told about a child that ended on an
+// UnfinishedStop, naming that stop reason and what to do about it.
+func ChildStopMessage(name, runID, stopReason string) string {
+	why, hint := "its answer was cut at the model's output limit", "Ask it for a shorter answer, split the task into parts, or give it to an agent with a larger max_tokens"
+	switch stopReason {
+	case "refusal":
+		why, hint = "the model refused to answer", "Rephrase the task, or give it to another agent"
+	case "model_context_window_exceeded":
+		why, hint = "its context window was full", "Give it a smaller task or less input, or an agent with compaction on"
+	case "content_filter":
+		why, hint = "the provider's content filter stopped its answer", "Rephrase the task, or give it to another agent"
+	}
+	msg := fmt.Sprintf("sub-agent %q was cancelled: %s (stop_reason=%s), so its answer is incomplete or empty", name, why, stopReason)
+	if stopReason == ChildStatusMaxTokens {
+		// Worded as #3457 shipped it.
+		msg = fmt.Sprintf("sub-agent %q was cancelled: %s (stop_reason=%s), so it is incomplete or empty", name, why, stopReason)
+	}
 	if runID != "" {
 		msg += fmt.Sprintf(" (run %s)", runID)
 	}
-	return msg + ". Ask it for a shorter answer, split the task into parts, or give it to an agent with a larger max_tokens"
+	return msg + ". " + hint
 }
 
 // admitChildren reserves n of the calling run's live children, or says why
@@ -856,7 +900,7 @@ const agentInputSchema = `{
 
 const agentDescription = `Spawn or drive named sub-agents, each with its own tool allowlist (your tool set does not transfer). ` +
 	`Stateless ops: 'spawn' (default; one child, return its final text) and 'parallel_spawn' (N children concurrently, JSON envelope with per-child ok/output/error and the child's run_id) — best when you describe the whole task up front. ` +
-	`A child whose answer was cut at the model's output limit is reported cancelled with stop_reason max_tokens and what it wrote before the cut, never as a finished answer. ` +
+	`A child whose answer was cut at the model's output limit, or that the provider stopped on refusal, model_context_window_exceeded or content_filter, is reported cancelled with its stop_reason and what it wrote, never as a finished answer. ` +
 	`With mode "poll" both return child_run_ids at once and the children work in the background while you continue; 'poll' reads their results (wait "any"/"all" to block for them) and 'cancel' with child_run_ids ends them. You are told when one finishes, and your run waits for any still running when you end your turn. ` +
 	`Resident ops (stateful): 'open' starts a persistent sub-agent and returns a child_run_id with its first turn's output; 'send' gives it the next instruction and returns that turn's output (on both, optional timeout_ms bounds the wait — a long turn returns state "running" + partial output); 'poll' checks a running child without new input; 'cancel' stops a child's current turn (it stays alive); 'close' shuts it down. Use these when the child must keep state between steps — a warm sandbox container, a REPL, a multi-turn analysis — instead of re-spawning and re-threading state by hand. Close what you open. ` +
 	`See Context.help(topic="fan-out-patterns") for spawn vs parallel_spawn vs Channel.publish, and Context.help(topic="resident-sub-agents") for the open/send/close lifecycle.`
@@ -1292,7 +1336,7 @@ func (a *AgentTool) executeParallelSpawn(ctx context.Context, in agentInput) (to
 			} else if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: capped.Error(), Output: capped.Output, State: capped.State, RunID: childRunID, Status: ChildStatusMaxIterations}
 			} else if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
-				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: cut.Error(), Output: cut.Output, State: cut.State, RunID: childRunID, Status: ChildStatusMaxTokens}
+				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: cut.Error(), Output: cut.Output, State: cut.State, RunID: childRunID, Status: tools.ChildCancelled}
 			} else if err != nil {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: err.Error(), RunID: childRunID}
 			} else {

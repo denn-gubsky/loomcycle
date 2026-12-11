@@ -266,7 +266,7 @@ func (a *AgentTool) runBackgroundChild(cctx context.Context, bg *tools.Backgroun
 	case errors.As(err, &cut):
 		// Its answer was cut at the output limit: cancelled, with what it
 		// wrote before the cut kept beside the error.
-		finish(tools.ChildCancelled, tools.ChildResult{Error: cut.Error(), Output: cut.Output, Structured: cut.State, Status: ChildStatusMaxTokens})
+		finish(tools.ChildCancelled, tools.ChildResult{Error: cut.Error(), Output: cut.Output, Structured: cut.State, Status: cut.Reason()})
 	case err != nil && bg.Interrupted(runID) != nil:
 		finish(tools.ChildCancelled, tools.ChildResult{Error: err.Error()})
 	case err != nil:

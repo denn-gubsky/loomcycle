@@ -155,7 +155,7 @@ func TestSubAgentCut_SpawnObjectIsCancelledWithStopReasonMaxTokens(t *testing.T)
 }
 
 // A wait-mode parallel_spawn row of a cut child is not ok, status
-// max_tokens, an error saying it was cancelled by the cut, and what it wrote
+// cancelled, an error naming stop_reason=max_tokens saying it was cancelled by the cut, and what it wrote
 // kept as output. A finished sibling's row is unchanged.
 func TestSubAgentCut_ParallelSpawnRowIsNotOkAndKeepsTheText(t *testing.T) {
 	srv := cutServer(t)
@@ -173,8 +173,8 @@ func TestSubAgentCut_ParallelSpawnRowIsNotOkAndKeepsTheText(t *testing.T) {
 	}
 	for i, kept := range []string{"", `{"items":[1,2`} {
 		r := env.Results[i]
-		if r.Ok || r.Status != "max_tokens" || r.RunID == "" {
-			t.Errorf("cut row %d = %+v, want ok:false status max_tokens", i, r)
+		if r.Ok || r.Status != "cancelled" || r.RunID == "" {
+			t.Errorf("cut row %d = %+v, want ok:false status cancelled", i, r)
 		}
 		assertCut(t, "cut row error", r.Error, "")
 		if kept != "" && !strings.Contains(r.Output, kept) {
@@ -289,8 +289,8 @@ func TestSubAgentCut_RestoredChildIsToldCancelledByTheCut(t *testing.T) {
 	}
 	assertCut(t, "restored poll-mode ending error", res.Error, "")
 	r := srv.awaitChildResult(ctx, 0, "cutpartial", child.ID, 0)
-	if r.Ok || r.Status != "max_tokens" {
-		t.Errorf("reconcile row = %+v, want ok:false status max_tokens", r)
+	if r.Ok || r.Status != "cancelled" {
+		t.Errorf("reconcile row = %+v, want ok:false status cancelled", r)
 	}
 	assertCut(t, "fan-out reconcile row error", r.Error, "")
 }
