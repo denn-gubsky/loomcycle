@@ -3454,6 +3454,9 @@ func composeConversation(ctx context.Context, opts *RunOptions) ([]providers.Con
 	messages := make([]providers.Message, 0, len(opts.PriorMessages)+len(freshMessages))
 	messages = append(messages, opts.PriorMessages...)
 	messages = append(messages, freshMessages...)
+	// A prior run that ended mid-tool-call may have left calls unanswered; no
+	// provider takes that history, so answer them before the first call.
+	messages = answerOrphanToolUses(messages)
 
 	var toolSpecs []providers.ToolSpec
 	if opts.Dispatcher != nil {
